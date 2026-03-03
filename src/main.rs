@@ -1,0 +1,1930 @@
+use clap::{Parser, Subcommand};
+use std::path::PathBuf;
+
+use nixe::agent_pass::AgentPass;
+use nixe::codegen::CodeGen;
+use nixe::interp::Interpreter;
+use nixe::legal_pass::LegalPass;
+use nixe::privacy_pass::PrivacyPass;
+use nixe::typeck::TypeChecker;
+
+#[derive(Parser)]
+#[command(name = "nixe", version, about = "The Nixe programming language compiler")]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Compile a .nx source file
+    Build {
+        #[arg()]
+        file: PathBuf,
+    },
+    /// Compile and run a .nx source file
+    Run {
+        #[arg()]
+        file: PathBuf,
+
+        /// Arguments to pass to the program (after --)
+        #[arg(last = true)]
+        program_args: Vec<String>,
+    },
+    /// Type-check without building
+    Check {
+        #[arg()]
+        file: PathBuf,
+    },
+    /// Generate legal compliance report
+    Audit {
+        #[arg()]
+        file: PathBuf,
+
+        /// Output format: text or json
+        #[arg(long, default_value = "text")]
+        format: String,
+
+        /// Filter by jurisdiction (e.g. eu, us, uk)
+        #[arg(long)]
+        jurisdiction: Option<String>,
+    },
+    /// Create a new Nixe project
+    New {
+        #[arg()]
+        name: String,
+        /// Project template
+        #[arg(long, default_value = "default")]
+        template: String,
+    },
+    /// Static analysis and linting
+    Lint {
+        #[arg()]
+        file: PathBuf,
+    },
+    /// Format Nixe source files
+    Fmt {
+        #[arg()]
+        file: PathBuf,
+    },
+    /// Generate documentation from source
+    Doc {
+        #[arg()]
+        file: PathBuf,
+
+        /// Output format: text, html, or json
+        #[arg(long, default_value = "text")]
+        format: String,
+    },
+    /// Run test files
+    Test {
+        /// Optional directory or file (defaults to tests/)
+        #[arg(default_value = "tests")]
+        path: PathBuf,
+
+        /// Filter test functions by name
+        #[arg(long)]
+        filter: Option<String>,
+    },
+    /// Interactive REPL (read-eval-print loop)
+    Repl,
+    /// Start the Language Server Protocol server (for IDE integration)
+    Lsp,
+    /// Print version information
+    Version,
+    /// Browser management commands
+    Browser {
+        #[command(subcommand)]
+        action: BrowserAction,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum BrowserAction {
+    /// Download and install a compatible Chromium binary
+    Install {
+        /// Install full Chrome instead of chrome-headless-shell
+        #[arg(long)]
+        full: bool,
+    },
+    /// List installed browser versions
+    List,
+    /// Remove an installed browser version
+    Remove {
+        /// Version string to remove (from `nixe browser list`)
+        version: String,
+    },
+    /// Show path to the detected Chrome binary
+    Path,
+}
+
+fn main() {
+    // Spawn with a larger stack to handle deep recursion in the interpreter
+    let builder = std::thread::Builder::new().stack_size(8 * 1024 * 1024); // 8 MB
+    let handler = builder
+        .spawn(move || {
+            if let Err(e) = real_main() {
+                eprintln!("error: {e}");
+                std::process::exit(1);
+            }
+        })
+        .expect("failed to spawn main thread");
+    if handler.join().is_err() {
+        eprintln!("error: internal compiler error (unexpected panic)");
+        eprintln!("  This is a bug in nixe. Please report it.");
+        std::process::exit(101);
+    }
+}
+
+fn real_main() -> anyhow::Result<()> {
+    let cli = Cli::parse();
+
+    match cli.command {
+        Command::New { ref name, ref template } => {
+            return create_project(name, template);
+        }
+        Command::Fmt { ref file } => {
+            return format_file(file);
+        }
+        Command::Test { ref path, ref filter } => {
+            return run_tests(path, filter.as_deref());
+        }
+        Command::Repl => {
+            return run_repl();
+        }
+        Command::Lsp => {
+            tokio::runtime::Runtime::new()
+                .expect("failed to create tokio runtime")
+                .block_on(nixe::lsp::run_lsp_server());
+            return Ok(());
+        }
+        Command::Version => {
+            println!("nixe {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        Command::Browser { ref action } => {
+            match action {
+                BrowserAction::Install { full } => {
+                    match nixe::browser::download::install_browser(*full) {
+                        Ok(path) => {
+                            eprintln!("Browser installed: {}", path.display());
+                        }
+                        Err(e) => {
+                            eprintln!("Error installing browser: {e}");
+                            std::process::exit(1);
+                        }
+                    }
+                }
+                BrowserAction::List => {
+                    match nixe::browser::download::list_installed() {
+                        Ok(versions) => {
+                            if versions.is_empty() {
+                                eprintln!("No browsers installed. Run `nixe browser install` to get started.");
+                            } else {
+                                eprintln!("Installed browsers:");
+                                for v in &versions {
+                                    eprintln!(
+                                        "  {} ({}) - {}",
+                                        v.version, v.variant, v.path.display()
+                                    );
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!("Error listing browsers: {e}");
+                            std::process::exit(1);
+                        }
+                    }
+                }
+                BrowserAction::Remove { version } => {
+                    match nixe::browser::download::remove_version(version) {
+                        Ok(()) => {
+                            eprintln!("Removed Chrome {version}");
+                        }
+                        Err(e) => {
+                            eprintln!("Error removing browser: {e}");
+                            std::process::exit(1);
+                        }
+                    }
+                }
+                BrowserAction::Path => {
+                    match nixe::browser::download::find_installed_chrome() {
+                        Some(path) => {
+                            println!("{}", path.display());
+                        }
+                        None => {
+                            eprintln!(
+                                "No Chrome binary found. Run `nixe browser install` first."
+                            );
+                            std::process::exit(1);
+                        }
+                    }
+                }
+            }
+            return Ok(());
+        }
+        Command::Build { ref file }
+        | Command::Run { ref file, .. }
+        | Command::Check { ref file }
+        | Command::Audit { ref file, .. }
+        | Command::Lint { ref file }
+        | Command::Doc { ref file, .. } => {
+            let source = std::fs::read_to_string(file).map_err(|e| {
+                anyhow::anyhow!("cannot read '{}': {e}", file.display())
+            })?;
+            let filename = file.display().to_string();
+
+            // ── Phase 1: Lex ─────────────────────────────────────────
+            let (tokens, lex_errors) = nixe::lexer::tokenize(&source);
+            if !lex_errors.is_empty() {
+                for err in &lex_errors {
+                    let (line, col) = err.span().line_col(&source);
+                    eprintln!("error[{line}:{col}]: {err}");
+                }
+                std::process::exit(1);
+            }
+
+            // ── Phase 2: Parse ───────────────────────────────────────
+            let program = match nixe::parser::Parser::parse(tokens) {
+                Ok(p) => p,
+                Err(err) => {
+                    let (line, col) = err.span.line_col(&source);
+                    eprintln!("error[{line}:{col}]: {err}");
+                    std::process::exit(1);
+                }
+            };
+
+            // ── Phase 2b: Resolve imports ────────────────────────────
+            let mut program = program;
+            resolve_imports(&mut program, file);
+
+            // ── Phase 3: Type Check ──────────────────────────────────
+            let (env, typeck_diags) = TypeChecker::new(&program).check();
+
+            // ── Phase 4: Legal Pass ──────────────────────────────────
+            let (legal_diags, browser_audit_entries) = LegalPass::new(&program, &env).check();
+
+            // ── Phase 5: Privacy Pass ────────────────────────────────
+            let privacy_diags = PrivacyPass::new(&program, &env).check();
+
+            // ── Phase 6: Agent Pass ─────────────────────────────────
+            let agent_diags = AgentPass::new(&program).check();
+
+            // ── Collect all diagnostics ──────────────────────────────
+            let mut all_diags = nixe::error::Diagnostics::new();
+            for d in typeck_diags.items {
+                all_diags.push(d);
+            }
+            for d in legal_diags.items {
+                all_diags.push(d);
+            }
+            for d in privacy_diags.items {
+                all_diags.push(d);
+            }
+            for d in agent_diags.items {
+                all_diags.push(d);
+            }
+
+            // ── Report ───────────────────────────────────────────────
+            if !all_diags.items.is_empty() {
+                eprintln!("{}", all_diags.render_all(&source, &filename));
+                eprintln!();
+            }
+
+            let errors = all_diags.error_count();
+            let warnings = all_diags.warning_count();
+
+            match &cli.command {
+                Command::Audit { format, jurisdiction, .. } => {
+                    run_audit(
+                        &program,
+                        &env,
+                        &filename,
+                        format,
+                        jurisdiction.as_deref(),
+                        errors,
+                        warnings,
+                        &browser_audit_entries,
+                    );
+                }
+                Command::Check { .. } => {
+                    if errors > 0 {
+                        eprintln!(
+                            "check failed: {errors} error(s), {warnings} warning(s)"
+                        );
+                        std::process::exit(1);
+                    }
+                    println!(
+                        "check passed: {} items, {warnings} warning(s)",
+                        program.items.len()
+                    );
+                }
+                Command::Build { file, .. } => {
+                    if errors > 0 {
+                        eprintln!(
+                            "build failed: {errors} error(s), {warnings} warning(s)"
+                        );
+                        std::process::exit(1);
+                    }
+
+                    // Determine output path: same name as input, no extension (+ .exe on Windows)
+                    let output = if cfg!(windows) {
+                        file.with_extension("exe")
+                    } else {
+                        file.with_extension("")
+                    };
+
+                    match CodeGen::compile(&program, &env, &output) {
+                        Ok(()) => {
+                            println!("built: {}", output.display());
+                            if warnings > 0 {
+                                println!("  {warnings} warning(s)");
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!("build failed: {e}");
+                            std::process::exit(1);
+                        }
+                    }
+                }
+                Command::Run { program_args, .. } => {
+                    if errors > 0 {
+                        eprintln!(
+                            "run failed: {errors} error(s), {warnings} warning(s)"
+                        );
+                        std::process::exit(1);
+                    }
+                    // Execute via tree-walking interpreter
+                    let mut interp = Interpreter::new();
+                    interp.program_args = program_args.clone();
+                    match interp.run(&program) {
+                        Ok(_) => {}
+                        Err(e) => {
+                            eprintln!("runtime error: {e}");
+                            std::process::exit(1);
+                        }
+                    }
+                }
+                Command::Lint { .. } => {
+                    run_lint(&program, &env, &filename, errors, warnings);
+                }
+                Command::Doc { format, .. } => {
+                    run_doc(&program, &filename, format);
+                }
+                _ => unreachable!(),
+            }
+        }
+    }
+
+    Ok(())
+}
+
+// ── Import Resolution ─────────────────────────────────────────────────────────
+
+/// Resolve import statements by loading and parsing imported .nx files.
+///
+/// Import resolution strategy:
+/// 1. `import nixe.*` — stdlib builtins, no file resolution needed
+/// 2. `import foo.bar` — resolves to `<project_root>/src/foo/bar.nx`
+/// 3. `import bar` — resolves to `<project_root>/src/bar.nx`
+///
+/// Supports transitive imports: if A imports B and B imports C,
+/// C's definitions become available in A. Circular imports are
+/// detected and skipped via the `loaded` set.
+fn resolve_imports(program: &mut nixe::ast::Program, main_file: &PathBuf) {
+    use std::collections::HashSet;
+
+    let project_root = main_file
+        .parent()
+        .and_then(|p| {
+            if p.file_name().map(|n| n == "src").unwrap_or(false) {
+                p.parent()
+            } else {
+                Some(p)
+            }
+        })
+        .unwrap_or_else(|| std::path::Path::new("."));
+
+    let mut loaded: HashSet<String> = HashSet::new();
+    loaded.insert(
+        main_file
+            .canonicalize()
+            .unwrap_or_else(|_| main_file.clone())
+            .display()
+            .to_string(),
+    );
+
+    let mut new_items = Vec::new();
+    resolve_imports_recursive(
+        &program.items,
+        project_root,
+        &mut loaded,
+        &mut new_items,
+    );
+
+    // Merge imported items BEFORE existing items (so declarations are available)
+    if !new_items.is_empty() {
+        new_items.append(&mut program.items);
+        program.items = new_items;
+    }
+}
+
+/// Recursively resolve imports from a list of items.
+/// Transitive imports are followed up to a natural depth limit (the loaded set
+/// prevents cycles). Items from imported files are collected into `out`.
+fn resolve_imports_recursive(
+    items: &[nixe::ast::Item],
+    project_root: &std::path::Path,
+    loaded: &mut std::collections::HashSet<String>,
+    out: &mut Vec<nixe::ast::Item>,
+) {
+    for item in items {
+        if let nixe::ast::Item::Import(import) = item {
+            let path_str = import.path.join(".");
+
+            // Skip stdlib imports (nixe.*)
+            if import.path.first().map(|s| s.as_str()) == Some("nixe") {
+                continue;
+            }
+
+            // Resolve file path
+            let rel_path: PathBuf = import.path.iter().collect();
+            let candidates = [
+                project_root.join("src").join(&rel_path).with_extension("nx"),
+                project_root.join(&rel_path).with_extension("nx"),
+                project_root.join("src").join(&rel_path).join("mod.nx"),
+            ];
+
+            for candidate in &candidates {
+                if candidate.exists() {
+                    let canon = candidate
+                        .canonicalize()
+                        .unwrap_or_else(|_| candidate.clone());
+                    let canon_str = canon.display().to_string();
+                    if loaded.contains(&canon_str) {
+                        break; // already loaded, skip (circular import protection)
+                    }
+                    loaded.insert(canon_str);
+
+                    match std::fs::read_to_string(candidate) {
+                        Ok(source) => {
+                            let (tokens, lex_errors) = nixe::lexer::tokenize(&source);
+                            if !lex_errors.is_empty() {
+                                eprintln!(
+                                    "warning: lex errors in import '{path_str}': {}",
+                                    candidate.display()
+                                );
+                                break;
+                            }
+                            match nixe::parser::Parser::parse(tokens) {
+                                Ok(imported) => {
+                                    // Recursively resolve imports from the imported file first
+                                    resolve_imports_recursive(
+                                        &imported.items,
+                                        project_root,
+                                        loaded,
+                                        out,
+                                    );
+                                    // Then add the imported file's own non-import items
+                                    for imp_item in imported.items {
+                                        if !matches!(imp_item, nixe::ast::Item::Import(_)) {
+                                            out.push(imp_item);
+                                        }
+                                    }
+                                }
+                                Err(err) => {
+                                    eprintln!(
+                                        "warning: parse error in import '{path_str}': {err}"
+                                    );
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            eprintln!("warning: cannot read import '{path_str}': {err}");
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+    }
+}
+
+// ── REPL ──────────────────────────────────────────────────────────────────────
+
+fn run_repl() -> anyhow::Result<()> {
+    use std::io::{self, Write};
+
+    println!("Nixe REPL v{}", env!("CARGO_PKG_VERSION"));
+    println!("Type expressions, statements, or declarations. Type :quit to exit.");
+    println!();
+
+    let mut interp = Interpreter::new();
+    let mut env = nixe::interp::Env::new();
+    let mut line_num = 0u32;
+
+    loop {
+        print!("nx> ");
+        io::stdout().flush()?;
+
+        let mut input = String::new();
+        if io::stdin().read_line(&mut input)? == 0 {
+            // EOF
+            println!();
+            break;
+        }
+
+        let input = input.trim();
+        if input.is_empty() {
+            continue;
+        }
+
+        // Commands
+        match input {
+            ":quit" | ":q" | ":exit" => break,
+            ":help" | ":h" => {
+                println!("  :quit       Exit the REPL");
+                println!("  :help       Show this help");
+                println!("  :clear      Clear all definitions");
+                println!("  :defs       List defined functions and types");
+                continue;
+            }
+            ":clear" => {
+                interp = Interpreter::new();
+                env = nixe::interp::Env::new();
+                println!("  Cleared all definitions.");
+                continue;
+            }
+            ":defs" => {
+                let fns: Vec<&String> = interp.function_names();
+                if !fns.is_empty() {
+                    println!("  Functions: {}", fns.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "));
+                }
+                let structs: Vec<&String> = interp.struct_names();
+                if !structs.is_empty() {
+                    println!("  Structs:   {}", structs.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "));
+                }
+                let enums: Vec<&String> = interp.enum_names();
+                if !enums.is_empty() {
+                    println!("  Enums:     {}", enums.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "));
+                }
+                if fns.is_empty() && structs.is_empty() && enums.is_empty() {
+                    println!("  No definitions yet.");
+                }
+                continue;
+            }
+            _ => {}
+        }
+
+        // Handle multi-line input: if input ends with { and no matching }, keep reading
+        let mut full_input = input.to_string();
+        let open = full_input.matches('{').count();
+        let close = full_input.matches('}').count();
+        if open > close {
+            loop {
+                print!("... ");
+                io::stdout().flush()?;
+                let mut cont = String::new();
+                if io::stdin().read_line(&mut cont)? == 0 {
+                    break;
+                }
+                full_input.push('\n');
+                full_input.push_str(cont.trim_end());
+                let open = full_input.matches('{').count();
+                let close = full_input.matches('}').count();
+                if open <= close {
+                    break;
+                }
+            }
+        }
+
+        line_num += 1;
+
+        // Try parsing as a top-level item first (fn, struct, enum, const, type, impl)
+        let try_item = format!("{full_input}");
+        let (tokens, lex_errors) = nixe::lexer::tokenize(&try_item);
+        if !lex_errors.is_empty() {
+            eprintln!("  error: {}", lex_errors[0]);
+            continue;
+        }
+
+        // Check if it looks like a declaration
+        let is_decl = tokens.first().map(|t| matches!(
+            t.kind,
+            nixe::lexer::TokenKind::Fn
+            | nixe::lexer::TokenKind::Struct
+            | nixe::lexer::TokenKind::Enum
+            | nixe::lexer::TokenKind::Impl
+            | nixe::lexer::TokenKind::Const
+            | nixe::lexer::TokenKind::Type
+            | nixe::lexer::TokenKind::Import
+        )).unwrap_or(false);
+
+        if is_decl {
+            match nixe::parser::Parser::parse(tokens) {
+                Ok(prog) => {
+                    match interp.register(&prog) {
+                        Ok(()) => {
+                            for item in &prog.items {
+                                match item {
+                                    nixe::ast::Item::Fn(f) => println!("  defined fn {}", f.name),
+                                    nixe::ast::Item::Struct(s) => println!("  defined struct {}", s.name),
+                                    nixe::ast::Item::Enum(e) => println!("  defined enum {}", e.name),
+                                    nixe::ast::Item::Impl(i) => println!("  defined impl {}", i.target),
+                                    nixe::ast::Item::Const(c) => {
+                                        if let Some(val) = interp.get_constant(&c.name) {
+                                            println!("  {} = {}", c.name, val.display());
+                                        } else {
+                                            println!("  defined const {}", c.name);
+                                        }
+                                    }
+                                    nixe::ast::Item::TypeAlias(t) => println!("  defined type {}", t.name),
+                                    nixe::ast::Item::Import(i) => println!("  imported {}", i.path.join(".")),
+                                }
+                            }
+                        }
+                        Err(e) => eprintln!("  error: {e}"),
+                    }
+                }
+                Err(e) => eprintln!("  error: {e}"),
+            }
+        } else {
+            // Try as expression/statement: wrap in a function to leverage the parser
+            let wrapper = format!("fn __repl_{line_num}__() {{ {full_input} }}");
+            let (tokens, lex_errors) = nixe::lexer::tokenize(&wrapper);
+            if !lex_errors.is_empty() {
+                eprintln!("  error: {}", lex_errors[0]);
+                continue;
+            }
+
+            match nixe::parser::Parser::parse(tokens) {
+                Ok(prog) => {
+                    if let Some(nixe::ast::Item::Fn(f)) = prog.items.first() {
+                        // Execute each statement directly in the persistent env
+                        // (not via exec_block, which pushes/pops a scope)
+                        let mut last = nixe::interp::Value::Nil;
+                        let mut had_error = false;
+                        for stmt in &f.body.stmts {
+                            match interp.exec_stmt(stmt, &mut env) {
+                                Ok(val) => last = val,
+                                Err(e) => {
+                                    eprintln!("  error: {e}");
+                                    had_error = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if !had_error {
+                            // Print non-nil values
+                            match &last {
+                                nixe::interp::Value::Nil => {}
+                                nixe::interp::Value::Return(inner) => {
+                                    if !matches!(**inner, nixe::interp::Value::Nil) {
+                                        println!("  {}", inner.display());
+                                    }
+                                }
+                                _ => println!("  {}", last.display()),
+                            }
+                        }
+                    }
+                }
+                Err(e) => eprintln!("  error: {e}"),
+            }
+        }
+    }
+
+    Ok(())
+}
+
+// ── nixe new ─────────────────────────────────────────────────────────────────
+
+fn create_project(name: &str, template: &str) -> anyhow::Result<()> {
+    use std::fs;
+
+    let root = PathBuf::from(name);
+    if root.exists() {
+        anyhow::bail!("directory '{}' already exists", name);
+    }
+
+    fs::create_dir_all(root.join("src"))?;
+    fs::create_dir_all(root.join("tests/fixtures"))?;
+    fs::create_dir_all(root.join("logs/audit"))?;
+
+    // nixe.toml
+    fs::write(
+        root.join("nixe.toml"),
+        format!(
+            r#"[package]
+name    = "{name}"
+version = "0.1.0"
+author  = ""
+license = "MIT"
+
+[dependencies]
+
+[legal]
+default_jurisdiction = ["us", "eu"]
+default_robots_txt   = "respect"
+audit_log_path       = "logs/audit"
+
+[build]
+target   = "x86_64-linux"
+optimize = "debug"
+
+[runtime]
+ip_pool_size    = 10000
+log_level       = "info"
+audit_enabled   = true
+"#
+        ),
+    )?;
+
+    // src/main.nx
+    let main_content = match template {
+        "scraper" => r#"@legal(
+    basis:         .public_data,
+    purpose:       "data collection",
+    personal_data: false,
+    retain_for:    7.days,
+    robots_txt:    .respect,
+    rate_limit:    2.per_second
+)
+fn scrape(url: String) -> Result<String> {
+    let resp = fetch(url)?
+    Ok(resp.text())
+}
+
+fn main() {
+    let data = scrape("https://example.com") match {
+        Ok(d)  -> d
+        Err(e) -> { print("error: " + e); exit(1) }
+    }
+    print(data)
+}
+"#,
+        "agent" => r#"@agent_task(
+    id:           task_id,
+    timeout:      60.seconds,
+    max_requests: 100,
+    can_write:    false,
+    can_store:    false
+)
+@legal(basis: .research, purpose: "public data analysis")
+fn research(query: String) -> String {
+    print("researching: " + query)
+    "results"
+}
+
+fn main() {
+    let result = research("test query")
+    print(result)
+}
+"#,
+        "api" => r#"fn handle_get(path: String) -> String {
+    match path {
+        "/" -> "hello from nixe"
+        _ -> "not found"
+    }
+}
+
+fn main() {
+    print(handle_get("/"))
+}
+"#,
+        _ => r#"fn main() {
+    print("hello from nixe")
+}
+"#,
+    };
+
+    fs::write(root.join("src/main.nx"), main_content)?;
+
+    // Generate a basic test file
+    let test_content = format!(
+        r#"// Tests for {name}
+fn test_basic() {{
+    let result = 1 + 1
+    if result != 2 {{
+        print("FAIL: basic arithmetic")
+    }} else {{
+        print("PASS: basic arithmetic")
+    }}
+}}
+
+fn main() {{
+    test_basic()
+    print("all tests passed")
+}}
+"#
+    );
+    fs::write(root.join("tests/main_test.nx"), test_content)?;
+
+    // .gitignore
+    fs::write(
+        root.join(".gitignore"),
+        "# Build artifacts\n*.exe\n*.ll\n*.o\n\n# Logs\nlogs/\n\n# OS files\n.DS_Store\nThumbs.db\n",
+    )?;
+
+    println!("created project '{name}' with template '{template}'");
+    println!("  {}/", name);
+    println!("  ├── nixe.toml");
+    println!("  ├── .gitignore");
+    println!("  ├── src/");
+    println!("  │   └── main.nx");
+    println!("  ├── tests/");
+    println!("  │   └── main_test.nx");
+    println!("  └── logs/");
+    println!("      └── audit/");
+    println!();
+    println!("next: cd {name} && nixe run src/main.nx");
+
+    Ok(())
+}
+
+// ── nixe fmt ─────────────────────────────────────────────────────────────────
+
+fn format_file(file: &PathBuf) -> anyhow::Result<()> {
+    let source = std::fs::read_to_string(file)?;
+
+    // Lex → Parse → pretty-print
+    let (tokens, lex_errors) = nixe::lexer::tokenize(&source);
+    if !lex_errors.is_empty() {
+        for err in &lex_errors {
+            let (line, col) = err.span().line_col(&source);
+            eprintln!("error[{line}:{col}]: {err}");
+        }
+        std::process::exit(1);
+    }
+
+    let program = match nixe::parser::Parser::parse(tokens) {
+        Ok(p) => p,
+        Err(err) => {
+            let (line, col) = err.span.line_col(&source);
+            eprintln!("error[{line}:{col}]: {err}");
+            std::process::exit(1);
+        }
+    };
+
+    let formatted = nixe::fmt::format_program(&program);
+    std::fs::write(file, &formatted)?;
+    println!("formatted {}", file.display());
+
+    Ok(())
+}
+
+// ── nixe lint ───────────────────────────────────────────────────────────────
+
+fn run_lint(
+    program: &nixe::ast::Program,
+    _env: &nixe::typeck::TypeEnv,
+    filename: &str,
+    errors: usize,
+    warnings: usize,
+) {
+    use nixe::ast::*;
+    use std::collections::{HashMap, HashSet};
+
+    let mut lint_warnings: Vec<String> = Vec::new();
+
+    // Collect all function names
+    let mut fn_names: HashSet<String> = HashSet::new();
+    let mut fn_called: HashSet<String> = HashSet::new();
+
+    for item in &program.items {
+        if let Item::Fn(f) = item {
+            fn_names.insert(f.name.clone());
+        }
+    }
+
+    // Walk each function body to find:
+    // 1. Defined but unused variables
+    // 2. Functions called (to find unused functions)
+    // 3. Missing return type annotations
+    for item in &program.items {
+        if let Item::Fn(f) = item {
+            let mut defined_vars: HashMap<String, bool> = HashMap::new(); // name → used
+            let mut shadowed: Vec<String> = Vec::new();
+
+            // Check for missing return type (skip main)
+            if f.name != "main" && f.return_type.is_none() {
+                // Only warn if the function body likely returns a value
+                // (has non-void expressions)
+                lint_warnings.push(format!(
+                    "W0001: function '{}' has no return type annotation",
+                    f.name
+                ));
+            }
+
+            // Walk the body to collect var definitions and usages
+            collect_vars_and_calls(
+                &f.body.stmts,
+                &mut defined_vars,
+                &mut fn_called,
+                &mut shadowed,
+            );
+
+            // Check for unused variables
+            for (name, used) in &defined_vars {
+                if !used && !name.starts_with('_') && name != "self" {
+                    lint_warnings.push(format!(
+                        "W0002: unused variable '{}' in function '{}'",
+                        name, f.name
+                    ));
+                }
+            }
+
+            // Check for shadowed variables
+            for name in &shadowed {
+                lint_warnings.push(format!(
+                    "W0003: variable '{}' shadows an outer binding in function '{}'",
+                    name, f.name
+                ));
+            }
+        }
+    }
+
+    // Check for unused functions (not called anywhere, not main)
+    for name in &fn_names {
+        if name != "main" && !fn_called.contains(name) {
+            lint_warnings.push(format!(
+                "W0004: function '{}' is defined but never called",
+                name
+            ));
+        }
+    }
+
+    // Check for @legal compliance hints
+    for item in &program.items {
+        if let Item::Fn(f) = item {
+            for ann in &f.annotations {
+                if ann.name == "legal" {
+                    // Helper: get string repr of annotation arg value
+                    let arg_value_str = |name: &str| -> Option<String> {
+                        ann.args.iter()
+                            .find(|a| a.name == name)
+                            .map(|a| format!("{:?}", a.value.kind))
+                    };
+                    let has_arg = |name: &str| -> bool {
+                        ann.args.iter().any(|a| a.name == name)
+                    };
+
+                    // Check for overly broad jurisdictions
+                    if let Some(ref jval) = arg_value_str("jurisdiction") {
+                        if jval.contains("global") {
+                            lint_warnings.push(format!(
+                                "W0010: function '{}' has jurisdiction: .global — consider listing specific jurisdictions for clarity",
+                                f.name
+                            ));
+                        }
+                    }
+
+                    // Check for long retention periods with personal data
+                    if let Some(ref pd) = arg_value_str("personal_data") {
+                        if pd.contains("true") || pd.contains("True") {
+                            if let Some(ref retain) = arg_value_str("retain_for") {
+                                if retain.contains("365") || retain.contains("year") {
+                                    lint_warnings.push(format!(
+                                        "W0011: function '{}' retains personal data for ~1 year — consider reducing retention period",
+                                        f.name
+                                    ));
+                                }
+                            }
+                        }
+                    }
+
+                    // Check for missing rate_limit on network functions
+                    if !has_arg("rate_limit") {
+                        lint_warnings.push(format!(
+                            "W0012: function '{}' has @legal but no rate_limit — consider adding rate limits for responsible access",
+                            f.name
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    // Report
+    println!("nixe lint: {filename}");
+    println!("────────────────────────────────────────────");
+    println!("  compile errors:   {errors}");
+    println!("  compile warnings: {warnings}");
+    println!("  lint warnings:    {}", lint_warnings.len());
+
+    if !lint_warnings.is_empty() {
+        println!();
+        for w in &lint_warnings {
+            println!("  {w}");
+        }
+    }
+
+    println!();
+    let total = errors + warnings + lint_warnings.len();
+    if total == 0 {
+        println!("  ✓ No issues found");
+    } else {
+        println!("  {} issue(s) found", total);
+    }
+}
+
+/// Recursively collect variable definitions, usages, and function calls from statements.
+fn collect_vars_and_calls(
+    stmts: &[nixe::ast::Stmt],
+    defined: &mut std::collections::HashMap<String, bool>,
+    called: &mut std::collections::HashSet<String>,
+    shadowed: &mut Vec<String>,
+) {
+    use nixe::ast::*;
+
+    for stmt in stmts {
+        match &stmt.kind {
+            StmtKind::Let { name, value, .. } | StmtKind::Var { name, value, .. } => {
+                if defined.contains_key(name) {
+                    shadowed.push(name.clone());
+                }
+                defined.insert(name.clone(), false);
+                collect_expr_calls(value, defined, called);
+            }
+            StmtKind::Expr { expr } => {
+                collect_expr_calls(expr, defined, called);
+            }
+            StmtKind::Return(Some(expr)) => {
+                collect_expr_calls(expr, defined, called);
+            }
+            StmtKind::For { binding, iter, body } => {
+                defined.insert(binding.clone(), true); // loop var is always "used"
+                collect_expr_calls(iter, defined, called);
+                collect_vars_and_calls(&body.stmts, defined, called, shadowed);
+            }
+            StmtKind::While { condition, body } => {
+                collect_expr_calls(condition, defined, called);
+                collect_vars_and_calls(&body.stmts, defined, called, shadowed);
+            }
+            StmtKind::Bail(expr) => {
+                collect_expr_calls(expr, defined, called);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Mark variable usages and collect function calls from an expression.
+fn collect_expr_calls(
+    expr: &nixe::ast::Expr,
+    defined: &mut std::collections::HashMap<String, bool>,
+    called: &mut std::collections::HashSet<String>,
+) {
+    use nixe::ast::*;
+
+    match &expr.kind {
+        ExprKind::Ident(name) => {
+            if let Some(used) = defined.get_mut(name) {
+                *used = true;
+            }
+        }
+        ExprKind::Call { callee, args } => {
+            if let ExprKind::Ident(name) = &callee.kind {
+                called.insert(name.clone());
+            }
+            collect_expr_calls(callee, defined, called);
+            for arg in args {
+                collect_expr_calls(&arg.value, defined, called);
+            }
+        }
+        ExprKind::MethodCall { object, args, .. } => {
+            collect_expr_calls(object, defined, called);
+            for arg in args {
+                collect_expr_calls(&arg.value, defined, called);
+            }
+        }
+        ExprKind::Binary { left, right, .. } => {
+            collect_expr_calls(left, defined, called);
+            collect_expr_calls(right, defined, called);
+        }
+        ExprKind::Unary { operand, .. } => {
+            collect_expr_calls(operand, defined, called);
+        }
+        ExprKind::If { condition, then_block, else_branch } => {
+            collect_expr_calls(condition, defined, called);
+            for stmt in &then_block.stmts {
+                if let StmtKind::Expr { expr } = &stmt.kind {
+                    collect_expr_calls(expr, defined, called);
+                }
+            }
+            if let Some(eb) = else_branch {
+                match eb {
+                    ElseBranch::Block(b) => {
+                        for stmt in &b.stmts {
+                            if let StmtKind::Expr { expr } = &stmt.kind {
+                                collect_expr_calls(expr, defined, called);
+                            }
+                        }
+                    }
+                    ElseBranch::ElseIf(e) => collect_expr_calls(e, defined, called),
+                }
+            }
+        }
+        ExprKind::Match { subject, arms } => {
+            collect_expr_calls(subject, defined, called);
+            for arm in arms {
+                collect_expr_calls(&arm.body, defined, called);
+            }
+        }
+        ExprKind::Block(block) => {
+            for stmt in &block.stmts {
+                if let StmtKind::Expr { expr } = &stmt.kind {
+                    collect_expr_calls(expr, defined, called);
+                }
+            }
+        }
+        ExprKind::Array(items) => {
+            for item in items {
+                collect_expr_calls(item, defined, called);
+            }
+        }
+        ExprKind::Index { object, index } => {
+            collect_expr_calls(object, defined, called);
+            collect_expr_calls(index, defined, called);
+        }
+        ExprKind::FieldAccess { object, .. } => {
+            collect_expr_calls(object, defined, called);
+        }
+        ExprKind::Assign { target, value } => {
+            collect_expr_calls(target, defined, called);
+            collect_expr_calls(value, defined, called);
+        }
+        ExprKind::Closure { body, .. } => {
+            for stmt in body {
+                if let StmtKind::Expr { expr } = &stmt.kind {
+                    collect_expr_calls(expr, defined, called);
+                }
+            }
+        }
+        ExprKind::Try(inner) | ExprKind::Await(inner) | ExprKind::Cast { expr: inner, .. } => {
+            collect_expr_calls(inner, defined, called);
+        }
+        ExprKind::StructLit { fields, .. } => {
+            for field in fields {
+                collect_expr_calls(&field.value, defined, called);
+            }
+        }
+        ExprKind::Interpolation(parts) => {
+            for part in parts {
+                match part {
+                    StringPart::Expr(e) => collect_expr_calls(e, defined, called),
+                    StringPart::Lit(_) => {}
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
+// ── nixe audit ──────────────────────────────────────────────────────────────
+
+/// Extract a named string argument from @legal annotation args.
+fn extract_legal_arg(args: &[nixe::ast::AnnotationArg], name: &str) -> Option<String> {
+    for arg in args {
+        if arg.name == name {
+            return match &arg.value.kind {
+                nixe::ast::ExprKind::StringLit(s) => Some(s.clone()),
+                nixe::ast::ExprKind::DotIdent(s) => Some(s.clone()),
+                nixe::ast::ExprKind::BoolLit(b) => Some(b.to_string()),
+                nixe::ast::ExprKind::IntLit(n) => Some(n.to_string()),
+                nixe::ast::ExprKind::Ident(s) => Some(s.clone()),
+                _ => None,
+            };
+        }
+    }
+    None
+}
+
+/// Extract jurisdiction list from @legal args (handles both single value and array).
+fn extract_jurisdictions(args: &[nixe::ast::AnnotationArg]) -> Vec<String> {
+    for arg in args {
+        if arg.name == "jurisdiction" {
+            match &arg.value.kind {
+                nixe::ast::ExprKind::DotIdent(s) => return vec![s.clone()],
+                nixe::ast::ExprKind::Array(items) => {
+                    return items.iter().filter_map(|e| {
+                        match &e.kind {
+                            nixe::ast::ExprKind::DotIdent(s) => Some(s.clone()),
+                            nixe::ast::ExprKind::Ident(s) => Some(s.clone()),
+                            _ => None,
+                        }
+                    }).collect();
+                }
+                _ => {}
+            }
+        }
+    }
+    Vec::new()
+}
+
+/// Audit entry for a single @legal-annotated function.
+struct AuditEntry {
+    function: String,
+    basis: String,
+    purpose: String,
+    personal_data: bool,
+    jurisdictions: Vec<String>,
+    retain_for: Option<String>,
+    robots_txt: Option<String>,
+    rate_limit: Option<String>,
+    is_network: bool,
+    is_agent: bool,
+    browser_operations: Vec<String>,
+}
+
+fn run_audit(
+    program: &nixe::ast::Program,
+    env: &nixe::typeck::TypeEnv,
+    filename: &str,
+    format: &str,
+    jurisdiction_filter: Option<&str>,
+    errors: usize,
+    warnings: usize,
+    browser_audit: &[nixe::legal_pass::BrowserAuditEntry],
+) {
+    // Collect all functions and their @legal annotations
+    let mut entries: Vec<AuditEntry> = Vec::new();
+    let mut total_fns = 0usize;
+    let mut unannotated_network_fns: Vec<String> = Vec::new();
+
+    for item in &program.items {
+        if let nixe::ast::Item::Fn(f) = item {
+            total_fns += 1;
+            let is_network = env.network_functions.contains(&f.name);
+            let is_agent = f.annotations.iter().any(|a| a.name == "agent_task");
+
+            if let Some(legal) = f.annotations.iter().find(|a| a.name == "legal") {
+                let basis = extract_legal_arg(&legal.args, "basis")
+                    .unwrap_or_else(|| "unspecified".into());
+                let purpose = extract_legal_arg(&legal.args, "purpose")
+                    .unwrap_or_else(|| "unspecified".into());
+                let personal_data = extract_legal_arg(&legal.args, "personal_data")
+                    .map(|v| v == "true")
+                    .unwrap_or(false);
+                let jurisdictions = extract_jurisdictions(&legal.args);
+                let retain_for = extract_legal_arg(&legal.args, "retain_for");
+                let robots_txt = extract_legal_arg(&legal.args, "robots_txt");
+                let rate_limit = extract_legal_arg(&legal.args, "rate_limit");
+
+                // Find browser operations for this function from the legal pass audit data
+                let browser_ops: Vec<String> = browser_audit.iter()
+                    .find(|e| e.function_name == f.name)
+                    .map(|e| e.browser_ops.clone())
+                    .unwrap_or_default();
+
+                entries.push(AuditEntry {
+                    function: f.name.clone(),
+                    basis,
+                    purpose,
+                    personal_data,
+                    jurisdictions,
+                    retain_for,
+                    robots_txt,
+                    rate_limit,
+                    is_network,
+                    is_agent,
+                    browser_operations: browser_ops,
+                });
+            } else if is_network {
+                unannotated_network_fns.push(f.name.clone());
+            }
+        }
+    }
+
+    // Apply jurisdiction filter
+    let filtered_entries: Vec<&AuditEntry> = if let Some(jur) = jurisdiction_filter {
+        entries.iter().filter(|e| {
+            e.jurisdictions.is_empty() || e.jurisdictions.iter().any(|j| j == jur)
+        }).collect()
+    } else {
+        entries.iter().collect()
+    };
+
+    let status = if errors == 0 { "COMPLIANT" } else { "NON-COMPLIANT" };
+
+    if format == "json" {
+        // JSON output
+        let mut json = String::from("{\n");
+        json.push_str(&format!("  \"file\": \"{filename}\",\n"));
+        json.push_str(&format!("  \"timestamp\": \"{}\",\n", chrono_stub()));
+        json.push_str(&format!("  \"nixe_version\": \"0.1.0\",\n"));
+        json.push_str(&format!("  \"total_functions\": {total_fns},\n"));
+        json.push_str(&format!("  \"annotated_functions\": {},\n", entries.len()));
+        json.push_str(&format!("  \"network_functions\": {},\n", env.network_functions.len()));
+        json.push_str(&format!("  \"errors\": {errors},\n"));
+        json.push_str(&format!("  \"warnings\": {warnings},\n"));
+        json.push_str(&format!("  \"compliance_status\": \"{status}\",\n"));
+
+        if !unannotated_network_fns.is_empty() {
+            let names: Vec<String> = unannotated_network_fns.iter()
+                .map(|n| format!("\"{n}\""))
+                .collect();
+            json.push_str(&format!("  \"unannotated_network_functions\": [{}],\n", names.join(", ")));
+        }
+
+        json.push_str("  \"functions\": [\n");
+        for (i, entry) in filtered_entries.iter().enumerate() {
+            json.push_str("    {\n");
+            json.push_str(&format!("      \"function\": \"{}\",\n", entry.function));
+            json.push_str(&format!("      \"legal_basis\": \"{}\",\n", entry.basis));
+            json.push_str(&format!("      \"purpose\": \"{}\",\n", entry.purpose));
+            json.push_str(&format!("      \"personal_data\": {},\n", entry.personal_data));
+            let jur_json: Vec<String> = entry.jurisdictions.iter()
+                .map(|j| format!("\"{j}\""))
+                .collect();
+            json.push_str(&format!("      \"jurisdiction\": [{}],\n", jur_json.join(", ")));
+            if let Some(ref r) = entry.retain_for {
+                json.push_str(&format!("      \"retain_for\": \"{r}\",\n"));
+            }
+            if let Some(ref r) = entry.robots_txt {
+                json.push_str(&format!("      \"robots_txt\": \"{r}\",\n"));
+            }
+            if let Some(ref r) = entry.rate_limit {
+                json.push_str(&format!("      \"rate_limit\": \"{r}\",\n"));
+            }
+            json.push_str(&format!("      \"is_network\": {},\n", entry.is_network));
+            json.push_str(&format!("      \"is_agent\": {},\n", entry.is_agent));
+            if !entry.browser_operations.is_empty() {
+                let ops_json: Vec<String> = entry.browser_operations.iter()
+                    .map(|o| format!("\"{o}\""))
+                    .collect();
+                json.push_str(&format!("      \"browser_operations\": [{}]\n", ops_json.join(", ")));
+            } else {
+                json.push_str("      \"browser_operations\": []\n");
+            }
+            json.push_str(if i + 1 < filtered_entries.len() { "    },\n" } else { "    }\n" });
+        }
+        json.push_str("  ]\n");
+        json.push_str("}");
+        println!("{json}");
+    } else {
+        // Text output
+        println!("nixe audit: {filename}");
+        println!("────────────────────────────────────────────");
+        println!("  functions:       {total_fns}");
+        println!("  @legal:          {}", entries.len());
+        println!("  network fns:     {}", env.network_functions.len());
+        println!("  errors:          {errors}");
+        println!("  warnings:        {warnings}");
+
+        if let Some(jur) = jurisdiction_filter {
+            println!("  jurisdiction:    {jur} (filtered)");
+        }
+
+        if !filtered_entries.is_empty() {
+            println!();
+            println!("  Annotated Functions:");
+            println!("  ────────────────────────────────────────");
+            for entry in &filtered_entries {
+                println!("    {} {}", if errors == 0 { "✓" } else { "●" }, entry.function);
+                println!("      basis:         {}", entry.basis);
+                println!("      purpose:       {}", entry.purpose);
+                println!("      personal_data: {}", entry.personal_data);
+                if !entry.jurisdictions.is_empty() {
+                    println!("      jurisdiction:  {}", entry.jurisdictions.join(", "));
+                }
+                if let Some(ref r) = entry.retain_for {
+                    println!("      retain_for:    {r}");
+                }
+                if let Some(ref r) = entry.robots_txt {
+                    println!("      robots_txt:    {r}");
+                }
+                if let Some(ref r) = entry.rate_limit {
+                    println!("      rate_limit:    {r}");
+                }
+                if entry.is_agent {
+                    println!("      agent_task:    yes");
+                }
+                if !entry.browser_operations.is_empty() {
+                    // Count each operation type
+                    let mut op_counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+                    for op in &entry.browser_operations {
+                        *op_counts.entry(op.as_str()).or_insert(0) += 1;
+                    }
+                    let ops_str: Vec<String> = op_counts.iter()
+                        .map(|(op, count)| {
+                            if *count == 1 { op.to_string() } else { format!("{op} ({count} calls)") }
+                        })
+                        .collect();
+                    println!("      browser ops:   {}", ops_str.join(", "));
+                }
+            }
+        }
+
+        if !unannotated_network_fns.is_empty() {
+            println!();
+            println!("  Unannotated Network Functions:");
+            println!("  ────────────────────────────────────────");
+            for name in &unannotated_network_fns {
+                println!("    ✗ {name}  (missing @legal annotation)");
+            }
+        }
+
+        println!();
+        if errors == 0 {
+            println!("  ✓ COMPLIANT");
+        } else {
+            println!("  ✗ NON-COMPLIANT ({errors} violation(s))");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// Stub for ISO 8601 timestamp (avoids chrono dependency).
+fn chrono_stub() -> String {
+    // Use system time formatted as ISO 8601
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    // Simple epoch → approximate ISO format
+    let days = now / 86400;
+    let years = 1970 + days / 365;
+    let remaining_days = days % 365;
+    let month = remaining_days / 30 + 1;
+    let day = remaining_days % 30 + 1;
+    let secs_today = now % 86400;
+    let hours = secs_today / 3600;
+    let minutes = (secs_today % 3600) / 60;
+    let seconds = secs_today % 60;
+    format!("{years:04}-{month:02}-{day:02}T{hours:02}:{minutes:02}:{seconds:02}Z")
+}
+
+// ── nixe test ────────────────────────────────────────────────────────────────
+
+fn run_tests(path: &PathBuf, filter: Option<&str>) -> anyhow::Result<()> {
+    use std::time::Instant;
+
+    // Discover test files
+    let mut test_files: Vec<PathBuf> = Vec::new();
+    if path.is_file() {
+        test_files.push(path.clone());
+    } else if path.is_dir() {
+        discover_test_files(path, &mut test_files)?;
+    } else {
+        // Try tests/ directory
+        let tests_dir = PathBuf::from("tests");
+        if tests_dir.is_dir() {
+            discover_test_files(&tests_dir, &mut test_files)?;
+        } else {
+            anyhow::bail!("no test files found at '{}'", path.display());
+        }
+    }
+
+    if test_files.is_empty() {
+        println!("no test files found");
+        return Ok(());
+    }
+
+    test_files.sort();
+
+    let start = Instant::now();
+    let mut passed = 0u32;
+    let mut failed = 0u32;
+    let mut skipped = 0u32;
+    let mut failures: Vec<(String, String)> = Vec::new();
+
+    println!();
+    println!("running {} test file(s)", test_files.len());
+    println!();
+
+    for file in &test_files {
+        let source = std::fs::read_to_string(file)?;
+        let filename = file.display().to_string();
+
+        // Parse
+        let (tokens, lex_errors) = nixe::lexer::tokenize(&source);
+        if !lex_errors.is_empty() {
+            println!("  SKIP {filename} (lex errors)");
+            skipped += 1;
+            continue;
+        }
+
+        let program = match nixe::parser::Parser::parse(tokens) {
+            Ok(p) => p,
+            Err(_) => {
+                println!("  SKIP {filename} (parse error)");
+                skipped += 1;
+                continue;
+            }
+        };
+
+        // Find test functions: fn test_*() or fn *_test()
+        let test_fns: Vec<&nixe::ast::FnDecl> = program.items.iter().filter_map(|item| {
+            if let nixe::ast::Item::Fn(f) = item {
+                let is_test = f.name.starts_with("test_") || f.name.ends_with("_test");
+                if is_test {
+                    // Apply filter if provided
+                    if let Some(filter_str) = filter {
+                        if f.name.contains(filter_str) {
+                            return Some(f);
+                        }
+                        return None;
+                    }
+                    return Some(f);
+                }
+            }
+            None
+        }).collect();
+
+        if test_fns.is_empty() {
+            // Also run main() as a test if no test functions found
+            let has_main = program.items.iter().any(|item| {
+                matches!(item, nixe::ast::Item::Fn(f) if f.name == "main")
+            });
+            if has_main {
+                let mut interp = Interpreter::new();
+                match interp.run(&program) {
+                    Ok(_) => {
+                        println!("  PASS {filename}");
+                        passed += 1;
+                    }
+                    Err(e) => {
+                        println!("  FAIL {filename}");
+                        println!("       {e}");
+                        failed += 1;
+                        failures.push((filename.clone(), e.to_string()));
+                    }
+                }
+            }
+            continue;
+        }
+
+        // Register all declarations, then call each test function individually
+        let mut interp = Interpreter::new();
+        if let Err(e) = interp.register(&program) {
+            println!("  SKIP {filename} (registration error: {e})");
+            skipped += 1;
+            continue;
+        }
+
+        for test_fn in &test_fns {
+            let test_name = format!("{filename}::{}", test_fn.name);
+
+            match interp.call_fn(&test_fn.name) {
+                Ok(_) => {
+                    println!("  PASS {test_name}");
+                    passed += 1;
+                }
+                Err(e) => {
+                    let err_str = e.to_string();
+                    println!("  FAIL {test_name}");
+                    println!("       {err_str}");
+                    failed += 1;
+                    failures.push((test_name, err_str));
+                }
+            }
+        }
+    }
+
+    let elapsed = start.elapsed();
+    println!();
+
+    if !failures.is_empty() {
+        println!("failures:");
+        for (name, err) in &failures {
+            println!("  {name}: {err}");
+        }
+        println!();
+    }
+
+    let status = if failed == 0 { "ok" } else { "FAILED" };
+    println!(
+        "test result: {status}. {passed} passed; {failed} failed; {skipped} skipped; finished in {:.2}s",
+        elapsed.as_secs_f64()
+    );
+
+    if failed > 0 {
+        std::process::exit(1);
+    }
+
+    Ok(())
+}
+
+fn discover_test_files(dir: &PathBuf, files: &mut Vec<PathBuf>) -> anyhow::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.is_dir() {
+            discover_test_files(&path, files)?;
+        } else if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+            if name.ends_with("_test.nx") || name.ends_with(".test.nx") || name.starts_with("test_") {
+                files.push(path);
+            }
+        }
+    }
+    Ok(())
+}
+
+// ── nixe doc ─────────────────────────────────────────────────────────────────
+
+fn run_doc(
+    program: &nixe::ast::Program,
+    filename: &str,
+    format: &str,
+) {
+    use nixe::ast::*;
+
+    struct DocEntry {
+        kind: String,
+        name: String,
+        signature: String,
+        annotations: Vec<String>,
+        fields: Vec<String>,
+        methods: Vec<String>,
+        variants: Vec<String>,
+    }
+
+    let mut entries: Vec<DocEntry> = Vec::new();
+
+    for item in &program.items {
+        match item {
+            Item::Fn(f) => {
+                let params: Vec<String> = f.params.iter().map(|p| {
+                    format!("{}: {}", p.name, format_type_expr(&p.ty))
+                }).collect();
+                let ret = f.return_type.as_ref()
+                    .map(|t| format!(" -> {}", format_type_expr(t)))
+                    .unwrap_or_default();
+                let generics = if f.type_params.is_empty() {
+                    String::new()
+                } else {
+                    format!("<{}>", f.type_params.join(", "))
+                };
+                let async_prefix = if f.is_async { "async " } else { "" };
+                let annots: Vec<String> = f.annotations.iter().map(|a| {
+                    format!("@{}", a.name)
+                }).collect();
+
+                entries.push(DocEntry {
+                    kind: "function".to_string(),
+                    name: f.name.clone(),
+                    signature: format!("{async_prefix}fn {}{generics}({}){ret}", f.name, params.join(", ")),
+                    annotations: annots,
+                    fields: Vec::new(),
+                    methods: Vec::new(),
+                    variants: Vec::new(),
+                });
+            }
+            Item::Struct(s) => {
+                let generics = if s.type_params.is_empty() {
+                    String::new()
+                } else {
+                    format!("<{}>", s.type_params.join(", "))
+                };
+                let fields: Vec<String> = s.fields.iter().map(|f| {
+                    let default = f.default.as_ref().map(|_| " = ...").unwrap_or("");
+                    format!("  {}: {}{}", f.name, format_type_expr(&f.ty), default)
+                }).collect();
+
+                entries.push(DocEntry {
+                    kind: "struct".to_string(),
+                    name: s.name.clone(),
+                    signature: format!("struct {}{generics}", s.name),
+                    annotations: Vec::new(),
+                    fields,
+                    methods: Vec::new(),
+                    variants: Vec::new(),
+                });
+            }
+            Item::Enum(e) => {
+                let generics = if e.type_params.is_empty() {
+                    String::new()
+                } else {
+                    format!("<{}>", e.type_params.join(", "))
+                };
+                let variants: Vec<String> = e.variants.iter().map(|v| {
+                    if v.fields.is_empty() {
+                        format!("  {}", v.name)
+                    } else {
+                        let fields: Vec<String> = v.fields.iter().map(|f| {
+                            format!("{}: {}", f.name, format_type_expr(&f.ty))
+                        }).collect();
+                        format!("  {}({})", v.name, fields.join(", "))
+                    }
+                }).collect();
+
+                entries.push(DocEntry {
+                    kind: "enum".to_string(),
+                    name: e.name.clone(),
+                    signature: format!("enum {}{generics}", e.name),
+                    annotations: Vec::new(),
+                    fields: Vec::new(),
+                    methods: Vec::new(),
+                    variants,
+                });
+            }
+            Item::Impl(imp) => {
+                // Add methods to the struct entry if it exists, otherwise create one
+                let methods: Vec<String> = imp.methods.iter().map(|m| {
+                    let params: Vec<String> = m.params.iter().map(|p| {
+                        format!("{}: {}", p.name, format_type_expr(&p.ty))
+                    }).collect();
+                    let ret = m.return_type.as_ref()
+                        .map(|t| format!(" -> {}", format_type_expr(t)))
+                        .unwrap_or_default();
+                    format!("  fn {}({}){ret}", m.name, params.join(", "))
+                }).collect();
+
+                if let Some(entry) = entries.iter_mut().find(|e| e.name == imp.target) {
+                    entry.methods.extend(methods);
+                } else {
+                    entries.push(DocEntry {
+                        kind: "impl".to_string(),
+                        name: imp.target.clone(),
+                        signature: format!("impl {}", imp.target),
+                        annotations: Vec::new(),
+                        fields: Vec::new(),
+                        methods,
+                        variants: Vec::new(),
+                    });
+                }
+            }
+            Item::Const(c) => {
+                let ty = c.ty.as_ref()
+                    .map(|t| format!(": {}", format_type_expr(t)))
+                    .unwrap_or_default();
+                entries.push(DocEntry {
+                    kind: "const".to_string(),
+                    name: c.name.clone(),
+                    signature: format!("const {}{ty}", c.name),
+                    annotations: Vec::new(),
+                    fields: Vec::new(),
+                    methods: Vec::new(),
+                    variants: Vec::new(),
+                });
+            }
+            Item::TypeAlias(t) => {
+                let qualifier = match t.qualifier {
+                    Some(TypeQualifier::Private) => "private ",
+                    Some(TypeQualifier::Secret) => "secret ",
+                    None => "",
+                };
+                entries.push(DocEntry {
+                    kind: "type".to_string(),
+                    name: t.name.clone(),
+                    signature: format!("type {} = {}{}", t.name, qualifier, format_type_expr(&t.ty)),
+                    annotations: Vec::new(),
+                    fields: Vec::new(),
+                    methods: Vec::new(),
+                    variants: Vec::new(),
+                });
+            }
+            Item::Import(i) => {
+                entries.push(DocEntry {
+                    kind: "import".to_string(),
+                    name: i.path.join("."),
+                    signature: format!("import {}", i.path.join(".")),
+                    annotations: Vec::new(),
+                    fields: Vec::new(),
+                    methods: Vec::new(),
+                    variants: Vec::new(),
+                });
+            }
+        }
+    }
+
+    match format {
+        "json" => {
+            println!("{{");
+            println!("  \"file\": \"{filename}\",");
+            println!("  \"items\": [");
+            for (i, entry) in entries.iter().enumerate() {
+                let comma = if i + 1 < entries.len() { "," } else { "" };
+                println!("    {{");
+                println!("      \"kind\": \"{}\",", entry.kind);
+                println!("      \"name\": \"{}\",", entry.name);
+                println!("      \"signature\": \"{}\",", entry.signature.replace('"', "\\\""));
+                if !entry.annotations.is_empty() {
+                    println!("      \"annotations\": {:?},", entry.annotations);
+                }
+                if !entry.fields.is_empty() {
+                    println!("      \"fields\": [");
+                    for (j, f) in entry.fields.iter().enumerate() {
+                        let fc = if j + 1 < entry.fields.len() { "," } else { "" };
+                        println!("        \"{}\"{fc}", f.trim().replace('"', "\\\""));
+                    }
+                    println!("      ],");
+                }
+                if !entry.variants.is_empty() {
+                    println!("      \"variants\": [");
+                    for (j, v) in entry.variants.iter().enumerate() {
+                        let vc = if j + 1 < entry.variants.len() { "," } else { "" };
+                        println!("        \"{}\"{vc}", v.trim().replace('"', "\\\""));
+                    }
+                    println!("      ],");
+                }
+                if !entry.methods.is_empty() {
+                    println!("      \"methods\": [");
+                    for (j, m) in entry.methods.iter().enumerate() {
+                        let mc = if j + 1 < entry.methods.len() { "," } else { "" };
+                        println!("        \"{}\"{mc}", m.trim().replace('"', "\\\""));
+                    }
+                    println!("      ],");
+                }
+                println!("    }}{comma}");
+            }
+            println!("  ]");
+            println!("}}");
+        }
+        "html" => {
+            println!("<!DOCTYPE html>");
+            println!("<html><head><title>Nixe Documentation — {filename}</title>");
+            println!("<style>");
+            println!("body {{ font-family: 'Segoe UI', system-ui, sans-serif; max-width: 800px; margin: 40px auto; padding: 0 20px; }}");
+            println!("h1 {{ color: #1a1a1a; border-bottom: 2px solid #333; padding-bottom: 10px; }}");
+            println!("h2 {{ color: #2a2a2a; margin-top: 30px; }}");
+            println!(".sig {{ background: #f4f4f4; padding: 8px 12px; border-radius: 4px; font-family: 'Cascadia Code', monospace; }}");
+            println!(".kind {{ color: #666; font-size: 0.85em; text-transform: uppercase; }}");
+            println!(".field, .method, .variant {{ margin-left: 20px; font-family: monospace; }}");
+            println!(".annotation {{ color: #0066cc; font-style: italic; }}");
+            println!("</style></head><body>");
+            println!("<h1>Documentation: {filename}</h1>");
+            for entry in &entries {
+                println!("<h2><span class=\"kind\">{}</span> {}</h2>", entry.kind, entry.name);
+                println!("<div class=\"sig\"><code>{}</code></div>", entry.signature);
+                for a in &entry.annotations {
+                    println!("<div class=\"annotation\">{a}</div>");
+                }
+                if !entry.fields.is_empty() {
+                    println!("<h3>Fields</h3>");
+                    for f in &entry.fields {
+                        println!("<div class=\"field\"><code>{}</code></div>", f.trim());
+                    }
+                }
+                if !entry.variants.is_empty() {
+                    println!("<h3>Variants</h3>");
+                    for v in &entry.variants {
+                        println!("<div class=\"variant\"><code>{}</code></div>", v.trim());
+                    }
+                }
+                if !entry.methods.is_empty() {
+                    println!("<h3>Methods</h3>");
+                    for m in &entry.methods {
+                        println!("<div class=\"method\"><code>{}</code></div>", m.trim());
+                    }
+                }
+            }
+            println!("</body></html>");
+        }
+        _ => {
+            // Text format (default)
+            println!("╔══════════════════════════════════════════════════════╗");
+            println!("║  Nixe Documentation — {filename:<30} ║");
+            println!("╚══════════════════════════════════════════════════════╝");
+            println!();
+            for entry in &entries {
+                println!("── {} ──────────────────────────────────", entry.kind.to_uppercase());
+                println!("  {}", entry.signature);
+                for a in &entry.annotations {
+                    println!("  {a}");
+                }
+                if !entry.fields.is_empty() {
+                    println!("  Fields:");
+                    for f in &entry.fields {
+                        println!("  {f}");
+                    }
+                }
+                if !entry.variants.is_empty() {
+                    println!("  Variants:");
+                    for v in &entry.variants {
+                        println!("  {v}");
+                    }
+                }
+                if !entry.methods.is_empty() {
+                    println!("  Methods:");
+                    for m in &entry.methods {
+                        println!("  {m}");
+                    }
+                }
+                println!();
+            }
+            println!("{} items documented.", entries.len());
+        }
+    }
+}
+
+fn format_type_expr(ty: &nixe::ast::TypeExpr) -> String {
+    use nixe::ast::TypeExprKind;
+    match &ty.kind {
+        TypeExprKind::Named(name) => name.clone(),
+        TypeExprKind::Generic { name, args } => {
+            let args_str: Vec<String> = args.iter().map(format_type_expr).collect();
+            format!("{name}<{}>", args_str.join(", "))
+        }
+        TypeExprKind::Slice(inner) => format!("[]{}", format_type_expr(inner)),
+        TypeExprKind::Optional(inner) => format!("{}?", format_type_expr(inner)),
+        TypeExprKind::Tuple(elems) => {
+            let parts: Vec<String> = elems.iter().map(format_type_expr).collect();
+            format!("({})", parts.join(", "))
+        }
+        TypeExprKind::Function { params, return_type } => {
+            let params_str: Vec<String> = params.iter().map(format_type_expr).collect();
+            format!("fn({}) -> {}", params_str.join(", "), format_type_expr(return_type))
+        }
+    }
+}
