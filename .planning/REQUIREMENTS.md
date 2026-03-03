@@ -26,11 +26,11 @@ Requirements for v0.2 release. Each maps to roadmap phases.
 ### Browser — Structured Extraction
 
 - [x] **BREX-01**: CSS selector queries return typed element handles
-- [ ] **BREX-02**: XPath selector queries return typed element handles
-- [ ] **BREX-03**: Element text content, attributes, and inner HTML extractable without JS eval
-- [ ] **BREX-04**: Selector chaining (nested selectors within element scope)
-- [ ] **BREX-05**: `select_all` returns typed array of element handles
-- [ ] **BREX-06**: Element visibility, bounding box, and computed styles accessible
+- [x] **BREX-02**: XPath selector queries return typed element handles
+- [x] **BREX-03**: Element text content, attributes, and inner HTML extractable without JS eval
+- [x] **BREX-04**: Selector chaining (nested selectors within element scope)
+- [x] **BREX-05**: `select_all` returns typed array of element handles
+- [x] **BREX-06**: Element visibility, bounding box, and computed styles accessible
 
 ### Browser — Stealth & Anti-Detection
 
@@ -114,7 +114,7 @@ Requirements for v0.2 release. Each maps to roadmap phases.
 
 ### Browser — Trace & Debug
 
-- [ ] **BRTD-01**: Headless mode (default) and headful mode switching
+- [x] **BRTD-01**: Headless mode (default) and headful mode switching
 - [ ] **BRTD-02**: Trace recording (actions, screenshots, network) for replay
 - [ ] **BRTD-03**: Built-in trace viewer for debugging recorded sessions
 
@@ -318,12 +318,12 @@ Deferred to future releases. Tracked but not in current roadmap.
 | BRPI-08 | Phase 2 | Pending |
 | BRPI-09 | Phase 2 | Pending |
 | BREX-01 | Phase 1 | Complete |
-| BREX-02 | Phase 2 | Pending |
-| BREX-03 | Phase 2 | Pending |
-| BREX-04 | Phase 2 | Pending |
-| BREX-05 | Phase 2 | Pending |
-| BREX-06 | Phase 2 | Pending |
-| BRTD-01 | Phase 2 | Pending |
+| BREX-02 | Phase 2 | Complete |
+| BREX-03 | Phase 2 | Complete |
+| BREX-04 | Phase 2 | Complete |
+| BREX-05 | Phase 2 | Complete |
+| BREX-06 | Phase 2 | Complete |
+| BRTD-01 | Phase 2 | Complete |
 | BRST-01 | Phase 3 | Pending |
 | BRST-02 | Phase 3 | Pending |
 | BRST-03 | Phase 3 | Pending |

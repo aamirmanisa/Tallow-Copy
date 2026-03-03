@@ -5,36 +5,37 @@
 See: .planning/PROJECT.md (updated 2026-03-03)
 
 **Core value:** Privacy, legal compliance, and AI safety enforced at compile time — not bolted on after.
-**Current focus:** Phase 1: Browser Foundation
+**Current focus:** Phase 2: Browser Core Interaction
 
 ## Current Position
 
-Phase: 1 of 10 (Browser Foundation)
-Plan: 3 of 3 in current phase
-Status: Phase Complete
-Last activity: 2026-03-03 — Completed 01-03-PLAN.md (Browser @legal enforcement, robots.txt, rate limiting, retry)
+Phase: 2 of 10 (Browser Core Interaction)
+Plan: 1 of 3 in current phase
+Status: In Progress
+Last activity: 2026-03-03 — Completed 02-01-PLAN.md (XPath, selector chaining, computed styles, headless/headful)
 
-Progress: [███░░░░░░░] 10%
+Progress: [████░░░░░░] 13%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 3
-- Average duration: 11.3min
-- Total execution time: 0.57 hours
+- Total plans completed: 4
+- Average duration: 9.5min
+- Total execution time: 0.63 hours
 
 **By Phase:**
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
 | 01-browser-foundation | 3/3 | 34min | 11.3min |
+| 02-browser-core-interaction | 1/3 | 4min | 4min |
 
 **Recent Trend:**
-- Last 5 plans: 9min, 12min, 13min
-- Trend: Consistent
+- Last 5 plans: 9min, 12min, 13min, 4min
+- Trend: Accelerating
 
 *Updated after each plan completion*
-| Phase 01 P03 | 13min | 2 tasks | 9 files |
+| Phase 02 P01 | 4min | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -58,6 +59,10 @@ Recent decisions affecting current work:
 - 01-03: Exponential backoff with +/- 10% jitter to prevent thundering herd
 - 01-03: is_retryable: NavigationError::Timeout retryable, DnsFailure/SslError/ConnectionRefused not
 - [Phase 01]: Browser methods detected as network-touching in typeck via static method name list
+- 02-01: escape_js_string made pub(crate) for reuse in element.rs
+- 02-01: call_function_on_ref as separate helper (returnByValue:false) for remote object references
+- 02-01: --disable-gpu moved inside headless conditional
+- 02-01: computed_styles batch version uses single JS call returning object literal
 
 ### Pending Todos
 
@@ -70,5 +75,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-03-03
-Stopped at: Completed 01-03-PLAN.md (Browser @legal enforcement, robots.txt, rate limiting, retry)
+Stopped at: Completed 02-01-PLAN.md (XPath, selector chaining, computed styles, headless/headful)
 Resume file: None
