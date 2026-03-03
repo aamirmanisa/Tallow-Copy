@@ -59,10 +59,10 @@ Requirements for v0.2 release. Each maps to roadmap phases.
 
 ### Browser — Session & Storage
 
-- [ ] **BRSS-01**: Cookie import/export per browser context
-- [ ] **BRSS-02**: Session persistence to SQLite with PQC encryption
-- [ ] **BRSS-03**: Session restore from encrypted storage
-- [ ] **BRSS-04**: localStorage and sessionStorage accessible per context
+- [x] **BRSS-01**: Cookie import/export per browser context
+- [x] **BRSS-02**: Session persistence to SQLite with PQC encryption
+- [x] **BRSS-03**: Session restore from encrypted storage
+- [x] **BRSS-04**: localStorage and sessionStorage accessible per context
 
 ### Browser — Page Interaction
 
@@ -340,10 +340,10 @@ Deferred to future releases. Tracked but not in current roadmap.
 | BREN-03 | Phase 3 | Complete |
 | BREN-04 | Phase 3 | Complete |
 | BREN-05 | Phase 3 | Complete |
-| BRSS-01 | Phase 4 | Pending |
-| BRSS-02 | Phase 4 | Pending |
-| BRSS-03 | Phase 4 | Pending |
-| BRSS-04 | Phase 4 | Pending |
+| BRSS-01 | Phase 4 | Complete |
+| BRSS-02 | Phase 4 | Complete |
+| BRSS-03 | Phase 4 | Complete |
+| BRSS-04 | Phase 4 | Complete |
 | BRPL-01 | Phase 4 | Pending |
 | BRPL-02 | Phase 4 | Pending |
 | BRPL-03 | Phase 4 | Pending |

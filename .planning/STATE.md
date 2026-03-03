@@ -5,23 +5,23 @@
 See: .planning/PROJECT.md (updated 2026-03-03)
 
 **Core value:** Privacy, legal compliance, and AI safety enforced at compile time — not bolted on after.
-**Current focus:** Phase 3: Browser Stealth & Network (COMPLETE)
+**Current focus:** Phase 4: Browser Sessions, Pools & Advanced
 
 ## Current Position
 
-Phase: 3 of 10 (Browser Stealth & Network)
-Plan: 3 of 3 in current phase
-Status: Phase Complete
-Last activity: 2026-03-03 — Completed 03-03-PLAN.md (environment spoofing + WebSocket monitoring/modification)
+Phase: 4 of 10 (Browser Sessions, Pools & Advanced)
+Plan: 1 of 5 in current phase
+Status: In Progress
+Last activity: 2026-03-03 — Completed 04-01-PLAN.md (browser session persistence)
 
-Progress: [████████░░] 30%
+Progress: [██████████░░░░░░░░░░] 40%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 9
-- Average duration: 9.1min
-- Total execution time: 1.37 hours
+- Total plans completed: 10
+- Average duration: 10.3min
+- Total execution time: 1.72 hours
 
 **By Phase:**
 
@@ -30,9 +30,10 @@ Progress: [████████░░] 30%
 | 01-browser-foundation | 3/3 | 34min | 11.3min |
 | 02-browser-core-interaction | 3/3 | 14min | 4.7min |
 | 03-browser-stealth-network | 3/3 | 47min | 15.7min |
+| 04-browser-sessions-pools-advanced | 1/5 | 21min | 21min |
 
 **Recent Trend:**
-- Last 5 plans: 4min, 6min, 22min, 17min, 8min
+- Last 5 plans: 6min, 22min, 17min, 8min, 21min
 - Trend: Steady
 
 *Updated after each plan completion*
@@ -42,6 +43,7 @@ Progress: [████████░░] 30%
 | Phase 03 P02 | 17min | 2 tasks | 6 files |
 | Phase 03 P03 | 8min | 2 tasks | 3 files |
 | Phase 03 P01 | 22min | 2 tasks | 10 files |
+| Phase 04 P01 | 21min | 2 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -91,6 +93,11 @@ Recent decisions affecting current work:
 - 03-03: set_user_agent uses Network.setUserAgentOverride (not Emulation domain)
 - 03-03: WebSocket modification via JS-level Proxy wrapping constructor (CDP only supports monitoring)
 - 03-03: build_proxy_script as standalone pub fn for testability without CdpClient
+- 04-01: SHA-256 CTR-mode + MAC for authenticated encryption (avoids aes-gcm crate dependency)
+- 04-01: Session cookies identified by expires <= 0 and expires field omitted in CDP setCookie
+- 04-01: DOMStorage.enable called idempotently before every storage operation
+- 04-01: Security origin extracted via url::Url with default port suppression
+- 04-01: Constant-time MAC comparison to prevent timing attacks
 
 ### Pending Todos
 
@@ -103,5 +110,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-03-03
-Stopped at: Completed 03-03-PLAN.md (environment spoofing + WebSocket monitoring/modification) — Phase 03 complete
+Stopped at: Completed 04-01-PLAN.md (browser session persistence)
 Resume file: None
