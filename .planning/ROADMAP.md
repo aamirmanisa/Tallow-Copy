@@ -35,12 +35,12 @@ Decimal phases appear between their surrounding integers in numeric order.
   3. User gets a compile error if a browser function lacks an @legal annotation, and `nixe audit` includes browser operations in its compliance report
   4. Every browser operation returns Result<T> (never panics), timeouts are configurable, and .with_retry() wraps any browser call
   5. Multiple browser contexts run simultaneously with isolated sessions
-**Plans**: TBD
+**Plans**: 3 plans
 
 Plans:
-- [ ] 01-01: CDP protocol client and browser process management
-- [ ] 01-02: Managed Chromium downloads and cross-platform browser paths
-- [ ] 01-03: @legal integration for browser, error handling, and retry wrapper
+- [ ] 01-01-PLAN.md — CDP protocol client, browser process management, page navigation, element auto-waiting, browser contexts
+- [ ] 01-02-PLAN.md — Managed Chromium downloads (CfT), version management, CLI browser commands, cross-platform paths
+- [ ] 01-03-PLAN.md — @legal integration for browser ops, robots.txt checking, rate limiting, .with_retry() wrapper
 
 ### Phase 2: Browser Core Interaction
 **Goal**: Users can interact with web pages through clicks, typing, selectors, and extract structured data — all without raw JavaScript eval
