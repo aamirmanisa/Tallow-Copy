@@ -78,11 +78,11 @@ Requirements for v0.2 release. Each maps to roadmap phases.
 
 ### Browser — Screenshots & Visual
 
-- [ ] **BRVS-01**: Full-page screenshot capture
-- [ ] **BRVS-02**: Element-level screenshot capture
-- [ ] **BRVS-03**: PDF generation from page
-- [ ] **BRVS-04**: Screenshot comparison with pixel diff and threshold
-- [ ] **BRVS-05**: Baseline management for visual regression testing
+- [x] **BRVS-01**: Full-page screenshot capture
+- [x] **BRVS-02**: Element-level screenshot capture
+- [x] **BRVS-03**: PDF generation from page
+- [x] **BRVS-04**: Screenshot comparison with pixel diff and threshold
+- [x] **BRVS-05**: Baseline management for visual regression testing
 
 ### Browser — Pool Management
 
@@ -115,8 +115,8 @@ Requirements for v0.2 release. Each maps to roadmap phases.
 ### Browser — Trace & Debug
 
 - [x] **BRTD-01**: Headless mode (default) and headful mode switching
-- [ ] **BRTD-02**: Trace recording (actions, screenshots, network) for replay
-- [ ] **BRTD-03**: Built-in trace viewer for debugging recorded sessions
+- [x] **BRTD-02**: Trace recording (actions, screenshots, network) for replay
+- [x] **BRTD-03**: Built-in trace viewer for debugging recorded sessions
 
 ### Browser — @legal Integration
 
@@ -360,13 +360,13 @@ Deferred to future releases. Tracked but not in current roadmap.
 | BRCA-01 | Phase 4 | Complete |
 | BRCA-02 | Phase 4 | Complete |
 | BRCA-03 | Phase 4 | Complete |
-| BRVS-01 | Phase 4 | Pending |
-| BRVS-02 | Phase 4 | Pending |
-| BRVS-03 | Phase 4 | Pending |
-| BRVS-04 | Phase 4 | Pending |
-| BRVS-05 | Phase 4 | Pending |
-| BRTD-02 | Phase 4 | Pending |
-| BRTD-03 | Phase 4 | Pending |
+| BRVS-01 | Phase 4 | Complete |
+| BRVS-02 | Phase 4 | Complete |
+| BRVS-03 | Phase 4 | Complete |
+| BRVS-04 | Phase 4 | Complete |
+| BRVS-05 | Phase 4 | Complete |
+| BRTD-02 | Phase 4 | Complete |
+| BRTD-03 | Phase 4 | Complete |
 | BRCG-01 | Phase 5 | Pending |
 | BRCG-02 | Phase 5 | Pending |
 | BRCG-03 | Phase 5 | Pending |

@@ -15,7 +15,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 1: Browser Foundation** - CDP protocol, managed downloads, error handling, and @legal integration for browser operations (completed 2026-03-03)
 - [x] **Phase 2: Browser Core Interaction** - Page interaction, structured extraction, and headless/headful mode switching (completed 2026-03-03)
 - [x] **Phase 3: Browser Stealth & Network** - Anti-detection, network/WebSocket interception, and environment spoofing (completed 2026-03-03)
-- [ ] **Phase 4: Browser Sessions, Pools & Advanced** - Session persistence, browser pools, accessibility, auth, CAPTCHA, visual testing, trace/debug
+- [x] **Phase 4: Browser Sessions, Pools & Advanced** - Session persistence, browser pools, accessibility, auth, CAPTCHA, visual testing, trace/debug (completed 2026-03-03)
 - [ ] **Phase 5: Browser Codegen & Integration** - Compile browser operations to native binary, interpreter support, fetch/browser boundary
 - [ ] **Phase 6: Agent Foundation** - Autonomy levels L1-L5, compile-time safety guarantees, trust/temporal types, constitutions
 - [ ] **Phase 7: Agent Memory & Reasoning** - Cognitive memory system (Brain struct), pluggable reasoning engine
@@ -207,7 +207,7 @@ Note: Phases 1-5 (Browser) and Phase 6 (Agent Foundation) are independent tracks
 | 1. Browser Foundation | 3/3 | Complete    | 2026-03-03 |
 | 2. Browser Core Interaction | 3/3 | Complete    | 2026-03-03 |
 | 3. Browser Stealth & Network | 3/3 | Complete    | 2026-03-03 |
-| 4. Browser Sessions, Pools & Advanced | 3/5 | In Progress | - |
+| 4. Browser Sessions, Pools & Advanced | 3/5 | Complete    | 2026-03-03 |
 | 5. Browser Codegen & Integration | 0/3 | Not started | - |
 | 6. Agent Foundation | 0/5 | Not started | - |
 | 7. Agent Memory & Reasoning | 0/3 | Not started | - |
