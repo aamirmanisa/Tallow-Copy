@@ -289,13 +289,155 @@ Deferred to future releases. Tracked but not in current roadmap.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| — | — | Populated during roadmap creation |
+| BROW-01 | Phase 1 | Pending |
+| BROW-02 | Phase 1 | Pending |
+| BROW-03 | Phase 1 | Pending |
+| BROW-04 | Phase 1 | Pending |
+| BROW-05 | Phase 1 | Pending |
+| BROW-06 | Phase 1 | Pending |
+| BRDL-01 | Phase 1 | Pending |
+| BRDL-02 | Phase 1 | Pending |
+| BRDL-03 | Phase 1 | Pending |
+| BRDL-04 | Phase 1 | Pending |
+| BRLE-01 | Phase 1 | Pending |
+| BRLE-02 | Phase 1 | Pending |
+| BRLE-03 | Phase 1 | Pending |
+| BRLE-04 | Phase 1 | Pending |
+| BRLE-05 | Phase 1 | Pending |
+| BREH-01 | Phase 1 | Pending |
+| BREH-02 | Phase 1 | Pending |
+| BREH-03 | Phase 1 | Pending |
+| BREH-04 | Phase 1 | Pending |
+| BRPI-01 | Phase 2 | Pending |
+| BRPI-02 | Phase 2 | Pending |
+| BRPI-03 | Phase 2 | Pending |
+| BRPI-04 | Phase 2 | Pending |
+| BRPI-05 | Phase 2 | Pending |
+| BRPI-06 | Phase 2 | Pending |
+| BRPI-07 | Phase 2 | Pending |
+| BRPI-08 | Phase 2 | Pending |
+| BRPI-09 | Phase 2 | Pending |
+| BREX-01 | Phase 2 | Pending |
+| BREX-02 | Phase 2 | Pending |
+| BREX-03 | Phase 2 | Pending |
+| BREX-04 | Phase 2 | Pending |
+| BREX-05 | Phase 2 | Pending |
+| BREX-06 | Phase 2 | Pending |
+| BRTD-01 | Phase 2 | Pending |
+| BRST-01 | Phase 3 | Pending |
+| BRST-02 | Phase 3 | Pending |
+| BRST-03 | Phase 3 | Pending |
+| BRST-04 | Phase 3 | Pending |
+| BRST-05 | Phase 3 | Pending |
+| BRST-06 | Phase 3 | Pending |
+| BRNI-01 | Phase 3 | Pending |
+| BRNI-02 | Phase 3 | Pending |
+| BRNI-03 | Phase 3 | Pending |
+| BRNI-04 | Phase 3 | Pending |
+| BRNI-05 | Phase 3 | Pending |
+| BREN-01 | Phase 3 | Pending |
+| BREN-02 | Phase 3 | Pending |
+| BREN-03 | Phase 3 | Pending |
+| BREN-04 | Phase 3 | Pending |
+| BREN-05 | Phase 3 | Pending |
+| BRSS-01 | Phase 4 | Pending |
+| BRSS-02 | Phase 4 | Pending |
+| BRSS-03 | Phase 4 | Pending |
+| BRSS-04 | Phase 4 | Pending |
+| BRPL-01 | Phase 4 | Pending |
+| BRPL-02 | Phase 4 | Pending |
+| BRPL-03 | Phase 4 | Pending |
+| BRPL-04 | Phase 4 | Pending |
+| BRPL-05 | Phase 4 | Pending |
+| BRAC-01 | Phase 4 | Pending |
+| BRAC-02 | Phase 4 | Pending |
+| BRAC-03 | Phase 4 | Pending |
+| BRAC-04 | Phase 4 | Pending |
+| BRAC-05 | Phase 4 | Pending |
+| BRAT-01 | Phase 4 | Pending |
+| BRAT-02 | Phase 4 | Pending |
+| BRAT-03 | Phase 4 | Pending |
+| BRCA-01 | Phase 4 | Pending |
+| BRCA-02 | Phase 4 | Pending |
+| BRCA-03 | Phase 4 | Pending |
+| BRVS-01 | Phase 4 | Pending |
+| BRVS-02 | Phase 4 | Pending |
+| BRVS-03 | Phase 4 | Pending |
+| BRVS-04 | Phase 4 | Pending |
+| BRVS-05 | Phase 4 | Pending |
+| BRTD-02 | Phase 4 | Pending |
+| BRTD-03 | Phase 4 | Pending |
+| BRCG-01 | Phase 5 | Pending |
+| BRCG-02 | Phase 5 | Pending |
+| BRCG-03 | Phase 5 | Pending |
+| AGNT-01 | Phase 6 | Pending |
+| AGNT-02 | Phase 6 | Pending |
+| AGNT-03 | Phase 6 | Pending |
+| AGNT-04 | Phase 6 | Pending |
+| AGNT-05 | Phase 6 | Pending |
+| AGSF-01 | Phase 6 | Pending |
+| AGSF-02 | Phase 6 | Pending |
+| AGSF-03 | Phase 6 | Pending |
+| AGSF-04 | Phase 6 | Pending |
+| AGSF-05 | Phase 6 | Pending |
+| AGSF-06 | Phase 6 | Pending |
+| AGSF-07 | Phase 6 | Pending |
+| AGSF-08 | Phase 6 | Pending |
+| AGTT-01 | Phase 6 | Pending |
+| AGTT-02 | Phase 6 | Pending |
+| AGTT-03 | Phase 6 | Pending |
+| AGTT-04 | Phase 6 | Pending |
+| AGCO-01 | Phase 6 | Pending |
+| AGCO-02 | Phase 6 | Pending |
+| AGCO-03 | Phase 6 | Pending |
+| AGCO-04 | Phase 6 | Pending |
+| AGMM-01 | Phase 7 | Pending |
+| AGMM-02 | Phase 7 | Pending |
+| AGMM-03 | Phase 7 | Pending |
+| AGMM-04 | Phase 7 | Pending |
+| AGMM-05 | Phase 7 | Pending |
+| AGMM-06 | Phase 7 | Pending |
+| AGRN-01 | Phase 7 | Pending |
+| AGRN-02 | Phase 7 | Pending |
+| AGRN-03 | Phase 7 | Pending |
+| AGRN-04 | Phase 7 | Pending |
+| AGRN-05 | Phase 7 | Pending |
+| AGSR-01 | Phase 8 | Pending |
+| AGSR-02 | Phase 8 | Pending |
+| AGSR-03 | Phase 8 | Pending |
+| AGSR-04 | Phase 8 | Pending |
+| AGCM-01 | Phase 8 | Pending |
+| AGCM-02 | Phase 8 | Pending |
+| AGCM-03 | Phase 8 | Pending |
+| AGCM-04 | Phase 8 | Pending |
+| AGEM-01 | Phase 9 | Pending |
+| AGEM-02 | Phase 9 | Pending |
+| AGEM-03 | Phase 9 | Pending |
+| AGEM-04 | Phase 9 | Pending |
+| AGLR-01 | Phase 9 | Pending |
+| AGLR-02 | Phase 9 | Pending |
+| AGLR-03 | Phase 9 | Pending |
+| AGLR-04 | Phase 9 | Pending |
+| AGLR-05 | Phase 9 | Pending |
+| AGLI-01 | Phase 9 | Pending |
+| AGLI-02 | Phase 9 | Pending |
+| AGLI-03 | Phase 9 | Pending |
+| AGLI-04 | Phase 9 | Pending |
+| AGLI-05 | Phase 9 | Pending |
+| AGOB-01 | Phase 10 | Pending |
+| AGOB-02 | Phase 10 | Pending |
+| AGOB-03 | Phase 10 | Pending |
+| AGOB-04 | Phase 10 | Pending |
+| AGDU-01 | Phase 10 | Pending |
+| AGDU-02 | Phase 10 | Pending |
+| AGDU-03 | Phase 10 | Pending |
+| AGDU-04 | Phase 10 | Pending |
 
 **Coverage:**
-- v1 requirements: 107 total
-- Mapped to phases: 0
-- Unmapped: 107
+- v1 requirements: 143 total
+- Mapped to phases: 143
+- Unmapped: 0
 
 ---
 *Requirements defined: 2026-03-03*
-*Last updated: 2026-03-03 after initial definition*
+*Last updated: 2026-03-03 after roadmap creation*
