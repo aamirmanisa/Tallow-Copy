@@ -40,6 +40,7 @@ Progress: [████████░░] 27%
 | Phase 02 P02 | 4min | 1 task | 6 files |
 | Phase 02 P03 | 6min | 2 tasks | 7 files |
 | Phase 03 P02 | 17min | 2 tasks | 6 files |
+| Phase 03 P01 | 22min | 2 tasks | 10 files |
 
 ## Accumulated Context
 
@@ -82,6 +83,9 @@ Recent decisions affecting current work:
 - 03-02: Body text in HAR always None in sync process_event (async CDP call needed)
 - 03-02: AtomicBool for event loop stop mechanism (simpler than watch channel)
 - 03-02: Response interception via Fetch.getResponseBody + Fetch.fulfillRequest pipeline
+- [Phase 03]: Stealth scripts injected via Page.addScriptToEvaluateOnNewDocument in nixe-stealth isolated world
+- [Phase 03]: Explicit page.apply_stealth() opt-in rather than auto-applying on page creation
+- [Phase 03]: E0400 only fires on browser navigation methods, not element interactions
 
 ### Pending Todos
 
