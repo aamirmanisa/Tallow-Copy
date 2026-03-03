@@ -10,32 +10,33 @@ See: .planning/PROJECT.md (updated 2026-03-03)
 ## Current Position
 
 Phase: 2 of 10 (Browser Core Interaction)
-Plan: 1 of 3 in current phase
+Plan: 2 of 3 in current phase
 Status: In Progress
-Last activity: 2026-03-03 — Completed 02-01-PLAN.md (XPath, selector chaining, computed styles, headless/headful)
+Last activity: 2026-03-03 — Completed 02-02-PLAN.md (click, type, select, upload, keyboard shortcuts, scroll)
 
-Progress: [████░░░░░░] 13%
+Progress: [████░░░░░░] 17%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 4
-- Average duration: 9.5min
-- Total execution time: 0.63 hours
+- Total plans completed: 5
+- Average duration: 8.4min
+- Total execution time: 0.70 hours
 
 **By Phase:**
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
 | 01-browser-foundation | 3/3 | 34min | 11.3min |
-| 02-browser-core-interaction | 1/3 | 4min | 4min |
+| 02-browser-core-interaction | 2/3 | 8min | 4min |
 
 **Recent Trend:**
-- Last 5 plans: 9min, 12min, 13min, 4min
+- Last 5 plans: 9min, 12min, 13min, 4min, 4min
 - Trend: Accelerating
 
 *Updated after each plan completion*
 | Phase 02 P01 | 4min | 2 tasks | 3 files |
+| Phase 02 P02 | 4min | 1 task | 6 files |
 
 ## Accumulated Context
 
@@ -63,6 +64,11 @@ Recent decisions affecting current work:
 - 02-01: call_function_on_ref as separate helper (returnByValue:false) for remote object references
 - 02-01: --disable-gpu moved inside headless conditional
 - 02-01: computed_styles batch version uses single JS call returning object literal
+- 02-02: Click dispatches 3-event sequence (mouseMoved + mousePressed + mouseReleased) matching Playwright
+- 02-02: type_text dispatches keyDown + char + keyUp per character with optional inter-keystroke delay
+- 02-02: select_option uses JS injection with dispatchEvent for input + change events
+- 02-02: upload_files uses DOM.describeNode + DOM.setFileInputFiles with absolute path resolution
+- 02-02: keyboard_shortcut presses modifiers in order, releases in reverse
 
 ### Pending Todos
 
@@ -75,5 +81,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-03-03
-Stopped at: Completed 02-01-PLAN.md (XPath, selector chaining, computed styles, headless/headful)
+Stopped at: Completed 02-02-PLAN.md (click, type, select, upload, keyboard shortcuts, scroll)
 Resume file: None
