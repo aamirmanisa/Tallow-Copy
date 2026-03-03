@@ -1,0 +1,39 @@
+[package]
+name = "nixe"
+version = "0.1.0"
+edition = "2024"
+description = "The Nixe programming language — privacy-first systems language"
+license = "MIT"
+repository = "https://github.com/nixe-lang/nixe"
+keywords = ["language", "compiler", "privacy", "systems"]
+categories = ["compilers", "development-tools"]
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+anyhow = "1"
+thiserror = "2"
+ureq = { version = "3", features = ["socks-proxy"] }
+sha2 = "0.10"
+hmac = "0.12"
+base64 = "0.22"
+rand = "0.9"
+tower-lsp = "0.20"
+tokio = { version = "1", features = ["full"] }
+serde_json = "1"
+rusqlite = { version = "0.34", features = ["bundled"] }
+ml-kem = "0.2"
+kem = "0.3.0-pre.0"
+rand_core_06 = { package = "rand_core", version = "0.6", features = ["getrandom"] }
+tokio-tungstenite = { version = "0.26", features = ["native-tls"] }
+serde = { version = "1", features = ["derive"] }
+futures-util = "0.3"
+
+[dev-dependencies]
+insta = "1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
+codegen-units = 1
+panic = "abort"

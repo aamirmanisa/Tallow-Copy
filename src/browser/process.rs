@@ -1,0 +1,430 @@
+//! Browser process lifecycle management.
+//!
+//! Handles launching Chromium with the correct flags, parsing the WebSocket
+//! debug URL from stderr, PID file tracking for zombie cleanup, and
+//! Drop-based process cleanup.
+
+use std::io::{BufRead, BufReader};
+use std::net::TcpListener;
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use super::error::BrowserError;
+
+/// Configuration for launching a browser process.
+#[derive(Debug, Clone)]
+pub struct BrowserConfig {
+    /// Path to the Chromium/Chrome executable.
+    pub chrome_path: PathBuf,
+    /// Run in headless mode (default: true).
+    pub headless: bool,
+    /// Specific debugging port (None = auto-find).
+    pub port: Option<u16>,
+    /// Additional command-line arguments.
+    pub args: Vec<String>,
+    /// Custom user data directory (None = temp dir).
+    pub user_data_dir: Option<PathBuf>,
+    /// Timeout for browser startup (default: 30s).
+    pub timeout: Duration,
+}
+
+impl Default for BrowserConfig {
+    fn default() -> Self {
+        Self {
+            chrome_path: find_chrome_path(),
+            headless: true,
+            port: None,
+            args: Vec::new(),
+            user_data_dir: None,
+            timeout: Duration::from_secs(30),
+        }
+    }
+}
+
+/// A managed browser process with its WebSocket debug URL.
+pub struct BrowserProcess {
+    child: Child,
+    /// The WebSocket URL for CDP connections (e.g., `ws://127.0.0.1:9222/devtools/browser/...`).
+    pub ws_url: String,
+    /// The debug port the browser is listening on.
+    pub port: u16,
+    /// Path to the PID file, if one was created.
+    pid_file: Option<PathBuf>,
+}
+
+impl BrowserProcess {
+    /// Launch a new browser process with the given configuration.
+    ///
+    /// Finds an available port, spawns Chromium with debugging flags,
+    /// parses the WebSocket URL from stderr, and writes a PID file.
+    pub fn launch(config: &BrowserConfig) -> Result<Self, BrowserError> {
+        // Clean up stale processes first
+        cleanup_stale_processes();
+
+        // Find available port
+        let port = match config.port {
+            Some(p) => p,
+            None => find_available_port().map_err(|e| {
+                BrowserError::ConnectionFailed(format!("no available port: {e}"))
+            })?,
+        };
+
+        // Build command
+        let mut cmd = Command::new(&config.chrome_path);
+
+        // Core debugging flag
+        cmd.arg(format!("--remote-debugging-port={port}"));
+
+        // Headless mode
+        if config.headless {
+            cmd.arg("--headless=new");
+        }
+
+        // Standard flags for automation
+        cmd.args([
+            "--disable-gpu",
+            "--disable-background-networking",
+            "--disable-extensions",
+            "--no-first-run",
+            "--disable-dev-shm-usage",
+            "--disable-default-apps",
+            "--disable-translate",
+            "--disable-sync",
+        ]);
+
+        // User data directory
+        if let Some(ref dir) = config.user_data_dir {
+            cmd.arg(format!("--user-data-dir={}", dir.display()));
+        }
+
+        // Additional user args
+        for arg in &config.args {
+            cmd.arg(arg);
+        }
+
+        // Pipe stderr so we can read the ws:// URL
+        cmd.stderr(Stdio::piped());
+        cmd.stdout(Stdio::null());
+
+        // Spawn the process
+        let mut child = cmd.spawn().map_err(|e| {
+            BrowserError::ConnectionFailed(format!(
+                "failed to launch browser at {}: {e}",
+                config.chrome_path.display()
+            ))
+        })?;
+
+        // Write PID file
+        let pid_file = write_pid_file(child.id());
+
+        // Parse ws:// URL from stderr with timeout
+        let ws_url = parse_ws_url_from_stderr(&mut child, config.timeout)?;
+
+        Ok(BrowserProcess {
+            child,
+            ws_url,
+            port,
+            pid_file,
+        })
+    }
+
+    /// Kill the browser process and clean up.
+    pub fn kill(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        self.remove_pid_file();
+    }
+
+    /// Remove the PID file if it exists.
+    fn remove_pid_file(&self) {
+        if let Some(ref path) = self.pid_file {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+impl Drop for BrowserProcess {
+    fn drop(&mut self) {
+        if let Err(e) = self.child.kill() {
+            eprintln!("[nixe] warning: failed to kill browser process: {e}");
+        }
+        let _ = self.child.wait();
+        self.remove_pid_file();
+    }
+}
+
+/// Parse the WebSocket debug URL from Chrome's stderr output.
+///
+/// Chrome writes a line like:
+///   `DevTools listening on ws://127.0.0.1:9222/devtools/browser/<guid>`
+///
+/// This function reads stderr lines in a background thread to avoid
+/// blocking the async runtime.
+fn parse_ws_url_from_stderr(child: &mut Child, timeout: Duration) -> Result<String, BrowserError> {
+    let stderr = child.stderr.take().ok_or_else(|| {
+        BrowserError::ConnectionFailed("failed to capture browser stderr".to_string())
+    })?;
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let deadline = Instant::now() + timeout;
+
+    // Read stderr in a background thread
+    std::thread::spawn(move || {
+        let reader = BufReader::new(stderr);
+        for line in reader.lines() {
+            match line {
+                Ok(line) => {
+                    if let Some(ws_pos) = line.find("ws://") {
+                        // Extract the ws:// URL (goes to end of non-whitespace)
+                        let ws_url: String = line[ws_pos..]
+                            .chars()
+                            .take_while(|c| !c.is_whitespace())
+                            .collect();
+                        let _ = tx.send(Ok(ws_url));
+                        return;
+                    }
+                }
+                Err(e) => {
+                    let _ = tx.send(Err(e.to_string()));
+                    return;
+                }
+            }
+        }
+        let _ = tx.send(Err("stderr closed without ws:// URL".to_string()));
+    });
+
+    // Wait for the URL with timeout
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    match rx.recv_timeout(remaining) {
+        Ok(Ok(url)) => Ok(url),
+        Ok(Err(e)) => Err(BrowserError::ConnectionFailed(format!(
+            "failed to parse ws:// URL: {e}"
+        ))),
+        Err(_) => {
+            // Timeout or sender dropped
+            Err(BrowserError::ConnectionFailed(
+                "timeout waiting for browser to start (no ws:// URL on stderr)".to_string(),
+            ))
+        }
+    }
+}
+
+/// Find an available TCP port by binding to port 0.
+pub fn find_available_port() -> Result<u16, std::io::Error> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let port = listener.local_addr()?.port();
+    drop(listener);
+    Ok(port)
+}
+
+/// Get the directory for Nixe browser PID files.
+fn nixe_browsers_dir() -> Option<PathBuf> {
+    // Use LOCALAPPDATA on Windows, HOME/.nixe on others
+    #[cfg(target_os = "windows")]
+    {
+        std::env::var("LOCALAPPDATA")
+            .ok()
+            .map(|p| PathBuf::from(p).join("nixe").join("browsers"))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        std::env::var("HOME")
+            .ok()
+            .map(|p| PathBuf::from(p).join(".nixe").join("browsers"))
+    }
+}
+
+/// Write a PID file for zombie cleanup.
+fn write_pid_file(pid: u32) -> Option<PathBuf> {
+    let dir = nixe_browsers_dir()?;
+    if std::fs::create_dir_all(&dir).is_err() {
+        return None;
+    }
+    let path = dir.join(format!("{pid}.pid"));
+    if std::fs::write(&path, pid.to_string()).is_ok() {
+        Some(path)
+    } else {
+        None
+    }
+}
+
+/// Clean up stale browser processes from previous runs.
+///
+/// Reads PID files from `~/.nixe/browsers/` and checks if each process
+/// is still running. If not, removes the PID file. If running (zombie),
+/// attempts to kill it.
+pub fn cleanup_stale_processes() {
+    let Some(dir) = nixe_browsers_dir() else {
+        return;
+    };
+
+    let entries = match std::fs::read_dir(&dir) {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().map(|e| e == "pid").unwrap_or(false) {
+            if let Ok(content) = std::fs::read_to_string(&path) {
+                if let Ok(pid) = content.trim().parse::<u32>() {
+                    // Try to check if process is alive and kill if so
+                    kill_process_by_pid(pid);
+                }
+            }
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+/// Attempt to kill a process by PID. Platform-specific.
+fn kill_process_by_pid(pid: u32) {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = Command::new("taskkill")
+            .args(["/F", "/PID", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = Command::new("kill")
+            .args(["-9", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+}
+
+/// Find the Chrome/Chromium executable path on the current platform.
+pub fn find_chrome_path() -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        let candidates = [
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+        ];
+        for path in &candidates {
+            let p = PathBuf::from(path);
+            if p.exists() {
+                return p;
+            }
+        }
+        // Check LOCALAPPDATA
+        if let Ok(local) = std::env::var("LOCALAPPDATA") {
+            let p = PathBuf::from(&local).join(r"Google\Chrome\Application\chrome.exe");
+            if p.exists() {
+                return p;
+            }
+        }
+        PathBuf::from("chrome.exe")
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let candidates = [
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+            "/Applications/Chromium.app/Contents/MacOS/Chromium",
+        ];
+        for path in &candidates {
+            let p = PathBuf::from(path);
+            if p.exists() {
+                return p;
+            }
+        }
+        PathBuf::from("google-chrome")
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let candidates = [
+            "google-chrome",
+            "google-chrome-stable",
+            "chromium",
+            "chromium-browser",
+        ];
+        for name in &candidates {
+            if Command::new("which")
+                .arg(name)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+            {
+                return PathBuf::from(name);
+            }
+        }
+        PathBuf::from("google-chrome")
+    }
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        PathBuf::from("chrome")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_browser_config_default() {
+        let config = BrowserConfig::default();
+        assert!(config.headless);
+        assert!(config.port.is_none());
+        assert!(config.args.is_empty());
+        assert!(config.user_data_dir.is_none());
+        assert_eq!(config.timeout, Duration::from_secs(30));
+    }
+
+    #[test]
+    fn test_browser_config_custom() {
+        let config = BrowserConfig {
+            chrome_path: PathBuf::from("/usr/bin/chromium"),
+            headless: false,
+            port: Some(9222),
+            args: vec!["--no-sandbox".to_string()],
+            user_data_dir: Some(PathBuf::from("/tmp/chrome-data")),
+            timeout: Duration::from_secs(60),
+        };
+
+        assert!(!config.headless);
+        assert_eq!(config.port, Some(9222));
+        assert_eq!(config.args.len(), 1);
+        assert_eq!(config.timeout, Duration::from_secs(60));
+    }
+
+    #[test]
+    fn test_find_available_port() {
+        let port = find_available_port().unwrap();
+        assert!(port > 0);
+        // Verify the port is in the ephemeral range
+        assert!(port >= 1024);
+    }
+
+    #[test]
+    fn test_find_available_port_is_unique() {
+        let port1 = find_available_port().unwrap();
+        let port2 = find_available_port().unwrap();
+        // Ports may or may not be different (OS can reuse), but both should be valid
+        assert!(port1 > 0);
+        assert!(port2 > 0);
+    }
+
+    #[test]
+    fn test_find_chrome_path_returns_something() {
+        let path = find_chrome_path();
+        // Should return a non-empty path (even if Chrome isn't installed)
+        assert!(!path.to_string_lossy().is_empty());
+    }
+
+    #[test]
+    fn test_nixe_browsers_dir() {
+        let dir = nixe_browsers_dir();
+        // Should return Some on most systems (HOME or LOCALAPPDATA is set)
+        if dir.is_some() {
+            let d = dir.unwrap();
+            assert!(d.to_string_lossy().contains("nixe"));
+            assert!(d.to_string_lossy().contains("browsers"));
+        }
+    }
+}
