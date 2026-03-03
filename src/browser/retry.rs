@@ -110,6 +110,11 @@ pub fn is_retryable(err: &BrowserError) -> bool {
         BrowserError::IframeAccessDenied { .. } => false,
         BrowserError::InterceptError(_) => false,
         BrowserError::FetchDomainError { .. } => false,
+        BrowserError::PoolError(_) => true,
+        BrowserError::PoolExhausted => true,
+        BrowserError::SessionError(_) => false,
+        BrowserError::StorageError(_) => false,
+        BrowserError::EncryptionError(_) => false,
     }
 }
 

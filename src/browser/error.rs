@@ -74,6 +74,26 @@ pub enum BrowserError {
     /// Fetch domain error for a specific request.
     #[error("fetch domain error for request {request_id}: {detail}")]
     FetchDomainError { request_id: String, detail: String },
+
+    /// Pool operation failure.
+    #[error("pool error: {0}")]
+    PoolError(String),
+
+    /// All pool instances are busy and at max capacity.
+    #[error("pool exhausted: all instances busy")]
+    PoolExhausted,
+
+    /// Session operation failure (save, load, capture, restore).
+    #[error("session error: {0}")]
+    SessionError(String),
+
+    /// DOM storage access failure.
+    #[error("storage error: {0}")]
+    StorageError(String),
+
+    /// PQC encryption or decryption failure.
+    #[error("encryption error: {0}")]
+    EncryptionError(String),
 }
 
 /// Typed navigation error variants mapping Chrome net:: errors.

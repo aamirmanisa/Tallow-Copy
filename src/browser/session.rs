@@ -1,0 +1,1045 @@
+//! Browser session persistence for Nixe.
+//!
+//! Provides cookie import/export via CDP, localStorage/sessionStorage access
+//! via the DOMStorage domain, and PQC-encrypted SQLite save/restore of
+//! complete session state.
+
+use std::collections::HashMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+use super::cdp::CdpClient;
+use super::error::BrowserError;
+
+// ── Cookie types ─────────────────────────────────────────────────────
+
+/// A browser cookie as returned/consumed by the CDP Network domain.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CdpCookie {
+    pub name: String,
+    pub value: String,
+    pub domain: String,
+    pub path: String,
+    /// Unix timestamp in seconds. Values <= 0 indicate a session cookie.
+    #[serde(default)]
+    pub expires: f64,
+    #[serde(default)]
+    pub http_only: bool,
+    #[serde(default)]
+    pub secure: bool,
+    #[serde(default)]
+    pub same_site: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<i32>,
+}
+
+// ── Cookie operations (BRSS-01) ──────────────────────────────────────
+
+/// Retrieve all cookies from the browser context.
+pub async fn get_cookies(
+    client: &CdpClient,
+    session_id: &str,
+) -> Result<Vec<CdpCookie>, BrowserError> {
+    let result = client
+        .send_command_with_session("Network.getCookies", None, session_id)
+        .await?;
+
+    let cookies_val = result
+        .get("cookies")
+        .cloned()
+        .unwrap_or(Value::Array(vec![]));
+
+    let cookies: Vec<CdpCookie> = serde_json::from_value(cookies_val)?;
+    Ok(cookies)
+}
+
+/// Set cookies in the browser context.
+///
+/// For session cookies (expires <= 0), the `expires` field is omitted
+/// from the CDP command to avoid creating persistent cookies from
+/// session cookies (CDP pitfall #1).
+pub async fn set_cookies(
+    client: &CdpClient,
+    session_id: &str,
+    cookies: &[CdpCookie],
+) -> Result<(), BrowserError> {
+    for cookie in cookies {
+        let mut params = json!({
+            "name": cookie.name,
+            "value": cookie.value,
+            "domain": cookie.domain,
+            "path": cookie.path,
+            "httpOnly": cookie.http_only,
+            "secure": cookie.secure,
+        });
+
+        // Only set expires for persistent cookies (> 0 means real expiry)
+        if cookie.expires > 0.0 {
+            params["expires"] = json!(cookie.expires);
+        }
+
+        if !cookie.same_site.is_empty() {
+            params["sameSite"] = json!(cookie.same_site);
+        }
+
+        client
+            .send_command_with_session("Network.setCookie", Some(params), session_id)
+            .await?;
+    }
+    Ok(())
+}
+
+/// Clear all cookies from the browser context.
+pub async fn clear_cookies(
+    client: &CdpClient,
+    session_id: &str,
+) -> Result<(), BrowserError> {
+    client
+        .send_command_with_session("Network.clearBrowserCookies", None, session_id)
+        .await?;
+    Ok(())
+}
+
+// ── DOM Storage operations (BRSS-04) ─────────────────────────────────
+
+/// Build the DOMStorage `storageId` parameter.
+fn storage_id(security_origin: &str, is_local_storage: bool) -> Value {
+    json!({
+        "storageId": {
+            "securityOrigin": security_origin,
+            "isLocalStorage": is_local_storage
+        }
+    })
+}
+
+/// Enable the DOMStorage domain (idempotent).
+async fn enable_dom_storage(
+    client: &CdpClient,
+    session_id: &str,
+) -> Result<(), BrowserError> {
+    client
+        .send_command_with_session("DOMStorage.enable", None, session_id)
+        .await?;
+    Ok(())
+}
+
+/// Retrieve all localStorage items for a given security origin.
+pub async fn get_local_storage(
+    client: &CdpClient,
+    session_id: &str,
+    security_origin: &str,
+) -> Result<Vec<(String, String)>, BrowserError> {
+    get_storage_items(client, session_id, security_origin, true).await
+}
+
+/// Retrieve all sessionStorage items for a given security origin.
+pub async fn get_session_storage(
+    client: &CdpClient,
+    session_id: &str,
+    security_origin: &str,
+) -> Result<Vec<(String, String)>, BrowserError> {
+    get_storage_items(client, session_id, security_origin, false).await
+}
+
+/// Internal helper: get storage items for either localStorage or sessionStorage.
+async fn get_storage_items(
+    client: &CdpClient,
+    session_id: &str,
+    security_origin: &str,
+    is_local_storage: bool,
+) -> Result<Vec<(String, String)>, BrowserError> {
+    enable_dom_storage(client, session_id).await?;
+
+    let params = storage_id(security_origin, is_local_storage);
+    let result = client
+        .send_command_with_session("DOMStorage.getDOMStorageItems", Some(params), session_id)
+        .await?;
+
+    let entries = result
+        .get("entries")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+
+    let mut items = Vec::new();
+    for entry in entries {
+        // CDP returns entries as array of [key, value] arrays
+        if let Some(pair) = entry.as_array() {
+            if pair.len() >= 2 {
+                let key = pair[0].as_str().unwrap_or("").to_string();
+                let val = pair[1].as_str().unwrap_or("").to_string();
+                items.push((key, val));
+            }
+        }
+    }
+    Ok(items)
+}
+
+/// Set a single localStorage item.
+pub async fn set_local_storage_item(
+    client: &CdpClient,
+    session_id: &str,
+    security_origin: &str,
+    key: &str,
+    value: &str,
+) -> Result<(), BrowserError> {
+    set_storage_item(client, session_id, security_origin, key, value, true).await
+}
+
+/// Set a single sessionStorage item.
+pub async fn set_session_storage_item(
+    client: &CdpClient,
+    session_id: &str,
+    security_origin: &str,
+    key: &str,
+    value: &str,
+) -> Result<(), BrowserError> {
+    set_storage_item(client, session_id, security_origin, key, value, false).await
+}
+
+/// Internal helper: set a storage item.
+async fn set_storage_item(
+    client: &CdpClient,
+    session_id: &str,
+    security_origin: &str,
+    key: &str,
+    value: &str,
+    is_local_storage: bool,
+) -> Result<(), BrowserError> {
+    enable_dom_storage(client, session_id).await?;
+
+    let params = json!({
+        "storageId": {
+            "securityOrigin": security_origin,
+            "isLocalStorage": is_local_storage
+        },
+        "key": key,
+        "value": value
+    });
+    client
+        .send_command_with_session("DOMStorage.setDOMStorageItem", Some(params), session_id)
+        .await?;
+    Ok(())
+}
+
+/// Clear all localStorage items for a given security origin.
+pub async fn clear_local_storage(
+    client: &CdpClient,
+    session_id: &str,
+    security_origin: &str,
+) -> Result<(), BrowserError> {
+    clear_storage(client, session_id, security_origin, true).await
+}
+
+/// Clear all sessionStorage items for a given security origin.
+pub async fn clear_session_storage(
+    client: &CdpClient,
+    session_id: &str,
+    security_origin: &str,
+) -> Result<(), BrowserError> {
+    clear_storage(client, session_id, security_origin, false).await
+}
+
+/// Internal helper: clear storage.
+async fn clear_storage(
+    client: &CdpClient,
+    session_id: &str,
+    security_origin: &str,
+    is_local_storage: bool,
+) -> Result<(), BrowserError> {
+    enable_dom_storage(client, session_id).await?;
+
+    let params = storage_id(security_origin, is_local_storage);
+    client
+        .send_command_with_session("DOMStorage.clear", Some(params), session_id)
+        .await?;
+    Ok(())
+}
+
+// ── URL helpers ──────────────────────────────────────────────────────
+
+/// Extract the security origin from a page URL.
+///
+/// Returns the scheme + host + port (e.g., `https://example.com`).
+/// Errors on invalid URLs.
+pub fn extract_security_origin(page_url: &str) -> Result<String, BrowserError> {
+    let parsed = url::Url::parse(page_url).map_err(|e| {
+        BrowserError::SessionError(format!("invalid URL '{}': {}", page_url, e))
+    })?;
+    let origin = parsed.origin();
+    match origin {
+        url::Origin::Tuple(scheme, host, port) => {
+            let default_port = match scheme.as_str() {
+                "http" => 80,
+                "https" => 443,
+                _ => 0,
+            };
+            if port == default_port {
+                Ok(format!("{}://{}", scheme, host))
+            } else {
+                Ok(format!("{}://{}:{}", scheme, host, port))
+            }
+        }
+        url::Origin::Opaque(_) => Err(BrowserError::SessionError(format!(
+            "opaque origin for URL '{}'",
+            page_url
+        ))),
+    }
+}
+
+// ── BrowserSession struct ────────────────────────────────────────────
+
+/// Complete browser session state: cookies + local/session storage.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BrowserSession {
+    /// Session identifier (user-chosen name).
+    pub id: String,
+    /// All cookies from the browser context.
+    pub cookies: Vec<CdpCookie>,
+    /// localStorage items keyed by security origin.
+    pub local_storage: HashMap<String, Vec<(String, String)>>,
+    /// sessionStorage items keyed by security origin.
+    pub session_storage: HashMap<String, Vec<(String, String)>>,
+    /// Unix timestamp when the session was captured.
+    pub created_at: i64,
+    /// Optional user-agent string that was active during capture.
+    pub user_agent: Option<String>,
+}
+
+// ── PQC-encrypted SQLite persistence (BRSS-02, BRSS-03) ─────────────
+
+/// Derive a 256-bit key from a shared secret using SHA-256.
+fn derive_key(shared_secret: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(shared_secret);
+    let result = hasher.finalize();
+    let mut key = [0u8; 32];
+    key.copy_from_slice(&result);
+    key
+}
+
+/// Generate a keystream block: SHA256(key || nonce || counter).
+fn keystream_block(key: &[u8; 32], nonce: &[u8; 12], counter: u64) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(key);
+    hasher.update(nonce);
+    hasher.update(counter.to_le_bytes());
+    let result = hasher.finalize();
+    let mut block = [0u8; 32];
+    block.copy_from_slice(&result);
+    block
+}
+
+/// Encrypt session data with PQC-derived key.
+///
+/// Format: nonce (12 bytes) || ciphertext || MAC tag (32 bytes)
+///
+/// Uses CTR-like mode with SHA-256 derived keystream blocks and
+/// SHA-256 HMAC-like MAC for authentication.
+fn encrypt_session_data(
+    plaintext: &[u8],
+    shared_secret: &[u8],
+) -> Result<Vec<u8>, BrowserError> {
+    use rand::Rng;
+    use sha2::{Digest, Sha256};
+
+    let key = derive_key(shared_secret);
+
+    // Generate random 12-byte nonce
+    let mut nonce = [0u8; 12];
+    rand::rng().fill(&mut nonce);
+
+    // Encrypt: XOR with keystream
+    let mut ciphertext = Vec::with_capacity(plaintext.len());
+    let mut counter = 0u64;
+    let mut offset = 0;
+    while offset < plaintext.len() {
+        let block = keystream_block(&key, &nonce, counter);
+        let chunk_len = (plaintext.len() - offset).min(32);
+        for i in 0..chunk_len {
+            ciphertext.push(plaintext[offset + i] ^ block[i]);
+        }
+        offset += chunk_len;
+        counter += 1;
+    }
+
+    // Compute MAC: SHA256(key || nonce || ciphertext)
+    let mut mac_hasher = Sha256::new();
+    mac_hasher.update(&key);
+    mac_hasher.update(&nonce);
+    mac_hasher.update(&ciphertext);
+    let mac: [u8; 32] = mac_hasher.finalize().into();
+
+    // Output: nonce || ciphertext || mac
+    let mut output = Vec::with_capacity(12 + ciphertext.len() + 32);
+    output.extend_from_slice(&nonce);
+    output.extend_from_slice(&ciphertext);
+    output.extend_from_slice(&mac);
+
+    Ok(output)
+}
+
+/// Decrypt session data with PQC-derived key.
+///
+/// Extracts nonce (first 12 bytes), verifies MAC tag (last 32 bytes),
+/// then decrypts the ciphertext.
+fn decrypt_session_data(
+    data: &[u8],
+    shared_secret: &[u8],
+) -> Result<Vec<u8>, BrowserError> {
+    use sha2::{Digest, Sha256};
+
+    // Minimum: 12 (nonce) + 0 (ciphertext) + 32 (mac) = 44 bytes
+    if data.len() < 44 {
+        return Err(BrowserError::EncryptionError(
+            "encrypted data too short".to_string(),
+        ));
+    }
+
+    let key = derive_key(shared_secret);
+
+    let nonce: [u8; 12] = data[..12].try_into().unwrap();
+    let mac_start = data.len() - 32;
+    let stored_mac = &data[mac_start..];
+    let ciphertext = &data[12..mac_start];
+
+    // Verify MAC
+    let mut mac_hasher = Sha256::new();
+    mac_hasher.update(&key);
+    mac_hasher.update(&nonce);
+    mac_hasher.update(ciphertext);
+    let computed_mac: [u8; 32] = mac_hasher.finalize().into();
+
+    // Constant-time comparison
+    let mut diff = 0u8;
+    for (a, b) in stored_mac.iter().zip(computed_mac.iter()) {
+        diff |= a ^ b;
+    }
+    if diff != 0 {
+        return Err(BrowserError::EncryptionError(
+            "MAC verification failed: wrong key or corrupted data".to_string(),
+        ));
+    }
+
+    // Decrypt: XOR with keystream
+    let mut plaintext = Vec::with_capacity(ciphertext.len());
+    let mut counter = 0u64;
+    let mut offset = 0;
+    while offset < ciphertext.len() {
+        let block = keystream_block(&key, &nonce, counter);
+        let chunk_len = (ciphertext.len() - offset).min(32);
+        for i in 0..chunk_len {
+            plaintext.push(ciphertext[offset + i] ^ block[i]);
+        }
+        offset += chunk_len;
+        counter += 1;
+    }
+
+    Ok(plaintext)
+}
+
+/// Initialize (or open) the session SQLite database.
+///
+/// Creates the `sessions` table if it does not exist.
+pub fn init_session_db(
+    path: &std::path::Path,
+) -> Result<rusqlite::Connection, BrowserError> {
+    let conn = rusqlite::Connection::open(path).map_err(|e| {
+        BrowserError::SessionError(format!("failed to open session DB: {}", e))
+    })?;
+
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS sessions (
+            id         TEXT PRIMARY KEY,
+            data       BLOB NOT NULL,
+            created_at INTEGER NOT NULL
+        );",
+    )
+    .map_err(|e| {
+        BrowserError::SessionError(format!("failed to create sessions table: {}", e))
+    })?;
+
+    Ok(conn)
+}
+
+/// Save a browser session to the database with PQC-derived encryption.
+pub fn save_session(
+    conn: &rusqlite::Connection,
+    session: &BrowserSession,
+    shared_secret: &[u8],
+) -> Result<(), BrowserError> {
+    let json_bytes = serde_json::to_vec(session)?;
+    let encrypted = encrypt_session_data(&json_bytes, shared_secret)?;
+
+    conn.execute(
+        "INSERT OR REPLACE INTO sessions (id, data, created_at) VALUES (?1, ?2, ?3)",
+        rusqlite::params![session.id, encrypted, session.created_at],
+    )
+    .map_err(|e| {
+        BrowserError::SessionError(format!("failed to save session: {}", e))
+    })?;
+
+    Ok(())
+}
+
+/// Load a browser session from the database, decrypting with the shared secret.
+pub fn load_session(
+    conn: &rusqlite::Connection,
+    session_id: &str,
+    shared_secret: &[u8],
+) -> Result<BrowserSession, BrowserError> {
+    let encrypted: Vec<u8> = conn
+        .query_row(
+            "SELECT data FROM sessions WHERE id = ?1",
+            rusqlite::params![session_id],
+            |row| row.get(0),
+        )
+        .map_err(|e| {
+            BrowserError::SessionError(format!(
+                "session '{}' not found: {}",
+                session_id, e
+            ))
+        })?;
+
+    let decrypted = decrypt_session_data(&encrypted, shared_secret)?;
+    let session: BrowserSession = serde_json::from_slice(&decrypted)?;
+    Ok(session)
+}
+
+/// List all sessions in the database as (id, created_at) pairs.
+pub fn list_sessions(
+    conn: &rusqlite::Connection,
+) -> Result<Vec<(String, i64)>, BrowserError> {
+    let mut stmt = conn
+        .prepare("SELECT id, created_at FROM sessions ORDER BY created_at DESC")
+        .map_err(|e| {
+            BrowserError::SessionError(format!("failed to list sessions: {}", e))
+        })?;
+
+    let rows = stmt
+        .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))
+        .map_err(|e| {
+            BrowserError::SessionError(format!("failed to query sessions: {}", e))
+        })?;
+
+    let mut sessions = Vec::new();
+    for row in rows {
+        sessions.push(row.map_err(|e| {
+            BrowserError::SessionError(format!("failed to read session row: {}", e))
+        })?);
+    }
+    Ok(sessions)
+}
+
+/// Delete a session from the database by ID.
+pub fn delete_session(
+    conn: &rusqlite::Connection,
+    session_id: &str,
+) -> Result<(), BrowserError> {
+    conn.execute(
+        "DELETE FROM sessions WHERE id = ?1",
+        rusqlite::params![session_id],
+    )
+    .map_err(|e| {
+        BrowserError::SessionError(format!("failed to delete session: {}", e))
+    })?;
+    Ok(())
+}
+
+// ── Capture / Restore helpers ────────────────────────────────────────
+
+/// Capture a complete browser session: cookies + storage for all origins.
+pub async fn capture_session(
+    client: &CdpClient,
+    session_id_cdp: &str,
+    session_name: &str,
+    origins: &[&str],
+) -> Result<BrowserSession, BrowserError> {
+    let cookies = get_cookies(client, session_id_cdp).await?;
+
+    let mut local_storage = HashMap::new();
+    let mut session_storage = HashMap::new();
+
+    for origin in origins {
+        let ls = get_local_storage(client, session_id_cdp, origin).await?;
+        if !ls.is_empty() {
+            local_storage.insert(origin.to_string(), ls);
+        }
+        let ss = get_session_storage(client, session_id_cdp, origin).await?;
+        if !ss.is_empty() {
+            session_storage.insert(origin.to_string(), ss);
+        }
+    }
+
+    Ok(BrowserSession {
+        id: session_name.to_string(),
+        cookies,
+        local_storage,
+        session_storage,
+        created_at: chrono::Utc::now().timestamp(),
+        user_agent: None,
+    })
+}
+
+/// Restore a complete browser session: clear + set cookies, set storage items.
+pub async fn restore_session(
+    client: &CdpClient,
+    session_id_cdp: &str,
+    session: &BrowserSession,
+) -> Result<(), BrowserError> {
+    // Clear existing cookies and set saved ones
+    clear_cookies(client, session_id_cdp).await?;
+    set_cookies(client, session_id_cdp, &session.cookies).await?;
+
+    // Restore localStorage for each origin
+    for (origin, items) in &session.local_storage {
+        for (key, value) in items {
+            set_local_storage_item(client, session_id_cdp, origin, key, value).await?;
+        }
+    }
+
+    // Restore sessionStorage for each origin
+    for (origin, items) in &session.session_storage {
+        for (key, value) in items {
+            set_session_storage_item(client, session_id_cdp, origin, key, value).await?;
+        }
+    }
+
+    Ok(())
+}
+
+// ── Tests ────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_extract_security_origin_https() {
+        let origin = extract_security_origin("https://example.com/path/to/page").unwrap();
+        assert_eq!(origin, "https://example.com");
+    }
+
+    #[test]
+    fn test_extract_security_origin_http() {
+        let origin = extract_security_origin("http://example.com:8080/page").unwrap();
+        assert_eq!(origin, "http://example.com:8080");
+    }
+
+    #[test]
+    fn test_extract_security_origin_https_default_port() {
+        let origin = extract_security_origin("https://example.com:443/page").unwrap();
+        assert_eq!(origin, "https://example.com");
+    }
+
+    #[test]
+    fn test_extract_security_origin_http_default_port() {
+        let origin = extract_security_origin("http://example.com:80/page").unwrap();
+        assert_eq!(origin, "http://example.com");
+    }
+
+    #[test]
+    fn test_extract_security_origin_non_default_port() {
+        let origin = extract_security_origin("https://example.com:9443/api").unwrap();
+        assert_eq!(origin, "https://example.com:9443");
+    }
+
+    #[test]
+    fn test_extract_security_origin_invalid_url() {
+        let result = extract_security_origin("not a url at all");
+        assert!(result.is_err());
+        let err = result.unwrap_err().to_string();
+        assert!(err.contains("invalid URL"), "got: {}", err);
+    }
+
+    #[test]
+    fn test_cdp_cookie_serde_roundtrip() {
+        let cookie = CdpCookie {
+            name: "session_id".to_string(),
+            value: "abc123".to_string(),
+            domain: ".example.com".to_string(),
+            path: "/".to_string(),
+            expires: 1700000000.0,
+            http_only: true,
+            secure: true,
+            same_site: "Lax".to_string(),
+            size: Some(42),
+        };
+
+        let json = serde_json::to_string(&cookie).unwrap();
+        let deserialized: CdpCookie = serde_json::from_str(&json).unwrap();
+
+        assert_eq!(cookie, deserialized);
+    }
+
+    #[test]
+    fn test_cdp_cookie_session_cookie_no_expires() {
+        // Session cookie: expires <= 0 means no expiry in CDP
+        let cookie = CdpCookie {
+            name: "temp".to_string(),
+            value: "val".to_string(),
+            domain: ".example.com".to_string(),
+            path: "/".to_string(),
+            expires: -1.0,
+            http_only: false,
+            secure: false,
+            same_site: String::new(),
+            size: None,
+        };
+
+        // When building CDP params, expires <= 0 should be treated as session cookie
+        assert!(cookie.expires <= 0.0);
+
+        // Serde round-trip still works for storage
+        let json = serde_json::to_string(&cookie).unwrap();
+        let deser: CdpCookie = serde_json::from_str(&json).unwrap();
+        assert_eq!(deser.expires, -1.0);
+    }
+
+    #[test]
+    fn test_cdp_cookie_camel_case_serde() {
+        // Verify CDP-style JSON (camelCase) deserializes correctly
+        let json = r#"{
+            "name": "auth",
+            "value": "token123",
+            "domain": ".example.com",
+            "path": "/",
+            "expires": 1700000000.0,
+            "httpOnly": true,
+            "secure": true,
+            "sameSite": "Strict",
+            "size": 128
+        }"#;
+
+        let cookie: CdpCookie = serde_json::from_str(json).unwrap();
+        assert_eq!(cookie.name, "auth");
+        assert!(cookie.http_only);
+        assert!(cookie.secure);
+        assert_eq!(cookie.same_site, "Strict");
+        assert_eq!(cookie.size, Some(128));
+    }
+
+    #[test]
+    fn test_cdp_cookie_minimal_json() {
+        // CDP may return cookies with only required fields
+        let json = r#"{
+            "name": "simple",
+            "value": "v",
+            "domain": "example.com",
+            "path": "/"
+        }"#;
+
+        let cookie: CdpCookie = serde_json::from_str(json).unwrap();
+        assert_eq!(cookie.name, "simple");
+        assert_eq!(cookie.expires, 0.0);
+        assert!(!cookie.http_only);
+        assert!(!cookie.secure);
+        assert_eq!(cookie.same_site, "");
+        assert_eq!(cookie.size, None);
+    }
+
+    #[test]
+    fn test_encrypt_decrypt_roundtrip() {
+        let plaintext = b"hello world, this is session data";
+        let secret = b"shared-secret-from-mlkem-768";
+
+        let encrypted = encrypt_session_data(plaintext, secret).unwrap();
+        // Must be: 12 nonce + plaintext.len() ciphertext + 32 mac
+        assert_eq!(encrypted.len(), 12 + plaintext.len() + 32);
+
+        let decrypted = decrypt_session_data(&encrypted, secret).unwrap();
+        assert_eq!(decrypted, plaintext);
+    }
+
+    #[test]
+    fn test_encrypt_decrypt_empty() {
+        let plaintext = b"";
+        let secret = b"key";
+
+        let encrypted = encrypt_session_data(plaintext, secret).unwrap();
+        assert_eq!(encrypted.len(), 12 + 0 + 32);
+
+        let decrypted = decrypt_session_data(&encrypted, secret).unwrap();
+        assert_eq!(decrypted, plaintext.to_vec());
+    }
+
+    #[test]
+    fn test_encrypt_decrypt_large() {
+        let plaintext: Vec<u8> = (0..10_000).map(|i| (i % 256) as u8).collect();
+        let secret = b"large-data-secret";
+
+        let encrypted = encrypt_session_data(&plaintext, secret).unwrap();
+        let decrypted = decrypt_session_data(&encrypted, secret).unwrap();
+        assert_eq!(decrypted, plaintext);
+    }
+
+    #[test]
+    fn test_decrypt_wrong_key_fails() {
+        let plaintext = b"secret session";
+        let right_key = b"correct-key";
+        let wrong_key = b"wrong-key-!!";
+
+        let encrypted = encrypt_session_data(plaintext, right_key).unwrap();
+        let result = decrypt_session_data(&encrypted, wrong_key);
+
+        assert!(result.is_err());
+        let err = result.unwrap_err().to_string();
+        assert!(
+            err.contains("MAC verification failed"),
+            "expected MAC failure, got: {}",
+            err
+        );
+    }
+
+    #[test]
+    fn test_decrypt_corrupted_data_fails() {
+        let plaintext = b"session data";
+        let secret = b"key";
+
+        let mut encrypted = encrypt_session_data(plaintext, secret).unwrap();
+        // Corrupt one byte in the ciphertext
+        if encrypted.len() > 20 {
+            encrypted[15] ^= 0xFF;
+        }
+
+        let result = decrypt_session_data(&encrypted, secret);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_decrypt_too_short_fails() {
+        let result = decrypt_session_data(&[0u8; 10], b"key");
+        assert!(result.is_err());
+        let err = result.unwrap_err().to_string();
+        assert!(err.contains("too short"), "got: {}", err);
+    }
+
+    #[test]
+    fn test_init_session_db() {
+        let dir = std::env::temp_dir().join("nixe_test_session_db_init");
+        let _ = std::fs::create_dir_all(&dir);
+        let db_path = dir.join("sessions.db");
+        let _ = std::fs::remove_file(&db_path);
+
+        let conn = init_session_db(&db_path).unwrap();
+
+        // Verify table exists by inserting a row
+        conn.execute(
+            "INSERT INTO sessions (id, data, created_at) VALUES ('test', X'00', 0)",
+            [],
+        )
+        .unwrap();
+
+        // Cleanup
+        drop(conn);
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn test_save_load_session_roundtrip() {
+        let dir = std::env::temp_dir().join("nixe_test_session_save_load");
+        let _ = std::fs::create_dir_all(&dir);
+        let db_path = dir.join("sessions.db");
+        let _ = std::fs::remove_file(&db_path);
+
+        let conn = init_session_db(&db_path).unwrap();
+        let secret = b"test-shared-secret-for-sessions";
+
+        let mut local_storage = HashMap::new();
+        local_storage.insert(
+            "https://example.com".to_string(),
+            vec![
+                ("theme".to_string(), "dark".to_string()),
+                ("lang".to_string(), "en".to_string()),
+            ],
+        );
+
+        let session = BrowserSession {
+            id: "my-session".to_string(),
+            cookies: vec![
+                CdpCookie {
+                    name: "sid".to_string(),
+                    value: "abc".to_string(),
+                    domain: ".example.com".to_string(),
+                    path: "/".to_string(),
+                    expires: 1700000000.0,
+                    http_only: true,
+                    secure: true,
+                    same_site: "Lax".to_string(),
+                    size: None,
+                },
+            ],
+            local_storage,
+            session_storage: HashMap::new(),
+            created_at: 1700000000,
+            user_agent: Some("Nixe/0.1".to_string()),
+        };
+
+        save_session(&conn, &session, secret).unwrap();
+        let loaded = load_session(&conn, "my-session", secret).unwrap();
+
+        assert_eq!(loaded.id, "my-session");
+        assert_eq!(loaded.cookies.len(), 1);
+        assert_eq!(loaded.cookies[0].name, "sid");
+        assert_eq!(loaded.local_storage.len(), 1);
+        assert_eq!(loaded.created_at, 1700000000);
+        assert_eq!(loaded.user_agent, Some("Nixe/0.1".to_string()));
+
+        // Cleanup
+        drop(conn);
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn test_load_session_wrong_key() {
+        let dir = std::env::temp_dir().join("nixe_test_session_wrong_key");
+        let _ = std::fs::create_dir_all(&dir);
+        let db_path = dir.join("sessions.db");
+        let _ = std::fs::remove_file(&db_path);
+
+        let conn = init_session_db(&db_path).unwrap();
+
+        let session = BrowserSession {
+            id: "encrypted-sess".to_string(),
+            cookies: vec![],
+            local_storage: HashMap::new(),
+            session_storage: HashMap::new(),
+            created_at: 0,
+            user_agent: None,
+        };
+
+        save_session(&conn, &session, b"right-key").unwrap();
+        let result = load_session(&conn, "encrypted-sess", b"wrong-key");
+
+        assert!(result.is_err());
+        let err = result.unwrap_err().to_string();
+        assert!(
+            err.contains("MAC verification failed"),
+            "expected MAC failure, got: {}",
+            err
+        );
+
+        // Cleanup
+        drop(conn);
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn test_list_sessions() {
+        let dir = std::env::temp_dir().join("nixe_test_session_list");
+        let _ = std::fs::create_dir_all(&dir);
+        let db_path = dir.join("sessions.db");
+        let _ = std::fs::remove_file(&db_path);
+
+        let conn = init_session_db(&db_path).unwrap();
+        let secret = b"list-test-key";
+
+        for i in 0..3 {
+            let session = BrowserSession {
+                id: format!("session-{}", i),
+                cookies: vec![],
+                local_storage: HashMap::new(),
+                session_storage: HashMap::new(),
+                created_at: 1000 + i as i64,
+                user_agent: None,
+            };
+            save_session(&conn, &session, secret).unwrap();
+        }
+
+        let sessions = list_sessions(&conn).unwrap();
+        assert_eq!(sessions.len(), 3);
+
+        // Ordered by created_at DESC
+        assert_eq!(sessions[0].0, "session-2");
+        assert_eq!(sessions[1].0, "session-1");
+        assert_eq!(sessions[2].0, "session-0");
+
+        // Cleanup
+        drop(conn);
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn test_delete_session() {
+        let dir = std::env::temp_dir().join("nixe_test_session_delete");
+        let _ = std::fs::create_dir_all(&dir);
+        let db_path = dir.join("sessions.db");
+        let _ = std::fs::remove_file(&db_path);
+
+        let conn = init_session_db(&db_path).unwrap();
+        let secret = b"delete-test-key";
+
+        let session = BrowserSession {
+            id: "to-delete".to_string(),
+            cookies: vec![],
+            local_storage: HashMap::new(),
+            session_storage: HashMap::new(),
+            created_at: 5000,
+            user_agent: None,
+        };
+
+        save_session(&conn, &session, secret).unwrap();
+
+        let before = list_sessions(&conn).unwrap();
+        assert_eq!(before.len(), 1);
+
+        delete_session(&conn, "to-delete").unwrap();
+
+        let after = list_sessions(&conn).unwrap();
+        assert_eq!(after.len(), 0);
+
+        // Cleanup
+        drop(conn);
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn test_browser_session_serde_roundtrip() {
+        let mut ls = HashMap::new();
+        ls.insert(
+            "https://example.com".to_string(),
+            vec![("key".to_string(), "val".to_string())],
+        );
+        let mut ss = HashMap::new();
+        ss.insert(
+            "https://app.example.com".to_string(),
+            vec![("tab".to_string(), "home".to_string())],
+        );
+
+        let session = BrowserSession {
+            id: "test".to_string(),
+            cookies: vec![CdpCookie {
+                name: "c".to_string(),
+                value: "v".to_string(),
+                domain: "example.com".to_string(),
+                path: "/".to_string(),
+                expires: 0.0,
+                http_only: false,
+                secure: false,
+                same_site: String::new(),
+                size: None,
+            }],
+            local_storage: ls,
+            session_storage: ss,
+            created_at: 12345,
+            user_agent: None,
+        };
+
+        let json = serde_json::to_string(&session).unwrap();
+        let deser: BrowserSession = serde_json::from_str(&json).unwrap();
+        assert_eq!(deser.id, "test");
+        assert_eq!(deser.cookies.len(), 1);
+        assert_eq!(deser.local_storage.len(), 1);
+        assert_eq!(deser.session_storage.len(), 1);
+        assert_eq!(deser.created_at, 12345);
+    }
+}

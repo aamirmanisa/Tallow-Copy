@@ -4,6 +4,7 @@
 //! page navigation with lifecycle events, element querying with auto-waiting,
 //! robots.txt compliance, rate limiting, retry logic, and typed error handling.
 
+pub mod accessibility;
 pub mod cdp;
 pub mod download;
 pub mod element;
@@ -13,10 +14,13 @@ pub mod frame;
 pub mod interaction;
 pub mod network;
 pub mod page;
+pub mod pool;
 pub mod process;
 pub mod retry;
 pub mod robots;
+pub mod session;
 pub mod stealth;
+pub mod visual;
 
 pub use cdp::CdpClient;
 pub use download::{
@@ -42,5 +46,20 @@ pub use emulation::{
     apply_stealth_profile, clear_device_metrics, clear_geolocation, set_geolocation, set_locale,
     set_timezone, set_touch_emulation, set_user_agent, set_viewport, DeviceProfile,
 };
+pub use pool::{BrowserPool, PoolConfig, PoolHandle, PoolSnapshot, PoolStats};
 pub use robots::{RateLimiter, RobotsCache};
+pub use session::{
+    capture_session, clear_cookies, get_cookies, get_local_storage, get_session_storage,
+    load_session, save_session, BrowserSession, CdpCookie,
+};
 pub use stealth::StealthProfile;
+pub use accessibility::{
+    AXNode, AXProperty, AXValue, WcagAuditResult, WcagViolation, ConsentBannerInfo,
+    get_accessibility_tree, query_accessibility_node, run_wcag_audit,
+    detect_consent_banner, accept_consent, reject_tracking_cookies, impact_weight,
+};
+pub use visual::{
+    capture_screenshot, capture_viewport_screenshot, capture_element_screenshot,
+    print_to_pdf, PdfOptions, compare_screenshots, DiffResult,
+    save_baseline, load_baseline, compare_with_baseline, BaselineManifest,
+};
