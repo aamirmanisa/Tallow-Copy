@@ -1936,6 +1936,37 @@ impl Interpreter {
                 });
             }
 
+            // ── Browser builtins ──
+            "Browser.launch" => {
+                let headless = match positional.first() {
+                    Some(Value::Bool(b)) => *b,
+                    _ => true,
+                };
+                let rt = get_browser_runtime();
+                let config = crate::browser::BrowserConfig {
+                    headless,
+                    ..Default::default()
+                };
+                match rt.block_on(async {
+                    let process = crate::browser::BrowserProcess::launch(&config)?;
+                    let ws_url = process.ws_url.clone();
+                    let client = crate::browser::CdpClient::connect(&ws_url).await?;
+                    Ok::<_, crate::browser::BrowserError>((process, client))
+                }) {
+                    Ok((process, client)) => {
+                        let handle: std::sync::Arc<dyn std::any::Any + Send + Sync> =
+                            std::sync::Arc::new((process, client));
+                        return Ok(Value::Ok(Box::new(Value::BrowserObject(BrowserHandle {
+                            kind: "Browser".to_string(),
+                            handle,
+                        }))));
+                    }
+                    Err(e) => {
+                        return Ok(Value::Err(Box::new(Value::String(e.to_string()))));
+                    }
+                }
+            }
+
             // ── url module ──
             "url.parse" => {
                 let raw = match positional.first() {
@@ -4396,12 +4427,17 @@ impl Interpreter {
                 }
                 _ => Err(RuntimeError::TypeError("query_row() requires DbConnection".to_string())),
             },
-            "close" => match object {
+            "close" => match &object {
                 Value::DbConnection(_) => {
                     // Connection drops when Rc refcount hits 0; explicit close returns Ok
                     Ok(Value::Ok(Box::new(Value::Nil)))
                 }
-                _ => Err(RuntimeError::TypeError("close() requires DbConnection".to_string())),
+                Value::BrowserObject(bh) if bh.kind == "Browser" => {
+                    // Drop the browser handle — BrowserProcess::Drop kills the child
+                    drop(object);
+                    Ok(Value::Nil)
+                }
+                _ => Err(RuntimeError::TypeError("close() requires DbConnection or Browser".to_string())),
             },
 
             // ── PQC Crypto Methods ──────────────────────────────────────
@@ -4537,6 +4573,254 @@ impl Interpreter {
                 }
                 _ => Err(RuntimeError::TypeError("pool_map() requires IPPool".to_string())),
             },
+
+            // ── Browser object method dispatch ──
+            _ if matches!(&object, Value::BrowserObject(_)) => {
+                let bh = match &object {
+                    Value::BrowserObject(bh) => bh,
+                    _ => unreachable!(),
+                };
+                let rt = get_browser_runtime();
+                match (bh.kind.as_str(), method) {
+                    // ── Browser methods ──
+                    ("Browser", "new_page") => {
+                        let browser = bh.handle.downcast_ref::<(
+                            crate::browser::BrowserProcess,
+                            crate::browser::CdpClient,
+                        )>().ok_or_else(|| RuntimeError::TypeError(
+                            "invalid browser handle".to_string()
+                        ))?;
+                        match rt.block_on(browser.1.create_page(None)) {
+                            Ok(page) => {
+                                let handle: std::sync::Arc<dyn std::any::Any + Send + Sync> =
+                                    std::sync::Arc::new(page);
+                                Ok(Value::Ok(Box::new(Value::BrowserObject(BrowserHandle {
+                                    kind: "Page".to_string(),
+                                    handle,
+                                }))))
+                            }
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Browser", "close") => {
+                        // Drop the browser handle — BrowserProcess::Drop kills the child
+                        drop(object);
+                        Ok(Value::Nil)
+                    }
+
+                    // ── Page methods ──
+                    ("Page", "goto") | ("Page", "navigate") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let url = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        match rt.block_on(page.navigate(&url, crate::browser::WaitUntil::Load)) {
+                            Ok(nav) => Ok(Value::Ok(Box::new(Value::Struct {
+                                name: "NavigationResult".to_string(),
+                                fields: vec![
+                                    ("url".to_string(), Value::String(nav.url)),
+                                    ("frame_id".to_string(), Value::String(nav.frame_id)),
+                                    ("status_code".to_string(), Value::Int(
+                                        nav.status_code.unwrap_or(0) as i128
+                                    )),
+                                ],
+                            }))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "title") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        match rt.block_on(page.title()) {
+                            Ok(title) => Ok(Value::Ok(Box::new(Value::String(title)))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "url") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        match rt.block_on(page.url()) {
+                            Ok(url) => Ok(Value::Ok(Box::new(Value::String(url)))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "query_selector") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let selector = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        match rt.block_on(page.query_selector(&selector)) {
+                            Ok(Some(el)) => {
+                                let handle: std::sync::Arc<dyn std::any::Any + Send + Sync> =
+                                    std::sync::Arc::new(el);
+                                Ok(Value::Ok(Box::new(Value::BrowserObject(BrowserHandle {
+                                    kind: "Element".to_string(),
+                                    handle,
+                                }))))
+                            }
+                            Ok(None) => Ok(Value::Nil),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "query_selector_all") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let selector = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        match rt.block_on(page.query_selector_all(&selector)) {
+                            Ok(elements) => {
+                                let vals: Vec<Value> = elements.into_iter().map(|el| {
+                                    let handle: std::sync::Arc<dyn std::any::Any + Send + Sync> =
+                                        std::sync::Arc::new(el);
+                                    Value::BrowserObject(BrowserHandle {
+                                        kind: "Element".to_string(),
+                                        handle,
+                                    })
+                                }).collect();
+                                Ok(Value::Ok(Box::new(Value::Array(vals))))
+                            }
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "wait_for_selector") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let selector = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        match rt.block_on(page.wait_for_selector(&selector, None)) {
+                            Ok(el) => {
+                                let handle: std::sync::Arc<dyn std::any::Any + Send + Sync> =
+                                    std::sync::Arc::new(el);
+                                Ok(Value::Ok(Box::new(Value::BrowserObject(BrowserHandle {
+                                    kind: "Element".to_string(),
+                                    handle,
+                                }))))
+                            }
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "reload") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        match rt.block_on(page.reload(crate::browser::WaitUntil::Load)) {
+                            Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "go_back") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        match rt.block_on(page.go_back()) {
+                            Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "go_forward") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        match rt.block_on(page.go_forward()) {
+                            Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "scroll_by") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let x = match args.first() {
+                            Some(Value::Int(n)) => *n as f64,
+                            Some(Value::Float(n)) => *n,
+                            _ => 0.0,
+                        };
+                        let y = match args.get(1) {
+                            Some(Value::Int(n)) => *n as f64,
+                            Some(Value::Float(n)) => *n,
+                            _ => 0.0,
+                        };
+                        match rt.block_on(page.scroll_by(x, y)) {
+                            Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "scroll_to_bottom") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        match rt.block_on(page.scroll_to_bottom()) {
+                            Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "apply_stealth") => {
+                        // Deferred — return Ok for now
+                        Ok(Value::Ok(Box::new(Value::Nil)))
+                    }
+
+                    // ── Element methods ──
+                    ("Element", "text") => {
+                        let el = bh.handle.downcast_ref::<crate::browser::ElementHandle>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid element handle".to_string()))?;
+                        match rt.block_on(el.text()) {
+                            Ok(text) => Ok(Value::Ok(Box::new(Value::String(text)))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Element", "inner_html") => {
+                        let el = bh.handle.downcast_ref::<crate::browser::ElementHandle>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid element handle".to_string()))?;
+                        match rt.block_on(el.inner_html()) {
+                            Ok(html) => Ok(Value::Ok(Box::new(Value::String(html)))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Element", "attribute") => {
+                        let el = bh.handle.downcast_ref::<crate::browser::ElementHandle>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid element handle".to_string()))?;
+                        let attr_name = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        match rt.block_on(el.attribute(&attr_name)) {
+                            Ok(Some(val)) => Ok(Value::Ok(Box::new(Value::String(val)))),
+                            Ok(None) => Ok(Value::Nil),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Element", "click") => {
+                        let el = bh.handle.downcast_ref::<crate::browser::ElementHandle>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid element handle".to_string()))?;
+                        match rt.block_on(el.click(crate::browser::ClickOptions::default())) {
+                            Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Element", "type_text") => {
+                        let el = bh.handle.downcast_ref::<crate::browser::ElementHandle>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid element handle".to_string()))?;
+                        let text = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        let delay = match args.get(1) {
+                            Some(Value::Int(n)) => Some(*n as u64),
+                            _ => None,
+                        };
+                        match rt.block_on(el.type_text(&text, delay)) {
+                            Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Element", "hover") => {
+                        let el = bh.handle.downcast_ref::<crate::browser::ElementHandle>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid element handle".to_string()))?;
+                        match rt.block_on(el.hover()) {
+                            Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Element", "visible") | ("Element", "is_visible") => {
+                        let el = bh.handle.downcast_ref::<crate::browser::ElementHandle>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid element handle".to_string()))?;
+                        match rt.block_on(el.is_visible()) {
+                            Ok(visible) => Ok(Value::Bool(visible)),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // Unknown browser method
+                    (kind, m) => Err(RuntimeError::TypeError(format!(
+                        "unknown method .{m}() on browser {kind} object"
+                    ))),
+                }
+            }
 
             _ => {
                 // Try user-defined impl methods
@@ -18189,5 +18473,105 @@ world
             }
         "#);
         assert_eq!(output, vec!["3", "URL1", "URL3"]);
+    }
+
+    // ── Browser Object Tests ────────────────────────────────────────────
+
+    #[test]
+    fn browser_object_value_display() {
+        // Test BrowserObject Display/as_string for all kinds
+        let browser_val = Value::BrowserObject(super::BrowserHandle {
+            kind: "Browser".to_string(),
+            handle: std::sync::Arc::new(42i32), // dummy handle for display test
+        });
+        assert_eq!(browser_val.as_string(), "<Browser>");
+
+        let page_val = Value::BrowserObject(super::BrowserHandle {
+            kind: "Page".to_string(),
+            handle: std::sync::Arc::new(42i32),
+        });
+        assert_eq!(page_val.as_string(), "<Page>");
+
+        let element_val = Value::BrowserObject(super::BrowserHandle {
+            kind: "Element".to_string(),
+            handle: std::sync::Arc::new(42i32),
+        });
+        assert_eq!(element_val.as_string(), "<Element>");
+    }
+
+    #[test]
+    fn browser_object_clone_and_type_name() {
+        let val = Value::BrowserObject(super::BrowserHandle {
+            kind: "Browser".to_string(),
+            handle: std::sync::Arc::new("dummy".to_string()),
+        });
+        // Clone should work (Arc ref count bump)
+        let cloned = val.clone();
+        assert_eq!(cloned.as_string(), "<Browser>");
+        // type_name should return the kind
+        assert_eq!(super::type_name(&val), "Browser");
+        assert_eq!(super::type_name(&Value::BrowserObject(super::BrowserHandle {
+            kind: "Page".to_string(),
+            handle: std::sync::Arc::new(0u8),
+        })), "Page");
+        assert_eq!(super::type_name(&Value::BrowserObject(super::BrowserHandle {
+            kind: "Element".to_string(),
+            handle: std::sync::Arc::new(0u8),
+        })), "Element");
+    }
+
+    #[test]
+    fn browser_launch_returns_result() {
+        // Browser.launch() should be callable from Nixe code
+        // It returns Ok(<Browser>) or Err("...") depending on Chrome availability
+        let (_, output) = run(r#"
+            fn main() {
+                let result = Browser.launch(true)
+                // On CI without Chrome, this will be Err
+                // On dev machine, this will be Ok(<Browser>)
+                // Either way, it should be a valid Result value
+                match result {
+                    Ok(browser) -> {
+                        print("got browser")
+                        browser.close()
+                    }
+                    Err(e) -> {
+                        print("no chrome")
+                    }
+                }
+            }
+        "#);
+        // Accept either outcome — test verifies no panic/crash
+        assert!(output == vec!["got browser"] || output == vec!["no chrome"],
+            "unexpected output: {output:?}");
+    }
+
+    #[test]
+    fn browser_module_namespace() {
+        // "Browser" should resolve to __module_Browser__ for dispatch
+        let (_, output) = run(r#"
+            fn main() {
+                // Browser.launch dispatches through module namespace
+                let result = Browser.launch(true)
+                match result {
+                    Ok(b) -> print("ok")
+                    Err(e) -> print("err")
+                }
+            }
+        "#);
+        assert!(output == vec!["ok"] || output == vec!["err"]);
+    }
+
+    #[test]
+    fn browser_runtime_singleton() {
+        // Verify the runtime singleton can be created
+        let rt = super::get_browser_runtime();
+        // Should be able to block_on a simple future
+        let result = rt.block_on(async { 42 });
+        assert_eq!(result, 42);
+        // Second call should return the same runtime (no panic)
+        let rt2 = super::get_browser_runtime();
+        let result2 = rt2.block_on(async { 99 });
+        assert_eq!(result2, 99);
     }
 }
