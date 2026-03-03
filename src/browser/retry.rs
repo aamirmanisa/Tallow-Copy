@@ -105,6 +105,7 @@ pub fn is_retryable(err: &BrowserError) -> bool {
         BrowserError::RateLimitExceeded(_) => false,
         BrowserError::DownloadFailed(_) => false,
         BrowserError::JsonError(_) => false,
+        BrowserError::FileNotFound(_) => false,
     }
 }
 

@@ -8,6 +8,7 @@ pub mod cdp;
 pub mod download;
 pub mod element;
 pub mod error;
+pub mod interaction;
 pub mod page;
 pub mod process;
 pub mod retry;
@@ -20,6 +21,10 @@ pub use download::{
 };
 pub use element::ElementHandle;
 pub use error::{BrowserError, NavigationError};
+pub use interaction::{
+    ClickOptions, MouseButton, SelectBy, MODIFIER_ALT, MODIFIER_CTRL, MODIFIER_META,
+    MODIFIER_SHIFT,
+};
 pub use page::{NavigationResult, Page, WaitUntil};
 pub use process::{BrowserConfig, BrowserProcess};
 pub use retry::{retry_with_backoff, BackoffStrategy, RetryConfig};

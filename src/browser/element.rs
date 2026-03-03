@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 
 use super::cdp::CdpClient;
 use super::error::BrowserError;
+use super::interaction::{select_js_function, special_key_code, ClickOptions, SelectBy};
 use super::page::escape_js_string;
 
 /// A bounding box for an element on the page.
@@ -360,6 +361,250 @@ impl ElementHandle {
         }
 
         Ok(elements)
+    }
+
+    // -----------------------------------------------------------------------
+    // Interaction methods
+    // -----------------------------------------------------------------------
+
+    /// Click this element with the specified options.
+    ///
+    /// Auto-waits for actionability (visible + stable + enabled), scrolls the
+    /// element into view, then dispatches mouseMoved, mousePressed, mouseReleased
+    /// via the CDP Input domain.
+    pub async fn click(&self, options: ClickOptions) -> Result<(), BrowserError> {
+        self.wait_for_actionable(Duration::from_secs(30)).await?;
+        self.scroll_into_view().await?;
+
+        let bbox = self
+            .bounding_box()
+            .await?
+            .ok_or_else(|| BrowserError::ElementNotFound {
+                selector: "(click target has no bounding box)".to_string(),
+            })?;
+        let (x, y) = bbox.center();
+
+        let button_str = options.button.as_str();
+
+        // mouseMoved
+        self.dispatch_mouse_event("mouseMoved", x, y, "none", 0, options.modifiers)
+            .await?;
+        // mousePressed
+        self.dispatch_mouse_event(
+            "mousePressed",
+            x,
+            y,
+            button_str,
+            options.click_count,
+            options.modifiers,
+        )
+        .await?;
+        // mouseReleased
+        self.dispatch_mouse_event(
+            "mouseReleased",
+            x,
+            y,
+            button_str,
+            options.click_count,
+            options.modifiers,
+        )
+        .await?;
+
+        Ok(())
+    }
+
+    /// Scroll this element into view within the viewport.
+    ///
+    /// Uses `scrollIntoViewIfNeeded` if available, otherwise falls back to
+    /// `scrollIntoView({block: 'center'})`. Waits 50ms after scroll for
+    /// layout stabilization.
+    pub async fn scroll_into_view(&self) -> Result<(), BrowserError> {
+        self.call_function_on(
+            "function() { this.scrollIntoViewIfNeeded ? this.scrollIntoViewIfNeeded(true) : this.scrollIntoView({block: 'center'}); }",
+        )
+        .await?;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        Ok(())
+    }
+
+    /// Focus this element.
+    pub async fn focus(&self) -> Result<(), BrowserError> {
+        self.call_function_on("function() { this.focus(); }")
+            .await?;
+        Ok(())
+    }
+
+    /// Type text into this element character by character.
+    ///
+    /// Focuses the element first, then dispatches keyDown/char/keyUp events for
+    /// each character. An optional delay between keystrokes simulates human typing.
+    pub async fn type_text(
+        &self,
+        text: &str,
+        delay_ms: Option<u64>,
+    ) -> Result<(), BrowserError> {
+        self.focus().await?;
+
+        for ch in text.chars() {
+            let key = ch.to_string();
+
+            // keyDown
+            self.dispatch_key_event("keyDown", &key, Some(&key), None, 0)
+                .await?;
+            // char
+            self.dispatch_key_event("char", &key, Some(&key), None, 0)
+                .await?;
+            // keyUp
+            self.dispatch_key_event("keyUp", &key, None, None, 0)
+                .await?;
+
+            if let Some(ms) = delay_ms {
+                if ms > 0 {
+                    tokio::time::sleep(Duration::from_millis(ms)).await;
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Select a dropdown option by value, index, or visible label.
+    ///
+    /// Dispatches `input` and `change` events after setting the selection.
+    pub async fn select_option(&self, by: SelectBy) -> Result<(), BrowserError> {
+        let js = select_js_function(&by);
+        self.call_function_on(&js).await?;
+        Ok(())
+    }
+
+    /// Upload files via a file input element.
+    ///
+    /// Each path is resolved to an absolute path. Uses `DOM.setFileInputFiles`.
+    pub async fn upload_files(&self, paths: &[&str]) -> Result<(), BrowserError> {
+        let mut abs_paths = Vec::with_capacity(paths.len());
+        for p in paths {
+            let abs = std::path::Path::new(p)
+                .canonicalize()
+                .map_err(|_| BrowserError::FileNotFound(p.to_string()))?;
+            abs_paths.push(abs.to_string_lossy().into_owned());
+        }
+
+        // Resolve the element to a DOM node first via DOM.describeNode
+        let describe_result = self
+            .client
+            .send_command_with_session(
+                "DOM.describeNode",
+                Some(json!({
+                    "objectId": self.remote_object_id,
+                })),
+                &self.session_id,
+            )
+            .await?;
+
+        let backend_node_id = describe_result
+            .get("node")
+            .and_then(|n| n.get("backendNodeId"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+
+        self.client
+            .send_command_with_session(
+                "DOM.setFileInputFiles",
+                Some(json!({
+                    "files": abs_paths,
+                    "objectId": self.remote_object_id,
+                    "backendNodeId": backend_node_id,
+                })),
+                &self.session_id,
+            )
+            .await?;
+
+        Ok(())
+    }
+
+    /// Clear the value of this input element.
+    ///
+    /// Sets the element's value to empty string and dispatches an `input` event.
+    pub async fn clear(&self) -> Result<(), BrowserError> {
+        self.call_function_on(
+            "function() { this.value = ''; this.dispatchEvent(new Event('input', {bubbles: true})); }",
+        )
+        .await?;
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------------
+    // Private helpers for Input domain CDP calls
+    // -----------------------------------------------------------------------
+
+    /// Dispatch a mouse event via the CDP Input domain.
+    async fn dispatch_mouse_event(
+        &self,
+        event_type: &str,
+        x: f64,
+        y: f64,
+        button: &str,
+        click_count: u32,
+        modifiers: u32,
+    ) -> Result<(), BrowserError> {
+        self.client
+            .send_command_with_session(
+                "Input.dispatchMouseEvent",
+                Some(json!({
+                    "type": event_type,
+                    "x": x,
+                    "y": y,
+                    "button": button,
+                    "clickCount": click_count,
+                    "modifiers": modifiers,
+                })),
+                &self.session_id,
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Dispatch a key event via the CDP Input domain.
+    async fn dispatch_key_event(
+        &self,
+        event_type: &str,
+        key: &str,
+        text: Option<&str>,
+        code: Option<u32>,
+        modifiers: u32,
+    ) -> Result<(), BrowserError> {
+        let mut params = json!({
+            "type": event_type,
+            "key": key,
+            "modifiers": modifiers,
+        });
+
+        if let Some(t) = text {
+            params["text"] = json!(t);
+        }
+
+        // Set windowsVirtualKeyCode if it's a special key or single char
+        let vk_code = code.or_else(|| special_key_code(key)).or_else(|| {
+            let chars: Vec<char> = key.chars().collect();
+            if chars.len() == 1 {
+                Some(chars[0].to_ascii_uppercase() as u32)
+            } else {
+                None
+            }
+        });
+
+        if let Some(vk) = vk_code {
+            params["windowsVirtualKeyCode"] = json!(vk);
+        }
+
+        self.client
+            .send_command_with_session(
+                "Input.dispatchKeyEvent",
+                Some(params),
+                &self.session_id,
+            )
+            .await?;
+        Ok(())
     }
 
     /// Call a JavaScript function on the remote object with returnByValue: false.

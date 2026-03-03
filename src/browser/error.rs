@@ -54,6 +54,10 @@ pub enum BrowserError {
     /// JSON serialization/deserialization error.
     #[error("JSON error: {0}")]
     JsonError(String),
+
+    /// File not found (e.g., for file upload).
+    #[error("file not found: {0}")]
+    FileNotFound(String),
 }
 
 /// Typed navigation error variants mapping Chrome net:: errors.
@@ -192,6 +196,12 @@ mod tests {
     fn test_browser_error_display_json_error() {
         let err = BrowserError::JsonError("unexpected token".to_string());
         assert_eq!(err.to_string(), "JSON error: unexpected token");
+    }
+
+    #[test]
+    fn test_browser_error_display_file_not_found() {
+        let err = BrowserError::FileNotFound("/path/to/missing.pdf".to_string());
+        assert_eq!(err.to_string(), "file not found: /path/to/missing.pdf");
     }
 
     #[test]

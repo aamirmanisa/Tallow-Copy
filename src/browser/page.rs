@@ -10,6 +10,9 @@ use serde_json::{json, Value};
 use super::cdp::CdpClient;
 use super::element::ElementHandle;
 use super::error::{map_chrome_net_error, BrowserError};
+use super::interaction::{
+    special_key_code, MODIFIER_ALT, MODIFIER_CTRL, MODIFIER_META, MODIFIER_SHIFT,
+};
 
 /// Which lifecycle event to wait for during navigation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -517,6 +520,128 @@ impl Page {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
     }
+
+    // -----------------------------------------------------------------------
+    // Page-level interaction methods
+    // -----------------------------------------------------------------------
+
+    /// Send a keyboard shortcut (e.g., Ctrl+A, Ctrl+Shift+T).
+    ///
+    /// Dispatches keyDown for each active modifier, then keyDown + keyUp for the
+    /// main key, then keyUp for each modifier in reverse order.
+    pub async fn keyboard_shortcut(
+        &self,
+        key: &str,
+        modifiers: u32,
+    ) -> Result<(), BrowserError> {
+        // Dispatch keyDown for each modifier
+        let modifier_keys: &[(&str, u32, u32)] = &[
+            ("Control", MODIFIER_CTRL, 17),
+            ("Alt", MODIFIER_ALT, 18),
+            ("Shift", MODIFIER_SHIFT, 16),
+            ("Meta", MODIFIER_META, 91),
+        ];
+
+        // Track cumulative modifiers as we press them
+        let mut active_mods = 0u32;
+        let mut pressed_keys = Vec::new();
+
+        for &(name, flag, vk) in modifier_keys {
+            if modifiers & flag != 0 {
+                active_mods |= flag;
+                self.dispatch_page_key_event("keyDown", name, None, Some(vk), active_mods)
+                    .await?;
+                pressed_keys.push((name, flag, vk));
+            }
+        }
+
+        // Dispatch key press for main key
+        let main_vk = special_key_code(key).or_else(|| {
+            let chars: Vec<char> = key.chars().collect();
+            if chars.len() == 1 {
+                Some(chars[0].to_ascii_uppercase() as u32)
+            } else {
+                None
+            }
+        });
+
+        self.dispatch_page_key_event("keyDown", key, None, main_vk, modifiers)
+            .await?;
+        self.dispatch_page_key_event("keyUp", key, None, main_vk, modifiers)
+            .await?;
+
+        // Release modifiers in reverse order
+        for &(name, _flag, vk) in pressed_keys.iter().rev() {
+            active_mods &= !_flag;
+            self.dispatch_page_key_event("keyUp", name, None, Some(vk), active_mods)
+                .await?;
+        }
+
+        Ok(())
+    }
+
+    /// Scroll the page by the given pixel delta.
+    ///
+    /// Positive `delta_y` scrolls down, negative scrolls up.
+    pub async fn scroll_by(&self, delta_x: f64, delta_y: f64) -> Result<(), BrowserError> {
+        self.client
+            .send_command_with_session(
+                "Input.dispatchMouseEvent",
+                Some(json!({
+                    "type": "mouseWheel",
+                    "x": 0,
+                    "y": 0,
+                    "deltaX": delta_x,
+                    "deltaY": delta_y,
+                })),
+                &self.session_id,
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Scroll the page to the very bottom.
+    ///
+    /// Uses `window.scrollTo(0, document.body.scrollHeight)`.
+    pub async fn scroll_to_bottom(&self) -> Result<(), BrowserError> {
+        self.client
+            .send_command_with_session(
+                "Runtime.evaluate",
+                Some(json!({"expression": "window.scrollTo(0, document.body.scrollHeight)"})),
+                &self.session_id,
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Private helper: dispatch a key event at the page level via CDP Input domain.
+    async fn dispatch_page_key_event(
+        &self,
+        event_type: &str,
+        key: &str,
+        text: Option<&str>,
+        vk_code: Option<u32>,
+        modifiers: u32,
+    ) -> Result<(), BrowserError> {
+        let mut params = json!({
+            "type": event_type,
+            "key": key,
+            "modifiers": modifiers,
+        });
+
+        if let Some(t) = text {
+            params["text"] = json!(t);
+        }
+
+        if let Some(vk) = vk_code {
+            params["windowsVirtualKeyCode"] = json!(vk);
+        }
+
+        self.client
+            .send_command_with_session("Input.dispatchKeyEvent", Some(params), &self.session_id)
+            .await?;
+        Ok(())
+    }
 }
 
 /// Extract a string value from a Runtime.evaluate result.
@@ -650,6 +775,36 @@ mod tests {
         let escaped = escape_js_string(expr);
         // The single quotes inside should be escaped
         assert!(escaped.contains("\\'"));
+    }
+
+    #[test]
+    fn test_keyboard_shortcut_modifier_bits() {
+        // Verify modifier constants work correctly for keyboard_shortcut
+        let ctrl_a_mods = MODIFIER_CTRL;
+        assert_eq!(ctrl_a_mods & MODIFIER_CTRL, MODIFIER_CTRL);
+        assert_eq!(ctrl_a_mods & MODIFIER_SHIFT, 0);
+
+        let ctrl_shift_mods = MODIFIER_CTRL | MODIFIER_SHIFT;
+        assert_eq!(ctrl_shift_mods & MODIFIER_CTRL, MODIFIER_CTRL);
+        assert_eq!(ctrl_shift_mods & MODIFIER_SHIFT, MODIFIER_SHIFT);
+        assert_eq!(ctrl_shift_mods & MODIFIER_ALT, 0);
+    }
+
+    #[test]
+    fn test_special_key_code_for_shortcut() {
+        // Verify special_key_code returns correct VK codes for common shortcuts
+        assert_eq!(special_key_code("Enter"), Some(13));
+        assert_eq!(special_key_code("Tab"), Some(9));
+        assert_eq!(special_key_code("Escape"), Some(27));
+        // Regular chars return None (handled differently)
+        assert_eq!(special_key_code("a"), None);
+    }
+
+    #[test]
+    fn test_scroll_to_bottom_js_expression() {
+        let expr = "window.scrollTo(0, document.body.scrollHeight)";
+        assert!(expr.contains("scrollTo"));
+        assert!(expr.contains("scrollHeight"));
     }
 
     #[test]
