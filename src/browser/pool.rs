@@ -700,4 +700,135 @@ mod tests {
         let proxies = pool.instance_proxies().await;
         assert!(proxies.is_empty());
     }
+
+    #[test]
+    fn test_pool_snapshot_max_size_visible() {
+        let snap = PoolSnapshot {
+            active: 4,
+            idle: 0,
+            crashed: 0,
+            total_tasks: 100,
+            total_created: 8,
+            total_recycled: 6,
+            max_size: 4,
+        };
+        // All slots active
+        assert_eq!(snap.active, snap.max_size as u32);
+        assert_eq!(snap.idle, 0);
+        let display = format!("{snap}");
+        assert!(display.contains("4/4 active"));
+    }
+
+    #[test]
+    fn test_pool_config_max_tasks_per_instance() {
+        // Verify the default and custom max_tasks_per_instance values
+        let default_config = PoolConfig::default();
+        assert_eq!(default_config.max_tasks_per_instance, 100);
+
+        let custom_config = PoolConfig {
+            max_tasks_per_instance: 2,
+            ..PoolConfig::default()
+        };
+        assert_eq!(custom_config.max_tasks_per_instance, 2);
+    }
+
+    #[test]
+    fn test_pool_config_recycle_flag() {
+        let config_on = PoolConfig {
+            recycle_on_release: true,
+            ..PoolConfig::default()
+        };
+        assert!(config_on.recycle_on_release);
+
+        let config_off = PoolConfig {
+            recycle_on_release: false,
+            ..PoolConfig::default()
+        };
+        assert!(!config_off.recycle_on_release);
+    }
+
+    #[tokio::test]
+    async fn test_pool_health_check_all_empty() {
+        let config = PoolConfig::default();
+        let pool = BrowserPool::new(config).await.unwrap();
+        let results = pool.health_check_all().await;
+        // No instances launched yet, should be empty
+        assert!(results.is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_pool_release_invalid_index() {
+        let config = PoolConfig {
+            max_size: 2,
+            ..PoolConfig::default()
+        };
+        let pool = BrowserPool::new(config).await.unwrap();
+        // Release index that's out of bounds
+        let result = pool.release(10).await;
+        assert!(result.is_err());
+        assert!(result.unwrap_err().to_string().contains("invalid pool index"));
+    }
+
+    #[tokio::test]
+    async fn test_pool_release_empty_slot_is_ok() {
+        let config = PoolConfig {
+            max_size: 2,
+            ..PoolConfig::default()
+        };
+        let pool = BrowserPool::new(config).await.unwrap();
+        // Releasing an empty slot is a no-op, not an error
+        let result = pool.release(0).await;
+        assert!(result.is_ok());
+    }
+
+    #[tokio::test]
+    async fn test_pool_replace_crashed_invalid_index() {
+        let config = PoolConfig {
+            max_size: 2,
+            ..PoolConfig::default()
+        };
+        let pool = BrowserPool::new(config).await.unwrap();
+        let result = pool.replace_crashed(10).await;
+        assert!(result.is_err());
+        assert!(result.unwrap_err().to_string().contains("invalid pool index"));
+    }
+
+    #[test]
+    fn test_browser_state_copy_clone() {
+        let state = BrowserState::Active;
+        let copied = state;
+        let cloned = state.clone();
+        assert_eq!(copied, BrowserState::Active);
+        assert_eq!(cloned, BrowserState::Active);
+    }
+
+    #[test]
+    fn test_pool_snapshot_clone() {
+        let snap = PoolSnapshot {
+            active: 1,
+            idle: 2,
+            crashed: 0,
+            total_tasks: 10,
+            total_created: 3,
+            total_recycled: 2,
+            max_size: 4,
+        };
+        let snap2 = snap.clone();
+        assert_eq!(snap.active, snap2.active);
+        assert_eq!(snap.idle, snap2.idle);
+        assert_eq!(snap.max_size, snap2.max_size);
+    }
+
+    #[test]
+    fn test_proxy_for_index_single_proxy() {
+        let config = PoolConfig {
+            proxies: vec!["http://only:8080".to_string()],
+            ..PoolConfig::default()
+        };
+        // With single proxy, all indices map to it
+        let proxies = &config.proxies;
+        assert_eq!(proxies[0 % 1], "http://only:8080");
+        assert_eq!(proxies[1 % 1], "http://only:8080");
+        assert_eq!(proxies[99 % 1], "http://only:8080");
+    }
 }
