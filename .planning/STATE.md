@@ -10,33 +10,34 @@ See: .planning/PROJECT.md (updated 2026-03-03)
 ## Current Position
 
 Phase: 2 of 10 (Browser Core Interaction)
-Plan: 2 of 3 in current phase
-Status: In Progress
-Last activity: 2026-03-03 — Completed 02-02-PLAN.md (click, type, select, upload, keyboard shortcuts, scroll)
+Plan: 3 of 3 in current phase
+Status: Phase Complete
+Last activity: 2026-03-03 — Completed 02-03-PLAN.md (hover, drag-and-drop, iframe traversal, shadow DOM)
 
-Progress: [████░░░░░░] 17%
+Progress: [██████░░░░] 20%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 5
-- Average duration: 8.4min
-- Total execution time: 0.70 hours
+- Total plans completed: 6
+- Average duration: 8.0min
+- Total execution time: 0.80 hours
 
 **By Phase:**
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
 | 01-browser-foundation | 3/3 | 34min | 11.3min |
-| 02-browser-core-interaction | 2/3 | 8min | 4min |
+| 02-browser-core-interaction | 3/3 | 14min | 4.7min |
 
 **Recent Trend:**
-- Last 5 plans: 9min, 12min, 13min, 4min, 4min
+- Last 5 plans: 12min, 13min, 4min, 4min, 6min
 - Trend: Accelerating
 
 *Updated after each plan completion*
 | Phase 02 P01 | 4min | 2 tasks | 3 files |
 | Phase 02 P02 | 4min | 1 task | 6 files |
+| Phase 02 P03 | 6min | 2 tasks | 7 files |
 
 ## Accumulated Context
 
@@ -69,6 +70,11 @@ Recent decisions affecting current work:
 - 02-02: select_option uses JS injection with dispatchEvent for input + change events
 - 02-02: upload_files uses DOM.describeNode + DOM.setFileInputFiles with absolute path resolution
 - 02-02: keyboard_shortcut presses modifiers in order, releases in reverse
+- 02-03: Hover dispatches single mouseMoved event at element center
+- 02-03: Drag-and-drop uses mouse event sequence (move+press+delay+move+release); HTML5 Drag API deferred
+- 02-03: Shadow root access: JS this.shadowRoot first (open), CDP DOM.describeNode with pierce (closed)
+- 02-03: enter_iframe uses contentDocument via callFunctionOn for same-origin scoping; OOPIF deferred
+- 02-03: Iframe-scoped Page uses callFunctionOn against contentDocument objectId instead of Runtime.evaluate
 
 ### Pending Todos
 
@@ -81,5 +87,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-03-03
-Stopped at: Completed 02-02-PLAN.md (click, type, select, upload, keyboard shortcuts, scroll)
+Stopped at: Completed 02-03-PLAN.md (hover, drag-and-drop, iframe traversal, shadow DOM) -- Phase 02 complete
 Resume file: None

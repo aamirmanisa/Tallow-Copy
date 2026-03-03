@@ -71,10 +71,10 @@ Requirements for v0.2 release. Each maps to roadmap phases.
 - [x] **BRPI-03**: Select dropdown options by value, label, or index
 - [x] **BRPI-04**: File upload via input element
 - [x] **BRPI-05**: Keyboard shortcuts and key combinations
-- [ ] **BRPI-06**: Mouse hover, drag-and-drop
+- [x] **BRPI-06**: Mouse hover, drag-and-drop
 - [x] **BRPI-07**: Scroll (to element, by pixels, to bottom)
-- [ ] **BRPI-08**: Full iframe traversal (enter iframe, interact, exit)
-- [ ] **BRPI-09**: Shadow DOM element access
+- [x] **BRPI-08**: Full iframe traversal (enter iframe, interact, exit)
+- [x] **BRPI-09**: Shadow DOM element access
 
 ### Browser — Screenshots & Visual
 
@@ -313,10 +313,10 @@ Deferred to future releases. Tracked but not in current roadmap.
 | BRPI-03 | Phase 2 | Complete |
 | BRPI-04 | Phase 2 | Complete |
 | BRPI-05 | Phase 2 | Complete |
-| BRPI-06 | Phase 2 | Pending |
+| BRPI-06 | Phase 2 | Complete |
 | BRPI-07 | Phase 2 | Complete |
-| BRPI-08 | Phase 2 | Pending |
-| BRPI-09 | Phase 2 | Pending |
+| BRPI-08 | Phase 2 | Complete |
+| BRPI-09 | Phase 2 | Complete |
 | BREX-01 | Phase 1 | Complete |
 | BREX-02 | Phase 2 | Complete |
 | BREX-03 | Phase 2 | Complete |
