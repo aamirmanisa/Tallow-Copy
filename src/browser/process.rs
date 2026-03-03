@@ -13,6 +13,12 @@ use std::time::{Duration, Instant};
 use super::error::BrowserError;
 
 /// Configuration for launching a browser process.
+///
+/// # TLS Fingerprinting (BRST-03)
+///
+/// Nixe launches the real Chrome/Chromium binary, so TLS handshakes produce
+/// authentic JA3/JA4 fingerprints identical to a normal browser session.
+/// No additional configuration is needed — this is satisfied by architecture.
 #[derive(Debug, Clone)]
 pub struct BrowserConfig {
     /// Path to the Chromium/Chrome executable.

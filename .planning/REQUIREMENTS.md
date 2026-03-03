@@ -34,12 +34,12 @@ Requirements for v0.2 release. Each maps to roadmap phases.
 
 ### Browser — Stealth & Anti-Detection
 
-- [ ] **BRST-01**: navigator.webdriver property hidden from page JavaScript
-- [ ] **BRST-02**: Canvas/WebGL fingerprint randomization per browser context
-- [ ] **BRST-03**: TLS JA3/JA4 fingerprint mimicry (match real Chrome signatures)
-- [ ] **BRST-04**: Human-like timing injection (mouse movement curves, keystroke delays)
-- [ ] **BRST-05**: User-Agent rotation with consistent fingerprint profiles
-- [ ] **BRST-06**: @stealth annotation on browser functions (compiler enforces stealth config)
+- [x] **BRST-01**: navigator.webdriver property hidden from page JavaScript
+- [x] **BRST-02**: Canvas/WebGL fingerprint randomization per browser context
+- [x] **BRST-03**: TLS JA3/JA4 fingerprint mimicry (match real Chrome signatures)
+- [x] **BRST-04**: Human-like timing injection (mouse movement curves, keystroke delays)
+- [x] **BRST-05**: User-Agent rotation with consistent fingerprint profiles
+- [x] **BRST-06**: @stealth annotation on browser functions (compiler enforces stealth config)
 
 ### Browser — Network Interception
 
@@ -324,12 +324,12 @@ Deferred to future releases. Tracked but not in current roadmap.
 | BREX-05 | Phase 2 | Complete |
 | BREX-06 | Phase 2 | Complete |
 | BRTD-01 | Phase 2 | Complete |
-| BRST-01 | Phase 3 | Pending |
-| BRST-02 | Phase 3 | Pending |
-| BRST-03 | Phase 3 | Pending |
-| BRST-04 | Phase 3 | Pending |
-| BRST-05 | Phase 3 | Pending |
-| BRST-06 | Phase 3 | Pending |
+| BRST-01 | Phase 3 | Complete |
+| BRST-02 | Phase 3 | Complete |
+| BRST-03 | Phase 3 | Complete |
+| BRST-04 | Phase 3 | Complete |
+| BRST-05 | Phase 3 | Complete |
+| BRST-06 | Phase 3 | Complete |
 | BRNI-01 | Phase 3 | Complete |
 | BRNI-02 | Phase 3 | Complete |
 | BRNI-03 | Phase 3 | Complete |
