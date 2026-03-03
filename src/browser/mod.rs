@@ -15,6 +15,7 @@ pub mod page;
 pub mod process;
 pub mod retry;
 pub mod robots;
+pub mod stealth;
 
 pub use cdp::CdpClient;
 pub use download::{
@@ -25,8 +26,8 @@ pub use element::{ElementHandle, ShadowRoot};
 pub use error::{BrowserError, NavigationError};
 pub use frame::FrameInfo;
 pub use interaction::{
-    ClickOptions, MouseButton, SelectBy, MODIFIER_ALT, MODIFIER_CTRL, MODIFIER_META,
-    MODIFIER_SHIFT,
+    bezier_mouse_path, gaussian_keystroke_delay, ClickOptions, MouseButton, SelectBy,
+    MODIFIER_ALT, MODIFIER_CTRL, MODIFIER_META, MODIFIER_SHIFT,
 };
 pub use page::{NavigationResult, Page, WaitUntil};
 pub use process::{BrowserConfig, BrowserProcess};
@@ -36,3 +37,4 @@ pub use network::{
     ResourceType,
 };
 pub use robots::{RateLimiter, RobotsCache};
+pub use stealth::StealthProfile;

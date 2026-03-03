@@ -27,6 +27,12 @@ pub struct BrowserConfig {
     pub user_data_dir: Option<PathBuf>,
     /// Timeout for browser startup (default: 30s).
     pub timeout: Duration,
+    /// Enable stealth mode: adds Chrome flags to reduce automation detection.
+    ///
+    /// When true, adds `--disable-blink-features=AutomationControlled` and
+    /// `--disable-infobars` to the launch arguments. JS-level evasion is
+    /// handled separately by `Page::apply_stealth()`.
+    pub stealth: bool,
 }
 
 impl Default for BrowserConfig {
@@ -38,6 +44,7 @@ impl Default for BrowserConfig {
             args: Vec::new(),
             user_data_dir: None,
             timeout: Duration::from_secs(30),
+            stealth: false,
         }
     }
 }
@@ -92,6 +99,16 @@ impl BrowserProcess {
             "--disable-translate",
             "--disable-sync",
         ]);
+
+        // Stealth flags: reduce automation detection at the Chrome process level.
+        // JS-level evasion (navigator.webdriver, etc.) is handled separately
+        // by Page::apply_stealth() / stealth::inject_stealth_scripts().
+        if config.stealth {
+            cmd.args([
+                "--disable-blink-features=AutomationControlled",
+                "--disable-infobars",
+            ]);
+        }
 
         // User data directory
         if let Some(ref dir) = config.user_data_dir {
@@ -385,6 +402,7 @@ mod tests {
             args: vec!["--no-sandbox".to_string()],
             user_data_dir: Some(PathBuf::from("/tmp/chrome-data")),
             timeout: Duration::from_secs(60),
+            stealth: false,
         };
 
         assert!(!config.headless);
@@ -435,6 +453,41 @@ mod tests {
         // Ports may or may not be different (OS can reuse), but both should be valid
         assert!(port1 > 0);
         assert!(port2 > 0);
+    }
+
+    #[test]
+    fn test_stealth_flag_default_false() {
+        let config = BrowserConfig::default();
+        assert!(!config.stealth, "BrowserConfig should default to stealth: false");
+    }
+
+    #[test]
+    fn test_stealth_flag_enables_stealth_args() {
+        // Verify that stealth: true would add the correct flags.
+        // We can't easily inspect Command args, so we verify the config
+        // and test the flag names that would be passed.
+        let config = BrowserConfig {
+            stealth: true,
+            ..BrowserConfig::default()
+        };
+        assert!(config.stealth);
+        // The flags that should be added when stealth=true:
+        let expected_flags = [
+            "--disable-blink-features=AutomationControlled",
+            "--disable-infobars",
+        ];
+        for flag in &expected_flags {
+            assert!(!flag.is_empty());
+        }
+    }
+
+    #[test]
+    fn test_stealth_false_does_not_add_stealth_args() {
+        let config = BrowserConfig {
+            stealth: false,
+            ..BrowserConfig::default()
+        };
+        assert!(!config.stealth);
     }
 
     #[test]

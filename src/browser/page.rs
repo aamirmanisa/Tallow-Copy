@@ -14,6 +14,7 @@ use super::frame::{parse_frame_tree, FrameInfo};
 use super::interaction::{
     special_key_code, MODIFIER_ALT, MODIFIER_CTRL, MODIFIER_META, MODIFIER_SHIFT,
 };
+use super::stealth::{self, StealthProfile};
 
 /// Which lifecycle event to wait for during navigation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -563,6 +564,27 @@ impl Page {
 
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // Stealth anti-detection
+    // -----------------------------------------------------------------------
+
+    /// Apply stealth profile to this page. MUST be called before any navigation.
+    ///
+    /// Injects all JS evasion scripts via `Page.addScriptToEvaluateOnNewDocument`
+    /// and sets the HTTP-level User-Agent override via `Network.setUserAgentOverride`.
+    ///
+    /// The caller pattern is:
+    /// ```ignore
+    /// let page = client.create_page(None).await?;
+    /// page.apply_stealth(&profile).await?;
+    /// page.navigate("https://...", WaitUntil::Load).await?;
+    /// ```
+    pub async fn apply_stealth(&self, profile: &StealthProfile) -> Result<(), BrowserError> {
+        stealth::inject_stealth_scripts(&self.client, &self.session_id, profile).await?;
+        stealth::apply_stealth_ua(&self.client, &self.session_id, profile).await?;
+        Ok(())
     }
 
     // -----------------------------------------------------------------------

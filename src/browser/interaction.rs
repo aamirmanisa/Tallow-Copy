@@ -101,6 +101,98 @@ pub fn special_key_code(key: &str) -> Option<u32> {
     }
 }
 
+/// Generate a cubic Bezier mouse path with randomized control points.
+///
+/// The two control points are offset from the straight line between `from` and `to`
+/// by a random amount (up to 30% of the total distance). Returns `steps` intermediate
+/// points along the curve, always starting at `from` and ending at `to`.
+///
+/// Uses `rand::rng()` for control point randomization.
+pub fn bezier_mouse_path(from: (f64, f64), to: (f64, f64), steps: u32) -> Vec<(f64, f64)> {
+    use rand::Rng;
+
+    if steps == 0 {
+        return vec![];
+    }
+    if steps == 1 {
+        return vec![to];
+    }
+
+    let mut rng = rand::rng();
+    let dx = to.0 - from.0;
+    let dy = to.1 - from.1;
+    let dist = (dx * dx + dy * dy).sqrt();
+    let max_offset = dist * 0.3;
+
+    // Perpendicular direction for offsets
+    let (px, py) = if dist > 0.0 {
+        (-dy / dist, dx / dist)
+    } else {
+        (0.0, 0.0)
+    };
+
+    // Control point 1: ~1/3 along the line + perpendicular offset
+    let offset1 = rng.random_range(-max_offset..=max_offset);
+    let cp1 = (
+        from.0 + dx * 0.25 + px * offset1,
+        from.1 + dy * 0.25 + py * offset1,
+    );
+
+    // Control point 2: ~2/3 along the line + perpendicular offset
+    let offset2 = rng.random_range(-max_offset..=max_offset);
+    let cp2 = (
+        from.0 + dx * 0.75 + px * offset2,
+        from.1 + dy * 0.75 + py * offset2,
+    );
+
+    let mut points = Vec::with_capacity(steps as usize);
+    for i in 0..steps {
+        let t = if steps > 1 {
+            i as f64 / (steps - 1) as f64
+        } else {
+            1.0
+        };
+        let inv = 1.0 - t;
+        // Cubic Bezier: B(t) = (1-t)^3*P0 + 3*(1-t)^2*t*P1 + 3*(1-t)*t^2*P2 + t^3*P3
+        let x = inv.powi(3) * from.0
+            + 3.0 * inv.powi(2) * t * cp1.0
+            + 3.0 * inv * t.powi(2) * cp2.0
+            + t.powi(3) * to.0;
+        let y = inv.powi(3) * from.1
+            + 3.0 * inv.powi(2) * t * cp1.1
+            + 3.0 * inv * t.powi(2) * cp2.1
+            + t.powi(3) * to.1;
+        points.push((x, y));
+    }
+
+    points
+}
+
+/// Generate a single keystroke delay (ms) from a gaussian distribution.
+///
+/// Uses the Box-Muller transform to generate normally distributed values.
+/// The result is clamped to `[mean/3, mean*3]` to avoid extreme values.
+///
+/// Does NOT depend on `rand_distr` -- implements Box-Muller inline.
+pub fn gaussian_keystroke_delay(mean_ms: f64, stddev_ms: f64) -> u64 {
+    use rand::Rng;
+
+    let mut rng = rand::rng();
+
+    // Box-Muller transform
+    let u1: f64 = rng.random::<f64>().max(f64::MIN_POSITIVE); // avoid ln(0)
+    let u2: f64 = rng.random::<f64>();
+    let z = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos();
+
+    let value = mean_ms + stddev_ms * z;
+
+    // Clamp to [mean/3, mean*3]
+    let min_val = mean_ms / 3.0;
+    let max_val = mean_ms * 3.0;
+    let clamped = value.clamp(min_val, max_val).round() as u64;
+    clamped.max(1) // ensure at least 1ms
+}
+
 /// Build the JavaScript function string for a SelectBy variant.
 ///
 /// The returned JS function is designed to be called via `Runtime.callFunctionOn`
@@ -265,5 +357,111 @@ mod tests {
     fn test_select_js_function_by_label_escapes_quotes() {
         let js = select_js_function(&SelectBy::Label("it's a label".to_string()));
         assert!(js.contains("it\\'s a label"));
+    }
+
+    // -- Bezier mouse path tests --
+
+    #[test]
+    fn bezier_mouse_path_correct_step_count() {
+        let points = bezier_mouse_path((0.0, 0.0), (100.0, 100.0), 20);
+        assert_eq!(points.len(), 20);
+    }
+
+    #[test]
+    fn bezier_mouse_path_starts_at_from() {
+        let from = (10.0, 20.0);
+        let to = (200.0, 300.0);
+        let points = bezier_mouse_path(from, to, 50);
+        assert!(!points.is_empty());
+        let first = points[0];
+        assert!((first.0 - from.0).abs() < 0.01, "first point x should be near from.x");
+        assert!((first.1 - from.1).abs() < 0.01, "first point y should be near from.y");
+    }
+
+    #[test]
+    fn bezier_mouse_path_ends_at_to() {
+        let from = (10.0, 20.0);
+        let to = (200.0, 300.0);
+        let points = bezier_mouse_path(from, to, 50);
+        let last = points.last().unwrap();
+        assert!((last.0 - to.0).abs() < 0.01, "last point x should be near to.x");
+        assert!((last.1 - to.1).abs() < 0.01, "last point y should be near to.y");
+    }
+
+    #[test]
+    fn bezier_mouse_path_is_not_a_straight_line() {
+        // A Bezier curve with random control points should deviate from
+        // the straight line between from and to for most intermediate points.
+        let from = (0.0, 0.0);
+        let to = (100.0, 0.0);
+        let points = bezier_mouse_path(from, to, 100);
+        // At least some intermediate points should have non-zero Y
+        let has_deviation = points[10..90]
+            .iter()
+            .any(|(_, y)| y.abs() > 0.001);
+        // NOTE: This may very rarely fail if random offsets are extremely small,
+        // but with 30% max offset on 100px distance it's virtually impossible.
+        assert!(has_deviation, "Bezier curve should deviate from straight line");
+    }
+
+    #[test]
+    fn bezier_mouse_path_zero_steps_returns_empty() {
+        let points = bezier_mouse_path((0.0, 0.0), (100.0, 100.0), 0);
+        assert!(points.is_empty());
+    }
+
+    #[test]
+    fn bezier_mouse_path_one_step_returns_target() {
+        let to = (100.0, 200.0);
+        let points = bezier_mouse_path((0.0, 0.0), to, 1);
+        assert_eq!(points.len(), 1);
+        assert!((points[0].0 - to.0).abs() < 0.01);
+        assert!((points[0].1 - to.1).abs() < 0.01);
+    }
+
+    #[test]
+    fn bezier_mouse_path_same_from_and_to() {
+        let p = (50.0, 50.0);
+        let points = bezier_mouse_path(p, p, 10);
+        assert_eq!(points.len(), 10);
+        for pt in &points {
+            assert!((pt.0 - 50.0).abs() < 0.01);
+            assert!((pt.1 - 50.0).abs() < 0.01);
+        }
+    }
+
+    // -- Gaussian keystroke delay tests --
+
+    #[test]
+    fn gaussian_keystroke_delay_in_valid_range() {
+        let mean = 100.0;
+        let stddev = 20.0;
+        for _ in 0..100 {
+            let delay = gaussian_keystroke_delay(mean, stddev);
+            assert!(delay >= 1, "delay should be at least 1ms");
+            // Clamped to [mean/3, mean*3] = [33, 300]
+            assert!(delay >= 33, "delay {} should be >= mean/3 = 33", delay);
+            assert!(delay <= 300, "delay {} should be <= mean*3 = 300", delay);
+        }
+    }
+
+    #[test]
+    fn gaussian_keystroke_delay_varies() {
+        // Multiple calls should not all return the same value (gaussian randomness)
+        let delays: Vec<u64> = (0..50)
+            .map(|_| gaussian_keystroke_delay(100.0, 25.0))
+            .collect();
+        let unique: std::collections::HashSet<u64> = delays.into_iter().collect();
+        assert!(unique.len() > 1, "gaussian delays should have some variation");
+    }
+
+    #[test]
+    fn gaussian_keystroke_delay_small_stddev() {
+        // With very small stddev, most values should be near the mean
+        for _ in 0..50 {
+            let delay = gaussian_keystroke_delay(50.0, 1.0);
+            assert!(delay >= 16, "delay {} should be >= mean/3 = 16", delay);
+            assert!(delay <= 150, "delay {} should be <= mean*3 = 150", delay);
+        }
     }
 }

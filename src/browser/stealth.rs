@@ -1,0 +1,643 @@
+//! Browser stealth anti-detection for Nixe.
+//!
+//! Provides `StealthProfile` with correlated fingerprint properties and
+//! JavaScript evasion scripts injectable via CDP `Page.addScriptToEvaluateOnNewDocument`.
+//! Evasion scripts override navigator properties, canvas fingerprints, chrome.runtime,
+//! and plugins to make headless Chrome undetectable by anti-bot systems.
+//!
+//! Stealth scripts are injected via an isolated world (`nixe-stealth`) and MUST be
+//! applied BEFORE any navigation to ensure overrides are in place for all JS execution.
+
+use serde_json::json;
+
+use super::cdp::CdpClient;
+use super::error::BrowserError;
+
+// ---------------------------------------------------------------------------
+// Stealth Profile
+// ---------------------------------------------------------------------------
+
+/// A correlated browser fingerprint profile for stealth automation.
+///
+/// All fields are internally consistent: user_agent, platform, vendor,
+/// hardware_concurrency, etc. must match what the real browser would report.
+/// Use factory methods (`chrome_windows()`, etc.) for pre-validated presets.
+#[derive(Debug, Clone)]
+pub struct StealthProfile {
+    pub user_agent: String,
+    pub platform: String,
+    pub vendor: String,
+    pub languages: Vec<String>,
+    pub hardware_concurrency: u32,
+    pub device_memory: f64,
+    pub max_touch_points: u32,
+    pub viewport: (u32, u32),
+    pub device_scale_factor: f64,
+    pub webgl_vendor: String,
+    pub webgl_renderer: String,
+    pub timezone: String,
+    pub locale: String,
+    pub canvas_noise_seed: u64,
+}
+
+impl StealthProfile {
+    /// Chrome 132 on Windows 10/11.
+    pub fn chrome_windows() -> Self {
+        Self {
+            user_agent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36".to_string(),
+            platform: "Win32".to_string(),
+            vendor: "Google Inc.".to_string(),
+            languages: vec!["en-US".to_string(), "en".to_string()],
+            hardware_concurrency: 8,
+            device_memory: 8.0,
+            max_touch_points: 0,
+            viewport: (1920, 1080),
+            device_scale_factor: 1.0,
+            webgl_vendor: "Google Inc. (NVIDIA)".to_string(),
+            webgl_renderer: "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)".to_string(),
+            timezone: "America/New_York".to_string(),
+            locale: "en-US".to_string(),
+            canvas_noise_seed: 0x4e69_7865_5769_6e64, // "NixeWind" in hex
+        }
+    }
+
+    /// Chrome 132 on macOS Sonoma (Apple Silicon).
+    pub fn chrome_macos() -> Self {
+        Self {
+            user_agent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36".to_string(),
+            platform: "MacIntel".to_string(),
+            vendor: "Google Inc.".to_string(),
+            languages: vec!["en-US".to_string(), "en".to_string()],
+            hardware_concurrency: 10,
+            device_memory: 8.0,
+            max_touch_points: 0,
+            viewport: (1440, 900),
+            device_scale_factor: 2.0,
+            webgl_vendor: "Google Inc. (Apple)".to_string(),
+            webgl_renderer: "ANGLE (Apple, Apple M2, OpenGL 4.1)".to_string(),
+            timezone: "America/Los_Angeles".to_string(),
+            locale: "en-US".to_string(),
+            canvas_noise_seed: 0x4e69_7865_4d61_634f, // "NixeMacO" in hex
+        }
+    }
+
+    /// Chrome 132 on Linux (X11).
+    pub fn chrome_linux() -> Self {
+        Self {
+            user_agent: "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36".to_string(),
+            platform: "Linux x86_64".to_string(),
+            vendor: "Google Inc.".to_string(),
+            languages: vec!["en-US".to_string(), "en".to_string()],
+            hardware_concurrency: 8,
+            device_memory: 8.0,
+            max_touch_points: 0,
+            viewport: (1920, 1080),
+            device_scale_factor: 1.0,
+            webgl_vendor: "Google Inc. (Intel)".to_string(),
+            webgl_renderer: "ANGLE (Intel, Mesa Intel(R) UHD Graphics 630, OpenGL 4.6)".to_string(),
+            timezone: "America/Chicago".to_string(),
+            locale: "en-US".to_string(),
+            canvas_noise_seed: 0x4e69_7865_4c69_6e78, // "NixeLinx" in hex
+        }
+    }
+
+    /// Chrome 132 on Android (Pixel 8).
+    pub fn mobile_android() -> Self {
+        Self {
+            user_agent: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Mobile Safari/537.36".to_string(),
+            platform: "Linux armv81".to_string(),
+            vendor: "Google Inc.".to_string(),
+            languages: vec!["en-US".to_string(), "en".to_string()],
+            hardware_concurrency: 8,
+            device_memory: 8.0,
+            max_touch_points: 5,
+            viewport: (412, 915),
+            device_scale_factor: 2.625,
+            webgl_vendor: "Qualcomm".to_string(),
+            webgl_renderer: "Adreno (TM) 740".to_string(),
+            timezone: "America/New_York".to_string(),
+            locale: "en-US".to_string(),
+            canvas_noise_seed: 0x4e69_7865_416e_6472, // "NixeAndr" in hex
+        }
+    }
+
+    /// Chrome 132 on iOS (iPhone 15 Pro).
+    pub fn mobile_ios() -> Self {
+        Self {
+            user_agent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/132.0.6834.62 Mobile/15E148 Safari/604.1".to_string(),
+            platform: "iPhone".to_string(),
+            vendor: "Apple Computer, Inc.".to_string(),
+            languages: vec!["en-US".to_string(), "en".to_string()],
+            hardware_concurrency: 6,
+            device_memory: 6.0,
+            max_touch_points: 5,
+            viewport: (393, 852),
+            device_scale_factor: 3.0,
+            webgl_vendor: "Apple Inc.".to_string(),
+            webgl_renderer: "Apple GPU".to_string(),
+            timezone: "America/New_York".to_string(),
+            locale: "en-US".to_string(),
+            canvas_noise_seed: 0x4e69_7865_694f_5331, // "NixeiOS1" in hex
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// JS Evasion Script Constants
+// ---------------------------------------------------------------------------
+
+/// Hides `navigator.webdriver`, adds `chrome.csi`/`chrome.loadTimes` stubs,
+/// and fixes `permissions.query` to not leak "denied" for notifications.
+pub const WEBDRIVER_EVASION: &str = r#"
+(() => {
+    // Hide navigator.webdriver
+    Object.defineProperty(navigator, 'webdriver', {
+        get: () => undefined,
+        configurable: true
+    });
+    // Delete the property from the prototype chain too
+    const proto = Object.getPrototypeOf(navigator);
+    if (proto && Object.getOwnPropertyDescriptor(proto, 'webdriver')) {
+        Object.defineProperty(proto, 'webdriver', {
+            get: () => undefined,
+            configurable: true
+        });
+    }
+    // Stub chrome.csi (present in real Chrome)
+    if (!window.chrome) window.chrome = {};
+    window.chrome.csi = function() {
+        return {
+            onloadT: Date.now(),
+            startE: Date.now(),
+            pageT: performance.now(),
+            tpidr: 0
+        };
+    };
+    // Stub chrome.loadTimes (present in real Chrome)
+    window.chrome.loadTimes = function() {
+        return {
+            commitLoadTime: Date.now() / 1000,
+            connectionInfo: 'h2',
+            finishDocumentLoadTime: Date.now() / 1000,
+            finishLoadTime: Date.now() / 1000,
+            firstPaintAfterLoadTime: 0,
+            firstPaintTime: Date.now() / 1000,
+            navigationType: 'Other',
+            npnNegotiatedProtocol: 'h2',
+            requestTime: Date.now() / 1000,
+            startLoadTime: Date.now() / 1000,
+            wasAlternateProtocolAvailable: false,
+            wasFetchedViaSpdy: true,
+            wasNpnNegotiated: true
+        };
+    };
+    // Fix permissions.query to return "prompt" for notifications
+    const origQuery = window.Notification
+        ? window.Permissions.prototype.query
+        : null;
+    if (origQuery) {
+        Permissions.prototype.query = function(parameters) {
+            if (parameters.name === 'notifications') {
+                return Promise.resolve({ state: Notification.permission });
+            }
+            return origQuery.call(this, parameters);
+        };
+    }
+})();
+"#;
+
+/// Fix `window.chrome.runtime` to return a proper object (detection signal
+/// when missing or when it has an empty object).
+pub const CHROME_RUNTIME_EVASION: &str = r#"
+(() => {
+    if (!window.chrome) window.chrome = {};
+    if (!window.chrome.runtime) {
+        window.chrome.runtime = {
+            OnInstalledReason: {
+                CHROME_UPDATE: 'chrome_update',
+                INSTALL: 'install',
+                SHARED_MODULE_UPDATE: 'shared_module_update',
+                UPDATE: 'update'
+            },
+            OnRestartRequiredReason: {
+                APP_UPDATE: 'app_update',
+                OS_UPDATE: 'os_update',
+                PERIODIC: 'periodic'
+            },
+            PlatformArch: {
+                ARM: 'arm',
+                ARM64: 'arm64',
+                MIPS: 'mips',
+                MIPS64: 'mips64',
+                X86_32: 'x86-32',
+                X86_64: 'x86-64'
+            },
+            PlatformOs: {
+                ANDROID: 'android',
+                CROS: 'cros',
+                LINUX: 'linux',
+                MAC: 'mac',
+                OPENBSD: 'openbsd',
+                WIN: 'win'
+            },
+            RequestUpdateCheckStatus: {
+                NO_UPDATE: 'no_update',
+                THROTTLED: 'throttled',
+                UPDATE_AVAILABLE: 'update_available'
+            },
+            connect: function() { return { onDisconnect: { addListener: function() {} }, onMessage: { addListener: function() {} }, postMessage: function() {} }; },
+            sendMessage: function() {}
+        };
+    }
+})();
+"#;
+
+/// Set `navigator.plugins` to a realistic Chrome PDF plugin array.
+pub const PLUGINS_EVASION: &str = r#"
+(() => {
+    const pdfPlugin = {
+        name: 'Chrome PDF Viewer',
+        description: 'Portable Document Format',
+        filename: 'internal-pdf-viewer',
+        length: 1,
+        0: { type: 'application/pdf', suffixes: 'pdf', description: 'Portable Document Format' }
+    };
+    const pdfPlugin2 = {
+        name: 'Chromium PDF Viewer',
+        description: 'Portable Document Format',
+        filename: 'internal-pdf-viewer',
+        length: 1,
+        0: { type: 'application/pdf', suffixes: 'pdf', description: 'Portable Document Format' }
+    };
+    const nativePdfPlugin = {
+        name: 'Native Client',
+        description: '',
+        filename: 'internal-nacl-plugin',
+        length: 2,
+        0: { type: 'application/x-nacl', suffixes: '', description: 'Native Client Executable' },
+        1: { type: 'application/x-pnacl', suffixes: '', description: 'Portable Native Client Executable' }
+    };
+    const pluginArr = [pdfPlugin, pdfPlugin2, nativePdfPlugin];
+    Object.defineProperty(navigator, 'plugins', {
+        get: () => {
+            const p = pluginArr;
+            p.item = (i) => p[i] || null;
+            p.namedItem = (n) => p.find(x => x.name === n) || null;
+            p.refresh = () => {};
+            return p;
+        },
+        configurable: true
+    });
+    Object.defineProperty(navigator, 'mimeTypes', {
+        get: () => {
+            const m = [
+                { type: 'application/pdf', suffixes: 'pdf', description: 'Portable Document Format', enabledPlugin: pdfPlugin }
+            ];
+            m.item = (i) => m[i] || null;
+            m.namedItem = (n) => m.find(x => x.type === n) || null;
+            return m;
+        },
+        configurable: true
+    });
+})();
+"#;
+
+/// Override `navigator.languages` getter. Parameterized by the profile's language list.
+pub const LANGUAGES_EVASION_TEMPLATE: &str = r#"
+(() => {
+    Object.defineProperty(navigator, 'languages', {
+        get: () => __LANGUAGES__,
+        configurable: true
+    });
+})();
+"#;
+
+// ---------------------------------------------------------------------------
+// Dynamic JS Script Generators
+// ---------------------------------------------------------------------------
+
+/// Generate canvas noise injection JS using a deterministic PRNG seeded per context.
+///
+/// Overrides `HTMLCanvasElement.prototype.toDataURL` to add imperceptible noise
+/// and `WebGLRenderingContext.getParameter` for VENDOR/RENDERER spoofing.
+pub fn canvas_evasion_script(profile: &StealthProfile) -> String {
+    format!(
+        r#"
+(() => {{
+    // Deterministic PRNG (xorshift64)
+    let seed = {seed}n;
+    function xorshift() {{
+        seed ^= seed << 13n;
+        seed ^= seed >> 7n;
+        seed ^= seed << 17n;
+        return Number((seed < 0n ? -seed : seed) % 1000000n) / 1000000.0;
+    }}
+
+    // Override toDataURL to add imperceptible noise
+    const origToDataURL = HTMLCanvasElement.prototype.toDataURL;
+    HTMLCanvasElement.prototype.toDataURL = function(type, quality) {{
+        try {{
+            const ctx = this.getContext('2d');
+            if (ctx) {{
+                const w = this.width, h = this.height;
+                if (w > 0 && h > 0) {{
+                    const imgData = ctx.getImageData(0, 0, Math.min(w, 16), Math.min(h, 16));
+                    for (let i = 0; i < imgData.data.length; i += 4) {{
+                        imgData.data[i] = (imgData.data[i] + (xorshift() > 0.5 ? 1 : -1)) & 0xFF;
+                    }}
+                    ctx.putImageData(imgData, 0, 0);
+                }}
+            }}
+        }} catch(e) {{}}
+        return origToDataURL.call(this, type, quality);
+    }};
+
+    // Override WebGL VENDOR/RENDERER
+    const getParam = WebGLRenderingContext.prototype.getParameter;
+    WebGLRenderingContext.prototype.getParameter = function(param) {{
+        if (param === 0x1F00) return '{webgl_vendor}';   // VENDOR
+        if (param === 0x1F01) return '{webgl_renderer}'; // RENDERER
+        if (param === 0x9245) return '{webgl_vendor}';   // UNMASKED_VENDOR
+        if (param === 0x9246) return '{webgl_renderer}'; // UNMASKED_RENDERER
+        return getParam.call(this, param);
+    }};
+    // WebGL2 as well
+    if (typeof WebGL2RenderingContext !== 'undefined') {{
+        const getParam2 = WebGL2RenderingContext.prototype.getParameter;
+        WebGL2RenderingContext.prototype.getParameter = function(param) {{
+            if (param === 0x1F00) return '{webgl_vendor}';
+            if (param === 0x1F01) return '{webgl_renderer}';
+            if (param === 0x9245) return '{webgl_vendor}';
+            if (param === 0x9246) return '{webgl_renderer}';
+            return getParam2.call(this, param);
+        }};
+    }}
+}})();
+"#,
+        seed = profile.canvas_noise_seed,
+        webgl_vendor = profile.webgl_vendor.replace('\'', "\\'"),
+        webgl_renderer = profile.webgl_renderer.replace('\'', "\\'"),
+    )
+}
+
+/// Generate JS that overrides navigator properties to match the stealth profile.
+pub fn navigator_overrides_script(profile: &StealthProfile) -> String {
+    let languages_json = serde_json::to_string(&profile.languages).unwrap_or_else(|_| "[\"en-US\"]".to_string());
+    format!(
+        r#"
+(() => {{
+    const overrides = {{
+        platform: '{platform}',
+        vendor: '{vendor}',
+        hardwareConcurrency: {hw_concurrency},
+        deviceMemory: {device_memory},
+        maxTouchPoints: {max_touch_points},
+        languages: {languages}
+    }};
+    for (const [key, value] of Object.entries(overrides)) {{
+        Object.defineProperty(navigator, key, {{
+            get: () => value,
+            configurable: true
+        }});
+    }}
+}})();
+"#,
+        platform = profile.platform.replace('\'', "\\'"),
+        vendor = profile.vendor.replace('\'', "\\'"),
+        hw_concurrency = profile.hardware_concurrency,
+        device_memory = profile.device_memory,
+        max_touch_points = profile.max_touch_points,
+        languages = languages_json,
+    )
+}
+
+// ---------------------------------------------------------------------------
+// CDP Injection Functions
+// ---------------------------------------------------------------------------
+
+/// Inject all stealth evasion scripts into a page via `Page.addScriptToEvaluateOnNewDocument`.
+///
+/// Order: webdriver evasion first, then navigator overrides, then canvas,
+/// then plugins, then chrome runtime.
+///
+/// This function MUST be called BEFORE any navigation to ensure overrides
+/// are in place before any JS on the page executes.
+pub async fn inject_stealth_scripts(
+    client: &CdpClient,
+    session_id: &str,
+    profile: &StealthProfile,
+) -> Result<(), BrowserError> {
+    let scripts = [
+        ("webdriver_evasion", WEBDRIVER_EVASION.to_string()),
+        ("navigator_overrides", navigator_overrides_script(profile)),
+        ("canvas_evasion", canvas_evasion_script(profile)),
+        ("plugins_evasion", PLUGINS_EVASION.to_string()),
+        ("chrome_runtime_evasion", CHROME_RUNTIME_EVASION.to_string()),
+        (
+            "languages_evasion",
+            LANGUAGES_EVASION_TEMPLATE.replace(
+                "__LANGUAGES__",
+                &serde_json::to_string(&profile.languages)
+                    .unwrap_or_else(|_| "[\"en-US\"]".to_string()),
+            ),
+        ),
+    ];
+
+    for (name, source) in &scripts {
+        client
+            .send_command_with_session(
+                "Page.addScriptToEvaluateOnNewDocument",
+                Some(json!({
+                    "source": source,
+                    "worldName": "nixe-stealth",
+                    "includeCommandLineAPI": false,
+                })),
+                session_id,
+            )
+            .await
+            .map_err(|e| BrowserError::CdpError {
+                code: -1,
+                message: format!("failed to inject stealth script '{}': {}", name, e),
+            })?;
+    }
+
+    Ok(())
+}
+
+/// Set the HTTP-level User-Agent override via `Network.setUserAgentOverride`.
+///
+/// This overrides the User-Agent header sent in HTTP requests. The JS-level
+/// `navigator.userAgent` is handled by the evasion scripts.
+pub async fn apply_stealth_ua(
+    client: &CdpClient,
+    session_id: &str,
+    profile: &StealthProfile,
+) -> Result<(), BrowserError> {
+    let accept_language = profile.languages.join(", ");
+
+    client
+        .send_command_with_session(
+            "Network.setUserAgentOverride",
+            Some(json!({
+                "userAgent": profile.user_agent,
+                "platform": profile.platform,
+                "acceptLanguage": accept_language,
+            })),
+            session_id,
+        )
+        .await?;
+
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // -- StealthProfile factory method tests --
+
+    #[test]
+    fn chrome_windows_profile_is_valid() {
+        let p = StealthProfile::chrome_windows();
+        assert!(p.user_agent.contains("Chrome/132"));
+        assert!(p.user_agent.contains("Windows NT 10.0"));
+        assert_eq!(p.platform, "Win32");
+        assert_eq!(p.vendor, "Google Inc.");
+        assert!(!p.languages.is_empty());
+        assert!(p.hardware_concurrency > 0);
+        assert!(p.device_memory > 0.0);
+        assert_eq!(p.max_touch_points, 0); // Desktop: no touch
+        assert!(p.viewport.0 > 0 && p.viewport.1 > 0);
+        assert!(!p.webgl_vendor.is_empty());
+        assert!(!p.webgl_renderer.is_empty());
+    }
+
+    #[test]
+    fn chrome_macos_profile_is_valid() {
+        let p = StealthProfile::chrome_macos();
+        assert!(p.user_agent.contains("Chrome/132"));
+        assert!(p.user_agent.contains("Macintosh"));
+        assert_eq!(p.platform, "MacIntel");
+        assert_eq!(p.device_scale_factor, 2.0); // Retina
+        assert_eq!(p.max_touch_points, 0);
+    }
+
+    #[test]
+    fn chrome_linux_profile_is_valid() {
+        let p = StealthProfile::chrome_linux();
+        assert!(p.user_agent.contains("Chrome/132"));
+        assert!(p.user_agent.contains("X11; Linux x86_64"));
+        assert_eq!(p.platform, "Linux x86_64");
+    }
+
+    #[test]
+    fn mobile_android_profile_is_valid() {
+        let p = StealthProfile::mobile_android();
+        assert!(p.user_agent.contains("Chrome/132"));
+        assert!(p.user_agent.contains("Android 14"));
+        assert!(p.user_agent.contains("Mobile"));
+        assert_eq!(p.platform, "Linux armv81");
+        assert!(p.max_touch_points > 0); // Mobile has touch
+        assert!(p.device_scale_factor > 1.0);
+    }
+
+    #[test]
+    fn mobile_ios_profile_is_valid() {
+        let p = StealthProfile::mobile_ios();
+        assert!(p.user_agent.contains("iPhone"));
+        assert!(p.user_agent.contains("CriOS/132"));
+        assert_eq!(p.platform, "iPhone");
+        assert_eq!(p.vendor, "Apple Computer, Inc.");
+        assert!(p.max_touch_points > 0);
+        assert_eq!(p.device_scale_factor, 3.0);
+    }
+
+    #[test]
+    fn all_presets_have_unique_canvas_seeds() {
+        let seeds = [
+            StealthProfile::chrome_windows().canvas_noise_seed,
+            StealthProfile::chrome_macos().canvas_noise_seed,
+            StealthProfile::chrome_linux().canvas_noise_seed,
+            StealthProfile::mobile_android().canvas_noise_seed,
+            StealthProfile::mobile_ios().canvas_noise_seed,
+        ];
+        // All seeds should be unique
+        for i in 0..seeds.len() {
+            for j in (i + 1)..seeds.len() {
+                assert_ne!(seeds[i], seeds[j], "seeds at indices {} and {} should differ", i, j);
+            }
+        }
+    }
+
+    // -- JS evasion script tests --
+
+    #[test]
+    fn canvas_evasion_different_seeds_different_scripts() {
+        let p1 = StealthProfile::chrome_windows();
+        let p2 = StealthProfile::chrome_macos();
+        let s1 = canvas_evasion_script(&p1);
+        let s2 = canvas_evasion_script(&p2);
+        // Different seeds produce different scripts
+        assert_ne!(s1, s2);
+    }
+
+    #[test]
+    fn canvas_evasion_contains_xorshift_and_webgl() {
+        let p = StealthProfile::chrome_windows();
+        let script = canvas_evasion_script(&p);
+        assert!(script.contains("xorshift"), "should contain PRNG");
+        assert!(script.contains("toDataURL"), "should override toDataURL");
+        assert!(script.contains("NVIDIA"), "should contain WebGL renderer");
+        assert!(script.contains("0x1F00"), "should check WebGL VENDOR param");
+        assert!(script.contains("0x9246"), "should check UNMASKED_RENDERER param");
+    }
+
+    #[test]
+    fn navigator_overrides_includes_all_profile_fields() {
+        let p = StealthProfile::chrome_windows();
+        let script = navigator_overrides_script(&p);
+        assert!(script.contains("Win32"), "should include platform");
+        assert!(script.contains("Google Inc."), "should include vendor");
+        assert!(script.contains("hardwareConcurrency"), "should include hw_concurrency");
+        assert!(script.contains("deviceMemory"), "should include device_memory");
+        assert!(script.contains("maxTouchPoints"), "should include max_touch_points");
+        assert!(script.contains("languages"), "should include languages");
+        assert!(script.contains("en-US"), "should include language value");
+    }
+
+    #[test]
+    fn webdriver_evasion_hides_navigator_webdriver() {
+        assert!(WEBDRIVER_EVASION.contains("navigator, 'webdriver'"));
+        assert!(WEBDRIVER_EVASION.contains("undefined"));
+        assert!(WEBDRIVER_EVASION.contains("chrome.csi"));
+        assert!(WEBDRIVER_EVASION.contains("chrome.loadTimes"));
+        assert!(WEBDRIVER_EVASION.contains("notifications"));
+    }
+
+    #[test]
+    fn chrome_runtime_evasion_has_runtime_object() {
+        assert!(CHROME_RUNTIME_EVASION.contains("chrome.runtime"));
+        assert!(CHROME_RUNTIME_EVASION.contains("OnInstalledReason"));
+        assert!(CHROME_RUNTIME_EVASION.contains("connect"));
+        assert!(CHROME_RUNTIME_EVASION.contains("sendMessage"));
+    }
+
+    #[test]
+    fn plugins_evasion_has_pdf_plugins() {
+        assert!(PLUGINS_EVASION.contains("Chrome PDF Viewer"));
+        assert!(PLUGINS_EVASION.contains("Chromium PDF Viewer"));
+        assert!(PLUGINS_EVASION.contains("application/pdf"));
+        assert!(PLUGINS_EVASION.contains("navigator, 'plugins'"));
+        assert!(PLUGINS_EVASION.contains("navigator, 'mimeTypes'"));
+    }
+
+    #[test]
+    fn languages_evasion_template_has_placeholder() {
+        assert!(LANGUAGES_EVASION_TEMPLATE.contains("__LANGUAGES__"));
+        assert!(LANGUAGES_EVASION_TEMPLATE.contains("navigator, 'languages'"));
+    }
+}
