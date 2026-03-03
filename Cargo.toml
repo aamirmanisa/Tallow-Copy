@@ -29,6 +29,8 @@ serde = { version = "1", features = ["derive"] }
 futures-util = "0.3"
 zip = "2"
 dirs = "5"
+texting_robots = "0.2"
+url = "2"
 
 [dev-dependencies]
 insta = "1"

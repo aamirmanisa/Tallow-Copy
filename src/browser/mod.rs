@@ -2,7 +2,7 @@
 //!
 //! Provides CDP-based browser control with process lifecycle management,
 //! page navigation with lifecycle events, element querying with auto-waiting,
-//! and typed error handling.
+//! robots.txt compliance, rate limiting, retry logic, and typed error handling.
 
 pub mod cdp;
 pub mod download;
@@ -10,6 +10,8 @@ pub mod element;
 pub mod error;
 pub mod page;
 pub mod process;
+pub mod retry;
+pub mod robots;
 
 pub use cdp::CdpClient;
 pub use download::{
@@ -20,3 +22,5 @@ pub use element::ElementHandle;
 pub use error::{BrowserError, NavigationError};
 pub use page::{NavigationResult, Page, WaitUntil};
 pub use process::{BrowserConfig, BrowserProcess};
+pub use retry::{retry_with_backoff, BackoffStrategy, RetryConfig};
+pub use robots::{RateLimiter, RobotsCache};
