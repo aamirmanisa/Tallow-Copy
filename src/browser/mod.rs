@@ -10,6 +10,7 @@ pub mod element;
 pub mod error;
 pub mod frame;
 pub mod interaction;
+pub mod network;
 pub mod page;
 pub mod process;
 pub mod retry;
@@ -30,4 +31,8 @@ pub use interaction::{
 pub use page::{NavigationResult, Page, WaitUntil};
 pub use process::{BrowserConfig, BrowserProcess};
 pub use retry::{retry_with_backoff, BackoffStrategy, RetryConfig};
+pub use network::{
+    HeaderEntry, InterceptAction, InterceptRule, MockResponse, NetworkInterceptor, RequestStage,
+    ResourceType,
+};
 pub use robots::{RateLimiter, RobotsCache};

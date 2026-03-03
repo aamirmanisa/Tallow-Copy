@@ -66,6 +66,14 @@ pub enum BrowserError {
     /// Iframe access denied (e.g., cross-origin restriction).
     #[error("iframe access denied: {selector}")]
     IframeAccessDenied { selector: String },
+
+    /// Network interception error (Fetch domain).
+    #[error("network interception error: {0}")]
+    InterceptError(String),
+
+    /// Fetch domain error for a specific request.
+    #[error("fetch domain error for request {request_id}: {detail}")]
+    FetchDomainError { request_id: String, detail: String },
 }
 
 /// Typed navigation error variants mapping Chrome net:: errors.
@@ -296,5 +304,26 @@ mod tests {
             selector: "iframe.embedded".to_string(),
         };
         assert_eq!(err.to_string(), "iframe access denied: iframe.embedded");
+    }
+
+    #[test]
+    fn test_browser_error_display_intercept_error() {
+        let err = BrowserError::InterceptError("handler panic".to_string());
+        assert_eq!(
+            err.to_string(),
+            "network interception error: handler panic"
+        );
+    }
+
+    #[test]
+    fn test_browser_error_display_fetch_domain_error() {
+        let err = BrowserError::FetchDomainError {
+            request_id: "req-42".to_string(),
+            detail: "body too large".to_string(),
+        };
+        assert_eq!(
+            err.to_string(),
+            "fetch domain error for request req-42: body too large"
+        );
     }
 }
