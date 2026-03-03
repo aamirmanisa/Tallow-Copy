@@ -102,15 +102,15 @@ Requirements for v0.2 release. Each maps to roadmap phases.
 
 ### Browser — Auth Helpers
 
-- [ ] **BRAT-01**: Session login persistence (save/restore authenticated state)
-- [ ] **BRAT-02**: 2FA TOTP code generation from secret key
-- [ ] **BRAT-03**: OAuth flow automation helpers (redirect handling, token capture)
+- [x] **BRAT-01**: Session login persistence (save/restore authenticated state)
+- [x] **BRAT-02**: 2FA TOTP code generation from secret key
+- [x] **BRAT-03**: OAuth flow automation helpers (redirect handling, token capture)
 
 ### Browser — CAPTCHA
 
-- [ ] **BRCA-01**: CAPTCHA detection (reCAPTCHA, hCaptcha, Cloudflare Turnstile)
-- [ ] **BRCA-02**: External solver service integration (2Captcha, Anti-Captcha API)
-- [ ] **BRCA-03**: Pause-and-notify mode (alert user, wait for manual solve)
+- [x] **BRCA-01**: CAPTCHA detection (reCAPTCHA, hCaptcha, Cloudflare Turnstile)
+- [x] **BRCA-02**: External solver service integration (2Captcha, Anti-Captcha API)
+- [x] **BRCA-03**: Pause-and-notify mode (alert user, wait for manual solve)
 
 ### Browser — Trace & Debug
 
@@ -354,12 +354,12 @@ Deferred to future releases. Tracked but not in current roadmap.
 | BRAC-03 | Phase 4 | Complete |
 | BRAC-04 | Phase 4 | Complete |
 | BRAC-05 | Phase 4 | Complete |
-| BRAT-01 | Phase 4 | Pending |
-| BRAT-02 | Phase 4 | Pending |
-| BRAT-03 | Phase 4 | Pending |
-| BRCA-01 | Phase 4 | Pending |
-| BRCA-02 | Phase 4 | Pending |
-| BRCA-03 | Phase 4 | Pending |
+| BRAT-01 | Phase 4 | Complete |
+| BRAT-02 | Phase 4 | Complete |
+| BRAT-03 | Phase 4 | Complete |
+| BRCA-01 | Phase 4 | Complete |
+| BRCA-02 | Phase 4 | Complete |
+| BRCA-03 | Phase 4 | Complete |
 | BRVS-01 | Phase 4 | Pending |
 | BRVS-02 | Phase 4 | Pending |
 | BRVS-03 | Phase 4 | Pending |

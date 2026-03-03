@@ -10,18 +10,18 @@ See: .planning/PROJECT.md (updated 2026-03-03)
 ## Current Position
 
 Phase: 4 of 10 (Browser Sessions, Pools & Advanced)
-Plan: 3 of 5 in current phase
+Plan: 4 of 5 in current phase
 Status: In Progress
-Last activity: 2026-03-03 — Completed 04-03-PLAN.md (accessibility auditing + cookie consent)
+Last activity: 2026-03-03 — Completed 04-04-PLAN.md (auth helpers + CAPTCHA handling)
 
-Progress: [████████████░░░░░░░░] 42%
+Progress: [██████████████░░░░░░] 45%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 12
-- Average duration: 12min
-- Total execution time: 2.4 hours
+- Total plans completed: 13
+- Average duration: 13min
+- Total execution time: 2.8 hours
 
 **By Phase:**
 
@@ -30,10 +30,10 @@ Progress: [████████████░░░░░░░░] 42%
 | 01-browser-foundation | 3/3 | 34min | 11.3min |
 | 02-browser-core-interaction | 3/3 | 14min | 4.7min |
 | 03-browser-stealth-network | 3/3 | 47min | 15.7min |
-| 04-browser-sessions-pools-advanced | 3/5 | 73min | 24.3min |
+| 04-browser-sessions-pools-advanced | 4/5 | 98min | 24.5min |
 
 **Recent Trend:**
-- Last 5 plans: 17min, 8min, 21min, 26min, 26min
+- Last 5 plans: 8min, 21min, 26min, 26min, 25min
 - Trend: Steady
 
 *Updated after each plan completion*
@@ -46,6 +46,7 @@ Progress: [████████████░░░░░░░░] 42%
 | Phase 04 P01 | 21min | 2 tasks | 5 files |
 | Phase 04 P02 | 26min | 2 tasks | 3 files |
 | Phase 04 P03 | 26min | 2 tasks | 4 files |
+| Phase 04 P04 | 25min | 2 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -109,6 +110,10 @@ Recent decisions affecting current work:
 - 04-03: Consent banner detection uses 11 common selectors covering OneTrust, Cookiebot, custom implementations
 - 04-03: Two-phase reject strategy: direct reject button first, then customize panel with category toggles
 - 04-03: Impact weight function exposed publicly for consumer sorting of WCAG violations
+- 04-04: HMAC-SHA1 for TOTP (not SHA-256) -- RFC 6238 default, Google Authenticator compatibility
+- 04-04: Manual base32 decoding instead of adding base32 crate -- trivial algorithm
+- 04-04: Fragment-first OAuth param parsing -- implicit flow tokens in fragment take precedence
+- 04-04: Synchronous/blocking solve_captcha -- solver APIs require multi-second polling intervals
 
 ### Pending Todos
 
@@ -121,5 +126,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-03-03
-Stopped at: Completed 04-03-PLAN.md (accessibility auditing + cookie consent)
+Stopped at: Completed 04-04-PLAN.md (auth helpers + CAPTCHA handling)
 Resume file: None
