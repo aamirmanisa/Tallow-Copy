@@ -392,6 +392,105 @@ impl Page {
         Ok(elements)
     }
 
+    /// Query a single element by XPath expression.
+    ///
+    /// Returns `Ok(None)` if no element matches.
+    pub async fn query_xpath(
+        &self,
+        expression: &str,
+    ) -> Result<Option<ElementHandle>, BrowserError> {
+        let escaped = escape_js_string(expression);
+        let js = format!(
+            "document.evaluate('{}', document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue",
+            escaped
+        );
+
+        let result = self
+            .client
+            .send_command_with_session(
+                "Runtime.evaluate",
+                Some(json!({"expression": js, "returnByValue": false})),
+                &self.session_id,
+            )
+            .await?;
+
+        let obj = result.get("result").unwrap_or(&Value::Null);
+        let obj_type = obj.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        let subtype = obj.get("subtype").and_then(|v| v.as_str()).unwrap_or("");
+
+        if obj_type == "object" && subtype != "null" {
+            if let Some(object_id) = obj.get("objectId").and_then(|v| v.as_str()) {
+                return Ok(Some(ElementHandle {
+                    client: self.client.clone(),
+                    session_id: self.session_id.clone(),
+                    remote_object_id: object_id.to_string(),
+                }));
+            }
+        }
+
+        Ok(None)
+    }
+
+    /// Query all elements matching an XPath expression.
+    pub async fn query_xpath_all(
+        &self,
+        expression: &str,
+    ) -> Result<Vec<ElementHandle>, BrowserError> {
+        let escaped = escape_js_string(expression);
+        let js = format!(
+            "(function() {{ var result = document.evaluate('{}', document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null); var nodes = []; for (var i = 0; i < result.snapshotLength; i++) nodes.push(result.snapshotItem(i)); return nodes; }})()",
+            escaped
+        );
+
+        let result = self
+            .client
+            .send_command_with_session(
+                "Runtime.evaluate",
+                Some(json!({"expression": js, "returnByValue": false})),
+                &self.session_id,
+            )
+            .await?;
+
+        let obj = result.get("result").unwrap_or(&Value::Null);
+        let object_id = match obj.get("objectId").and_then(|v| v.as_str()) {
+            Some(id) => id,
+            None => return Ok(Vec::new()),
+        };
+
+        // Get array properties -- same pattern as query_selector_all
+        let props = self
+            .client
+            .send_command_with_session(
+                "Runtime.getProperties",
+                Some(json!({
+                    "objectId": object_id,
+                    "ownProperties": true,
+                })),
+                &self.session_id,
+            )
+            .await?;
+
+        let mut elements = Vec::new();
+        if let Some(descriptors) = props.get("result").and_then(|v| v.as_array()) {
+            for desc in descriptors {
+                let name = desc.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                if name.parse::<usize>().is_ok() {
+                    if let Some(value) = desc.get("value") {
+                        if let Some(oid) = value.get("objectId").and_then(|v| v.as_str()) {
+                            elements.push(ElementHandle {
+                                client: self.client.clone(),
+                                session_id: self.session_id.clone(),
+                                remote_object_id: oid.to_string(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(elements)
+    }
+
     /// Wait for an element matching the selector to appear in the DOM.
     ///
     /// Polls every 50ms until the element is found or timeout expires.
@@ -430,7 +529,7 @@ fn extract_string_result(result: &Value) -> Option<String> {
 }
 
 /// Escape a string for use inside a JavaScript single-quoted string.
-fn escape_js_string(s: &str) -> String {
+pub(crate) fn escape_js_string(s: &str) -> String {
     s.replace('\\', "\\\\")
         .replace('\'', "\\'")
         .replace('\n', "\\n")
@@ -516,6 +615,41 @@ mod tests {
             }
         });
         assert_eq!(extract_string_result(&val), None);
+    }
+
+    #[test]
+    fn test_query_xpath_js_expression_generation() {
+        let expr = "//div[@class='test']";
+        let escaped = escape_js_string(expr);
+        let js = format!(
+            "document.evaluate('{}', document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue",
+            escaped
+        );
+        assert!(js.contains("document.evaluate('//div[@class=\\'test\\']'"));
+        assert!(js.contains("FIRST_ORDERED_NODE_TYPE"));
+        assert!(js.contains("singleNodeValue"));
+    }
+
+    #[test]
+    fn test_query_xpath_all_js_expression_generation() {
+        let expr = "//a[@href]";
+        let escaped = escape_js_string(expr);
+        let js = format!(
+            "(function() {{ var result = document.evaluate('{}', document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null); var nodes = []; for (var i = 0; i < result.snapshotLength; i++) nodes.push(result.snapshotItem(i)); return nodes; }})()",
+            escaped
+        );
+        assert!(js.contains("document.evaluate('//a[@href]'"));
+        assert!(js.contains("ORDERED_NODE_SNAPSHOT_TYPE"));
+        assert!(js.contains("snapshotLength"));
+        assert!(js.contains("snapshotItem"));
+    }
+
+    #[test]
+    fn test_query_xpath_escapes_special_chars() {
+        let expr = "//div[contains(text(), 'it\\'s')]";
+        let escaped = escape_js_string(expr);
+        // The single quotes inside should be escaped
+        assert!(escaped.contains("\\'"));
     }
 
     #[test]

@@ -6,10 +6,11 @@
 
 use std::time::Duration;
 
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::cdp::CdpClient;
 use super::error::BrowserError;
+use super::page::escape_js_string;
 
 /// A bounding box for an element on the page.
 #[derive(Debug, Clone, PartialEq)]
@@ -201,6 +202,107 @@ impl ElementHandle {
 
             return Ok(());
         }
+    }
+
+    /// Query a single child element by CSS selector within this element's scope.
+    ///
+    /// Returns `Ok(None)` if no element matches.
+    pub async fn query_selector(
+        &self,
+        selector: &str,
+    ) -> Result<Option<ElementHandle>, BrowserError> {
+        let escaped = escape_js_string(selector);
+        let func = format!("function() {{ return this.querySelector('{escaped}'); }}");
+        let result = self.call_function_on_ref(&func).await?;
+
+        let obj = result.get("result").unwrap_or(&Value::Null);
+        let obj_type = obj.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        let subtype = obj.get("subtype").and_then(|v| v.as_str()).unwrap_or("");
+
+        if obj_type == "object" && subtype != "null" {
+            if let Some(object_id) = obj.get("objectId").and_then(|v| v.as_str()) {
+                return Ok(Some(ElementHandle {
+                    client: self.client.clone(),
+                    session_id: self.session_id.clone(),
+                    remote_object_id: object_id.to_string(),
+                }));
+            }
+        }
+
+        Ok(None)
+    }
+
+    /// Query all child elements matching a CSS selector within this element's scope.
+    pub async fn query_selector_all(
+        &self,
+        selector: &str,
+    ) -> Result<Vec<ElementHandle>, BrowserError> {
+        let escaped = escape_js_string(selector);
+        let func = format!(
+            "function() {{ return Array.from(this.querySelectorAll('{escaped}')); }}"
+        );
+        let result = self.call_function_on_ref(&func).await?;
+
+        let obj = result.get("result").unwrap_or(&Value::Null);
+        let object_id = match obj.get("objectId").and_then(|v| v.as_str()) {
+            Some(id) => id,
+            None => return Ok(Vec::new()),
+        };
+
+        // Get array properties using Runtime.getProperties with ownProperties
+        let props = self
+            .client
+            .send_command_with_session(
+                "Runtime.getProperties",
+                Some(json!({
+                    "objectId": object_id,
+                    "ownProperties": true,
+                })),
+                &self.session_id,
+            )
+            .await?;
+
+        let mut elements = Vec::new();
+        if let Some(descriptors) = props.get("result").and_then(|v| v.as_array()) {
+            for desc in descriptors {
+                let name = desc.get("name").and_then(|v| v.as_str()).unwrap_or("");
+                // Only take numeric indices (skip "length" and prototype properties)
+                if name.parse::<usize>().is_ok() {
+                    if let Some(value) = desc.get("value") {
+                        if let Some(oid) = value.get("objectId").and_then(|v| v.as_str()) {
+                            elements.push(ElementHandle {
+                                client: self.client.clone(),
+                                session_id: self.session_id.clone(),
+                                remote_object_id: oid.to_string(),
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        Ok(elements)
+    }
+
+    /// Call a JavaScript function on the remote object with returnByValue: false.
+    ///
+    /// Returns the raw CDP result (including objectId for remote references).
+    /// Used for selector chaining where we need object references, not values.
+    async fn call_function_on_ref(
+        &self,
+        function_declaration: &str,
+    ) -> Result<serde_json::Value, BrowserError> {
+        self.client
+            .send_command_with_session(
+                "Runtime.callFunctionOn",
+                Some(json!({
+                    "objectId": self.remote_object_id,
+                    "functionDeclaration": function_declaration,
+                    "returnByValue": false,
+                })),
+                &self.session_id,
+            )
+            .await
     }
 
     /// Call a JavaScript function on the remote object.
@@ -400,6 +502,47 @@ mod tests {
             func,
             "function() { return this.getAttribute('data-test'); }"
         );
+    }
+
+    #[test]
+    fn test_element_query_selector_js_function_generation() {
+        let selector = ".child-class";
+        let escaped = escape_js_string(selector);
+        let func = format!("function() {{ return this.querySelector('{escaped}'); }}");
+        assert_eq!(func, "function() { return this.querySelector('.child-class'); }");
+    }
+
+    #[test]
+    fn test_element_query_selector_all_js_function_generation() {
+        let selector = "li > a";
+        let escaped = escape_js_string(selector);
+        let func = format!(
+            "function() {{ return Array.from(this.querySelectorAll('{escaped}')); }}"
+        );
+        assert_eq!(
+            func,
+            "function() { return Array.from(this.querySelectorAll('li > a')); }"
+        );
+    }
+
+    #[test]
+    fn test_element_query_selector_escapes_quotes() {
+        let selector = "a[href='test']";
+        let escaped = escape_js_string(selector);
+        let func = format!("function() {{ return this.querySelector('{escaped}'); }}");
+        assert!(func.contains("a[href=\\'test\\']"));
+    }
+
+    #[test]
+    fn test_element_query_selector_all_array_from_wrapper() {
+        // Verify Array.from is used (querySelectorAll returns NodeList, not Array)
+        let selector = "div";
+        let escaped = escape_js_string(selector);
+        let func = format!(
+            "function() {{ return Array.from(this.querySelectorAll('{escaped}')); }}"
+        );
+        assert!(func.starts_with("function() { return Array.from("));
+        assert!(func.contains("querySelectorAll"));
     }
 
     #[test]
