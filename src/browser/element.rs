@@ -1,0 +1,412 @@
+//! Element handle for DOM element interaction and actionability checks.
+//!
+//! Provides ElementHandle with methods for extracting text/attributes,
+//! checking visibility/enabled state, and Playwright-style auto-waiting
+//! for actionability before interactions.
+
+use std::time::Duration;
+
+use serde_json::json;
+
+use super::cdp::CdpClient;
+use super::error::BrowserError;
+
+/// A bounding box for an element on the page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BoundingBox {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl BoundingBox {
+    /// Returns true if the bounding box has zero area.
+    pub fn is_zero_size(&self) -> bool {
+        self.width <= 0.0 || self.height <= 0.0
+    }
+
+    /// Returns the center point of the bounding box.
+    pub fn center(&self) -> (f64, f64) {
+        (self.x + self.width / 2.0, self.y + self.height / 2.0)
+    }
+}
+
+/// A handle to a DOM element, obtained via Page::query_selector or similar.
+///
+/// Provides methods for reading element properties and performing
+/// actionability checks (Playwright-style auto-waiting).
+#[derive(Clone)]
+pub struct ElementHandle {
+    pub(crate) client: CdpClient,
+    pub(crate) session_id: String,
+    pub(crate) remote_object_id: String,
+}
+
+impl ElementHandle {
+    /// Get the text content of the element.
+    pub async fn text(&self) -> Result<String, BrowserError> {
+        let result = self.call_function_on("function() { return this.textContent; }").await?;
+        Ok(extract_string_value(&result).unwrap_or_default())
+    }
+
+    /// Get the inner HTML of the element.
+    pub async fn inner_html(&self) -> Result<String, BrowserError> {
+        let result = self.call_function_on("function() { return this.innerHTML; }").await?;
+        Ok(extract_string_value(&result).unwrap_or_default())
+    }
+
+    /// Get the value of an attribute on the element.
+    ///
+    /// Returns `Ok(None)` if the attribute does not exist.
+    pub async fn attribute(&self, name: &str) -> Result<Option<String>, BrowserError> {
+        let escaped = name.replace('\\', "\\\\").replace('\'', "\\'");
+        let func = format!("function() {{ return this.getAttribute('{escaped}'); }}");
+        let result = self.call_function_on(&func).await?;
+        Ok(extract_string_value(&result))
+    }
+
+    /// Get the bounding box of the element.
+    ///
+    /// Returns `Ok(None)` if the element is not visible (e.g., display: none).
+    pub async fn bounding_box(&self) -> Result<Option<BoundingBox>, BrowserError> {
+        let result = self
+            .call_function_on(
+                "function() { \
+                 var r = this.getBoundingClientRect(); \
+                 if (r.width === 0 && r.height === 0) return null; \
+                 return { x: r.x, y: r.y, width: r.width, height: r.height }; \
+                 }",
+            )
+            .await?;
+
+        let obj = result.get("result").unwrap_or(&serde_json::Value::Null);
+        let subtype = obj.get("subtype").and_then(|v| v.as_str()).unwrap_or("");
+
+        if subtype == "null" || obj.get("value").is_none() {
+            // Element has no visible bounding box or returned null
+            if let Some(value) = obj.get("value") {
+                if value.is_null() {
+                    return Ok(None);
+                }
+                let x = value.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let y = value.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let width = value.get("width").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                let height = value.get("height").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                return Ok(Some(BoundingBox {
+                    x,
+                    y,
+                    width,
+                    height,
+                }));
+            }
+            return Ok(None);
+        }
+
+        if let Some(value) = obj.get("value") {
+            let x = value.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let y = value.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let width = value.get("width").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            let height = value.get("height").and_then(|v| v.as_f64()).unwrap_or(0.0);
+            Ok(Some(BoundingBox {
+                x,
+                y,
+                width,
+                height,
+            }))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Check if the element is visible.
+    ///
+    /// An element is visible if it has a non-empty bounding box and
+    /// computed styles don't hide it (visibility != hidden, display != none).
+    pub async fn is_visible(&self) -> Result<bool, BrowserError> {
+        let result = self
+            .call_function_on(
+                "function() { \
+                 var style = window.getComputedStyle(this); \
+                 if (style.visibility === 'hidden') return false; \
+                 if (style.display === 'none') return false; \
+                 var r = this.getBoundingClientRect(); \
+                 return r.width > 0 && r.height > 0; \
+                 }",
+            )
+            .await?;
+
+        Ok(extract_bool_value(&result).unwrap_or(false))
+    }
+
+    /// Check if the element is enabled (not disabled).
+    pub async fn is_enabled(&self) -> Result<bool, BrowserError> {
+        let result = self
+            .call_function_on("function() { return !this.disabled; }")
+            .await?;
+
+        Ok(extract_bool_value(&result).unwrap_or(true))
+    }
+
+    /// Wait for the element to become actionable (Playwright-style).
+    ///
+    /// Actionability checks:
+    /// 1. **Visible**: Non-empty bounding box, not hidden/display:none
+    /// 2. **Stable**: Same bounding box for 2 consecutive checks ~32ms apart
+    /// 3. **Enabled**: Not disabled
+    ///
+    /// Polls every 50ms until all conditions are met or timeout expires.
+    pub async fn wait_for_actionable(&self, timeout: Duration) -> Result<(), BrowserError> {
+        let deadline = tokio::time::Instant::now() + timeout;
+
+        loop {
+            // Check visible
+            if !self.is_visible().await? {
+                if tokio::time::Instant::now() >= deadline {
+                    return Err(BrowserError::Timeout {
+                        operation: "wait_for_actionable",
+                        detail: "element not visible".to_string(),
+                    });
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                continue;
+            }
+
+            // Check stable (same bounding box for 2 consecutive checks)
+            let bbox1 = self.bounding_box().await?;
+            tokio::time::sleep(Duration::from_millis(32)).await;
+            let bbox2 = self.bounding_box().await?;
+
+            if bbox1 != bbox2 {
+                if tokio::time::Instant::now() >= deadline {
+                    return Err(BrowserError::Timeout {
+                        operation: "wait_for_actionable",
+                        detail: "element not stable".to_string(),
+                    });
+                }
+                continue;
+            }
+
+            // Check enabled
+            if !self.is_enabled().await? {
+                if tokio::time::Instant::now() >= deadline {
+                    return Err(BrowserError::Timeout {
+                        operation: "wait_for_actionable",
+                        detail: "element not enabled".to_string(),
+                    });
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                continue;
+            }
+
+            return Ok(());
+        }
+    }
+
+    /// Call a JavaScript function on the remote object.
+    async fn call_function_on(
+        &self,
+        function_declaration: &str,
+    ) -> Result<serde_json::Value, BrowserError> {
+        self.client
+            .send_command_with_session(
+                "Runtime.callFunctionOn",
+                Some(json!({
+                    "objectId": self.remote_object_id,
+                    "functionDeclaration": function_declaration,
+                    "returnByValue": true,
+                })),
+                &self.session_id,
+            )
+            .await
+    }
+}
+
+/// Extract a string value from a Runtime result.
+fn extract_string_value(result: &serde_json::Value) -> Option<String> {
+    result
+        .get("result")
+        .and_then(|r| r.get("value"))
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+}
+
+/// Extract a boolean value from a Runtime result.
+fn extract_bool_value(result: &serde_json::Value) -> Option<bool> {
+    result
+        .get("result")
+        .and_then(|r| r.get("value"))
+        .and_then(|v| v.as_bool())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_bounding_box_construction() {
+        let bbox = BoundingBox {
+            x: 10.0,
+            y: 20.0,
+            width: 100.0,
+            height: 50.0,
+        };
+        assert_eq!(bbox.x, 10.0);
+        assert_eq!(bbox.y, 20.0);
+        assert_eq!(bbox.width, 100.0);
+        assert_eq!(bbox.height, 50.0);
+    }
+
+    #[test]
+    fn test_bounding_box_is_zero_size() {
+        let zero = BoundingBox {
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 0.0,
+        };
+        assert!(zero.is_zero_size());
+
+        let zero_width = BoundingBox {
+            x: 0.0,
+            y: 0.0,
+            width: 0.0,
+            height: 50.0,
+        };
+        assert!(zero_width.is_zero_size());
+
+        let zero_height = BoundingBox {
+            x: 0.0,
+            y: 0.0,
+            width: 100.0,
+            height: 0.0,
+        };
+        assert!(zero_height.is_zero_size());
+
+        let negative = BoundingBox {
+            x: 0.0,
+            y: 0.0,
+            width: -10.0,
+            height: 50.0,
+        };
+        assert!(negative.is_zero_size());
+
+        let valid = BoundingBox {
+            x: 10.0,
+            y: 20.0,
+            width: 100.0,
+            height: 50.0,
+        };
+        assert!(!valid.is_zero_size());
+    }
+
+    #[test]
+    fn test_bounding_box_center() {
+        let bbox = BoundingBox {
+            x: 10.0,
+            y: 20.0,
+            width: 100.0,
+            height: 50.0,
+        };
+        let (cx, cy) = bbox.center();
+        assert_eq!(cx, 60.0);
+        assert_eq!(cy, 45.0);
+    }
+
+    #[test]
+    fn test_bounding_box_equality() {
+        let a = BoundingBox {
+            x: 10.0,
+            y: 20.0,
+            width: 100.0,
+            height: 50.0,
+        };
+        let b = BoundingBox {
+            x: 10.0,
+            y: 20.0,
+            width: 100.0,
+            height: 50.0,
+        };
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn test_bounding_box_inequality() {
+        let a = BoundingBox {
+            x: 10.0,
+            y: 20.0,
+            width: 100.0,
+            height: 50.0,
+        };
+        let b = BoundingBox {
+            x: 10.0,
+            y: 20.0,
+            width: 101.0,
+            height: 50.0,
+        };
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn test_extract_string_value_valid() {
+        let val = serde_json::json!({
+            "result": {
+                "type": "string",
+                "value": "hello world"
+            }
+        });
+        assert_eq!(extract_string_value(&val), Some("hello world".to_string()));
+    }
+
+    #[test]
+    fn test_extract_string_value_null() {
+        let val = serde_json::json!({
+            "result": {
+                "type": "undefined"
+            }
+        });
+        assert_eq!(extract_string_value(&val), None);
+    }
+
+    #[test]
+    fn test_extract_bool_value_true() {
+        let val = serde_json::json!({
+            "result": {
+                "type": "boolean",
+                "value": true
+            }
+        });
+        assert_eq!(extract_bool_value(&val), Some(true));
+    }
+
+    #[test]
+    fn test_extract_bool_value_false() {
+        let val = serde_json::json!({
+            "result": {
+                "type": "boolean",
+                "value": false
+            }
+        });
+        assert_eq!(extract_bool_value(&val), Some(false));
+    }
+
+    #[test]
+    fn test_attribute_js_function_generation() {
+        // Verify the JS function string is correct for attribute extraction
+        let name = "data-test";
+        let escaped = name.replace('\\', "\\\\").replace('\'', "\\'");
+        let func = format!("function() {{ return this.getAttribute('{escaped}'); }}");
+        assert_eq!(
+            func,
+            "function() { return this.getAttribute('data-test'); }"
+        );
+    }
+
+    #[test]
+    fn test_attribute_js_function_with_quotes() {
+        let name = "data-'special";
+        let escaped = name.replace('\\', "\\\\").replace('\'', "\\'");
+        let func = format!("function() {{ return this.getAttribute('{escaped}'); }}");
+        assert!(func.contains("\\'special"));
+    }
+}
