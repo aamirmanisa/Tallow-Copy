@@ -5,12 +5,17 @@
 //! and typed error handling.
 
 pub mod cdp;
+pub mod download;
 pub mod element;
 pub mod error;
 pub mod page;
 pub mod process;
 
 pub use cdp::CdpClient;
+pub use download::{
+    ensure_browser_available, find_installed_chrome, install_browser, list_installed,
+    remove_version,
+};
 pub use element::ElementHandle;
 pub use error::{BrowserError, NavigationError};
 pub use page::{NavigationResult, Page, WaitUntil};

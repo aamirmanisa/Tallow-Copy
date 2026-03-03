@@ -1,0 +1,735 @@
+//! Chrome for Testing download, extraction, and version management.
+//!
+//! Provides managed Chromium binary downloads via the Chrome for Testing (CfT)
+//! JSON API. Supports platform detection, version discovery, zip extraction,
+//! installed version listing/removal, and auto-detection of system Chrome.
+
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+
+use crate::browser::error::BrowserError;
+
+// ── CfT JSON API Endpoints ─────────────────────────────────────────────────
+
+const CFT_LAST_KNOWN_GOOD_URL: &str =
+    "https://googlechromelabs.github.io/chrome-for-testing/last-known-good-versions-with-downloads.json";
+
+// ── Platform Detection ──────────────────────────────────────────────────────
+
+/// Browser platform variants matching Chrome for Testing naming.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BrowserPlatform {
+    Linux64,
+    MacArm64,
+    MacX64,
+    Win32,
+    Win64,
+}
+
+impl BrowserPlatform {
+    /// Detect the current platform from `std::env::consts`.
+    pub fn detect() -> Result<Self, BrowserError> {
+        match (std::env::consts::OS, std::env::consts::ARCH) {
+            ("linux", "x86_64") => Ok(BrowserPlatform::Linux64),
+            ("macos", "aarch64") => Ok(BrowserPlatform::MacArm64),
+            ("macos", "x86_64") => Ok(BrowserPlatform::MacX64),
+            ("windows", "x86_64") => Ok(BrowserPlatform::Win64),
+            ("windows", "x86") => Ok(BrowserPlatform::Win32),
+            (os, arch) => Err(BrowserError::DownloadFailed(format!(
+                "unsupported platform: {os}/{arch}"
+            ))),
+        }
+    }
+
+    /// Returns the CfT API platform string.
+    pub fn as_cft_str(&self) -> &'static str {
+        match self {
+            BrowserPlatform::Linux64 => "linux64",
+            BrowserPlatform::MacArm64 => "mac-arm64",
+            BrowserPlatform::MacX64 => "mac-x64",
+            BrowserPlatform::Win32 => "win32",
+            BrowserPlatform::Win64 => "win64",
+        }
+    }
+
+    /// Returns the relative path to the chrome-headless-shell executable within
+    /// the extracted zip archive.
+    pub fn chrome_executable(&self) -> &'static str {
+        match self {
+            BrowserPlatform::Linux64 => {
+                "chrome-headless-shell-linux64/chrome-headless-shell"
+            }
+            BrowserPlatform::MacArm64 => {
+                "chrome-headless-shell-mac-arm64/chrome-headless-shell"
+            }
+            BrowserPlatform::MacX64 => {
+                "chrome-headless-shell-mac-x64/chrome-headless-shell"
+            }
+            BrowserPlatform::Win32 => {
+                "chrome-headless-shell-win32/chrome-headless-shell.exe"
+            }
+            BrowserPlatform::Win64 => {
+                "chrome-headless-shell-win64/chrome-headless-shell.exe"
+            }
+        }
+    }
+
+    /// Returns the relative path to the full Chrome executable within the
+    /// extracted zip archive.
+    pub fn chrome_full_executable(&self) -> &'static str {
+        match self {
+            BrowserPlatform::Linux64 => "chrome-linux64/chrome",
+            BrowserPlatform::MacArm64 => {
+                "chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
+            }
+            BrowserPlatform::MacX64 => {
+                "chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
+            }
+            BrowserPlatform::Win32 => "chrome-win32/chrome.exe",
+            BrowserPlatform::Win64 => "chrome-win64/chrome.exe",
+        }
+    }
+}
+
+impl std::fmt::Display for BrowserPlatform {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_cft_str())
+    }
+}
+
+// ── CfT Version Info ────────────────────────────────────────────────────────
+
+/// A download entry from the CfT JSON response.
+#[derive(Debug, Clone)]
+pub struct CfTDownload {
+    pub platform: String,
+    pub url: String,
+}
+
+/// Version info from the CfT JSON API.
+#[derive(Debug, Clone)]
+pub struct CfTVersionInfo {
+    pub version: String,
+    pub downloads_headless: Vec<CfTDownload>,
+    pub downloads_chrome: Vec<CfTDownload>,
+}
+
+// ── Install Directory ───────────────────────────────────────────────────────
+
+/// Returns the browser install directory: `<data_dir>/nixe/browsers/`.
+/// Creates the directory if it does not exist.
+pub fn browser_install_dir() -> Result<PathBuf, BrowserError> {
+    let base = dirs::data_dir().ok_or_else(|| {
+        BrowserError::DownloadFailed("cannot determine data directory".to_string())
+    })?;
+    let dir = base.join("nixe").join("browsers");
+    if !dir.exists() {
+        fs::create_dir_all(&dir).map_err(|e| {
+            BrowserError::DownloadFailed(format!(
+                "cannot create browser directory {}: {e}",
+                dir.display()
+            ))
+        })?;
+    }
+    Ok(dir)
+}
+
+// ── Version Discovery ───────────────────────────────────────────────────────
+
+/// Fetches the latest stable Chrome for Testing version info from the CfT API.
+pub fn fetch_latest_stable_version() -> Result<CfTVersionInfo, BrowserError> {
+    let body: String = ureq::get(CFT_LAST_KNOWN_GOOD_URL)
+        .call()
+        .map_err(|e| BrowserError::DownloadFailed(format!("HTTP request failed: {e}")))?
+        .into_body()
+        .read_to_string()
+        .map_err(|e| BrowserError::DownloadFailed(format!("failed to read response: {e}")))?;
+
+    parse_cft_response(&body)
+}
+
+/// Parse a CfT last-known-good-versions JSON response.
+pub fn parse_cft_response(json: &str) -> Result<CfTVersionInfo, BrowserError> {
+    let root: serde_json::Value = serde_json::from_str(json)?;
+
+    let stable = root
+        .get("channels")
+        .and_then(|c| c.get("Stable"))
+        .ok_or_else(|| {
+            BrowserError::DownloadFailed(
+                "CfT response missing channels.Stable".to_string(),
+            )
+        })?;
+
+    let version = stable
+        .get("version")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| {
+            BrowserError::DownloadFailed("CfT response missing version".to_string())
+        })?
+        .to_string();
+
+    let downloads_headless = parse_download_array(
+        stable
+            .get("downloads")
+            .and_then(|d| d.get("chrome-headless-shell"))
+            .and_then(|a| a.as_array()),
+    );
+
+    let downloads_chrome = parse_download_array(
+        stable
+            .get("downloads")
+            .and_then(|d| d.get("chrome"))
+            .and_then(|a| a.as_array()),
+    );
+
+    Ok(CfTVersionInfo {
+        version,
+        downloads_headless,
+        downloads_chrome,
+    })
+}
+
+fn parse_download_array(arr: Option<&Vec<serde_json::Value>>) -> Vec<CfTDownload> {
+    let Some(arr) = arr else {
+        return Vec::new();
+    };
+    arr.iter()
+        .filter_map(|entry| {
+            let platform = entry.get("platform")?.as_str()?.to_string();
+            let url = entry.get("url")?.as_str()?.to_string();
+            Some(CfTDownload { platform, url })
+        })
+        .collect()
+}
+
+/// Find the download URL for the given platform and variant.
+pub fn find_download_url(
+    info: &CfTVersionInfo,
+    platform: &BrowserPlatform,
+    full: bool,
+) -> Result<String, BrowserError> {
+    let cft_str = platform.as_cft_str();
+    let downloads = if full {
+        &info.downloads_chrome
+    } else {
+        &info.downloads_headless
+    };
+    let variant_name = if full {
+        "chrome"
+    } else {
+        "chrome-headless-shell"
+    };
+
+    downloads
+        .iter()
+        .find(|d| d.platform == cft_str)
+        .map(|d| d.url.clone())
+        .ok_or_else(|| {
+            BrowserError::DownloadFailed(format!(
+                "no {variant_name} download found for platform {cft_str}"
+            ))
+        })
+}
+
+// ── Download and Extraction ─────────────────────────────────────────────────
+
+/// Download a zip from `url` and extract it to `install_dir`.
+/// Returns the path to the directory containing the extracted files.
+pub fn download_browser(
+    url: &str,
+    install_dir: &Path,
+) -> Result<(), BrowserError> {
+    // Create install dir
+    fs::create_dir_all(install_dir).map_err(|e| {
+        BrowserError::DownloadFailed(format!(
+            "cannot create directory {}: {e}",
+            install_dir.display()
+        ))
+    })?;
+
+    let tmp_zip = install_dir.with_extension("tmp.zip");
+
+    // Download
+    eprintln!("Downloading from {url}...");
+    let mut reader = ureq::get(url)
+        .call()
+        .map_err(|e| BrowserError::DownloadFailed(format!("download failed: {e}")))?
+        .into_body()
+        .into_with_config()
+        .limit(500_000_000) // 500 MB limit
+        .reader();
+
+    {
+        let mut file = fs::File::create(&tmp_zip).map_err(|e| {
+            BrowserError::DownloadFailed(format!(
+                "cannot create temp file {}: {e}",
+                tmp_zip.display()
+            ))
+        })?;
+
+        let mut buf = vec![0u8; 8192];
+        let mut total = 0u64;
+        loop {
+            let n = reader.read(&mut buf).map_err(|e| {
+                BrowserError::DownloadFailed(format!("download read error: {e}"))
+            })?;
+            if n == 0 {
+                break;
+            }
+            file.write_all(&buf[..n]).map_err(|e| {
+                BrowserError::DownloadFailed(format!("write error: {e}"))
+            })?;
+            total += n as u64;
+        }
+        eprintln!("Downloaded {:.1} MB", total as f64 / 1_048_576.0);
+    }
+
+    // Extract
+    eprintln!("Extracting...");
+    let zip_file = fs::File::open(&tmp_zip).map_err(|e| {
+        BrowserError::DownloadFailed(format!(
+            "cannot open zip {}: {e}",
+            tmp_zip.display()
+        ))
+    })?;
+    let mut archive = zip::ZipArchive::new(zip_file).map_err(|e| {
+        BrowserError::DownloadFailed(format!("invalid zip file: {e}"))
+    })?;
+
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).map_err(|e| {
+            BrowserError::DownloadFailed(format!("zip entry error: {e}"))
+        })?;
+
+        let out_path = match entry.enclosed_name() {
+            Some(name) => install_dir.join(name),
+            None => continue,
+        };
+
+        if entry.is_dir() {
+            fs::create_dir_all(&out_path).map_err(|e| {
+                BrowserError::DownloadFailed(format!(
+                    "cannot create dir {}: {e}",
+                    out_path.display()
+                ))
+            })?;
+        } else {
+            if let Some(parent) = out_path.parent() {
+                fs::create_dir_all(parent).map_err(|e| {
+                    BrowserError::DownloadFailed(format!(
+                        "cannot create dir {}: {e}",
+                        parent.display()
+                    ))
+                })?;
+            }
+            let mut outfile = fs::File::create(&out_path).map_err(|e| {
+                BrowserError::DownloadFailed(format!(
+                    "cannot create file {}: {e}",
+                    out_path.display()
+                ))
+            })?;
+            std::io::copy(&mut entry, &mut outfile).map_err(|e| {
+                BrowserError::DownloadFailed(format!("extraction error: {e}"))
+            })?;
+
+            // Set executable permission on Unix
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if let Some(mode) = entry.unix_mode() {
+                    fs::set_permissions(&out_path, fs::Permissions::from_mode(mode))
+                        .ok();
+                }
+            }
+        }
+    }
+
+    // Clean up temp zip
+    let _ = fs::remove_file(&tmp_zip);
+
+    eprintln!("Extraction complete.");
+    Ok(())
+}
+
+// ── Version Management ──────────────────────────────────────────────────────
+
+/// An installed browser version entry.
+#[derive(Debug, Clone)]
+pub struct InstalledVersion {
+    pub version: String,
+    pub path: PathBuf,
+    pub variant: String,
+    pub installed_at: String,
+}
+
+/// List all installed browser versions, sorted newest first.
+pub fn list_installed() -> Result<Vec<InstalledVersion>, BrowserError> {
+    let dir = browser_install_dir()?;
+    let mut versions = Vec::new();
+
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(_) => return Ok(versions), // No directory = no installs
+    };
+
+    for entry in entries {
+        let entry = match entry {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+        let name = entry.file_name().to_string_lossy().to_string();
+
+        // Match directories like "chrome-headless-shell-134.0.6998.35"
+        // or "chrome-134.0.6998.35"
+        let (variant, version) = if let Some(v) = name.strip_prefix("chrome-headless-shell-") {
+            ("chrome-headless-shell".to_string(), v.to_string())
+        } else if let Some(v) = name.strip_prefix("chrome-") {
+            ("chrome".to_string(), v.to_string())
+        } else {
+            continue;
+        };
+
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+
+        // Get modification time as a rough "installed_at"
+        let installed_at = entry
+            .metadata()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .map(|t| {
+                let elapsed = t
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default();
+                // Format as ISO-ish date
+                let secs = elapsed.as_secs();
+                let days = secs / 86400;
+                let years = 1970 + days / 365;
+                format!("{years}")
+            })
+            .unwrap_or_else(|| "unknown".to_string());
+
+        versions.push(InstalledVersion {
+            version,
+            path,
+            variant,
+            installed_at,
+        });
+    }
+
+    // Sort by version descending (newest first)
+    versions.sort_by(|a, b| b.version.cmp(&a.version));
+    Ok(versions)
+}
+
+/// Remove an installed browser version by version string.
+pub fn remove_version(version: &str) -> Result<(), BrowserError> {
+    let dir = browser_install_dir()?;
+
+    // Try both variant prefixes
+    let candidates = [
+        dir.join(format!("chrome-headless-shell-{version}")),
+        dir.join(format!("chrome-{version}")),
+    ];
+
+    let mut removed = false;
+    for candidate in &candidates {
+        if candidate.exists() {
+            fs::remove_dir_all(candidate).map_err(|e| {
+                BrowserError::DownloadFailed(format!(
+                    "cannot remove {}: {e}",
+                    candidate.display()
+                ))
+            })?;
+            removed = true;
+        }
+    }
+
+    if !removed {
+        return Err(BrowserError::DownloadFailed(format!(
+            "no installed browser with version '{version}' found"
+        )));
+    }
+
+    Ok(())
+}
+
+// ── Auto-Detection ──────────────────────────────────────────────────────────
+
+/// Find an installed Chrome binary.
+///
+/// Search order:
+/// 1. Managed installs under `~/.nixe/browsers/` (newest first)
+/// 2. System Chrome at standard OS-specific locations
+pub fn find_installed_chrome() -> Option<PathBuf> {
+    // Check managed installs first
+    if let Ok(versions) = list_installed() {
+        for v in &versions {
+            // Determine the executable within the managed directory
+            let platform = BrowserPlatform::detect().ok()?;
+            let exec_rel = if v.variant == "chrome-headless-shell" {
+                platform.chrome_executable()
+            } else {
+                platform.chrome_full_executable()
+            };
+            let exec_path = v.path.join(exec_rel);
+            if exec_path.exists() {
+                return Some(exec_path);
+            }
+        }
+    }
+
+    // Check system Chrome locations
+    find_system_chrome()
+}
+
+/// Check standard system Chrome install locations.
+fn find_system_chrome() -> Option<PathBuf> {
+    let candidates: Vec<PathBuf> = if cfg!(target_os = "windows") {
+        vec![
+            PathBuf::from(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
+            PathBuf::from(
+                r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            ),
+        ]
+    } else if cfg!(target_os = "macos") {
+        vec![PathBuf::from(
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+        )]
+    } else {
+        // Linux
+        vec![
+            PathBuf::from("/usr/bin/google-chrome"),
+            PathBuf::from("/usr/bin/chromium-browser"),
+            PathBuf::from("/usr/bin/chromium"),
+        ]
+    };
+
+    candidates.into_iter().find(|p| p.exists())
+}
+
+// ── Public API ──────────────────────────────────────────────────────────────
+
+/// Install Chrome for Testing (headless-shell by default, full Chrome with `full=true`).
+///
+/// Returns the path to the installed Chrome executable.
+pub fn install_browser(full: bool) -> Result<PathBuf, BrowserError> {
+    let platform = BrowserPlatform::detect()?;
+    let variant = if full { "chrome" } else { "chrome-headless-shell" };
+
+    eprintln!("Fetching latest stable Chrome for Testing version...");
+    let info = fetch_latest_stable_version()?;
+    eprintln!("Latest stable: Chrome {}", info.version);
+
+    // Check if already installed
+    let dir = browser_install_dir()?;
+    let install_dir = dir.join(format!("{variant}-{}", info.version));
+    let exec_rel = if full {
+        platform.chrome_full_executable()
+    } else {
+        platform.chrome_executable()
+    };
+    let exec_path = install_dir.join(exec_rel);
+
+    if exec_path.exists() {
+        eprintln!("Chrome {} already installed at {}", info.version, exec_path.display());
+        return Ok(exec_path);
+    }
+
+    // Find download URL
+    let url = find_download_url(&info, &platform, full)?;
+
+    // Download and extract
+    download_browser(&url, &install_dir)?;
+
+    // Verify the executable exists
+    if !exec_path.exists() {
+        return Err(BrowserError::DownloadFailed(format!(
+            "extraction succeeded but executable not found at {}",
+            exec_path.display()
+        )));
+    }
+
+    eprintln!(
+        "Chrome {} installed to {}",
+        info.version,
+        exec_path.display()
+    );
+    Ok(exec_path)
+}
+
+/// Ensure a browser binary is available, downloading one if necessary.
+///
+/// Search order:
+/// 1. Managed installs under `~/.nixe/browsers/`
+/// 2. System Chrome at standard locations
+/// 3. Auto-download chrome-headless-shell (transparent first-use download)
+///
+/// This is the primary entry point for BrowserConfig when no explicit
+/// `chrome_path` is set.
+pub fn ensure_browser_available() -> Result<PathBuf, BrowserError> {
+    if let Some(path) = find_installed_chrome() {
+        return Ok(path);
+    }
+
+    eprintln!("No Chrome found. Downloading chrome-headless-shell...");
+    install_browser(false)
+}
+
+// ── Tests ───────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_platform_detect_returns_valid() {
+        // Should succeed on any supported CI/dev machine
+        let platform = BrowserPlatform::detect();
+        assert!(platform.is_ok(), "platform detection failed: {platform:?}");
+    }
+
+    #[test]
+    fn test_as_cft_str_all_variants() {
+        assert_eq!(BrowserPlatform::Linux64.as_cft_str(), "linux64");
+        assert_eq!(BrowserPlatform::MacArm64.as_cft_str(), "mac-arm64");
+        assert_eq!(BrowserPlatform::MacX64.as_cft_str(), "mac-x64");
+        assert_eq!(BrowserPlatform::Win32.as_cft_str(), "win32");
+        assert_eq!(BrowserPlatform::Win64.as_cft_str(), "win64");
+    }
+
+    #[test]
+    fn test_chrome_executable_all_variants() {
+        assert_eq!(
+            BrowserPlatform::Linux64.chrome_executable(),
+            "chrome-headless-shell-linux64/chrome-headless-shell"
+        );
+        assert_eq!(
+            BrowserPlatform::MacArm64.chrome_executable(),
+            "chrome-headless-shell-mac-arm64/chrome-headless-shell"
+        );
+        assert_eq!(
+            BrowserPlatform::MacX64.chrome_executable(),
+            "chrome-headless-shell-mac-x64/chrome-headless-shell"
+        );
+        assert_eq!(
+            BrowserPlatform::Win32.chrome_executable(),
+            "chrome-headless-shell-win32/chrome-headless-shell.exe"
+        );
+        assert_eq!(
+            BrowserPlatform::Win64.chrome_executable(),
+            "chrome-headless-shell-win64/chrome-headless-shell.exe"
+        );
+    }
+
+    #[test]
+    fn test_chrome_full_executable_all_variants() {
+        assert_eq!(
+            BrowserPlatform::Linux64.chrome_full_executable(),
+            "chrome-linux64/chrome"
+        );
+        assert!(BrowserPlatform::MacArm64
+            .chrome_full_executable()
+            .contains("Google Chrome for Testing"));
+        assert!(BrowserPlatform::Win64
+            .chrome_full_executable()
+            .ends_with("chrome.exe"));
+    }
+
+    #[test]
+    fn test_browser_install_dir_returns_path() {
+        let dir = browser_install_dir();
+        assert!(dir.is_ok(), "browser_install_dir failed: {dir:?}");
+        let path = dir.unwrap();
+        assert!(!path.as_os_str().is_empty());
+        assert!(path.ends_with("browsers"));
+    }
+
+    #[test]
+    fn test_parse_cft_response_fixture() {
+        let fixture = r#"{
+            "timestamp": "2026-03-01T00:00:00.000Z",
+            "channels": {
+                "Stable": {
+                    "channel": "Stable",
+                    "version": "134.0.6998.35",
+                    "revision": "1440019",
+                    "downloads": {
+                        "chrome": [
+                            { "platform": "linux64", "url": "https://storage.googleapis.com/chrome-for-testing-public/134.0.6998.35/linux64/chrome-linux64.zip" },
+                            { "platform": "win64", "url": "https://storage.googleapis.com/chrome-for-testing-public/134.0.6998.35/win64/chrome-win64.zip" }
+                        ],
+                        "chrome-headless-shell": [
+                            { "platform": "linux64", "url": "https://storage.googleapis.com/chrome-for-testing-public/134.0.6998.35/linux64/chrome-headless-shell-linux64.zip" },
+                            { "platform": "win64", "url": "https://storage.googleapis.com/chrome-for-testing-public/134.0.6998.35/win64/chrome-headless-shell-win64.zip" },
+                            { "platform": "mac-arm64", "url": "https://storage.googleapis.com/chrome-for-testing-public/134.0.6998.35/mac-arm64/chrome-headless-shell-mac-arm64.zip" }
+                        ]
+                    }
+                }
+            }
+        }"#;
+
+        let info = parse_cft_response(fixture).unwrap();
+        assert_eq!(info.version, "134.0.6998.35");
+        assert_eq!(info.downloads_headless.len(), 3);
+        assert_eq!(info.downloads_chrome.len(), 2);
+
+        // Verify we can find a specific platform
+        let url = find_download_url(&info, &BrowserPlatform::Win64, false).unwrap();
+        assert!(url.contains("chrome-headless-shell-win64.zip"));
+
+        let url = find_download_url(&info, &BrowserPlatform::Linux64, true).unwrap();
+        assert!(url.contains("chrome-linux64.zip"));
+    }
+
+    #[test]
+    fn test_find_download_url_missing_platform() {
+        let info = CfTVersionInfo {
+            version: "134.0.0.0".to_string(),
+            downloads_headless: vec![CfTDownload {
+                platform: "linux64".to_string(),
+                url: "https://example.com/linux.zip".to_string(),
+            }],
+            downloads_chrome: vec![],
+        };
+
+        // Win64 headless should fail (only linux64 available)
+        let result = find_download_url(&info, &BrowserPlatform::Win64, false);
+        assert!(result.is_err());
+
+        // Full chrome should fail (no chrome downloads)
+        let result = find_download_url(&info, &BrowserPlatform::Linux64, true);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn test_ensure_browser_available_signature() {
+        // Verify the function compiles with the correct signature.
+        // We can't test actual download in unit tests, but we verify it returns
+        // Result<PathBuf, BrowserError>.
+        let _: fn() -> Result<PathBuf, BrowserError> = ensure_browser_available;
+    }
+
+    #[test]
+    fn test_platform_display() {
+        let p = BrowserPlatform::Win64;
+        assert_eq!(format!("{p}"), "win64");
+    }
+
+    #[test]
+    fn test_list_installed_empty() {
+        // Should return Ok with possibly empty vec (no crash)
+        let result = list_installed();
+        assert!(result.is_ok());
+    }
+
+    #[test]
+    fn test_remove_version_nonexistent() {
+        let result = remove_version("99.99.9999.99");
+        assert!(result.is_err());
+    }
+}
