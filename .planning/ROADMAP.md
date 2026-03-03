@@ -90,7 +90,7 @@ Plans:
 **Plans**: 5 plans
 
 Plans:
-- [ ] 04-01-PLAN.md — Session persistence (cookies, storage, PQC-encrypted SQLite)
+- [x] 04-01-PLAN.md — Session persistence (cookies, storage, PQC-encrypted SQLite)
 - [ ] 04-02-PLAN.md — Browser pool management and IPPool proxy integration
 - [ ] 04-03-PLAN.md — Accessibility tree, WCAG auditing, and cookie consent automation
 - [ ] 04-04-PLAN.md — Auth helpers (login persistence, TOTP, OAuth) and CAPTCHA handling
