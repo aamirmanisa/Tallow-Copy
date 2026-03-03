@@ -1,0 +1,301 @@
+# Requirements: Nixe v0.2 — Browser Automation + AI Cognitive Architecture
+
+**Defined:** 2026-03-03
+**Core Value:** Privacy, legal compliance, and AI safety enforced at compile time — not bolted on after.
+
+## v1 Requirements
+
+Requirements for v0.2 release. Each maps to roadmap phases.
+
+### Browser — CDP Protocol
+
+- [ ] **BROW-01**: Compiler can establish CDP connection to Chromium browser process
+- [ ] **BROW-02**: CDP commands (navigate, click, type, select) execute with <100ms latency
+- [ ] **BROW-03**: Auto-waiting for elements (Playwright-style locator stability) before interaction
+- [ ] **BROW-04**: Page lifecycle events (load, domcontentloaded, networkidle) are observable
+- [ ] **BROW-05**: Multiple browser contexts (isolated sessions) can run simultaneously
+- [ ] **BROW-06**: Browser process lifecycle management (launch, connect, close, crash recovery)
+
+### Browser — Managed Downloads
+
+- [ ] **BRDL-01**: `nixe browser install` downloads compatible Chromium binary automatically
+- [ ] **BRDL-02**: Browser version management (install, list, remove specific versions)
+- [ ] **BRDL-03**: Hybrid embedding — minimal browser (~30-50MB) included in binary, full Chromium downloadable
+- [ ] **BRDL-04**: Cross-platform browser paths (Windows, Linux, macOS)
+
+### Browser — Structured Extraction
+
+- [ ] **BREX-01**: CSS selector queries return typed element handles
+- [ ] **BREX-02**: XPath selector queries return typed element handles
+- [ ] **BREX-03**: Element text content, attributes, and inner HTML extractable without JS eval
+- [ ] **BREX-04**: Selector chaining (nested selectors within element scope)
+- [ ] **BREX-05**: `select_all` returns typed array of element handles
+- [ ] **BREX-06**: Element visibility, bounding box, and computed styles accessible
+
+### Browser — Stealth & Anti-Detection
+
+- [ ] **BRST-01**: navigator.webdriver property hidden from page JavaScript
+- [ ] **BRST-02**: Canvas/WebGL fingerprint randomization per browser context
+- [ ] **BRST-03**: TLS JA3/JA4 fingerprint mimicry (match real Chrome signatures)
+- [ ] **BRST-04**: Human-like timing injection (mouse movement curves, keystroke delays)
+- [ ] **BRST-05**: User-Agent rotation with consistent fingerprint profiles
+- [ ] **BRST-06**: @stealth annotation on browser functions (compiler enforces stealth config)
+
+### Browser — Network Interception
+
+- [ ] **BRNI-01**: HTTP request interception (block, modify headers/body, mock responses)
+- [ ] **BRNI-02**: HTTP response interception (modify headers/body before delivery to page)
+- [ ] **BRNI-03**: HAR recording of all network traffic per browser context
+- [ ] **BRNI-04**: WebSocket message interception (monitor, capture, modify)
+- [ ] **BRNI-05**: Request filtering by URL pattern, method, resource type
+
+### Browser — Environment Spoofing
+
+- [ ] **BREN-01**: Viewport size and device scale factor configurable per context
+- [ ] **BREN-02**: Touch event emulation for mobile device profiles
+- [ ] **BREN-03**: Timezone and locale override per context
+- [ ] **BREN-04**: Geolocation spoofing per context
+- [ ] **BREN-05**: User-Agent override with consistent platform properties
+
+### Browser — Session & Storage
+
+- [ ] **BRSS-01**: Cookie import/export per browser context
+- [ ] **BRSS-02**: Session persistence to SQLite with PQC encryption
+- [ ] **BRSS-03**: Session restore from encrypted storage
+- [ ] **BRSS-04**: localStorage and sessionStorage accessible per context
+
+### Browser — Page Interaction
+
+- [ ] **BRPI-01**: Click (left, right, double) with coordinate and selector targeting
+- [ ] **BRPI-02**: Type text with configurable keystroke delay
+- [ ] **BRPI-03**: Select dropdown options by value, label, or index
+- [ ] **BRPI-04**: File upload via input element
+- [ ] **BRPI-05**: Keyboard shortcuts and key combinations
+- [ ] **BRPI-06**: Mouse hover, drag-and-drop
+- [ ] **BRPI-07**: Scroll (to element, by pixels, to bottom)
+- [ ] **BRPI-08**: Full iframe traversal (enter iframe, interact, exit)
+- [ ] **BRPI-09**: Shadow DOM element access
+
+### Browser — Screenshots & Visual
+
+- [ ] **BRVS-01**: Full-page screenshot capture
+- [ ] **BRVS-02**: Element-level screenshot capture
+- [ ] **BRVS-03**: PDF generation from page
+- [ ] **BRVS-04**: Screenshot comparison with pixel diff and threshold
+- [ ] **BRVS-05**: Baseline management for visual regression testing
+
+### Browser — Pool Management
+
+- [ ] **BRPL-01**: Browser pool auto-creates instances up to configurable max
+- [ ] **BRPL-02**: Browser pool recycles instances (clear cookies/storage between tasks)
+- [ ] **BRPL-03**: Crash detection and automatic instance replacement
+- [ ] **BRPL-04**: Pool status (active, idle, crashed counts) observable
+- [ ] **BRPL-05**: IPPool integration — each browser instance routes through different proxy
+
+### Browser — Accessibility & Consent
+
+- [ ] **BRAC-01**: Full accessibility tree accessible per page
+- [ ] **BRAC-02**: WCAG compliance checking (a11y audit) per page
+- [ ] **BRAC-03**: Cookie consent banner detection
+- [ ] **BRAC-04**: Auto-accept consent if @legal annotation permits
+- [ ] **BRAC-05**: Reject tracking cookies while accepting functional cookies
+
+### Browser — Auth Helpers
+
+- [ ] **BRAT-01**: Session login persistence (save/restore authenticated state)
+- [ ] **BRAT-02**: 2FA TOTP code generation from secret key
+- [ ] **BRAT-03**: OAuth flow automation helpers (redirect handling, token capture)
+
+### Browser — CAPTCHA
+
+- [ ] **BRCA-01**: CAPTCHA detection (reCAPTCHA, hCaptcha, Cloudflare Turnstile)
+- [ ] **BRCA-02**: External solver service integration (2Captcha, Anti-Captcha API)
+- [ ] **BRCA-03**: Pause-and-notify mode (alert user, wait for manual solve)
+
+### Browser — Trace & Debug
+
+- [ ] **BRTD-01**: Headless mode (default) and headful mode switching
+- [ ] **BRTD-02**: Trace recording (actions, screenshots, network) for replay
+- [ ] **BRTD-03**: Built-in trace viewer for debugging recorded sessions
+
+### Browser — @legal Integration
+
+- [ ] **BRLE-01**: @legal annotation required on all browser automation functions
+- [ ] **BRLE-02**: Browser audit log entries (URL visited, data extracted, timestamps) auto-generated
+- [ ] **BRLE-03**: robots.txt checking before navigation (configurable: respect/ignore_if_legal)
+- [ ] **BRLE-04**: Rate limiting enforcement per domain from @legal annotation
+- [ ] **BRLE-05**: Download operations require @legal with retain_for when saving to disk
+
+### Browser — Error Handling
+
+- [ ] **BREH-01**: All browser operations return Result<T> (never panic)
+- [ ] **BREH-02**: .with_retry(max: N, backoff: .exponential) wrapper on browser operations
+- [ ] **BREH-03**: Timeout configurable per operation (default 30s)
+- [ ] **BREH-04**: Navigation errors (DNS failure, SSL error, timeout) as typed error variants
+
+### Browser — Codegen
+
+- [ ] **BRCG-01**: Browser operations compile to native binary via LLVM codegen
+- [ ] **BRCG-02**: Browser operations work in interpreter (tree-walking) mode
+- [ ] **BRCG-03**: fetch() stays HTTP-only; explicit browser.goto() for JS rendering
+
+### Agent — Autonomy Levels
+
+- [ ] **AGNT-01**: L1 (Tool) — agent executes single function call, returns immediately
+- [ ] **AGNT-02**: L2 (Script) — agent follows fixed sequence of steps
+- [ ] **AGNT-03**: L3 (Reactive) — agent chooses between predefined actions based on input
+- [ ] **AGNT-04**: L4 (Autonomous) — agent plans, executes, and adapts with bounded resources
+- [ ] **AGNT-05**: L5 (Self-directed) — agent sets own sub-goals within constitutional bounds
+
+### Agent — Cognitive Memory
+
+- [ ] **AGMM-01**: Working memory (short-term, in-process, bounded capacity)
+- [ ] **AGMM-02**: Episodic memory (experiences, timestamped, queryable by similarity)
+- [ ] **AGMM-03**: Semantic memory (facts/knowledge, persistent, graph-structured)
+- [ ] **AGMM-04**: Procedural memory (learned skills/functions, versioned)
+- [ ] **AGMM-05**: Memory consolidation (working → long-term transfer during idle)
+- [ ] **AGMM-06**: Brain struct with named regions (brain.working, brain.episodic, brain.semantic, brain.procedural)
+
+### Agent — Reasoning Engine
+
+- [ ] **AGRN-01**: reason() as trait/interface — pluggable backends
+- [ ] **AGRN-02**: Default LLM reasoning backend (cloud API)
+- [ ] **AGRN-03**: Local LLM reasoning backend (Ollama/llama.cpp)
+- [ ] **AGRN-04**: Rule-based reasoning backend (for deterministic logic)
+- [ ] **AGRN-05**: Reasoning chain logging (every step recorded for audit)
+
+### Agent — Self-Replication
+
+- [ ] **AGSR-01**: Agents can spawn sub-agents with reduced permissions (never escalate)
+- [ ] **AGSR-02**: Spawn depth limit enforced at compile time
+- [ ] **AGSR-03**: Total resource budget propagates to children (parent's remaining budget shared)
+- [ ] **AGSR-04**: Child agent crash does not crash parent (isolation)
+
+### Agent — Safety
+
+- [ ] **AGSF-01**: Permission non-escalation — child never exceeds parent permissions (compile-time)
+- [ ] **AGSF-02**: Memory isolation — agents cannot access each other's memory (compile-time)
+- [ ] **AGSF-03**: Spawn bounds — max spawn depth and total agents enforced (compile-time)
+- [ ] **AGSF-04**: Budget bounds — token/cost/time budgets enforced (compile-time + runtime)
+- [ ] **AGSF-05**: Info flow control — private/secret types cannot leak across agent boundaries without explicit declaration
+- [ ] **AGSF-06**: Dead man's switch — auto-kill if no heartbeat within configurable interval
+- [ ] **AGSF-07**: Human checkpoint — @agent_task(checkpoint_frequency: N) pauses for supervisor
+- [ ] **AGSF-08**: Resource budget — max_memory, max_requests, max_runtime enforced with runtime counters
+
+### Agent — Communication
+
+- [ ] **AGCM-01**: Typed message channels between agents (Chan<T> extended for agent-to-agent)
+- [ ] **AGCM-02**: Peer-to-peer messaging within trust groups
+- [ ] **AGCM-03**: Orchestrator-mediated messaging between trust groups
+- [ ] **AGCM-04**: Message encryption (PQC) for cross-agent communication
+
+### Agent — Trust & Temporal Types
+
+- [ ] **AGTT-01**: Trusted<T> and Unverified<T> type wrappers (compile-time enforcement)
+- [ ] **AGTT-02**: .verify() method converts Unverified<T> → Trusted<T> (requires explicit check)
+- [ ] **AGTT-03**: Fresh<T, Duration> — value expires after duration, compiler prevents stale use
+- [ ] **AGTT-04**: Runtime trust scores between agent pairs (adjustable based on behavior)
+
+### Agent — Constitution
+
+- [ ] **AGCO-01**: Global constitution (language-level values — cannot be overridden)
+- [ ] **AGCO-02**: Project constitution (nixe.toml values — override project defaults)
+- [ ] **AGCO-03**: Agent-level constitution (per-agent values within project bounds)
+- [ ] **AGCO-04**: Constitution violation is a compile error
+
+### Agent — Emotional Modeling
+
+- [ ] **AGEM-01**: Confidence signal (0.0-1.0) affects decision thresholds
+- [ ] **AGEM-02**: Urgency signal affects resource allocation priority
+- [ ] **AGEM-03**: Uncertainty signal triggers checkpoint/human review
+- [ ] **AGEM-04**: Signals are observable in agent telemetry
+
+### Agent — Learning
+
+- [ ] **AGLR-01**: Skill accumulation — agents save learned functions to procedural memory
+- [ ] **AGLR-02**: Strategy refinement — agents adjust approach based on outcome history
+- [ ] **AGLR-03**: Memory rollback — revert to previous memory snapshot
+- [ ] **AGLR-04**: Memory quarantine — flag suspect memories for human review
+- [ ] **AGLR-05**: Sandboxed extension — agents can create new functions but NOT modify types
+
+### Agent — LLM Integration
+
+- [ ] **AGLI-01**: Tiered inference routing — secret→local only, private→local/TEE, public→any
+- [ ] **AGLI-02**: Embedded local inference (llama.cpp-style, bundled with binary)
+- [ ] **AGLI-03**: External API inference (Anthropic, OpenAI, etc.)
+- [ ] **AGLI-04**: llm_policy annotation on @agent_task (local_only, redact_private, tee_required, allow_cloud)
+- [ ] **AGLI-05**: Cost tracking per agent (token counts, USD cost, budget remaining)
+
+### Agent — Observability
+
+- [ ] **AGOB-01**: OpenTelemetry span generation per agent step
+- [ ] **AGOB-02**: LLM call metrics (tokens, latency, cost, cache hit rate)
+- [ ] **AGOB-03**: Agent health dashboard data (memory, requests, uptime, goal completion rate)
+- [ ] **AGOB-04**: Event sourcing — every agent state transition stored as immutable event
+
+### Agent — Durability
+
+- [ ] **AGDU-01**: Checkpoint to SQLite at configurable frequency
+- [ ] **AGDU-02**: Resume from last checkpoint after crash
+- [ ] **AGDU-03**: Idempotent external operations (idempotency key per operation)
+- [ ] **AGDU-04**: Graceful shutdown with state persistence
+
+## v2 Requirements
+
+Deferred to future releases. Tracked but not in current roadmap.
+
+### Browser — Advanced
+
+- **BRAV-01**: WebDriver BiDi protocol support (W3C standard)
+- **BRAV-02**: AI vision-based CAPTCHA solver (local model)
+- **BRAV-03**: Battery and connection type emulation
+- **BRAV-04**: Browser extension loading support
+- **BRAV-05**: Multi-window management
+
+### Agent — Advanced
+
+- **AGAV-01**: Deadlock detection across agent communication channels
+- **AGAV-02**: Temporal validity proofs (compile-time proof of freshness guarantees)
+- **AGAV-03**: Trust provenance tracking (full chain of custody for data)
+- **AGAV-04**: Formal verification export (Lean 4 theorem generation)
+- **AGAV-05**: Mechanistic interpretability hooks (circuit passport system)
+- **AGAV-06**: Federated learning primitives for multi-agent training
+- **AGAV-07**: Zero-knowledge proof generation for agent outputs
+
+### Privacy — Advanced
+
+- **PRAV-01**: Epsilon budget tracking on private types (DP budget management)
+- **PRAV-02**: Data residency enforcement (@legal data_residency: [.eu])
+- **PRAV-03**: TEE attestation verification for cloud endpoints
+- **PRAV-04**: Information flow labels (classification: .financial, .medical, .hr)
+
+## Out of Scope
+
+| Feature | Reason |
+|---------|--------|
+| Raw JavaScript eval in browser | Security/privacy risk — structured extraction covers all use cases |
+| GPU/TPU offload stdlib | Phase 3 (years 2-5), requires hardware-specific work |
+| Self-hosted compiler (Nixe in Nixe) | Phase 2 per original roadmap |
+| Package registry (pkg.nixe-lang.org) | Phase 2, needs ecosystem first |
+| DPDK kernel bypass for IPPool | Needs dedicated Linux hardware testing |
+| Mobile compilation (iOS/Android) | Phase 3 per original roadmap |
+| Browser runtime (Nixe in browser) | Phase 3, requires WASM maturity |
+| Formal verification in Lean 4 | Research phase (2028-2032) |
+| Mechanistic interpretability | Research phase (2032-2038) |
+| Full DP text for LLM prompts | Academically unsolved for coherent reasoning |
+| Homomorphic encryption for LLM inference | Impractical (hours per inference in 2026) |
+
+## Traceability
+
+| Requirement | Phase | Status |
+|-------------|-------|--------|
+| — | — | Populated during roadmap creation |
+
+**Coverage:**
+- v1 requirements: 107 total
+- Mapped to phases: 0
+- Unmapped: 107
+
+---
+*Requirements defined: 2026-03-03*
+*Last updated: 2026-03-03 after initial definition*
