@@ -13,7 +13,7 @@ Nixe v0.2 adds two major capability tracks to the existing compiler: browser aut
 Decimal phases appear between their surrounding integers in numeric order.
 
 - [x] **Phase 1: Browser Foundation** - CDP protocol, managed downloads, error handling, and @legal integration for browser operations (completed 2026-03-03)
-- [ ] **Phase 2: Browser Core Interaction** - Page interaction, structured extraction, and headless/headful mode switching
+- [x] **Phase 2: Browser Core Interaction** - Page interaction, structured extraction, and headless/headful mode switching (completed 2026-03-03)
 - [ ] **Phase 3: Browser Stealth & Network** - Anti-detection, network/WebSocket interception, and environment spoofing
 - [ ] **Phase 4: Browser Sessions, Pools & Advanced** - Session persistence, browser pools, accessibility, auth, CAPTCHA, visual testing, trace/debug
 - [ ] **Phase 5: Browser Codegen & Integration** - Compile browser operations to native binary, interpreter support, fetch/browser boundary
@@ -205,7 +205,7 @@ Note: Phases 1-5 (Browser) and Phase 6 (Agent Foundation) are independent tracks
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
 | 1. Browser Foundation | 0/3 | Complete    | 2026-03-03 |
-| 2. Browser Core Interaction | 0/3 | Not started | - |
+| 2. Browser Core Interaction | 0/3 | Complete    | 2026-03-03 |
 | 3. Browser Stealth & Network | 0/3 | Not started | - |
 | 4. Browser Sessions, Pools & Advanced | 0/5 | Not started | - |
 | 5. Browser Codegen & Integration | 0/3 | Not started | - |
