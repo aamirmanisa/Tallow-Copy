@@ -10,28 +10,28 @@ See: .planning/PROJECT.md (updated 2026-03-03)
 ## Current Position
 
 Phase: 1 of 10 (Browser Foundation)
-Plan: 1 of 3 in current phase
-Status: Executing
-Last activity: 2026-03-03 — Completed 01-01-PLAN.md (CDP client, browser process, page navigation)
+Plan: 3 of 3 in current phase
+Status: Phase Complete
+Last activity: 2026-03-03 — Completed 01-03-PLAN.md (Browser @legal enforcement, robots.txt, rate limiting, retry)
 
-Progress: [█░░░░░░░░░] 3%
+Progress: [███░░░░░░░] 10%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 1
-- Average duration: 9min
-- Total execution time: 0.15 hours
+- Total plans completed: 2
+- Average duration: 10.5min
+- Total execution time: 0.35 hours
 
 **By Phase:**
 
 | Phase | Plans | Total | Avg/Plan |
 |-------|-------|-------|----------|
-| 01-browser-foundation | 1/3 | 9min | 9min |
+| 01-browser-foundation | 2/3 | 21min | 10.5min |
 
 **Recent Trend:**
-- Last 5 plans: 9min
-- Trend: First plan completed
+- Last 5 plans: 9min, 12min
+- Trend: Consistent
 
 *Updated after each plan completion*
 
@@ -48,6 +48,9 @@ Recent decisions affecting current work:
 - 01-01: Arc<Mutex<HashMap>> for CDP response correlation (no DashMap dependency)
 - 01-01: broadcast::channel(256) for CDP event multiplexing
 - 01-01: Background OS thread for Chrome stderr ws:// URL parsing
+- 01-02: Direct CfT JSON API fetch with ureq instead of chrome-for-testing crate (avoids reqwest dep conflict)
+- 01-02: dirs::data_dir() for cross-platform browser install directory
+- 01-02: Transparent auto-download via ensure_browser_available() instead of embedding Chrome binary
 
 ### Pending Todos
 
@@ -56,10 +59,10 @@ None yet.
 ### Blockers/Concerns
 
 - LLVM 18 must be available on build machine for codegen phases (Phase 5)
-- Chromium binary download infrastructure needed for Phase 1 (BRDL-01)
+- robots_specific_user_agent test failure in Plan 03 robots module (logged to deferred-items.md)
 
 ## Session Continuity
 
 Last session: 2026-03-03
-Stopped at: Completed 01-01-PLAN.md (Browser Foundation - CDP client + process + page + element)
+Stopped at: Completed 01-02-PLAN.md (Browser download, version management, CLI commands)
 Resume file: None

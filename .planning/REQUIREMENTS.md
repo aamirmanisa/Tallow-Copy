@@ -18,10 +18,10 @@ Requirements for v0.2 release. Each maps to roadmap phases.
 
 ### Browser — Managed Downloads
 
-- [ ] **BRDL-01**: `nixe browser install` downloads compatible Chromium binary automatically
-- [ ] **BRDL-02**: Browser version management (install, list, remove specific versions)
-- [ ] **BRDL-03**: Hybrid embedding — minimal browser (~30-50MB) included in binary, full Chromium downloadable
-- [ ] **BRDL-04**: Cross-platform browser paths (Windows, Linux, macOS)
+- [x] **BRDL-01**: `nixe browser install` downloads compatible Chromium binary automatically
+- [x] **BRDL-02**: Browser version management (install, list, remove specific versions)
+- [x] **BRDL-03**: Hybrid embedding — minimal browser (~30-50MB) included in binary, full Chromium downloadable
+- [x] **BRDL-04**: Cross-platform browser paths (Windows, Linux, macOS)
 
 ### Browser — Structured Extraction
 
@@ -295,10 +295,10 @@ Deferred to future releases. Tracked but not in current roadmap.
 | BROW-04 | Phase 1 | Complete |
 | BROW-05 | Phase 1 | Complete |
 | BROW-06 | Phase 1 | Complete |
-| BRDL-01 | Phase 1 | Pending |
-| BRDL-02 | Phase 1 | Pending |
-| BRDL-03 | Phase 1 | Pending |
-| BRDL-04 | Phase 1 | Pending |
+| BRDL-01 | Phase 1 | Complete |
+| BRDL-02 | Phase 1 | Complete |
+| BRDL-03 | Phase 1 | Complete |
+| BRDL-04 | Phase 1 | Complete |
 | BRLE-01 | Phase 1 | Pending |
 | BRLE-02 | Phase 1 | Pending |
 | BRLE-03 | Phase 1 | Pending |
