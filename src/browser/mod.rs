@@ -7,6 +7,7 @@
 pub mod cdp;
 pub mod download;
 pub mod element;
+pub mod emulation;
 pub mod error;
 pub mod frame;
 pub mod interaction;
@@ -35,6 +36,10 @@ pub use retry::{retry_with_backoff, BackoffStrategy, RetryConfig};
 pub use network::{
     HeaderEntry, InterceptAction, InterceptRule, MockResponse, NetworkInterceptor, RequestStage,
     ResourceType,
+};
+pub use emulation::{
+    apply_stealth_profile, clear_device_metrics, clear_geolocation, set_geolocation, set_locale,
+    set_timezone, set_touch_emulation, set_user_agent, set_viewport, DeviceProfile,
 };
 pub use robots::{RateLimiter, RobotsCache};
 pub use stealth::StealthProfile;
