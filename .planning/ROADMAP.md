@@ -87,14 +87,14 @@ Plans:
   5. User can detect CAPTCHAs, call external solvers, or pause-and-notify for manual resolution
   6. User can take full-page and element screenshots, generate PDFs, compare screenshots with pixel diff, and manage visual baselines
   7. User can record trace sessions (actions, screenshots, network) and replay them in a built-in viewer
-**Plans**: TBD
+**Plans**: 5 plans
 
 Plans:
-- [ ] 04-01: Session persistence (cookies, storage, PQC-encrypted SQLite)
-- [ ] 04-02: Browser pool management and IPPool integration
-- [ ] 04-03: Accessibility tree, WCAG auditing, and cookie consent automation
-- [ ] 04-04: Auth helpers (session persistence, TOTP, OAuth) and CAPTCHA handling
-- [ ] 04-05: Visual testing (screenshots, PDF, pixel diff, baselines) and trace recording/viewer
+- [ ] 04-01-PLAN.md — Session persistence (cookies, storage, PQC-encrypted SQLite)
+- [ ] 04-02-PLAN.md — Browser pool management and IPPool proxy integration
+- [ ] 04-03-PLAN.md — Accessibility tree, WCAG auditing, and cookie consent automation
+- [ ] 04-04-PLAN.md — Auth helpers (login persistence, TOTP, OAuth) and CAPTCHA handling
+- [ ] 04-05-PLAN.md — Visual testing (screenshots, PDF, pixel diff, baselines) and trace recording/viewer
 
 ### Phase 5: Browser Codegen & Integration
 **Goal**: All browser operations compile to native binaries via LLVM codegen, work in interpreter mode, and the fetch()/browser boundary is clean
