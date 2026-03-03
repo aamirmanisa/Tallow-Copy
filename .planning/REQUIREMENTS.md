@@ -46,16 +46,16 @@ Requirements for v0.2 release. Each maps to roadmap phases.
 - [x] **BRNI-01**: HTTP request interception (block, modify headers/body, mock responses)
 - [x] **BRNI-02**: HTTP response interception (modify headers/body before delivery to page)
 - [x] **BRNI-03**: HAR recording of all network traffic per browser context
-- [ ] **BRNI-04**: WebSocket message interception (monitor, capture, modify)
+- [x] **BRNI-04**: WebSocket message interception (monitor, capture, modify)
 - [x] **BRNI-05**: Request filtering by URL pattern, method, resource type
 
 ### Browser — Environment Spoofing
 
-- [ ] **BREN-01**: Viewport size and device scale factor configurable per context
-- [ ] **BREN-02**: Touch event emulation for mobile device profiles
-- [ ] **BREN-03**: Timezone and locale override per context
-- [ ] **BREN-04**: Geolocation spoofing per context
-- [ ] **BREN-05**: User-Agent override with consistent platform properties
+- [x] **BREN-01**: Viewport size and device scale factor configurable per context
+- [x] **BREN-02**: Touch event emulation for mobile device profiles
+- [x] **BREN-03**: Timezone and locale override per context
+- [x] **BREN-04**: Geolocation spoofing per context
+- [x] **BREN-05**: User-Agent override with consistent platform properties
 
 ### Browser — Session & Storage
 
@@ -333,13 +333,13 @@ Deferred to future releases. Tracked but not in current roadmap.
 | BRNI-01 | Phase 3 | Complete |
 | BRNI-02 | Phase 3 | Complete |
 | BRNI-03 | Phase 3 | Complete |
-| BRNI-04 | Phase 3 | Pending |
+| BRNI-04 | Phase 3 | Complete |
 | BRNI-05 | Phase 3 | Complete |
-| BREN-01 | Phase 3 | Pending |
-| BREN-02 | Phase 3 | Pending |
-| BREN-03 | Phase 3 | Pending |
-| BREN-04 | Phase 3 | Pending |
-| BREN-05 | Phase 3 | Pending |
+| BREN-01 | Phase 3 | Complete |
+| BREN-02 | Phase 3 | Complete |
+| BREN-03 | Phase 3 | Complete |
+| BREN-04 | Phase 3 | Complete |
+| BREN-05 | Phase 3 | Complete |
 | BRSS-01 | Phase 4 | Pending |
 | BRSS-02 | Phase 4 | Pending |
 | BRSS-03 | Phase 4 | Pending |
