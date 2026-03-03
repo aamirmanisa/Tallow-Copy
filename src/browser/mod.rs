@@ -20,6 +20,7 @@ pub mod retry;
 pub mod robots;
 pub mod session;
 pub mod stealth;
+pub mod trace;
 pub mod visual;
 
 pub use cdp::CdpClient;
@@ -58,6 +59,7 @@ pub use accessibility::{
     get_accessibility_tree, query_accessibility_node, run_wcag_audit,
     detect_consent_banner, accept_consent, reject_tracking_cookies, impact_weight,
 };
+pub use trace::{TraceRecorder, TraceAction, TraceNetworkEvent, open_trace_viewer};
 pub use visual::{
     capture_screenshot, capture_viewport_screenshot, capture_element_screenshot,
     print_to_pdf, PdfOptions, compare_screenshots, DiffResult,
