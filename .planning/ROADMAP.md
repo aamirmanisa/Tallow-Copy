@@ -68,12 +68,12 @@ Plans:
   3. User can intercept HTTP requests/responses (block, modify, mock), filter by URL/method/type, and record all traffic as HAR
   4. User can monitor and modify WebSocket messages
   5. User can spoof viewport, touch events, timezone, locale, geolocation, and User-Agent with consistent platform properties per context
-**Plans**: TBD
+**Plans**: 3 plans
 
 Plans:
-- [ ] 03-01: @stealth annotation and anti-detection (webdriver hiding, fingerprint randomization, TLS mimicry)
-- [ ] 03-02: HTTP request/response interception, filtering, HAR recording
-- [ ] 03-03: WebSocket interception and environment spoofing
+- [ ] 03-01-PLAN.md — StealthProfile, JS evasion injection, stealth launch flags, Bezier/gaussian timing, @stealth compiler pass
+- [ ] 03-02-PLAN.md — HTTP request/response interception via Fetch domain, URL/method/type filtering, HAR 1.2 recording
+- [ ] 03-03-PLAN.md — WebSocket monitoring via Network domain, environment spoofing (viewport, touch, timezone, locale, geo, UA)
 
 ### Phase 4: Browser Sessions, Pools & Advanced
 **Goal**: Browser automation scales to production workloads with session persistence, managed browser pools, accessibility auditing, authentication helpers, CAPTCHA handling, visual testing, and trace debugging
