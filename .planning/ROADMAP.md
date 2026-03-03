@@ -51,12 +51,12 @@ Plans:
   2. User can click (left/right/double), type with keystroke delay, select dropdowns, upload files, use keyboard shortcuts, hover, drag-and-drop, and scroll — all with auto-waiting for element stability
   3. User can traverse iframes and access Shadow DOM elements
   4. User can switch between headless and headful modes
-**Plans**: TBD
+**Plans**: 3 plans
 
 Plans:
-- [ ] 02-01: Structured extraction (CSS/XPath selectors, element handles, chaining)
-- [ ] 02-02: Page interaction (click, type, select, keyboard, mouse, scroll)
-- [ ] 02-03: iframe/Shadow DOM traversal and headless/headful mode
+- [ ] 02-01-PLAN.md — XPath queries, selector chaining, computed styles, headless/headful mode
+- [ ] 02-02-PLAN.md — Click, type, select, file upload, keyboard shortcuts, scroll
+- [ ] 02-03-PLAN.md — Hover, drag-and-drop, iframe traversal, Shadow DOM access
 
 ### Phase 3: Browser Stealth & Network
 **Goal**: Browser automation is undetectable to anti-bot systems, and users can intercept/modify all network traffic including WebSockets
