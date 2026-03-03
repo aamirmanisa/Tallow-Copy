@@ -120,16 +120,16 @@ Requirements for v0.2 release. Each maps to roadmap phases.
 
 ### Browser — @legal Integration
 
-- [ ] **BRLE-01**: @legal annotation required on all browser automation functions
-- [ ] **BRLE-02**: Browser audit log entries (URL visited, data extracted, timestamps) auto-generated
-- [ ] **BRLE-03**: robots.txt checking before navigation (configurable: respect/ignore_if_legal)
-- [ ] **BRLE-04**: Rate limiting enforcement per domain from @legal annotation
-- [ ] **BRLE-05**: Download operations require @legal with retain_for when saving to disk
+- [x] **BRLE-01**: @legal annotation required on all browser automation functions
+- [x] **BRLE-02**: Browser audit log entries (URL visited, data extracted, timestamps) auto-generated
+- [x] **BRLE-03**: robots.txt checking before navigation (configurable: respect/ignore_if_legal)
+- [x] **BRLE-04**: Rate limiting enforcement per domain from @legal annotation
+- [x] **BRLE-05**: Download operations require @legal with retain_for when saving to disk
 
 ### Browser — Error Handling
 
 - [x] **BREH-01**: All browser operations return Result<T> (never panic)
-- [ ] **BREH-02**: .with_retry(max: N, backoff: .exponential) wrapper on browser operations
+- [x] **BREH-02**: .with_retry(max: N, backoff: .exponential) wrapper on browser operations
 - [x] **BREH-03**: Timeout configurable per operation (default 30s)
 - [x] **BREH-04**: Navigation errors (DNS failure, SSL error, timeout) as typed error variants
 
@@ -299,13 +299,13 @@ Deferred to future releases. Tracked but not in current roadmap.
 | BRDL-02 | Phase 1 | Complete |
 | BRDL-03 | Phase 1 | Complete |
 | BRDL-04 | Phase 1 | Complete |
-| BRLE-01 | Phase 1 | Pending |
-| BRLE-02 | Phase 1 | Pending |
-| BRLE-03 | Phase 1 | Pending |
-| BRLE-04 | Phase 1 | Pending |
-| BRLE-05 | Phase 1 | Pending |
+| BRLE-01 | Phase 1 | Complete |
+| BRLE-02 | Phase 1 | Complete |
+| BRLE-03 | Phase 1 | Complete |
+| BRLE-04 | Phase 1 | Complete |
+| BRLE-05 | Phase 1 | Complete |
 | BREH-01 | Phase 1 | Complete |
-| BREH-02 | Phase 1 | Pending |
+| BREH-02 | Phase 1 | Complete |
 | BREH-03 | Phase 1 | Complete |
 | BREH-04 | Phase 1 | Complete |
 | BRPI-01 | Phase 2 | Pending |
