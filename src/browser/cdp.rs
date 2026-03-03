@@ -329,6 +329,7 @@ impl CdpClient {
             session_id,
             frame_id: target_id,
             timeout: self.timeout,
+            iframe_doc_object_id: None,
         })
     }
 
@@ -377,6 +378,7 @@ impl CdpClient {
             session_id,
             frame_id: target_id,
             timeout: self.timeout,
+            iframe_doc_object_id: None,
         })
     }
 

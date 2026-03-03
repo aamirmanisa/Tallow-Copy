@@ -8,6 +8,7 @@ pub mod cdp;
 pub mod download;
 pub mod element;
 pub mod error;
+pub mod frame;
 pub mod interaction;
 pub mod page;
 pub mod process;
@@ -19,8 +20,9 @@ pub use download::{
     ensure_browser_available, find_installed_chrome, install_browser, list_installed,
     remove_version,
 };
-pub use element::ElementHandle;
+pub use element::{ElementHandle, ShadowRoot};
 pub use error::{BrowserError, NavigationError};
+pub use frame::FrameInfo;
 pub use interaction::{
     ClickOptions, MouseButton, SelectBy, MODIFIER_ALT, MODIFIER_CTRL, MODIFIER_META,
     MODIFIER_SHIFT,

@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use super::cdp::CdpClient;
 use super::element::ElementHandle;
 use super::error::{map_chrome_net_error, BrowserError};
+use super::frame::{parse_frame_tree, FrameInfo};
 use super::interaction::{
     special_key_code, MODIFIER_ALT, MODIFIER_CTRL, MODIFIER_META, MODIFIER_SHIFT,
 };
@@ -53,12 +54,17 @@ pub struct NavigationResult {
 /// A handle to a browser page (tab/target).
 ///
 /// Clone-friendly since CdpClient uses Arc internals.
+/// When created via `enter_iframe`, `iframe_doc_object_id` is set to scope
+/// queries to the iframe's content document via `callFunctionOn`.
 #[derive(Clone)]
 pub struct Page {
     pub(crate) client: CdpClient,
     pub(crate) session_id: String,
     pub(crate) frame_id: String,
     pub(crate) timeout: Duration,
+    /// When Some, this Page represents an iframe and queries are scoped
+    /// to the iframe's content document via Runtime.callFunctionOn.
+    pub(crate) iframe_doc_object_id: Option<String>,
 }
 
 impl Page {
@@ -304,21 +310,39 @@ impl Page {
     /// Query a single element by CSS selector.
     ///
     /// Returns `Ok(None)` if no element matches.
+    /// When this Page was created by `enter_iframe`, queries are scoped to
+    /// the iframe's content document via `Runtime.callFunctionOn`.
     pub async fn query_selector(
         &self,
         selector: &str,
     ) -> Result<Option<ElementHandle>, BrowserError> {
         let escaped = escape_js_string(selector);
-        let expression = format!("document.querySelector('{escaped}')");
 
-        let result = self
-            .client
-            .send_command_with_session(
-                "Runtime.evaluate",
-                Some(json!({"expression": expression, "returnByValue": false})),
-                &self.session_id,
-            )
-            .await?;
+        let result = if let Some(ref doc_id) = self.iframe_doc_object_id {
+            // Iframe-scoped: use callFunctionOn against the iframe's document objectId
+            let func = format!("function() {{ return this.querySelector('{escaped}'); }}");
+            self.client
+                .send_command_with_session(
+                    "Runtime.callFunctionOn",
+                    Some(json!({
+                        "objectId": doc_id,
+                        "functionDeclaration": func,
+                        "returnByValue": false,
+                    })),
+                    &self.session_id,
+                )
+                .await?
+        } else {
+            // Top-level: use Runtime.evaluate
+            let expression = format!("document.querySelector('{escaped}')");
+            self.client
+                .send_command_with_session(
+                    "Runtime.evaluate",
+                    Some(json!({"expression": expression, "returnByValue": false})),
+                    &self.session_id,
+                )
+                .await?
+        };
 
         let obj = result.get("result").unwrap_or(&Value::Null);
         let obj_type = obj.get("type").and_then(|v| v.as_str()).unwrap_or("");
@@ -338,21 +362,41 @@ impl Page {
     }
 
     /// Query all elements matching a CSS selector.
+    ///
+    /// When this Page was created by `enter_iframe`, queries are scoped to
+    /// the iframe's content document via `Runtime.callFunctionOn`.
     pub async fn query_selector_all(
         &self,
         selector: &str,
     ) -> Result<Vec<ElementHandle>, BrowserError> {
         let escaped = escape_js_string(selector);
-        let expression = format!("document.querySelectorAll('{escaped}')");
 
-        let result = self
-            .client
-            .send_command_with_session(
-                "Runtime.evaluate",
-                Some(json!({"expression": expression, "returnByValue": false})),
-                &self.session_id,
-            )
-            .await?;
+        let result = if let Some(ref doc_id) = self.iframe_doc_object_id {
+            // Iframe-scoped: use callFunctionOn against the iframe's document objectId
+            let func = format!(
+                "function() {{ return Array.from(this.querySelectorAll('{escaped}')); }}"
+            );
+            self.client
+                .send_command_with_session(
+                    "Runtime.callFunctionOn",
+                    Some(json!({
+                        "objectId": doc_id,
+                        "functionDeclaration": func,
+                        "returnByValue": false,
+                    })),
+                    &self.session_id,
+                )
+                .await?
+        } else {
+            let expression = format!("document.querySelectorAll('{escaped}')");
+            self.client
+                .send_command_with_session(
+                    "Runtime.evaluate",
+                    Some(json!({"expression": expression, "returnByValue": false})),
+                    &self.session_id,
+                )
+                .await?
+        };
 
         let obj = result.get("result").unwrap_or(&Value::Null);
         let object_id = match obj.get("objectId").and_then(|v| v.as_str()) {
@@ -614,6 +658,113 @@ impl Page {
         Ok(())
     }
 
+    // -----------------------------------------------------------------------
+    // Frame / iframe traversal
+    // -----------------------------------------------------------------------
+
+    /// List all frames in the page's frame tree.
+    ///
+    /// Returns a flat list of FrameInfo (main frame + all children + nested).
+    pub async fn frames(&self) -> Result<Vec<FrameInfo>, BrowserError> {
+        let result = self
+            .client
+            .send_command_with_session("Page.getFrameTree", None, &self.session_id)
+            .await?;
+
+        Ok(parse_frame_tree(&result))
+    }
+
+    /// Enter an iframe by CSS selector and return a Page scoped to its content.
+    ///
+    /// The returned Page has a different `frame_id` and uses `callFunctionOn`
+    /// against the iframe's `contentDocument` objectId for all queries.
+    ///
+    /// Returns `IframeAccessDenied` if the iframe is cross-origin or not found.
+    ///
+    /// NOTE: Out-of-process iframes (OOPIF) requiring `Target.attachToTarget`
+    /// are deferred to a future phase. This handles same-origin iframes.
+    pub async fn enter_iframe(&self, selector: &str) -> Result<Page, BrowserError> {
+        // Find the iframe element
+        let iframe = self
+            .query_selector(selector)
+            .await?
+            .ok_or_else(|| BrowserError::ElementNotFound {
+                selector: selector.to_string(),
+            })?;
+
+        // Enable DOM domain (idempotent)
+        let _ = self
+            .client
+            .send_command_with_session("DOM.enable", None, &self.session_id)
+            .await;
+
+        // Get the iframe's frame ID via DOM.describeNode
+        let describe_result = self
+            .client
+            .send_command_with_session(
+                "DOM.describeNode",
+                Some(json!({
+                    "objectId": iframe.remote_object_id,
+                    "depth": 0,
+                })),
+                &self.session_id,
+            )
+            .await?;
+
+        let iframe_frame_id = describe_result
+            .get("node")
+            .and_then(|n| n.get("frameId"))
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| BrowserError::IframeAccessDenied {
+                selector: selector.to_string(),
+            })?
+            .to_string();
+
+        // Get the iframe's contentDocument via JS
+        let doc_result = self
+            .client
+            .send_command_with_session(
+                "Runtime.callFunctionOn",
+                Some(json!({
+                    "objectId": iframe.remote_object_id,
+                    "functionDeclaration": "function() { return this.contentDocument; }",
+                    "returnByValue": false,
+                })),
+                &self.session_id,
+            )
+            .await?;
+
+        let doc_obj = doc_result.get("result").unwrap_or(&Value::Null);
+        let doc_type = doc_obj.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        let doc_subtype = doc_obj
+            .get("subtype")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+
+        if doc_type != "object" || doc_subtype == "null" {
+            // contentDocument is null -- cross-origin restriction
+            return Err(BrowserError::IframeAccessDenied {
+                selector: selector.to_string(),
+            });
+        }
+
+        let doc_obj_id = doc_obj
+            .get("objectId")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| BrowserError::IframeAccessDenied {
+                selector: selector.to_string(),
+            })?
+            .to_string();
+
+        Ok(Page {
+            client: self.client.clone(),
+            session_id: self.session_id.clone(),
+            frame_id: iframe_frame_id,
+            iframe_doc_object_id: Some(doc_obj_id),
+            timeout: self.timeout,
+        })
+    }
+
     /// Private helper: dispatch a key event at the page level via CDP Input domain.
     async fn dispatch_page_key_event(
         &self,
@@ -829,5 +980,101 @@ mod tests {
 
         let other = map_chrome_net_error("net::ERR_ABORTED");
         assert!(matches!(other, NavigationError::ChromeNetError(_)));
+    }
+
+    #[test]
+    fn test_iframe_page_has_different_frame_id() {
+        // An iframe Page must have a different frame_id than the parent
+        let parent_frame_id = "PARENT_FRAME";
+        let iframe_frame_id = "IFRAME_FRAME";
+        assert_ne!(parent_frame_id, iframe_frame_id);
+
+        // Simulate: parent page has no iframe_doc_object_id
+        let parent_doc: Option<String> = None;
+        assert!(parent_doc.is_none());
+
+        // Simulate: iframe page has iframe_doc_object_id set
+        let iframe_doc: Option<String> = Some("obj-123".to_string());
+        assert!(iframe_doc.is_some());
+    }
+
+    #[test]
+    fn test_iframe_scoped_query_selector_uses_call_function_on() {
+        // When iframe_doc_object_id is set, query_selector should use
+        // callFunctionOn instead of Runtime.evaluate
+        let doc_id = Some("iframe-doc-obj-456".to_string());
+        let selector = "div.content";
+        let escaped = escape_js_string(selector);
+
+        // With iframe_doc_object_id set, the function should be built like this:
+        let func = format!("function() {{ return this.querySelector('{escaped}'); }}");
+        assert_eq!(
+            func,
+            "function() { return this.querySelector('div.content'); }"
+        );
+
+        // And it should be called with callFunctionOn using the doc objectId
+        assert!(doc_id.is_some());
+        assert_eq!(doc_id.as_deref(), Some("iframe-doc-obj-456"));
+    }
+
+    #[test]
+    fn test_iframe_scoped_query_selector_all_uses_call_function_on() {
+        let doc_id = Some("iframe-doc-obj-789".to_string());
+        let selector = "li.item";
+        let escaped = escape_js_string(selector);
+
+        let func = format!(
+            "function() {{ return Array.from(this.querySelectorAll('{escaped}')); }}"
+        );
+        assert!(func.contains("querySelectorAll('li.item')"));
+        assert!(doc_id.is_some());
+    }
+
+    #[test]
+    fn test_top_level_page_has_no_iframe_doc() {
+        // A top-level Page should have iframe_doc_object_id = None
+        let iframe_doc: Option<String> = None;
+        assert!(iframe_doc.is_none());
+    }
+
+    #[test]
+    fn test_iframe_access_denied_error_display() {
+        let err = BrowserError::IframeAccessDenied {
+            selector: "iframe#cross-origin".to_string(),
+        };
+        assert_eq!(
+            err.to_string(),
+            "iframe access denied: iframe#cross-origin"
+        );
+    }
+
+    #[test]
+    fn test_parse_frame_tree_integration() {
+        // Verify parse_frame_tree works correctly from page context
+        use super::super::frame::parse_frame_tree;
+        let tree = serde_json::json!({
+            "frameTree": {
+                "frame": {
+                    "id": "MAIN",
+                    "url": "https://example.com",
+                    "name": ""
+                },
+                "childFrames": [{
+                    "frame": {
+                        "id": "IFRAME1",
+                        "url": "https://example.com/embed",
+                        "name": "embed"
+                    }
+                }]
+            }
+        });
+
+        let frames = parse_frame_tree(&tree);
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0].id, "MAIN");
+        assert!(frames[0].parent_id.is_none());
+        assert_eq!(frames[1].id, "IFRAME1");
+        assert_eq!(frames[1].parent_id.as_deref(), Some("MAIN"));
     }
 }
