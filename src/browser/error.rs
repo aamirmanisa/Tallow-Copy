@@ -58,6 +58,14 @@ pub enum BrowserError {
     /// File not found (e.g., for file upload).
     #[error("file not found: {0}")]
     FileNotFound(String),
+
+    /// Shadow root not found on an element where one was expected.
+    #[error("shadow root not found")]
+    ShadowRootNotFound,
+
+    /// Iframe access denied (e.g., cross-origin restriction).
+    #[error("iframe access denied: {selector}")]
+    IframeAccessDenied { selector: String },
 }
 
 /// Typed navigation error variants mapping Chrome net:: errors.
@@ -274,5 +282,19 @@ mod tests {
     fn test_map_chrome_net_error_other() {
         let err = map_chrome_net_error("net::ERR_ABORTED");
         assert!(matches!(err, NavigationError::ChromeNetError(_)));
+    }
+
+    #[test]
+    fn test_browser_error_display_shadow_root_not_found() {
+        let err = BrowserError::ShadowRootNotFound;
+        assert_eq!(err.to_string(), "shadow root not found");
+    }
+
+    #[test]
+    fn test_browser_error_display_iframe_access_denied() {
+        let err = BrowserError::IframeAccessDenied {
+            selector: "iframe.embedded".to_string(),
+        };
+        assert_eq!(err.to_string(), "iframe access denied: iframe.embedded");
     }
 }

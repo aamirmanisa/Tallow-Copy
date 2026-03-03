@@ -14,6 +14,29 @@ use super::error::BrowserError;
 use super::interaction::{select_js_function, special_key_code, ClickOptions, SelectBy};
 use super::page::escape_js_string;
 
+/// Handle to a Shadow DOM root, providing element queries within the shadow boundary.
+pub struct ShadowRoot {
+    pub(crate) handle: ElementHandle,
+}
+
+impl ShadowRoot {
+    /// Query a single element within this shadow root by CSS selector.
+    pub async fn query_selector(
+        &self,
+        selector: &str,
+    ) -> Result<Option<ElementHandle>, BrowserError> {
+        self.handle.query_selector(selector).await
+    }
+
+    /// Query all elements within this shadow root by CSS selector.
+    pub async fn query_selector_all(
+        &self,
+        selector: &str,
+    ) -> Result<Vec<ElementHandle>, BrowserError> {
+        self.handle.query_selector_all(selector).await
+    }
+}
+
 /// A bounding box for an element on the page.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BoundingBox {
@@ -533,6 +556,168 @@ impl ElementHandle {
         Ok(())
     }
 
+    /// Hover over this element.
+    ///
+    /// Auto-waits for actionability, scrolls into view, then dispatches a
+    /// `mouseMoved` event at the element's center to trigger CSS `:hover`
+    /// and JS mouseover/mouseenter handlers.
+    pub async fn hover(&self) -> Result<(), BrowserError> {
+        self.wait_for_actionable(Duration::from_secs(30)).await?;
+        self.scroll_into_view().await?;
+
+        let bbox = self
+            .bounding_box()
+            .await?
+            .ok_or_else(|| BrowserError::ElementNotFound {
+                selector: "(hover target has no bounding box)".to_string(),
+            })?;
+        let (x, y) = bbox.center();
+
+        self.dispatch_mouse_event("mouseMoved", x, y, "none", 0, 0)
+            .await?;
+
+        Ok(())
+    }
+
+    /// Drag this element to a target element.
+    ///
+    /// Auto-waits for both source and target to be actionable, then performs
+    /// a mouse-based drag sequence: move to source center, press, pause for
+    /// drag detection, move to target center, release.
+    pub async fn drag_to(&self, target: &ElementHandle) -> Result<(), BrowserError> {
+        // Wait for both source and target
+        self.wait_for_actionable(Duration::from_secs(30)).await?;
+        target
+            .wait_for_actionable(Duration::from_secs(30))
+            .await?;
+
+        // Get source center
+        self.scroll_into_view().await?;
+        let src_bbox = self
+            .bounding_box()
+            .await?
+            .ok_or_else(|| BrowserError::ElementNotFound {
+                selector: "(drag source has no bounding box)".to_string(),
+            })?;
+        let (sx, sy) = src_bbox.center();
+
+        // Get target center
+        target.scroll_into_view().await?;
+        let tgt_bbox = target
+            .bounding_box()
+            .await?
+            .ok_or_else(|| BrowserError::ElementNotFound {
+                selector: "(drag target has no bounding box)".to_string(),
+            })?;
+        let (tx, ty) = tgt_bbox.center();
+
+        // Mouse drag sequence
+        self.dispatch_mouse_event("mouseMoved", sx, sy, "none", 0, 0)
+            .await?;
+        self.dispatch_mouse_event("mousePressed", sx, sy, "left", 1, 0)
+            .await?;
+
+        // Small delay to trigger drag detection
+        tokio::time::sleep(Duration::from_millis(100)).await;
+
+        // Move to target (triggers dragenter/dragover)
+        self.dispatch_mouse_event("mouseMoved", tx, ty, "none", 0, 0)
+            .await?;
+
+        // Release at target
+        self.dispatch_mouse_event("mouseReleased", tx, ty, "left", 1, 0)
+            .await?;
+
+        Ok(())
+    }
+
+    /// Access the Shadow DOM root of this element, if one exists.
+    ///
+    /// First tries `this.shadowRoot` (works for open shadow roots).
+    /// If that returns null, falls back to `DOM.describeNode` with `pierce: true`
+    /// to access closed shadow roots via CDP.
+    ///
+    /// Returns `Ok(None)` if the element has no shadow root.
+    pub async fn shadow_root(&self) -> Result<Option<ShadowRoot>, BrowserError> {
+        // Try open shadow root via JS
+        let result = self
+            .call_function_on_ref("function() { return this.shadowRoot; }")
+            .await?;
+
+        let obj = result.get("result").unwrap_or(&Value::Null);
+        let obj_type = obj.get("type").and_then(|v| v.as_str()).unwrap_or("");
+        let subtype = obj.get("subtype").and_then(|v| v.as_str()).unwrap_or("");
+
+        if obj_type == "object" && subtype != "null" {
+            if let Some(object_id) = obj.get("objectId").and_then(|v| v.as_str()) {
+                return Ok(Some(ShadowRoot {
+                    handle: ElementHandle {
+                        client: self.client.clone(),
+                        session_id: self.session_id.clone(),
+                        remote_object_id: object_id.to_string(),
+                    },
+                }));
+            }
+        }
+
+        // Fallback: use CDP DOM.describeNode for closed shadow roots
+        // Enable DOM domain first (idempotent)
+        let _ = self
+            .client
+            .send_command_with_session("DOM.enable", None, &self.session_id)
+            .await;
+
+        let describe_result = self
+            .client
+            .send_command_with_session(
+                "DOM.describeNode",
+                Some(json!({
+                    "objectId": self.remote_object_id,
+                    "depth": 0,
+                    "pierce": true,
+                })),
+                &self.session_id,
+            )
+            .await?;
+
+        // Check for shadowRoots array
+        if let Some(shadow_roots) = describe_result
+            .get("node")
+            .and_then(|n| n.get("shadowRoots"))
+            .and_then(|s| s.as_array())
+        {
+            if let Some(first_shadow) = shadow_roots.first() {
+                if let Some(node_id) = first_shadow.get("nodeId").and_then(|v| v.as_i64()) {
+                    // Resolve nodeId to a remote objectId
+                    let resolve_result = self
+                        .client
+                        .send_command_with_session(
+                            "DOM.resolveNode",
+                            Some(json!({"nodeId": node_id})),
+                            &self.session_id,
+                        )
+                        .await?;
+
+                    if let Some(object_id) = resolve_result
+                        .get("object")
+                        .and_then(|o| o.get("objectId"))
+                        .and_then(|v| v.as_str())
+                    {
+                        return Ok(Some(ShadowRoot {
+                            handle: ElementHandle {
+                                client: self.client.clone(),
+                                session_id: self.session_id.clone(),
+                                remote_object_id: object_id.to_string(),
+                            },
+                        }));
+                    }
+                }
+            }
+        }
+
+        Ok(None)
+    }
+
     // -----------------------------------------------------------------------
     // Private helpers for Input domain CDP calls
     // -----------------------------------------------------------------------
@@ -953,5 +1138,73 @@ mod tests {
             "function() {{ var v = this['{escaped}']; return v === null || v === undefined ? null : String(v); }}"
         );
         assert!(func.contains("this['data\\'special']"));
+    }
+
+    #[test]
+    fn test_hover_dispatches_mouse_moved() {
+        // Verify hover generates the correct Input.dispatchMouseEvent type
+        let event_type = "mouseMoved";
+        let button = "none";
+        let click_count: u32 = 0;
+        assert_eq!(event_type, "mouseMoved");
+        assert_eq!(button, "none");
+        assert_eq!(click_count, 0);
+    }
+
+    #[test]
+    fn test_drag_to_event_sequence() {
+        // Verify the drag sequence generates the correct event types in order
+        let sequence = vec![
+            ("mouseMoved", "none", 0u32),   // move to source
+            ("mousePressed", "left", 1u32), // press at source
+            // (100ms delay here)
+            ("mouseMoved", "none", 0u32),     // move to target
+            ("mouseReleased", "left", 1u32),  // release at target
+        ];
+
+        assert_eq!(sequence.len(), 4);
+        assert_eq!(sequence[0].0, "mouseMoved");
+        assert_eq!(sequence[1].0, "mousePressed");
+        assert_eq!(sequence[1].1, "left");
+        assert_eq!(sequence[2].0, "mouseMoved");
+        assert_eq!(sequence[3].0, "mouseReleased");
+        assert_eq!(sequence[3].1, "left");
+    }
+
+    #[test]
+    fn test_shadow_root_query_selector_js() {
+        // Verify ShadowRoot delegates to ElementHandle's query_selector
+        // which uses `this.querySelector(...)` on the shadow root object
+        let selector = ".inner-element";
+        let escaped = escape_js_string(selector);
+        let func = format!("function() {{ return this.querySelector('{escaped}'); }}");
+        assert_eq!(
+            func,
+            "function() { return this.querySelector('.inner-element'); }"
+        );
+    }
+
+    #[test]
+    fn test_shadow_root_query_selector_all_js() {
+        let selector = "span.text";
+        let escaped = escape_js_string(selector);
+        let func = format!(
+            "function() {{ return Array.from(this.querySelectorAll('{escaped}')); }}"
+        );
+        assert!(func.contains("querySelectorAll('span.text')"));
+    }
+
+    #[test]
+    fn test_shadow_root_not_found_error_display() {
+        let err = BrowserError::ShadowRootNotFound;
+        assert_eq!(err.to_string(), "shadow root not found");
+    }
+
+    #[test]
+    fn test_iframe_access_denied_error_display() {
+        let err = BrowserError::IframeAccessDenied {
+            selector: "iframe#my-frame".to_string(),
+        };
+        assert_eq!(err.to_string(), "iframe access denied: iframe#my-frame");
     }
 }

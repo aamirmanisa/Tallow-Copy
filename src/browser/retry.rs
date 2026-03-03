@@ -106,6 +106,8 @@ pub fn is_retryable(err: &BrowserError) -> bool {
         BrowserError::DownloadFailed(_) => false,
         BrowserError::JsonError(_) => false,
         BrowserError::FileNotFound(_) => false,
+        BrowserError::ShadowRootNotFound => false,
+        BrowserError::IframeAccessDenied { .. } => false,
     }
 }
 
