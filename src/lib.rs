@@ -10,4 +10,5 @@ pub mod lexer;
 pub mod lsp;
 pub mod parser;
 pub mod privacy_pass;
+pub mod stealth_pass;
 pub mod typeck;

@@ -128,6 +128,9 @@ pub struct TypeEnv {
     pub type_aliases: HashMap<String, Type>,
     /// Functions that touch the network (call fetch, pool.map, etc.).
     pub network_functions: Vec<String>,
+    /// Functions that call browser navigation methods (goto, navigate, new_page, new_context, launch).
+    /// Used by stealth_pass to determine which functions need @stealth annotations.
+    pub browser_nav_functions: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -349,6 +352,11 @@ impl<'a> TypeChecker<'a> {
         // Check if function touches network
         if self.body_touches_network(&f.body) {
             self.env.network_functions.push(f.name.clone());
+        }
+
+        // Check if function uses browser navigation methods
+        if Self::body_uses_browser_navigation(&f.body) {
+            self.env.browser_nav_functions.push(f.name.clone());
         }
 
         // Check each statement
@@ -737,6 +745,85 @@ impl<'a> TypeChecker<'a> {
                             ElseBranch::Block(b) => self.body_touches_network(b),
                             ElseBranch::ElseIf(e) => self.expr_touches_network(e),
                         })
+            }
+            _ => false,
+        }
+    }
+
+    // ── Browser Navigation Detection (static, for stealth_pass) ─────────
+
+    /// Browser navigation method names that require @stealth annotation.
+    const BROWSER_NAV_METHODS: &'static [&'static str] = &[
+        "goto", "navigate", "new_page", "new_context", "launch",
+    ];
+
+    /// Check if a function body calls browser navigation methods.
+    ///
+    /// This is a static method (no &self) to enable reuse from stealth_pass
+    /// without requiring a TypeChecker instance.
+    pub fn body_uses_browser_navigation(block: &Block) -> bool {
+        for stmt in &block.stmts {
+            if Self::stmt_uses_browser_nav(stmt) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn stmt_uses_browser_nav(stmt: &Stmt) -> bool {
+        match &stmt.kind {
+            StmtKind::Expr { expr } => Self::expr_uses_browser_nav(expr),
+            StmtKind::Let { value, .. }
+            | StmtKind::Var { value, .. }
+            | StmtKind::LetDestructure { value, .. } => Self::expr_uses_browser_nav(value),
+            StmtKind::Return(Some(expr)) => Self::expr_uses_browser_nav(expr),
+            StmtKind::For { iter, body, .. } => {
+                Self::expr_uses_browser_nav(iter) || Self::body_uses_browser_navigation(body)
+            }
+            StmtKind::While { condition, body } => {
+                Self::expr_uses_browser_nav(condition) || Self::body_uses_browser_navigation(body)
+            }
+            StmtKind::WhileLet { expr, body, .. } => {
+                Self::expr_uses_browser_nav(expr) || Self::body_uses_browser_navigation(body)
+            }
+            StmtKind::Loop { body } => Self::body_uses_browser_navigation(body),
+            _ => false,
+        }
+    }
+
+    fn expr_uses_browser_nav(expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::MethodCall { method, object, args, .. } => {
+                if Self::BROWSER_NAV_METHODS.contains(&method.as_str()) {
+                    return true;
+                }
+                Self::expr_uses_browser_nav(object)
+                    || args.iter().any(|a| Self::expr_uses_browser_nav(&a.value))
+            }
+            ExprKind::Call { callee, args, .. } => {
+                Self::expr_uses_browser_nav(callee)
+                    || args.iter().any(|a| Self::expr_uses_browser_nav(&a.value))
+            }
+            ExprKind::Try(inner) | ExprKind::Await(inner) => Self::expr_uses_browser_nav(inner),
+            ExprKind::Binary { left, right, .. } => {
+                Self::expr_uses_browser_nav(left) || Self::expr_uses_browser_nav(right)
+            }
+            ExprKind::Block(block) => Self::body_uses_browser_navigation(block),
+            ExprKind::If { condition, then_block, else_branch } => {
+                Self::expr_uses_browser_nav(condition)
+                    || Self::body_uses_browser_navigation(then_block)
+                    || else_branch.as_ref().is_some_and(|eb| match eb {
+                        ElseBranch::Block(b) => Self::body_uses_browser_navigation(b),
+                        ElseBranch::ElseIf(e) => Self::expr_uses_browser_nav(e),
+                    })
+            }
+            ExprKind::IfLet { expr: matched_expr, then_block, else_branch, .. } => {
+                Self::expr_uses_browser_nav(matched_expr)
+                    || Self::body_uses_browser_navigation(then_block)
+                    || else_branch.as_ref().is_some_and(|eb| match eb {
+                        ElseBranch::Block(b) => Self::body_uses_browser_navigation(b),
+                        ElseBranch::ElseIf(e) => Self::expr_uses_browser_nav(e),
+                    })
             }
             _ => false,
         }

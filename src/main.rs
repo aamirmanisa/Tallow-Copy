@@ -6,6 +6,7 @@ use nixe::codegen::CodeGen;
 use nixe::interp::Interpreter;
 use nixe::legal_pass::LegalPass;
 use nixe::privacy_pass::PrivacyPass;
+use nixe::stealth_pass::StealthPass;
 use nixe::typeck::TypeChecker;
 
 #[derive(Parser)]
@@ -270,6 +271,9 @@ fn real_main() -> anyhow::Result<()> {
             // ── Phase 6: Agent Pass ─────────────────────────────────
             let agent_diags = AgentPass::new(&program).check();
 
+            // ── Phase 7: Stealth Pass ───────────────────────────────
+            let stealth_diags = StealthPass::new(&program, &env).check();
+
             // ── Collect all diagnostics ──────────────────────────────
             let mut all_diags = nixe::error::Diagnostics::new();
             for d in typeck_diags.items {
@@ -282,6 +286,9 @@ fn real_main() -> anyhow::Result<()> {
                 all_diags.push(d);
             }
             for d in agent_diags.items {
+                all_diags.push(d);
+            }
+            for d in stealth_diags.items {
                 all_diags.push(d);
             }
 
