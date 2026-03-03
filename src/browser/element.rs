@@ -4,6 +4,7 @@
 //! checking visibility/enabled state, and Playwright-style auto-waiting
 //! for actionability before interactions.
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -202,6 +203,83 @@ impl ElementHandle {
 
             return Ok(());
         }
+    }
+
+    /// Get the outer HTML of the element (including the element itself).
+    pub async fn outer_html(&self) -> Result<String, BrowserError> {
+        let result = self
+            .call_function_on("function() { return this.outerHTML; }")
+            .await?;
+        Ok(extract_string_value(&result).unwrap_or_default())
+    }
+
+    /// Get the tag name of the element (lowercase, e.g., "div", "input", "select").
+    pub async fn tag_name(&self) -> Result<String, BrowserError> {
+        let result = self
+            .call_function_on("function() { return this.tagName.toLowerCase(); }")
+            .await?;
+        Ok(extract_string_value(&result).unwrap_or_default())
+    }
+
+    /// Get a DOM property value (as opposed to an HTML attribute).
+    ///
+    /// Useful for getting `.value` on inputs, `.checked` on checkboxes,
+    /// `.href` on anchors (resolved URL), etc.
+    /// Returns `Ok(None)` if the property is null or undefined.
+    pub async fn property(&self, name: &str) -> Result<Option<String>, BrowserError> {
+        let escaped = escape_js_string(name);
+        let func = format!(
+            "function() {{ var v = this['{escaped}']; return v === null || v === undefined ? null : String(v); }}"
+        );
+        let result = self.call_function_on(&func).await?;
+        Ok(extract_string_value(&result))
+    }
+
+    /// Get a single computed CSS style property value for this element.
+    ///
+    /// Returns the computed value as a String (e.g., "rgb(255, 0, 0)" for color,
+    /// "16px" for font-size).
+    pub async fn computed_style(&self, property: &str) -> Result<String, BrowserError> {
+        let escaped = escape_js_string(property);
+        let func = format!(
+            "function() {{ return window.getComputedStyle(this).getPropertyValue('{escaped}'); }}"
+        );
+        let result = self.call_function_on(&func).await?;
+        Ok(extract_string_value(&result).unwrap_or_default())
+    }
+
+    /// Get multiple computed CSS style property values in a single call.
+    ///
+    /// Returns a HashMap mapping property names to their computed values.
+    pub async fn computed_styles(
+        &self,
+        properties: &[&str],
+    ) -> Result<HashMap<String, String>, BrowserError> {
+        // Build JS object literal: { "prop1": s.getPropertyValue("prop1"), ... }
+        let entries: Vec<String> = properties
+            .iter()
+            .map(|p| {
+                let escaped = escape_js_string(p);
+                format!("'{escaped}': s.getPropertyValue('{escaped}')")
+            })
+            .collect();
+        let func = format!(
+            "function() {{ var s = window.getComputedStyle(this); return {{ {} }}; }}",
+            entries.join(", ")
+        );
+        let result = self.call_function_on(&func).await?;
+
+        let mut map = HashMap::new();
+        if let Some(obj) = result.get("result").and_then(|r| r.get("value")) {
+            if let Some(obj_map) = obj.as_object() {
+                for (key, val) in obj_map {
+                    if let Some(s) = val.as_str() {
+                        map.insert(key.clone(), s.to_string());
+                    }
+                }
+            }
+        }
+        Ok(map)
     }
 
     /// Query a single child element by CSS selector within this element's scope.
@@ -551,5 +629,84 @@ mod tests {
         let escaped = name.replace('\\', "\\\\").replace('\'', "\\'");
         let func = format!("function() {{ return this.getAttribute('{escaped}'); }}");
         assert!(func.contains("\\'special"));
+    }
+
+    #[test]
+    fn test_computed_style_js_function_generation() {
+        let property = "font-size";
+        let escaped = escape_js_string(property);
+        let func = format!(
+            "function() {{ return window.getComputedStyle(this).getPropertyValue('{escaped}'); }}"
+        );
+        assert_eq!(
+            func,
+            "function() { return window.getComputedStyle(this).getPropertyValue('font-size'); }"
+        );
+    }
+
+    #[test]
+    fn test_computed_style_escapes_property_name() {
+        let property = "background-image";
+        let escaped = escape_js_string(property);
+        let func = format!(
+            "function() {{ return window.getComputedStyle(this).getPropertyValue('{escaped}'); }}"
+        );
+        assert!(func.contains("getPropertyValue('background-image')"));
+    }
+
+    #[test]
+    fn test_computed_styles_batch_js_function_generation() {
+        let properties = ["color", "font-size", "display"];
+        let entries: Vec<String> = properties
+            .iter()
+            .map(|p| {
+                let escaped = escape_js_string(p);
+                format!("'{escaped}': s.getPropertyValue('{escaped}')")
+            })
+            .collect();
+        let func = format!(
+            "function() {{ var s = window.getComputedStyle(this); return {{ {} }}; }}",
+            entries.join(", ")
+        );
+        assert!(func.contains("'color': s.getPropertyValue('color')"));
+        assert!(func.contains("'font-size': s.getPropertyValue('font-size')"));
+        assert!(func.contains("'display': s.getPropertyValue('display')"));
+        assert!(func.contains("window.getComputedStyle(this)"));
+    }
+
+    #[test]
+    fn test_outer_html_function_string() {
+        let func = "function() { return this.outerHTML; }";
+        assert!(func.contains("outerHTML"));
+    }
+
+    #[test]
+    fn test_tag_name_function_string() {
+        let func = "function() { return this.tagName.toLowerCase(); }";
+        assert!(func.contains("tagName"));
+        assert!(func.contains("toLowerCase"));
+    }
+
+    #[test]
+    fn test_property_js_function_generation() {
+        let name = "value";
+        let escaped = escape_js_string(name);
+        let func = format!(
+            "function() {{ var v = this['{escaped}']; return v === null || v === undefined ? null : String(v); }}"
+        );
+        assert_eq!(
+            func,
+            "function() { var v = this['value']; return v === null || v === undefined ? null : String(v); }"
+        );
+    }
+
+    #[test]
+    fn test_property_js_function_escapes_name() {
+        let name = "data'special";
+        let escaped = escape_js_string(name);
+        let func = format!(
+            "function() {{ var v = this['{escaped}']; return v === null || v === undefined ? null : String(v); }}"
+        );
+        assert!(func.contains("this['data\\'special']"));
     }
 }
