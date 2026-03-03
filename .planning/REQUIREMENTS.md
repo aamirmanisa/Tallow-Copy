@@ -43,11 +43,11 @@ Requirements for v0.2 release. Each maps to roadmap phases.
 
 ### Browser — Network Interception
 
-- [ ] **BRNI-01**: HTTP request interception (block, modify headers/body, mock responses)
-- [ ] **BRNI-02**: HTTP response interception (modify headers/body before delivery to page)
-- [ ] **BRNI-03**: HAR recording of all network traffic per browser context
+- [x] **BRNI-01**: HTTP request interception (block, modify headers/body, mock responses)
+- [x] **BRNI-02**: HTTP response interception (modify headers/body before delivery to page)
+- [x] **BRNI-03**: HAR recording of all network traffic per browser context
 - [ ] **BRNI-04**: WebSocket message interception (monitor, capture, modify)
-- [ ] **BRNI-05**: Request filtering by URL pattern, method, resource type
+- [x] **BRNI-05**: Request filtering by URL pattern, method, resource type
 
 ### Browser — Environment Spoofing
 
@@ -330,11 +330,11 @@ Deferred to future releases. Tracked but not in current roadmap.
 | BRST-04 | Phase 3 | Pending |
 | BRST-05 | Phase 3 | Pending |
 | BRST-06 | Phase 3 | Pending |
-| BRNI-01 | Phase 3 | Pending |
-| BRNI-02 | Phase 3 | Pending |
-| BRNI-03 | Phase 3 | Pending |
+| BRNI-01 | Phase 3 | Complete |
+| BRNI-02 | Phase 3 | Complete |
+| BRNI-03 | Phase 3 | Complete |
 | BRNI-04 | Phase 3 | Pending |
-| BRNI-05 | Phase 3 | Pending |
+| BRNI-05 | Phase 3 | Complete |
 | BREN-01 | Phase 3 | Pending |
 | BREN-02 | Phase 3 | Pending |
 | BREN-03 | Phase 3 | Pending |
