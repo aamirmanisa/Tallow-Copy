@@ -35,7 +35,8 @@ pub use process::{BrowserConfig, BrowserProcess};
 pub use retry::{retry_with_backoff, BackoffStrategy, RetryConfig};
 pub use network::{
     HeaderEntry, InterceptAction, InterceptRule, MockResponse, NetworkInterceptor, RequestStage,
-    ResourceType,
+    ResourceType, WebSocketConnection, WebSocketFrame, WebSocketFrameDirection,
+    WebSocketInterceptConfig, WebSocketInterceptor, WebSocketMonitor,
 };
 pub use emulation::{
     apply_stealth_profile, clear_device_metrics, clear_geolocation, set_geolocation, set_locale,

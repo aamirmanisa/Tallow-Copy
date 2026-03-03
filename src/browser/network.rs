@@ -1035,6 +1035,350 @@ fn parse_cdp_headers(headers: &Value) -> Vec<HarNameValue> {
 }
 
 // ---------------------------------------------------------------------------
+// WebSocket Monitoring (CDP Network domain events)
+// ---------------------------------------------------------------------------
+
+/// A tracked WebSocket connection with its frame history.
+#[derive(Debug, Clone)]
+pub struct WebSocketConnection {
+    /// CDP request ID identifying this WebSocket connection.
+    pub request_id: String,
+    /// The WebSocket URL (e.g., "wss://example.com/ws").
+    pub url: String,
+    /// The URL of the page/script that initiated the connection.
+    pub initiator_url: Option<String>,
+    /// All captured frames (sent and received) in chronological order.
+    pub frames: Vec<WebSocketFrame>,
+    /// Whether the connection has been closed.
+    pub closed: bool,
+}
+
+/// Direction of a WebSocket frame.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WebSocketFrameDirection {
+    /// Frame sent from the page to the server.
+    Sent,
+    /// Frame received from the server.
+    Received,
+}
+
+impl std::fmt::Display for WebSocketFrameDirection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            WebSocketFrameDirection::Sent => write!(f, "Sent"),
+            WebSocketFrameDirection::Received => write!(f, "Received"),
+        }
+    }
+}
+
+/// A single WebSocket frame (sent or received).
+#[derive(Debug, Clone)]
+pub struct WebSocketFrame {
+    /// Whether this frame was sent or received.
+    pub direction: WebSocketFrameDirection,
+    /// WebSocket opcode (1 = text, 2 = binary, 8 = close, 9 = ping, 10 = pong).
+    pub opcode: u8,
+    /// The frame payload data (text content or base64-encoded binary).
+    pub payload_data: String,
+    /// Timestamp of the frame event.
+    pub timestamp: f64,
+}
+
+/// Monitors WebSocket connections by processing CDP Network domain events.
+///
+/// Tracks `webSocketCreated`, `webSocketFrameSent`, `webSocketFrameReceived`,
+/// `webSocketClosed`, and `webSocketFrameError` events. Each connection is
+/// stored with its full frame history for later inspection.
+pub struct WebSocketMonitor {
+    connections: HashMap<String, WebSocketConnection>,
+}
+
+impl WebSocketMonitor {
+    /// Create a new empty WebSocket monitor.
+    pub fn new() -> Self {
+        Self {
+            connections: HashMap::new(),
+        }
+    }
+
+    /// Process a CDP event, routing to the appropriate WebSocket handler.
+    ///
+    /// Handles:
+    /// - `Network.webSocketCreated` — registers a new connection
+    /// - `Network.webSocketFrameSent` — records a sent frame
+    /// - `Network.webSocketFrameReceived` — records a received frame
+    /// - `Network.webSocketClosed` — marks the connection as closed
+    /// - `Network.webSocketFrameError` — silently ignored (logged in production)
+    ///
+    /// Unknown event methods are silently ignored.
+    pub fn process_event(&mut self, event_method: &str, params: &serde_json::Value) {
+        match event_method {
+            "Network.webSocketCreated" => {
+                let request_id = params["requestId"].as_str().unwrap_or("").to_string();
+                let url = params["url"].as_str().unwrap_or("").to_string();
+                let initiator_url = params
+                    .get("initiator")
+                    .and_then(|i| i.get("url"))
+                    .and_then(|u| u.as_str())
+                    .map(|s| s.to_string());
+
+                if !request_id.is_empty() {
+                    self.connections.insert(
+                        request_id.clone(),
+                        WebSocketConnection {
+                            request_id,
+                            url,
+                            initiator_url,
+                            frames: Vec::new(),
+                            closed: false,
+                        },
+                    );
+                }
+            }
+            "Network.webSocketFrameSent" => {
+                let request_id = params["requestId"].as_str().unwrap_or("");
+                if let Some(conn) = self.connections.get_mut(request_id) {
+                    let response = &params["response"];
+                    conn.frames.push(WebSocketFrame {
+                        direction: WebSocketFrameDirection::Sent,
+                        opcode: response["opcode"].as_u64().unwrap_or(1) as u8,
+                        payload_data: response["payloadData"]
+                            .as_str()
+                            .unwrap_or("")
+                            .to_string(),
+                        timestamp: params["timestamp"].as_f64().unwrap_or(0.0),
+                    });
+                }
+            }
+            "Network.webSocketFrameReceived" => {
+                let request_id = params["requestId"].as_str().unwrap_or("");
+                if let Some(conn) = self.connections.get_mut(request_id) {
+                    let response = &params["response"];
+                    conn.frames.push(WebSocketFrame {
+                        direction: WebSocketFrameDirection::Received,
+                        opcode: response["opcode"].as_u64().unwrap_or(1) as u8,
+                        payload_data: response["payloadData"]
+                            .as_str()
+                            .unwrap_or("")
+                            .to_string(),
+                        timestamp: params["timestamp"].as_f64().unwrap_or(0.0),
+                    });
+                }
+            }
+            "Network.webSocketClosed" => {
+                let request_id = params["requestId"].as_str().unwrap_or("");
+                if let Some(conn) = self.connections.get_mut(request_id) {
+                    conn.closed = true;
+                }
+            }
+            // webSocketFrameError, webSocketWillSendHandshakeRequest, etc. — silently ignored
+            _ => {}
+        }
+    }
+
+    /// Get a reference to all tracked connections.
+    pub fn connections(&self) -> &HashMap<String, WebSocketConnection> {
+        &self.connections
+    }
+
+    /// Get a specific connection by request ID.
+    pub fn connection(&self, request_id: &str) -> Option<&WebSocketConnection> {
+        self.connections.get(request_id)
+    }
+
+    /// Get frames for a specific connection by request ID.
+    pub fn frames(&self, request_id: &str) -> Option<&[WebSocketFrame]> {
+        self.connections.get(request_id).map(|c| c.frames.as_slice())
+    }
+
+    /// Collect all frames across all connections (unordered across connections).
+    pub fn all_frames(&self) -> Vec<&WebSocketFrame> {
+        self.connections
+            .values()
+            .flat_map(|c| c.frames.iter())
+            .collect()
+    }
+
+    /// Clear all tracked connections and their frame histories.
+    pub fn clear(&mut self) {
+        self.connections.clear();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// WebSocket Frame Modification (JS-level proxy)
+// ---------------------------------------------------------------------------
+
+/// Configuration for WebSocket frame interception via JS proxy injection.
+///
+/// The interceptor injects a JavaScript `Proxy` around the native `WebSocket`
+/// constructor that can transform outgoing (`send`) and incoming (`onmessage`)
+/// frames using user-provided JavaScript function bodies.
+#[derive(Debug, Clone, Default)]
+pub struct WebSocketInterceptConfig {
+    /// Optional JS function body that transforms outgoing messages.
+    /// Receives `data` parameter, must return modified data or `null` to suppress.
+    /// Example: `"return data.replace('secret', '[REDACTED]')"`
+    pub on_send: Option<String>,
+    /// Optional JS function body that transforms incoming messages.
+    /// Receives `data` parameter, must return modified data or `null` to suppress.
+    /// Example: `"return JSON.parse(data).filtered ? null : data"`
+    pub on_message: Option<String>,
+    /// URL pattern filter -- only intercept WebSockets matching this substring.
+    /// If `None`, intercepts all WebSocket connections.
+    pub url_pattern: Option<String>,
+}
+
+/// WebSocket frame modification via JS-level WebSocket constructor proxy.
+///
+/// Injects a JavaScript proxy that wraps the native `WebSocket` constructor.
+/// The proxy intercepts `send()` calls and `onmessage` events, allowing
+/// user-defined callbacks to modify frames before they are sent/received.
+///
+/// This is the established pattern for WebSocket modification (puppeteer-extra
+/// and similar tools use the same approach). CDP only supports monitoring.
+pub struct WebSocketInterceptor {
+    client: CdpClient,
+    session_id: String,
+}
+
+impl WebSocketInterceptor {
+    /// Create a new WebSocket interceptor for a specific page session.
+    pub fn new(client: CdpClient, session_id: String) -> Self {
+        Self {
+            client,
+            session_id,
+        }
+    }
+
+    /// Enable WebSocket interception by injecting the proxy script.
+    ///
+    /// Uses `Page.addScriptToEvaluateOnNewDocument` to inject the WebSocket
+    /// constructor proxy BEFORE any page JS executes. Must be called before
+    /// navigation to intercept all WebSocket connections.
+    pub async fn enable(&self, config: WebSocketInterceptConfig) -> Result<(), BrowserError> {
+        let script = build_proxy_script(&config);
+
+        self.client
+            .send_command_with_session(
+                "Page.addScriptToEvaluateOnNewDocument",
+                Some(json!({
+                    "source": script,
+                })),
+                &self.session_id,
+            )
+            .await
+            .map_err(|e| BrowserError::CdpError {
+                code: -1,
+                message: format!("failed to inject WebSocket proxy: {}", e),
+            })?;
+
+        Ok(())
+    }
+}
+
+/// Build the JavaScript WebSocket constructor proxy script.
+///
+/// The script:
+/// 1. Saves the original `WebSocket` constructor
+/// 2. Replaces `window.WebSocket` with a `Proxy` that wraps construction
+/// 3. On `send()`: applies the `on_send` transform (if provided) before sending
+/// 4. On `onmessage`: applies the `on_message` transform (if provided) before delivery
+/// 5. Preserves `WebSocket.prototype` and static constants for `instanceof` checks
+pub fn build_proxy_script(config: &WebSocketInterceptConfig) -> String {
+    // URL pattern: null or a JS string
+    let url_pattern_js = match &config.url_pattern {
+        Some(pattern) => format!("\"{}\"", pattern.replace('\\', "\\\\").replace('"', "\\\"")),
+        None => "null".to_string(),
+    };
+
+    // on_send block
+    let on_send_block = match &config.on_send {
+        Some(transform) => format!(
+            r#"let modified = (function(data) {{ {} }})(data);
+                    if (modified !== null && modified !== undefined) {{
+                        originalSend(modified);
+                    }}"#,
+            transform
+        ),
+        None => "originalSend(data);".to_string(),
+    };
+
+    // on_message block
+    let on_message_block = match &config.on_message {
+        Some(transform) => format!(
+            r#"let transformedData = (function(data) {{ {} }})(event.data);
+                            if (transformedData !== null && transformedData !== undefined) {{
+                                Object.defineProperty(event, 'data', {{ value: transformedData, writable: false }});
+                                listener.call(ws, event);
+                            }}"#,
+            transform
+        ),
+        None => "listener.call(ws, event);".to_string(),
+    };
+
+    format!(
+        r#"(function() {{
+    const OriginalWebSocket = window.WebSocket;
+    const urlPattern = {url_pattern_js};
+
+    window.WebSocket = new Proxy(OriginalWebSocket, {{
+        construct(target, args) {{
+            const ws = new target(...args);
+            const url = args[0];
+
+            // Check URL filter
+            if (urlPattern && !url.includes(urlPattern)) {{
+                return ws;
+            }}
+
+            // Wrap send
+            const originalSend = ws.send.bind(ws);
+            ws.send = function(data) {{
+                {on_send_block}
+            }};
+
+            // Wrap onmessage via addEventListener interception
+            const originalAddEventListener = ws.addEventListener.bind(ws);
+            ws.addEventListener = function(type, listener, options) {{
+                if (type === 'message') {{
+                    originalAddEventListener(type, function(event) {{
+                        {on_message_block}
+                    }}, options);
+                }} else {{
+                    originalAddEventListener(type, listener, options);
+                }}
+            }};
+
+            // Wrap onmessage setter
+            let userOnMessage = null;
+            Object.defineProperty(ws, 'onmessage', {{
+                get() {{ return userOnMessage; }},
+                set(handler) {{
+                    userOnMessage = handler;
+                    ws.addEventListener('message', handler);
+                }},
+                configurable: true,
+            }});
+
+            return ws;
+        }}
+    }});
+
+    // Preserve prototype chain for instanceof checks
+    window.WebSocket.prototype = OriginalWebSocket.prototype;
+    window.WebSocket.CONNECTING = OriginalWebSocket.CONNECTING;
+    window.WebSocket.OPEN = OriginalWebSocket.OPEN;
+    window.WebSocket.CLOSING = OriginalWebSocket.CLOSING;
+    window.WebSocket.CLOSED = OriginalWebSocket.CLOSED;
+}})();"#,
+        url_pattern_js = url_pattern_js,
+        on_send_block = on_send_block,
+        on_message_block = on_message_block,
+    )
+}
+
+// ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
@@ -1872,5 +2216,346 @@ mod tests {
         // Second completed is multi-1
         assert_eq!(recorder.completed_entries[1].request.url, "https://example.com/page1");
         assert_eq!(recorder.completed_entries[1].response.status, 200);
+    }
+
+    // -----------------------------------------------------------------------
+    // WebSocket Monitor tests
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_ws_created_adds_connection() {
+        let mut monitor = WebSocketMonitor::new();
+        monitor.process_event(
+            "Network.webSocketCreated",
+            &json!({
+                "requestId": "ws-1",
+                "url": "wss://example.com/ws",
+                "initiator": { "url": "https://example.com/page" }
+            }),
+        );
+
+        assert_eq!(monitor.connections().len(), 1);
+        let conn = monitor.connection("ws-1").unwrap();
+        assert_eq!(conn.url, "wss://example.com/ws");
+        assert_eq!(
+            conn.initiator_url.as_deref(),
+            Some("https://example.com/page")
+        );
+        assert!(!conn.closed);
+        assert!(conn.frames.is_empty());
+    }
+
+    #[test]
+    fn test_ws_created_without_initiator() {
+        let mut monitor = WebSocketMonitor::new();
+        monitor.process_event(
+            "Network.webSocketCreated",
+            &json!({
+                "requestId": "ws-2",
+                "url": "wss://example.com/ws"
+            }),
+        );
+
+        let conn = monitor.connection("ws-2").unwrap();
+        assert!(conn.initiator_url.is_none());
+    }
+
+    #[test]
+    fn test_ws_frame_sent_adds_frame() {
+        let mut monitor = WebSocketMonitor::new();
+        monitor.process_event(
+            "Network.webSocketCreated",
+            &json!({ "requestId": "ws-1", "url": "wss://example.com/ws" }),
+        );
+        monitor.process_event(
+            "Network.webSocketFrameSent",
+            &json!({
+                "requestId": "ws-1",
+                "timestamp": 1234.5,
+                "response": {
+                    "opcode": 1,
+                    "payloadData": "hello server"
+                }
+            }),
+        );
+
+        let frames = monitor.frames("ws-1").unwrap();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].direction, WebSocketFrameDirection::Sent);
+        assert_eq!(frames[0].opcode, 1);
+        assert_eq!(frames[0].payload_data, "hello server");
+        assert!((frames[0].timestamp - 1234.5).abs() < 0.001);
+    }
+
+    #[test]
+    fn test_ws_frame_received_adds_frame() {
+        let mut monitor = WebSocketMonitor::new();
+        monitor.process_event(
+            "Network.webSocketCreated",
+            &json!({ "requestId": "ws-1", "url": "wss://example.com/ws" }),
+        );
+        monitor.process_event(
+            "Network.webSocketFrameReceived",
+            &json!({
+                "requestId": "ws-1",
+                "timestamp": 5678.9,
+                "response": {
+                    "opcode": 1,
+                    "payloadData": "hello client"
+                }
+            }),
+        );
+
+        let frames = monitor.frames("ws-1").unwrap();
+        assert_eq!(frames.len(), 1);
+        assert_eq!(frames[0].direction, WebSocketFrameDirection::Received);
+        assert_eq!(frames[0].payload_data, "hello client");
+    }
+
+    #[test]
+    fn test_ws_closed_sets_flag() {
+        let mut monitor = WebSocketMonitor::new();
+        monitor.process_event(
+            "Network.webSocketCreated",
+            &json!({ "requestId": "ws-1", "url": "wss://example.com/ws" }),
+        );
+        assert!(!monitor.connection("ws-1").unwrap().closed);
+
+        monitor.process_event(
+            "Network.webSocketClosed",
+            &json!({ "requestId": "ws-1", "timestamp": 9999.0 }),
+        );
+        assert!(monitor.connection("ws-1").unwrap().closed);
+        // Connection is still in the map with its history
+        assert!(monitor.connection("ws-1").is_some());
+    }
+
+    #[test]
+    fn test_ws_frames_for_specific_connection() {
+        let mut monitor = WebSocketMonitor::new();
+        monitor.process_event(
+            "Network.webSocketCreated",
+            &json!({ "requestId": "ws-a", "url": "wss://a.com/ws" }),
+        );
+        monitor.process_event(
+            "Network.webSocketCreated",
+            &json!({ "requestId": "ws-b", "url": "wss://b.com/ws" }),
+        );
+
+        // Send frames to different connections
+        monitor.process_event(
+            "Network.webSocketFrameSent",
+            &json!({ "requestId": "ws-a", "timestamp": 1.0, "response": { "opcode": 1, "payloadData": "to-a" } }),
+        );
+        monitor.process_event(
+            "Network.webSocketFrameReceived",
+            &json!({ "requestId": "ws-b", "timestamp": 2.0, "response": { "opcode": 1, "payloadData": "from-b" } }),
+        );
+
+        let a_frames = monitor.frames("ws-a").unwrap();
+        assert_eq!(a_frames.len(), 1);
+        assert_eq!(a_frames[0].payload_data, "to-a");
+
+        let b_frames = monitor.frames("ws-b").unwrap();
+        assert_eq!(b_frames.len(), 1);
+        assert_eq!(b_frames[0].payload_data, "from-b");
+    }
+
+    #[test]
+    fn test_ws_all_frames_across_connections() {
+        let mut monitor = WebSocketMonitor::new();
+        monitor.process_event(
+            "Network.webSocketCreated",
+            &json!({ "requestId": "ws-a", "url": "wss://a.com/ws" }),
+        );
+        monitor.process_event(
+            "Network.webSocketCreated",
+            &json!({ "requestId": "ws-b", "url": "wss://b.com/ws" }),
+        );
+
+        monitor.process_event(
+            "Network.webSocketFrameSent",
+            &json!({ "requestId": "ws-a", "timestamp": 1.0, "response": { "opcode": 1, "payloadData": "msg1" } }),
+        );
+        monitor.process_event(
+            "Network.webSocketFrameReceived",
+            &json!({ "requestId": "ws-b", "timestamp": 2.0, "response": { "opcode": 1, "payloadData": "msg2" } }),
+        );
+        monitor.process_event(
+            "Network.webSocketFrameSent",
+            &json!({ "requestId": "ws-a", "timestamp": 3.0, "response": { "opcode": 1, "payloadData": "msg3" } }),
+        );
+
+        let all = monitor.all_frames();
+        assert_eq!(all.len(), 3);
+        let payloads: Vec<&str> = all.iter().map(|f| f.payload_data.as_str()).collect();
+        assert!(payloads.contains(&"msg1"));
+        assert!(payloads.contains(&"msg2"));
+        assert!(payloads.contains(&"msg3"));
+    }
+
+    #[test]
+    fn test_ws_unknown_event_ignored() {
+        let mut monitor = WebSocketMonitor::new();
+        // These should not panic or add anything
+        monitor.process_event("Network.webSocketFrameError", &json!({ "requestId": "ws-x" }));
+        monitor.process_event("Network.webSocketWillSendHandshakeRequest", &json!({}));
+        monitor.process_event("SomeOther.event", &json!({}));
+        assert!(monitor.connections().is_empty());
+    }
+
+    #[test]
+    fn test_ws_frame_for_unknown_connection_ignored() {
+        let mut monitor = WebSocketMonitor::new();
+        // Frame for non-existent connection — should not panic
+        monitor.process_event(
+            "Network.webSocketFrameSent",
+            &json!({ "requestId": "nonexistent", "timestamp": 1.0, "response": { "opcode": 1, "payloadData": "data" } }),
+        );
+        assert!(monitor.connections().is_empty());
+    }
+
+    #[test]
+    fn test_ws_frame_direction_display() {
+        assert_eq!(format!("{}", WebSocketFrameDirection::Sent), "Sent");
+        assert_eq!(format!("{}", WebSocketFrameDirection::Received), "Received");
+    }
+
+    #[test]
+    fn test_ws_clear() {
+        let mut monitor = WebSocketMonitor::new();
+        monitor.process_event(
+            "Network.webSocketCreated",
+            &json!({ "requestId": "ws-1", "url": "wss://example.com/ws" }),
+        );
+        assert_eq!(monitor.connections().len(), 1);
+
+        monitor.clear();
+        assert!(monitor.connections().is_empty());
+    }
+
+    #[test]
+    fn test_ws_connection_not_found() {
+        let monitor = WebSocketMonitor::new();
+        assert!(monitor.connection("nonexistent").is_none());
+        assert!(monitor.frames("nonexistent").is_none());
+    }
+
+    // -----------------------------------------------------------------------
+    // WebSocket Interceptor (JS proxy) tests
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_proxy_script_with_on_send() {
+        let config = WebSocketInterceptConfig {
+            on_send: Some("return data.replace('secret', '[REDACTED]')".to_string()),
+            on_message: None,
+            url_pattern: None,
+        };
+        let script = build_proxy_script(&config);
+        assert!(script.contains("OriginalWebSocket"));
+        assert!(script.contains("return data.replace('secret', '[REDACTED]')"));
+        // No URL filter
+        assert!(script.contains("const urlPattern = null;"));
+    }
+
+    #[test]
+    fn test_proxy_script_with_on_message() {
+        let config = WebSocketInterceptConfig {
+            on_send: None,
+            on_message: Some("return JSON.parse(data).filtered ? null : data".to_string()),
+            url_pattern: None,
+        };
+        let script = build_proxy_script(&config);
+        assert!(script.contains("return JSON.parse(data).filtered ? null : data"));
+        // Send should be passthrough
+        assert!(script.contains("originalSend(data);"));
+    }
+
+    #[test]
+    fn test_proxy_script_with_url_pattern() {
+        let config = WebSocketInterceptConfig {
+            on_send: None,
+            on_message: None,
+            url_pattern: Some("api.example.com".to_string()),
+        };
+        let script = build_proxy_script(&config);
+        assert!(script.contains("\"api.example.com\""));
+        assert!(script.contains("url.includes(urlPattern)"));
+    }
+
+    #[test]
+    fn test_proxy_script_default_passthrough() {
+        let config = WebSocketInterceptConfig::default();
+        let script = build_proxy_script(&config);
+        // Should be a valid IIFE
+        assert!(script.starts_with("(function()"));
+        assert!(script.ends_with("})();"));
+        // No transforms — just passthrough
+        assert!(script.contains("originalSend(data);"));
+        assert!(script.contains("listener.call(ws, event);"));
+        // Preserves prototype and constants
+        assert!(script.contains("window.WebSocket.prototype = OriginalWebSocket.prototype"));
+        assert!(script.contains("window.WebSocket.CONNECTING"));
+        assert!(script.contains("window.WebSocket.OPEN"));
+        assert!(script.contains("window.WebSocket.CLOSING"));
+        assert!(script.contains("window.WebSocket.CLOSED"));
+    }
+
+    #[test]
+    fn test_proxy_script_both_transforms() {
+        let config = WebSocketInterceptConfig {
+            on_send: Some("return data + '-modified'".to_string()),
+            on_message: Some("return data.toUpperCase()".to_string()),
+            url_pattern: Some("ws.example.com".to_string()),
+        };
+        let script = build_proxy_script(&config);
+        assert!(script.contains("return data + '-modified'"));
+        assert!(script.contains("return data.toUpperCase()"));
+        assert!(script.contains("\"ws.example.com\""));
+    }
+
+    #[test]
+    fn test_proxy_script_url_pattern_escaping() {
+        let config = WebSocketInterceptConfig {
+            on_send: None,
+            on_message: None,
+            url_pattern: Some("test\"escape".to_string()),
+        };
+        let script = build_proxy_script(&config);
+        // The quote should be escaped in the JS string
+        assert!(script.contains("\\\"escape"));
+    }
+
+    #[test]
+    fn test_websocket_intercept_config_default_all_none() {
+        let config = WebSocketInterceptConfig::default();
+        assert!(config.on_send.is_none());
+        assert!(config.on_message.is_none());
+        assert!(config.url_pattern.is_none());
+    }
+
+    #[test]
+    fn test_proxy_script_suppression_pattern_send() {
+        let config = WebSocketInterceptConfig {
+            on_send: Some("return null".to_string()),
+            on_message: None,
+            url_pattern: None,
+        };
+        let script = build_proxy_script(&config);
+        // When on_send returns null, the message should be suppressed
+        assert!(script.contains("if (modified !== null && modified !== undefined)"));
+    }
+
+    #[test]
+    fn test_proxy_script_suppression_pattern_message() {
+        let config = WebSocketInterceptConfig {
+            on_send: None,
+            on_message: Some("return null".to_string()),
+            url_pattern: None,
+        };
+        let script = build_proxy_script(&config);
+        // When on_message returns null, the handler should not be called
+        assert!(script.contains("if (transformedData !== null && transformedData !== undefined)"));
     }
 }
