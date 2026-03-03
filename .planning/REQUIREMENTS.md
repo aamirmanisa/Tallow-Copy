@@ -9,12 +9,12 @@ Requirements for v0.2 release. Each maps to roadmap phases.
 
 ### Browser — CDP Protocol
 
-- [ ] **BROW-01**: Compiler can establish CDP connection to Chromium browser process
-- [ ] **BROW-02**: CDP commands (navigate, click, type, select) execute with <100ms latency
-- [ ] **BROW-03**: Auto-waiting for elements (Playwright-style locator stability) before interaction
-- [ ] **BROW-04**: Page lifecycle events (load, domcontentloaded, networkidle) are observable
-- [ ] **BROW-05**: Multiple browser contexts (isolated sessions) can run simultaneously
-- [ ] **BROW-06**: Browser process lifecycle management (launch, connect, close, crash recovery)
+- [x] **BROW-01**: Compiler can establish CDP connection to Chromium browser process
+- [x] **BROW-02**: CDP commands (navigate, click, type, select) execute with <100ms latency
+- [x] **BROW-03**: Auto-waiting for elements (Playwright-style locator stability) before interaction
+- [x] **BROW-04**: Page lifecycle events (load, domcontentloaded, networkidle) are observable
+- [x] **BROW-05**: Multiple browser contexts (isolated sessions) can run simultaneously
+- [x] **BROW-06**: Browser process lifecycle management (launch, connect, close, crash recovery)
 
 ### Browser — Managed Downloads
 
@@ -128,10 +128,10 @@ Requirements for v0.2 release. Each maps to roadmap phases.
 
 ### Browser — Error Handling
 
-- [ ] **BREH-01**: All browser operations return Result<T> (never panic)
+- [x] **BREH-01**: All browser operations return Result<T> (never panic)
 - [ ] **BREH-02**: .with_retry(max: N, backoff: .exponential) wrapper on browser operations
-- [ ] **BREH-03**: Timeout configurable per operation (default 30s)
-- [ ] **BREH-04**: Navigation errors (DNS failure, SSL error, timeout) as typed error variants
+- [x] **BREH-03**: Timeout configurable per operation (default 30s)
+- [x] **BREH-04**: Navigation errors (DNS failure, SSL error, timeout) as typed error variants
 
 ### Browser — Codegen
 
@@ -289,12 +289,12 @@ Deferred to future releases. Tracked but not in current roadmap.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| BROW-01 | Phase 1 | Pending |
-| BROW-02 | Phase 1 | Pending |
-| BROW-03 | Phase 1 | Pending |
-| BROW-04 | Phase 1 | Pending |
-| BROW-05 | Phase 1 | Pending |
-| BROW-06 | Phase 1 | Pending |
+| BROW-01 | Phase 1 | Complete |
+| BROW-02 | Phase 1 | Complete |
+| BROW-03 | Phase 1 | Complete |
+| BROW-04 | Phase 1 | Complete |
+| BROW-05 | Phase 1 | Complete |
+| BROW-06 | Phase 1 | Complete |
 | BRDL-01 | Phase 1 | Pending |
 | BRDL-02 | Phase 1 | Pending |
 | BRDL-03 | Phase 1 | Pending |
@@ -304,10 +304,10 @@ Deferred to future releases. Tracked but not in current roadmap.
 | BRLE-03 | Phase 1 | Pending |
 | BRLE-04 | Phase 1 | Pending |
 | BRLE-05 | Phase 1 | Pending |
-| BREH-01 | Phase 1 | Pending |
+| BREH-01 | Phase 1 | Complete |
 | BREH-02 | Phase 1 | Pending |
-| BREH-03 | Phase 1 | Pending |
-| BREH-04 | Phase 1 | Pending |
+| BREH-03 | Phase 1 | Complete |
+| BREH-04 | Phase 1 | Complete |
 | BRPI-01 | Phase 2 | Pending |
 | BRPI-02 | Phase 2 | Pending |
 | BRPI-03 | Phase 2 | Pending |
