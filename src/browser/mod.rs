@@ -6,6 +6,7 @@
 
 pub mod accessibility;
 pub mod auth;
+pub mod captcha;
 pub mod cdp;
 pub mod download;
 pub mod element;
@@ -57,6 +58,10 @@ pub use session::{
 pub use auth::{
     capture_oauth_redirect, decode_totp_secret, generate_totp, generate_totp_default,
     is_logged_in, restore_login_session, save_login_session, OAuthTokenResult,
+};
+pub use captcha::{
+    detect_captcha, inject_captcha_solution, solve_captcha, wait_for_manual_solve,
+    CaptchaInfo, CaptchaSolverConfig, CaptchaType,
 };
 pub use stealth::StealthProfile;
 pub use accessibility::{
