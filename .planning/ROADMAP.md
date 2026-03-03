@@ -104,12 +104,12 @@ Plans:
   1. A Nixe program using browser operations can be compiled with `nixe build` to a native binary that launches a browser, navigates, extracts data, and exits correctly
   2. The same program runs identically in interpreter mode with `nixe run`
   3. fetch() remains HTTP-only; browser.goto() is the explicit path for JS-rendered pages, and a user cannot accidentally use fetch() when they need browser rendering
-**Plans**: TBD
+**Plans**: 3 plans
 
 Plans:
-- [ ] 05-01: Browser operations in interpreter (tree-walking) mode
-- [ ] 05-02: Browser operations in LLVM codegen (native binary)
-- [ ] 05-03: fetch()/browser.goto() boundary and integration testing
+- [ ] 05-01-PLAN.md — Browser operations in interpreter (tree-walking) mode with BrowserObject Value variant and tokio block_on bridging
+- [ ] 05-02-PLAN.md — Runtime shim staticlib with extern "C" browser/fetch wrappers, codegen LLVM IR emission, clang linking
+- [ ] 05-03-PLAN.md — fetch()/browser.goto() boundary enforcement, stdlib/browser.nx type stubs, integration tests
 
 ### Phase 6: Agent Foundation
 **Goal**: Developers can declare agents at five autonomy levels with compile-time safety guarantees, trust/temporal types, and hierarchical constitutions
