@@ -10,18 +10,18 @@ See: .planning/PROJECT.md (updated 2026-03-03)
 ## Current Position
 
 Phase: 4 of 10 (Browser Sessions, Pools & Advanced)
-Plan: 1 of 5 in current phase
+Plan: 3 of 5 in current phase
 Status: In Progress
-Last activity: 2026-03-03 — Completed 04-01-PLAN.md (browser session persistence)
+Last activity: 2026-03-03 — Completed 04-03-PLAN.md (accessibility auditing + cookie consent)
 
-Progress: [██████████░░░░░░░░░░] 40%
+Progress: [████████████░░░░░░░░] 42%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 10
-- Average duration: 10.3min
-- Total execution time: 1.72 hours
+- Total plans completed: 12
+- Average duration: 12min
+- Total execution time: 2.4 hours
 
 **By Phase:**
 
@@ -30,10 +30,10 @@ Progress: [██████████░░░░░░░░░░] 40%
 | 01-browser-foundation | 3/3 | 34min | 11.3min |
 | 02-browser-core-interaction | 3/3 | 14min | 4.7min |
 | 03-browser-stealth-network | 3/3 | 47min | 15.7min |
-| 04-browser-sessions-pools-advanced | 1/5 | 21min | 21min |
+| 04-browser-sessions-pools-advanced | 3/5 | 73min | 24.3min |
 
 **Recent Trend:**
-- Last 5 plans: 6min, 22min, 17min, 8min, 21min
+- Last 5 plans: 17min, 8min, 21min, 26min, 26min
 - Trend: Steady
 
 *Updated after each plan completion*
@@ -44,6 +44,8 @@ Progress: [██████████░░░░░░░░░░] 40%
 | Phase 03 P03 | 8min | 2 tasks | 3 files |
 | Phase 03 P01 | 22min | 2 tasks | 10 files |
 | Phase 04 P01 | 21min | 2 tasks | 5 files |
+| Phase 04 P02 | 26min | 2 tasks | 3 files |
+| Phase 04 P03 | 26min | 2 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -98,6 +100,15 @@ Recent decisions affecting current work:
 - 04-01: DOMStorage.enable called idempotently before every storage operation
 - 04-01: Security origin extracted via url::Url with default port suppression
 - 04-01: Constant-time MAC comparison to prevent timing attacks
+- 04-02: Lazy instance creation -- no browsers launched at pool construction, only on first acquire()
+- 04-02: PoolHandle with OwnedSemaphorePermit instead of PoolGuard with Arc<BrowserPool> (avoids circular reference)
+- 04-02: Health check on idle instances before returning in acquire() -- callers never get a dead browser
+- 04-02: Best-effort recycling -- release() does not fail if cookie/cache clearing fails
+- 04-02: Instance retirement after max_tasks_per_instance -- slot cleared, fresh browser on next acquire
+- 04-03: Vendored axe-core as stub with include_str! (replaceable with real release for production)
+- 04-03: Consent banner detection uses 11 common selectors covering OneTrust, Cookiebot, custom implementations
+- 04-03: Two-phase reject strategy: direct reject button first, then customize panel with category toggles
+- 04-03: Impact weight function exposed publicly for consumer sorting of WCAG violations
 
 ### Pending Todos
 
@@ -110,5 +121,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-03-03
-Stopped at: Completed 04-01-PLAN.md (browser session persistence)
+Stopped at: Completed 04-03-PLAN.md (accessibility auditing + cookie consent)
 Resume file: None

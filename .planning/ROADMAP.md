@@ -91,8 +91,8 @@ Plans:
 
 Plans:
 - [x] 04-01-PLAN.md — Session persistence (cookies, storage, PQC-encrypted SQLite)
-- [ ] 04-02-PLAN.md — Browser pool management and IPPool proxy integration
-- [ ] 04-03-PLAN.md — Accessibility tree, WCAG auditing, and cookie consent automation
+- [x] 04-02-PLAN.md — Browser pool management and IPPool proxy integration
+- [x] 04-03-PLAN.md — Accessibility tree, WCAG auditing, and cookie consent automation
 - [ ] 04-04-PLAN.md — Auth helpers (login persistence, TOTP, OAuth) and CAPTCHA handling
 - [ ] 04-05-PLAN.md — Visual testing (screenshots, PDF, pixel diff, baselines) and trace recording/viewer
 
@@ -204,10 +204,10 @@ Note: Phases 1-5 (Browser) and Phase 6 (Agent Foundation) are independent tracks
 
 | Phase | Plans Complete | Status | Completed |
 |-------|----------------|--------|-----------|
-| 1. Browser Foundation | 0/3 | Complete    | 2026-03-03 |
-| 2. Browser Core Interaction | 0/3 | Complete    | 2026-03-03 |
-| 3. Browser Stealth & Network | 0/3 | Complete    | 2026-03-03 |
-| 4. Browser Sessions, Pools & Advanced | 0/5 | Not started | - |
+| 1. Browser Foundation | 3/3 | Complete    | 2026-03-03 |
+| 2. Browser Core Interaction | 3/3 | Complete    | 2026-03-03 |
+| 3. Browser Stealth & Network | 3/3 | Complete    | 2026-03-03 |
+| 4. Browser Sessions, Pools & Advanced | 3/5 | In Progress | - |
 | 5. Browser Codegen & Integration | 0/3 | Not started | - |
 | 6. Agent Foundation | 0/5 | Not started | - |
 | 7. Agent Memory & Reasoning | 0/3 | Not started | - |

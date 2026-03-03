@@ -86,19 +86,19 @@ Requirements for v0.2 release. Each maps to roadmap phases.
 
 ### Browser — Pool Management
 
-- [ ] **BRPL-01**: Browser pool auto-creates instances up to configurable max
-- [ ] **BRPL-02**: Browser pool recycles instances (clear cookies/storage between tasks)
-- [ ] **BRPL-03**: Crash detection and automatic instance replacement
-- [ ] **BRPL-04**: Pool status (active, idle, crashed counts) observable
-- [ ] **BRPL-05**: IPPool integration — each browser instance routes through different proxy
+- [x] **BRPL-01**: Browser pool auto-creates instances up to configurable max
+- [x] **BRPL-02**: Browser pool recycles instances (clear cookies/storage between tasks)
+- [x] **BRPL-03**: Crash detection and automatic instance replacement
+- [x] **BRPL-04**: Pool status (active, idle, crashed counts) observable
+- [x] **BRPL-05**: IPPool integration — each browser instance routes through different proxy
 
 ### Browser — Accessibility & Consent
 
-- [ ] **BRAC-01**: Full accessibility tree accessible per page
-- [ ] **BRAC-02**: WCAG compliance checking (a11y audit) per page
-- [ ] **BRAC-03**: Cookie consent banner detection
-- [ ] **BRAC-04**: Auto-accept consent if @legal annotation permits
-- [ ] **BRAC-05**: Reject tracking cookies while accepting functional cookies
+- [x] **BRAC-01**: Full accessibility tree accessible per page
+- [x] **BRAC-02**: WCAG compliance checking (a11y audit) per page
+- [x] **BRAC-03**: Cookie consent banner detection
+- [x] **BRAC-04**: Auto-accept consent if @legal annotation permits
+- [x] **BRAC-05**: Reject tracking cookies while accepting functional cookies
 
 ### Browser — Auth Helpers
 
@@ -344,16 +344,16 @@ Deferred to future releases. Tracked but not in current roadmap.
 | BRSS-02 | Phase 4 | Complete |
 | BRSS-03 | Phase 4 | Complete |
 | BRSS-04 | Phase 4 | Complete |
-| BRPL-01 | Phase 4 | Pending |
-| BRPL-02 | Phase 4 | Pending |
-| BRPL-03 | Phase 4 | Pending |
-| BRPL-04 | Phase 4 | Pending |
-| BRPL-05 | Phase 4 | Pending |
-| BRAC-01 | Phase 4 | Pending |
-| BRAC-02 | Phase 4 | Pending |
-| BRAC-03 | Phase 4 | Pending |
-| BRAC-04 | Phase 4 | Pending |
-| BRAC-05 | Phase 4 | Pending |
+| BRPL-01 | Phase 4 | Complete |
+| BRPL-02 | Phase 4 | Complete |
+| BRPL-03 | Phase 4 | Complete |
+| BRPL-04 | Phase 4 | Complete |
+| BRPL-05 | Phase 4 | Complete |
+| BRAC-01 | Phase 4 | Complete |
+| BRAC-02 | Phase 4 | Complete |
+| BRAC-03 | Phase 4 | Complete |
+| BRAC-04 | Phase 4 | Complete |
+| BRAC-05 | Phase 4 | Complete |
 | BRAT-01 | Phase 4 | Pending |
 | BRAT-02 | Phase 4 | Pending |
 | BRAT-03 | Phase 4 | Pending |
