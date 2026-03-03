@@ -94,6 +94,22 @@ pub enum BrowserError {
     /// PQC encryption or decryption failure.
     #[error("encryption error: {0}")]
     EncryptionError(String),
+
+    /// Authentication operation failure (login persistence, TOTP, OAuth).
+    #[error("auth error: {0}")]
+    AuthError(String),
+
+    /// CAPTCHA operation failure.
+    #[error("captcha error: {0}")]
+    CaptchaError(String),
+
+    /// External CAPTCHA solver took too long.
+    #[error("captcha solve timeout")]
+    CaptchaSolveTimeout,
+
+    /// No CAPTCHA detected on the page.
+    #[error("captcha not found on page")]
+    CaptchaNotFound,
 }
 
 /// Typed navigation error variants mapping Chrome net:: errors.

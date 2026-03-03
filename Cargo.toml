@@ -33,6 +33,7 @@ texting_robots = "0.2"
 url = "2"
 chrono = "0.4"
 png = "0.17"
+sha1 = "0.10"
 
 [dev-dependencies]
 insta = "1"

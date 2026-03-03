@@ -5,6 +5,7 @@
 //! robots.txt compliance, rate limiting, retry logic, and typed error handling.
 
 pub mod accessibility;
+pub mod auth;
 pub mod cdp;
 pub mod download;
 pub mod element;
@@ -52,6 +53,10 @@ pub use robots::{RateLimiter, RobotsCache};
 pub use session::{
     capture_session, clear_cookies, get_cookies, get_local_storage, get_session_storage,
     load_session, save_session, BrowserSession, CdpCookie,
+};
+pub use auth::{
+    capture_oauth_redirect, decode_totp_secret, generate_totp, generate_totp_default,
+    is_logged_in, restore_login_session, save_login_session, OAuthTokenResult,
 };
 pub use stealth::StealthProfile;
 pub use accessibility::{
