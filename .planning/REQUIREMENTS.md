@@ -25,7 +25,7 @@ Requirements for v0.2 release. Each maps to roadmap phases.
 
 ### Browser — Structured Extraction
 
-- [ ] **BREX-01**: CSS selector queries return typed element handles
+- [x] **BREX-01**: CSS selector queries return typed element handles
 - [ ] **BREX-02**: XPath selector queries return typed element handles
 - [ ] **BREX-03**: Element text content, attributes, and inner HTML extractable without JS eval
 - [ ] **BREX-04**: Selector chaining (nested selectors within element scope)
@@ -317,7 +317,7 @@ Deferred to future releases. Tracked but not in current roadmap.
 | BRPI-07 | Phase 2 | Pending |
 | BRPI-08 | Phase 2 | Pending |
 | BRPI-09 | Phase 2 | Pending |
-| BREX-01 | Phase 2 | Pending |
+| BREX-01 | Phase 1 | Complete |
 | BREX-02 | Phase 2 | Pending |
 | BREX-03 | Phase 2 | Pending |
 | BREX-04 | Phase 2 | Pending |
