@@ -329,6 +329,26 @@ impl<'a> LegalPass<'a> {
             );
         }
 
+        // ── Advisory W0100: fetch() with personal_data may need browser ─
+        // If a function declares personal_data: true and uses fetch() (network)
+        // but does NOT use any browser navigation methods, it might be fetching
+        // JS-rendered pages without a browser. This is advisory only — the user
+        // might legitimately use fetch() for API endpoints returning personal data.
+        if info.personal_data == Some(true)
+            && is_network_fn
+            && !self.env.browser_nav_functions.contains(&f.name)
+        {
+            self.diags.warning(
+                "W0100",
+                format!(
+                    "function `{}` uses fetch() with personal_data: true but no browser operations. \
+                     If the target page requires JavaScript rendering, use Browser.launch() + page.goto() instead of fetch().",
+                    f.name
+                ),
+                info.span,
+            );
+        }
+
         // ── Collect browser audit metadata ───────────────────────────────
         let browser_ops = Self::collect_browser_ops(&f.body);
         if !browser_ops.is_empty() {
@@ -1116,5 +1136,56 @@ fn scrape(url: String) {
 fn get_data(url: String) -> String { fetch(url) }"#,
         );
         assert!(audit.is_empty(), "non-browser function should not generate browser audit entries");
+    }
+
+    // ── W0100: fetch() with personal_data advisory warning ──────────
+
+    #[test]
+    fn w0100_fetch_with_personal_data_warns() {
+        let diags = run_legal_pass(
+            r#"@legal(basis: .consent, purpose: "collect emails", personal_data: true, retain_for: 30.days, consent_ref: "v1")
+fn collect(url: String) -> String { fetch(url) }"#,
+        );
+        assert!(!diags.has_errors(), "should not error: {:?}", diags.items);
+        assert!(
+            diags.items.iter().any(|d| d.code == "W0100"),
+            "fetch() with personal_data: true should produce W0100 advisory warning"
+        );
+    }
+
+    #[test]
+    fn w0100_not_emitted_when_browser_ops_present() {
+        let diags = run_legal_pass(
+            r#"@legal(basis: .consent, purpose: "collect data", personal_data: true, retain_for: 30.days, consent_ref: "v1")
+fn collect(url: String) -> String { browser.goto(url) }"#,
+        );
+        assert!(
+            !diags.items.iter().any(|d| d.code == "W0100"),
+            "W0100 should not fire when browser ops are present: {:?}", diags.items
+        );
+    }
+
+    #[test]
+    fn w0100_not_emitted_without_personal_data() {
+        let diags = run_legal_pass(
+            r#"@legal(basis: .public_data, purpose: "scraping", personal_data: false)
+fn scrape(url: String) -> String { fetch(url) }"#,
+        );
+        assert!(
+            !diags.items.iter().any(|d| d.code == "W0100"),
+            "W0100 should not fire without personal_data: true: {:?}", diags.items
+        );
+    }
+
+    #[test]
+    fn w0100_not_emitted_for_non_network_fn() {
+        let diags = run_legal_pass(
+            r#"@legal(basis: .contract, purpose: "process data", personal_data: true, retain_for: 30.days)
+fn process(data: String) -> String { data }"#,
+        );
+        assert!(
+            !diags.items.iter().any(|d| d.code == "W0100"),
+            "W0100 should not fire for non-network functions: {:?}", diags.items
+        );
     }
 }
