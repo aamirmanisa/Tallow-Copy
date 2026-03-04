@@ -158,11 +158,11 @@ Requirements for v0.2 release. Each maps to roadmap phases.
 
 ### Agent — Reasoning Engine
 
-- [ ] **AGRN-01**: reason() as trait/interface — pluggable backends
-- [ ] **AGRN-02**: Default LLM reasoning backend (cloud API)
-- [ ] **AGRN-03**: Local LLM reasoning backend (Ollama/llama.cpp)
-- [ ] **AGRN-04**: Rule-based reasoning backend (for deterministic logic)
-- [ ] **AGRN-05**: Reasoning chain logging (every step recorded for audit)
+- [x] **AGRN-01**: reason() as trait/interface — pluggable backends
+- [x] **AGRN-02**: Default LLM reasoning backend (cloud API)
+- [x] **AGRN-03**: Local LLM reasoning backend (Ollama/llama.cpp)
+- [x] **AGRN-04**: Rule-based reasoning backend (for deterministic logic)
+- [x] **AGRN-05**: Reasoning chain logging (every step recorded for audit)
 
 ### Agent — Self-Replication
 
@@ -397,11 +397,11 @@ Deferred to future releases. Tracked but not in current roadmap.
 | AGMM-04 | Phase 7 | Complete |
 | AGMM-05 | Phase 7 | Complete |
 | AGMM-06 | Phase 7 | Complete |
-| AGRN-01 | Phase 7 | Pending |
-| AGRN-02 | Phase 7 | Pending |
-| AGRN-03 | Phase 7 | Pending |
-| AGRN-04 | Phase 7 | Pending |
-| AGRN-05 | Phase 7 | Pending |
+| AGRN-01 | Phase 7 | Complete |
+| AGRN-02 | Phase 7 | Complete |
+| AGRN-03 | Phase 7 | Complete |
+| AGRN-04 | Phase 7 | Complete |
+| AGRN-05 | Phase 7 | Complete |
 | AGSR-01 | Phase 8 | Pending |
 | AGSR-02 | Phase 8 | Pending |
 | AGSR-03 | Phase 8 | Pending |
