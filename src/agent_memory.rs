@@ -250,11 +250,32 @@ impl EpisodicMemory {
                 content TEXT NOT NULL,
                 context TEXT,
                 importance REAL DEFAULT 0.5,
-                access_count INTEGER DEFAULT 0
+                access_count INTEGER DEFAULT 0,
+                quarantined INTEGER DEFAULT 0
             );
             CREATE INDEX IF NOT EXISTS idx_episodic_ts ON episodic(timestamp);",
         )
         .map_err(|e| format!("episodic schema init failed: {e}"))
+    }
+
+    /// Migrate existing tables: add quarantined column if missing.
+    pub fn migrate_schema(db: &Connection) -> Result<(), String> {
+        let has_col = db
+            .prepare("PRAGMA table_info(episodic)")
+            .and_then(|mut stmt| {
+                let cols: Vec<String> = stmt
+                    .query_map([], |row| row.get::<_, String>(1))
+                    .unwrap()
+                    .filter_map(|r| r.ok())
+                    .collect();
+                Ok(cols.contains(&"quarantined".to_string()))
+            })
+            .unwrap_or(false);
+        if !has_col {
+            db.execute_batch("ALTER TABLE episodic ADD COLUMN quarantined INTEGER DEFAULT 0")
+                .map_err(|e| format!("episodic migration failed: {e}"))?;
+        }
+        Ok(())
     }
 
     /// Record an experience with default importance.
@@ -292,7 +313,7 @@ impl EpisodicMemory {
         let mut stmt = db
             .prepare(
                 "SELECT id, timestamp, content, context, importance FROM episodic
-                 WHERE timestamp > datetime('now', ?1)
+                 WHERE timestamp > datetime('now', ?1) AND quarantined = 0
                  ORDER BY timestamp DESC",
             )
             .map_err(|e| format!("episodic query_since prepare failed: {e}"))?;
@@ -323,7 +344,7 @@ impl EpisodicMemory {
         let mut stmt = db
             .prepare(
                 "SELECT id, timestamp, content, context, importance FROM episodic
-                 WHERE content LIKE ?1
+                 WHERE content LIKE ?1 AND quarantined = 0
                  ORDER BY timestamp DESC",
             )
             .map_err(|e| format!("episodic search prepare failed: {e}"))?;
@@ -348,12 +369,88 @@ impl EpisodicMemory {
         Ok(entries)
     }
 
-    /// Count total episodic entries.
+    /// Count total non-quarantined episodic entries.
     pub fn count(&self) -> Result<i64, String> {
         self.db
             .borrow()
-            .query_row("SELECT COUNT(*) FROM episodic", [], |row| row.get(0))
+            .query_row("SELECT COUNT(*) FROM episodic WHERE quarantined = 0", [], |row| row.get(0))
             .map_err(|e| format!("episodic count failed: {e}"))
+    }
+
+    /// Quarantine an episodic entry by ID.
+    pub fn quarantine(&self, id: i64) -> Result<(), String> {
+        self.db
+            .borrow()
+            .execute(
+                "UPDATE episodic SET quarantined = 1 WHERE id = ?1",
+                rusqlite::params![id],
+            )
+            .map_err(|e| format!("episodic quarantine failed: {e}"))?;
+        Ok(())
+    }
+
+    /// Restore a quarantined episodic entry by ID.
+    pub fn restore_from_quarantine(&self, id: i64) -> Result<(), String> {
+        self.db
+            .borrow()
+            .execute(
+                "UPDATE episodic SET quarantined = 0 WHERE id = ?1",
+                rusqlite::params![id],
+            )
+            .map_err(|e| format!("episodic restore_from_quarantine failed: {e}"))?;
+        Ok(())
+    }
+
+    /// List quarantined episodic entries: (id, content, timestamp).
+    pub fn list_quarantined(&self) -> Result<Vec<(i64, String, String)>, String> {
+        let db = self.db.borrow();
+        let mut stmt = db
+            .prepare("SELECT id, content, timestamp FROM episodic WHERE quarantined = 1 ORDER BY id")
+            .map_err(|e| format!("episodic list_quarantined prepare failed: {e}"))?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .map_err(|e| format!("episodic list_quarantined failed: {e}"))?;
+        let mut result = Vec::new();
+        for row in rows {
+            result.push(row.map_err(|e| format!("episodic row read failed: {e}"))?);
+        }
+        Ok(result)
+    }
+
+    /// Query outcome history for a given action keyword.
+    /// Returns (success: bool, timestamp) pairs from recent episodic entries
+    /// where content matches the action keyword. Success is inferred from
+    /// content containing "success" or "ok" (true) vs "fail" or "error" (false).
+    pub fn outcome_history(&self, action: &str, limit: usize) -> Result<Vec<(bool, String)>, String> {
+        let db = self.db.borrow();
+        let mut stmt = db
+            .prepare(
+                "SELECT content, timestamp FROM episodic
+                 WHERE content LIKE ?1 AND quarantined = 0
+                 ORDER BY timestamp DESC LIMIT ?2",
+            )
+            .map_err(|e| format!("episodic outcome_history prepare failed: {e}"))?;
+        let pattern = format!("%{action}%");
+        let rows = stmt
+            .query_map(rusqlite::params![pattern, limit as i64], |row| {
+                let content: String = row.get(0)?;
+                let timestamp: String = row.get(1)?;
+                Ok((content, timestamp))
+            })
+            .map_err(|e| format!("episodic outcome_history failed: {e}"))?;
+        let mut result = Vec::new();
+        for row in rows {
+            let (content, timestamp) = row.map_err(|e| format!("episodic row read failed: {e}"))?;
+            let lower = content.to_lowercase();
+            let success = lower.contains("success") || lower.contains(" ok")
+                || lower.contains("completed") || lower.contains("passed");
+            let failure = lower.contains("fail") || lower.contains("error")
+                || lower.contains("timeout") || lower.contains("rejected");
+            // If explicit failure indicators, mark as failure; otherwise success
+            let is_success = if failure { false } else { success || !failure };
+            result.push((is_success, timestamp));
+        }
+        Ok(result)
     }
 }
 
@@ -382,12 +479,33 @@ impl SemanticMemory {
                 confidence REAL DEFAULT 1.0,
                 source TEXT,
                 created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                quarantined INTEGER DEFAULT 0,
                 UNIQUE(subject, predicate, object)
             );
             CREATE INDEX IF NOT EXISTS idx_semantic_subject ON semantic(subject);
             CREATE INDEX IF NOT EXISTS idx_semantic_object ON semantic(object);",
         )
         .map_err(|e| format!("semantic schema init failed: {e}"))
+    }
+
+    /// Migrate existing tables: add quarantined column if missing.
+    pub fn migrate_schema(db: &Connection) -> Result<(), String> {
+        let has_col = db
+            .prepare("PRAGMA table_info(semantic)")
+            .and_then(|mut stmt| {
+                let cols: Vec<String> = stmt
+                    .query_map([], |row| row.get::<_, String>(1))
+                    .unwrap()
+                    .filter_map(|r| r.ok())
+                    .collect();
+                Ok(cols.contains(&"quarantined".to_string()))
+            })
+            .unwrap_or(false);
+        if !has_col {
+            db.execute_batch("ALTER TABLE semantic ADD COLUMN quarantined INTEGER DEFAULT 0")
+                .map_err(|e| format!("semantic migration failed: {e}"))?;
+        }
+        Ok(())
     }
 
     /// Store a triple with default confidence.
@@ -430,7 +548,7 @@ impl SemanticMemory {
         object: Option<&str>,
     ) -> Result<Vec<Triple>, String> {
         let mut sql = String::from(
-            "SELECT subject, predicate, object, confidence FROM semantic WHERE 1=1",
+            "SELECT subject, predicate, object, confidence FROM semantic WHERE quarantined = 0",
         );
         let mut params: Vec<Box<dyn rusqlite::types::ToSql>> = Vec::new();
 
@@ -480,7 +598,7 @@ impl SemanticMemory {
                 -- Base case: direct connections
                 SELECT subject, predicate, object, confidence, 1 as depth
                 FROM semantic
-                WHERE subject = ?1 OR object = ?1
+                WHERE (subject = ?1 OR object = ?1) AND quarantined = 0
 
                 UNION
 
@@ -492,6 +610,7 @@ impl SemanticMemory {
                     OR s.object = rt.subject OR s.object = rt.object
                 )
                 WHERE rt.depth < ?2
+                    AND s.quarantined = 0
                     AND s.rowid NOT IN (
                         SELECT rowid FROM semantic
                         WHERE subject = rt.subject AND predicate = rt.predicate AND object = rt.object
@@ -525,12 +644,52 @@ impl SemanticMemory {
         Ok(triples)
     }
 
-    /// Count total semantic triples.
+    /// Count total non-quarantined semantic triples.
     pub fn count(&self) -> Result<i64, String> {
         self.db
             .borrow()
-            .query_row("SELECT COUNT(*) FROM semantic", [], |row| row.get(0))
+            .query_row("SELECT COUNT(*) FROM semantic WHERE quarantined = 0", [], |row| row.get(0))
             .map_err(|e| format!("semantic count failed: {e}"))
+    }
+
+    /// Quarantine a semantic triple by ID.
+    pub fn quarantine(&self, id: i64) -> Result<(), String> {
+        self.db
+            .borrow()
+            .execute(
+                "UPDATE semantic SET quarantined = 1 WHERE id = ?1",
+                rusqlite::params![id],
+            )
+            .map_err(|e| format!("semantic quarantine failed: {e}"))?;
+        Ok(())
+    }
+
+    /// Restore a quarantined semantic triple by ID.
+    pub fn restore_from_quarantine(&self, id: i64) -> Result<(), String> {
+        self.db
+            .borrow()
+            .execute(
+                "UPDATE semantic SET quarantined = 0 WHERE id = ?1",
+                rusqlite::params![id],
+            )
+            .map_err(|e| format!("semantic restore_from_quarantine failed: {e}"))?;
+        Ok(())
+    }
+
+    /// List quarantined semantic triples: (id, subject, predicate).
+    pub fn list_quarantined(&self) -> Result<Vec<(i64, String, String)>, String> {
+        let db = self.db.borrow();
+        let mut stmt = db
+            .prepare("SELECT id, subject, predicate FROM semantic WHERE quarantined = 1 ORDER BY id")
+            .map_err(|e| format!("semantic list_quarantined prepare failed: {e}"))?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .map_err(|e| format!("semantic list_quarantined failed: {e}"))?;
+        let mut result = Vec::new();
+        for row in rows {
+            result.push(row.map_err(|e| format!("semantic row read failed: {e}"))?);
+        }
+        Ok(result)
     }
 }
 
@@ -560,11 +719,32 @@ impl ProceduralMemory {
                 success_rate REAL DEFAULT 0.0,
                 usage_count INTEGER DEFAULT 0,
                 created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                quarantined INTEGER DEFAULT 0,
                 UNIQUE(name, version)
             );
             CREATE INDEX IF NOT EXISTS idx_procedural_name ON procedural(name);",
         )
         .map_err(|e| format!("procedural schema init failed: {e}"))
+    }
+
+    /// Migrate existing tables: add quarantined column if missing.
+    pub fn migrate_schema(db: &Connection) -> Result<(), String> {
+        let has_col = db
+            .prepare("PRAGMA table_info(procedural)")
+            .and_then(|mut stmt| {
+                let cols: Vec<String> = stmt
+                    .query_map([], |row| row.get::<_, String>(1))
+                    .unwrap()
+                    .filter_map(|r| r.ok())
+                    .collect();
+                Ok(cols.contains(&"quarantined".to_string()))
+            })
+            .unwrap_or(false);
+        if !has_col {
+            db.execute_batch("ALTER TABLE procedural ADD COLUMN quarantined INTEGER DEFAULT 0")
+                .map_err(|e| format!("procedural migration failed: {e}"))?;
+        }
+        Ok(())
     }
 
     /// Store a new version of a skill. Auto-increments version number.
@@ -592,13 +772,13 @@ impl ProceduralMemory {
         Ok(new_version)
     }
 
-    /// Recall the latest version of a skill by name.
+    /// Recall the latest non-quarantined version of a skill by name.
     pub fn recall(&self, name: &str) -> Result<Option<Skill>, String> {
         let db = self.db.borrow();
         let mut stmt = db
             .prepare(
                 "SELECT name, version, body, description, success_rate, usage_count
-                 FROM procedural WHERE name = ?1 ORDER BY version DESC LIMIT 1",
+                 FROM procedural WHERE name = ?1 AND quarantined = 0 ORDER BY version DESC LIMIT 1",
             )
             .map_err(|e| format!("procedural recall prepare failed: {e}"))?;
 
@@ -652,11 +832,11 @@ impl ProceduralMemory {
         }
     }
 
-    /// List all distinct skill names.
+    /// List all distinct non-quarantined skill names.
     pub fn list_skills(&self) -> Result<Vec<String>, String> {
         let db = self.db.borrow();
         let mut stmt = db
-            .prepare("SELECT DISTINCT name FROM procedural ORDER BY name")
+            .prepare("SELECT DISTINCT name FROM procedural WHERE quarantined = 0 ORDER BY name")
             .map_err(|e| format!("procedural list_skills prepare failed: {e}"))?;
 
         let rows = stmt
@@ -699,12 +879,67 @@ impl ProceduralMemory {
         Ok(())
     }
 
-    /// Count total procedural entries (all versions of all skills).
+    /// Count total non-quarantined procedural entries (all versions of all skills).
     pub fn count(&self) -> Result<i64, String> {
         self.db
             .borrow()
-            .query_row("SELECT COUNT(*) FROM procedural", [], |row| row.get(0))
+            .query_row("SELECT COUNT(*) FROM procedural WHERE quarantined = 0", [], |row| row.get(0))
             .map_err(|e| format!("procedural count failed: {e}"))
+    }
+
+    /// Recall the raw source text for a skill by name (latest version).
+    pub fn recall_source(&self, name: &str) -> Result<Option<String>, String> {
+        let db = self.db.borrow();
+        let result: Result<String, _> = db.query_row(
+            "SELECT body FROM procedural WHERE name = ?1 AND quarantined = 0 ORDER BY version DESC LIMIT 1",
+            rusqlite::params![name],
+            |row| row.get(0),
+        );
+        match result {
+            Ok(body) => Ok(Some(body)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(format!("procedural recall_source failed: {e}")),
+        }
+    }
+
+    /// Quarantine a procedural skill entry by ID.
+    pub fn quarantine(&self, id: i64) -> Result<(), String> {
+        self.db
+            .borrow()
+            .execute(
+                "UPDATE procedural SET quarantined = 1 WHERE id = ?1",
+                rusqlite::params![id],
+            )
+            .map_err(|e| format!("procedural quarantine failed: {e}"))?;
+        Ok(())
+    }
+
+    /// Restore a quarantined procedural entry by ID.
+    pub fn restore_from_quarantine(&self, id: i64) -> Result<(), String> {
+        self.db
+            .borrow()
+            .execute(
+                "UPDATE procedural SET quarantined = 0 WHERE id = ?1",
+                rusqlite::params![id],
+            )
+            .map_err(|e| format!("procedural restore_from_quarantine failed: {e}"))?;
+        Ok(())
+    }
+
+    /// List quarantined procedural entries: (id, name, version).
+    pub fn list_quarantined(&self) -> Result<Vec<(i64, String, String)>, String> {
+        let db = self.db.borrow();
+        let mut stmt = db
+            .prepare("SELECT id, name, CAST(version AS TEXT) FROM procedural WHERE quarantined = 1 ORDER BY id")
+            .map_err(|e| format!("procedural list_quarantined prepare failed: {e}"))?;
+        let rows = stmt
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .map_err(|e| format!("procedural list_quarantined failed: {e}"))?;
+        let mut result = Vec::new();
+        for row in rows {
+            result.push(row.map_err(|e| format!("procedural row read failed: {e}"))?);
+        }
+        Ok(result)
     }
 }
 
@@ -746,6 +981,11 @@ impl Brain {
         EpisodicMemory::init_schema(&conn)?;
         SemanticMemory::init_schema(&conn)?;
         ProceduralMemory::init_schema(&conn)?;
+
+        // Migrate existing tables (add quarantined column if missing)
+        EpisodicMemory::migrate_schema(&conn)?;
+        SemanticMemory::migrate_schema(&conn)?;
+        ProceduralMemory::migrate_schema(&conn)?;
 
         let shared_db = Rc::new(RefCell::new(conn));
 
@@ -854,6 +1094,104 @@ impl Brain {
         self.working.remove_keys(&keys_to_remove);
 
         Ok(result)
+    }
+
+    // ── Snapshot Methods ─────────────────────────────────────────────────
+
+    /// Validate a snapshot name: only alphanumeric + underscore allowed.
+    fn sanitize_snapshot_name(name: &str) -> Result<(), String> {
+        if name.is_empty() {
+            return Err("snapshot name cannot be empty".to_string());
+        }
+        if !name.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            return Err(format!(
+                "snapshot name '{}' contains invalid characters (only alphanumeric and underscore allowed)",
+                name
+            ));
+        }
+        Ok(())
+    }
+
+    /// Create a snapshot of all three persistent memory regions.
+    /// Uses CREATE TABLE AS SELECT for table-copy approach.
+    pub fn snapshot(&self, name: &str) -> Result<String, String> {
+        Self::sanitize_snapshot_name(name)?;
+        let db = self.episodic.db.borrow();
+        db.execute_batch(&format!(
+            "CREATE TABLE IF NOT EXISTS episodic_snapshot_{name} AS SELECT * FROM episodic;
+             CREATE TABLE IF NOT EXISTS semantic_snapshot_{name} AS SELECT * FROM semantic;
+             CREATE TABLE IF NOT EXISTS procedural_snapshot_{name} AS SELECT * FROM procedural;"
+        ))
+        .map_err(|e| format!("snapshot '{name}' creation failed: {e}"))?;
+        Ok(name.to_string())
+    }
+
+    /// Rollback all three persistent regions to a named snapshot.
+    /// Does NOT clear working memory (ephemeral).
+    pub fn rollback_to(&self, name: &str) -> Result<(), String> {
+        Self::sanitize_snapshot_name(name)?;
+        let db = self.episodic.db.borrow();
+        // Verify snapshot exists
+        let exists: bool = db
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1",
+                rusqlite::params![format!("episodic_snapshot_{name}")],
+                |row| row.get::<_, i64>(0),
+            )
+            .map(|c| c > 0)
+            .unwrap_or(false);
+        if !exists {
+            return Err(format!("snapshot '{name}' not found"));
+        }
+        db.execute_batch(&format!(
+            "DELETE FROM episodic; INSERT INTO episodic SELECT * FROM episodic_snapshot_{name};
+             DELETE FROM semantic; INSERT INTO semantic SELECT * FROM semantic_snapshot_{name};
+             DELETE FROM procedural; INSERT INTO procedural SELECT * FROM procedural_snapshot_{name};"
+        ))
+        .map_err(|e| format!("rollback to '{name}' failed: {e}"))?;
+        Ok(())
+    }
+
+    /// Release (drop) a named snapshot's backup tables.
+    pub fn release_snapshot(&self, name: &str) -> Result<(), String> {
+        Self::sanitize_snapshot_name(name)?;
+        let db = self.episodic.db.borrow();
+        db.execute_batch(&format!(
+            "DROP TABLE IF EXISTS episodic_snapshot_{name};
+             DROP TABLE IF EXISTS semantic_snapshot_{name};
+             DROP TABLE IF EXISTS procedural_snapshot_{name};"
+        ))
+        .map_err(|e| format!("release snapshot '{name}' failed: {e}"))?;
+        Ok(())
+    }
+
+    /// List all snapshot names by querying sqlite_master for snapshot tables.
+    pub fn list_snapshots(&self) -> Vec<String> {
+        let db = self.episodic.db.borrow();
+        let mut stmt = match db.prepare(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE '%_snapshot_%' ORDER BY name"
+        ) {
+            Ok(s) => s,
+            Err(_) => return Vec::new(),
+        };
+        let rows = match stmt.query_map([], |row| row.get::<_, String>(0)) {
+            Ok(r) => r,
+            Err(_) => return Vec::new(),
+        };
+        let names: Vec<String> = rows.filter_map(|r| r.ok()).collect();
+        // Extract unique snapshot names from table names like "episodic_snapshot_foo"
+        let mut snapshot_names = std::collections::HashSet::new();
+        for table_name in &names {
+            // Pattern: {region}_snapshot_{name}
+            for prefix in &["episodic_snapshot_", "semantic_snapshot_", "procedural_snapshot_"] {
+                if let Some(snap_name) = table_name.strip_prefix(prefix) {
+                    snapshot_names.insert(snap_name.to_string());
+                }
+            }
+        }
+        let mut result: Vec<String> = snapshot_names.into_iter().collect();
+        result.sort();
+        result
     }
 }
 
@@ -1314,5 +1652,236 @@ mod tests {
         assert_eq!(format!("{}", MemoryKind::Experience), "experience");
         assert_eq!(format!("{}", MemoryKind::Procedure), "procedure");
         assert_eq!(format!("{}", MemoryKind::General), "general");
+    }
+
+    // ── Snapshot tests ───────────────────────────────────────────────────
+
+    #[test]
+    fn snapshot_creation_and_rollback() {
+        let brain = test_brain();
+        // Populate some data
+        brain.episodic.record("event1").unwrap();
+        brain.semantic.store("A", "is", "B").unwrap();
+        brain.procedural.store("skill1", "body1", "desc1").unwrap();
+
+        // Create snapshot
+        let name = brain.snapshot("checkpoint1").unwrap();
+        assert_eq!(name, "checkpoint1");
+
+        // Modify data after snapshot
+        brain.episodic.record("event2").unwrap();
+        brain.semantic.store("C", "is", "D").unwrap();
+        brain.procedural.store("skill2", "body2", "desc2").unwrap();
+
+        assert_eq!(brain.episodic.count().unwrap(), 2);
+        assert_eq!(brain.semantic.count().unwrap(), 2);
+        assert_eq!(brain.procedural.count().unwrap(), 2);
+
+        // Rollback
+        brain.rollback_to("checkpoint1").unwrap();
+
+        assert_eq!(brain.episodic.count().unwrap(), 1);
+        assert_eq!(brain.semantic.count().unwrap(), 1);
+        assert_eq!(brain.procedural.count().unwrap(), 1);
+    }
+
+    #[test]
+    fn rollback_does_not_affect_working_memory() {
+        let mut brain = test_brain();
+        brain.working.store("key1", "val1");
+        brain.snapshot("snap1").unwrap();
+
+        // Add to working memory after snapshot
+        brain.working.store("key2", "val2");
+        assert_eq!(brain.working.len(), 2);
+
+        // Rollback
+        brain.rollback_to("snap1").unwrap();
+
+        // Working memory should be unchanged (it is ephemeral)
+        assert_eq!(brain.working.len(), 2);
+        assert!(brain.working.recall("key2").is_some());
+    }
+
+    #[test]
+    fn snapshot_name_sanitization_rejects_special_chars() {
+        let brain = test_brain();
+        assert!(brain.snapshot("valid_name123").is_ok());
+        assert!(brain.snapshot("has spaces").is_err());
+        assert!(brain.snapshot("has-dash").is_err());
+        assert!(brain.snapshot("sql;injection").is_err());
+        assert!(brain.snapshot("drop table").is_err());
+        assert!(brain.snapshot("").is_err());
+        assert!(brain.snapshot("has'quote").is_err());
+    }
+
+    #[test]
+    fn list_snapshots_returns_created_names() {
+        let brain = test_brain();
+        assert!(brain.list_snapshots().is_empty());
+
+        brain.snapshot("alpha").unwrap();
+        brain.snapshot("beta").unwrap();
+
+        let snaps = brain.list_snapshots();
+        assert_eq!(snaps.len(), 2);
+        assert!(snaps.contains(&"alpha".to_string()));
+        assert!(snaps.contains(&"beta".to_string()));
+    }
+
+    #[test]
+    fn release_snapshot_removes_backup_tables() {
+        let brain = test_brain();
+        brain.episodic.record("data").unwrap();
+        brain.snapshot("temp").unwrap();
+        assert_eq!(brain.list_snapshots().len(), 1);
+
+        brain.release_snapshot("temp").unwrap();
+        assert!(brain.list_snapshots().is_empty());
+    }
+
+    // ── Quarantine tests ──────────────────────────────────────────────────
+
+    #[test]
+    fn episodic_quarantine_excludes_from_recall() {
+        let brain = test_brain();
+        brain.episodic.record("normal event").unwrap();
+        brain.episodic.record("suspicious event").unwrap();
+
+        // Get the IDs
+        let all = brain.episodic.search("event").unwrap();
+        assert_eq!(all.len(), 2);
+        let suspicious_id = all.iter().find(|e| e.content == "suspicious event").unwrap().id;
+
+        // Quarantine
+        brain.episodic.quarantine(suspicious_id).unwrap();
+
+        // Normal queries should exclude quarantined items
+        let visible = brain.episodic.search("event").unwrap();
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].content, "normal event");
+
+        // Count should reflect only non-quarantined
+        assert_eq!(brain.episodic.count().unwrap(), 1);
+    }
+
+    #[test]
+    fn episodic_quarantine_restore_makes_visible() {
+        let brain = test_brain();
+        brain.episodic.record("item to quarantine").unwrap();
+        let entries = brain.episodic.search("quarantine").unwrap();
+        let id = entries[0].id;
+
+        brain.episodic.quarantine(id).unwrap();
+        assert_eq!(brain.episodic.search("quarantine").unwrap().len(), 0);
+
+        brain.episodic.restore_from_quarantine(id).unwrap();
+        assert_eq!(brain.episodic.search("quarantine").unwrap().len(), 1);
+    }
+
+    #[test]
+    fn episodic_list_quarantined_returns_only_quarantined() {
+        let brain = test_brain();
+        brain.episodic.record("normal").unwrap();
+        brain.episodic.record("bad data").unwrap();
+        let entries = brain.episodic.search("bad").unwrap();
+        let bad_id = entries[0].id;
+        brain.episodic.quarantine(bad_id).unwrap();
+
+        let quarantined = brain.episodic.list_quarantined().unwrap();
+        assert_eq!(quarantined.len(), 1);
+        assert_eq!(quarantined[0].0, bad_id);
+        assert_eq!(quarantined[0].1, "bad data");
+    }
+
+    #[test]
+    fn semantic_quarantine_excludes_from_query() {
+        let brain = test_brain();
+        brain.semantic.store("A", "is", "good").unwrap();
+        brain.semantic.store("B", "is", "bad").unwrap();
+
+        // Get B's ID: query all then find the B triple
+        let all = brain.semantic.query(None, None, None).unwrap();
+        assert_eq!(all.len(), 2);
+        // We need the row id; let's query directly
+        let b_id: i64 = brain.episodic.db.borrow()
+            .query_row("SELECT id FROM semantic WHERE subject = 'B'", [], |row| row.get(0))
+            .unwrap();
+
+        brain.semantic.quarantine(b_id).unwrap();
+
+        let visible = brain.semantic.query(None, None, None).unwrap();
+        assert_eq!(visible.len(), 1);
+        assert_eq!(visible[0].subject, "A");
+
+        let quarantined = brain.semantic.list_quarantined().unwrap();
+        assert_eq!(quarantined.len(), 1);
+        assert_eq!(quarantined[0].1, "B");
+    }
+
+    #[test]
+    fn procedural_quarantine_excludes_from_recall() {
+        let brain = test_brain();
+        brain.procedural.store("good_skill", "body1", "desc1").unwrap();
+        brain.procedural.store("bad_skill", "body2", "desc2").unwrap();
+
+        // Get bad_skill's ID
+        let bad_id: i64 = brain.episodic.db.borrow()
+            .query_row("SELECT id FROM procedural WHERE name = 'bad_skill'", [], |row| row.get(0))
+            .unwrap();
+
+        brain.procedural.quarantine(bad_id).unwrap();
+
+        // recall should not find quarantined skill
+        assert!(brain.procedural.recall("bad_skill").unwrap().is_none());
+        // list_skills should exclude quarantined
+        let skills = brain.procedural.list_skills().unwrap();
+        assert_eq!(skills, vec!["good_skill"]);
+        // count should exclude quarantined
+        assert_eq!(brain.procedural.count().unwrap(), 1);
+
+        let quarantined = brain.procedural.list_quarantined().unwrap();
+        assert_eq!(quarantined.len(), 1);
+        assert_eq!(quarantined[0].1, "bad_skill");
+    }
+
+    // ── Skill source storage tests ────────────────────────────────────────
+
+    #[test]
+    fn skill_source_storage_and_recall_source() {
+        let brain = test_brain();
+        let source = "fn double(x: i32) -> i32 { x * 2 }";
+        brain.procedural.store("double", source, "doubles a number").unwrap();
+
+        let recalled = brain.procedural.recall_source("double").unwrap();
+        assert_eq!(recalled, Some(source.to_string()));
+
+        // Missing skill returns None
+        assert!(brain.procedural.recall_source("nonexistent").unwrap().is_none());
+    }
+
+    // ── Outcome history tests ─────────────────────────────────────────────
+
+    #[test]
+    fn outcome_history_returns_filtered_results() {
+        let brain = test_brain();
+        brain.episodic.record("fetch: success, got 200 items").unwrap();
+        brain.episodic.record("fetch: failure due to timeout").unwrap();
+        brain.episodic.record("parse: completed successfully").unwrap();
+        brain.episodic.record("fetch: success, got 50 items").unwrap();
+
+        // Query outcome history for "fetch" actions
+        let history = brain.episodic.outcome_history("fetch", 10).unwrap();
+        assert_eq!(history.len(), 3); // 3 fetch entries
+        // Most recent first: "fetch: success" (true), "fetch: failure" (false), "fetch: success" (true)
+        // Note: order is newest first
+        assert!(history[0].0); // success
+        assert!(!history[1].0); // failure (timeout)
+        assert!(history[2].0); // success
+
+        // Query for "parse" actions
+        let parse_hist = brain.episodic.outcome_history("parse", 10).unwrap();
+        assert_eq!(parse_hist.len(), 1);
+        assert!(parse_hist[0].0); // completed = success
     }
 }
