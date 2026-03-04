@@ -1,3 +1,4 @@
+pub mod agent_comm;
 pub mod agent_memory;
 pub mod agent_pass;
 pub mod agent_reasoning;

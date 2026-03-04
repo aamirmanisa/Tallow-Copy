@@ -156,6 +156,76 @@ impl ResourceBudget {
         self.max_runtime
             .map(|max| max.saturating_sub(self.started_at.elapsed()))
     }
+
+    /// Remaining memory before budget exhaustion.
+    pub fn memory_remaining(&self) -> Option<u64> {
+        self.max_memory_bytes
+            .map(|max| max.saturating_sub(self.memory_used_bytes))
+    }
+
+    /// Carve a child budget from this parent's REMAINING resources.
+    ///
+    /// Each field uses `min(child_declared, parent_remaining)`.
+    /// Parent's limits are reduced by the child's allocation.
+    /// If child declares `None`, the child field is `None` (unlimited within parent).
+    /// If parent has `None` (unlimited), child gets its declared value as-is.
+    pub fn split_for_child(
+        &mut self,
+        child_max_requests: Option<u32>,
+        child_memory_limit: Option<u64>,
+        child_timeout: Option<Duration>,
+    ) -> ResourceBudget {
+        // Requests: min(child_declared, parent_remaining)
+        let child_requests = match (child_max_requests, self.requests_remaining()) {
+            (Some(child), Some(parent_rem)) => {
+                let alloc = child.min(parent_rem);
+                // Deduct from parent's max (effectively reducing remaining)
+                if let Some(ref mut max) = self.max_requests {
+                    // We reduce the parent max so that parent_remaining decreases by alloc.
+                    // parent_remaining = max - used, so to reduce remaining by alloc:
+                    // We can't reduce max below used, so we add alloc to used conceptually
+                    // Actually, the cleanest approach: increase requests_used by alloc as reservation
+                    // No — that would break check(). Instead, reduce max_requests by alloc.
+                    // But max must stay >= requests_used. So:
+                    *max = max.saturating_sub(alloc);
+                    if *max < self.requests_used {
+                        *max = self.requests_used;
+                    }
+                }
+                Some(alloc)
+            }
+            (Some(child), None) => {
+                // Parent unlimited, child gets its full declared value
+                Some(child)
+            }
+            (None, _) => None, // Child wants unlimited
+        };
+
+        // Memory: min(child_declared, parent_remaining)
+        let child_memory = match (child_memory_limit, self.memory_remaining()) {
+            (Some(child), Some(parent_rem)) => {
+                let alloc = child.min(parent_rem);
+                if let Some(ref mut max) = self.max_memory_bytes {
+                    *max = max.saturating_sub(alloc);
+                    if *max < self.memory_used_bytes {
+                        *max = self.memory_used_bytes;
+                    }
+                }
+                Some(alloc)
+            }
+            (Some(child), None) => Some(child),
+            (None, _) => None,
+        };
+
+        // Timeout: min(child_declared, parent_remaining_time)
+        let child_runtime = match (child_timeout, self.runtime_remaining()) {
+            (Some(child), Some(parent_rem)) => Some(child.min(parent_rem)),
+            (Some(child), None) => Some(child),
+            (None, _) => None,
+        };
+
+        ResourceBudget::new(child_requests, child_memory, child_runtime)
+    }
 }
 
 // ── AgentRuntime ────────────────────────────────────────────────────────────
@@ -179,6 +249,12 @@ pub struct AgentRuntime {
     pub killed: bool,
     pub kill_reason: Option<AgentKillReason>,
     pub trust_scores: TrustScoreRegistry,
+    /// Remaining spawn depth (decremented on each spawn). 0 means no more spawning.
+    pub remaining_spawn_depth: u32,
+    /// Total agents spawned by this agent so far.
+    pub total_agents_spawned: u32,
+    /// Maximum total agents this agent may spawn (from annotation).
+    pub max_total_agents: Option<u32>,
 }
 
 impl AgentRuntime {
@@ -199,7 +275,59 @@ impl AgentRuntime {
             killed: false,
             kill_reason: None,
             trust_scores: TrustScoreRegistry::new(),
+            remaining_spawn_depth: 3, // Default: up to 3 levels of nesting
+            total_agents_spawned: 0,
+            max_total_agents: None, // Unlimited by default
         }
+    }
+
+    /// Create an AgentRuntime with explicit spawn depth and total agents limits.
+    pub fn with_spawn_limits(
+        agent_id: String,
+        heartbeat_interval: Option<Duration>,
+        checkpoint_frequency: Option<u32>,
+        budget: ResourceBudget,
+        max_spawn_depth: u32,
+        max_total_agents: Option<u32>,
+    ) -> Self {
+        Self {
+            agent_id,
+            heartbeat_interval,
+            last_heartbeat: Instant::now(),
+            checkpoint_frequency,
+            steps_executed: 0,
+            steps_since_checkpoint: 0,
+            budget,
+            killed: false,
+            kill_reason: None,
+            trust_scores: TrustScoreRegistry::new(),
+            remaining_spawn_depth: max_spawn_depth,
+            total_agents_spawned: 0,
+            max_total_agents,
+        }
+    }
+
+    /// Check if this agent can spawn another child agent.
+    /// Returns Ok(()) if spawning is allowed, Err with reason otherwise.
+    pub fn can_spawn(&self) -> Result<(), String> {
+        if self.remaining_spawn_depth == 0 {
+            return Err("spawn depth exceeded: no remaining spawn depth".to_string());
+        }
+        if let Some(max) = self.max_total_agents {
+            if self.total_agents_spawned >= max {
+                return Err(format!(
+                    "max total agents exceeded: {}/{max}",
+                    self.total_agents_spawned
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Record that a spawn occurred. Decrements depth, increments count.
+    pub fn record_spawn(&mut self) {
+        self.remaining_spawn_depth = self.remaining_spawn_depth.saturating_sub(1);
+        self.total_agents_spawned += 1;
     }
 
     /// Called before each agent step. Returns the action to take.
@@ -608,5 +736,162 @@ mod tests {
             }
             _ => panic!("expected memory budget exhausted"),
         }
+    }
+
+    // ── split_for_child ─────────────────────────────────────────────────
+
+    #[test]
+    fn split_both_parent_and_child_have_limits() {
+        let mut parent = ResourceBudget::new(Some(100), Some(1024), Some(Duration::from_secs(60)));
+        let child = parent.split_for_child(Some(30), Some(256), Some(Duration::from_secs(20)));
+        assert_eq!(child.max_requests, Some(30));
+        assert_eq!(child.max_memory_bytes, Some(256));
+        assert_eq!(child.max_runtime.unwrap().as_secs(), 20);
+    }
+
+    #[test]
+    fn split_child_clamped_to_parent_remaining() {
+        let mut parent = ResourceBudget::new(Some(50), Some(512), Some(Duration::from_secs(30)));
+        // Child wants more than parent has
+        let child = parent.split_for_child(Some(100), Some(1024), Some(Duration::from_secs(60)));
+        // Should be clamped to parent's remaining
+        assert_eq!(child.max_requests, Some(50));
+        assert_eq!(child.max_memory_bytes, Some(512));
+        assert!(child.max_runtime.unwrap().as_secs() <= 30);
+    }
+
+    #[test]
+    fn split_parent_unlimited_child_gets_declared() {
+        let mut parent = ResourceBudget::new(None, None, None);
+        let child = parent.split_for_child(Some(50), Some(256), Some(Duration::from_secs(10)));
+        assert_eq!(child.max_requests, Some(50));
+        assert_eq!(child.max_memory_bytes, Some(256));
+        assert_eq!(child.max_runtime.unwrap().as_secs(), 10);
+    }
+
+    #[test]
+    fn split_reduces_parent_remaining() {
+        let mut parent = ResourceBudget::new(Some(100), Some(1024), None);
+        let _child = parent.split_for_child(Some(30), Some(256), None);
+        // Parent remaining should be reduced by 30 requests and 256 bytes
+        assert_eq!(parent.requests_remaining(), Some(70));
+        assert_eq!(parent.memory_remaining(), Some(768));
+    }
+
+    #[test]
+    fn split_multiple_sequential_depletes_parent() {
+        let mut parent = ResourceBudget::new(Some(100), Some(1000), None);
+        let _c1 = parent.split_for_child(Some(40), Some(400), None);
+        assert_eq!(parent.requests_remaining(), Some(60));
+        assert_eq!(parent.memory_remaining(), Some(600));
+
+        let _c2 = parent.split_for_child(Some(40), Some(400), None);
+        assert_eq!(parent.requests_remaining(), Some(20));
+        assert_eq!(parent.memory_remaining(), Some(200));
+
+        // Third child wants 40 but only 20 remaining
+        let c3 = parent.split_for_child(Some(40), Some(400), None);
+        assert_eq!(c3.max_requests, Some(20));
+        assert_eq!(c3.max_memory_bytes, Some(200));
+    }
+
+    #[test]
+    fn split_zero_remaining_gives_zero() {
+        let mut parent = ResourceBudget::new(Some(10), None, None);
+        // Use up all requests
+        for _ in 0..10 {
+            parent.record_request();
+        }
+        assert_eq!(parent.requests_remaining(), Some(0));
+        let child = parent.split_for_child(Some(5), None, None);
+        assert_eq!(child.max_requests, Some(0));
+    }
+
+    #[test]
+    fn split_child_unlimited_field_stays_none() {
+        let mut parent = ResourceBudget::new(Some(100), Some(1024), Some(Duration::from_secs(60)));
+        let child = parent.split_for_child(None, None, None);
+        assert_eq!(child.max_requests, None);
+        assert_eq!(child.max_memory_bytes, None);
+        assert_eq!(child.max_runtime, None);
+    }
+
+    #[test]
+    fn split_partially_used_parent() {
+        let mut parent = ResourceBudget::new(Some(100), Some(1024), None);
+        parent.record_request();
+        parent.record_request();
+        parent.record_memory(100);
+        // Parent remaining: 98 requests, 924 bytes
+        let child = parent.split_for_child(Some(50), Some(500), None);
+        assert_eq!(child.max_requests, Some(50));
+        assert_eq!(child.max_memory_bytes, Some(500));
+    }
+
+    #[test]
+    fn split_memory_remaining_helper() {
+        let mut budget = ResourceBudget::new(None, Some(1024), None);
+        assert_eq!(budget.memory_remaining(), Some(1024));
+        budget.record_memory(300);
+        assert_eq!(budget.memory_remaining(), Some(724));
+    }
+
+    #[test]
+    fn split_child_starts_fresh_counters() {
+        let mut parent = ResourceBudget::new(Some(100), Some(1024), None);
+        let child = parent.split_for_child(Some(30), Some(256), None);
+        assert_eq!(child.requests_used, 0);
+        assert_eq!(child.memory_used_bytes, 0);
+    }
+
+    // ── Spawn depth and total agents ────────────────────────────────────
+
+    #[test]
+    fn spawn_depth_default_allows_spawning() {
+        let rt = make_runtime(None, None, None, None);
+        assert!(rt.can_spawn().is_ok());
+        assert_eq!(rt.remaining_spawn_depth, 3);
+    }
+
+    #[test]
+    fn spawn_depth_zero_rejects() {
+        let rt = AgentRuntime::with_spawn_limits(
+            "agent".into(), None, None,
+            ResourceBudget::new(None, None, None),
+            0, None,
+        );
+        assert!(rt.can_spawn().is_err());
+        assert!(rt.can_spawn().unwrap_err().contains("spawn depth exceeded"));
+    }
+
+    #[test]
+    fn record_spawn_decrements_depth() {
+        let mut rt = AgentRuntime::with_spawn_limits(
+            "agent".into(), None, None,
+            ResourceBudget::new(None, None, None),
+            2, None,
+        );
+        assert_eq!(rt.remaining_spawn_depth, 2);
+        rt.record_spawn();
+        assert_eq!(rt.remaining_spawn_depth, 1);
+        assert_eq!(rt.total_agents_spawned, 1);
+        rt.record_spawn();
+        assert_eq!(rt.remaining_spawn_depth, 0);
+        assert_eq!(rt.total_agents_spawned, 2);
+    }
+
+    #[test]
+    fn max_total_agents_enforced() {
+        let mut rt = AgentRuntime::with_spawn_limits(
+            "agent".into(), None, None,
+            ResourceBudget::new(None, None, None),
+            10, Some(2),
+        );
+        assert!(rt.can_spawn().is_ok());
+        rt.record_spawn();
+        assert!(rt.can_spawn().is_ok());
+        rt.record_spawn();
+        assert!(rt.can_spawn().is_err());
+        assert!(rt.can_spawn().unwrap_err().contains("max total agents exceeded"));
     }
 }
