@@ -5,23 +5,23 @@
 See: .planning/PROJECT.md (updated 2026-03-03)
 
 **Core value:** Privacy, legal compliance, and AI safety enforced at compile time — not bolted on after.
-**Current focus:** Phase 4: Browser Sessions, Pools & Advanced
+**Current focus:** Phase 5: Browser Codegen & Integration
 
 ## Current Position
 
-Phase: 4 of 10 (Browser Sessions, Pools & Advanced)
-Plan: 4 of 5 in current phase
+Phase: 5 of 10 (Browser Codegen & Integration)
+Plan: 2 of 3 in current phase
 Status: In Progress
-Last activity: 2026-03-03 — Completed 04-04-PLAN.md (auth helpers + CAPTCHA handling)
+Last activity: 2026-03-03 — Completed 05-02-PLAN.md (runtime shim + codegen FFI)
 
-Progress: [██████████████░░░░░░] 45%
+Progress: [███████████████░░░░░] 50%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 13
-- Average duration: 13min
-- Total execution time: 2.8 hours
+- Total plans completed: 15
+- Average duration: 15min
+- Total execution time: 3.6 hours
 
 **By Phase:**
 
@@ -31,10 +31,11 @@ Progress: [██████████████░░░░░░] 45%
 | 02-browser-core-interaction | 3/3 | 14min | 4.7min |
 | 03-browser-stealth-network | 3/3 | 47min | 15.7min |
 | 04-browser-sessions-pools-advanced | 4/5 | 98min | 24.5min |
+| 05-browser-codegen-integration | 2/3 | ~73min | ~36.5min |
 
 **Recent Trend:**
-- Last 5 plans: 8min, 21min, 26min, 26min, 25min
-- Trend: Steady
+- Last 5 plans: 26min, 26min, 25min, 35min, 38min
+- Trend: Increasing (codegen tasks are more complex)
 
 *Updated after each plan completion*
 | Phase 02 P01 | 4min | 2 tasks | 3 files |
@@ -47,6 +48,7 @@ Progress: [██████████████░░░░░░] 45%
 | Phase 04 P02 | 26min | 2 tasks | 3 files |
 | Phase 04 P03 | 26min | 2 tasks | 4 files |
 | Phase 04 P04 | 25min | 2 tasks | 6 files |
+| Phase 05 P02 | 38min | 2 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -114,6 +116,11 @@ Recent decisions affecting current work:
 - 04-04: Manual base32 decoding instead of adding base32 crate -- trivial algorithm
 - 04-04: Fragment-first OAuth param parsing -- implicit flow tokens in fragment take precedence
 - 04-04: Synchronous/blocking solve_captcha -- solver APIs require multi-second polling intervals
+- 05-02: Lib name kept as "nixe" (not nixe_runtime) -- avoids breaking all main.rs imports
+- 05-02: Always emit FFI declarations in IR (no-ops if unused) -- avoids compile-time usage detection
+- 05-02: Browser variable tracking checked BEFORE string/array method dispatch in codegen
+- 05-02: OnceLock global tokio runtime for async-to-sync bridging in runtime shim
+- 05-02: unsafe(no_mangle) required for Rust 2024 edition compatibility
 
 ### Pending Todos
 
@@ -126,5 +133,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-03-03
-Stopped at: Completed 04-04-PLAN.md (auth helpers + CAPTCHA handling)
+Stopped at: Completed 05-02-PLAN.md (runtime shim + codegen FFI)
 Resume file: None

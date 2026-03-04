@@ -107,8 +107,8 @@ Plans:
 **Plans**: 3 plans
 
 Plans:
-- [ ] 05-01-PLAN.md — Browser operations in interpreter (tree-walking) mode with BrowserObject Value variant and tokio block_on bridging
-- [ ] 05-02-PLAN.md — Runtime shim staticlib with extern "C" browser/fetch wrappers, codegen LLVM IR emission, clang linking
+- [x] 05-01-PLAN.md — Browser operations in interpreter (tree-walking) mode with BrowserObject Value variant and tokio block_on bridging
+- [x] 05-02-PLAN.md — Runtime shim staticlib with extern "C" browser/fetch wrappers, codegen LLVM IR emission, clang linking
 - [ ] 05-03-PLAN.md — fetch()/browser.goto() boundary enforcement, stdlib/browser.nx type stubs, integration tests
 
 ### Phase 6: Agent Foundation
@@ -207,8 +207,8 @@ Note: Phases 1-5 (Browser) and Phase 6 (Agent Foundation) are independent tracks
 | 1. Browser Foundation | 3/3 | Complete    | 2026-03-03 |
 | 2. Browser Core Interaction | 3/3 | Complete    | 2026-03-03 |
 | 3. Browser Stealth & Network | 3/3 | Complete    | 2026-03-03 |
-| 4. Browser Sessions, Pools & Advanced | 3/5 | Complete    | 2026-03-03 |
-| 5. Browser Codegen & Integration | 0/3 | Not started | - |
+| 4. Browser Sessions, Pools & Advanced | 4/5 | In Progress | - |
+| 5. Browser Codegen & Integration | 2/3 | In Progress | - |
 | 6. Agent Foundation | 0/5 | Not started | - |
 | 7. Agent Memory & Reasoning | 0/3 | Not started | - |
 | 8. Agent Replication & Communication | 0/2 | Not started | - |
