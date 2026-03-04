@@ -143,7 +143,7 @@ Plans:
 
 Plans:
 - [x] 07-01-PLAN.md -- Brain struct, 4 memory region types (working/episodic/semantic/procedural), SQLite schemas, BrainHandle
-- [ ] 07-02-PLAN.md -- Value::Brain interpreter integration, memory method dispatch, consolidation, integration tests
+- [x] 07-02-PLAN.md -- Value::Brain interpreter integration, memory method dispatch, consolidation, integration tests
 - [ ] 07-03-PLAN.md -- Reasoning engine (cloud LLM, local Ollama, rule-based), chain logging, interpreter dispatch
 
 ### Phase 8: Agent Replication & Communication
@@ -210,7 +210,7 @@ Note: Phases 1-5 (Browser) and Phase 6 (Agent Foundation) are independent tracks
 | 4. Browser Sessions, Pools & Advanced | 4/5 | In Progress | - |
 | 5. Browser Codegen & Integration | 3/3 | Complete    | 2026-03-04 |
 | 6. Agent Foundation | 5/5 | Complete    | 2026-03-04 |
-| 7. Agent Memory & Reasoning | 1/3 | In Progress | - |
+| 7. Agent Memory & Reasoning | 2/3 | In Progress | - |
 | 8. Agent Replication & Communication | 0/2 | Not started | - |
 | 9. Agent Intelligence | 0/4 | Not started | - |
 | 10. Agent Production | 0/3 | Not started | - |

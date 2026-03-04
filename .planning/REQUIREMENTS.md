@@ -153,7 +153,7 @@ Requirements for v0.2 release. Each maps to roadmap phases.
 - [x] **AGMM-02**: Episodic memory (experiences, timestamped, queryable by similarity)
 - [x] **AGMM-03**: Semantic memory (facts/knowledge, persistent, graph-structured)
 - [x] **AGMM-04**: Procedural memory (learned skills/functions, versioned)
-- [ ] **AGMM-05**: Memory consolidation (working → long-term transfer during idle)
+- [x] **AGMM-05**: Memory consolidation (working → long-term transfer during idle)
 - [x] **AGMM-06**: Brain struct with named regions (brain.working, brain.episodic, brain.semantic, brain.procedural)
 
 ### Agent — Reasoning Engine
@@ -395,7 +395,7 @@ Deferred to future releases. Tracked but not in current roadmap.
 | AGMM-02 | Phase 7 | Complete |
 | AGMM-03 | Phase 7 | Complete |
 | AGMM-04 | Phase 7 | Complete |
-| AGMM-05 | Phase 7 | Pending |
+| AGMM-05 | Phase 7 | Complete |
 | AGMM-06 | Phase 7 | Complete |
 | AGRN-01 | Phase 7 | Pending |
 | AGRN-02 | Phase 7 | Pending |
