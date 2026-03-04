@@ -1,5 +1,7 @@
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 
 use nixe::agent_pass::AgentPass;
 use nixe::agent_safety_pass::AgentSafetyPass;
@@ -399,14 +401,33 @@ fn real_main() -> anyhow::Result<()> {
                         );
                         std::process::exit(1);
                     }
+                    // Set up graceful shutdown via Ctrl-C
+                    let shutdown_flag = Arc::new(AtomicBool::new(false));
+                    {
+                        let flag = Arc::clone(&shutdown_flag);
+                        ctrlc::set_handler(move || {
+                            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                            eprintln!("\n[nixe] Shutdown signal received...");
+                        })
+                        .unwrap_or_else(|e| {
+                            eprintln!("Warning: could not set Ctrl-C handler: {e}");
+                        });
+                    }
                     // Execute via tree-walking interpreter
                     let mut interp = Interpreter::new();
                     interp.program_args = program_args.clone();
+                    interp.set_shutdown_flag(shutdown_flag);
                     match interp.run(&program) {
                         Ok(_) => {}
                         Err(e) => {
-                            eprintln!("runtime error: {e}");
-                            std::process::exit(1);
+                            // Graceful shutdown is not a real error
+                            let msg = e.to_string();
+                            if msg.contains("agent shutdown: state persisted") {
+                                // Clean exit after graceful shutdown
+                            } else {
+                                eprintln!("runtime error: {e}");
+                                std::process::exit(1);
+                            }
                         }
                     }
                 }

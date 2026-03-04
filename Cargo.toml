@@ -39,6 +39,7 @@ url = "2"
 chrono = "0.4"
 png = "0.17"
 sha1 = "0.10"
+ctrlc = "3"
 
 [dev-dependencies]
 insta = "1"

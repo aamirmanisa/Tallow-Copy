@@ -586,6 +586,113 @@ impl CheckpointStore {
     }
 }
 
+// ── IdempotencyStore ──────────────────────────────────────────────────
+
+/// Schema for the idempotency_keys table.
+pub const IDEMPOTENCY_SCHEMA: &str = "\
+CREATE TABLE IF NOT EXISTS idempotency_keys (\
+    key TEXT PRIMARY KEY, \
+    result TEXT NOT NULL, \
+    status_code INTEGER, \
+    created_at TEXT NOT NULL DEFAULT (datetime('now')), \
+    expires_at TEXT\
+);";
+
+/// Generate a deterministic idempotency key from agent_id, URL, and HTTP method.
+///
+/// Returns `"idem_"` + first 32 hex chars of SHA-256(agent_id + url + method).
+pub fn generate_idempotency_key(agent_id: &str, url: &str, method: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut hasher = Sha256::new();
+    hasher.update(agent_id.as_bytes());
+    hasher.update(url.as_bytes());
+    hasher.update(method.as_bytes());
+    let hash = hasher.finalize();
+    let hex: String = hash.iter().map(|b| format!("{:02x}", b)).collect();
+    format!("idem_{}", &hex[..32])
+}
+
+/// Idempotency store for deduplicating external operations in agent context.
+///
+/// Shares the Brain/EventStore/CheckpointStore SQLite connection via `Rc<RefCell<Connection>>`.
+/// Before making an HTTP call, check if the key exists; if so, return the cached result.
+/// After a successful HTTP call, record the result for future deduplication.
+#[derive(Debug)]
+pub struct IdempotencyStore {
+    db: Rc<RefCell<Connection>>,
+}
+
+impl IdempotencyStore {
+    /// Create a new IdempotencyStore, executing schema creation on the connection.
+    pub fn new(conn: Rc<RefCell<Connection>>) -> Result<Self, String> {
+        {
+            let db = conn.borrow();
+            db.execute_batch(IDEMPOTENCY_SCHEMA)
+                .map_err(|e| format!("failed to create idempotency schema: {e}"))?;
+        }
+        Ok(Self { db: conn })
+    }
+
+    /// Check if an idempotency key exists and is not expired.
+    ///
+    /// Returns `Some((result, status_code))` if the key exists and hasn't expired,
+    /// `None` otherwise.
+    pub fn check(&self, key: &str) -> Result<Option<(String, Option<i32>)>, String> {
+        let db = self.db.borrow();
+        let mut stmt = db
+            .prepare(
+                "SELECT result, status_code FROM idempotency_keys \
+                 WHERE key = ?1 AND (expires_at IS NULL OR expires_at > datetime('now'))",
+            )
+            .map_err(|e| format!("failed to prepare idempotency check: {e}"))?;
+
+        let result = stmt.query_row(rusqlite::params![key], |row| {
+            let result: String = row.get(0)?;
+            let status_code: Option<i32> = row.get(1)?;
+            Ok((result, status_code))
+        });
+
+        match result {
+            Ok(data) => Ok(Some(data)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(format!("failed to check idempotency key: {e}")),
+        }
+    }
+
+    /// Record an idempotency key with its result, status code, and optional TTL in hours.
+    ///
+    /// Uses INSERT OR IGNORE so existing keys are never overwritten.
+    pub fn record(
+        &self,
+        key: &str,
+        result: &str,
+        status_code: i32,
+        ttl_hours: Option<u32>,
+    ) -> Result<(), String> {
+        let db = self.db.borrow();
+        let expires_at = ttl_hours.map(|h| format!("+{h} hours"));
+        db.execute(
+            "INSERT OR IGNORE INTO idempotency_keys (key, result, status_code, expires_at) \
+             VALUES (?1, ?2, ?3, CASE WHEN ?4 IS NOT NULL THEN datetime('now', ?4) ELSE NULL END)",
+            rusqlite::params![key, result, status_code, expires_at],
+        )
+        .map_err(|e| format!("failed to record idempotency key: {e}"))?;
+        Ok(())
+    }
+
+    /// Delete expired idempotency keys. Returns the number of rows deleted.
+    pub fn cleanup_expired(&self) -> Result<u64, String> {
+        let db = self.db.borrow();
+        let deleted = db
+            .execute(
+                "DELETE FROM idempotency_keys WHERE expires_at IS NOT NULL AND expires_at <= datetime('now')",
+                [],
+            )
+            .map_err(|e| format!("failed to cleanup expired idempotency keys: {e}"))?;
+        Ok(deleted as u64)
+    }
+}
+
 // ── Tests ──────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -1072,5 +1179,154 @@ mod tests {
         let rt = make_test_runtime();
         cp_store.save_checkpoint("test_agent", &rt, "[]", 1).unwrap();
         assert_eq!(cp_store.count_checkpoints("test_agent").unwrap(), 1);
+    }
+
+    // ── IdempotencyStore ──────────────────────────────────────────────
+
+    fn make_idempotency_store() -> IdempotencyStore {
+        let conn = Connection::open_in_memory().unwrap();
+        let shared = Rc::new(RefCell::new(conn));
+        IdempotencyStore::new(shared).unwrap()
+    }
+
+    #[test]
+    fn generate_idempotency_key_deterministic() {
+        let k1 = generate_idempotency_key("agent1", "https://example.com", "GET");
+        let k2 = generate_idempotency_key("agent1", "https://example.com", "GET");
+        assert_eq!(k1, k2, "same inputs must produce same key");
+        assert!(k1.starts_with("idem_"), "key must start with idem_");
+        // "idem_" (5) + 32 hex chars = 37
+        assert_eq!(k1.len(), 37, "key length: {}", k1.len());
+    }
+
+    #[test]
+    fn generate_idempotency_key_different_urls() {
+        let k1 = generate_idempotency_key("agent1", "https://example.com/a", "GET");
+        let k2 = generate_idempotency_key("agent1", "https://example.com/b", "GET");
+        assert_ne!(k1, k2, "different URLs must produce different keys");
+    }
+
+    #[test]
+    fn generate_idempotency_key_different_agents() {
+        let k1 = generate_idempotency_key("agent1", "https://example.com", "GET");
+        let k2 = generate_idempotency_key("agent2", "https://example.com", "GET");
+        assert_ne!(k1, k2, "different agents must produce different keys");
+    }
+
+    #[test]
+    fn generate_idempotency_key_different_methods() {
+        let k1 = generate_idempotency_key("agent1", "https://example.com", "GET");
+        let k2 = generate_idempotency_key("agent1", "https://example.com", "POST");
+        assert_ne!(k1, k2, "different methods must produce different keys");
+    }
+
+    #[test]
+    fn idempotency_store_new_creates_table() {
+        let store = make_idempotency_store();
+        // Should be able to query without error
+        let result = store.check("nonexistent");
+        assert!(result.is_ok());
+        assert!(result.unwrap().is_none());
+    }
+
+    #[test]
+    fn idempotency_store_check_returns_none_for_unknown() {
+        let store = make_idempotency_store();
+        let result = store.check("unknown_key").unwrap();
+        assert!(result.is_none());
+    }
+
+    #[test]
+    fn idempotency_store_record_and_check_roundtrip() {
+        let store = make_idempotency_store();
+        store.record("key1", "response body", 200, None).unwrap();
+        let result = store.check("key1").unwrap();
+        assert!(result.is_some());
+        let (body, status) = result.unwrap();
+        assert_eq!(body, "response body");
+        assert_eq!(status, Some(200));
+    }
+
+    #[test]
+    fn idempotency_store_record_with_ttl_and_expiry() {
+        let store = make_idempotency_store();
+        // Record with 24h TTL — should be available right now
+        store.record("key_ttl", "cached", 200, Some(24)).unwrap();
+        let result = store.check("key_ttl").unwrap();
+        assert!(result.is_some());
+
+        // Manually expire the key by setting expires_at to the past
+        {
+            let conn = Connection::open_in_memory().unwrap();
+            let shared = Rc::new(RefCell::new(conn));
+            let store2 = IdempotencyStore::new(Rc::clone(&shared)).unwrap();
+            store2.record("expired_key", "old", 200, Some(1)).unwrap();
+            // Manually set expires_at to the past
+            let db = shared.borrow();
+            db.execute(
+                "UPDATE idempotency_keys SET expires_at = datetime('now', '-1 hour') WHERE key = ?1",
+                rusqlite::params!["expired_key"],
+            )
+            .unwrap();
+            // Now check — should return None because it expired
+            drop(db);
+            let result = store2.check("expired_key").unwrap();
+            assert!(result.is_none(), "expired key should return None");
+        }
+    }
+
+    #[test]
+    fn idempotency_store_cleanup_expired() {
+        let conn = Connection::open_in_memory().unwrap();
+        let shared = Rc::new(RefCell::new(conn));
+        let store = IdempotencyStore::new(Rc::clone(&shared)).unwrap();
+
+        // Insert a key and manually expire it
+        store.record("exp1", "data1", 200, Some(1)).unwrap();
+        store.record("exp2", "data2", 200, Some(1)).unwrap();
+        store.record("fresh", "data3", 200, Some(24)).unwrap();
+
+        // Expire the first two
+        {
+            let db = shared.borrow();
+            db.execute(
+                "UPDATE idempotency_keys SET expires_at = datetime('now', '-1 hour') WHERE key IN ('exp1', 'exp2')",
+                [],
+            )
+            .unwrap();
+        }
+
+        let deleted = store.cleanup_expired().unwrap();
+        assert_eq!(deleted, 2, "should delete 2 expired entries");
+
+        // Fresh one should still exist
+        assert!(store.check("fresh").unwrap().is_some());
+        assert!(store.check("exp1").unwrap().is_none());
+    }
+
+    #[test]
+    fn idempotency_store_insert_or_ignore_no_overwrite() {
+        let store = make_idempotency_store();
+        store.record("key1", "first_result", 200, None).unwrap();
+        // Record again with different data — should be ignored
+        store.record("key1", "second_result", 404, None).unwrap();
+
+        let (body, status) = store.check("key1").unwrap().unwrap();
+        assert_eq!(body, "first_result", "INSERT OR IGNORE should keep original");
+        assert_eq!(status, Some(200));
+    }
+
+    #[test]
+    fn idempotency_store_shared_connection_with_others() {
+        // Verify IdempotencyStore can share a connection with EventStore and CheckpointStore
+        let conn = Connection::open_in_memory().unwrap();
+        let shared = Rc::new(RefCell::new(conn));
+        let _event_store = EventStore::new(Rc::clone(&shared)).unwrap();
+        let _cp_store = CheckpointStore::new(Rc::clone(&shared)).unwrap();
+        let idem_store = IdempotencyStore::new(Rc::clone(&shared)).unwrap();
+
+        idem_store.record("test_key", "data", 200, None).unwrap();
+        let result = idem_store.check("test_key").unwrap();
+        assert!(result.is_some());
     }
 }

@@ -438,6 +438,10 @@ pub struct Interpreter {
     next_channel_id: u64,
     /// Checkpoint store for auto-checkpoint persistence (set when Brain is available).
     checkpoint_store: Option<crate::agent_observability::CheckpointStore>,
+    /// Idempotency store for deduplicating external operations in agent context.
+    pub idempotency_store: Option<crate::agent_observability::IdempotencyStore>,
+    /// Shutdown flag set by Ctrl-C handler; checked before each agent step.
+    pub shutdown_flag: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl Interpreter {
@@ -456,7 +460,14 @@ impl Interpreter {
             channel_registry: HashMap::new(),
             next_channel_id: 0,
             checkpoint_store: None,
+            idempotency_store: None,
+            shutdown_flag: None,
         }
+    }
+
+    /// Set the shutdown flag (Arc<AtomicBool>) for graceful Ctrl-C handling.
+    pub fn set_shutdown_flag(&mut self, flag: std::sync::Arc<std::sync::atomic::AtomicBool>) {
+        self.shutdown_flag = Some(flag);
     }
 
     /// Run a parsed program.
@@ -577,6 +588,81 @@ impl Interpreter {
     }
 
     pub fn exec_stmt(&mut self, stmt: &Stmt, env: &mut Env) -> Result<Value, RuntimeError> {
+        // Graceful shutdown check: if Ctrl-C was received, persist agent state and stop
+        if self.agent_runtime.is_some() {
+            if let Some(ref flag) = self.shutdown_flag {
+                if flag.load(std::sync::atomic::Ordering::SeqCst) {
+                    // Ordered shutdown sequence:
+                    // 1. Record "shutdown" event to EventStore
+                    // 2. Save checkpoint via CheckpointStore
+                    // 3. Flush span buffer
+                    // 4. Print shutdown message
+                    let agent_id;
+                    let steps;
+                    {
+                        let runtime = self.agent_runtime.as_mut().unwrap();
+                        agent_id = runtime.agent_id.clone();
+                        steps = runtime.steps_executed;
+
+                        // 1. Record shutdown event
+                        if runtime.event_store.is_some() {
+                            let seq = runtime.next_event_sequence();
+                            let event = crate::agent_observability::AgentEvent {
+                                agent_id: agent_id.clone(),
+                                sequence: seq,
+                                timestamp: chrono::Utc::now().to_rfc3339(),
+                                event_type: "shutdown".to_string(),
+                                payload: serde_json::json!({
+                                    "steps_executed": steps,
+                                    "reason": "ctrl-c"
+                                }).to_string(),
+                                trace_id: Some(runtime.current_trace_id.clone()),
+                                span_id: Some(runtime.current_span_id.clone()),
+                            };
+                            if let Some(ref store) = runtime.event_store {
+                                let _ = store.append(&event);
+                            }
+                        }
+
+                        // 3. Flush span buffer
+                        let _ = runtime.span_buffer.drain();
+                    }
+
+                    // 2. Save checkpoint (needs both &self.checkpoint_store and &self.agent_runtime)
+                    let wm_json = {
+                        let mut found = "[]".to_string();
+                        for vname in &["brain", "memory", "agent_brain"] {
+                            if let Some(Value::Brain(handle)) = env.get(vname) {
+                                let brain = handle.0.borrow();
+                                let items: Vec<serde_json::Value> = brain.working.recall_all()
+                                    .iter()
+                                    .map(|item| serde_json::json!({"key": item.key, "value": item.value}))
+                                    .collect();
+                                found = serde_json::Value::Array(items).to_string();
+                                break;
+                            }
+                        }
+                        found
+                    };
+                    if let Some(ref cp_store) = self.checkpoint_store {
+                        let runtime = self.agent_runtime.as_ref().unwrap();
+                        let event_seq = runtime.event_sequence;
+                        let _ = cp_store.save_checkpoint(&agent_id, runtime, &wm_json, event_seq);
+                    }
+
+                    // 4. Print shutdown message
+                    eprintln!(
+                        "[nixe] Graceful shutdown: agent '{}' state persisted at step {}",
+                        agent_id, steps
+                    );
+
+                    return Err(RuntimeError::Error(
+                        "agent shutdown: state persisted".to_string(),
+                    ));
+                }
+            }
+        }
+
         // Agent runtime safety: pre_step check before each statement
         if let Some(ref mut runtime) = self.agent_runtime {
             match runtime.pre_step() {
@@ -22289,5 +22375,24 @@ world
         assert!((loaded.confidence - 0.3).abs() < f64::EPSILON);
         assert!((loaded.urgency - 0.8).abs() < f64::EPSILON);
         assert!((loaded.uncertainty - 0.9).abs() < f64::EPSILON);
+    }
+
+    // ── Shutdown flag tests ──────────────────────────────────────────
+
+    #[test]
+    fn interpreter_shutdown_flag_defaults_to_none() {
+        let interp = Interpreter::new();
+        assert!(interp.shutdown_flag.is_none());
+    }
+
+    #[test]
+    fn set_shutdown_flag_stores_flag() {
+        let mut interp = Interpreter::new();
+        let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        interp.set_shutdown_flag(std::sync::Arc::clone(&flag));
+        assert!(interp.shutdown_flag.is_some());
+        // Verify the flag is the same Arc
+        flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(interp.shutdown_flag.as_ref().unwrap().load(std::sync::atomic::Ordering::SeqCst));
     }
 }
