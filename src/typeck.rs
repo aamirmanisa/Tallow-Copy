@@ -117,6 +117,27 @@ const SECRET_TYPES: &[&str] = &[
     "Token",
 ];
 
+// ── Agent Function Info ──────────────────────────────────────────────────────
+
+/// Stores resolved information about an @agent_task annotated function.
+#[derive(Debug, Clone)]
+pub struct AgentFunctionInfo {
+    pub name: String,
+    pub level: crate::ast::AgentLevel,
+    pub can_write: bool,
+    pub can_store: bool,
+    pub can_spawn: bool,
+    pub can_network: bool,
+    pub can_execute: bool,
+    pub has_timeout: bool,
+    pub max_spawn_depth: Option<u32>,
+    pub max_total_agents: Option<u32>,
+    pub checkpoint_frequency: Option<u32>,
+    pub heartbeat_interval: Option<u64>, // milliseconds
+    pub constitution: Option<String>,
+    pub span: Span,
+}
+
 // ── Type Environment ─────────────────────────────────────────────────────────
 
 /// Stores resolved type information for each function, variable, and parameter.
@@ -131,6 +152,8 @@ pub struct TypeEnv {
     /// Functions that call browser navigation methods (goto, navigate, new_page, new_context, launch).
     /// Used by stealth_pass to determine which functions need @stealth annotations.
     pub browser_nav_functions: Vec<String>,
+    /// Agent function name → resolved agent info (level, permissions, etc.).
+    pub agent_functions: HashMap<String, AgentFunctionInfo>,
 }
 
 #[derive(Debug, Clone)]
@@ -359,9 +382,105 @@ impl<'a> TypeChecker<'a> {
             self.env.browser_nav_functions.push(f.name.clone());
         }
 
+        // Register @agent_task annotated functions
+        if let Some(ann) = f.annotations.iter().find(|a| a.name == "agent_task") {
+            self.register_agent_function(f, ann);
+        }
+
         // Check each statement
         for stmt in &f.body.stmts {
             self.check_stmt(stmt, &mut locals);
+        }
+    }
+
+    /// Register an @agent_task annotated function in the agent_functions registry.
+    fn register_agent_function(&mut self, f: &FnDecl, ann: &Annotation) {
+        use crate::ast::AgentLevel;
+
+        let mut level = AgentLevel::L3; // default: backward compatible
+        let mut can_write = false;
+        let mut can_store = false;
+        let mut can_spawn = false;
+        let mut can_network = true; // default true per spec
+        let mut can_execute = false;
+        let mut has_timeout = false;
+        let mut max_spawn_depth: Option<u32> = None;
+        let mut max_total_agents: Option<u32> = None;
+        let mut checkpoint_frequency: Option<u32> = None;
+        let mut heartbeat_interval: Option<u64> = None;
+        let mut constitution: Option<String> = None;
+
+        for arg in &ann.args {
+            match arg.name.as_str() {
+                "level" => {
+                    if let ExprKind::DotIdent(s) = &arg.value.kind {
+                        if let Some(l) = AgentLevel::from_str(s) {
+                            level = l;
+                        }
+                    }
+                }
+                "can_write" => can_write = Self::is_true_expr(&arg.value),
+                "can_store" => can_store = Self::is_true_expr(&arg.value),
+                "can_spawn" => can_spawn = Self::is_true_expr(&arg.value),
+                "can_network" => can_network = Self::is_true_expr(&arg.value),
+                "can_execute" => can_execute = Self::is_true_expr(&arg.value),
+                "timeout" => has_timeout = true,
+                "max_spawn_depth" => {
+                    if let ExprKind::IntLit(n) = &arg.value.kind {
+                        max_spawn_depth = Some(*n as u32);
+                    }
+                }
+                "max_total_agents" => {
+                    if let ExprKind::IntLit(n) = &arg.value.kind {
+                        max_total_agents = Some(*n as u32);
+                    }
+                }
+                "checkpoint_frequency" => {
+                    if let ExprKind::IntLit(n) = &arg.value.kind {
+                        checkpoint_frequency = Some(*n as u32);
+                    }
+                }
+                "heartbeat_interval" => {
+                    if let ExprKind::IntLit(n) = &arg.value.kind {
+                        heartbeat_interval = Some(*n as u64);
+                    }
+                }
+                "constitution" => {
+                    if let ExprKind::StringLit(s) = &arg.value.kind {
+                        constitution = Some(s.clone());
+                    }
+                }
+                _ => {} // id, max_requests, memory_limit, can_read, can_query — accepted
+            }
+        }
+
+        self.env.agent_functions.insert(
+            f.name.clone(),
+            AgentFunctionInfo {
+                name: f.name.clone(),
+                level,
+                can_write,
+                can_store,
+                can_spawn,
+                can_network,
+                can_execute,
+                has_timeout,
+                max_spawn_depth,
+                max_total_agents,
+                checkpoint_frequency,
+                heartbeat_interval,
+                constitution,
+                span: ann.span,
+            },
+        );
+    }
+
+    /// Helper: check if an annotation arg expression is `true`.
+    fn is_true_expr(expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::BoolLit(true) => true,
+            ExprKind::Ident(s) if s == "true" => true,
+            _ => false,
         }
     }
 
