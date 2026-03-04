@@ -48,7 +48,10 @@
   2. Each stdlib module has its own Rust file under `src/stdlib/` that compiles independently
   3. Existing programs using flat-namespace builtins (db.open, fetch, KeyPair.generate, browser.launch) still work identically
   4. Privacy pass catches attempts to leak private/secret types through module-qualified stdlib calls (e.g., `fs.write_file(path, secret_value)` is a compile error)
-**Plans**: TBD
+**Plans:** 2 plans
+Plans:
+- [ ] 11-01-PLAN.md -- Create stdlib dispatch router and 14 skeleton module files
+- [ ] 11-02-PLAN.md -- Wire interpreter dispatch hook, extend typeck and privacy pass
 
 ### Phase 12: Core Stdlib Modules
 **Goal**: Users can perform filesystem, JSON, time, environment, math, random, logging, and URL operations using real runtime implementations
@@ -133,7 +136,7 @@
 | 8. Agent Replication & Communication | v0.2 | 2/2 | Complete | 2026-03-04 |
 | 9. Agent Intelligence | v0.2 | 3/3 | Complete | 2026-03-04 |
 | 10. Agent Production | v0.2 | 3/3 | Complete | 2026-03-04 |
-| 11. Stdlib Dispatch Infrastructure | v0.3 | 0/? | Not started | - |
+| 11. Stdlib Dispatch Infrastructure | v0.3 | 0/2 | In progress | - |
 | 12. Core Stdlib Modules | v0.3 | 0/? | Not started | - |
 | 13. Extended Stdlib Modules | v0.3 | 0/? | Not started | - |
 | 14. Package Manager Core | v0.3 | 0/? | Not started | - |
