@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use nixe::agent_pass::AgentPass;
 use nixe::agent_safety_pass::AgentSafetyPass;
 use nixe::codegen::CodeGen;
+use nixe::constitution_pass::ConstitutionPass;
 use nixe::interp::Interpreter;
 use nixe::legal_pass::LegalPass;
 use nixe::privacy_pass::PrivacyPass;
@@ -275,6 +276,33 @@ fn real_main() -> anyhow::Result<()> {
             // ── Phase 6.5: Agent Safety Pass (L1-L5 levels) ────────
             let agent_safety_diags = AgentSafetyPass::new(&program, &env).check();
 
+            // ── Phase 6.6: Constitution Pass (hierarchical safety) ──
+            let toml_content = file
+                .parent()
+                .map(|dir| {
+                    // Try nixe.toml in same directory, then parent directory
+                    let same_dir = dir.join("nixe.toml");
+                    let parent_dir = dir.parent().map(|p| p.join("nixe.toml"));
+                    if same_dir.exists() {
+                        std::fs::read_to_string(&same_dir).ok()
+                    } else if let Some(ref p) = parent_dir {
+                        if p.exists() {
+                            std::fs::read_to_string(p).ok()
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                })
+                .flatten();
+            let constitution_diags = ConstitutionPass::new(
+                &program,
+                &env,
+                toml_content.as_deref(),
+            )
+            .check();
+
             // ── Phase 7: Stealth Pass ───────────────────────────────
             let stealth_diags = StealthPass::new(&program, &env).check();
 
@@ -293,6 +321,9 @@ fn real_main() -> anyhow::Result<()> {
                 all_diags.push(d);
             }
             for d in agent_safety_diags.items {
+                all_diags.push(d);
+            }
+            for d in constitution_diags.items {
                 all_diags.push(d);
             }
             for d in stealth_diags.items {
