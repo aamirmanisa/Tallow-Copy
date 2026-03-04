@@ -186,13 +186,96 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| — | — | — |
+| INFRA-01 | Phase 11 | Pending |
+| INFRA-02 | Phase 11 | Pending |
+| INFRA-03 | Phase 11 | Pending |
+| INFRA-04 | Phase 11 | Pending |
+| FS-01 | Phase 12 | Pending |
+| FS-02 | Phase 12 | Pending |
+| FS-03 | Phase 12 | Pending |
+| FS-04 | Phase 12 | Pending |
+| FS-05 | Phase 12 | Pending |
+| FS-06 | Phase 12 | Pending |
+| FS-07 | Phase 12 | Pending |
+| FS-08 | Phase 12 | Pending |
+| FS-09 | Phase 12 | Pending |
+| FS-10 | Phase 12 | Pending |
+| FS-11 | Phase 12 | Pending |
+| FS-12 | Phase 12 | Pending |
+| JSON-01 | Phase 12 | Pending |
+| JSON-02 | Phase 12 | Pending |
+| JSON-03 | Phase 12 | Pending |
+| TIME-01 | Phase 12 | Pending |
+| TIME-02 | Phase 12 | Pending |
+| TIME-03 | Phase 12 | Pending |
+| TIME-04 | Phase 12 | Pending |
+| ENV-01 | Phase 12 | Pending |
+| ENV-02 | Phase 12 | Pending |
+| ENV-03 | Phase 12 | Pending |
+| ENV-04 | Phase 12 | Pending |
+| ENV-05 | Phase 12 | Pending |
+| ENV-06 | Phase 12 | Pending |
+| MATH-01 | Phase 12 | Pending |
+| MATH-02 | Phase 12 | Pending |
+| RAND-01 | Phase 12 | Pending |
+| RAND-02 | Phase 12 | Pending |
+| RAND-03 | Phase 12 | Pending |
+| RAND-04 | Phase 12 | Pending |
+| LOG-01 | Phase 12 | Pending |
+| LOG-02 | Phase 12 | Pending |
+| URL-01 | Phase 12 | Pending |
+| URL-02 | Phase 12 | Pending |
+| PROC-01 | Phase 13 | Pending |
+| PROC-02 | Phase 13 | Pending |
+| PROC-03 | Phase 13 | Pending |
+| PROC-04 | Phase 13 | Pending |
+| REGEX-01 | Phase 13 | Pending |
+| REGEX-02 | Phase 13 | Pending |
+| REGEX-03 | Phase 13 | Pending |
+| REGEX-04 | Phase 13 | Pending |
+| CRYPTO-01 | Phase 13 | Pending |
+| CRYPTO-02 | Phase 13 | Pending |
+| CRYPTO-03 | Phase 13 | Pending |
+| CRYPTO-04 | Phase 13 | Pending |
+| CRYPTO-05 | Phase 13 | Pending |
+| CRYPTO-06 | Phase 13 | Pending |
+| CRYPTO-07 | Phase 13 | Pending |
+| CRYPTO-08 | Phase 13 | Pending |
+| COMP-01 | Phase 13 | Pending |
+| COMP-02 | Phase 13 | Pending |
+| COMP-03 | Phase 13 | Pending |
+| HTTP-01 | Phase 13 | Pending |
+| HTTP-02 | Phase 13 | Pending |
+| HTTP-03 | Phase 13 | Pending |
+| HTTP-04 | Phase 13 | Pending |
+| PKG-01 | Phase 14 | Pending |
+| PKG-02 | Phase 14 | Pending |
+| PKG-03 | Phase 14 | Pending |
+| PKG-04 | Phase 14 | Pending |
+| PKG-05 | Phase 14 | Pending |
+| PKG-06 | Phase 14 | Pending |
+| PKG-07 | Phase 14 | Pending |
+| PKG-08 | Phase 14 | Pending |
+| PKG-09 | Phase 14 | Pending |
+| DX-01 | Phase 15 | Pending |
+| DX-02 | Phase 15 | Pending |
+| DX-03 | Phase 15 | Pending |
+| DX-04 | Phase 15 | Pending |
+| DX-05 | Phase 15 | Pending |
+| DX-06 | Phase 15 | Pending |
+| CODEGEN-01 | Phase 16 | Pending |
+| CODEGEN-02 | Phase 16 | Pending |
+| CODEGEN-03 | Phase 16 | Pending |
+| PERF-01 | Phase 17 | Pending |
+| PERF-02 | Phase 17 | Pending |
+| PERF-03 | Phase 17 | Pending |
+| PERF-04 | Phase 17 | Pending |
 
 **Coverage:**
-- v0.3 requirements: 72 total
-- Mapped to phases: 0
-- Unmapped: 72 ⚠️
+- v0.3 requirements: 84 total
+- Mapped to phases: 84
+- Unmapped: 0
 
 ---
 *Requirements defined: 2026-03-04*
-*Last updated: 2026-03-04 after initial definition*
+*Last updated: 2026-03-04 — traceability complete, all 84 requirements mapped*
