@@ -10,11 +10,11 @@ See: .planning/PROJECT.md (updated 2026-03-03)
 ## Current Position
 
 Phase: 10 of 10 (Agent Production & Deployment)
-Plan: 2 of 3 in current phase -- COMPLETE
-Status: Plan 10-02 complete, ready for Plan 10-03
-Last activity: 2026-03-04 -- Completed 10-02 (health data, checkpointing, crash recovery)
+Plan: 3 of 3 in current phase -- COMPLETE
+Status: Phase 10 COMPLETE. All 10 phases done.
+Last activity: 2026-03-04 -- Completed 10-03 (idempotency, graceful shutdown, trace propagation)
 
-Progress: [█████████████████████████████████████] 98%
+Progress: [██████████████████████████████████████] 100%
 
 ## Performance Metrics
 
@@ -65,6 +65,7 @@ Progress: [███████████████████████
 | Phase 09 P03 | 23min | 2 tasks | 6 files |
 | Phase 10 P01 | 7min | 2 tasks | 3 files |
 | Phase 10 P02 | 12min | 2 tasks | 4 files |
+| Phase 10 P03 | 16min | 2 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -218,6 +219,13 @@ Recent decisions affecting current work:
 - 10-02: Brain.db_connection() exposes shared Rc for external connection sharing
 - 10-02: Inline WM collection in exec_stmt to avoid borrow checker conflict with &mut self.agent_runtime
 - 10-02: Working memory serialized as JSON array of {key, value} objects for checkpoint persistence
+- 10-03: IdempotencyStore shares Brain's SQLite connection via Rc<RefCell<Connection>> -- same pattern as all other stores
+- 10-03: SHA-256 idempotency keys with idem_ prefix and 32 hex chars for deterministic deduplication
+- 10-03: INSERT OR IGNORE for idempotency records -- first write wins, never overwrite
+- 10-03: Shutdown check before pre_step in exec_stmt for earliest possible Ctrl-C interception
+- 10-03: Graceful shutdown distinguished via "agent shutdown: state persisted" message pattern (exit 0)
+- 10-03: ctrlc handler only for `run` subcommand -- build/fmt/lint don't need agent shutdown
+- 10-03: Trace context propagation in spawn_agent via with_trace_context(parent_trace_id, parent_span_id)
 
 ### Pending Todos
 
@@ -230,5 +238,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-03-04
-Stopped at: Completed 10-02-PLAN.md
+Stopped at: Completed 10-03-PLAN.md -- Phase 10 COMPLETE. All 10 phases done.
 Resume file: None

@@ -237,8 +237,8 @@ Requirements for v0.2 release. Each maps to roadmap phases.
 
 - [x] **AGDU-01**: Checkpoint to SQLite at configurable frequency
 - [x] **AGDU-02**: Resume from last checkpoint after crash
-- [ ] **AGDU-03**: Idempotent external operations (idempotency key per operation)
-- [ ] **AGDU-04**: Graceful shutdown with state persistence
+- [x] **AGDU-03**: Idempotent external operations (idempotency key per operation)
+- [x] **AGDU-04**: Graceful shutdown with state persistence
 
 ## v2 Requirements
 
@@ -430,8 +430,8 @@ Deferred to future releases. Tracked but not in current roadmap.
 | AGOB-04 | Phase 10 | Complete |
 | AGDU-01 | Phase 10 | Complete |
 | AGDU-02 | Phase 10 | Complete |
-| AGDU-03 | Phase 10 | Pending |
-| AGDU-04 | Phase 10 | Pending |
+| AGDU-03 | Phase 10 | Complete |
+| AGDU-04 | Phase 10 | Complete |
 
 **Coverage:**
 - v1 requirements: 143 total
