@@ -942,6 +942,19 @@ impl<'a> TypeChecker<'a> {
                 if browser_save_methods.contains(&method.as_str()) {
                     return true;
                 }
+                // Module-qualified network calls (http.get, http.post, net.connect, etc.)
+                if let ExprKind::Ident(obj_name) = &object.kind {
+                    if (obj_name == "http"
+                        && matches!(
+                            method.as_str(),
+                            "get" | "post" | "put" | "delete" | "request" | "server"
+                        ))
+                        || (obj_name == "net"
+                            && matches!(method.as_str(), "connect" | "listen"))
+                    {
+                        return true;
+                    }
+                }
                 self.expr_touches_network(object)
                     || args.iter().any(|a| self.expr_touches_network(&a.value))
             }

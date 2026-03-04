@@ -170,11 +170,28 @@ impl<'a> PrivacyPass<'a> {
                 }
             }
 
-            // Method calls — recurse into object and args
+            // Method calls — check for I/O sinks and logging, then recurse
             ExprKind::MethodCall {
-                object, args, ..
+                object, method, args, ..
             } => {
                 // Don't flag the object of .redact()/.hash()/.mask() — that's the SAFE path
+                // But DO check if this is a module-qualified I/O sink or logging function
+                if let ExprKind::Ident(obj_name) = &object.kind {
+                    // I/O sink check: secret/private data cannot be written to fs/http
+                    if is_module_io_sink(obj_name, method) {
+                        for arg in args {
+                            self.check_not_sensitive_raw(&arg.value, locals);
+                        }
+                    }
+                    // Module-qualified logging check (log.info, log.warn, etc.)
+                    if is_module_logging(obj_name, method) {
+                        for arg in args {
+                            self.check_not_sensitive_raw(&arg.value, locals);
+                        }
+                    }
+                }
+
+                // Existing: recurse into object and args
                 self.check_expr_privacy(object, locals);
                 for arg in args {
                     self.check_expr_privacy(&arg.value, locals);
@@ -456,6 +473,30 @@ impl<'a> PrivacyPass<'a> {
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
+
+/// Module-qualified functions that write data to external sinks.
+/// Secret and private types must not be passed as arguments to these.
+fn is_module_io_sink(module: &str, method: &str) -> bool {
+    matches!(
+        (module, method),
+        ("fs", "write_file") | ("fs", "write") | ("fs", "append") | ("fs", "copy") | ("fs", "rename")
+            | ("http", "post") | ("http", "put") | ("http", "delete")
+            | ("net", "connect")
+    )
+}
+
+/// Module-qualified logging functions.
+/// Private types must use .redact()/.hash() before being passed here.
+fn is_module_logging(module: &str, method: &str) -> bool {
+    matches!(
+        (module, method),
+        ("log", "info")
+            | ("log", "warn")
+            | ("log", "error")
+            | ("log", "debug")
+            | ("log", "fatal")
+    )
+}
 
 /// Functions that log/print output (where sensitive data must not appear raw).
 fn is_logging_function(name: &str) -> bool {
