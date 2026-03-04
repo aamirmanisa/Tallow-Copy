@@ -187,12 +187,12 @@ Plans:
   2. Agent health data (memory usage, request counts, uptime, goal completion rate) is accessible for dashboarding
   3. Every agent state transition is stored as an immutable event (event sourcing)
   4. Agents checkpoint to SQLite at configurable frequency, resume from last checkpoint after crash, use idempotency keys for external operations, and shut down gracefully with state persistence
-**Plans**: TBD
+**Plans**: 3 plans
 
 Plans:
-- [ ] 10-01: OpenTelemetry integration and LLM observability metrics
-- [ ] 10-02: Agent health dashboard data and event sourcing
-- [ ] 10-03: Checkpointing, crash recovery, idempotent operations, graceful shutdown
+- [ ] 10-01-PLAN.md — OTel-compatible span generation, LLM call metrics, event sourcing (append-only SQLite)
+- [ ] 10-02-PLAN.md — Agent health dashboard data, configurable checkpointing, crash recovery from checkpoint
+- [ ] 10-03-PLAN.md — Idempotent external operations (SHA-256 keys), graceful shutdown with state persistence (ctrlc)
 
 ## Progress
 
