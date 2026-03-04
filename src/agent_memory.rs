@@ -194,6 +194,32 @@ impl WorkingMemory {
     pub fn clear(&mut self) {
         self.items.clear();
     }
+
+    /// Store a key-value pair with explicit kind and importance.
+    pub fn store_with_kind(&mut self, key: &str, value: &str, kind: MemoryKind, importance: f64) {
+        if self.items.len() >= self.capacity {
+            self.items.pop_front(); // evict oldest
+        }
+        let now = chrono::Utc::now().to_rfc3339();
+        self.items.push_back(MemoryItem {
+            key: key.to_string(),
+            value: value.to_string(),
+            timestamp: now,
+            importance,
+            access_count: 0,
+            kind,
+        });
+    }
+
+    /// Access the raw items deque (for consolidation iteration).
+    pub fn items(&self) -> &VecDeque<MemoryItem> {
+        &self.items
+    }
+
+    /// Remove items by their keys (batch removal after consolidation).
+    pub fn remove_keys(&mut self, keys: &[String]) {
+        self.items.retain(|item| !keys.contains(&item.key));
+    }
 }
 
 // ── EpisodicMemory ────────────────────────────────────────────────────────────
@@ -726,6 +752,76 @@ impl Brain {
             config,
         })
     }
+
+    /// Consolidate working memory: transfer qualifying items to long-term stores.
+    ///
+    /// Items qualify for consolidation if `access_count >= 2` OR `importance >= 0.7`.
+    /// - Experience kind → episodic.record()
+    /// - Fact kind → semantic.store() (pipe-delimited "subject|predicate|object" or default triple)
+    /// - Procedure kind → procedural.store()
+    /// - General kind with high access/importance → episodic.record() (treated as experience)
+    pub fn consolidate(&mut self) -> Result<ConsolidationResult, String> {
+        let mut result = ConsolidationResult {
+            items_reviewed: 0,
+            to_episodic: 0,
+            to_semantic: 0,
+            to_procedural: 0,
+        };
+
+        let mut keys_to_remove = Vec::new();
+
+        for item in self.working.items() {
+            result.items_reviewed += 1;
+
+            // Only consolidate items that meet threshold
+            if item.access_count < 2 && item.importance < 0.7 {
+                continue;
+            }
+
+            match item.kind {
+                MemoryKind::Experience | MemoryKind::General => {
+                    self.episodic.record(&item.value)?;
+                    result.to_episodic += 1;
+                    keys_to_remove.push(item.key.clone());
+                }
+                MemoryKind::Fact => {
+                    // Try pipe-delimited "subject|predicate|object"
+                    let parts: Vec<&str> = item.value.splitn(3, '|').collect();
+                    if parts.len() == 3 {
+                        self.semantic.store(parts[0], parts[1], parts[2])?;
+                    } else {
+                        // Default triple: key "is" value
+                        self.semantic.store(&item.key, "is", &item.value)?;
+                    }
+                    result.to_semantic += 1;
+                    keys_to_remove.push(item.key.clone());
+                }
+                MemoryKind::Procedure => {
+                    self.procedural.store(
+                        &item.key,
+                        &item.value,
+                        "consolidated from working memory",
+                    )?;
+                    result.to_procedural += 1;
+                    keys_to_remove.push(item.key.clone());
+                }
+            }
+        }
+
+        // Remove consolidated items from working memory
+        self.working.remove_keys(&keys_to_remove);
+
+        Ok(result)
+    }
+}
+
+/// Result of a memory consolidation operation.
+#[derive(Debug, Clone)]
+pub struct ConsolidationResult {
+    pub items_reviewed: usize,
+    pub to_episodic: usize,
+    pub to_semantic: usize,
+    pub to_procedural: usize,
 }
 
 // ── BrainHandle ───────────────────────────────────────────────────────────────
