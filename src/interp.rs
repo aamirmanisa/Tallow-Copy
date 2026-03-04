@@ -1709,10 +1709,17 @@ impl Interpreter {
                     runtime.record_request();
                 }
                 let url = positional.first().map(|v| v.as_string()).unwrap_or_default();
+                let fetch_start = std::time::Instant::now();
                 return match ureq::get(&url).call() {
                     Ok(resp) => {
                         let status = resp.status().as_u16();
                         let body = resp.into_body().read_to_string().unwrap_or_default();
+                        // Auto-update emotional signals: success = status < 400
+                        if let Some(ref mut runtime) = self.agent_runtime {
+                            let duration_ms = fetch_start.elapsed().as_millis() as u64;
+                            let success = status < 400;
+                            runtime.record_operation_outcome(success, duration_ms, 5000);
+                        }
                         // Return a struct-like value with status, body, etc.
                         Ok(Value::Struct {
                             name: "Response".to_string(),
@@ -1723,7 +1730,14 @@ impl Interpreter {
                             ],
                         })
                     }
-                    Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                    Err(e) => {
+                        // Auto-update emotional signals on fetch failure
+                        if let Some(ref mut runtime) = self.agent_runtime {
+                            let duration_ms = fetch_start.elapsed().as_millis() as u64;
+                            runtime.record_operation_outcome(false, duration_ms, 5000);
+                        }
+                        Ok(Value::Err(Box::new(Value::String(e.to_string()))))
+                    }
                 };
             }
             "spawn_agent" => {
@@ -1879,6 +1893,120 @@ impl Interpreter {
                         ("__id".to_string(), Value::Int(id as i128)),
                     ],
                 });
+            }
+            // ── Emotional Signal Builtins ──────────────────────────────────
+            "agent_confidence" => {
+                return match &self.agent_runtime {
+                    Some(rt) => Ok(Value::Float(rt.emotional_state.confidence)),
+                    None => Err(RuntimeError::Error(
+                        "emotional signals only available in @agent_task functions".to_string(),
+                    )),
+                };
+            }
+            "agent_urgency" => {
+                return match &self.agent_runtime {
+                    Some(rt) => Ok(Value::Float(rt.emotional_state.urgency)),
+                    None => Err(RuntimeError::Error(
+                        "emotional signals only available in @agent_task functions".to_string(),
+                    )),
+                };
+            }
+            "agent_uncertainty" => {
+                return match &self.agent_runtime {
+                    Some(rt) => Ok(Value::Float(rt.emotional_state.uncertainty)),
+                    None => Err(RuntimeError::Error(
+                        "emotional signals only available in @agent_task functions".to_string(),
+                    )),
+                };
+            }
+            "agent_set_confidence" => {
+                if self.agent_runtime.is_none() {
+                    return Err(RuntimeError::Error(
+                        "emotional signals only available in @agent_task functions".to_string(),
+                    ));
+                }
+                let val = match positional.first() {
+                    Some(Value::Float(f)) => *f,
+                    Some(Value::Int(n)) => *n as f64,
+                    _ => return Err(RuntimeError::TypeError(
+                        "agent_set_confidence() requires a float argument".to_string(),
+                    )),
+                };
+                self.agent_runtime.as_mut().unwrap().emotional_state.confidence = val.clamp(0.0, 1.0);
+                return Ok(Value::Nil);
+            }
+            "agent_set_urgency" => {
+                if self.agent_runtime.is_none() {
+                    return Err(RuntimeError::Error(
+                        "emotional signals only available in @agent_task functions".to_string(),
+                    ));
+                }
+                let val = match positional.first() {
+                    Some(Value::Float(f)) => *f,
+                    Some(Value::Int(n)) => *n as f64,
+                    _ => return Err(RuntimeError::TypeError(
+                        "agent_set_urgency() requires a float argument".to_string(),
+                    )),
+                };
+                self.agent_runtime.as_mut().unwrap().emotional_state.urgency = val.clamp(0.0, 1.0);
+                return Ok(Value::Nil);
+            }
+            "agent_set_uncertainty" => {
+                if self.agent_runtime.is_none() {
+                    return Err(RuntimeError::Error(
+                        "emotional signals only available in @agent_task functions".to_string(),
+                    ));
+                }
+                let val = match positional.first() {
+                    Some(Value::Float(f)) => *f,
+                    Some(Value::Int(n)) => *n as f64,
+                    _ => return Err(RuntimeError::TypeError(
+                        "agent_set_uncertainty() requires a float argument".to_string(),
+                    )),
+                };
+                self.agent_runtime.as_mut().unwrap().emotional_state.uncertainty = val.clamp(0.0, 1.0);
+                return Ok(Value::Nil);
+            }
+            "agent_emotional_summary" => {
+                return match &self.agent_runtime {
+                    Some(rt) => {
+                        let (c, u, unc) = rt.emotional_state.summary();
+                        Ok(Value::Struct {
+                            name: "EmotionalSummary".to_string(),
+                            fields: vec![
+                                ("confidence".to_string(), Value::Float(c)),
+                                ("urgency".to_string(), Value::Float(u)),
+                                ("uncertainty".to_string(), Value::Float(unc)),
+                            ],
+                        })
+                    }
+                    None => Err(RuntimeError::Error(
+                        "emotional signals only available in @agent_task functions".to_string(),
+                    )),
+                };
+            }
+            "agent_telemetry" => {
+                return match &self.agent_runtime {
+                    Some(rt) => {
+                        let (c, u, unc) = rt.emotional_state.summary();
+                        Ok(Value::Struct {
+                            name: "AgentTelemetry".to_string(),
+                            fields: vec![
+                                ("agent_id".to_string(), Value::String(rt.agent_id.clone())),
+                                ("steps_executed".to_string(), Value::Int(rt.steps_executed as i128)),
+                                ("requests_used".to_string(), Value::Int(rt.budget.requests_used as i128)),
+                                ("memory_used".to_string(), Value::Int(rt.budget.memory_used_bytes as i128)),
+                                ("confidence".to_string(), Value::Float(c)),
+                                ("urgency".to_string(), Value::Float(u)),
+                                ("uncertainty".to_string(), Value::Float(unc)),
+                                ("is_alive".to_string(), Value::Bool(rt.is_alive())),
+                            ],
+                        })
+                    }
+                    None => Err(RuntimeError::Error(
+                        "agent_telemetry only available in @agent_task functions".to_string(),
+                    )),
+                };
             }
             "now" => {
                 // Return current unix timestamp in milliseconds
@@ -20210,6 +20338,165 @@ world
         );
         // Parent should have caught the error and continued
         assert!(output[0].starts_with("isolated:"), "Expected isolated error, got: {:?}", output);
+    }
+
+    // ── Emotional Signal Integration Tests ─────────────────────────────
+
+    #[test]
+    fn test_agent_emotional_default_confidence() {
+        // Agent reads default confidence (should be 0.5)
+        let (_, output) = run(
+            r#"@agent_task(
+                id: emo_agent,
+                timeout: 60.seconds,
+                can_write: false,
+                can_store: false
+            )
+            @legal(basis: .public_data, purpose: "test")
+            async fn emo_test() -> String {
+                let c = agent_confidence()
+                "{c}"
+            }
+            fn main() {
+                let r = emo_test().await
+                print(r)
+            }"#,
+        );
+        assert_eq!(output, vec!["0.5"]);
+    }
+
+    #[test]
+    fn test_agent_emotional_set_and_read() {
+        // Agent sets confidence, then reads it back
+        let (_, output) = run(
+            r#"@agent_task(
+                id: set_agent,
+                timeout: 60.seconds,
+                can_write: false,
+                can_store: false
+            )
+            @legal(basis: .public_data, purpose: "test")
+            async fn set_test() -> String {
+                agent_set_confidence(0.9)
+                agent_set_urgency(0.7)
+                agent_set_uncertainty(0.1)
+                let c = agent_confidence()
+                let u = agent_urgency()
+                let unc = agent_uncertainty()
+                "{c},{u},{unc}"
+            }
+            fn main() {
+                let r = set_test().await
+                print(r)
+            }"#,
+        );
+        assert_eq!(output, vec!["0.9,0.7,0.1"]);
+    }
+
+    #[test]
+    fn test_agent_emotional_summary_struct() {
+        // agent_emotional_summary() returns a struct with three fields
+        let (_, output) = run(
+            r#"@agent_task(
+                id: summary_agent,
+                timeout: 60.seconds,
+                can_write: false,
+                can_store: false
+            )
+            @legal(basis: .public_data, purpose: "test")
+            async fn summary_test() -> String {
+                agent_set_confidence(0.8)
+                let summary = agent_emotional_summary()
+                let c = summary.confidence
+                "{c}"
+            }
+            fn main() {
+                let r = summary_test().await
+                print(r)
+            }"#,
+        );
+        assert_eq!(output, vec!["0.8"]);
+    }
+
+    #[test]
+    fn test_agent_emotional_outside_agent_error() {
+        // Calling emotional signals outside agent context -> error
+        let result = run_result(
+            r#"fn main() {
+                let c = agent_confidence()
+                print(c)
+            }"#,
+        );
+        assert!(result.is_err());
+        let err_msg = result.unwrap_err().to_string();
+        assert!(
+            err_msg.contains("emotional signals only available in @agent_task functions"),
+            "Expected emotional signal error, got: {err_msg}"
+        );
+    }
+
+    #[test]
+    fn test_agent_emotional_telemetry() {
+        // agent_telemetry() returns struct with runtime stats + emotional signals
+        let (_, output) = run(
+            r#"@agent_task(
+                id: telemetry_agent,
+                timeout: 60.seconds,
+                can_write: false,
+                can_store: false
+            )
+            @legal(basis: .public_data, purpose: "test")
+            async fn tele_test() -> String {
+                let t = agent_telemetry()
+                let id = t.agent_id
+                let alive = t.is_alive
+                "{id},{alive}"
+            }
+            fn main() {
+                let r = tele_test().await
+                print(r)
+            }"#,
+        );
+        assert_eq!(output, vec!["telemetry_agent,true"]);
+    }
+
+    #[test]
+    fn test_agent_emotional_clamping_via_set() {
+        // Setting values outside [0,1] should clamp
+        let (_, output) = run(
+            r#"@agent_task(
+                id: clamp_agent,
+                timeout: 60.seconds,
+                can_write: false,
+                can_store: false
+            )
+            @legal(basis: .public_data, purpose: "test")
+            async fn clamp_test() -> String {
+                agent_set_confidence(5.0)
+                agent_set_urgency(-1.0)
+                let c = agent_confidence()
+                let u = agent_urgency()
+                "{c},{u}"
+            }
+            fn main() {
+                let r = clamp_test().await
+                print(r)
+            }"#,
+        );
+        assert_eq!(output, vec!["1,0"]);
+    }
+
+    #[test]
+    fn test_agent_emotional_all_setters_outside_agent() {
+        // All set/get functions should error outside agent context
+        for func in &["agent_set_confidence(0.5)", "agent_set_urgency(0.5)", "agent_set_uncertainty(0.5)",
+                       "agent_urgency()", "agent_uncertainty()", "agent_emotional_summary()", "agent_telemetry()"] {
+            let code = format!(r#"fn main() {{
+                let r = {func}
+            }}"#);
+            let result = run_result(&code);
+            assert!(result.is_err(), "Expected error for {func} outside agent context");
+        }
     }
 
     // ── Brain Memory Integration Tests ──────────────────────────────────
