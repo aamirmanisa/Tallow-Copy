@@ -2,6 +2,7 @@ use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 
 use nixe::agent_pass::AgentPass;
+use nixe::agent_safety_pass::AgentSafetyPass;
 use nixe::codegen::CodeGen;
 use nixe::interp::Interpreter;
 use nixe::legal_pass::LegalPass;
@@ -271,6 +272,9 @@ fn real_main() -> anyhow::Result<()> {
             // ── Phase 6: Agent Pass ─────────────────────────────────
             let agent_diags = AgentPass::new(&program).check();
 
+            // ── Phase 6.5: Agent Safety Pass (L1-L5 levels) ────────
+            let agent_safety_diags = AgentSafetyPass::new(&program, &env).check();
+
             // ── Phase 7: Stealth Pass ───────────────────────────────
             let stealth_diags = StealthPass::new(&program, &env).check();
 
@@ -286,6 +290,9 @@ fn real_main() -> anyhow::Result<()> {
                 all_diags.push(d);
             }
             for d in agent_diags.items {
+                all_diags.push(d);
+            }
+            for d in agent_safety_diags.items {
                 all_diags.push(d);
             }
             for d in stealth_diags.items {

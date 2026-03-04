@@ -1,4 +1,5 @@
 pub mod agent_pass;
+pub mod agent_safety_pass;
 pub mod browser;
 pub mod ast;
 pub mod codegen;
