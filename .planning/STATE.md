@@ -9,19 +9,19 @@ See: .planning/PROJECT.md (updated 2026-03-03)
 
 ## Current Position
 
-Phase: 8 of 10 (Agent Replication & Communication)
-Plan: 1 of 2 in current phase -- COMPLETE
-Status: Phase 8 Plan 01 complete, ready for Plan 02
-Last activity: 2026-03-04 -- Phase 8 Plan 01 complete (spawn_agent + crash isolation + 30 tests)
+Phase: 8 of 10 (Agent Replication & Communication) -- COMPLETE
+Plan: 2 of 2 in current phase -- COMPLETE
+Status: Phase 8 complete, ready for Phase 9
+Last activity: 2026-03-04 -- Phase 8 Plan 02 complete (channel infrastructure + encrypted messaging + 36 tests)
 
-Progress: [██████████████████████████] 80%
+Progress: [██████████████████████████████] 85%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 22
+- Total plans completed: 23
 - Average duration: 15min
-- Total execution time: 5.3 hours
+- Total execution time: 5.5 hours
 
 **By Phase:**
 
@@ -59,6 +59,7 @@ Progress: [███████████████████████
 | Phase 07 P02 | 34min | 2 tasks | 2 files |
 | Phase 07 P03 | 22min | 2 tasks | 4 files |
 | Phase 08 P01 | 11min | 2 tasks | 4 files |
+| Phase 08 P02 | 9min | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -176,6 +177,11 @@ Recent decisions affecting current work:
 - 08-01: Value::Err from child bail propagated directly (not wrapped in Value::Ok)
 - 08-01: Default spawn depth of 3 levels for new AgentRuntime (configurable via with_spawn_limits)
 - 08-01: CTR-mode SHA-256 encryption reused from browser/session.rs for channel messages
+- 08-02: Channel registry pattern: HashMap<u64, ChannelRef> with integer handles in Value::Struct matching BrainHandle pattern
+- 08-02: Single Channel object for both send/recv (not sender/receiver split) since interpreter is single-threaded
+- 08-02: Value serialization via serde_json with __type field for struct reconstruction
+- 08-02: E0900 restricts channel creation to orchestrator agents (can_spawn: true)
+- 08-02: generate_channel_secret() uses 32 random bytes for in-process (ML-KEM available for cross-process)
 
 ### Pending Todos
 
@@ -188,5 +194,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-03-04
-Stopped at: Completed 08-01-PLAN.md
+Stopped at: Completed 08-02-PLAN.md (Phase 8 complete)
 Resume file: None

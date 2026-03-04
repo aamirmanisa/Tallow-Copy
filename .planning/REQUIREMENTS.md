@@ -184,10 +184,10 @@ Requirements for v0.2 release. Each maps to roadmap phases.
 
 ### Agent — Communication
 
-- [ ] **AGCM-01**: Typed message channels between agents (Chan<T> extended for agent-to-agent)
-- [ ] **AGCM-02**: Peer-to-peer messaging within trust groups
-- [ ] **AGCM-03**: Orchestrator-mediated messaging between trust groups
-- [ ] **AGCM-04**: Message encryption (PQC) for cross-agent communication
+- [x] **AGCM-01**: Typed message channels between agents (Chan<T> extended for agent-to-agent)
+- [x] **AGCM-02**: Peer-to-peer messaging within trust groups
+- [x] **AGCM-03**: Orchestrator-mediated messaging between trust groups
+- [x] **AGCM-04**: Message encryption (PQC) for cross-agent communication
 
 ### Agent — Trust & Temporal Types
 
@@ -406,10 +406,10 @@ Deferred to future releases. Tracked but not in current roadmap.
 | AGSR-02 | Phase 8 | Complete |
 | AGSR-03 | Phase 8 | Complete |
 | AGSR-04 | Phase 8 | Complete |
-| AGCM-01 | Phase 8 | Pending |
-| AGCM-02 | Phase 8 | Pending |
-| AGCM-03 | Phase 8 | Pending |
-| AGCM-04 | Phase 8 | Pending |
+| AGCM-01 | Phase 8 | Complete |
+| AGCM-02 | Phase 8 | Complete |
+| AGCM-03 | Phase 8 | Complete |
+| AGCM-04 | Phase 8 | Complete |
 | AGEM-01 | Phase 9 | Pending |
 | AGEM-02 | Phase 9 | Pending |
 | AGEM-03 | Phase 9 | Pending |
