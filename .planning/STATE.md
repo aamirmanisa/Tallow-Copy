@@ -5,7 +5,7 @@
 See: .planning/PROJECT.md (updated 2026-03-03)
 
 **Core value:** Privacy, legal compliance, and AI safety enforced at compile time — not bolted on after.
-**Current focus:** Phase 7: Agent Memory & Reasoning
+**Current focus:** Phase 8: Agent Communication & Coordination
 
 ## Current Position
 
