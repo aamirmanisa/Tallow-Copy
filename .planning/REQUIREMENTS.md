@@ -135,9 +135,9 @@ Requirements for v0.2 release. Each maps to roadmap phases.
 
 ### Browser — Codegen
 
-- [ ] **BRCG-01**: Browser operations compile to native binary via LLVM codegen
+- [x] **BRCG-01**: Browser operations compile to native binary via LLVM codegen
 - [x] **BRCG-02**: Browser operations work in interpreter (tree-walking) mode
-- [ ] **BRCG-03**: fetch() stays HTTP-only; explicit browser.goto() for JS rendering
+- [x] **BRCG-03**: fetch() stays HTTP-only; explicit browser.goto() for JS rendering
 
 ### Agent — Autonomy Levels
 
@@ -367,9 +367,9 @@ Deferred to future releases. Tracked but not in current roadmap.
 | BRVS-05 | Phase 4 | Complete |
 | BRTD-02 | Phase 4 | Complete |
 | BRTD-03 | Phase 4 | Complete |
-| BRCG-01 | Phase 5 | Pending |
+| BRCG-01 | Phase 5 | Complete |
 | BRCG-02 | Phase 5 | Complete |
-| BRCG-03 | Phase 5 | Pending |
+| BRCG-03 | Phase 5 | Complete |
 | AGNT-01 | Phase 6 | Pending |
 | AGNT-02 | Phase 6 | Pending |
 | AGNT-03 | Phase 6 | Pending |

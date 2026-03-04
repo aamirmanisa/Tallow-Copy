@@ -10,18 +10,18 @@ See: .planning/PROJECT.md (updated 2026-03-03)
 ## Current Position
 
 Phase: 5 of 10 (Browser Codegen & Integration)
-Plan: 2 of 3 in current phase
-Status: In Progress
-Last activity: 2026-03-03 — Completed 05-02-PLAN.md (runtime shim + codegen FFI)
+Plan: 3 of 3 in current phase
+Status: Phase Complete
+Last activity: 2026-03-04 — Completed 05-03-PLAN.md (browser/fetch boundary + integration tests)
 
-Progress: [███████████████░░░░░] 50%
+Progress: [████████████████░░░░] 53%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 15
+- Total plans completed: 16
 - Average duration: 15min
-- Total execution time: 3.6 hours
+- Total execution time: 3.8 hours
 
 **By Phase:**
 
@@ -31,11 +31,11 @@ Progress: [███████████████░░░░░] 50%
 | 02-browser-core-interaction | 3/3 | 14min | 4.7min |
 | 03-browser-stealth-network | 3/3 | 47min | 15.7min |
 | 04-browser-sessions-pools-advanced | 4/5 | 98min | 24.5min |
-| 05-browser-codegen-integration | 2/3 | ~73min | ~36.5min |
+| 05-browser-codegen-integration | 3/3 | ~85min | ~28.3min |
 
 **Recent Trend:**
-- Last 5 plans: 26min, 26min, 25min, 35min, 38min
-- Trend: Increasing (codegen tasks are more complex)
+- Last 5 plans: 26min, 25min, 35min, 38min, 12min
+- Trend: Variable (integration/glue tasks faster than implementation)
 
 *Updated after each plan completion*
 | Phase 02 P01 | 4min | 2 tasks | 3 files |
@@ -49,6 +49,7 @@ Progress: [███████████████░░░░░] 50%
 | Phase 04 P03 | 26min | 2 tasks | 4 files |
 | Phase 04 P04 | 25min | 2 tasks | 6 files |
 | Phase 05 P02 | 38min | 2 tasks | 6 files |
+| Phase 05 P03 | 12min | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -121,6 +122,10 @@ Recent decisions affecting current work:
 - 05-02: Browser variable tracking checked BEFORE string/array method dispatch in codegen
 - 05-02: OnceLock global tokio runtime for async-to-sync bridging in runtime shim
 - 05-02: unsafe(no_mangle) required for Rust 2024 edition compatibility
+- 05-03: W0100 warning placed in legal_pass.rs (not typeck.rs) -- personal_data only available in @legal context
+- 05-03: Integration tests use parse_and_typecheck + compile_to_ir helpers matching codegen test patterns
+- 05-03: BrowserObject equality test replaced with Display format tests (Value has no PartialEq)
+- 05-03: Chrome parity test marked #[ignore] -- requires Chrome installation
 
 ### Pending Todos
 
@@ -132,6 +137,6 @@ None yet.
 
 ## Session Continuity
 
-Last session: 2026-03-03
-Stopped at: Completed 05-02-PLAN.md (runtime shim + codegen FFI)
+Last session: 2026-03-04
+Stopped at: Completed 05-03-PLAN.md (browser/fetch boundary + integration tests) — Phase 5 complete
 Resume file: None

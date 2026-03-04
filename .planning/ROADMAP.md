@@ -16,7 +16,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 2: Browser Core Interaction** - Page interaction, structured extraction, and headless/headful mode switching (completed 2026-03-03)
 - [x] **Phase 3: Browser Stealth & Network** - Anti-detection, network/WebSocket interception, and environment spoofing (completed 2026-03-03)
 - [x] **Phase 4: Browser Sessions, Pools & Advanced** - Session persistence, browser pools, accessibility, auth, CAPTCHA, visual testing, trace/debug (completed 2026-03-03)
-- [ ] **Phase 5: Browser Codegen & Integration** - Compile browser operations to native binary, interpreter support, fetch/browser boundary
+- [x] **Phase 5: Browser Codegen & Integration** - Compile browser operations to native binary, interpreter support, fetch/browser boundary (completed 2026-03-04)
 - [ ] **Phase 6: Agent Foundation** - Autonomy levels L1-L5, compile-time safety guarantees, trust/temporal types, constitutions
 - [ ] **Phase 7: Agent Memory & Reasoning** - Cognitive memory system (Brain struct), pluggable reasoning engine
 - [ ] **Phase 8: Agent Replication & Communication** - Self-replication with permission boundaries, typed message channels, mesh communication
@@ -109,7 +109,7 @@ Plans:
 Plans:
 - [x] 05-01-PLAN.md — Browser operations in interpreter (tree-walking) mode with BrowserObject Value variant and tokio block_on bridging
 - [x] 05-02-PLAN.md — Runtime shim staticlib with extern "C" browser/fetch wrappers, codegen LLVM IR emission, clang linking
-- [ ] 05-03-PLAN.md — fetch()/browser.goto() boundary enforcement, stdlib/browser.nx type stubs, integration tests
+- [x] 05-03-PLAN.md — fetch()/browser.goto() boundary enforcement, stdlib/browser.nx type stubs, integration tests
 
 ### Phase 6: Agent Foundation
 **Goal**: Developers can declare agents at five autonomy levels with compile-time safety guarantees, trust/temporal types, and hierarchical constitutions
@@ -208,7 +208,7 @@ Note: Phases 1-5 (Browser) and Phase 6 (Agent Foundation) are independent tracks
 | 2. Browser Core Interaction | 3/3 | Complete    | 2026-03-03 |
 | 3. Browser Stealth & Network | 3/3 | Complete    | 2026-03-03 |
 | 4. Browser Sessions, Pools & Advanced | 4/5 | In Progress | - |
-| 5. Browser Codegen & Integration | 2/3 | In Progress | - |
+| 5. Browser Codegen & Integration | 3/3 | Complete | 2026-03-04 |
 | 6. Agent Foundation | 0/5 | Not started | - |
 | 7. Agent Memory & Reasoning | 0/3 | Not started | - |
 | 8. Agent Replication & Communication | 0/2 | Not started | - |
