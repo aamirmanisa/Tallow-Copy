@@ -1008,6 +1008,12 @@ impl Brain {
         })
     }
 
+    /// Get the shared SQLite connection (same Rc used by all memory regions).
+    /// Used by EventStore and CheckpointStore for connection sharing.
+    pub fn db_connection(&self) -> Rc<RefCell<Connection>> {
+        Rc::clone(&self.episodic.db)
+    }
+
     /// Record a reasoning step, capping the chain at 1000 entries.
     pub fn record_reasoning_step(&mut self, step: ReasoningStep) {
         self.reasoning_chain.push(step);
