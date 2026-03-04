@@ -10,11 +10,11 @@ See: .planning/PROJECT.md (updated 2026-03-03)
 ## Current Position
 
 Phase: 9 of 10 (Agent Intelligence)
-Plan: 1 of 3 in current phase -- COMPLETE
-Status: Plan 09-01 complete, proceeding to Plan 09-02
-Last activity: 2026-03-04 -- Phase 9 Plan 01 complete (emotional signals with EMA + interpreter builtins + 21 tests)
+Plan: 2 of 3 in current phase -- COMPLETE
+Status: Plan 09-02 complete, proceeding to Plan 09-03
+Last activity: 2026-03-04 -- Phase 9 Plan 02 complete (continual learning: snapshots, quarantine, learn_function, strategy refinement)
 
-Progress: [████████████████████████████████] 88%
+Progress: [██████████████████████████████████] 92%
 
 ## Performance Metrics
 
@@ -61,6 +61,7 @@ Progress: [███████████████████████
 | Phase 08 P01 | 11min | 2 tasks | 4 files |
 | Phase 08 P02 | 9min | 2 tasks | 3 files |
 | Phase 09 P01 | 9min | 2 tasks | 2 files |
+| Phase 09 P02 | 25min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -189,6 +190,12 @@ Recent decisions affecting current work:
 - 09-01: fetch auto-update: success=status<400, expected_ms=5000 default
 - 09-01: Set functions clamp to [0.0, 1.0] silently (no error on out-of-range)
 - 09-01: agent_telemetry() returns combined struct with runtime stats + emotional signals
+- 09-02: Table-copy (CREATE TABLE AS SELECT) for memory snapshots -- simple, atomic, no WAL complexity
+- 09-02: Quarantine via integer column with ALTER TABLE migration for backward compatibility
+- 09-02: learn_function rejects struct/enum/type_alias/impl -- only fn and const allowed
+- 09-02: Learned functions execute in Env::new() -- complete isolation from outer scope
+- 09-02: Strategy refinement uses record_outcome repeated N times for proportional confidence decay
+- 09-02: Outcome history infers success/failure from content keywords (success/ok vs fail/error)
 
 ### Pending Todos
 
@@ -201,5 +208,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-03-04
-Stopped at: Completed 09-01-PLAN.md
+Stopped at: Completed 09-02-PLAN.md
 Resume file: None

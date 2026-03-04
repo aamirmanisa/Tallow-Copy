@@ -212,11 +212,11 @@ Requirements for v0.2 release. Each maps to roadmap phases.
 
 ### Agent — Learning
 
-- [ ] **AGLR-01**: Skill accumulation — agents save learned functions to procedural memory
-- [ ] **AGLR-02**: Strategy refinement — agents adjust approach based on outcome history
-- [ ] **AGLR-03**: Memory rollback — revert to previous memory snapshot
-- [ ] **AGLR-04**: Memory quarantine — flag suspect memories for human review
-- [ ] **AGLR-05**: Sandboxed extension — agents can create new functions but NOT modify types
+- [x] **AGLR-01**: Skill accumulation — agents save learned functions to procedural memory
+- [x] **AGLR-02**: Strategy refinement — agents adjust approach based on outcome history
+- [x] **AGLR-03**: Memory rollback — revert to previous memory snapshot
+- [x] **AGLR-04**: Memory quarantine — flag suspect memories for human review
+- [x] **AGLR-05**: Sandboxed extension — agents can create new functions but NOT modify types
 
 ### Agent — LLM Integration
 
@@ -414,11 +414,11 @@ Deferred to future releases. Tracked but not in current roadmap.
 | AGEM-02 | Phase 9 | Complete |
 | AGEM-03 | Phase 9 | Complete |
 | AGEM-04 | Phase 9 | Complete |
-| AGLR-01 | Phase 9 | Pending |
-| AGLR-02 | Phase 9 | Pending |
-| AGLR-03 | Phase 9 | Pending |
-| AGLR-04 | Phase 9 | Pending |
-| AGLR-05 | Phase 9 | Pending |
+| AGLR-01 | Phase 9 | Complete |
+| AGLR-02 | Phase 9 | Complete |
+| AGLR-03 | Phase 9 | Complete |
+| AGLR-04 | Phase 9 | Complete |
+| AGLR-05 | Phase 9 | Complete |
 | AGLI-01 | Phase 9 | Pending |
 | AGLI-02 | Phase 9 | Pending |
 | AGLI-03 | Phase 9 | Pending |
