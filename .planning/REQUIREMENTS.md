@@ -191,10 +191,10 @@ Requirements for v0.2 release. Each maps to roadmap phases.
 
 ### Agent — Trust & Temporal Types
 
-- [ ] **AGTT-01**: Trusted<T> and Unverified<T> type wrappers (compile-time enforcement)
-- [ ] **AGTT-02**: .verify() method converts Unverified<T> → Trusted<T> (requires explicit check)
-- [ ] **AGTT-03**: Fresh<T, Duration> — value expires after duration, compiler prevents stale use
-- [ ] **AGTT-04**: Runtime trust scores between agent pairs (adjustable based on behavior)
+- [x] **AGTT-01**: Trusted<T> and Unverified<T> type wrappers (compile-time enforcement)
+- [x] **AGTT-02**: .verify() method converts Unverified<T> → Trusted<T> (requires explicit check)
+- [x] **AGTT-03**: Fresh<T, Duration> — value expires after duration, compiler prevents stale use
+- [x] **AGTT-04**: Runtime trust scores between agent pairs (adjustable based on behavior)
 
 ### Agent — Constitution
 
@@ -383,10 +383,10 @@ Deferred to future releases. Tracked but not in current roadmap.
 | AGSF-06 | Phase 6 | Pending |
 | AGSF-07 | Phase 6 | Pending |
 | AGSF-08 | Phase 6 | Pending |
-| AGTT-01 | Phase 6 | Pending |
-| AGTT-02 | Phase 6 | Pending |
-| AGTT-03 | Phase 6 | Pending |
-| AGTT-04 | Phase 6 | Pending |
+| AGTT-01 | Phase 6 Plan 3 | Complete |
+| AGTT-02 | Phase 6 Plan 3 | Complete |
+| AGTT-03 | Phase 6 Plan 3 | Complete |
+| AGTT-04 | Phase 6 Plan 3 | Complete |
 | AGCO-01 | Phase 6 | Pending |
 | AGCO-02 | Phase 6 | Pending |
 | AGCO-03 | Phase 6 | Pending |
