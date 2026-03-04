@@ -5,15 +5,26 @@
 //! - Human checkpoint pausing
 //! - Resource budget tracking with enforcement
 //! - Runtime trust score tracking between agent pairs
+//! - OTel-compatible span emission and event sourcing
 //!
 //! Not all safety can be checked at compile time. Runtime safety ensures agents
 //! don't run forever, don't consume unbounded resources, and can be paused for
 //! human review. Trust scores let agents build and adjust reputation with each
-//! other at runtime.
+//! other at runtime. OTel spans enable production observability via any
+//! OTLP-compatible trace viewer.
 
 use std::time::{Duration, Instant};
 
+use crate::agent_observability::{
+    AgentEvent, EventStore, OtelSpan, SpanBuffer, SpanKind, SpanStatus,
+    generate_span_id, generate_trace_id,
+};
 use crate::agent_safety_pass::TrustScoreRegistry;
+
+/// Current time as ISO 8601 string.
+fn chrono_now_iso() -> String {
+    chrono::Utc::now().to_rfc3339()
+}
 
 // ── EmotionalState ──────────────────────────────────────────────────────────
 
@@ -317,6 +328,8 @@ pub struct LlmCostTracker {
     pub total_cost_usd: f64,
     pub budget_usd: Option<f64>,
     pub calls: u32,
+    pub cache_hits: u32,
+    pub cache_misses: u32,
 }
 
 impl LlmCostTracker {
@@ -328,6 +341,8 @@ impl LlmCostTracker {
             total_cost_usd: 0.0,
             budget_usd: budget,
             calls: 0,
+            cache_hits: 0,
+            cache_misses: 0,
         }
     }
 
@@ -365,6 +380,26 @@ impl LlmCostTracker {
             self.calls,
             self.budget_remaining(),
         )
+    }
+
+    /// Record a cache hit (LLM response served from cache).
+    pub fn record_cache_hit(&mut self) {
+        self.cache_hits += 1;
+    }
+
+    /// Record a cache miss (LLM response required fresh inference).
+    pub fn record_cache_miss(&mut self) {
+        self.cache_misses += 1;
+    }
+
+    /// Cache hit rate as fraction [0.0, 1.0]. Returns 0.0 if no cache lookups recorded.
+    pub fn cache_hit_rate(&self) -> f64 {
+        let total = self.cache_hits + self.cache_misses;
+        if total == 0 {
+            0.0
+        } else {
+            self.cache_hits as f64 / total as f64
+        }
     }
 }
 
@@ -424,6 +459,16 @@ pub struct AgentRuntime {
     pub llm_cost_tracker: LlmCostTracker,
     /// LLM policy for this agent (from annotation), determining inference routing.
     pub llm_policy: Option<crate::agent_reasoning::LlmPolicy>,
+    /// OTel trace ID for this agent execution (32 hex chars, propagated to children).
+    pub current_trace_id: String,
+    /// Current span ID (16 hex chars, updated per step).
+    pub current_span_id: String,
+    /// Buffered OTel spans for batch export.
+    pub span_buffer: SpanBuffer,
+    /// Optional event store for append-only event sourcing.
+    pub event_store: Option<EventStore>,
+    /// Monotonic event sequence counter.
+    pub event_sequence: u64,
 }
 
 impl AgentRuntime {
@@ -451,6 +496,11 @@ impl AgentRuntime {
             uncertainty_checkpoint_threshold: None, // Disabled unless agent sets it
             llm_cost_tracker: LlmCostTracker::new(None),
             llm_policy: None,
+            current_trace_id: generate_trace_id(),
+            current_span_id: generate_span_id(),
+            span_buffer: SpanBuffer::new(),
+            event_store: None,
+            event_sequence: 0,
         }
     }
 
@@ -481,6 +531,11 @@ impl AgentRuntime {
             uncertainty_checkpoint_threshold: None,
             llm_cost_tracker: LlmCostTracker::new(None),
             llm_policy: None,
+            current_trace_id: generate_trace_id(),
+            current_span_id: generate_span_id(),
+            span_buffer: SpanBuffer::new(),
+            event_store: None,
+            event_sequence: 0,
         }
     }
 
@@ -505,6 +560,160 @@ impl AgentRuntime {
     pub fn record_spawn(&mut self) {
         self.remaining_spawn_depth = self.remaining_spawn_depth.saturating_sub(1);
         self.total_agents_spawned += 1;
+    }
+
+    /// Set the event store and initialize sequence from DB max.
+    pub fn set_event_store(&mut self, store: EventStore) {
+        if let Ok(max_seq) = store.get_max_sequence(&self.agent_id) {
+            self.event_sequence = max_seq;
+        }
+        self.event_store = Some(store);
+    }
+
+    /// Increment and return the next monotonic event sequence number.
+    pub fn next_event_sequence(&mut self) -> u64 {
+        self.event_sequence += 1;
+        self.event_sequence
+    }
+
+    /// Begin a new step span. Saves current span_id as parent, generates new span_id.
+    /// Records "step_started" event to event store if available.
+    /// Returns the new span_id.
+    pub fn begin_step_span(&mut self) -> String {
+        let parent_span_id = self.current_span_id.clone();
+        let new_span_id = generate_span_id();
+        self.current_span_id = new_span_id.clone();
+
+        // Record event
+        if self.event_store.is_some() {
+            let seq = self.next_event_sequence();
+            let event = AgentEvent {
+                agent_id: self.agent_id.clone(),
+                sequence: seq,
+                timestamp: chrono_now_iso(),
+                event_type: "step_started".to_string(),
+                payload: serde_json::json!({
+                    "step": self.steps_executed,
+                    "parent_span_id": parent_span_id
+                })
+                .to_string(),
+                trace_id: Some(self.current_trace_id.clone()),
+                span_id: Some(new_span_id.clone()),
+            };
+            if let Some(ref store) = self.event_store {
+                let _ = store.append(&event);
+            }
+        }
+
+        new_span_id
+    }
+
+    /// End the current step span with status, push to span_buffer, record event.
+    pub fn end_step_span(&mut self, status_code: u32, status_message: &str) {
+        let status = match status_code {
+            1 => SpanStatus::ok(),
+            2 => SpanStatus::error(status_message),
+            _ => SpanStatus::unset(),
+        };
+
+        let mut span = OtelSpan::new(
+            &self.current_trace_id,
+            None, // parent handled via trace context
+            &format!("agent.step.{}", self.steps_executed),
+            SpanKind::Internal,
+        );
+        // Override span_id to match the one from begin_step_span
+        span.span_id = self.current_span_id.clone();
+        span.add_attribute("agent.id", serde_json::json!(&self.agent_id));
+        span.add_attribute("agent.steps_executed", serde_json::json!(self.steps_executed));
+        span.add_attribute("agent.confidence", serde_json::json!(self.emotional_state.confidence));
+        span.add_attribute("agent.requests_used", serde_json::json!(self.budget.requests_used));
+        span.end(status);
+
+        self.span_buffer.push(span);
+
+        // Record event
+        if self.event_store.is_some() {
+            let seq = self.next_event_sequence();
+            let event = AgentEvent {
+                agent_id: self.agent_id.clone(),
+                sequence: seq,
+                timestamp: chrono_now_iso(),
+                event_type: "step_completed".to_string(),
+                payload: serde_json::json!({
+                    "steps_executed": self.steps_executed,
+                    "confidence": self.emotional_state.confidence,
+                    "requests_used": self.budget.requests_used,
+                    "status_code": status_code,
+                    "status_message": status_message
+                })
+                .to_string(),
+                trace_id: Some(self.current_trace_id.clone()),
+                span_id: Some(self.current_span_id.clone()),
+            };
+            if let Some(ref store) = self.event_store {
+                let _ = store.append(&event);
+            }
+        }
+    }
+
+    /// Record an LLM call as a Client-kind child span with metrics attributes.
+    pub fn record_llm_span(
+        &mut self,
+        model: &str,
+        input_tokens: u64,
+        output_tokens: u64,
+        latency_ms: u64,
+        cost_usd: f64,
+        cache_hit: bool,
+    ) {
+        let mut span = OtelSpan::new(
+            &self.current_trace_id,
+            Some(&self.current_span_id),
+            "llm.call",
+            SpanKind::Client,
+        );
+        span.add_attribute("llm.model", serde_json::json!(model));
+        span.add_attribute("llm.input_tokens", serde_json::json!(input_tokens));
+        span.add_attribute("llm.output_tokens", serde_json::json!(output_tokens));
+        span.add_attribute("llm.latency_ms", serde_json::json!(latency_ms));
+        span.add_attribute("llm.cost_usd", serde_json::json!(cost_usd));
+        span.add_attribute("llm.cache_hit", serde_json::json!(cache_hit));
+        span.end(SpanStatus::ok());
+
+        self.span_buffer.push(span);
+
+        // Record event
+        if self.event_store.is_some() {
+            let seq = self.next_event_sequence();
+            let event = AgentEvent {
+                agent_id: self.agent_id.clone(),
+                sequence: seq,
+                timestamp: chrono_now_iso(),
+                event_type: "llm_call".to_string(),
+                payload: serde_json::json!({
+                    "model": model,
+                    "input_tokens": input_tokens,
+                    "output_tokens": output_tokens,
+                    "latency_ms": latency_ms,
+                    "cost_usd": cost_usd,
+                    "cache_hit": cache_hit
+                })
+                .to_string(),
+                trace_id: Some(self.current_trace_id.clone()),
+                span_id: Some(self.current_span_id.clone()),
+            };
+            if let Some(ref store) = self.event_store {
+                let _ = store.append(&event);
+            }
+        }
+    }
+
+    /// Inherit parent's trace context for child agent trace correlation.
+    pub fn with_trace_context(mut self, trace_id: String, parent_span_id: String) -> Self {
+        self.current_trace_id = trace_id;
+        self.current_span_id = parent_span_id;
+        self
     }
 
     /// Called before each agent step. Returns the action to take.
@@ -556,6 +765,11 @@ impl AgentRuntime {
                 self.steps_since_checkpoint = 0;
                 return Ok(StepAction::PauseForHumanCheckpoint);
             }
+        }
+
+        // Emit step span if event store is available
+        if self.event_store.is_some() {
+            self.begin_step_span();
         }
 
         Ok(StepAction::Continue)
@@ -1337,5 +1551,209 @@ mod tests {
         assert_eq!(rt.llm_cost_tracker.calls, 0);
         assert_eq!(rt.llm_cost_tracker.total_input_tokens, 0);
         assert!(!rt.llm_cost_tracker.is_over_budget());
+    }
+
+    // ── Cache Hit Tracking ──────────────────────────────────────────────
+
+    #[test]
+    fn cache_hit_rate_returns_zero_when_no_calls() {
+        let tracker = LlmCostTracker::new(None);
+        assert!((tracker.cache_hit_rate() - 0.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn cache_hit_rate_returns_correct_ratio() {
+        let mut tracker = LlmCostTracker::new(None);
+        tracker.record_cache_hit();
+        tracker.record_cache_hit();
+        tracker.record_cache_hit();
+        tracker.record_cache_miss();
+        // 3 hits / 4 total = 0.75
+        assert!((tracker.cache_hit_rate() - 0.75).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn cache_hit_rate_all_hits() {
+        let mut tracker = LlmCostTracker::new(None);
+        tracker.record_cache_hit();
+        tracker.record_cache_hit();
+        assert!((tracker.cache_hit_rate() - 1.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn cache_hit_rate_all_misses() {
+        let mut tracker = LlmCostTracker::new(None);
+        tracker.record_cache_miss();
+        tracker.record_cache_miss();
+        assert!((tracker.cache_hit_rate() - 0.0).abs() < f64::EPSILON);
+    }
+
+    // ── OTel Trace Context on AgentRuntime ──────────────────────────────
+
+    #[test]
+    fn runtime_new_creates_trace_and_span_ids() {
+        let rt = make_runtime(None, None, None, None);
+        assert_eq!(rt.current_trace_id.len(), 32);
+        assert!(rt.current_trace_id.chars().all(|c| c.is_ascii_hexdigit()));
+        assert_eq!(rt.current_span_id.len(), 16);
+        assert!(rt.current_span_id.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn next_event_sequence_is_monotonic() {
+        let mut rt = make_runtime(None, None, None, None);
+        assert_eq!(rt.event_sequence, 0);
+        assert_eq!(rt.next_event_sequence(), 1);
+        assert_eq!(rt.next_event_sequence(), 2);
+        assert_eq!(rt.next_event_sequence(), 3);
+    }
+
+    #[test]
+    fn with_trace_context_propagates_parent_ids() {
+        let rt = make_runtime(None, None, None, None);
+        let parent_trace = "aabbccdd11223344aabbccdd11223344".to_string();
+        let parent_span = "1122334455667788".to_string();
+        let child_rt = rt.with_trace_context(parent_trace.clone(), parent_span.clone());
+        assert_eq!(child_rt.current_trace_id, parent_trace);
+        assert_eq!(child_rt.current_span_id, parent_span);
+    }
+
+    #[test]
+    fn begin_step_span_with_event_store() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        use rusqlite::Connection;
+        use crate::agent_observability::EventStore;
+
+        let mut rt = make_runtime(None, None, None, None);
+        let conn = Connection::open_in_memory().unwrap();
+        let shared = Rc::new(RefCell::new(conn));
+        let store = EventStore::new(shared).unwrap();
+        rt.set_event_store(store);
+
+        let old_span = rt.current_span_id.clone();
+        let new_span = rt.begin_step_span();
+
+        // Span ID should have changed
+        assert_ne!(new_span, old_span);
+        assert_eq!(rt.current_span_id, new_span);
+
+        // Event should have been recorded
+        assert_eq!(rt.event_sequence, 1);
+    }
+
+    #[test]
+    fn end_step_span_pushes_to_buffer() {
+        let mut rt = make_runtime(None, None, None, None);
+        assert_eq!(rt.span_buffer.len(), 0);
+        rt.end_step_span(1, "");
+        assert_eq!(rt.span_buffer.len(), 1);
+    }
+
+    #[test]
+    fn end_step_span_records_event_with_payload() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        use rusqlite::Connection;
+        use crate::agent_observability::EventStore;
+
+        let mut rt = make_runtime(None, None, None, None);
+        let conn = Connection::open_in_memory().unwrap();
+        let shared = Rc::new(RefCell::new(conn));
+        let store = EventStore::new(Rc::clone(&shared)).unwrap();
+        rt.set_event_store(store);
+
+        rt.begin_step_span();
+        rt.end_step_span(1, "");
+
+        // Should have 2 events: step_started + step_completed
+        let query_store = EventStore::new(shared).unwrap();
+        let events = query_store.query_events("test_agent", 0).unwrap();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].event_type, "step_started");
+        assert_eq!(events[1].event_type, "step_completed");
+
+        // step_completed payload should have expected fields
+        let payload: serde_json::Value = serde_json::from_str(&events[1].payload).unwrap();
+        assert!(payload.get("steps_executed").is_some());
+        assert!(payload.get("confidence").is_some());
+        assert!(payload.get("requests_used").is_some());
+    }
+
+    #[test]
+    fn record_llm_span_creates_client_span() {
+        let mut rt = make_runtime(None, None, None, None);
+        rt.record_llm_span("gpt-4o", 100, 50, 500, 0.001, false);
+
+        assert_eq!(rt.span_buffer.len(), 1);
+        let spans = rt.span_buffer.drain();
+        let span_json = spans[0].to_otlp_json();
+        assert_eq!(span_json["kind"], 3); // Client
+        assert_eq!(span_json["name"], "llm.call");
+
+        // Check LLM-specific attributes
+        let attrs = span_json["attributes"].as_array().unwrap();
+        let attr_keys: Vec<&str> = attrs.iter()
+            .map(|a| a["key"].as_str().unwrap())
+            .collect();
+        assert!(attr_keys.contains(&"llm.model"));
+        assert!(attr_keys.contains(&"llm.input_tokens"));
+        assert!(attr_keys.contains(&"llm.output_tokens"));
+        assert!(attr_keys.contains(&"llm.latency_ms"));
+        assert!(attr_keys.contains(&"llm.cost_usd"));
+        assert!(attr_keys.contains(&"llm.cache_hit"));
+    }
+
+    #[test]
+    fn set_event_store_initializes_sequence_from_db() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        use rusqlite::Connection;
+        use crate::agent_observability::{EventStore, AgentEvent};
+
+        let conn = Connection::open_in_memory().unwrap();
+        let shared = Rc::new(RefCell::new(conn));
+        let store = EventStore::new(Rc::clone(&shared)).unwrap();
+
+        // Pre-populate some events
+        let event = AgentEvent {
+            agent_id: "test_agent".to_string(),
+            sequence: 42,
+            timestamp: "2026-03-04T12:00:00Z".to_string(),
+            event_type: "old_event".to_string(),
+            payload: "{}".to_string(),
+            trace_id: None,
+            span_id: None,
+        };
+        store.append(&event).unwrap();
+
+        // Now create runtime and set event store — sequence should recover
+        let mut rt = make_runtime(None, None, None, None);
+        let store2 = EventStore::new(shared).unwrap();
+        rt.set_event_store(store2);
+        assert_eq!(rt.event_sequence, 42);
+
+        // Next sequence should be 43
+        assert_eq!(rt.next_event_sequence(), 43);
+    }
+
+    #[test]
+    fn pre_step_emits_span_when_event_store_set() {
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        use rusqlite::Connection;
+        use crate::agent_observability::EventStore;
+
+        let mut rt = make_runtime(None, None, None, None);
+        let conn = Connection::open_in_memory().unwrap();
+        let shared = Rc::new(RefCell::new(conn));
+        let store = EventStore::new(shared).unwrap();
+        rt.set_event_store(store);
+
+        let result = rt.pre_step();
+        assert_eq!(result.unwrap(), StepAction::Continue);
+
+        // Should have recorded a step_started event
+        assert!(rt.event_sequence > 0, "event_sequence should be > 0 after pre_step with event store");
     }
 }
