@@ -141,11 +141,11 @@ Requirements for v0.2 release. Each maps to roadmap phases.
 
 ### Agent — Autonomy Levels
 
-- [ ] **AGNT-01**: L1 (Tool) — agent executes single function call, returns immediately
-- [ ] **AGNT-02**: L2 (Script) — agent follows fixed sequence of steps
-- [ ] **AGNT-03**: L3 (Reactive) — agent chooses between predefined actions based on input
-- [ ] **AGNT-04**: L4 (Autonomous) — agent plans, executes, and adapts with bounded resources
-- [ ] **AGNT-05**: L5 (Self-directed) — agent sets own sub-goals within constitutional bounds
+- [x] **AGNT-01**: L1 (Tool) — agent executes single function call, returns immediately
+- [x] **AGNT-02**: L2 (Script) — agent follows fixed sequence of steps
+- [x] **AGNT-03**: L3 (Reactive) — agent chooses between predefined actions based on input
+- [x] **AGNT-04**: L4 (Autonomous) — agent plans, executes, and adapts with bounded resources
+- [x] **AGNT-05**: L5 (Self-directed) — agent sets own sub-goals within constitutional bounds
 
 ### Agent — Cognitive Memory
 
@@ -370,11 +370,11 @@ Deferred to future releases. Tracked but not in current roadmap.
 | BRCG-01 | Phase 5 | Complete |
 | BRCG-02 | Phase 5 | Complete |
 | BRCG-03 | Phase 5 | Complete |
-| AGNT-01 | Phase 6 | Pending |
-| AGNT-02 | Phase 6 | Pending |
-| AGNT-03 | Phase 6 | Pending |
-| AGNT-04 | Phase 6 | Pending |
-| AGNT-05 | Phase 6 | Pending |
+| AGNT-01 | Phase 6 | Complete |
+| AGNT-02 | Phase 6 | Complete |
+| AGNT-03 | Phase 6 | Complete |
+| AGNT-04 | Phase 6 | Complete |
+| AGNT-05 | Phase 6 | Complete |
 | AGSF-01 | Phase 6 | Pending |
 | AGSF-02 | Phase 6 | Pending |
 | AGSF-03 | Phase 6 | Pending |

@@ -10,18 +10,18 @@ See: .planning/PROJECT.md (updated 2026-03-03)
 ## Current Position
 
 Phase: 6 of 10 (Agent Foundation)
-Plan: 0 of 5 in current phase
-Status: Planned (5 plans, 3 waves, verification passed)
-Last activity: 2026-03-04 — Phase 6 planned with research + verification
+Plan: 1 of 5 in current phase
+Status: Executing (plan 01 complete, 4 remaining)
+Last activity: 2026-03-04 — Completed 06-01: Agent Autonomy Levels (L1-L5)
 
-Progress: [████████████████░░░░] 53%
+Progress: [█████████████████░░░] 57%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 16
+- Total plans completed: 17
 - Average duration: 15min
-- Total execution time: 3.8 hours
+- Total execution time: 4.1 hours
 
 **By Phase:**
 
@@ -50,6 +50,7 @@ Progress: [████████████████░░░░] 53%
 | Phase 04 P04 | 25min | 2 tasks | 6 files |
 | Phase 05 P02 | 38min | 2 tasks | 6 files |
 | Phase 05 P03 | 12min | 2 tasks | 3 files |
+| Phase 06 P01 | 17min | 2 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -126,6 +127,10 @@ Recent decisions affecting current work:
 - 05-03: Integration tests use parse_and_typecheck + compile_to_ir helpers matching codegen test patterns
 - 05-03: BrowserObject equality test replaced with Display format tests (Value has no PartialEq)
 - 05-03: Chrome parity test marked #[ignore] -- requires Chrome installation
+- 06-01: Default level L3 (Reactive) when no level: specified -- backward compatible with existing @agent_task code
+- 06-01: Level capabilities act as ceiling -- explicit annotation can restrict further but never exceed
+- 06-01: Dual-pass design: AgentPass handles boolean permissions, AgentSafetyPass handles level capability validation
+- 06-01: External operation detection covers fetch, connect, listen, bind, write_file, create_file, delete_file, read_file, mkdir, remove_dir, spawn, spawn_agent, parallel_map + method variants
 
 ### Pending Todos
 
@@ -138,5 +143,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-03-04
-Stopped at: Phase 6 planned — 5 plans, 3 waves, verification passed. Ready for /gsd:execute-phase 6
+Stopped at: Completed 06-01-PLAN.md (Agent Autonomy Levels)
 Resume file: None
