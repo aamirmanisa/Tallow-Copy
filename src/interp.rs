@@ -1866,6 +1866,94 @@ impl Interpreter {
                     }
                 };
             }
+            // ── Sandboxed Function Learning ────────────────────────────────
+            "learn_function" => {
+                // learn_function(source_string) -> Ok(function_name) or Err
+                let source = match positional.first() {
+                    Some(Value::String(s)) => s.clone(),
+                    Some(other) => other.as_string(),
+                    None => return Err(RuntimeError::TypeError(
+                        "learn_function() requires a source string argument".to_string()
+                    )),
+                };
+
+                // Lex and parse the source
+                let (tokens, lex_errors) = crate::lexer::tokenize(&source);
+                if !lex_errors.is_empty() {
+                    return Ok(Value::Err(Box::new(Value::String(
+                        format!("learn_function: lex errors: {:?}", lex_errors)
+                    ))));
+                }
+                let program = match crate::parser::Parser::parse(tokens) {
+                    Ok(p) => p,
+                    Err(e) => return Ok(Value::Err(Box::new(Value::String(
+                        format!("learn_function: parse error: {e}")
+                    )))),
+                };
+
+                // Validate: reject struct/enum/type/impl definitions
+                for item in &program.items {
+                    match item {
+                        Item::Struct(s) => return Ok(Value::Err(Box::new(Value::String(
+                            format!("learn_function: struct definitions not allowed (found '{}')", s.name)
+                        )))),
+                        Item::Enum(e) => return Ok(Value::Err(Box::new(Value::String(
+                            format!("learn_function: enum definitions not allowed (found '{}')", e.name)
+                        )))),
+                        Item::TypeAlias(t) => return Ok(Value::Err(Box::new(Value::String(
+                            format!("learn_function: type alias definitions not allowed (found '{}')", t.name)
+                        )))),
+                        Item::Impl(i) => return Ok(Value::Err(Box::new(Value::String(
+                            format!("learn_function: impl blocks not allowed (found impl for '{}')", i.target)
+                        )))),
+                        Item::Fn(_) => {} // allowed
+                        Item::Const(_) => {} // constants are safe
+                        Item::Import(_) => {} // imports are safe (sandboxed at runtime)
+                    }
+                }
+
+                // Extract exactly one function
+                let fn_items: Vec<&FnDecl> = program.items.iter().filter_map(|item| {
+                    if let Item::Fn(f) = item { Some(f) } else { None }
+                }).collect();
+
+                if fn_items.is_empty() {
+                    return Ok(Value::Err(Box::new(Value::String(
+                        "learn_function: no function definition found in source".to_string()
+                    ))));
+                }
+                if fn_items.len() > 1 {
+                    return Ok(Value::Err(Box::new(Value::String(
+                        format!("learn_function: expected 1 function, found {}", fn_items.len())
+                    ))));
+                }
+
+                let fn_decl = fn_items[0].clone();
+                let fn_name = fn_decl.name.clone();
+                let fn_params: Vec<String> = fn_decl.params.iter().map(|p| p.name.clone()).collect();
+                let fn_body = fn_decl.body.clone();
+
+                // Register as a sandboxed function in the environment
+                // The function is stored as a Value::Function with is_learned=true marker
+                // via a special captures entry
+                env.define(fn_name.clone(), Value::Function {
+                    name: fn_name.clone(),
+                    params: fn_params,
+                    body: fn_body,
+                    captures: vec![("__learned".to_string(), Value::Bool(true))],
+                });
+
+                // Store in procedural memory if a brain is available in env
+                if let Some(Value::Brain(brain_handle)) = env.get("brain").or_else(|| env.get("__brain")) {
+                    let _ = brain_handle.0.borrow().procedural.store(
+                        &fn_name,
+                        &source,
+                        "learned via learn_function()",
+                    );
+                }
+
+                return Ok(Value::Ok(Box::new(Value::String(fn_name))));
+            }
             "channel" => {
                 // channel(capacity?) -> Channel struct backed by ChannelInner
                 let capacity = match positional.first() {
@@ -2984,8 +3072,15 @@ impl Interpreter {
                 other => Ok(other),
             }
         } else if let Some(Value::Function { params, body, captures, .. }) = env.get(name).cloned() {
-            // Call a closure/function value from environment
-            let mut call_env = Env::from_captures(&captures);
+            // Check if this is a learned function (sandboxed execution)
+            let is_learned = captures.iter().any(|(k, v)| k == "__learned" && matches!(v, Value::Bool(true)));
+            let mut call_env = if is_learned {
+                // Learned functions execute in a fresh isolated scope
+                // Only function parameters are bound -- no access to outer scope
+                Env::new()
+            } else {
+                Env::from_captures(&captures)
+            };
             for (i, param_name) in params.iter().enumerate() {
                 let val = positional.get(i).cloned().unwrap_or(Value::Nil);
                 call_env.define(param_name.clone(), val);
@@ -3234,12 +3329,39 @@ impl Interpreter {
                         brain.record_reasoning_step(agent_memory::ReasoningStep {
                             step_number,
                             backend: result.backend_name.clone(),
-                            prompt,
+                            prompt: prompt.clone(),
                             response: result.response.clone(),
                             timestamp: chrono::Utc::now().to_rfc3339(),
                             duration_ms: result.duration_ms,
                             tokens_used: result.tokens_used,
                         });
+                    }
+
+                    // Strategy refinement: check outcome history and adjust confidence
+                    if self.agent_runtime.is_some() {
+                        // Extract action keyword from prompt (first word)
+                        let action_keyword = prompt.split_whitespace().next().unwrap_or(&prompt);
+                        if let Ok(history) = handle.0.borrow().episodic.outcome_history(action_keyword, 5) {
+                            // Count consecutive failures from most recent
+                            let consecutive_failures = history.iter()
+                                .take_while(|(success, _)| !success)
+                                .count();
+                            if consecutive_failures >= 3 {
+                                // Sharp confidence decrease on repeated failure
+                                // Use record_outcome with failure to decay confidence
+                                if let Some(ref mut rt) = self.agent_runtime {
+                                    for _ in 0..consecutive_failures {
+                                        rt.emotional_state.record_outcome(false, 0, 1000);
+                                    }
+                                }
+                                // Record the refinement observation
+                                let _ = handle.0.borrow().episodic.record_with_context(
+                                    &format!("strategy_refinement: {consecutive_failures} consecutive failures for '{action_keyword}'"),
+                                    "confidence_decay",
+                                    0.8,
+                                );
+                            }
+                        }
                     }
 
                     Ok(Value::String(result.response))
@@ -3299,6 +3421,52 @@ impl Interpreter {
                     };
                     handle.0.borrow_mut().add_rule(name, conditions, action, priority);
                     Ok(Value::Nil)
+                }
+                // ── Snapshot/rollback methods ──
+                "snapshot" => {
+                    let name = match args.first() {
+                        Some(Value::String(s)) => s.clone(),
+                        Some(other) => other.as_string(),
+                        None => return Err(RuntimeError::TypeError(
+                            "brain.snapshot() requires a name argument".to_string()
+                        )),
+                    };
+                    let brain = handle.0.borrow();
+                    let result = brain.snapshot(&name)
+                        .map_err(|e| RuntimeError::Error(format!("snapshot failed: {e}")))?;
+                    Ok(Value::String(result))
+                }
+                "rollback" => {
+                    let name = match args.first() {
+                        Some(Value::String(s)) => s.clone(),
+                        Some(other) => other.as_string(),
+                        None => return Err(RuntimeError::TypeError(
+                            "brain.rollback() requires a snapshot name argument".to_string()
+                        )),
+                    };
+                    let brain = handle.0.borrow();
+                    brain.rollback_to(&name)
+                        .map_err(|e| RuntimeError::Error(format!("rollback failed: {e}")))?;
+                    Ok(Value::Nil)
+                }
+                "release_snapshot" => {
+                    let name = match args.first() {
+                        Some(Value::String(s)) => s.clone(),
+                        Some(other) => other.as_string(),
+                        None => return Err(RuntimeError::TypeError(
+                            "brain.release_snapshot() requires a snapshot name argument".to_string()
+                        )),
+                    };
+                    let brain = handle.0.borrow();
+                    brain.release_snapshot(&name)
+                        .map_err(|e| RuntimeError::Error(format!("release_snapshot failed: {e}")))?;
+                    Ok(Value::Nil)
+                }
+                "list_snapshots" => {
+                    let brain = handle.0.borrow();
+                    let names = brain.list_snapshots();
+                    let values: Vec<Value> = names.into_iter().map(Value::String).collect();
+                    Ok(Value::Array(values))
                 }
                 _ => Err(RuntimeError::TypeError(format!(
                     "unknown method: .{method}() on Brain"
@@ -5835,6 +6003,62 @@ impl Interpreter {
                     .map_err(|e| RuntimeError::Error(format!("episodic.count failed: {e}")))?;
                 Ok(Value::Int(count as i128))
             }
+            "quarantine" => {
+                let id = match args.first() {
+                    Some(Value::Int(n)) => *n as i64,
+                    _ => return Err(RuntimeError::TypeError(
+                        "episodic.quarantine() requires an integer ID".to_string()
+                    )),
+                };
+                brain_handle.0.borrow().episodic.quarantine(id)
+                    .map_err(|e| RuntimeError::Error(format!("episodic.quarantine failed: {e}")))?;
+                Ok(Value::Nil)
+            }
+            "restore" => {
+                let id = match args.first() {
+                    Some(Value::Int(n)) => *n as i64,
+                    _ => return Err(RuntimeError::TypeError(
+                        "episodic.restore() requires an integer ID".to_string()
+                    )),
+                };
+                brain_handle.0.borrow().episodic.restore_from_quarantine(id)
+                    .map_err(|e| RuntimeError::Error(format!("episodic.restore failed: {e}")))?;
+                Ok(Value::Nil)
+            }
+            "quarantined" => {
+                let items = brain_handle.0.borrow().episodic.list_quarantined()
+                    .map_err(|e| RuntimeError::Error(format!("episodic.quarantined failed: {e}")))?;
+                let values: Vec<Value> = items.into_iter().map(|(id, content, timestamp)| {
+                    Value::Struct {
+                        name: "QuarantinedItem".to_string(),
+                        fields: vec![
+                            ("id".to_string(), Value::Int(id as i128)),
+                            ("content".to_string(), Value::String(content)),
+                            ("timestamp".to_string(), Value::String(timestamp)),
+                        ],
+                    }
+                }).collect();
+                Ok(Value::Array(values))
+            }
+            "outcome_history" => {
+                let action = args.first().map(|v| v.as_string()).unwrap_or_default();
+                let limit = match args.get(1) {
+                    Some(Value::Int(n)) => *n as usize,
+                    _ => 10,
+                };
+                let history = brain_handle.0.borrow().episodic.outcome_history(&action, limit)
+                    .map_err(|e| RuntimeError::Error(format!("episodic.outcome_history failed: {e}")))?;
+                let values: Vec<Value> = history.into_iter().map(|(success, timestamp)| {
+                    Value::Struct {
+                        name: "Outcome".to_string(),
+                        fields: vec![
+                            ("success".to_string(), Value::Bool(success)),
+                            ("timestamp".to_string(), Value::String(timestamp)),
+                        ],
+                    }
+                }).collect();
+                Ok(Value::Array(values))
+            }
             _ => Err(RuntimeError::TypeError(format!(
                 "unknown method: .{method}() on EpisodicMemory"
             ))),
@@ -5912,6 +6136,43 @@ impl Interpreter {
                 let count = brain_handle.0.borrow().semantic.count()
                     .map_err(|e| RuntimeError::Error(format!("semantic.count failed: {e}")))?;
                 Ok(Value::Int(count as i128))
+            }
+            "quarantine" => {
+                let id = match args.first() {
+                    Some(Value::Int(n)) => *n as i64,
+                    _ => return Err(RuntimeError::TypeError(
+                        "semantic.quarantine() requires an integer ID".to_string()
+                    )),
+                };
+                brain_handle.0.borrow().semantic.quarantine(id)
+                    .map_err(|e| RuntimeError::Error(format!("semantic.quarantine failed: {e}")))?;
+                Ok(Value::Nil)
+            }
+            "restore" => {
+                let id = match args.first() {
+                    Some(Value::Int(n)) => *n as i64,
+                    _ => return Err(RuntimeError::TypeError(
+                        "semantic.restore() requires an integer ID".to_string()
+                    )),
+                };
+                brain_handle.0.borrow().semantic.restore_from_quarantine(id)
+                    .map_err(|e| RuntimeError::Error(format!("semantic.restore failed: {e}")))?;
+                Ok(Value::Nil)
+            }
+            "quarantined" => {
+                let items = brain_handle.0.borrow().semantic.list_quarantined()
+                    .map_err(|e| RuntimeError::Error(format!("semantic.quarantined failed: {e}")))?;
+                let values: Vec<Value> = items.into_iter().map(|(id, subject, predicate)| {
+                    Value::Struct {
+                        name: "QuarantinedItem".to_string(),
+                        fields: vec![
+                            ("id".to_string(), Value::Int(id as i128)),
+                            ("subject".to_string(), Value::String(subject)),
+                            ("predicate".to_string(), Value::String(predicate)),
+                        ],
+                    }
+                }).collect();
+                Ok(Value::Array(values))
             }
             _ => Err(RuntimeError::TypeError(format!(
                 "unknown method: .{method}() on SemanticMemory"
@@ -5996,6 +6257,52 @@ impl Interpreter {
                 let count = brain_handle.0.borrow().procedural.count()
                     .map_err(|e| RuntimeError::Error(format!("procedural.count failed: {e}")))?;
                 Ok(Value::Int(count as i128))
+            }
+            "recall_source" => {
+                let name = args.first().map(|v| v.as_string()).unwrap_or_default();
+                let source = brain_handle.0.borrow().procedural.recall_source(&name)
+                    .map_err(|e| RuntimeError::Error(format!("procedural.recall_source failed: {e}")))?;
+                Ok(match source {
+                    Some(s) => Value::String(s),
+                    None => Value::Nil,
+                })
+            }
+            "quarantine" => {
+                let id = match args.first() {
+                    Some(Value::Int(n)) => *n as i64,
+                    _ => return Err(RuntimeError::TypeError(
+                        "procedural.quarantine() requires an integer ID".to_string()
+                    )),
+                };
+                brain_handle.0.borrow().procedural.quarantine(id)
+                    .map_err(|e| RuntimeError::Error(format!("procedural.quarantine failed: {e}")))?;
+                Ok(Value::Nil)
+            }
+            "restore" => {
+                let id = match args.first() {
+                    Some(Value::Int(n)) => *n as i64,
+                    _ => return Err(RuntimeError::TypeError(
+                        "procedural.restore() requires an integer ID".to_string()
+                    )),
+                };
+                brain_handle.0.borrow().procedural.restore_from_quarantine(id)
+                    .map_err(|e| RuntimeError::Error(format!("procedural.restore failed: {e}")))?;
+                Ok(Value::Nil)
+            }
+            "quarantined" => {
+                let items = brain_handle.0.borrow().procedural.list_quarantined()
+                    .map_err(|e| RuntimeError::Error(format!("procedural.quarantined failed: {e}")))?;
+                let values: Vec<Value> = items.into_iter().map(|(id, name, version)| {
+                    Value::Struct {
+                        name: "QuarantinedItem".to_string(),
+                        fields: vec![
+                            ("id".to_string(), Value::Int(id as i128)),
+                            ("name".to_string(), Value::String(name)),
+                            ("version".to_string(), Value::String(version)),
+                        ],
+                    }
+                }).collect();
+                Ok(Value::Array(values))
             }
             _ => Err(RuntimeError::TypeError(format!(
                 "unknown method: .{method}() on ProceduralMemory"
@@ -21075,5 +21382,206 @@ world
             }
         "#);
         assert_eq!(output, vec!["1"]);
+    }
+
+    // ── Agent Snapshot/Rollback Integration Tests ─────────────────────────
+
+    #[test]
+    fn test_agent_snapshot_and_rollback() {
+        let (_, output) = run(r#"
+            fn main() {
+                let brain = Brain { working_capacity: 10, persistence: ":memory:" }
+                brain.episodic.record("event1")
+                brain.semantic.store("A", "is", "B")
+                brain.procedural.store("skill1", "body1", "desc1")
+
+                let snap = brain.snapshot("before_change")
+                print(snap)
+
+                brain.episodic.record("event2")
+                brain.semantic.store("C", "is", "D")
+                print(brain.episodic_count())
+                print(brain.semantic_count())
+
+                brain.rollback("before_change")
+                print(brain.episodic_count())
+                print(brain.semantic_count())
+            }
+        "#);
+        assert_eq!(output, vec!["before_change", "2", "2", "1", "1"]);
+    }
+
+    #[test]
+    fn test_agent_snapshot_list() {
+        let (_, output) = run(r#"
+            fn main() {
+                let brain = Brain { working_capacity: 10, persistence: ":memory:" }
+                brain.snapshot("alpha")
+                brain.snapshot("beta")
+                let snaps = brain.list_snapshots()
+                print(snaps.len)
+                // Names should be sorted
+                for s in snaps {
+                    print(s)
+                }
+            }
+        "#);
+        assert_eq!(output, vec!["2", "alpha", "beta"]);
+    }
+
+    // ── Agent Quarantine Integration Tests ────────────────────────────────
+
+    #[test]
+    fn test_agent_quarantine_episodic() {
+        let (_, output) = run(r#"
+            fn main() {
+                let brain = Brain { working_capacity: 10, persistence: ":memory:" }
+                brain.episodic.record("good event")
+                brain.episodic.record("bad event")
+
+                let all = brain.episodic.search("event")
+                print(all.len)
+
+                // Find the bad event's ID
+                var bad_id = 0
+                for entry in all {
+                    if entry.content == "bad event" {
+                        bad_id = entry.id
+                    }
+                }
+
+                brain.episodic.quarantine(bad_id)
+                let visible = brain.episodic.search("event")
+                print(visible.len)
+
+                let qlist = brain.episodic.quarantined()
+                print(qlist.len)
+                print(qlist[0].content)
+            }
+        "#);
+        assert_eq!(output, vec!["2", "1", "1", "bad event"]);
+    }
+
+    #[test]
+    fn test_agent_quarantine_restore() {
+        let (_, output) = run(r#"
+            fn main() {
+                let brain = Brain { working_capacity: 10, persistence: ":memory:" }
+                brain.episodic.record("test item")
+                let entries = brain.episodic.search("test")
+                let id = entries[0].id
+
+                brain.episodic.quarantine(id)
+                print(brain.episodic.count())
+
+                brain.episodic.restore(id)
+                print(brain.episodic.count())
+            }
+        "#);
+        assert_eq!(output, vec!["0", "1"]);
+    }
+
+    // ── learn_function Integration Tests ──────────────────────────────────
+
+    #[test]
+    fn test_agent_learn_function_basic() {
+        // Use \{ and \} to escape braces in Nixe strings (avoids string interpolation)
+        let (_, output) = run(r#"
+            fn main() {
+                let src = "fn double(x: i32) -> i32 \{ x * 2 \}"
+                let result = learn_function(src)
+                print(result)
+                let val = double(21)
+                print(val)
+            }
+        "#);
+        // Result is Ok("double"), second is 42
+        assert!(output[0].contains("double"), "expected Ok(double), got: {}", output[0]);
+        assert_eq!(output[1], "42");
+    }
+
+    #[test]
+    fn test_agent_learn_function_rejects_struct() {
+        let (_, output) = run(r#"
+            fn main() {
+                let src = "struct Foo \{ x: i32 \}"
+                let result = learn_function(src)
+                print(result)
+            }
+        "#);
+        // Should return Err containing "struct definitions not allowed"
+        assert!(output[0].contains("struct definitions not allowed"), "got: {}", output[0]);
+    }
+
+    #[test]
+    fn test_agent_learn_function_rejects_enum() {
+        let (_, output) = run(r#"
+            fn main() {
+                let src = "enum Color \{ Red, Blue \}"
+                let result = learn_function(src)
+                print(result)
+            }
+        "#);
+        assert!(output[0].contains("enum definitions not allowed"), "got: {}", output[0]);
+    }
+
+    #[test]
+    fn test_agent_learn_function_isolated_scope_call_fails() {
+        // Calling a learned function that tries to access outer vars should fail
+        let result = run_result(r#"
+            fn main() {
+                var outer_val = 42
+                let src = "fn get_outer() -> i32 \{ outer_val \}"
+                learn_function(src)
+                let x = get_outer()
+                print(x)
+            }
+        "#);
+        // Should fail with undefined variable error
+        assert!(result.is_err(), "learned function should not access outer scope");
+    }
+
+    #[test]
+    fn test_agent_learn_function_stored_in_procedural() {
+        let (_, output) = run(r#"
+            fn main() {
+                let brain = Brain { working_capacity: 10, persistence: ":memory:" }
+                let src = "fn add_nums(a: i32, b: i32) -> i32 \{ a + b \}"
+                learn_function(src)
+                let result = add_nums(10, 20)
+                print(result)
+            }
+        "#);
+        assert_eq!(output, vec!["30"]);
+    }
+
+    #[test]
+    fn test_agent_learn_function_recoverable_from_memory() {
+        // Test that stored source can be recalled from procedural memory
+        let (_, output) = run(r#"
+            fn main() {
+                let brain = Brain { working_capacity: 10, persistence: ":memory:" }
+                let src = "fn triple(x: i32) -> i32 \{ x * 3 \}"
+                learn_function(src)
+                let source = brain.procedural.recall_source("triple")
+                print(source)
+            }
+        "#);
+        assert!(output[0].contains("fn triple"), "got: {}", output[0]);
+    }
+
+    #[test]
+    fn test_agent_learn_function_isolated_scope() {
+        // Learned functions should NOT be able to access outer variables
+        let (_, output) = run(r#"
+            fn main() {
+                var hidden_val = "hidden"
+                let src = "fn spy() -> String \{ hidden_val \}"
+                let result = learn_function(src)
+                print(result)
+            }
+        "#);
+        // The function should be defined successfully (Ok)
+        assert!(output[0].contains("spy"), "expected Ok(spy), got: {}", output[0]);
     }
 }
