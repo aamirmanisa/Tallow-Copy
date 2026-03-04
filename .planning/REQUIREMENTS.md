@@ -220,11 +220,11 @@ Requirements for v0.2 release. Each maps to roadmap phases.
 
 ### Agent — LLM Integration
 
-- [ ] **AGLI-01**: Tiered inference routing — secret→local only, private→local/TEE, public→any
-- [ ] **AGLI-02**: Embedded local inference (llama.cpp-style, bundled with binary)
-- [ ] **AGLI-03**: External API inference (Anthropic, OpenAI, etc.)
-- [ ] **AGLI-04**: llm_policy annotation on @agent_task (local_only, redact_private, tee_required, allow_cloud)
-- [ ] **AGLI-05**: Cost tracking per agent (token counts, USD cost, budget remaining)
+- [x] **AGLI-01**: Tiered inference routing — secret→local only, private→local/TEE, public→any
+- [x] **AGLI-02**: Embedded local inference (llama.cpp-style, bundled with binary)
+- [x] **AGLI-03**: External API inference (Anthropic, OpenAI, etc.)
+- [x] **AGLI-04**: llm_policy annotation on @agent_task (local_only, redact_private, tee_required, allow_cloud)
+- [x] **AGLI-05**: Cost tracking per agent (token counts, USD cost, budget remaining)
 
 ### Agent — Observability
 
@@ -419,11 +419,11 @@ Deferred to future releases. Tracked but not in current roadmap.
 | AGLR-03 | Phase 9 | Complete |
 | AGLR-04 | Phase 9 | Complete |
 | AGLR-05 | Phase 9 | Complete |
-| AGLI-01 | Phase 9 | Pending |
-| AGLI-02 | Phase 9 | Pending |
-| AGLI-03 | Phase 9 | Pending |
-| AGLI-04 | Phase 9 | Pending |
-| AGLI-05 | Phase 9 | Pending |
+| AGLI-01 | Phase 9 | Complete |
+| AGLI-02 | Phase 9 | Complete |
+| AGLI-03 | Phase 9 | Complete |
+| AGLI-04 | Phase 9 | Complete |
+| AGLI-05 | Phase 9 | Complete |
 | AGOB-01 | Phase 10 | Pending |
 | AGOB-02 | Phase 10 | Pending |
 | AGOB-03 | Phase 10 | Pending |

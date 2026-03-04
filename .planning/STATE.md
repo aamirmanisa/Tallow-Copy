@@ -9,19 +9,19 @@ See: .planning/PROJECT.md (updated 2026-03-03)
 
 ## Current Position
 
-Phase: 9 of 10 (Agent Intelligence)
-Plan: 2 of 3 in current phase -- COMPLETE
-Status: Plan 09-02 complete, proceeding to Plan 09-03
-Last activity: 2026-03-04 -- Phase 9 Plan 02 complete (continual learning: snapshots, quarantine, learn_function, strategy refinement)
+Phase: 9 of 10 (Agent Intelligence) -- COMPLETE
+Plan: 3 of 3 in current phase -- COMPLETE
+Status: Phase 9 complete, all 3 plans finished
+Last activity: 2026-03-04 -- Phase 9 Plan 03 complete (LLM inference routing, cost tracking, Anthropic API, tiered data sensitivity)
 
-Progress: [██████████████████████████████████] 92%
+Progress: [███████████████████████████████████] 96%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 23
+- Total plans completed: 24
 - Average duration: 15min
-- Total execution time: 5.5 hours
+- Total execution time: 5.9 hours
 
 **By Phase:**
 
@@ -62,6 +62,7 @@ Progress: [███████████████████████
 | Phase 08 P02 | 9min | 2 tasks | 3 files |
 | Phase 09 P01 | 9min | 2 tasks | 2 files |
 | Phase 09 P02 | 25min | 2 tasks | 2 files |
+| Phase 09 P03 | 23min | 2 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -196,6 +197,13 @@ Recent decisions affecting current work:
 - 09-02: Learned functions execute in Env::new() -- complete isolation from outer scope
 - 09-02: Strategy refinement uses record_outcome repeated N times for proportional confidence decay
 - 09-02: Outcome history infers success/failure from content keywords (success/ok vs fail/error)
+- 09-03: DataSensitivity derived from LlmPolicy annotation (local_only -> Secret, redact_private -> Private, allow_cloud -> Public)
+- 09-03: Anthropic provider detection via URL substring matching (anthropic.com or claude)
+- 09-03: E0950 requires explicit llm_policy: .local_only for secret types (no implicit safe default)
+- 09-03: TeeRequired treated as LocalOnly in runtime routing (future TEE support)
+- 09-03: Model pricing uses substring matching for flexibility (gpt-4o, gpt-4, claude-opus/sonnet/haiku)
+- 09-03: Local/unknown models have zero cost (free inference)
+- 09-03: Budget enforcement is post-call (after tokens consumed) to prevent partial work loss
 
 ### Pending Todos
 
@@ -208,5 +216,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-03-04
-Stopped at: Completed 09-02-PLAN.md
+Stopped at: Completed 09-03-PLAN.md -- Phase 9 complete
 Resume file: None

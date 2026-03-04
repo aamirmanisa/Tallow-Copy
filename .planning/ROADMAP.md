@@ -20,7 +20,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 6: Agent Foundation** - Autonomy levels L1-L5, compile-time safety guarantees, trust/temporal types, constitutions
 - [x] **Phase 7: Agent Memory & Reasoning** - Cognitive memory system (Brain struct), pluggable reasoning engine (completed 2026-03-04)
 - [x] **Phase 8: Agent Replication & Communication** - Self-replication with permission boundaries, typed message channels, mesh communication (completed 2026-03-04)
-- [ ] **Phase 9: Agent Intelligence** - Emotional modeling, continual learning, LLM integration with tiered routing
+- [x] **Phase 9: Agent Intelligence** - Emotional modeling, continual learning, LLM integration with tiered routing (completed 2026-03-04)
 - [ ] **Phase 10: Agent Production** - Observability, durability, checkpointing, graceful shutdown
 
 ## Phase Details
@@ -144,7 +144,7 @@ Plans:
 Plans:
 - [x] 07-01-PLAN.md -- Brain struct, 4 memory region types (working/episodic/semantic/procedural), SQLite schemas, BrainHandle
 - [x] 07-02-PLAN.md -- Value::Brain interpreter integration, memory method dispatch, consolidation, integration tests
-- [ ] 07-03-PLAN.md -- Reasoning engine (cloud LLM, local Ollama, rule-based), chain logging, interpreter dispatch
+- [x] 07-03-PLAN.md -- Reasoning engine (cloud LLM, local Ollama, rule-based), chain logging, interpreter dispatch
 
 ### Phase 8: Agent Replication & Communication
 **Goal**: Agents can spawn sub-agents recursively with compile-time permission boundaries, and communicate via typed channels with PQC encryption in a hybrid mesh topology
@@ -158,8 +158,8 @@ Plans:
 **Plans**: 2 plans
 
 Plans:
-- [ ] 08-01-PLAN.md — Self-replication: ResourceBudget splitting, spawn_agent builtin, catch_unwind crash isolation, depth/count enforcement
-- [ ] 08-02-PLAN.md — Typed Chan<T> channels: PQC-encrypted messages, trust group routing, E0900 cross-group enforcement, interpreter dispatch
+- [x] 08-01-PLAN.md — Self-replication: ResourceBudget splitting, spawn_agent builtin, catch_unwind crash isolation, depth/count enforcement
+- [x] 08-02-PLAN.md — Typed Chan<T> channels: PQC-encrypted messages, trust group routing, E0900 cross-group enforcement, interpreter dispatch
 
 ### Phase 9: Agent Intelligence
 **Goal**: Agents have emotional signals that affect behavior, accumulate skills through continual learning, and route LLM inference based on data sensitivity
@@ -174,9 +174,9 @@ Plans:
 **Plans**: 3 plans
 
 Plans:
-- [ ] 09-01-PLAN.md -- Emotional modeling (EmotionalState struct, confidence/urgency/uncertainty signals, EMA updates, pre_step checkpoint, telemetry)
-- [ ] 09-02-PLAN.md -- Continual learning and sandboxed extension (memory snapshots/rollback, quarantine, skill accumulation, strategy refinement, runtime function creation)
-- [ ] 09-03-PLAN.md -- LLM tiered routing and cost tracking (LlmPolicy annotation, E0950 compile check, Anthropic API, token extraction, LlmCostTracker)
+- [x] 09-01-PLAN.md -- Emotional modeling (EmotionalState struct, confidence/urgency/uncertainty signals, EMA updates, pre_step checkpoint, telemetry)
+- [x] 09-02-PLAN.md -- Continual learning and sandboxed extension (memory snapshots/rollback, quarantine, skill accumulation, strategy refinement, runtime function creation)
+- [x] 09-03-PLAN.md -- LLM tiered routing and cost tracking (LlmPolicy annotation, E0950 compile check, Anthropic API, token extraction, LlmCostTracker)
 
 ### Phase 10: Agent Production
 **Goal**: Agents are production-ready with full observability, crash recovery, and graceful lifecycle management
@@ -209,7 +209,7 @@ Note: Phases 1-5 (Browser) and Phase 6 (Agent Foundation) are independent tracks
 | 4. Browser Sessions, Pools & Advanced | 4/5 | In Progress | - |
 | 5. Browser Codegen & Integration | 3/3 | Complete    | 2026-03-04 |
 | 6. Agent Foundation | 5/5 | Complete    | 2026-03-04 |
-| 7. Agent Memory & Reasoning | 2/3 | Complete    | 2026-03-04 |
-| 8. Agent Replication & Communication | 0/2 | Complete    | 2026-03-04 |
-| 9. Agent Intelligence | 0/4 | Not started | - |
+| 7. Agent Memory & Reasoning | 3/3 | Complete    | 2026-03-04 |
+| 8. Agent Replication & Communication | 2/2 | Complete    | 2026-03-04 |
+| 9. Agent Intelligence | 3/3 | Complete    | 2026-03-04 |
 | 10. Agent Production | 0/3 | Not started | - |
