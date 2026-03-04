@@ -1,5 +1,6 @@
 pub mod agent_memory;
 pub mod agent_pass;
+pub mod agent_reasoning;
 pub mod agent_runtime;
 pub mod agent_safety_pass;
 pub mod browser;

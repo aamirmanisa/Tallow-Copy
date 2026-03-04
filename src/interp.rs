@@ -1330,6 +1330,10 @@ impl Interpreter {
                         Some(Value::String(s)) => s.clone(),
                         _ => String::new(),
                     };
+                    let url = match field_map.get("url") {
+                        Some(Value::String(s)) => s.clone(),
+                        _ => String::new(),
+                    };
 
                     let config = agent_memory::BrainConfig {
                         working_capacity,
@@ -1338,6 +1342,7 @@ impl Interpreter {
                         model,
                         api_key,
                         api_url,
+                        url,
                     };
                     let brain = agent_memory::Brain::new(config)
                         .map_err(|e| RuntimeError::Error(format!("Brain creation failed: {e}")))?;

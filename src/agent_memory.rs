@@ -15,6 +15,8 @@ use std::rc::Rc;
 
 use rusqlite::Connection;
 
+use crate::agent_reasoning::{ReasoningBackend, Rule};
+
 // ── MemoryKind ────────────────────────────────────────────────────────────────
 
 /// Classification of memory items.
@@ -111,6 +113,8 @@ pub struct BrainConfig {
     pub model: String,
     pub api_key: String,
     pub api_url: String,
+    /// URL for local LLM backend (e.g., Ollama endpoint).
+    pub url: String,
 }
 
 impl Default for BrainConfig {
@@ -122,6 +126,7 @@ impl Default for BrainConfig {
             model: String::new(),
             api_key: String::new(),
             api_url: String::new(),
+            url: String::new(),
         }
     }
 }
@@ -712,6 +717,7 @@ pub struct Brain {
     pub semantic: SemanticMemory,
     pub procedural: ProceduralMemory,
     pub reasoning_chain: Vec<ReasoningStep>,
+    pub reasoning_backend: ReasoningBackend,
     pub config: BrainConfig,
 }
 
@@ -743,14 +749,50 @@ impl Brain {
 
         let shared_db = Rc::new(RefCell::new(conn));
 
+        let backend = ReasoningBackend::from_config(
+            &config.reasoning_backend,
+            &config.model,
+            &config.api_key,
+            &config.api_url,
+            &config.url,
+        );
+
         Ok(Brain {
             working: WorkingMemory::new(config.working_capacity),
             episodic: EpisodicMemory::new(Rc::clone(&shared_db)),
             semantic: SemanticMemory::new(Rc::clone(&shared_db)),
             procedural: ProceduralMemory::new(Rc::clone(&shared_db)),
             reasoning_chain: Vec::new(),
+            reasoning_backend: backend,
             config,
         })
+    }
+
+    /// Record a reasoning step, capping the chain at 1000 entries.
+    pub fn record_reasoning_step(&mut self, step: ReasoningStep) {
+        self.reasoning_chain.push(step);
+        // Cap at 1000 entries -- drop oldest when exceeded
+        if self.reasoning_chain.len() > 1000 {
+            let excess = self.reasoning_chain.len() - 1000;
+            self.reasoning_chain.drain(0..excess);
+        }
+    }
+
+    /// Get the reasoning chain as a slice.
+    pub fn get_reasoning_chain(&self) -> &[ReasoningStep] {
+        &self.reasoning_chain
+    }
+
+    /// Get the number of reasoning steps recorded.
+    pub fn reasoning_chain_len(&self) -> usize {
+        self.reasoning_chain.len()
+    }
+
+    /// Add a rule to the rule engine backend. No-op if not using rule engine.
+    pub fn add_rule(&mut self, name: String, conditions: Vec<String>, action: String, priority: i32) {
+        if let ReasoningBackend::RuleEngine { ref mut rules } = self.reasoning_backend {
+            rules.push(Rule { name, conditions, action, priority });
+        }
     }
 
     /// Consolidate working memory: transfer qualifying items to long-term stores.
