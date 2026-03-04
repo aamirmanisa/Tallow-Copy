@@ -69,8 +69,12 @@ impl std::fmt::Display for AgentKillReason {
 pub struct ResourceBudget {
     pub max_requests: Option<u32>,
     pub requests_used: u32,
+    /// Requests reserved for child agents (not yet used, but allocated).
+    pub requests_reserved: u32,
     pub max_memory_bytes: Option<u64>,
     pub memory_used_bytes: u64,
+    /// Memory reserved for child agents.
+    pub memory_reserved: u64,
     pub max_runtime: Option<Duration>,
     pub started_at: Instant,
 }
@@ -84,8 +88,10 @@ impl ResourceBudget {
         Self {
             max_requests,
             requests_used: 0,
+            requests_reserved: 0,
             max_memory_bytes,
             memory_used_bytes: 0,
+            memory_reserved: 0,
             max_runtime,
             started_at: Instant::now(),
         }
@@ -145,10 +151,10 @@ impl ResourceBudget {
         self.started_at.elapsed()
     }
 
-    /// Remaining requests before budget exhaustion.
+    /// Remaining requests before budget exhaustion (accounts for reservations).
     pub fn requests_remaining(&self) -> Option<u32> {
         self.max_requests
-            .map(|max| max.saturating_sub(self.requests_used))
+            .map(|max| max.saturating_sub(self.requests_used).saturating_sub(self.requests_reserved))
     }
 
     /// Remaining runtime before budget exhaustion.
@@ -157,16 +163,16 @@ impl ResourceBudget {
             .map(|max| max.saturating_sub(self.started_at.elapsed()))
     }
 
-    /// Remaining memory before budget exhaustion.
+    /// Remaining memory before budget exhaustion (accounts for reservations).
     pub fn memory_remaining(&self) -> Option<u64> {
         self.max_memory_bytes
-            .map(|max| max.saturating_sub(self.memory_used_bytes))
+            .map(|max| max.saturating_sub(self.memory_used_bytes).saturating_sub(self.memory_reserved))
     }
 
     /// Carve a child budget from this parent's REMAINING resources.
     ///
     /// Each field uses `min(child_declared, parent_remaining)`.
-    /// Parent's limits are reduced by the child's allocation.
+    /// Parent's remaining is reduced via reservations (not by modifying max).
     /// If child declares `None`, the child field is `None` (unlimited within parent).
     /// If parent has `None` (unlimited), child gets its declared value as-is.
     pub fn split_for_child(
@@ -179,19 +185,8 @@ impl ResourceBudget {
         let child_requests = match (child_max_requests, self.requests_remaining()) {
             (Some(child), Some(parent_rem)) => {
                 let alloc = child.min(parent_rem);
-                // Deduct from parent's max (effectively reducing remaining)
-                if let Some(ref mut max) = self.max_requests {
-                    // We reduce the parent max so that parent_remaining decreases by alloc.
-                    // parent_remaining = max - used, so to reduce remaining by alloc:
-                    // We can't reduce max below used, so we add alloc to used conceptually
-                    // Actually, the cleanest approach: increase requests_used by alloc as reservation
-                    // No — that would break check(). Instead, reduce max_requests by alloc.
-                    // But max must stay >= requests_used. So:
-                    *max = max.saturating_sub(alloc);
-                    if *max < self.requests_used {
-                        *max = self.requests_used;
-                    }
-                }
+                // Reserve the allocation from the parent (does not modify max)
+                self.requests_reserved += alloc;
                 Some(alloc)
             }
             (Some(child), None) => {
@@ -205,12 +200,7 @@ impl ResourceBudget {
         let child_memory = match (child_memory_limit, self.memory_remaining()) {
             (Some(child), Some(parent_rem)) => {
                 let alloc = child.min(parent_rem);
-                if let Some(ref mut max) = self.max_memory_bytes {
-                    *max = max.saturating_sub(alloc);
-                    if *max < self.memory_used_bytes {
-                        *max = self.memory_used_bytes;
-                    }
-                }
+                self.memory_reserved += alloc;
                 Some(alloc)
             }
             (Some(child), None) => Some(child),
