@@ -5,16 +5,16 @@
 See: .planning/PROJECT.md (updated 2026-03-03)
 
 **Core value:** Privacy, legal compliance, and AI safety enforced at compile time — not bolted on after.
-**Current focus:** Phase 9: Agent Observability & Debugging
+**Current focus:** Phase 9: Agent Intelligence
 
 ## Current Position
 
-Phase: 8 of 10 (Agent Replication & Communication) -- COMPLETE
-Plan: 2 of 2 in current phase -- COMPLETE
-Status: Phase 8 complete, ready for Phase 9
-Last activity: 2026-03-04 -- Phase 8 Plan 02 complete (channel infrastructure + encrypted messaging + 36 tests)
+Phase: 9 of 10 (Agent Intelligence)
+Plan: 1 of 3 in current phase -- COMPLETE
+Status: Plan 09-01 complete, proceeding to Plan 09-02
+Last activity: 2026-03-04 -- Phase 9 Plan 01 complete (emotional signals with EMA + interpreter builtins + 21 tests)
 
-Progress: [██████████████████████████████] 85%
+Progress: [████████████████████████████████] 88%
 
 ## Performance Metrics
 
@@ -60,6 +60,7 @@ Progress: [███████████████████████
 | Phase 07 P03 | 22min | 2 tasks | 4 files |
 | Phase 08 P01 | 11min | 2 tasks | 4 files |
 | Phase 08 P02 | 9min | 2 tasks | 3 files |
+| Phase 09 P01 | 9min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -182,6 +183,12 @@ Recent decisions affecting current work:
 - 08-02: Value serialization via serde_json with __type field for struct reconstruction
 - 08-02: E0900 restricts channel creation to orchestrator agents (can_spawn: true)
 - 08-02: generate_channel_secret() uses 32 random bytes for in-process (ML-KEM available for cross-process)
+- 09-01: EMA alpha=0.15 for emotional signal smoothing (responsive but stable, no oscillation)
+- 09-01: 2x penalty on failure for confidence decay (failures weigh more than successes)
+- 09-01: uncertainty_checkpoint_threshold defaults to None (agents opt-in to uncertainty-driven pausing)
+- 09-01: fetch auto-update: success=status<400, expected_ms=5000 default
+- 09-01: Set functions clamp to [0.0, 1.0] silently (no error on out-of-range)
+- 09-01: agent_telemetry() returns combined struct with runtime stats + emotional signals
 
 ### Pending Todos
 
@@ -194,5 +201,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-03-04
-Stopped at: Completed 08-02-PLAN.md (Phase 8 complete)
+Stopped at: Completed 09-01-PLAN.md
 Resume file: None

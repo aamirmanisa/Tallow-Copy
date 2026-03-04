@@ -205,10 +205,10 @@ Requirements for v0.2 release. Each maps to roadmap phases.
 
 ### Agent — Emotional Modeling
 
-- [ ] **AGEM-01**: Confidence signal (0.0-1.0) affects decision thresholds
-- [ ] **AGEM-02**: Urgency signal affects resource allocation priority
-- [ ] **AGEM-03**: Uncertainty signal triggers checkpoint/human review
-- [ ] **AGEM-04**: Signals are observable in agent telemetry
+- [x] **AGEM-01**: Confidence signal (0.0-1.0) affects decision thresholds
+- [x] **AGEM-02**: Urgency signal affects resource allocation priority
+- [x] **AGEM-03**: Uncertainty signal triggers checkpoint/human review
+- [x] **AGEM-04**: Signals are observable in agent telemetry
 
 ### Agent — Learning
 
@@ -410,10 +410,10 @@ Deferred to future releases. Tracked but not in current roadmap.
 | AGCM-02 | Phase 8 | Complete |
 | AGCM-03 | Phase 8 | Complete |
 | AGCM-04 | Phase 8 | Complete |
-| AGEM-01 | Phase 9 | Pending |
-| AGEM-02 | Phase 9 | Pending |
-| AGEM-03 | Phase 9 | Pending |
-| AGEM-04 | Phase 9 | Pending |
+| AGEM-01 | Phase 9 | Complete |
+| AGEM-02 | Phase 9 | Complete |
+| AGEM-03 | Phase 9 | Complete |
+| AGEM-04 | Phase 9 | Complete |
 | AGLR-01 | Phase 9 | Pending |
 | AGLR-02 | Phase 9 | Pending |
 | AGLR-03 | Phase 9 | Pending |
