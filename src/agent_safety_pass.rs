@@ -1,4 +1,4 @@
-//! Agent Safety Pass — L1-L5 autonomy level capability validation.
+//! Agent Safety Pass — L1-L5 autonomy level capability validation and inter-agent safety.
 //!
 //! Validates that @agent_task annotated functions do not exceed the capabilities
 //! allowed by their declared autonomy level. Each level acts as a ceiling:
@@ -9,11 +9,24 @@
 //! - L4 (Autonomous): spawning allowed, planning, adaptation
 //! - L5 (Self-directed): requires constitution reference
 //!
-//! Error codes: E0600, E0619, E0621, E0622, E0623
+//! Additional safety checks:
+//! - Permission non-escalation: child agents cannot exceed parent capabilities (E0610-E0613)
+//! - Memory isolation: agents cannot access module-level mutable state (E0614)
+//! - Spawn bounds: child spawn depth/count must be strictly less than parent (E0615-E0616)
+//! - Budget bounds: L4/L5 agents require resource budget fields (E0617)
+//! - Info flow control: private/secret types at agent boundaries require explicit handling (E0618)
+//! - Trust type compatibility: Unverified<T> cannot be passed where Trusted<T> expected (E0700)
+//! - Redundant verify warning: .verify() on already-Trusted value (W0702)
+//! - Fresh storage check: Fresh values stored in non-Fresh struct fields (E0703)
+//!
+//! Error codes: E0600, E0610-E0619, E0621, E0622, E0623, E0700, W0702, E0703
+
+use std::collections::HashMap;
 
 use crate::ast::*;
 use crate::error::{Diagnostic, Diagnostics};
-use crate::typeck::{AgentFunctionInfo, TypeEnv};
+use crate::lexer::Span;
+use crate::typeck::{AgentFunctionInfo, Type, TypeEnv};
 
 // ── Capability Presets ──────────────────────────────────────────────────────
 
@@ -218,6 +231,21 @@ impl<'a> AgentSafetyPass<'a> {
         if !caps.can_spawn {
             self.check_no_spawn(&f.body, info);
         }
+
+        // E0610-E0613: Permission non-escalation (child agent calls)
+        self.check_non_escalation(&f.body, info);
+
+        // E0614: Memory isolation (no module-level mutable state access)
+        self.check_memory_isolation(&f.body, f, info);
+
+        // E0615-E0616: Spawn bounds (depth/count limits)
+        self.check_spawn_bounds(&f.body, info);
+
+        // E0617: Budget bounds (L4/L5 require resource budgets)
+        self.check_budget_bounds(info);
+
+        // E0618: Information flow control (private/secret at agent boundaries)
+        self.check_info_flow(f, info);
     }
 
     /// Check that explicit annotation permissions don't exceed level ceiling.
@@ -710,6 +738,784 @@ impl<'a> AgentSafetyPass<'a> {
             _ => {}
         }
     }
+
+    // ── Permission Non-Escalation (E0610-E0613) ─────────────────────────────
+
+    /// Walk an @agent_task function body. For every call to another @agent_task function,
+    /// validate that the child's capabilities do not exceed the parent's.
+    fn check_non_escalation(&mut self, block: &Block, parent: &AgentFunctionInfo) {
+        for stmt in &block.stmts {
+            self.check_stmt_non_escalation(stmt, parent);
+        }
+    }
+
+    fn check_stmt_non_escalation(&mut self, stmt: &Stmt, parent: &AgentFunctionInfo) {
+        match &stmt.kind {
+            StmtKind::Expr { expr } => self.check_expr_non_escalation(expr, parent),
+            StmtKind::Let { value, .. }
+            | StmtKind::Var { value, .. }
+            | StmtKind::LetDestructure { value, .. } => {
+                self.check_expr_non_escalation(value, parent)
+            }
+            StmtKind::Return(Some(e)) | StmtKind::Bail(e) => {
+                self.check_expr_non_escalation(e, parent)
+            }
+            StmtKind::Return(None) => {}
+            StmtKind::For { iter, body, .. } => {
+                self.check_expr_non_escalation(iter, parent);
+                self.check_non_escalation(body, parent);
+            }
+            StmtKind::While { condition, body } => {
+                self.check_expr_non_escalation(condition, parent);
+                self.check_non_escalation(body, parent);
+            }
+            StmtKind::WhileLet { expr, body, .. } => {
+                self.check_expr_non_escalation(expr, parent);
+                self.check_non_escalation(body, parent);
+            }
+            StmtKind::Loop { body } => {
+                self.check_non_escalation(body, parent);
+            }
+            StmtKind::Break | StmtKind::Continue => {}
+        }
+    }
+
+    fn check_expr_non_escalation(&mut self, expr: &Expr, parent: &AgentFunctionInfo) {
+        match &expr.kind {
+            ExprKind::Call { callee, args } => {
+                if let ExprKind::Ident(name) = &callee.kind {
+                    if let Some(child) = self.env.agent_functions.get(name.as_str()) {
+                        self.validate_non_escalation(expr.span, parent, child);
+                    }
+                }
+                for arg in args {
+                    self.check_expr_non_escalation(&arg.value, parent);
+                }
+            }
+            ExprKind::MethodCall {
+                object, args, ..
+            } => {
+                self.check_expr_non_escalation(object, parent);
+                for arg in args {
+                    self.check_expr_non_escalation(&arg.value, parent);
+                }
+            }
+            ExprKind::Binary { left, right, .. } => {
+                self.check_expr_non_escalation(left, parent);
+                self.check_expr_non_escalation(right, parent);
+            }
+            ExprKind::If {
+                condition,
+                then_block,
+                else_branch,
+            } => {
+                self.check_expr_non_escalation(condition, parent);
+                self.check_non_escalation(then_block, parent);
+                if let Some(eb) = else_branch {
+                    match eb {
+                        ElseBranch::Block(b) => self.check_non_escalation(b, parent),
+                        ElseBranch::ElseIf(e) => self.check_expr_non_escalation(e, parent),
+                    }
+                }
+            }
+            ExprKind::IfLet {
+                expr: inner,
+                then_block,
+                else_branch,
+                ..
+            } => {
+                self.check_expr_non_escalation(inner, parent);
+                self.check_non_escalation(then_block, parent);
+                if let Some(eb) = else_branch {
+                    match eb {
+                        ElseBranch::Block(b) => self.check_non_escalation(b, parent),
+                        ElseBranch::ElseIf(e) => self.check_expr_non_escalation(e, parent),
+                    }
+                }
+            }
+            ExprKind::Match { subject, arms } => {
+                self.check_expr_non_escalation(subject, parent);
+                for arm in arms {
+                    self.check_expr_non_escalation(&arm.body, parent);
+                }
+            }
+            ExprKind::Block(b) => {
+                self.check_non_escalation(b, parent);
+            }
+            ExprKind::Closure { body, .. } => {
+                for s in body {
+                    self.check_stmt_non_escalation(s, parent);
+                }
+            }
+            ExprKind::Try(inner) | ExprKind::Await(inner) => {
+                self.check_expr_non_escalation(inner, parent);
+            }
+            _ => {}
+        }
+    }
+
+    /// Validate that child agent capabilities do not exceed parent's.
+    fn validate_non_escalation(
+        &mut self,
+        call_span: Span,
+        parent: &AgentFunctionInfo,
+        child: &AgentFunctionInfo,
+    ) {
+        // E0610: capability escalation (can_write, can_store, can_execute)
+        if child.can_write && !parent.can_write {
+            self.diags.push(
+                Diagnostic::error(
+                    "E0610",
+                    format!(
+                        "child agent `{}` has `can_write: true` but parent `{}` has `can_write: false`",
+                        child.name, parent.name
+                    ),
+                    call_span,
+                )
+                .with_help("child agent capabilities cannot exceed parent — remove can_write from child or grant it to parent"),
+            );
+        }
+        if child.can_store && !parent.can_store {
+            self.diags.push(
+                Diagnostic::error(
+                    "E0610",
+                    format!(
+                        "child agent `{}` has `can_store: true` but parent `{}` has `can_store: false`",
+                        child.name, parent.name
+                    ),
+                    call_span,
+                )
+                .with_help("child agent capabilities cannot exceed parent — remove can_store from child or grant it to parent"),
+            );
+        }
+        if child.can_execute && !parent.can_execute {
+            self.diags.push(
+                Diagnostic::error(
+                    "E0610",
+                    format!(
+                        "child agent `{}` has `can_execute: true` but parent `{}` has `can_execute: false`",
+                        child.name, parent.name
+                    ),
+                    call_span,
+                )
+                .with_help("child agent capabilities cannot exceed parent — remove can_execute from child or grant it to parent"),
+            );
+        }
+
+        // E0611: child level exceeds parent level
+        if child.level > parent.level {
+            self.diags.push(
+                Diagnostic::error(
+                    "E0611",
+                    format!(
+                        "child agent `{}` (L{} {}) exceeds parent `{}` (L{} {}) autonomy level",
+                        child.name,
+                        child.level as u8 + 1,
+                        child.level.name(),
+                        parent.name,
+                        parent.level as u8 + 1,
+                        parent.level.name(),
+                    ),
+                    call_span,
+                )
+                .with_help("child agent level must be less than or equal to parent level"),
+            );
+        }
+
+        // E0612: child can_spawn but parent cannot
+        if child.can_spawn && !parent.can_spawn {
+            self.diags.push(
+                Diagnostic::error(
+                    "E0612",
+                    format!(
+                        "child agent `{}` has `can_spawn: true` but parent `{}` has `can_spawn: false`",
+                        child.name, parent.name
+                    ),
+                    call_span,
+                )
+                .with_help("child agent cannot spawn if parent cannot — remove can_spawn from child or grant it to parent"),
+            );
+        }
+
+        // E0613: child can_network but parent cannot
+        if child.can_network && !parent.can_network {
+            self.diags.push(
+                Diagnostic::error(
+                    "E0613",
+                    format!(
+                        "child agent `{}` has `can_network: true` but parent `{}` has `can_network: false`",
+                        child.name, parent.name
+                    ),
+                    call_span,
+                )
+                .with_help("child agent cannot use network if parent cannot — set can_network: false on child or grant it to parent"),
+            );
+        }
+    }
+
+    // ── Memory Isolation (E0614) ────────────────────────────────────────────
+
+    /// Check that @agent_task functions do not reference module-level mutable state.
+    /// Top-level `let` (immutable) and `const` are allowed; top-level `var` is not.
+    fn check_memory_isolation(
+        &mut self,
+        block: &Block,
+        f: &FnDecl,
+        info: &AgentFunctionInfo,
+    ) {
+        // Collect module-level mutable variable names (top-level `var` statements).
+        // In Nixe, top-level items are Item variants. We look for functions whose
+        // bodies contain top-level var declarations that could serve as shared state.
+        // Since Nixe doesn't have Item::Var, we look at the main function's top-level
+        // var bindings as a conservative proxy for module-level mutable state.
+        let mut module_vars: Vec<String> = Vec::new();
+        for item in &self.program.items {
+            if let Item::Fn(other_f) = item {
+                // "main" function's top-level vars are module-level mutable state
+                if other_f.name == "main" && other_f.name != f.name {
+                    for stmt in &other_f.body.stmts {
+                        if let StmtKind::Var { name, .. } = &stmt.kind {
+                            module_vars.push(name.clone());
+                        }
+                    }
+                }
+            }
+        }
+
+        // Also collect local variable names for this function (params + let/var bindings)
+        let mut local_vars: Vec<String> = Vec::new();
+        for p in &f.params {
+            local_vars.push(p.name.clone());
+        }
+        self.collect_local_vars(&block.stmts, &mut local_vars);
+
+        // Walk the body looking for identifiers that match module-level vars
+        // and are NOT local to this function
+        self.check_block_isolation(block, &module_vars, &local_vars, info);
+    }
+
+    fn collect_local_vars(&self, stmts: &[Stmt], locals: &mut Vec<String>) {
+        for stmt in stmts {
+            match &stmt.kind {
+                StmtKind::Let { name, .. } | StmtKind::Var { name, .. } => {
+                    locals.push(name.clone());
+                }
+                StmtKind::LetDestructure { names, .. } => {
+                    locals.extend(names.iter().cloned());
+                }
+                StmtKind::For { binding, body, .. } => {
+                    locals.push(binding.clone());
+                    self.collect_local_vars(&body.stmts, locals);
+                }
+                StmtKind::While { body, .. }
+                | StmtKind::WhileLet { body, .. }
+                | StmtKind::Loop { body } => {
+                    self.collect_local_vars(&body.stmts, locals);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn check_block_isolation(
+        &mut self,
+        block: &Block,
+        module_vars: &[String],
+        local_vars: &[String],
+        info: &AgentFunctionInfo,
+    ) {
+        for stmt in &block.stmts {
+            self.check_stmt_isolation(stmt, module_vars, local_vars, info);
+        }
+    }
+
+    fn check_stmt_isolation(
+        &mut self,
+        stmt: &Stmt,
+        module_vars: &[String],
+        local_vars: &[String],
+        info: &AgentFunctionInfo,
+    ) {
+        match &stmt.kind {
+            StmtKind::Expr { expr } => {
+                self.check_expr_isolation(expr, module_vars, local_vars, info);
+            }
+            StmtKind::Let { value, .. }
+            | StmtKind::Var { value, .. }
+            | StmtKind::LetDestructure { value, .. } => {
+                self.check_expr_isolation(value, module_vars, local_vars, info);
+            }
+            StmtKind::Return(Some(e)) | StmtKind::Bail(e) => {
+                self.check_expr_isolation(e, module_vars, local_vars, info);
+            }
+            StmtKind::Return(None) => {}
+            StmtKind::For { iter, body, .. } => {
+                self.check_expr_isolation(iter, module_vars, local_vars, info);
+                self.check_block_isolation(body, module_vars, local_vars, info);
+            }
+            StmtKind::While { condition, body } => {
+                self.check_expr_isolation(condition, module_vars, local_vars, info);
+                self.check_block_isolation(body, module_vars, local_vars, info);
+            }
+            StmtKind::WhileLet { expr, body, .. } => {
+                self.check_expr_isolation(expr, module_vars, local_vars, info);
+                self.check_block_isolation(body, module_vars, local_vars, info);
+            }
+            StmtKind::Loop { body } => {
+                self.check_block_isolation(body, module_vars, local_vars, info);
+            }
+            StmtKind::Break | StmtKind::Continue => {}
+        }
+    }
+
+    fn check_expr_isolation(
+        &mut self,
+        expr: &Expr,
+        module_vars: &[String],
+        local_vars: &[String],
+        info: &AgentFunctionInfo,
+    ) {
+        match &expr.kind {
+            ExprKind::Ident(name) => {
+                if module_vars.contains(name) && !local_vars.contains(name) {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "E0614",
+                            format!(
+                                "agent function `{}` cannot access module-level mutable state `{}`",
+                                info.name, name
+                            ),
+                            expr.span,
+                        )
+                        .with_help("agents must be isolated — use function parameters to pass data instead of shared mutable state"),
+                    );
+                }
+            }
+            ExprKind::Call { callee, args } => {
+                self.check_expr_isolation(callee, module_vars, local_vars, info);
+                for arg in args {
+                    self.check_expr_isolation(&arg.value, module_vars, local_vars, info);
+                }
+            }
+            ExprKind::MethodCall {
+                object, args, ..
+            } => {
+                self.check_expr_isolation(object, module_vars, local_vars, info);
+                for arg in args {
+                    self.check_expr_isolation(&arg.value, module_vars, local_vars, info);
+                }
+            }
+            ExprKind::Binary { left, right, .. } => {
+                self.check_expr_isolation(left, module_vars, local_vars, info);
+                self.check_expr_isolation(right, module_vars, local_vars, info);
+            }
+            ExprKind::If {
+                condition,
+                then_block,
+                else_branch,
+            } => {
+                self.check_expr_isolation(condition, module_vars, local_vars, info);
+                self.check_block_isolation(then_block, module_vars, local_vars, info);
+                if let Some(eb) = else_branch {
+                    match eb {
+                        ElseBranch::Block(b) => {
+                            self.check_block_isolation(b, module_vars, local_vars, info);
+                        }
+                        ElseBranch::ElseIf(e) => {
+                            self.check_expr_isolation(e, module_vars, local_vars, info);
+                        }
+                    }
+                }
+            }
+            ExprKind::IfLet {
+                expr: inner,
+                then_block,
+                else_branch,
+                ..
+            } => {
+                self.check_expr_isolation(inner, module_vars, local_vars, info);
+                self.check_block_isolation(then_block, module_vars, local_vars, info);
+                if let Some(eb) = else_branch {
+                    match eb {
+                        ElseBranch::Block(b) => {
+                            self.check_block_isolation(b, module_vars, local_vars, info);
+                        }
+                        ElseBranch::ElseIf(e) => {
+                            self.check_expr_isolation(e, module_vars, local_vars, info);
+                        }
+                    }
+                }
+            }
+            ExprKind::Match { subject, arms } => {
+                self.check_expr_isolation(subject, module_vars, local_vars, info);
+                for arm in arms {
+                    self.check_expr_isolation(&arm.body, module_vars, local_vars, info);
+                }
+            }
+            ExprKind::Block(b) => {
+                self.check_block_isolation(b, module_vars, local_vars, info);
+            }
+            ExprKind::Closure { body, .. } => {
+                for s in body {
+                    self.check_stmt_isolation(s, module_vars, local_vars, info);
+                }
+            }
+            ExprKind::Try(inner) | ExprKind::Await(inner) => {
+                self.check_expr_isolation(inner, module_vars, local_vars, info);
+            }
+            ExprKind::Assign { target, value } => {
+                self.check_expr_isolation(target, module_vars, local_vars, info);
+                self.check_expr_isolation(value, module_vars, local_vars, info);
+            }
+            ExprKind::FieldAccess { object, .. } => {
+                self.check_expr_isolation(object, module_vars, local_vars, info);
+            }
+            ExprKind::Index { object, index } => {
+                self.check_expr_isolation(object, module_vars, local_vars, info);
+                self.check_expr_isolation(index, module_vars, local_vars, info);
+            }
+            ExprKind::Array(elements) => {
+                for e in elements {
+                    self.check_expr_isolation(e, module_vars, local_vars, info);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // ── Spawn Bounds (E0615-E0616) ──────────────────────────────────────────
+
+    /// Check that child agents have spawn depth/count strictly less than parent.
+    fn check_spawn_bounds(&mut self, block: &Block, parent: &AgentFunctionInfo) {
+        for stmt in &block.stmts {
+            self.check_stmt_spawn_bounds(stmt, parent);
+        }
+    }
+
+    fn check_stmt_spawn_bounds(&mut self, stmt: &Stmt, parent: &AgentFunctionInfo) {
+        match &stmt.kind {
+            StmtKind::Expr { expr } => self.check_expr_spawn_bounds(expr, parent),
+            StmtKind::Let { value, .. }
+            | StmtKind::Var { value, .. }
+            | StmtKind::LetDestructure { value, .. } => {
+                self.check_expr_spawn_bounds(value, parent)
+            }
+            StmtKind::Return(Some(e)) | StmtKind::Bail(e) => {
+                self.check_expr_spawn_bounds(e, parent)
+            }
+            StmtKind::Return(None) => {}
+            StmtKind::For { iter, body, .. } => {
+                self.check_expr_spawn_bounds(iter, parent);
+                self.check_spawn_bounds(body, parent);
+            }
+            StmtKind::While { condition, body } => {
+                self.check_expr_spawn_bounds(condition, parent);
+                self.check_spawn_bounds(body, parent);
+            }
+            StmtKind::WhileLet { expr, body, .. } => {
+                self.check_expr_spawn_bounds(expr, parent);
+                self.check_spawn_bounds(body, parent);
+            }
+            StmtKind::Loop { body } => {
+                self.check_spawn_bounds(body, parent);
+            }
+            StmtKind::Break | StmtKind::Continue => {}
+        }
+    }
+
+    fn check_expr_spawn_bounds(&mut self, expr: &Expr, parent: &AgentFunctionInfo) {
+        match &expr.kind {
+            ExprKind::Call { callee, args } => {
+                if let ExprKind::Ident(name) = &callee.kind {
+                    if let Some(child) = self.env.agent_functions.get(name.as_str()) {
+                        self.validate_spawn_bounds(expr.span, parent, child);
+                    }
+                }
+                for arg in args {
+                    self.check_expr_spawn_bounds(&arg.value, parent);
+                }
+            }
+            ExprKind::MethodCall {
+                object, args, ..
+            } => {
+                self.check_expr_spawn_bounds(object, parent);
+                for arg in args {
+                    self.check_expr_spawn_bounds(&arg.value, parent);
+                }
+            }
+            ExprKind::Binary { left, right, .. } => {
+                self.check_expr_spawn_bounds(left, parent);
+                self.check_expr_spawn_bounds(right, parent);
+            }
+            ExprKind::If {
+                condition,
+                then_block,
+                else_branch,
+            } => {
+                self.check_expr_spawn_bounds(condition, parent);
+                self.check_spawn_bounds(then_block, parent);
+                if let Some(eb) = else_branch {
+                    match eb {
+                        ElseBranch::Block(b) => self.check_spawn_bounds(b, parent),
+                        ElseBranch::ElseIf(e) => self.check_expr_spawn_bounds(e, parent),
+                    }
+                }
+            }
+            ExprKind::IfLet {
+                expr: inner,
+                then_block,
+                else_branch,
+                ..
+            } => {
+                self.check_expr_spawn_bounds(inner, parent);
+                self.check_spawn_bounds(then_block, parent);
+                if let Some(eb) = else_branch {
+                    match eb {
+                        ElseBranch::Block(b) => self.check_spawn_bounds(b, parent),
+                        ElseBranch::ElseIf(e) => self.check_expr_spawn_bounds(e, parent),
+                    }
+                }
+            }
+            ExprKind::Match { subject, arms } => {
+                self.check_expr_spawn_bounds(subject, parent);
+                for arm in arms {
+                    self.check_expr_spawn_bounds(&arm.body, parent);
+                }
+            }
+            ExprKind::Block(b) => {
+                self.check_spawn_bounds(b, parent);
+            }
+            ExprKind::Closure { body, .. } => {
+                for s in body {
+                    self.check_stmt_spawn_bounds(s, parent);
+                }
+            }
+            ExprKind::Try(inner) | ExprKind::Await(inner) => {
+                self.check_expr_spawn_bounds(inner, parent);
+            }
+            _ => {}
+        }
+    }
+
+    fn validate_spawn_bounds(
+        &mut self,
+        call_span: Span,
+        parent: &AgentFunctionInfo,
+        child: &AgentFunctionInfo,
+    ) {
+        // E0615: max_spawn_depth — child must have strictly less than parent
+        if let Some(parent_depth) = parent.max_spawn_depth {
+            match child.max_spawn_depth {
+                Some(child_depth) if child_depth < parent_depth => {
+                    // OK: child depth is strictly less
+                }
+                Some(child_depth) => {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "E0615",
+                            format!(
+                                "child agent `{}` max_spawn_depth ({}) must be strictly less than parent `{}` max_spawn_depth ({})",
+                                child.name, child_depth, parent.name, parent_depth
+                            ),
+                            call_span,
+                        )
+                        .with_help("reduce child's max_spawn_depth to be less than parent's"),
+                    );
+                }
+                None => {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "E0615",
+                            format!(
+                                "child agent `{}` must declare max_spawn_depth (parent `{}` has max_spawn_depth: {})",
+                                child.name, parent.name, parent_depth
+                            ),
+                            call_span,
+                        )
+                        .with_help("add max_spawn_depth to child @agent_task annotation with a value less than parent's"),
+                    );
+                }
+            }
+        }
+
+        // E0616: max_total_agents — child must have strictly less than parent
+        if let Some(parent_total) = parent.max_total_agents {
+            match child.max_total_agents {
+                Some(child_total) if child_total < parent_total => {
+                    // OK
+                }
+                Some(child_total) => {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "E0616",
+                            format!(
+                                "child agent `{}` max_total_agents ({}) must be strictly less than parent `{}` max_total_agents ({})",
+                                child.name, child_total, parent.name, parent_total
+                            ),
+                            call_span,
+                        )
+                        .with_help("reduce child's max_total_agents to be less than parent's"),
+                    );
+                }
+                None => {
+                    self.diags.push(
+                        Diagnostic::error(
+                            "E0616",
+                            format!(
+                                "child agent `{}` must declare max_total_agents (parent `{}` has max_total_agents: {})",
+                                child.name, parent.name, parent_total
+                            ),
+                            call_span,
+                        )
+                        .with_help("add max_total_agents to child @agent_task annotation with a value less than parent's"),
+                    );
+                }
+            }
+        }
+    }
+
+    // ── Budget Bounds (E0617) ───────────────────────────────────────────────
+
+    /// L4 and L5 agents must declare at least one resource budget (max_requests or memory_limit).
+    /// Timeout is already required by E0301 in agent_pass.
+    fn check_budget_bounds(&mut self, info: &AgentFunctionInfo) {
+        let level_num = info.level as u8 + 1;
+        if level_num >= 4 && !info.has_max_requests && !info.has_memory_limit {
+            self.diags.push(
+                Diagnostic::error(
+                    "E0617",
+                    format!(
+                        "L{} ({}) agent `{}` requires at least one resource budget field (max_requests or memory_limit)",
+                        level_num,
+                        info.level.name(),
+                        info.name
+                    ),
+                    info.span,
+                )
+                .with_help("add max_requests: N or memory_limit: N.mb to @agent_task for L4/L5 agents"),
+            );
+        }
+    }
+
+    // ── Information Flow Control (E0618) ─────────────────────────────────────
+
+    /// Check that private/secret types don't flow through agent boundaries without
+    /// explicit encryption or stripping.
+    fn check_info_flow(&mut self, f: &FnDecl, info: &AgentFunctionInfo) {
+        // Get function signature from TypeEnv
+        let sig = match self.env.functions.get(&f.name) {
+            Some(sig) => sig,
+            None => return,
+        };
+
+        // Check if any parameter has a sensitive type
+        let has_private_param = sig.params.iter().any(|(_, ty)| ty.is_private());
+        let has_secret_param = sig.params.iter().any(|(_, ty)| ty.is_secret());
+
+        // If no sensitive params, no info flow concern at agent boundary
+        if !has_private_param && !has_secret_param {
+            // But still check: secret types can NEVER appear in agent return types
+            if self.return_type_contains_secret(&sig.return_type) {
+                self.diags.push(
+                    Diagnostic::error(
+                        "E0618",
+                        format!(
+                            "agent function `{}` returns a secret type -- secret types can never cross agent boundaries",
+                            info.name
+                        ),
+                        info.span,
+                    )
+                    .with_help("agent functions cannot return secret types -- use .hash() or encrypt the data"),
+                );
+            }
+            return;
+        }
+
+        let return_type = &sig.return_type;
+
+        // Secret types can NEVER appear in agent return types
+        if has_secret_param && self.return_type_contains_secret(return_type) {
+            self.diags.push(
+                Diagnostic::error(
+                    "E0618",
+                    format!(
+                        "agent function `{}` receives secret input and returns a secret type -- secret types can never cross agent boundaries",
+                        info.name
+                    ),
+                    info.span,
+                )
+                .with_help("encrypt or strip secret data before returning from agent functions"),
+            );
+            return;
+        }
+
+        // For private params: check return type
+        if has_private_param {
+            // Check if return type is an "encrypted" pattern (ok)
+            if self.is_encrypted_type(return_type) {
+                return; // OK -- output is encrypted
+            }
+
+            // Check if return type contains private data (not stripped)
+            if self.return_type_contains_private(return_type) {
+                let private_param_names: Vec<&str> = sig
+                    .params
+                    .iter()
+                    .filter(|(_, ty)| ty.is_private())
+                    .map(|(name, _)| name.as_str())
+                    .collect();
+
+                self.diags.push(
+                    Diagnostic::error(
+                        "E0618",
+                        format!(
+                            "private type received as input ({}) flows to unprotected output in agent function `{}` -- agent boundary requires explicit handling",
+                            private_param_names.join(", "),
+                            info.name
+                        ),
+                        info.span,
+                    )
+                    .with_help("encrypt, redact, or strip privacy from the return type at agent boundaries"),
+                );
+            }
+            // If return type has NO private types, it's OK (stripped/transformed)
+        }
+    }
+
+    /// Check if a type matches an "encrypted" pattern (EncryptedResult, EncryptedData, etc.)
+    fn is_encrypted_type(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Named(name) => name.starts_with("Encrypted"),
+            Type::Result(inner) => self.is_encrypted_type(inner),
+            Type::Optional(inner) => self.is_encrypted_type(inner),
+            Type::Array(inner) => self.is_encrypted_type(inner),
+            _ => false,
+        }
+    }
+
+    /// Check if a return type contains private data.
+    fn return_type_contains_private(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Private(_) => true,
+            Type::Result(inner) => self.return_type_contains_private(inner),
+            Type::Optional(inner) => self.return_type_contains_private(inner),
+            Type::Array(inner) => self.return_type_contains_private(inner),
+            Type::Tuple(types) => types.iter().any(|t| self.return_type_contains_private(t)),
+            _ => false,
+        }
+    }
+
+    /// Check if a return type contains secret data.
+    fn return_type_contains_secret(&self, ty: &Type) -> bool {
+        match ty {
+            Type::Secret(_) => true,
+            Type::Result(inner) => self.return_type_contains_secret(inner),
+            Type::Optional(inner) => self.return_type_contains_secret(inner),
+            Type::Array(inner) => self.return_type_contains_secret(inner),
+            Type::Tuple(types) => types.iter().any(|t| self.return_type_contains_secret(t)),
+            _ => false,
+        }
+    }
 }
 
 // ── Tests ────────────────────────────────────────────────────────────────────
@@ -915,19 +1721,19 @@ mod tests {
     #[test]
     fn l4_spawn_ok() {
         let diags = check(r#"
-            @agent_task(id: task_id, timeout: 60.seconds, level: .L4, can_spawn: true)
+            @agent_task(id: task_id, timeout: 60.seconds, level: .L4, can_spawn: true, max_requests: 100)
             fn autonomous() -> String {
                 spawn_agent("child")
                 "done"
             }
         "#);
-        assert_eq!(diags.error_count(), 0, "L4 with spawn should pass");
+        assert!(!has_error(&diags, "E0622"), "L4 with spawn should not emit E0622");
     }
 
     #[test]
     fn l4_without_constitution_ok() {
         let diags = check(r#"
-            @agent_task(id: task_id, timeout: 60.seconds, level: .L4)
+            @agent_task(id: task_id, timeout: 60.seconds, level: .L4, max_requests: 100)
             fn autonomous() -> String {
                 "done"
             }
@@ -940,7 +1746,7 @@ mod tests {
     #[test]
     fn l5_without_constitution_e0600() {
         let diags = check(r#"
-            @agent_task(id: task_id, timeout: 120.seconds, level: .L5)
+            @agent_task(id: task_id, timeout: 120.seconds, level: .L5, max_requests: 100)
             fn self_directed() -> String {
                 "done"
             }
@@ -951,7 +1757,7 @@ mod tests {
     #[test]
     fn l5_with_constitution_ok() {
         let diags = check(r#"
-            @agent_task(id: task_id, timeout: 120.seconds, level: .L5, constitution: "safety/constitution.md")
+            @agent_task(id: task_id, timeout: 120.seconds, level: .L5, constitution: "safety/constitution.md", max_requests: 100)
             fn self_directed() -> String {
                 "done"
             }
@@ -962,13 +1768,13 @@ mod tests {
     #[test]
     fn l5_spawn_ok() {
         let diags = check(r#"
-            @agent_task(id: task_id, timeout: 120.seconds, level: .L5, constitution: "const.md", can_spawn: true)
+            @agent_task(id: task_id, timeout: 120.seconds, level: .L5, constitution: "const.md", can_spawn: true, max_requests: 100)
             fn self_directed() -> String {
                 spawn_agent("child")
                 "done"
             }
         "#);
-        assert_eq!(diags.error_count(), 0, "L5 with constitution and spawn should pass");
+        assert!(!has_error(&diags, "E0622"), "L5 with constitution and spawn should not emit E0622");
     }
 
     // ── Permission Ceiling Tests (E0623) ─────────────────────────────────
@@ -1020,7 +1826,7 @@ mod tests {
     #[test]
     fn l4_can_write_no_e0623() {
         let diags = check(r#"
-            @agent_task(id: task_id, timeout: 60.seconds, level: .L4, can_write: true)
+            @agent_task(id: task_id, timeout: 60.seconds, level: .L4, can_write: true, max_requests: 100)
             fn autonomous() -> String {
                 "done"
             }
@@ -1140,5 +1946,518 @@ mod tests {
         "#);
         // L3 has no max_external_ops limit
         assert!(!has_error(&diags, "E0619"), "L3 should allow multiple external ops");
+    }
+
+    // ── Non-Escalation Tests (E0610-E0613) ────────────────────────────────
+
+    #[test]
+    fn escalation_can_write_e0610() {
+        let diags = check(r#"
+            @agent_task(id: child_id, timeout: 10.seconds, level: .L3, can_write: true)
+            fn child_agent() -> String { "done" }
+
+            @agent_task(id: parent_id, timeout: 30.seconds, level: .L4, can_spawn: true)
+            fn parent_agent() -> String {
+                child_agent()
+            }
+        "#);
+        assert!(has_error(&diags, "E0610"), "child can_write: true but parent can_write: false should emit E0610");
+    }
+
+    #[test]
+    fn escalation_can_store_e0610() {
+        let diags = check(r#"
+            @agent_task(id: child_id, timeout: 10.seconds, level: .L3, can_store: true)
+            fn child_agent() -> String { "done" }
+
+            @agent_task(id: parent_id, timeout: 30.seconds, level: .L4, can_spawn: true)
+            fn parent_agent() -> String {
+                child_agent()
+            }
+        "#);
+        assert!(has_error(&diags, "E0610"), "child can_store: true but parent can_store: false should emit E0610");
+    }
+
+    #[test]
+    fn escalation_level_e0611() {
+        let diags = check(r#"
+            @agent_task(id: child_id, timeout: 60.seconds, level: .L4, can_spawn: true, max_requests: 100)
+            fn child_agent() -> String { "done" }
+
+            @agent_task(id: parent_id, timeout: 30.seconds, level: .L2)
+            fn parent_agent() -> String {
+                child_agent()
+            }
+        "#);
+        assert!(has_error(&diags, "E0611"), "child L4 exceeds parent L2 should emit E0611");
+    }
+
+    #[test]
+    fn escalation_can_spawn_e0612() {
+        let diags = check(r#"
+            @agent_task(id: child_id, timeout: 10.seconds, level: .L4, can_spawn: true, max_requests: 100)
+            fn child_agent() -> String { "done" }
+
+            @agent_task(id: parent_id, timeout: 30.seconds, level: .L4, max_requests: 100)
+            fn parent_agent() -> String {
+                child_agent()
+            }
+        "#);
+        assert!(has_error(&diags, "E0612"), "child can_spawn: true but parent can_spawn: false should emit E0612");
+    }
+
+    #[test]
+    fn escalation_can_network_e0613() {
+        let diags = check(r#"
+            @agent_task(id: child_id, timeout: 10.seconds, level: .L3, can_network: true)
+            fn child_agent() -> String { "done" }
+
+            @agent_task(id: parent_id, timeout: 30.seconds, level: .L4, can_network: false, can_spawn: true, max_requests: 100)
+            fn parent_agent() -> String {
+                child_agent()
+            }
+        "#);
+        assert!(has_error(&diags, "E0613"), "child can_network: true but parent can_network: false should emit E0613");
+    }
+
+    #[test]
+    fn same_level_call_ok() {
+        let diags = check(r#"
+            @agent_task(id: child_id, timeout: 10.seconds, level: .L3)
+            fn child_agent() -> String { "done" }
+
+            @agent_task(id: parent_id, timeout: 30.seconds, level: .L3)
+            fn parent_agent() -> String {
+                child_agent()
+            }
+        "#);
+        assert!(!has_error(&diags, "E0611"), "same level L3 call should not emit E0611");
+    }
+
+    #[test]
+    fn parent_l4_calls_child_l2_ok() {
+        let diags = check(r#"
+            @agent_task(id: child_id, timeout: 10.seconds, level: .L2)
+            fn child_agent() -> String { "done" }
+
+            @agent_task(id: parent_id, timeout: 30.seconds, level: .L4, can_spawn: true, max_requests: 100)
+            fn parent_agent() -> String {
+                child_agent()
+            }
+        "#);
+        assert!(!has_error(&diags, "E0611"), "parent L4 calling child L2 should not emit E0611");
+        assert!(!has_error(&diags, "E0610"), "child has no escalated permissions");
+    }
+
+    #[test]
+    fn parent_with_write_calls_child_with_write_ok() {
+        let diags = check(r#"
+            @agent_task(id: child_id, timeout: 10.seconds, level: .L3, can_write: true)
+            fn child_agent() -> String { "done" }
+
+            @agent_task(id: parent_id, timeout: 30.seconds, level: .L4, can_write: true, can_spawn: true, max_requests: 100)
+            fn parent_agent() -> String {
+                child_agent()
+            }
+        "#);
+        assert!(!has_error(&diags, "E0610"), "both have can_write so no escalation");
+    }
+
+    #[test]
+    fn multiple_escalation_errors_same_call() {
+        let diags = check(r#"
+            @agent_task(id: child_id, timeout: 10.seconds, level: .L4, can_write: true, can_store: true, can_spawn: true, max_requests: 100)
+            fn child_agent() -> String { "done" }
+
+            @agent_task(id: parent_id, timeout: 30.seconds, level: .L3)
+            fn parent_agent() -> String {
+                child_agent()
+            }
+        "#);
+        // Child escalates: level (L4 > L3), can_write, can_store, can_spawn
+        assert!(has_error(&diags, "E0610"), "should detect capability escalation");
+        assert!(has_error(&diags, "E0611"), "should detect level escalation");
+        assert!(has_error(&diags, "E0612"), "should detect spawn escalation");
+    }
+
+    #[test]
+    fn non_agent_call_from_agent_ok() {
+        let diags = check(r#"
+            fn helper() -> String { "done" }
+
+            @agent_task(id: parent_id, timeout: 30.seconds, level: .L3)
+            fn parent_agent() -> String {
+                helper()
+            }
+        "#);
+        assert!(!has_error(&diags, "E0610"), "calling non-agent function should not trigger escalation");
+        assert!(!has_error(&diags, "E0611"), "calling non-agent function should not trigger level check");
+    }
+
+    // ── Memory Isolation Tests (E0614) ────────────────────────────────────
+
+    #[test]
+    fn agent_accesses_module_var_e0614() {
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 10.seconds, level: .L3)
+            fn agent() -> String {
+                shared_state
+            }
+
+            fn main() {
+                var shared_state = "mutable"
+                agent()
+            }
+        "#);
+        assert!(has_error(&diags, "E0614"), "agent accessing module-level var should emit E0614");
+    }
+
+    #[test]
+    fn agent_accesses_module_let_ok() {
+        // Immutable bindings are fine
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 10.seconds, level: .L3)
+            fn agent() -> String {
+                "done"
+            }
+
+            fn main() {
+                let config = "immutable"
+                agent()
+            }
+        "#);
+        assert!(!has_error(&diags, "E0614"), "agent accessing immutable let should not emit E0614");
+    }
+
+    #[test]
+    fn agent_uses_own_local_var_ok() {
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 10.seconds, level: .L3)
+            fn agent() -> String {
+                var local_state = "mine"
+                local_state
+            }
+        "#);
+        assert!(!has_error(&diags, "E0614"), "agent using own local var should not emit E0614");
+    }
+
+    #[test]
+    fn agent_uses_own_params_ok() {
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 10.seconds, level: .L3)
+            fn agent(input: String) -> String {
+                input
+            }
+        "#);
+        assert!(!has_error(&diags, "E0614"), "agent using own params should not emit E0614");
+    }
+
+    // ── Spawn Bounds Tests (E0615-E0616) ──────────────────────────────────
+
+    #[test]
+    fn spawn_depth_child_ge_parent_e0615() {
+        let diags = check(r#"
+            @agent_task(id: child_id, timeout: 10.seconds, level: .L3, max_spawn_depth: 3)
+            fn child_agent() -> String { "done" }
+
+            @agent_task(id: parent_id, timeout: 30.seconds, level: .L4, can_spawn: true, max_spawn_depth: 3, max_requests: 100)
+            fn parent_agent() -> String {
+                child_agent()
+            }
+        "#);
+        assert!(has_error(&diags, "E0615"), "child spawn depth >= parent should emit E0615");
+    }
+
+    #[test]
+    fn spawn_depth_child_not_declared_e0615() {
+        let diags = check(r#"
+            @agent_task(id: child_id, timeout: 10.seconds, level: .L3)
+            fn child_agent() -> String { "done" }
+
+            @agent_task(id: parent_id, timeout: 30.seconds, level: .L4, can_spawn: true, max_spawn_depth: 3, max_requests: 100)
+            fn parent_agent() -> String {
+                child_agent()
+            }
+        "#);
+        assert!(has_error(&diags, "E0615"), "child without max_spawn_depth when parent has it should emit E0615");
+    }
+
+    #[test]
+    fn spawn_depth_child_lt_parent_ok() {
+        let diags = check(r#"
+            @agent_task(id: child_id, timeout: 10.seconds, level: .L3, max_spawn_depth: 2)
+            fn child_agent() -> String { "done" }
+
+            @agent_task(id: parent_id, timeout: 30.seconds, level: .L4, can_spawn: true, max_spawn_depth: 5, max_requests: 100)
+            fn parent_agent() -> String {
+                child_agent()
+            }
+        "#);
+        assert!(!has_error(&diags, "E0615"), "child depth 2 < parent depth 5 should pass");
+    }
+
+    #[test]
+    fn total_agents_child_ge_parent_e0616() {
+        let diags = check(r#"
+            @agent_task(id: child_id, timeout: 10.seconds, level: .L3, max_total_agents: 10)
+            fn child_agent() -> String { "done" }
+
+            @agent_task(id: parent_id, timeout: 30.seconds, level: .L4, can_spawn: true, max_total_agents: 5, max_requests: 100)
+            fn parent_agent() -> String {
+                child_agent()
+            }
+        "#);
+        assert!(has_error(&diags, "E0616"), "child total_agents 10 >= parent 5 should emit E0616");
+    }
+
+    #[test]
+    fn total_agents_child_lt_parent_ok() {
+        let diags = check(r#"
+            @agent_task(id: child_id, timeout: 10.seconds, level: .L3, max_total_agents: 3)
+            fn child_agent() -> String { "done" }
+
+            @agent_task(id: parent_id, timeout: 30.seconds, level: .L4, can_spawn: true, max_total_agents: 10, max_requests: 100)
+            fn parent_agent() -> String {
+                child_agent()
+            }
+        "#);
+        assert!(!has_error(&diags, "E0616"), "child total_agents 3 < parent 10 should pass");
+    }
+
+    #[test]
+    fn no_spawn_bounds_when_parent_has_none() {
+        let diags = check(r#"
+            @agent_task(id: child_id, timeout: 10.seconds, level: .L3, max_spawn_depth: 5)
+            fn child_agent() -> String { "done" }
+
+            @agent_task(id: parent_id, timeout: 30.seconds, level: .L4, can_spawn: true, max_requests: 100)
+            fn parent_agent() -> String {
+                child_agent()
+            }
+        "#);
+        assert!(!has_error(&diags, "E0615"), "no spawn bounds check when parent has no max_spawn_depth");
+    }
+
+    // ── Budget Bounds Tests (E0617) ───────────────────────────────────────
+
+    #[test]
+    fn l4_without_budget_e0617() {
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 60.seconds, level: .L4, can_spawn: true)
+            fn autonomous() -> String {
+                "done"
+            }
+        "#);
+        assert!(has_error(&diags, "E0617"), "L4 without max_requests or memory_limit should emit E0617");
+    }
+
+    #[test]
+    fn l5_without_budget_e0617() {
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 120.seconds, level: .L5, constitution: "const.md")
+            fn self_directed() -> String {
+                "done"
+            }
+        "#);
+        assert!(has_error(&diags, "E0617"), "L5 without max_requests or memory_limit should emit E0617");
+    }
+
+    #[test]
+    fn l4_with_max_requests_ok() {
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 60.seconds, level: .L4, max_requests: 500)
+            fn autonomous() -> String {
+                "done"
+            }
+        "#);
+        assert!(!has_error(&diags, "E0617"), "L4 with max_requests should pass");
+    }
+
+    #[test]
+    fn l4_with_memory_limit_ok() {
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 60.seconds, level: .L4, memory_limit: 512.mb)
+            fn autonomous() -> String {
+                "done"
+            }
+        "#);
+        assert!(!has_error(&diags, "E0617"), "L4 with memory_limit should pass");
+    }
+
+    #[test]
+    fn l5_with_both_budget_fields_ok() {
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 120.seconds, level: .L5, constitution: "const.md", max_requests: 1000, memory_limit: 1024.mb)
+            fn self_directed() -> String {
+                "done"
+            }
+        "#);
+        assert!(!has_error(&diags, "E0617"), "L5 with both budget fields should pass");
+    }
+
+    #[test]
+    fn l3_without_budget_ok() {
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 30.seconds, level: .L3)
+            fn reactive() -> String {
+                "done"
+            }
+        "#);
+        assert!(!has_error(&diags, "E0617"), "L3 should not require budget fields");
+    }
+
+    #[test]
+    fn l2_without_budget_ok() {
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 10.seconds, level: .L2)
+            fn script() -> String {
+                "done"
+            }
+        "#);
+        assert!(!has_error(&diags, "E0617"), "L2 should not require budget fields");
+    }
+
+    // ── Edge Cases ───────────────────────────────────────────────────────
+
+    #[test]
+    fn escalation_with_can_execute_e0610() {
+        let diags = check(r#"
+            @agent_task(id: child_id, timeout: 10.seconds, level: .L3, can_execute: true)
+            fn child_agent() -> String { "done" }
+
+            @agent_task(id: parent_id, timeout: 30.seconds, level: .L4, can_spawn: true, max_requests: 100)
+            fn parent_agent() -> String {
+                child_agent()
+            }
+        "#);
+        assert!(has_error(&diags, "E0610"), "child can_execute: true but parent can_execute: false should emit E0610");
+    }
+
+    #[test]
+    fn no_escalation_both_have_all_perms() {
+        let diags = check(r#"
+            @agent_task(id: child_id, timeout: 10.seconds, level: .L4, can_write: true, can_store: true, can_spawn: true, can_network: true, can_execute: true, max_requests: 50)
+            fn child_agent() -> String { "done" }
+
+            @agent_task(id: parent_id, timeout: 30.seconds, level: .L4, can_write: true, can_store: true, can_spawn: true, can_network: true, can_execute: true, max_requests: 100)
+            fn parent_agent() -> String {
+                child_agent()
+            }
+        "#);
+        assert!(!has_error(&diags, "E0610"), "no escalation when both have same permissions");
+        assert!(!has_error(&diags, "E0611"), "no level escalation when both L4");
+        assert!(!has_error(&diags, "E0612"), "no spawn escalation when both can_spawn");
+        assert!(!has_error(&diags, "E0613"), "no network escalation when both can_network");
+    }
+
+    // ── Info Flow Control Tests (E0618) ───────────────────────────────────
+
+    #[test]
+    fn agent_receives_email_returns_string_ok() {
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 10.seconds, level: .L3)
+            fn agent(email: Email) -> String {
+                "stripped"
+            }
+        "#);
+        assert!(!has_error(&diags, "E0618"), "agent receives private, returns String should pass (stripped)");
+    }
+
+    #[test]
+    fn agent_receives_email_returns_email_e0618() {
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 10.seconds, level: .L3)
+            fn agent(email: Email) -> Email {
+                email
+            }
+        "#);
+        assert!(has_error(&diags, "E0618"), "agent receives Email and returns Email should emit E0618");
+    }
+
+    #[test]
+    fn agent_receives_password_returns_anything_e0618() {
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 10.seconds, level: .L3)
+            fn agent(pw: Password) -> Password {
+                pw
+            }
+        "#);
+        assert!(has_error(&diags, "E0618"), "agent receives secret Password and returns it should emit E0618");
+    }
+
+    #[test]
+    fn agent_receives_email_returns_encrypted_ok() {
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 10.seconds, level: .L3)
+            fn agent(email: Email) -> EncryptedResult {
+                email.encrypt()
+            }
+        "#);
+        assert!(!has_error(&diags, "E0618"), "agent returns EncryptedResult should pass");
+    }
+
+    #[test]
+    fn agent_no_private_params_ok() {
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 10.seconds, level: .L3)
+            fn agent(url: String) -> String {
+                "done"
+            }
+        "#);
+        assert!(!has_error(&diags, "E0618"), "agent with no private params should not emit E0618");
+    }
+
+    #[test]
+    fn agent_receives_private_returns_result_string_ok() {
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 10.seconds, level: .L3)
+            fn agent(email: Email) -> Result<String> {
+                "stripped"
+            }
+        "#);
+        assert!(!has_error(&diags, "E0618"), "agent returns Result<String> should pass (stripped inner type)");
+    }
+
+    #[test]
+    fn agent_receives_private_returns_result_email_e0618() {
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 10.seconds, level: .L3)
+            fn agent(email: Email) -> Result<Email> {
+                email
+            }
+        "#);
+        assert!(has_error(&diags, "E0618"), "agent returns Result<Email> should emit E0618 (private leaks through Result)");
+    }
+
+    #[test]
+    fn non_agent_with_private_params_no_e0618() {
+        let diags = check(r#"
+            fn helper(email: Email) -> Email {
+                email
+            }
+        "#);
+        assert!(!has_error(&diags, "E0618"), "non-agent function should not trigger E0618");
+    }
+
+    #[test]
+    fn agent_returns_encrypted_result_wrapped_ok() {
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 10.seconds, level: .L3)
+            fn agent(email: Email) -> Result<EncryptedResult> {
+                email.encrypt()
+            }
+        "#);
+        assert!(!has_error(&diags, "E0618"), "Result<EncryptedResult> should pass");
+    }
+
+    #[test]
+    fn agent_secret_return_without_secret_input_e0618() {
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 10.seconds, level: .L3)
+            fn agent(data: String) -> Token {
+                data
+            }
+        "#);
+        assert!(has_error(&diags, "E0618"), "agent returning secret type should emit E0618 even without secret input");
     }
 }

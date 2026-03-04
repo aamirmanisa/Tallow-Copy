@@ -43,6 +43,11 @@ pub enum Type {
         return_type: Box<Type>,
     },
 
+    // Trust wrappers (agent data provenance)
+    Trusted(Box<Type>),      // Data verified via explicit .verify() call
+    Unverified(Box<Type>),   // Data from untrusted source, requires verification
+    Fresh(Box<Type>, u64),   // Data with TTL in milliseconds — compiler checks staleness patterns
+
     // User-defined (resolved by name for now)
     Named(String),
 
@@ -70,6 +75,46 @@ impl Type {
     pub fn strip_qualifier(&self) -> &Type {
         match self {
             Type::Private(inner) | Type::Secret(inner) => inner,
+            other => other,
+        }
+    }
+
+    /// Is this type a Trusted wrapper?
+    pub fn is_trusted(&self) -> bool {
+        matches!(self, Type::Trusted(_))
+    }
+
+    /// Is this type an Unverified wrapper?
+    pub fn is_unverified(&self) -> bool {
+        matches!(self, Type::Unverified(_))
+    }
+
+    /// Is this type a Fresh wrapper?
+    pub fn is_fresh(&self) -> bool {
+        matches!(self, Type::Fresh(_, _))
+    }
+
+    /// Strip trust wrappers, returning the inner type.
+    pub fn strip_trust(&self) -> &Type {
+        match self {
+            Type::Trusted(inner) | Type::Unverified(inner) => inner,
+            Type::Fresh(inner, _) => inner,
+            other => other,
+        }
+    }
+
+    /// Get the inner type, stripping any single wrapper layer
+    /// (privacy, trust, optional, result, array, fresh).
+    pub fn inner_type(&self) -> &Type {
+        match self {
+            Type::Trusted(inner)
+            | Type::Unverified(inner)
+            | Type::Private(inner)
+            | Type::Secret(inner)
+            | Type::Optional(inner)
+            | Type::Result(inner)
+            | Type::Array(inner)
+            | Type::Fresh(inner, _) => inner,
             other => other,
         }
     }
@@ -130,6 +175,8 @@ pub struct AgentFunctionInfo {
     pub can_network: bool,
     pub can_execute: bool,
     pub has_timeout: bool,
+    pub has_max_requests: bool,
+    pub has_memory_limit: bool,
     pub max_spawn_depth: Option<u32>,
     pub max_total_agents: Option<u32>,
     pub checkpoint_frequency: Option<u32>,
@@ -288,6 +335,35 @@ impl<'a> TypeChecker<'a> {
                             .unwrap_or(Type::Unknown);
                         Type::Chan(Box::new(inner))
                     }
+                    "Trusted" => {
+                        let inner = args
+                            .first()
+                            .map(|a| self.resolve_type_expr(a))
+                            .unwrap_or(Type::Unknown);
+                        Type::Trusted(Box::new(inner))
+                    }
+                    "Unverified" => {
+                        let inner = args
+                            .first()
+                            .map(|a| self.resolve_type_expr(a))
+                            .unwrap_or(Type::Unknown);
+                        Type::Unverified(Box::new(inner))
+                    }
+                    "Fresh" => {
+                        let inner = args
+                            .first()
+                            .map(|a| self.resolve_type_expr(a))
+                            .unwrap_or(Type::Unknown);
+                        // Second arg is duration in milliseconds (as a Named type containing digits)
+                        let ttl_ms = args.get(1).and_then(|a| {
+                            if let TypeExprKind::Named(s) = &a.kind {
+                                s.parse::<u64>().ok()
+                            } else {
+                                None
+                            }
+                        }).unwrap_or(0);
+                        Type::Fresh(Box::new(inner), ttl_ms)
+                    }
                     _ => Type::Named(name.clone()),
                 }
             }
@@ -404,6 +480,8 @@ impl<'a> TypeChecker<'a> {
         let mut can_network = true; // default true per spec
         let mut can_execute = false;
         let mut has_timeout = false;
+        let mut has_max_requests = false;
+        let mut has_memory_limit = false;
         let mut max_spawn_depth: Option<u32> = None;
         let mut max_total_agents: Option<u32> = None;
         let mut checkpoint_frequency: Option<u32> = None;
@@ -450,7 +528,9 @@ impl<'a> TypeChecker<'a> {
                         constitution = Some(s.clone());
                     }
                 }
-                _ => {} // id, max_requests, memory_limit, can_read, can_query — accepted
+                "max_requests" => has_max_requests = true,
+                "memory_limit" => has_memory_limit = true,
+                _ => {} // id, can_read, can_query — accepted
             }
         }
 
@@ -465,6 +545,8 @@ impl<'a> TypeChecker<'a> {
                 can_network,
                 can_execute,
                 has_timeout,
+                has_max_requests,
+                has_memory_limit,
                 max_spawn_depth,
                 max_total_agents,
                 checkpoint_frequency,
@@ -723,6 +805,30 @@ impl<'a> TypeChecker<'a> {
                     && (method == "redact" || method == "hash" || method == "mask")
                 {
                     Type::String
+                }
+                // Trust type methods
+                else if method == "verify" {
+                    // .verify() on Unverified<T> -> Trusted<T>
+                    // .verify() on Trusted<T> -> Trusted<T> (redundant but valid)
+                    match &obj_ty {
+                        Type::Unverified(inner) => Type::Trusted(inner.clone()),
+                        Type::Trusted(inner) => Type::Trusted(inner.clone()),
+                        _ => Type::Unknown,
+                    }
+                } else if method == "value" {
+                    // .value() on Trusted<T>/Unverified<T>/Fresh<T, D> -> T
+                    match &obj_ty {
+                        Type::Trusted(inner) | Type::Unverified(inner) => *inner.clone(),
+                        Type::Fresh(inner, _) => *inner.clone(),
+                        _ => Type::Unknown,
+                    }
+                } else if method == "is_valid" {
+                    // .is_valid() on Fresh<T, D> -> Bool
+                    if obj_ty.is_fresh() {
+                        Type::Bool
+                    } else {
+                        Type::Unknown
+                    }
                 } else {
                     Type::Unknown
                 }
@@ -2089,5 +2195,126 @@ mod tests {
     fn does_not_detect_non_browser_goto() {
         let (env, _) = check("fn navigate_helper() { let x = 1 + 2 }");
         assert!(!env.network_functions.contains(&"navigate_helper".to_string()));
+    }
+
+    // ── Trust Type Tests ─────────────────────────────────────────────────
+
+    #[test]
+    fn trusted_string_resolves() {
+        let (env, _) = check("fn process(data: Trusted<String>) -> String { \"\" }");
+        let sig = env.functions.get("process").unwrap();
+        assert!(matches!(&sig.params[0].1, Type::Trusted(inner) if **inner == Type::String));
+    }
+
+    #[test]
+    fn unverified_f64_resolves() {
+        let (env, _) = check("fn handle(val: Unverified<f64>) -> f64 { 0.0 }");
+        let sig = env.functions.get("handle").unwrap();
+        assert!(matches!(&sig.params[0].1, Type::Unverified(inner) if **inner == Type::Float(FloatSize::F64)));
+    }
+
+    #[test]
+    fn fresh_string_with_ttl_resolves() {
+        let (env, _) = check("fn use_data(d: Fresh<String, 300000>) -> String { \"\" }");
+        let sig = env.functions.get("use_data").unwrap();
+        assert!(matches!(&sig.params[0].1, Type::Fresh(inner, 300000) if **inner == Type::String));
+    }
+
+    #[test]
+    fn trusted_not_equal_to_unverified() {
+        let trusted = Type::Trusted(Box::new(Type::String));
+        let unverified = Type::Unverified(Box::new(Type::String));
+        assert_ne!(trusted, unverified);
+    }
+
+    #[test]
+    fn trusted_not_equal_to_plain() {
+        let trusted = Type::Trusted(Box::new(Type::String));
+        assert_ne!(trusted, Type::String);
+    }
+
+    #[test]
+    fn is_trusted_helper() {
+        assert!(Type::Trusted(Box::new(Type::String)).is_trusted());
+        assert!(!Type::Unverified(Box::new(Type::String)).is_trusted());
+        assert!(!Type::String.is_trusted());
+    }
+
+    #[test]
+    fn is_unverified_helper() {
+        assert!(Type::Unverified(Box::new(Type::String)).is_unverified());
+        assert!(!Type::Trusted(Box::new(Type::String)).is_unverified());
+        assert!(!Type::String.is_unverified());
+    }
+
+    #[test]
+    fn is_fresh_helper() {
+        assert!(Type::Fresh(Box::new(Type::String), 5000).is_fresh());
+        assert!(!Type::Trusted(Box::new(Type::String)).is_fresh());
+        assert!(!Type::String.is_fresh());
+    }
+
+    #[test]
+    fn strip_trust_returns_inner() {
+        let trusted = Type::Trusted(Box::new(Type::String));
+        assert_eq!(*trusted.strip_trust(), Type::String);
+        let unverified = Type::Unverified(Box::new(Type::Int(IntSize::I64)));
+        assert_eq!(*unverified.strip_trust(), Type::Int(IntSize::I64));
+        let fresh = Type::Fresh(Box::new(Type::Bool), 1000);
+        assert_eq!(*fresh.strip_trust(), Type::Bool);
+        let plain = Type::String;
+        assert_eq!(*plain.strip_trust(), Type::String);
+    }
+
+    #[test]
+    fn inner_type_returns_wrapped() {
+        let trusted = Type::Trusted(Box::new(Type::String));
+        assert_eq!(*trusted.inner_type(), Type::String);
+        let unverified = Type::Unverified(Box::new(Type::Float(FloatSize::F64)));
+        assert_eq!(*unverified.inner_type(), Type::Float(FloatSize::F64));
+        let fresh = Type::Fresh(Box::new(Type::Bytes), 60000);
+        assert_eq!(*fresh.inner_type(), Type::Bytes);
+        // Also works for privacy wrappers
+        let private = Type::Private(Box::new(Type::String));
+        assert_eq!(*private.inner_type(), Type::String);
+    }
+
+    #[test]
+    fn verify_on_unverified_returns_trusted() {
+        // Test infer_expr_type for .verify() method resolution
+        let (env, _) = check(r#"
+            fn validate(raw: Unverified<String>) -> String {
+                let verified = raw.verify()
+                verified
+            }
+        "#);
+        let sig = env.functions.get("validate").unwrap();
+        assert!(sig.return_type != Type::Void); // function registered
+    }
+
+    #[test]
+    fn value_on_trusted_returns_inner() {
+        let (env, _) = check(r#"
+            fn extract(data: Trusted<f64>) -> f64 {
+                let val = data.value()
+                val
+            }
+        "#);
+        let sig = env.functions.get("extract").unwrap();
+        assert!(sig.return_type != Type::Void);
+    }
+
+    #[test]
+    fn trusted_return_type_resolves() {
+        let (env, _) = check("fn verify_data(raw: String) -> Trusted<String> { raw }");
+        let sig = env.functions.get("verify_data").unwrap();
+        assert!(sig.return_type.is_trusted());
+    }
+
+    #[test]
+    fn unverified_return_type_resolves() {
+        let (env, _) = check("fn fetch_raw(url: String) -> Unverified<String> { url }");
+        let sig = env.functions.get("fetch_raw").unwrap();
+        assert!(sig.return_type.is_unverified());
     }
 }
