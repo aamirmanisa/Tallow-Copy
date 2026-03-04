@@ -139,12 +139,12 @@ Plans:
   2. Memory consolidation automatically transfers relevant working memory to long-term storage during agent idle periods
   3. User can swap reasoning backends (cloud LLM, local Ollama/llama.cpp, rule engine) via the reason() trait interface without changing agent logic
   4. Every reasoning step is logged in an auditable chain
-**Plans**: TBD
+**Plans**: 3 plans
 
 Plans:
-- [ ] 07-01: Brain struct and memory region types (working, episodic, semantic, procedural)
-- [ ] 07-02: Memory consolidation and cross-region operations
-- [ ] 07-03: reason() trait, LLM backend, local backend, rule-based backend
+- [ ] 07-01-PLAN.md -- Brain struct, 4 memory region types (working/episodic/semantic/procedural), SQLite schemas, BrainHandle
+- [ ] 07-02-PLAN.md -- Value::Brain interpreter integration, memory method dispatch, consolidation, integration tests
+- [ ] 07-03-PLAN.md -- Reasoning engine (cloud LLM, local Ollama, rule-based), chain logging, interpreter dispatch
 
 ### Phase 8: Agent Replication & Communication
 **Goal**: Agents can spawn sub-agents recursively with compile-time permission boundaries, and communicate via typed channels with PQC encryption in a hybrid mesh topology
@@ -210,7 +210,7 @@ Note: Phases 1-5 (Browser) and Phase 6 (Agent Foundation) are independent tracks
 | 4. Browser Sessions, Pools & Advanced | 4/5 | In Progress | - |
 | 5. Browser Codegen & Integration | 3/3 | Complete    | 2026-03-04 |
 | 6. Agent Foundation | 5/5 | Complete    | 2026-03-04 |
-| 7. Agent Memory & Reasoning | 0/3 | Not started | - |
+| 7. Agent Memory & Reasoning | 0/3 | Planned     | - |
 | 8. Agent Replication & Communication | 0/2 | Not started | - |
 | 9. Agent Intelligence | 0/4 | Not started | - |
 | 10. Agent Production | 0/3 | Not started | - |
