@@ -209,7 +209,7 @@ Note: Phases 1-5 (Browser) and Phase 6 (Agent Foundation) are independent tracks
 | 3. Browser Stealth & Network | 3/3 | Complete    | 2026-03-03 |
 | 4. Browser Sessions, Pools & Advanced | 4/5 | In Progress | - |
 | 5. Browser Codegen & Integration | 3/3 | Complete    | 2026-03-04 |
-| 6. Agent Foundation | 5/5 | Complete | - |
+| 6. Agent Foundation | 5/5 | Complete    | 2026-03-04 |
 | 7. Agent Memory & Reasoning | 0/3 | Not started | - |
 | 8. Agent Replication & Communication | 0/2 | Not started | - |
 | 9. Agent Intelligence | 0/4 | Not started | - |
