@@ -124,8 +124,8 @@ Plans:
 **Plans**: 5 plans
 
 Plans:
-- [ ] 06-01-PLAN.md — Autonomy levels L1-L5 with AgentLevel enum, AgentSafetyPass, and capability validation
-- [ ] 06-02-PLAN.md — Compile-time safety (permission non-escalation, memory isolation, spawn/budget bounds, info flow control)
+- [x] 06-01-PLAN.md -- Autonomy levels L1-L5 with AgentLevel enum, AgentSafetyPass, and capability validation
+- [x] 06-02-PLAN.md -- Compile-time safety (permission non-escalation, memory isolation, spawn/budget bounds, info flow control)
 - [ ] 06-03-PLAN.md — Trust types (Trusted<T>, Unverified<T>, Fresh<T, Duration>) and runtime trust scores
 - [ ] 06-04-PLAN.md — Hierarchical constitutions (global, project, agent-level) and ConstitutionPass
 - [ ] 06-05-PLAN.md — Runtime safety (dead man's switch, human checkpoints, resource budgets) and interpreter integration
@@ -209,7 +209,7 @@ Note: Phases 1-5 (Browser) and Phase 6 (Agent Foundation) are independent tracks
 | 3. Browser Stealth & Network | 3/3 | Complete    | 2026-03-03 |
 | 4. Browser Sessions, Pools & Advanced | 4/5 | In Progress | - |
 | 5. Browser Codegen & Integration | 3/3 | Complete    | 2026-03-04 |
-| 6. Agent Foundation | 0/5 | Not started | - |
+| 6. Agent Foundation | 2/5 | In Progress | - |
 | 7. Agent Memory & Reasoning | 0/3 | Not started | - |
 | 8. Agent Replication & Communication | 0/2 | Not started | - |
 | 9. Agent Intelligence | 0/4 | Not started | - |

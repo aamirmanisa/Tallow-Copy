@@ -173,11 +173,11 @@ Requirements for v0.2 release. Each maps to roadmap phases.
 
 ### Agent — Safety
 
-- [ ] **AGSF-01**: Permission non-escalation — child never exceeds parent permissions (compile-time)
-- [ ] **AGSF-02**: Memory isolation — agents cannot access each other's memory (compile-time)
-- [ ] **AGSF-03**: Spawn bounds — max spawn depth and total agents enforced (compile-time)
-- [ ] **AGSF-04**: Budget bounds — token/cost/time budgets enforced (compile-time + runtime)
-- [ ] **AGSF-05**: Info flow control — private/secret types cannot leak across agent boundaries without explicit declaration
+- [x] **AGSF-01**: Permission non-escalation -- child never exceeds parent permissions (compile-time)
+- [x] **AGSF-02**: Memory isolation -- agents cannot access each other's memory (compile-time)
+- [x] **AGSF-03**: Spawn bounds -- max spawn depth and total agents enforced (compile-time)
+- [x] **AGSF-04**: Budget bounds -- token/cost/time budgets enforced (compile-time + runtime)
+- [x] **AGSF-05**: Info flow control -- private/secret types cannot leak across agent boundaries without explicit declaration
 - [ ] **AGSF-06**: Dead man's switch — auto-kill if no heartbeat within configurable interval
 - [ ] **AGSF-07**: Human checkpoint — @agent_task(checkpoint_frequency: N) pauses for supervisor
 - [ ] **AGSF-08**: Resource budget — max_memory, max_requests, max_runtime enforced with runtime counters
@@ -375,11 +375,11 @@ Deferred to future releases. Tracked but not in current roadmap.
 | AGNT-03 | Phase 6 | Complete |
 | AGNT-04 | Phase 6 | Complete |
 | AGNT-05 | Phase 6 | Complete |
-| AGSF-01 | Phase 6 | Pending |
-| AGSF-02 | Phase 6 | Pending |
-| AGSF-03 | Phase 6 | Pending |
-| AGSF-04 | Phase 6 | Pending |
-| AGSF-05 | Phase 6 | Pending |
+| AGSF-01 | Phase 6 | Complete |
+| AGSF-02 | Phase 6 | Complete |
+| AGSF-03 | Phase 6 | Complete |
+| AGSF-04 | Phase 6 | Complete |
+| AGSF-05 | Phase 6 | Complete |
 | AGSF-06 | Phase 6 | Pending |
 | AGSF-07 | Phase 6 | Pending |
 | AGSF-08 | Phase 6 | Pending |

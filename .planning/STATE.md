@@ -10,11 +10,11 @@ See: .planning/PROJECT.md (updated 2026-03-03)
 ## Current Position
 
 Phase: 6 of 10 (Agent Foundation)
-Plan: 1 of 5 in current phase
-Status: Executing (plan 01 complete, 4 remaining)
-Last activity: 2026-03-04 — Completed 06-01: Agent Autonomy Levels (L1-L5)
+Plan: 2 of 5 in current phase
+Status: Executing (plan 02 complete, 3 remaining)
+Last activity: 2026-03-04 -- Completed 06-02: Agent Safety Guarantees
 
-Progress: [█████████████████░░░] 57%
+Progress: [██████████████████░░] 60%
 
 ## Performance Metrics
 
@@ -51,6 +51,7 @@ Progress: [█████████████████░░░] 57%
 | Phase 05 P02 | 38min | 2 tasks | 6 files |
 | Phase 05 P03 | 12min | 2 tasks | 3 files |
 | Phase 06 P01 | 17min | 2 tasks | 6 files |
+| Phase 06 P02 | 22min | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -131,6 +132,11 @@ Recent decisions affecting current work:
 - 06-01: Level capabilities act as ceiling -- explicit annotation can restrict further but never exceed
 - 06-01: Dual-pass design: AgentPass handles boolean permissions, AgentSafetyPass handles level capability validation
 - 06-01: External operation detection covers fetch, connect, listen, bind, write_file, create_file, delete_file, read_file, mkdir, remove_dir, spawn, spawn_agent, parallel_map + method variants
+- 06-02: Non-escalation checks via callee lookup in env.agent_functions -- only fires when both caller and callee are @agent_task
+- 06-02: Memory isolation (E0614) conservative check: var bindings in main() as module-level mutable state proxy
+- 06-02: Budget bounds (E0617) requires max_requests OR memory_limit for L4/L5 -- timeout already enforced by E0301
+- 06-02: E0618 info flow: EncryptedResult/Encrypted* named types treated as safe encrypted output
+- 06-02: Secret types can NEVER appear in agent return types (stricter than private)
 
 ### Pending Todos
 
@@ -143,5 +149,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-03-04
-Stopped at: Completed 06-01-PLAN.md (Agent Autonomy Levels)
+Stopped at: Completed 06-02-PLAN.md (Agent Safety Guarantees)
 Resume file: None
