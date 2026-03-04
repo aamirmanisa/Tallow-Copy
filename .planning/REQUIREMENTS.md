@@ -1,0 +1,198 @@
+# Requirements: Nixe v0.3 — Package Ecosystem + Stdlib Runtime
+
+**Defined:** 2026-03-04
+**Core Value:** Privacy, legal compliance, and AI safety enforced at compile time — not bolted on after.
+
+## v0.3 Requirements
+
+Requirements for v0.3 release. Each maps to roadmap phases.
+
+### Infrastructure
+
+- [ ] **INFRA-01**: Stdlib dispatch system routes module-qualified calls (e.g., `fs.read_file`) to per-module Rust implementations without adding match arms to interp.rs
+- [ ] **INFRA-02**: Each stdlib module lives in a separate Rust file under `src/stdlib/` with independent compilation
+- [ ] **INFRA-03**: Existing flat-namespace builtins (db.*, fetch, KeyPair.*, browser.*) continue working through backwards-compatible dispatch
+- [ ] **INFRA-04**: Privacy pass validates stdlib I/O functions respect privacy type qualifiers (private/secret types cannot leak through fs/http calls)
+
+### Filesystem (nixe.fs)
+
+- [ ] **FS-01**: `fs.read_file(path)` reads file contents and returns String
+- [ ] **FS-02**: `fs.write_file(path, content)` writes String to file, creating parent dirs
+- [ ] **FS-03**: `fs.exists(path)` returns bool for file/directory existence
+- [ ] **FS-04**: `fs.is_file(path)` and `fs.is_dir(path)` return correct type checks
+- [ ] **FS-05**: `fs.mkdir(path)` creates directory including parent directories
+- [ ] **FS-06**: `fs.list_dir(path)` returns array of entry names in directory
+- [ ] **FS-07**: `fs.copy(src, dst)` copies file from source to destination
+- [ ] **FS-08**: `fs.rename(src, dst)` moves/renames file or directory
+- [ ] **FS-09**: `fs.remove(path)` deletes file or directory (recursive)
+- [ ] **FS-10**: `fs.stat(path)` returns file metadata (size, modified_at, is_file, is_dir)
+- [ ] **FS-11**: `fs.temp_file()` creates temporary file and returns path
+- [ ] **FS-12**: All fs functions work correctly on Windows (backslash paths, case insensitivity, long paths)
+
+### JSON (nixe.json)
+
+- [ ] **JSON-01**: `json.parse(str)` parses JSON string into dynamic JsonValue
+- [ ] **JSON-02**: `json.to_string(value)` serializes any value to JSON string
+- [ ] **JSON-03**: JsonValue supports field access (`.key`), array indexing (`[i]`), and type coercion
+
+### Time (nixe.time)
+
+- [ ] **TIME-01**: `time.now()` returns current UTC timestamp as integer (epoch millis)
+- [ ] **TIME-02**: `time.sleep(duration)` pauses execution for specified duration
+- [ ] **TIME-03**: `time.parse(str)` parses ISO 8601 datetime string
+- [ ] **TIME-04**: `time.format(timestamp, pattern)` formats timestamp to string
+
+### Environment (nixe.env)
+
+- [ ] **ENV-01**: `env.get(name)` reads environment variable, returns nil if not set
+- [ ] **ENV-02**: `env.set(name, value)` sets environment variable for current process
+- [ ] **ENV-03**: `env.all()` returns all environment variables as Map<String, String>
+- [ ] **ENV-04**: `env.cwd()` returns current working directory path
+- [ ] **ENV-05**: `env.home()` returns user home directory path
+- [ ] **ENV-06**: `env.args()` returns command-line arguments as array of strings
+
+### Math (nixe.math)
+
+- [ ] **MATH-01**: Math functions available: sin, cos, tan, sqrt, pow, abs, floor, ceil, round, min, max, log, log2, log10
+- [ ] **MATH-02**: Math constants available: PI, E, TAU, INFINITY, NAN
+
+### Random (nixe.rand)
+
+- [ ] **RAND-01**: `rand.bytes(n)` generates n cryptographically secure random bytes
+- [ ] **RAND-02**: `rand.u64()` and `rand.range(min, max)` generate random integers
+- [ ] **RAND-03**: `rand.uuid()` generates UUID v4 string
+- [ ] **RAND-04**: `rand.token(length)` generates URL-safe base64 token
+
+### Logging (nixe.log)
+
+- [ ] **LOG-01**: `log.info(msg)`, `log.warn(msg)`, `log.error(msg)`, `log.debug(msg)` output structured log messages with timestamps
+- [ ] **LOG-02**: Private types in log format strings are automatically redacted (e.g., Email → "e***@***.com")
+
+### URL (nixe.url)
+
+- [ ] **URL-01**: `url.parse(str)` parses URL into components (scheme, host, port, path, query, fragment)
+- [ ] **URL-02**: `url.encode(str)` / `url.decode(str)` handle percent-encoding
+
+### Process (nixe.process)
+
+- [ ] **PROC-01**: `process.exec(cmd, args)` runs command synchronously, returns stdout/stderr/exit_code
+- [ ] **PROC-02**: `process.spawn(cmd, args)` starts background process, returns handle with .wait()/.kill()
+- [ ] **PROC-03**: `process.exit(code)` terminates with specified exit code
+- [ ] **PROC-04**: Agent permission checks enforce `can_execute` for process.exec/spawn calls
+
+### Regex (nixe.regex)
+
+- [ ] **REGEX-01**: `regex.new(pattern)` compiles regex pattern (linear-time, no ReDoS)
+- [ ] **REGEX-02**: `regex.is_match(pattern, text)` tests if pattern matches text
+- [ ] **REGEX-03**: `regex.find(pattern, text)` returns first match with position
+- [ ] **REGEX-04**: `regex.replace(pattern, text, replacement)` replaces all matches
+
+### Cryptography (nixe.crypto)
+
+- [ ] **CRYPTO-01**: `data.hash(algo: .blake3)` available as fast data integrity hash (default for `data.hash()`)
+- [ ] **CRYPTO-02**: `data.encrypt(algo: .aes_256_gcm)` / `.decrypt()` for AES-256-GCM symmetric encryption
+- [ ] **CRYPTO-03**: `data.encrypt(algo: .chacha20_poly)` / `.decrypt()` for ChaCha20-Poly1305 symmetric encryption
+- [ ] **CRYPTO-04**: `password.hash()` defaults to Argon2id; `password.verify(hash)` verifies constant-time
+- [ ] **CRYPTO-05**: `password.hash(algo: .bcrypt)` and `.hash(algo: .scrypt)` alternatives available
+- [ ] **CRYPTO-06**: `KeyPair.generate(algo: .ed25519)` generates Ed25519 signing keypair
+- [ ] **CRYPTO-07**: `keypair.sign(data)` / `keypair.verify(data, sig)` for digital signatures
+- [ ] **CRYPTO-08**: `KeyPair.generate(algo: .x25519)` for X25519 key exchange
+
+### Compression (nixe.compress)
+
+- [ ] **COMP-01**: `compress.gzip(data)` / `compress.gunzip(data)` for gzip compression/decompression
+- [ ] **COMP-02**: `compress.zstd(data)` / `compress.unzstd(data)` for Zstandard compression/decompression
+- [ ] **COMP-03**: `compress.brotli(data)` / `compress.unbrotli(data)` for Brotli compression/decompression
+
+### HTTP (nixe.http)
+
+- [ ] **HTTP-01**: `http.get(url)` / `http.post(url, body)` make HTTP requests returning response with status, body, headers
+- [ ] **HTTP-02**: HTTP client supports custom headers, timeout, and connection pooling
+- [ ] **HTTP-03**: `http.Server` can bind port, define route handlers, and serve HTTP responses
+- [ ] **HTTP-04**: HTTP server supports GET/POST/PUT/DELETE method routing
+
+### Package Manager Core
+
+- [ ] **PKG-01**: `nixe.toml` manifest supports `[dependencies]` with semver constraints (caret ^, tilde ~, exact =, wildcard *)
+- [ ] **PKG-02**: PubGrub-based dependency resolver produces conflict-free version sets
+- [ ] **PKG-03**: `nixe.lock` lockfile has deterministic output, integrity hashes (BLAKE3), and lockfile-version field
+- [ ] **PKG-04**: Content-addressed global cache stores each unique package version exactly once by content hash
+- [ ] **PKG-05**: Cache uses symlinks (Unix) or junctions (Windows) to link packages into project `nixe_modules/`
+- [ ] **PKG-06**: File-based local registry supports package publishing, discovery, and download
+- [ ] **PKG-07**: Resolution failure produces human-readable conflict chain explaining why versions are incompatible
+- [ ] **PKG-08**: Import resolution extended: stdlib (highest) → local src/ → nixe_modules/ (lowest priority)
+- [ ] **PKG-09**: Package .tar.zst archive format with metadata (name, version, nixe.toml, source files)
+
+### Developer Experience
+
+- [ ] **DX-01**: `nixe add <pkg>` adds dependency to nixe.toml [dependencies] and resolves
+- [ ] **DX-02**: `nixe remove <pkg>` removes dependency and prunes lockfile
+- [ ] **DX-03**: `nixe update` updates all dependencies to latest compatible versions
+- [ ] **DX-04**: `nixe install` installs all dependencies from lockfile (CI-friendly)
+- [ ] **DX-05**: `nixe run` auto-installs missing dependencies before execution
+- [ ] **DX-06**: `nixe install --offline` works without network if global cache is populated
+
+### Codegen Stdlib
+
+- [ ] **CODEGEN-01**: Core stdlib functions (math, env, time, fs, json) callable from compiled binaries via FFI shim
+- [ ] **CODEGEN-02**: Unified FFI dispatch pattern (macro-generated or single dispatch function) prevents per-function boilerplate
+- [ ] **CODEGEN-03**: Compiled binaries produce identical output to interpreter for all supported stdlib calls
+
+### Performance
+
+- [ ] **PERF-01**: Cold install (50 deps, empty cache) completes in <2 seconds
+- [ ] **PERF-02**: Warm install (50 deps, populated cache) completes in <100ms
+- [ ] **PERF-03**: Script startup with stdlib imports remains <1ms
+- [ ] **PERF-04**: Release binary stays under 12MB with all new dependencies
+
+## v0.4 Requirements (Deferred)
+
+### Package Manager Extended
+
+- **PKG-EXT-01**: Workspace support with shared lockfile and inter-package dependencies
+- **PKG-EXT-02**: Hosted package registry server (pkg.nixe-lang.org)
+- **PKG-EXT-03**: `@legal` propagation through transitive dependency tree
+- **PKG-EXT-04**: Package interface files (.nxi) for cross-package type checking
+- **PKG-EXT-05**: Script runner with inline dependency declarations (`nixe run --script`)
+
+### Stdlib Extended
+
+- **STDLIB-EXT-01**: `fs.watch(path)` for filesystem change notification
+- **STDLIB-EXT-02**: io_uring backend for async filesystem I/O (Linux)
+- **STDLIB-EXT-03**: `html.parse(str)` with CSS selector queries
+- **STDLIB-EXT-04**: ML-DSA post-quantum signature generation/verification
+- **STDLIB-EXT-05**: `net.listen()` raw TCP/UDP socket server
+
+## Out of Scope
+
+| Feature | Reason |
+|---------|--------|
+| io_uring/DPDK I/O backends | Linux-only; Windows 11 is primary dev platform. std::fs sufficient for v0.3 |
+| Hosted registry server | Ship file-based local registry first; hosted registry is v0.4 infrastructure |
+| Workspace support | Requires mature resolver; design nixe.toml format for it but don't implement |
+| reqwest HTTP client | Duplicates existing ureq; would add ~20 transitive dependencies |
+| axum/actix web framework | Nixe IS the framework; raw hyper gives needed control |
+| simd-json/sonic-rs | Platform-restrictive (AVX2); serde_json performance is sufficient |
+| Global package installs | Anti-pattern; project-local only |
+| Postinstall scripts | Security risk; packages cannot execute arbitrary code on install |
+| node_modules-style flat install | Anti-pattern; content-addressed cache is superior |
+| Self-hosted compiler | Phase 2 of original roadmap (2028+) |
+| GPU/TPU stdlib | Phase 3 of original roadmap (years 2-5) |
+| Mobile compilation targets | Phase 3 of original roadmap |
+
+## Traceability
+
+Which phases cover which requirements. Updated during roadmap creation.
+
+| Requirement | Phase | Status |
+|-------------|-------|--------|
+| — | — | — |
+
+**Coverage:**
+- v0.3 requirements: 72 total
+- Mapped to phases: 0
+- Unmapped: 72 ⚠️
+
+---
+*Requirements defined: 2026-03-04*
+*Last updated: 2026-03-04 after initial definition*
