@@ -9,12 +9,12 @@ See: .planning/PROJECT.md (updated 2026-03-03)
 
 ## Current Position
 
-Phase: 9 of 10 (Agent Intelligence) -- COMPLETE
-Plan: 3 of 3 in current phase -- COMPLETE
-Status: Phase 9 complete, ready for Phase 10
-Last activity: 2026-03-04 -- Phase 9 verified (13/14, AGLI-02 deferred), urgency_factor gap fixed
+Phase: 10 of 10 (Agent Production & Deployment)
+Plan: 1 of 3 in current phase -- COMPLETE
+Status: Plan 10-01 complete, ready for Plan 10-02
+Last activity: 2026-03-04 -- Completed 10-01 (OTel spans, EventStore, trace context)
 
-Progress: [███████████████████████████████████] 96%
+Progress: [████████████████████████████████████] 97%
 
 ## Performance Metrics
 
@@ -63,6 +63,7 @@ Progress: [███████████████████████
 | Phase 09 P01 | 9min | 2 tasks | 2 files |
 | Phase 09 P02 | 25min | 2 tasks | 2 files |
 | Phase 09 P03 | 23min | 2 tasks | 6 files |
+| Phase 10 P01 | 7min | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -206,6 +207,11 @@ Recent decisions affecting current work:
 - 09-03: Budget enforcement is post-call (after tokens consumed) to prevent partial work loss
 - 09-XX: urgency_factor() wired into fetch timeout: base 30s / factor (higher urgency = fail faster)
 - 09-XX: AGLI-02 (embedded local inference) deferred to codegen phase -- Ollama HTTP is correct interpreter approach
+- 10-01: EventStore shares Brain's SQLite connection via Rc<RefCell<Connection>> -- same pattern as memory regions
+- 10-01: OTLP/JSON timestamps as strings per spec; attributes use typed value wrappers
+- 10-01: is_some() guard then next_event_sequence() then if-let borrow to satisfy Rust borrow checker
+- 10-01: pre_step() auto-emits step spans when EventStore is set -- zero overhead when not observing
+- 10-01: Zero new crate dependencies -- uses existing serde_json, rusqlite, rand, chrono
 
 ### Pending Todos
 
@@ -218,5 +224,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-03-04
-Stopped at: Completed 09-03-PLAN.md -- Phase 9 complete
+Stopped at: Completed 10-01-PLAN.md
 Resume file: None

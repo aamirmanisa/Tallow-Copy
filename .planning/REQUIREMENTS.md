@@ -228,10 +228,10 @@ Requirements for v0.2 release. Each maps to roadmap phases.
 
 ### Agent — Observability
 
-- [ ] **AGOB-01**: OpenTelemetry span generation per agent step
-- [ ] **AGOB-02**: LLM call metrics (tokens, latency, cost, cache hit rate)
+- [x] **AGOB-01**: OpenTelemetry span generation per agent step
+- [x] **AGOB-02**: LLM call metrics (tokens, latency, cost, cache hit rate)
 - [ ] **AGOB-03**: Agent health dashboard data (memory, requests, uptime, goal completion rate)
-- [ ] **AGOB-04**: Event sourcing — every agent state transition stored as immutable event
+- [x] **AGOB-04**: Event sourcing — every agent state transition stored as immutable event
 
 ### Agent — Durability
 
@@ -424,10 +424,10 @@ Deferred to future releases. Tracked but not in current roadmap.
 | AGLI-03 | Phase 9 | Complete |
 | AGLI-04 | Phase 9 | Complete |
 | AGLI-05 | Phase 9 | Complete |
-| AGOB-01 | Phase 10 | Pending |
-| AGOB-02 | Phase 10 | Pending |
+| AGOB-01 | Phase 10 | Complete |
+| AGOB-02 | Phase 10 | Complete |
 | AGOB-03 | Phase 10 | Pending |
-| AGOB-04 | Phase 10 | Pending |
+| AGOB-04 | Phase 10 | Complete |
 | AGDU-01 | Phase 10 | Pending |
 | AGDU-02 | Phase 10 | Pending |
 | AGDU-03 | Phase 10 | Pending |
