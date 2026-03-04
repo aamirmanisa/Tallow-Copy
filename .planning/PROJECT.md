@@ -45,7 +45,16 @@ If browser automation works but leaks data, we failed. If agents are powerful bu
 
 ### Active
 
-(None — define in next milestone via `/gsd:new-milestone`)
+## Current Milestone: v0.3 Package Ecosystem + Stdlib Runtime
+
+**Goal:** Make Nixe a complete, self-contained toolchain that's faster than uv and pnpm — with a real package manager, working stdlib runtime, and content-addressed caching.
+
+**Target features:**
+- Package manager: registry, content-addressed global cache, parallel resolution, lockfiles, workspaces
+- Stdlib runtime: fs, http, crypto, json, time, env, process, net — actually executing, not stubs
+- File operations: fs.sync(), content-aware diff, io_uring/NtWriteFile backends
+- Developer experience: `nixe add/remove/update`, `nixe run` with auto-dependency fetch
+- Performance: beat uv cold install (<2s), beat pnpm warm install (<0.1s), <1ms script startup
 
 ### Out of Scope
 
@@ -57,19 +66,20 @@ If browser automation works but leaks data, we failed. If agents are powerful bu
 - Mobile compilation targets — Phase 3 per original roadmap
 - Browser runtime — Phase 3 per original roadmap
 - Self-hosted compiler (Nixe in Nixe) — Phase 2 per original roadmap
-- Package registry — Phase 2, needs ecosystem first
+- Package registry server (self-hosted) — v0.3 ships client + local registry, hosted registry is v0.4
 - DPDK kernel bypass for IPPool — Phase 2, needs dedicated hardware testing
 - Embedded local LLM inference (llama.cpp bundled) — deferred to codegen phase (Ollama HTTP is current approach)
 
 ## Context
 
-**Current State (post v0.2):**
+**Current State (post v0.2, shipped 2026-03-04):**
 - Rust 2024 edition bootstrap compiler, ~80,336 LOC across 20+ source files
 - ~19,000-line interpreter, ~11,200-line codegen, ~1,300-line agent observability
 - LLVM 18.1.8 backend via clang, Windows 11 primary development
-- 2,945 tests passing in ~2s, 6.6MB release binary
-- 23 stdlib stub files, VS Code extension with LSP
+- 2,945 tests passing in ~3s, 7.8MB release binary (v0.2.0)
+- 24 stdlib stub files (including browser.nx, agent.nx), VS Code extension with LSP
 - 143 requirements delivered across 10 phases in 2 days
+- stdlib modules are API stubs only — no runtime implementations yet
 
 **Architecture (20 major modules):**
 - Core: lexer, parser, ast, typeck, interp, codegen, fmt, lsp, main
@@ -107,4 +117,4 @@ If browser automation works but leaks data, we failed. If agents are powerful bu
 | ctrlc crate for graceful shutdown | Only new dep in Phase 10, minimal footprint | ✓ Good — ordered shutdown |
 
 ---
-*Last updated: 2026-03-04 after v0.2 milestone*
+*Last updated: 2026-03-04 after v0.3 milestone started*
