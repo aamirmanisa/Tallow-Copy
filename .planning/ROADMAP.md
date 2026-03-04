@@ -18,7 +18,7 @@ Decimal phases appear between their surrounding integers in numeric order.
 - [x] **Phase 4: Browser Sessions, Pools & Advanced** - Session persistence, browser pools, accessibility, auth, CAPTCHA, visual testing, trace/debug (completed 2026-03-03)
 - [x] **Phase 5: Browser Codegen & Integration** - Compile browser operations to native binary, interpreter support, fetch/browser boundary (completed 2026-03-04)
 - [x] **Phase 6: Agent Foundation** - Autonomy levels L1-L5, compile-time safety guarantees, trust/temporal types, constitutions
-- [ ] **Phase 7: Agent Memory & Reasoning** - Cognitive memory system (Brain struct), pluggable reasoning engine
+- [x] **Phase 7: Agent Memory & Reasoning** - Cognitive memory system (Brain struct), pluggable reasoning engine (completed 2026-03-04)
 - [ ] **Phase 8: Agent Replication & Communication** - Self-replication with permission boundaries, typed message channels, mesh communication
 - [ ] **Phase 9: Agent Intelligence** - Emotional modeling, continual learning, LLM integration with tiered routing
 - [ ] **Phase 10: Agent Production** - Observability, durability, checkpointing, graceful shutdown
@@ -210,7 +210,7 @@ Note: Phases 1-5 (Browser) and Phase 6 (Agent Foundation) are independent tracks
 | 4. Browser Sessions, Pools & Advanced | 4/5 | In Progress | - |
 | 5. Browser Codegen & Integration | 3/3 | Complete    | 2026-03-04 |
 | 6. Agent Foundation | 5/5 | Complete    | 2026-03-04 |
-| 7. Agent Memory & Reasoning | 2/3 | In Progress | - |
+| 7. Agent Memory & Reasoning | 2/3 | Complete    | 2026-03-04 |
 | 8. Agent Replication & Communication | 0/2 | Not started | - |
 | 9. Agent Intelligence | 0/4 | Not started | - |
 | 10. Agent Production | 0/3 | Not started | - |
