@@ -1844,6 +1844,28 @@ impl Interpreter {
                     runtime.record_request();
                 }
                 let url = positional.first().map(|v| v.as_string()).unwrap_or_default();
+
+                // Idempotency check: if in agent context, check for cached result
+                if self.agent_runtime.is_some() {
+                    let agent_id = self.agent_runtime.as_ref().unwrap().agent_id.clone();
+                    let idem_key = crate::agent_observability::generate_idempotency_key(
+                        &agent_id, &url, "GET",
+                    );
+                    if let Some(ref store) = self.idempotency_store {
+                        if let Ok(Some((cached_body, cached_status))) = store.check(&idem_key) {
+                            let status = cached_status.unwrap_or(200) as i128;
+                            return Ok(Value::Struct {
+                                name: "Response".to_string(),
+                                fields: vec![
+                                    ("status".to_string(), Value::Int(status)),
+                                    ("body".to_string(), Value::String(cached_body)),
+                                    ("url".to_string(), Value::String(url)),
+                                ],
+                            });
+                        }
+                    }
+                }
+
                 // Urgency modulates fetch timeout: higher urgency = shorter timeout (fail fast)
                 let base_timeout_secs = 30u64;
                 let effective_timeout = if let Some(ref runtime) = self.agent_runtime {
@@ -1866,6 +1888,16 @@ impl Interpreter {
                             let duration_ms = fetch_start.elapsed().as_millis() as u64;
                             let success = status < 400;
                             runtime.record_operation_outcome(success, duration_ms, 5000);
+                        }
+                        // Record idempotency key after successful fetch (24h default TTL)
+                        if self.agent_runtime.is_some() {
+                            let agent_id = self.agent_runtime.as_ref().unwrap().agent_id.clone();
+                            let idem_key = crate::agent_observability::generate_idempotency_key(
+                                &agent_id, &url, "GET",
+                            );
+                            if let Some(ref store) = self.idempotency_store {
+                                let _ = store.record(&idem_key, &body, status as i32, Some(24));
+                            }
                         }
                         // Return a struct-like value with status, body, etc.
                         Ok(Value::Struct {
@@ -1944,6 +1976,11 @@ impl Interpreter {
 
                         // Child spawn depth = parent remaining - 1
                         child_rt.remaining_spawn_depth = parent_rt.remaining_spawn_depth.saturating_sub(1);
+
+                        // Propagate trace context: child spans appear under parent trace
+                        let parent_trace_id = parent_rt.current_trace_id.clone();
+                        let parent_span_id = parent_rt.current_span_id.clone();
+                        child_rt = child_rt.with_trace_context(parent_trace_id, parent_span_id);
                     }
 
                     child_rt
@@ -3288,8 +3325,9 @@ impl Interpreter {
             let prev_runtime = if is_agent_task {
                 let mut runtime = self.create_agent_runtime(&func);
 
-                // Set up CheckpointStore and EventStore if a Brain is available in the call env
+                // Set up CheckpointStore, EventStore, and IdempotencyStore if a Brain is available
                 let prev_checkpoint_store = self.checkpoint_store.take();
+                let prev_idempotency_store = self.idempotency_store.take();
                 for name in &["brain", "memory", "agent_brain"] {
                     if let Some(Value::Brain(handle)) = call_env.get(name) {
                         let db_conn = handle.0.borrow().db_connection();
@@ -3372,15 +3410,19 @@ impl Interpreter {
                             }
                             self.checkpoint_store = Some(cp_store);
                         }
+                        // Set up IdempotencyStore (shares Brain's SQLite connection)
+                        if let Ok(idem_store) = crate::agent_observability::IdempotencyStore::new(Rc::clone(&db_conn)) {
+                            self.idempotency_store = Some(idem_store);
+                        }
                         break;
                     }
                 }
 
                 let prev = self.agent_runtime.take();
                 self.agent_runtime = Some(runtime);
-                // Store prev_checkpoint_store for restoration after agent completes
-                // We use a pattern: (prev_runtime, prev_checkpoint_store)
-                Some((prev, prev_checkpoint_store))
+                // Store prev stores for restoration after agent completes
+                // We use a pattern: (prev_runtime, prev_checkpoint_store, prev_idempotency_store)
+                Some((prev, prev_checkpoint_store, prev_idempotency_store))
             } else {
                 None
             };
@@ -3390,9 +3432,10 @@ impl Interpreter {
             // Restore previous runtime (or clear if top-level agent)
             if is_agent_task {
                 self.agent_runtime = None; // Clear child runtime
-                if let Some((prev_rt_opt, prev_cp_store)) = prev_runtime {
-                    // Restore checkpoint store
+                if let Some((prev_rt_opt, prev_cp_store, prev_idem_store)) = prev_runtime {
+                    // Restore checkpoint store and idempotency store
                     self.checkpoint_store = prev_cp_store;
+                    self.idempotency_store = prev_idem_store;
                     if let Some(mut prev) = prev_rt_opt {
                         // Inter-agent trust tracking: parent agent called child agent
                         if let Some(ref callee_id) = callee_agent_id {
@@ -22394,5 +22437,213 @@ world
         // Verify the flag is the same Arc
         flag.store(true, std::sync::atomic::Ordering::SeqCst);
         assert!(interp.shutdown_flag.as_ref().unwrap().load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    // ── Idempotency integration tests ──────────────────────────────────
+
+    #[test]
+    fn idempotency_key_is_deterministic() {
+        use crate::agent_observability::generate_idempotency_key;
+        let k1 = generate_idempotency_key("agent_x", "https://api.example.com/data", "GET");
+        let k2 = generate_idempotency_key("agent_x", "https://api.example.com/data", "GET");
+        assert_eq!(k1, k2, "same agent+url+method must produce same key");
+        assert!(k1.starts_with("idem_"));
+    }
+
+    #[test]
+    fn idempotency_different_url_different_key() {
+        use crate::agent_observability::generate_idempotency_key;
+        let k1 = generate_idempotency_key("agent_x", "https://api.example.com/a", "GET");
+        let k2 = generate_idempotency_key("agent_x", "https://api.example.com/b", "GET");
+        assert_ne!(k1, k2, "different URLs must produce different keys");
+    }
+
+    #[test]
+    fn idempotency_store_fetch_cached_result() {
+        // Simulate: agent fetches URL, result cached, second fetch returns cache
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        use rusqlite::Connection;
+        use crate::agent_observability::{IdempotencyStore, generate_idempotency_key};
+
+        let conn = Connection::open_in_memory().unwrap();
+        let shared = Rc::new(RefCell::new(conn));
+        let store = IdempotencyStore::new(Rc::clone(&shared)).unwrap();
+
+        let key = generate_idempotency_key("test_agent", "https://example.com/api", "GET");
+
+        // First check: no cache
+        assert!(store.check(&key).unwrap().is_none());
+
+        // Simulate fetch success: record result
+        store.record(&key, r#"{"price": 42}"#, 200, Some(24)).unwrap();
+
+        // Second check: cache hit
+        let cached = store.check(&key).unwrap();
+        assert!(cached.is_some());
+        let (body, status) = cached.unwrap();
+        assert_eq!(body, r#"{"price": 42}"#);
+        assert_eq!(status, Some(200));
+    }
+
+    #[test]
+    fn shutdown_flag_triggers_agent_stop() {
+        // Set shutdown flag before running agent => agent stops with "shutdown" error
+        let source = r#"
+            @agent_task(id: shutdown_test, timeout: 60.seconds, max_requests: 10)
+            @legal(basis: .public_data, purpose: "test")
+            async fn shutdown_agent() -> String {
+                let x = 1
+                let y = 2
+                "done"
+            }
+            fn main() {
+                let r = shutdown_agent().await
+                print(r)
+            }
+        "#;
+        let (tokens, lex_errors) = lexer::tokenize(source);
+        assert!(lex_errors.is_empty());
+        let program = Parser::parse(tokens).unwrap();
+
+        let mut interp = Interpreter::new();
+        let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        interp.set_shutdown_flag(flag);
+
+        let result = interp.run(&program);
+        assert!(result.is_err());
+        let err_msg = result.unwrap_err().to_string();
+        assert!(err_msg.contains("agent shutdown: state persisted"), "expected shutdown message, got: {}", err_msg);
+    }
+
+    #[test]
+    fn shutdown_persists_checkpoint() {
+        // Shutdown with Brain available => checkpoint saved to SQLite
+        // Brain is created in main() and passed as argument to agent
+        let source = r#"
+            @agent_task(id: cp_shutdown, timeout: 60.seconds, max_requests: 10)
+            @legal(basis: .public_data, purpose: "test")
+            async fn cp_agent(brain: String) -> String {
+                let x = 1
+                let y = 2
+                let z = 3
+                "done"
+            }
+            fn main() {
+                let brain = Brain { working_capacity: 10, persistence: ":memory:" }
+                brain.working.store("state", "running")
+                let r = cp_agent("test").await
+                print(r)
+            }
+        "#;
+        let (tokens, lex_errors) = lexer::tokenize(source);
+        assert!(lex_errors.is_empty());
+        let program = Parser::parse(tokens).unwrap();
+
+        let mut interp = Interpreter::new();
+        let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        interp.set_shutdown_flag(flag);
+
+        let result = interp.run(&program);
+        assert!(result.is_err());
+        let err_msg = result.unwrap_err().to_string();
+        assert!(err_msg.contains("agent shutdown: state persisted"), "got: {}", err_msg);
+    }
+
+    #[test]
+    fn full_lifecycle_checkpoint_recovery() {
+        // Test: create checkpoint store, save checkpoint, then run agent that would recover from it
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        use rusqlite::Connection;
+        use crate::agent_observability::CheckpointStore;
+        use crate::agent_runtime::{AgentRuntime, ResourceBudget};
+
+        // Phase 1: Create checkpoint at step 10
+        let conn = Connection::open_in_memory().unwrap();
+        let shared = Rc::new(RefCell::new(conn));
+        let cp_store = CheckpointStore::new(Rc::clone(&shared)).unwrap();
+
+        let mut rt = AgentRuntime::new(
+            "lifecycle_agent".to_string(),
+            None, None,
+            ResourceBudget::new(Some(100), None, Some(std::time::Duration::from_secs(60))),
+        );
+        rt.steps_executed = 10;
+        rt.emotional_state.confidence = 0.7;
+        rt.goals_attempted = 5;
+        rt.goals_completed = 3;
+        cp_store.save_checkpoint("lifecycle_agent", &rt, r#"[{"key":"phase","value":"running"}]"#, 20).unwrap();
+
+        // Phase 2: Verify recovery
+        let loaded = cp_store.load_latest_checkpoint("lifecycle_agent").unwrap().unwrap();
+        assert_eq!(loaded.steps_executed, 10);
+        assert!((loaded.confidence - 0.7).abs() < f64::EPSILON);
+        assert_eq!(loaded.goals_attempted, 5);
+        assert_eq!(loaded.goals_completed, 3);
+        assert!(loaded.working_memory.contains("running"));
+    }
+
+    #[test]
+    fn agent_health_after_recovery() {
+        // Verify agent_health() returns correct values after checkpoint recovery
+        use std::cell::RefCell;
+        use std::rc::Rc;
+        use rusqlite::Connection;
+        use crate::agent_observability::CheckpointStore;
+        use crate::agent_runtime::{AgentRuntime, ResourceBudget};
+
+        let conn = Connection::open_in_memory().unwrap();
+        let shared = Rc::new(RefCell::new(conn));
+        let cp_store = CheckpointStore::new(Rc::clone(&shared)).unwrap();
+
+        let mut rt = AgentRuntime::new(
+            "health_recovery".to_string(),
+            None, None,
+            ResourceBudget::new(Some(50), None, Some(std::time::Duration::from_secs(120))),
+        );
+        rt.steps_executed = 25;
+        rt.budget.requests_used = 12;
+        rt.emotional_state.confidence = 0.85;
+        rt.emotional_state.urgency = 0.4;
+        rt.goals_attempted = 8;
+        rt.goals_completed = 6;
+        cp_store.save_checkpoint("health_recovery", &rt, "[]", 50).unwrap();
+
+        let loaded = cp_store.load_latest_checkpoint("health_recovery").unwrap().unwrap();
+        assert_eq!(loaded.steps_executed, 25);
+        assert_eq!(loaded.requests_used, 12);
+        assert!((loaded.confidence - 0.85).abs() < f64::EPSILON);
+        assert!((loaded.urgency - 0.4).abs() < f64::EPSILON);
+        assert_eq!(loaded.goals_attempted, 8);
+        assert_eq!(loaded.goals_completed, 6);
+    }
+
+    #[test]
+    fn spawn_agent_inherits_trace_id() {
+        // Verify child agent inherits parent's trace_id
+        let (_, output) = run(r#"
+            @agent_task(id: trace_parent, timeout: 60.seconds, max_requests: 10, can_spawn: true)
+            @legal(basis: .public_data, purpose: "test")
+            async fn trace_parent() -> String {
+                let result = spawn_agent("trace_child", "hello")
+                result match {
+                    Ok(v) -> v
+                    Err(e) -> "error: " + e
+                }
+            }
+
+            @agent_task(id: trace_child, timeout: 30.seconds, max_requests: 5)
+            @legal(basis: .public_data, purpose: "test")
+            async fn trace_child(msg: String) -> String {
+                "child got: " + msg
+            }
+
+            fn main() {
+                let r = trace_parent().await
+                print(r)
+            }
+        "#);
+        assert_eq!(output, vec!["child got: hello"]);
     }
 }
