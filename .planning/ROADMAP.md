@@ -155,11 +155,11 @@ Plans:
   2. Spawn depth limits are enforced at compile time and total resource budgets propagate correctly (parent's remaining budget shared among children)
   3. Child agent crashes do not crash the parent — isolation is complete
   4. Agents communicate via typed Chan<T> channels with PQC-encrypted messages, using peer-to-peer within trust groups and orchestrator-mediated between groups
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
-- [ ] 08-01: Self-replication with permission boundary enforcement
-- [ ] 08-02: Typed agent channels, PQC encryption, and hybrid mesh communication
+- [ ] 08-01-PLAN.md — Self-replication: ResourceBudget splitting, spawn_agent builtin, catch_unwind crash isolation, depth/count enforcement
+- [ ] 08-02-PLAN.md — Typed Chan<T> channels: PQC-encrypted messages, trust group routing, E0900 cross-group enforcement, interpreter dispatch
 
 ### Phase 9: Agent Intelligence
 **Goal**: Agents have emotional signals that affect behavior, accumulate skills through continual learning, and route LLM inference based on data sensitivity
