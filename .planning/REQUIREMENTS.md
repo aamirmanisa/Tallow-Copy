@@ -11,8 +11,8 @@ Requirements for v0.3 release. Each maps to roadmap phases.
 
 - [x] **INFRA-01**: Stdlib dispatch system routes module-qualified calls (e.g., `fs.read_file`) to per-module Rust implementations without adding match arms to interp.rs
 - [x] **INFRA-02**: Each stdlib module lives in a separate Rust file under `src/stdlib/` with independent compilation
-- [ ] **INFRA-03**: Existing flat-namespace builtins (db.*, fetch, KeyPair.*, browser.*) continue working through backwards-compatible dispatch
-- [ ] **INFRA-04**: Privacy pass validates stdlib I/O functions respect privacy type qualifiers (private/secret types cannot leak through fs/http calls)
+- [x] **INFRA-03**: Existing flat-namespace builtins (db.*, fetch, KeyPair.*, browser.*) continue working through backwards-compatible dispatch
+- [x] **INFRA-04**: Privacy pass validates stdlib I/O functions respect privacy type qualifiers (private/secret types cannot leak through fs/http calls)
 
 ### Filesystem (nixe.fs)
 
@@ -188,8 +188,8 @@ Which phases cover which requirements. Updated during roadmap creation.
 |-------------|-------|--------|
 | INFRA-01 | Phase 11 | Complete |
 | INFRA-02 | Phase 11 | Complete |
-| INFRA-03 | Phase 11 | Pending |
-| INFRA-04 | Phase 11 | Pending |
+| INFRA-03 | Phase 11 | Complete |
+| INFRA-04 | Phase 11 | Complete |
 | FS-01 | Phase 12 | Pending |
 | FS-02 | Phase 12 | Pending |
 | FS-03 | Phase 12 | Pending |
