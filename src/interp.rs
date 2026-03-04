@@ -2865,6 +2865,73 @@ impl Interpreter {
         method: &str,
         args: Vec<Value>,
     ) -> Result<Value, RuntimeError> {
+        // ── Brain direct method dispatch (priority: before method name matching) ──
+        if let Value::Brain(ref handle) = object {
+            return match method {
+                "consolidate" => {
+                    let result = handle.0.borrow_mut().consolidate()
+                        .map_err(|e| RuntimeError::Error(format!("consolidate failed: {e}")))?;
+                    Ok(Value::Struct {
+                        name: "ConsolidationResult".to_string(),
+                        fields: vec![
+                            ("items_reviewed".to_string(), Value::Int(result.items_reviewed as i128)),
+                            ("to_episodic".to_string(), Value::Int(result.to_episodic as i128)),
+                            ("to_semantic".to_string(), Value::Int(result.to_semantic as i128)),
+                            ("to_procedural".to_string(), Value::Int(result.to_procedural as i128)),
+                        ],
+                    })
+                }
+                "working_count" => {
+                    let brain = handle.0.borrow();
+                    Ok(Value::Int(brain.working.len() as i128))
+                }
+                "episodic_count" => {
+                    let brain = handle.0.borrow();
+                    let count = brain.episodic.count()
+                        .map_err(|e| RuntimeError::Error(format!("episodic_count failed: {e}")))?;
+                    Ok(Value::Int(count as i128))
+                }
+                "semantic_count" => {
+                    let brain = handle.0.borrow();
+                    let count = brain.semantic.count()
+                        .map_err(|e| RuntimeError::Error(format!("semantic_count failed: {e}")))?;
+                    Ok(Value::Int(count as i128))
+                }
+                "procedural_count" => {
+                    let brain = handle.0.borrow();
+                    let count = brain.procedural.count()
+                        .map_err(|e| RuntimeError::Error(format!("procedural_count failed: {e}")))?;
+                    Ok(Value::Int(count as i128))
+                }
+                _ => Err(RuntimeError::TypeError(format!(
+                    "unknown method: .{method}() on Brain"
+                ))),
+            };
+        }
+
+        // ── Memory region dispatch (priority: before method name matching) ──
+        if let Value::Struct { ref name, ref fields } = object {
+            if matches!(name.as_str(), "WorkingMemory" | "EpisodicMemory" | "SemanticMemory" | "ProceduralMemory") {
+                let brain_handle = fields.iter()
+                    .find(|(k, _)| k == "__brain")
+                    .and_then(|(_, v)| match v {
+                        Value::Brain(h) => Some(h.clone()),
+                        _ => None,
+                    })
+                    .ok_or_else(|| RuntimeError::TypeError(
+                        "memory region missing __brain handle".to_string()
+                    ))?;
+
+                return match name.as_str() {
+                    "WorkingMemory" => self.dispatch_working_memory(method, args, &brain_handle),
+                    "EpisodicMemory" => self.dispatch_episodic_memory(method, args, &brain_handle),
+                    "SemanticMemory" => self.dispatch_semantic_memory(method, args, &brain_handle),
+                    "ProceduralMemory" => self.dispatch_procedural_memory(method, args, &brain_handle),
+                    _ => unreachable!(),
+                };
+            }
+        }
+
         match method {
             // Privacy methods
             "redact" => Ok(object.redact()),
@@ -4834,353 +4901,6 @@ impl Interpreter {
                 _ => Err(RuntimeError::TypeError("pool_map() requires IPPool".to_string())),
             },
 
-            // ── Brain direct method dispatch ──
-            _ if matches!(&object, Value::Brain(_)) => {
-                let handle = match &object {
-                    Value::Brain(h) => h,
-                    _ => unreachable!(),
-                };
-                match method {
-                    "consolidate" => {
-                        let result = handle.0.borrow_mut().consolidate()
-                            .map_err(|e| RuntimeError::Error(format!("consolidate failed: {e}")))?;
-                        Ok(Value::Struct {
-                            name: "ConsolidationResult".to_string(),
-                            fields: vec![
-                                ("items_reviewed".to_string(), Value::Int(result.items_reviewed as i128)),
-                                ("to_episodic".to_string(), Value::Int(result.to_episodic as i128)),
-                                ("to_semantic".to_string(), Value::Int(result.to_semantic as i128)),
-                                ("to_procedural".to_string(), Value::Int(result.to_procedural as i128)),
-                            ],
-                        })
-                    }
-                    "working_count" => {
-                        let brain = handle.0.borrow();
-                        Ok(Value::Int(brain.working.len() as i128))
-                    }
-                    "episodic_count" => {
-                        let brain = handle.0.borrow();
-                        let count = brain.episodic.count()
-                            .map_err(|e| RuntimeError::Error(format!("episodic_count failed: {e}")))?;
-                        Ok(Value::Int(count as i128))
-                    }
-                    "semantic_count" => {
-                        let brain = handle.0.borrow();
-                        let count = brain.semantic.count()
-                            .map_err(|e| RuntimeError::Error(format!("semantic_count failed: {e}")))?;
-                        Ok(Value::Int(count as i128))
-                    }
-                    "procedural_count" => {
-                        let brain = handle.0.borrow();
-                        let count = brain.procedural.count()
-                            .map_err(|e| RuntimeError::Error(format!("procedural_count failed: {e}")))?;
-                        Ok(Value::Int(count as i128))
-                    }
-                    _ => Err(RuntimeError::TypeError(format!(
-                        "unknown method: .{method}() on Brain"
-                    ))),
-                }
-            }
-
-            // ── Memory region method dispatch (WorkingMemory, EpisodicMemory, SemanticMemory, ProceduralMemory) ──
-            _ if matches!(&object, Value::Struct { name, .. } if matches!(name.as_str(), "WorkingMemory" | "EpisodicMemory" | "SemanticMemory" | "ProceduralMemory")) => {
-                let (region_name, brain_handle) = match &object {
-                    Value::Struct { name, fields } => {
-                        let handle = fields.iter()
-                            .find(|(k, _)| k == "__brain")
-                            .and_then(|(_, v)| match v {
-                                Value::Brain(h) => Some(h.clone()),
-                                _ => None,
-                            })
-                            .ok_or_else(|| RuntimeError::TypeError(
-                                "memory region missing __brain handle".to_string()
-                            ))?;
-                        (name.clone(), handle)
-                    }
-                    _ => unreachable!(),
-                };
-
-                match region_name.as_str() {
-                    "WorkingMemory" => match method {
-                        "store" => {
-                            let key = args.first().map(|v| v.as_string()).unwrap_or_default();
-                            let value = args.get(1).map(|v| v.as_string()).unwrap_or_default();
-                            brain_handle.0.borrow_mut().working.store(&key, &value);
-                            Ok(Value::Nil)
-                        }
-                        "store_with_kind" => {
-                            let key = args.first().map(|v| v.as_string()).unwrap_or_default();
-                            let value = args.get(1).map(|v| v.as_string()).unwrap_or_default();
-                            let kind_str = args.get(2).map(|v| v.as_string()).unwrap_or_else(|| "general".to_string());
-                            let importance = match args.get(3) {
-                                Some(Value::Float(f)) => *f,
-                                Some(Value::Int(n)) => *n as f64,
-                                _ => 0.5,
-                            };
-                            let kind = match kind_str.as_str() {
-                                "fact" => agent_memory::MemoryKind::Fact,
-                                "experience" => agent_memory::MemoryKind::Experience,
-                                "procedure" => agent_memory::MemoryKind::Procedure,
-                                _ => agent_memory::MemoryKind::General,
-                            };
-                            brain_handle.0.borrow_mut().working.store_with_kind(&key, &value, kind, importance);
-                            Ok(Value::Nil)
-                        }
-                        "recall" => {
-                            let key = args.first().map(|v| v.as_string()).unwrap_or_default();
-                            let result = brain_handle.0.borrow_mut().working.recall(&key)
-                                .map(|item| Value::String(item.value.clone()));
-                            Ok(result.unwrap_or(Value::Nil))
-                        }
-                        "recall_all" => {
-                            let brain = brain_handle.0.borrow();
-                            let items: Vec<Value> = brain.working.recall_all()
-                                .iter()
-                                .map(|item| Value::String(item.value.clone()))
-                                .collect();
-                            Ok(Value::Array(items))
-                        }
-                        "remove" => {
-                            let key = args.first().map(|v| v.as_string()).unwrap_or_default();
-                            let removed = brain_handle.0.borrow_mut().working.remove(&key);
-                            Ok(Value::Bool(removed))
-                        }
-                        "clear" => {
-                            brain_handle.0.borrow_mut().working.clear();
-                            Ok(Value::Nil)
-                        }
-                        "len" => {
-                            let brain = brain_handle.0.borrow();
-                            Ok(Value::Int(brain.working.len() as i128))
-                        }
-                        _ => Err(RuntimeError::TypeError(format!(
-                            "unknown method: .{method}() on WorkingMemory"
-                        ))),
-                    },
-                    "EpisodicMemory" => match method {
-                        "record" => {
-                            let content = args.first().map(|v| v.as_string()).unwrap_or_default();
-                            brain_handle.0.borrow().episodic.record(&content)
-                                .map_err(|e| RuntimeError::Error(format!("episodic.record failed: {e}")))?;
-                            Ok(Value::Nil)
-                        }
-                        "record_with_context" => {
-                            let content = args.first().map(|v| v.as_string()).unwrap_or_default();
-                            let context = args.get(1).map(|v| v.as_string()).unwrap_or_default();
-                            let importance = match args.get(2) {
-                                Some(Value::Float(f)) => *f,
-                                Some(Value::Int(n)) => *n as f64,
-                                _ => 0.5,
-                            };
-                            brain_handle.0.borrow().episodic.record_with_context(&content, &context, importance)
-                                .map_err(|e| RuntimeError::Error(format!("episodic.record_with_context failed: {e}")))?;
-                            Ok(Value::Nil)
-                        }
-                        "query" => {
-                            let since_secs = match args.first() {
-                                Some(Value::Int(n)) => *n as i64,
-                                Some(Value::Float(f)) => *f as i64,
-                                _ => 3600, // default: last hour
-                            };
-                            let entries = brain_handle.0.borrow().episodic.query_since(since_secs)
-                                .map_err(|e| RuntimeError::Error(format!("episodic.query failed: {e}")))?;
-                            let values: Vec<Value> = entries.into_iter().map(|e| {
-                                Value::Struct {
-                                    name: "EpisodicEntry".to_string(),
-                                    fields: vec![
-                                        ("id".to_string(), Value::Int(e.id as i128)),
-                                        ("timestamp".to_string(), Value::String(e.timestamp)),
-                                        ("content".to_string(), Value::String(e.content)),
-                                        ("context".to_string(), match e.context {
-                                            Some(c) => Value::String(c),
-                                            None => Value::Nil,
-                                        }),
-                                        ("importance".to_string(), Value::Float(e.importance)),
-                                    ],
-                                }
-                            }).collect();
-                            Ok(Value::Array(values))
-                        }
-                        "search" => {
-                            let keyword = args.first().map(|v| v.as_string()).unwrap_or_default();
-                            let entries = brain_handle.0.borrow().episodic.search(&keyword)
-                                .map_err(|e| RuntimeError::Error(format!("episodic.search failed: {e}")))?;
-                            let values: Vec<Value> = entries.into_iter().map(|e| {
-                                Value::Struct {
-                                    name: "EpisodicEntry".to_string(),
-                                    fields: vec![
-                                        ("id".to_string(), Value::Int(e.id as i128)),
-                                        ("timestamp".to_string(), Value::String(e.timestamp)),
-                                        ("content".to_string(), Value::String(e.content)),
-                                        ("context".to_string(), match e.context {
-                                            Some(c) => Value::String(c),
-                                            None => Value::Nil,
-                                        }),
-                                        ("importance".to_string(), Value::Float(e.importance)),
-                                    ],
-                                }
-                            }).collect();
-                            Ok(Value::Array(values))
-                        }
-                        "count" => {
-                            let count = brain_handle.0.borrow().episodic.count()
-                                .map_err(|e| RuntimeError::Error(format!("episodic.count failed: {e}")))?;
-                            Ok(Value::Int(count as i128))
-                        }
-                        _ => Err(RuntimeError::TypeError(format!(
-                            "unknown method: .{method}() on EpisodicMemory"
-                        ))),
-                    },
-                    "SemanticMemory" => match method {
-                        "store" => {
-                            let subject = args.first().map(|v| v.as_string()).unwrap_or_default();
-                            let predicate = args.get(1).map(|v| v.as_string()).unwrap_or_default();
-                            let object_val = args.get(2).map(|v| v.as_string()).unwrap_or_default();
-                            brain_handle.0.borrow().semantic.store(&subject, &predicate, &object_val)
-                                .map_err(|e| RuntimeError::Error(format!("semantic.store failed: {e}")))?;
-                            Ok(Value::Nil)
-                        }
-                        "query" => {
-                            let subject = match args.first() {
-                                Some(Value::Nil) | None => None,
-                                Some(v) => Some(v.as_string()),
-                            };
-                            let predicate = match args.get(1) {
-                                Some(Value::Nil) | None => None,
-                                Some(v) => Some(v.as_string()),
-                            };
-                            let object_val = match args.get(2) {
-                                Some(Value::Nil) | None => None,
-                                Some(v) => Some(v.as_string()),
-                            };
-                            let triples = brain_handle.0.borrow().semantic.query(
-                                subject.as_deref(),
-                                predicate.as_deref(),
-                                object_val.as_deref(),
-                            ).map_err(|e| RuntimeError::Error(format!("semantic.query failed: {e}")))?;
-                            let values: Vec<Value> = triples.into_iter().map(|t| {
-                                Value::Struct {
-                                    name: "Triple".to_string(),
-                                    fields: vec![
-                                        ("subject".to_string(), Value::String(t.subject)),
-                                        ("predicate".to_string(), Value::String(t.predicate)),
-                                        ("object".to_string(), Value::String(t.object)),
-                                        ("confidence".to_string(), Value::Float(t.confidence)),
-                                    ],
-                                }
-                            }).collect();
-                            Ok(Value::Array(values))
-                        }
-                        "related" => {
-                            let entity = args.first().map(|v| v.as_string()).unwrap_or_default();
-                            let depth = match args.get(1) {
-                                Some(Value::Int(n)) => *n as u32,
-                                _ => 3, // default depth
-                            };
-                            let triples = brain_handle.0.borrow().semantic.related(&entity, depth)
-                                .map_err(|e| RuntimeError::Error(format!("semantic.related failed: {e}")))?;
-                            let values: Vec<Value> = triples.into_iter().map(|t| {
-                                Value::Struct {
-                                    name: "Triple".to_string(),
-                                    fields: vec![
-                                        ("subject".to_string(), Value::String(t.subject)),
-                                        ("predicate".to_string(), Value::String(t.predicate)),
-                                        ("object".to_string(), Value::String(t.object)),
-                                        ("confidence".to_string(), Value::Float(t.confidence)),
-                                    ],
-                                }
-                            }).collect();
-                            Ok(Value::Array(values))
-                        }
-                        "count" => {
-                            let count = brain_handle.0.borrow().semantic.count()
-                                .map_err(|e| RuntimeError::Error(format!("semantic.count failed: {e}")))?;
-                            Ok(Value::Int(count as i128))
-                        }
-                        _ => Err(RuntimeError::TypeError(format!(
-                            "unknown method: .{method}() on SemanticMemory"
-                        ))),
-                    },
-                    "ProceduralMemory" => match method {
-                        "store" => {
-                            let name = args.first().map(|v| v.as_string()).unwrap_or_default();
-                            let body = args.get(1).map(|v| v.as_string()).unwrap_or_default();
-                            let desc = args.get(2).map(|v| v.as_string()).unwrap_or_default();
-                            let version = brain_handle.0.borrow().procedural.store(&name, &body, &desc)
-                                .map_err(|e| RuntimeError::Error(format!("procedural.store failed: {e}")))?;
-                            Ok(Value::Int(version as i128))
-                        }
-                        "recall" => {
-                            let name = args.first().map(|v| v.as_string()).unwrap_or_default();
-                            let skill = brain_handle.0.borrow().procedural.recall(&name)
-                                .map_err(|e| RuntimeError::Error(format!("procedural.recall failed: {e}")))?;
-                            match skill {
-                                Some(s) => Ok(Value::Struct {
-                                    name: "Skill".to_string(),
-                                    fields: vec![
-                                        ("name".to_string(), Value::String(s.name)),
-                                        ("version".to_string(), Value::Int(s.version as i128)),
-                                        ("body".to_string(), Value::String(s.body)),
-                                        ("description".to_string(), Value::String(s.description)),
-                                        ("success_rate".to_string(), Value::Float(s.success_rate)),
-                                        ("usage_count".to_string(), Value::Int(s.usage_count as i128)),
-                                    ],
-                                }),
-                                None => Ok(Value::Nil),
-                            }
-                        }
-                        "recall_version" => {
-                            let name = args.first().map(|v| v.as_string()).unwrap_or_default();
-                            let version = match args.get(1) {
-                                Some(Value::Int(n)) => *n as u32,
-                                _ => 1,
-                            };
-                            let skill = brain_handle.0.borrow().procedural.recall_version(&name, version)
-                                .map_err(|e| RuntimeError::Error(format!("procedural.recall_version failed: {e}")))?;
-                            match skill {
-                                Some(s) => Ok(Value::Struct {
-                                    name: "Skill".to_string(),
-                                    fields: vec![
-                                        ("name".to_string(), Value::String(s.name)),
-                                        ("version".to_string(), Value::Int(s.version as i128)),
-                                        ("body".to_string(), Value::String(s.body)),
-                                        ("description".to_string(), Value::String(s.description)),
-                                        ("success_rate".to_string(), Value::Float(s.success_rate)),
-                                        ("usage_count".to_string(), Value::Int(s.usage_count as i128)),
-                                    ],
-                                }),
-                                None => Ok(Value::Nil),
-                            }
-                        }
-                        "list_skills" => {
-                            let names = brain_handle.0.borrow().procedural.list_skills()
-                                .map_err(|e| RuntimeError::Error(format!("procedural.list_skills failed: {e}")))?;
-                            let values: Vec<Value> = names.into_iter().map(Value::String).collect();
-                            Ok(Value::Array(values))
-                        }
-                        "record_usage" => {
-                            let name = args.first().map(|v| v.as_string()).unwrap_or_default();
-                            let success = match args.get(1) {
-                                Some(Value::Bool(b)) => *b,
-                                _ => true,
-                            };
-                            brain_handle.0.borrow().procedural.record_usage(&name, success)
-                                .map_err(|e| RuntimeError::Error(format!("procedural.record_usage failed: {e}")))?;
-                            Ok(Value::Nil)
-                        }
-                        "count" => {
-                            let count = brain_handle.0.borrow().procedural.count()
-                                .map_err(|e| RuntimeError::Error(format!("procedural.count failed: {e}")))?;
-                            Ok(Value::Int(count as i128))
-                        }
-                        _ => Err(RuntimeError::TypeError(format!(
-                            "unknown method: .{method}() on ProceduralMemory"
-                        ))),
-                    },
-                    _ => unreachable!(),
-                }
-            }
-
             // ── Browser object method dispatch ──
             _ if matches!(&object, Value::BrowserObject(_)) => {
                 let bh = match &object {
@@ -5461,6 +5181,316 @@ impl Interpreter {
     // ── Closure Invocation ────────────────────────────────────────────────
 
     /// Call a closure value with given arguments.
+    // ── Memory Region Method Dispatch Helpers ──────────────────────────
+
+    fn dispatch_working_memory(
+        &mut self,
+        method: &str,
+        args: Vec<Value>,
+        brain_handle: &agent_memory::BrainHandle,
+    ) -> Result<Value, RuntimeError> {
+        match method {
+            "store" => {
+                let key = args.first().map(|v| v.as_string()).unwrap_or_default();
+                let value = args.get(1).map(|v| v.as_string()).unwrap_or_default();
+                brain_handle.0.borrow_mut().working.store(&key, &value);
+                Ok(Value::Nil)
+            }
+            "store_with_kind" => {
+                let key = args.first().map(|v| v.as_string()).unwrap_or_default();
+                let value = args.get(1).map(|v| v.as_string()).unwrap_or_default();
+                let kind_str = args.get(2).map(|v| v.as_string()).unwrap_or_else(|| "general".to_string());
+                let importance = match args.get(3) {
+                    Some(Value::Float(f)) => *f,
+                    Some(Value::Int(n)) => *n as f64,
+                    _ => 0.5,
+                };
+                let kind = match kind_str.as_str() {
+                    "fact" => agent_memory::MemoryKind::Fact,
+                    "experience" => agent_memory::MemoryKind::Experience,
+                    "procedure" => agent_memory::MemoryKind::Procedure,
+                    _ => agent_memory::MemoryKind::General,
+                };
+                brain_handle.0.borrow_mut().working.store_with_kind(&key, &value, kind, importance);
+                Ok(Value::Nil)
+            }
+            "recall" => {
+                let key = args.first().map(|v| v.as_string()).unwrap_or_default();
+                let result = brain_handle.0.borrow_mut().working.recall(&key)
+                    .map(|item| Value::String(item.value.clone()));
+                Ok(result.unwrap_or(Value::Nil))
+            }
+            "recall_all" => {
+                let brain = brain_handle.0.borrow();
+                let items: Vec<Value> = brain.working.recall_all()
+                    .iter()
+                    .map(|item| Value::String(item.value.clone()))
+                    .collect();
+                Ok(Value::Array(items))
+            }
+            "remove" => {
+                let key = args.first().map(|v| v.as_string()).unwrap_or_default();
+                let removed = brain_handle.0.borrow_mut().working.remove(&key);
+                Ok(Value::Bool(removed))
+            }
+            "clear" => {
+                brain_handle.0.borrow_mut().working.clear();
+                Ok(Value::Nil)
+            }
+            "len" => {
+                let brain = brain_handle.0.borrow();
+                Ok(Value::Int(brain.working.len() as i128))
+            }
+            _ => Err(RuntimeError::TypeError(format!(
+                "unknown method: .{method}() on WorkingMemory"
+            ))),
+        }
+    }
+
+    fn dispatch_episodic_memory(
+        &mut self,
+        method: &str,
+        args: Vec<Value>,
+        brain_handle: &agent_memory::BrainHandle,
+    ) -> Result<Value, RuntimeError> {
+        match method {
+            "record" => {
+                let content = args.first().map(|v| v.as_string()).unwrap_or_default();
+                brain_handle.0.borrow().episodic.record(&content)
+                    .map_err(|e| RuntimeError::Error(format!("episodic.record failed: {e}")))?;
+                Ok(Value::Nil)
+            }
+            "record_with_context" => {
+                let content = args.first().map(|v| v.as_string()).unwrap_or_default();
+                let context = args.get(1).map(|v| v.as_string()).unwrap_or_default();
+                let importance = match args.get(2) {
+                    Some(Value::Float(f)) => *f,
+                    Some(Value::Int(n)) => *n as f64,
+                    _ => 0.5,
+                };
+                brain_handle.0.borrow().episodic.record_with_context(&content, &context, importance)
+                    .map_err(|e| RuntimeError::Error(format!("episodic.record_with_context failed: {e}")))?;
+                Ok(Value::Nil)
+            }
+            "query" => {
+                let since_secs = match args.first() {
+                    Some(Value::Int(n)) => *n as i64,
+                    Some(Value::Float(f)) => *f as i64,
+                    _ => 3600,
+                };
+                let entries = brain_handle.0.borrow().episodic.query_since(since_secs)
+                    .map_err(|e| RuntimeError::Error(format!("episodic.query failed: {e}")))?;
+                let values: Vec<Value> = entries.into_iter().map(|e| {
+                    Value::Struct {
+                        name: "EpisodicEntry".to_string(),
+                        fields: vec![
+                            ("id".to_string(), Value::Int(e.id as i128)),
+                            ("timestamp".to_string(), Value::String(e.timestamp)),
+                            ("content".to_string(), Value::String(e.content)),
+                            ("context".to_string(), match e.context {
+                                Some(c) => Value::String(c),
+                                None => Value::Nil,
+                            }),
+                            ("importance".to_string(), Value::Float(e.importance)),
+                        ],
+                    }
+                }).collect();
+                Ok(Value::Array(values))
+            }
+            "search" => {
+                let keyword = args.first().map(|v| v.as_string()).unwrap_or_default();
+                let entries = brain_handle.0.borrow().episodic.search(&keyword)
+                    .map_err(|e| RuntimeError::Error(format!("episodic.search failed: {e}")))?;
+                let values: Vec<Value> = entries.into_iter().map(|e| {
+                    Value::Struct {
+                        name: "EpisodicEntry".to_string(),
+                        fields: vec![
+                            ("id".to_string(), Value::Int(e.id as i128)),
+                            ("timestamp".to_string(), Value::String(e.timestamp)),
+                            ("content".to_string(), Value::String(e.content)),
+                            ("context".to_string(), match e.context {
+                                Some(c) => Value::String(c),
+                                None => Value::Nil,
+                            }),
+                            ("importance".to_string(), Value::Float(e.importance)),
+                        ],
+                    }
+                }).collect();
+                Ok(Value::Array(values))
+            }
+            "count" => {
+                let count = brain_handle.0.borrow().episodic.count()
+                    .map_err(|e| RuntimeError::Error(format!("episodic.count failed: {e}")))?;
+                Ok(Value::Int(count as i128))
+            }
+            _ => Err(RuntimeError::TypeError(format!(
+                "unknown method: .{method}() on EpisodicMemory"
+            ))),
+        }
+    }
+
+    fn dispatch_semantic_memory(
+        &mut self,
+        method: &str,
+        args: Vec<Value>,
+        brain_handle: &agent_memory::BrainHandle,
+    ) -> Result<Value, RuntimeError> {
+        match method {
+            "store" => {
+                let subject = args.first().map(|v| v.as_string()).unwrap_or_default();
+                let predicate = args.get(1).map(|v| v.as_string()).unwrap_or_default();
+                let object_val = args.get(2).map(|v| v.as_string()).unwrap_or_default();
+                brain_handle.0.borrow().semantic.store(&subject, &predicate, &object_val)
+                    .map_err(|e| RuntimeError::Error(format!("semantic.store failed: {e}")))?;
+                Ok(Value::Nil)
+            }
+            "query" => {
+                let subject = match args.first() {
+                    Some(Value::Nil) | None => None,
+                    Some(v) => Some(v.as_string()),
+                };
+                let predicate = match args.get(1) {
+                    Some(Value::Nil) | None => None,
+                    Some(v) => Some(v.as_string()),
+                };
+                let object_val = match args.get(2) {
+                    Some(Value::Nil) | None => None,
+                    Some(v) => Some(v.as_string()),
+                };
+                let triples = brain_handle.0.borrow().semantic.query(
+                    subject.as_deref(),
+                    predicate.as_deref(),
+                    object_val.as_deref(),
+                ).map_err(|e| RuntimeError::Error(format!("semantic.query failed: {e}")))?;
+                let values: Vec<Value> = triples.into_iter().map(|t| {
+                    Value::Struct {
+                        name: "Triple".to_string(),
+                        fields: vec![
+                            ("subject".to_string(), Value::String(t.subject)),
+                            ("predicate".to_string(), Value::String(t.predicate)),
+                            ("object".to_string(), Value::String(t.object)),
+                            ("confidence".to_string(), Value::Float(t.confidence)),
+                        ],
+                    }
+                }).collect();
+                Ok(Value::Array(values))
+            }
+            "related" => {
+                let entity = args.first().map(|v| v.as_string()).unwrap_or_default();
+                let depth = match args.get(1) {
+                    Some(Value::Int(n)) => *n as u32,
+                    _ => 3,
+                };
+                let triples = brain_handle.0.borrow().semantic.related(&entity, depth)
+                    .map_err(|e| RuntimeError::Error(format!("semantic.related failed: {e}")))?;
+                let values: Vec<Value> = triples.into_iter().map(|t| {
+                    Value::Struct {
+                        name: "Triple".to_string(),
+                        fields: vec![
+                            ("subject".to_string(), Value::String(t.subject)),
+                            ("predicate".to_string(), Value::String(t.predicate)),
+                            ("object".to_string(), Value::String(t.object)),
+                            ("confidence".to_string(), Value::Float(t.confidence)),
+                        ],
+                    }
+                }).collect();
+                Ok(Value::Array(values))
+            }
+            "count" => {
+                let count = brain_handle.0.borrow().semantic.count()
+                    .map_err(|e| RuntimeError::Error(format!("semantic.count failed: {e}")))?;
+                Ok(Value::Int(count as i128))
+            }
+            _ => Err(RuntimeError::TypeError(format!(
+                "unknown method: .{method}() on SemanticMemory"
+            ))),
+        }
+    }
+
+    fn dispatch_procedural_memory(
+        &mut self,
+        method: &str,
+        args: Vec<Value>,
+        brain_handle: &agent_memory::BrainHandle,
+    ) -> Result<Value, RuntimeError> {
+        match method {
+            "store" => {
+                let name = args.first().map(|v| v.as_string()).unwrap_or_default();
+                let body = args.get(1).map(|v| v.as_string()).unwrap_or_default();
+                let desc = args.get(2).map(|v| v.as_string()).unwrap_or_default();
+                let version = brain_handle.0.borrow().procedural.store(&name, &body, &desc)
+                    .map_err(|e| RuntimeError::Error(format!("procedural.store failed: {e}")))?;
+                Ok(Value::Int(version as i128))
+            }
+            "recall" => {
+                let name = args.first().map(|v| v.as_string()).unwrap_or_default();
+                let skill = brain_handle.0.borrow().procedural.recall(&name)
+                    .map_err(|e| RuntimeError::Error(format!("procedural.recall failed: {e}")))?;
+                match skill {
+                    Some(s) => Ok(Value::Struct {
+                        name: "Skill".to_string(),
+                        fields: vec![
+                            ("name".to_string(), Value::String(s.name)),
+                            ("version".to_string(), Value::Int(s.version as i128)),
+                            ("body".to_string(), Value::String(s.body)),
+                            ("description".to_string(), Value::String(s.description)),
+                            ("success_rate".to_string(), Value::Float(s.success_rate)),
+                            ("usage_count".to_string(), Value::Int(s.usage_count as i128)),
+                        ],
+                    }),
+                    None => Ok(Value::Nil),
+                }
+            }
+            "recall_version" => {
+                let name = args.first().map(|v| v.as_string()).unwrap_or_default();
+                let version = match args.get(1) {
+                    Some(Value::Int(n)) => *n as u32,
+                    _ => 1,
+                };
+                let skill = brain_handle.0.borrow().procedural.recall_version(&name, version)
+                    .map_err(|e| RuntimeError::Error(format!("procedural.recall_version failed: {e}")))?;
+                match skill {
+                    Some(s) => Ok(Value::Struct {
+                        name: "Skill".to_string(),
+                        fields: vec![
+                            ("name".to_string(), Value::String(s.name)),
+                            ("version".to_string(), Value::Int(s.version as i128)),
+                            ("body".to_string(), Value::String(s.body)),
+                            ("description".to_string(), Value::String(s.description)),
+                            ("success_rate".to_string(), Value::Float(s.success_rate)),
+                            ("usage_count".to_string(), Value::Int(s.usage_count as i128)),
+                        ],
+                    }),
+                    None => Ok(Value::Nil),
+                }
+            }
+            "list_skills" => {
+                let names = brain_handle.0.borrow().procedural.list_skills()
+                    .map_err(|e| RuntimeError::Error(format!("procedural.list_skills failed: {e}")))?;
+                let values: Vec<Value> = names.into_iter().map(Value::String).collect();
+                Ok(Value::Array(values))
+            }
+            "record_usage" => {
+                let name = args.first().map(|v| v.as_string()).unwrap_or_default();
+                let success = match args.get(1) {
+                    Some(Value::Bool(b)) => *b,
+                    _ => true,
+                };
+                brain_handle.0.borrow().procedural.record_usage(&name, success)
+                    .map_err(|e| RuntimeError::Error(format!("procedural.record_usage failed: {e}")))?;
+                Ok(Value::Nil)
+            }
+            "count" => {
+                let count = brain_handle.0.borrow().procedural.count()
+                    .map_err(|e| RuntimeError::Error(format!("procedural.count failed: {e}")))?;
+                Ok(Value::Int(count as i128))
+            }
+            _ => Err(RuntimeError::TypeError(format!(
+                "unknown method: .{method}() on ProceduralMemory"
+            ))),
+        }
+    }
+
     fn call_closure(&mut self, closure: Value, args: Vec<Value>) -> Result<Value, RuntimeError> {
         if let Value::Function { params, body, captures, .. } = closure {
             let mut call_env = Env::from_captures(&captures);
@@ -19449,5 +19479,236 @@ world
             }"#,
         );
         assert_eq!(output, vec!["result for test"]);
+    }
+
+    // ── Brain Memory Integration Tests ──────────────────────────────────
+
+    #[test]
+    fn brain_working_memory_store_recall() {
+        let (_, output) = run(
+            r#"fn main() {
+                let brain = Brain { working_capacity: 10, persistence: ":memory:" }
+                brain.working.store("task", "research")
+                brain.working.store("priority", "high")
+                brain.working.store("status", "active")
+                let t = brain.working.recall("task")
+                let p = brain.working.recall("priority")
+                let s = brain.working.recall("status")
+                print(t)
+                print(p)
+                print(s)
+            }"#,
+        );
+        assert_eq!(output, vec!["research", "high", "active"]);
+    }
+
+    #[test]
+    fn brain_working_memory_eviction() {
+        let (_, output) = run(
+            r#"fn main() {
+                let brain = Brain { working_capacity: 3, persistence: ":memory:" }
+                brain.working.store("a", "1")
+                brain.working.store("b", "2")
+                brain.working.store("c", "3")
+                brain.working.store("d", "4")
+                brain.working.store("e", "5")
+                let a_removed = brain.working.recall("a")
+                let b_removed = brain.working.recall("b")
+                let d = brain.working.recall("d")
+                let e = brain.working.recall("e")
+                let count = brain.working.len()
+                print(a_removed)
+                print(b_removed)
+                print(d)
+                print(e)
+                print(count)
+            }"#,
+        );
+        assert_eq!(output, vec!["nil", "nil", "4", "5", "3"]);
+    }
+
+    #[test]
+    fn brain_episodic_record_search() {
+        let (_, output) = run(
+            r#"fn main() {
+                let brain = Brain { working_capacity: 10, persistence: ":memory:" }
+                brain.episodic.record("found a bug in parser")
+                brain.episodic.record("optimized LLVM IR output")
+                brain.episodic.record("fixed bug in codegen")
+                let results = brain.episodic.search("bug")
+                print(results.len)
+                let first = results[0]
+                print(first.content)
+            }"#,
+        );
+        assert_eq!(output[0], "2");
+        // The search returns newest first, so "fixed bug in codegen" comes first
+        assert!(output[1].contains("bug"));
+    }
+
+    #[test]
+    fn brain_semantic_triple_query() {
+        let (_, output) = run(
+            r#"fn main() {
+                let brain = Brain { working_capacity: 10, persistence: ":memory:" }
+                brain.semantic.store("Apple", "sells", "iPhone")
+                brain.semantic.store("Apple", "located_in", "Cupertino")
+                brain.semantic.store("Google", "sells", "Pixel")
+                let results = brain.semantic.query("Apple", nil, nil)
+                print(results.len)
+                let first = results[0]
+                print(first.subject)
+            }"#,
+        );
+        assert_eq!(output, vec!["2", "Apple"]);
+    }
+
+    #[test]
+    fn brain_semantic_related_traversal() {
+        let (_, output) = run(
+            r#"fn main() {
+                let brain = Brain { working_capacity: 10, persistence: ":memory:" }
+                brain.semantic.store("A", "connects_to", "B")
+                brain.semantic.store("B", "connects_to", "C")
+                brain.semantic.store("C", "connects_to", "D")
+                let related = brain.semantic.related("A")
+                print(related.len)
+                // Should find at least A->B, B->C, C->D via graph traversal
+                let has_b = false
+                var found_cd = false
+                for triple in related {
+                    if triple.object == "D" {
+                        found_cd = true
+                    }
+                }
+                if found_cd { print("found D") }
+            }"#,
+        );
+        // related("A") with default depth 3 should traverse A->B->C->D
+        let count: i128 = output[0].parse().unwrap();
+        assert!(count >= 3, "expected at least 3 related triples, got {count}");
+        assert_eq!(output[1], "found D");
+    }
+
+    #[test]
+    fn brain_procedural_versioning() {
+        let (_, output) = run(
+            r#"fn main() {
+                let brain = Brain { working_capacity: 10, persistence: ":memory:" }
+                let v1 = brain.procedural.store("parse_price", "return price * 1.0", "version 1")
+                let v2 = brain.procedural.store("parse_price", "return price * 1.1", "version 2")
+                print(v1)
+                print(v2)
+                let latest = brain.procedural.recall("parse_price")
+                print(latest.version)
+                print(latest.body)
+                let old = brain.procedural.recall_version("parse_price", 1)
+                print(old.body)
+            }"#,
+        );
+        assert_eq!(output, vec!["1", "2", "2", "return price * 1.1", "return price * 1.0"]);
+    }
+
+    #[test]
+    fn brain_consolidation_transfers() {
+        // Test consolidation via direct Rust API since store_with_kind method
+        // needs kind specification which is easier to test at the Rust level
+        let config = agent_memory::BrainConfig {
+            working_capacity: 10,
+            persistence_path: ":memory:".to_string(),
+            ..agent_memory::BrainConfig::default()
+        };
+        let mut brain = agent_memory::Brain::new(config).unwrap();
+
+        // Store items with specific kinds and high access_count
+        brain.working.store_with_kind(
+            "event1", "user clicked button",
+            agent_memory::MemoryKind::Experience, 0.8,
+        );
+        brain.working.store_with_kind(
+            "sky", "blue|is|a_color",
+            agent_memory::MemoryKind::Fact, 0.9,
+        );
+        brain.working.store_with_kind(
+            "parse_html", "fn parse() { ... }",
+            agent_memory::MemoryKind::Procedure, 0.8,
+        );
+        // This item has low importance and 0 access_count -- should NOT be consolidated
+        brain.working.store("low_priority", "not important");
+
+        // Bump access_count on the qualifying items
+        brain.working.recall("event1");
+        brain.working.recall("event1");
+        brain.working.recall("sky");
+        brain.working.recall("sky");
+        brain.working.recall("parse_html");
+        brain.working.recall("parse_html");
+
+        assert_eq!(brain.working.len(), 4);
+
+        let result = brain.consolidate().unwrap();
+        assert_eq!(result.items_reviewed, 4);
+        assert_eq!(result.to_episodic, 1); // experience
+        assert_eq!(result.to_semantic, 1); // fact
+        assert_eq!(result.to_procedural, 1); // procedure
+
+        // Working memory should only have the low_priority item left
+        assert_eq!(brain.working.len(), 1);
+        assert!(brain.working.recall("low_priority").is_some());
+
+        // Verify items landed in long-term stores
+        assert_eq!(brain.episodic.count().unwrap(), 1);
+        assert_eq!(brain.semantic.count().unwrap(), 1);
+        assert_eq!(brain.procedural.count().unwrap(), 1);
+
+        // Verify semantic triple was parsed from pipe-delimited format
+        let triples = brain.semantic.query(Some("blue"), None, None).unwrap();
+        assert_eq!(triples.len(), 1);
+        assert_eq!(triples[0].predicate, "is");
+        assert_eq!(triples[0].object, "a_color");
+    }
+
+    #[test]
+    fn brain_persistence_across_instances() {
+        let dir = std::env::temp_dir().join("nixe_brain_interp_test.db");
+        let path = dir.to_string_lossy().to_string();
+        let _ = std::fs::remove_file(&path);
+
+        // Use escaped path for Nixe code
+        let escaped_path = path.replace('\\', "\\\\");
+
+        // Create brain, store data, drop it
+        {
+            let (_, output) = run(&format!(
+                r#"fn main() {{
+                    let brain = Brain {{ working_capacity: 10, persistence: "{escaped_path}" }}
+                    brain.episodic.record("persistent event")
+                    brain.semantic.store("Nixe", "is", "fast")
+                    brain.procedural.store("skill1", "body1", "desc1")
+                    print("stored")
+                }}"#
+            ));
+            assert_eq!(output, vec!["stored"]);
+        }
+
+        // Create new brain with same path, verify data persists
+        {
+            let (_, output) = run(&format!(
+                r#"fn main() {{
+                    let brain = Brain {{ working_capacity: 10, persistence: "{escaped_path}" }}
+                    let ep_count = brain.episodic.count()
+                    let sem_count = brain.semantic.count()
+                    let proc_count = brain.procedural.count()
+                    print(ep_count)
+                    print(sem_count)
+                    print(proc_count)
+                    let found = brain.episodic.search("persistent")
+                    print(found.len)
+                }}"#
+            ));
+            assert_eq!(output, vec!["1", "1", "1", "1"]);
+        }
+
+        let _ = std::fs::remove_file(&path);
     }
 }
