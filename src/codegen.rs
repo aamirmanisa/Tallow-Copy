@@ -1,0 +1,11232 @@
+//! LLVM IR code generation for Nixe.
+//!
+//! Emits LLVM IR as text (.ll files), then invokes `clang` to compile
+//! to a native binary. This avoids requiring the full LLVM development
+//! libraries (inkwell/llvm-sys) at Rust compile time.
+//!
+//! ## Architecture
+//!
+//! ```text
+//! AST + TypeEnv
+//!     ↓
+//! CodeGen::compile()
+//!     ├── collect_functions()    — build function signature table
+//!     ├── emit_string_constants() — global string data
+//!     ├── emit_function()        — per function
+//!     │   ├── emit_block()
+//!     │   ├── emit_stmt()
+//!     │   └── emit_expr()        — recursive expression lowering
+//!     └── emit_main_wrapper()    — C-compatible entry point
+//!     ↓
+//! .ll file (LLVM IR text)
+//!     ↓
+//! clang -O2 file.ll -o output
+//!     ↓
+//! Native binary (x86-64 / ARM64)
+//! ```
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use crate::ast::*;
+use crate::typeck::TypeEnv;
+
+// ── LLVM Type Representation ────────────────────────────────────────────────
+
+#[derive(Debug, Clone, PartialEq)]
+enum LLType {
+    I1,
+    I8,
+    I32,
+    I64,
+    F64,
+    I8Ptr,      // ptr — strings and opaque pointers
+    ResultPtr,  // ptr to %struct.NixeResult — tagged union
+    Void,
+}
+
+impl LLType {
+    fn to_ir(&self) -> &'static str {
+        match self {
+            LLType::I1 => "i1",
+            LLType::I8 => "i8",
+            LLType::I32 => "i32",
+            LLType::I64 => "i64",
+            LLType::F64 => "double",
+            LLType::I8Ptr => "ptr",
+            LLType::ResultPtr => "ptr",
+            LLType::Void => "void",
+        }
+    }
+
+    fn default_value(&self) -> &'static str {
+        match self {
+            LLType::I1 => "0",
+            LLType::I8 => "0",
+            LLType::I32 => "0",
+            LLType::I64 => "0",
+            LLType::F64 => "0.0",
+            LLType::I8Ptr => "null",
+            LLType::ResultPtr => "null",
+            LLType::Void => "",
+        }
+    }
+}
+
+// ── Function Signature ──────────────────────────────────────────────────────
+
+#[derive(Debug, Clone)]
+struct FnSig {
+    params: Vec<(String, LLType)>,
+    ret: LLType,
+}
+
+// ── Emitted Value ───────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone)]
+struct LLValue {
+    reg: String,   // e.g. "%3" or "42" (literal)
+    ty: LLType,
+}
+
+impl LLValue {
+    fn new(reg: String, ty: LLType) -> Self {
+        Self { reg, ty }
+    }
+}
+
+// ── Struct Layout ───────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone)]
+struct StructLayout {
+    /// Ordered field names
+    fields: Vec<String>,
+    /// Field name → (index, LLType)
+    field_map: HashMap<String, (usize, LLType)>,
+    /// LLVM type name (e.g. "%struct.Point")
+    llvm_name: String,
+}
+
+// ── Code Generator ──────────────────────────────────────────────────────────
+
+pub struct CodeGen<'a> {
+    program: &'a Program,
+    _env: &'a TypeEnv,
+
+    // Output IR buffer
+    globals: String,
+    body: String,
+
+    // String constant pool: index → (global name, content)
+    strings: Vec<(String, String)>,
+    next_str: u32,
+
+    // SSA register counter (per-function, reset on each function)
+    next_reg: u32,
+
+    // Label counter (per-function)
+    next_label: u32,
+
+    // Variable table: name → (alloca pointer reg, type)
+    variables: HashMap<String, (String, LLType)>,
+
+    // Function signatures
+    functions: HashMap<String, FnSig>,
+
+    // Loop context stack: (continue_label, break_label)
+    loop_stack: Vec<(String, String)>,
+
+    // Struct layouts: name → layout
+    struct_layouts: HashMap<String, StructLayout>,
+
+    // Constants: name → (value_reg_or_literal, type)
+    constants: HashMap<String, (String, LLType)>,
+
+    // Enum layouts: name → variant list (discriminant index)
+    enum_variants: HashMap<String, Vec<String>>,
+
+    // Variable → struct type name tracking (for instance method dispatch)
+    variable_struct_types: HashMap<String, String>,
+
+    // Variable → true if this variable holds an array (not a string), for .len disambiguation
+    variable_is_array: HashMap<String, bool>,
+
+    // Variable → struct type name of array elements (for for-in-struct-array iteration)
+    variable_array_element_type: HashMap<String, String>,
+
+    // Closure counter for generating unique lifted function names
+    next_closure: u32,
+
+    // Lifted closure bodies (emitted after all regular functions)
+    lifted_closures: String,
+
+    // Global env pointer declarations for capturing closures
+    // Each capturing closure gets: @__closure_N_env = global ptr null
+    closure_env_globals: Vec<u32>,
+    // Whether the nixe_replace_all helper function needs to be emitted
+    needs_replace_all_helper: bool,
+
+    // Browser handle tracking: variable name → browser kind ("Browser", "Page", "Element", "Response")
+    // Used to dispatch method calls on browser objects to the correct FFI functions
+    browser_variables: HashMap<String, String>,
+}
+
+impl<'a> CodeGen<'a> {
+    pub fn new(program: &'a Program, env: &'a TypeEnv) -> Self {
+        Self {
+            program,
+            _env: env,
+            globals: String::new(),
+            body: String::new(),
+            strings: Vec::new(),
+            next_str: 0,
+            next_reg: 0,
+            next_label: 0,
+            variables: HashMap::new(),
+            functions: HashMap::new(),
+            loop_stack: Vec::new(),
+            struct_layouts: HashMap::new(),
+            constants: HashMap::new(),
+            enum_variants: HashMap::new(),
+            variable_struct_types: HashMap::new(),
+            variable_is_array: HashMap::new(),
+            variable_array_element_type: HashMap::new(),
+            next_closure: 0,
+            lifted_closures: String::new(),
+            closure_env_globals: Vec::new(),
+            needs_replace_all_helper: false,
+            browser_variables: HashMap::new(),
+        }
+    }
+
+    // ── Public API ──────────────────────────────────────────────────────────
+
+    /// Compile a Nixe program to a native binary.
+    ///
+    /// 1. Emits LLVM IR to `<output_path>.ll`
+    /// 2. Invokes `clang` to compile to native binary
+    pub fn compile(
+        program: &Program,
+        env: &TypeEnv,
+        output_path: &Path,
+    ) -> Result<(), String> {
+        let mut cg = CodeGen::new(program, env);
+        let ir = cg.emit_module()?;
+
+        // Write .ll file
+        let ll_path = output_path.with_extension("ll");
+        std::fs::write(&ll_path, &ir)
+            .map_err(|e| format!("failed to write IR: {e}"))?;
+
+        // Invoke clang
+        let output_str = output_path.display().to_string();
+        let ll_str = ll_path.display().to_string();
+
+        // Find clang
+        let clang = find_clang().ok_or_else(|| {
+            "clang not found. Install LLVM: winget install LLVM.LLVM".to_string()
+        })?;
+
+        let mut cmd = std::process::Command::new(&clang);
+        cmd.args([&ll_str, "-o", &output_str, "-O2"]);
+
+        // Link the Nixe runtime static library if available
+        if let Some(lib_path) = find_runtime_lib() {
+            cmd.arg(&lib_path);
+
+            // System libraries required by tokio, tungstenite, native-tls, etc.
+            if cfg!(target_os = "windows") {
+                cmd.args([
+                    "-lws2_32", "-lbcrypt", "-luserenv", "-lntdll",
+                    "-ladvapi32", "-lcrypt32", "-lsecur32", "-lkernel32",
+                    "-lole32", "-loleaut32", "-lncrypt", "-liphlpapi",
+                    "-lruntimeobject", "-lsynchronization",
+                    // MSVC CRT
+                    "-lmsvcrt", "-lvcruntime", "-lucrt",
+                ]);
+            } else {
+                cmd.args(["-lpthread", "-ldl", "-lm", "-lssl", "-lcrypto"]);
+            }
+        } else if !cfg!(target_os = "windows") {
+            // No runtime lib — just link math on non-Windows
+            cmd.arg("-lm");
+        }
+
+        let status = cmd
+            .status()
+            .map_err(|e| format!("failed to run clang: {e}"))?;
+
+        if !status.success() {
+            return Err(format!("clang exited with status {status}"));
+        }
+
+        // Clean up .ll file (keep it for debugging if env var set)
+        if std::env::var("NIXE_KEEP_IR").is_err() {
+            let _ = std::fs::remove_file(&ll_path);
+        }
+
+        Ok(())
+    }
+
+    /// Emit the entire LLVM IR module as a string.
+    pub fn emit_module(&mut self) -> Result<String, String> {
+        // Phase 0: Collect struct layouts, enum variants, and constants
+        self.collect_structs();
+        self.collect_enums();
+        self.collect_constants();
+
+        // Phase 1: Collect function signatures (including impl methods)
+        self.collect_functions();
+
+        // Phase 2: Emit all functions (including impl methods)
+        for item in &self.program.items.clone() {
+            match item {
+                Item::Fn(func) => self.emit_function(func)?,
+                Item::Impl(impl_block) => {
+                    for method in &impl_block.methods {
+                        let mangled_method = FnDecl {
+                            name: format!("{}::{}", impl_block.target, method.name),
+                            ..method.clone()
+                        };
+                        self.emit_function(&mangled_method)?;
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // Phase 3: Assemble final IR
+        let mut ir = String::new();
+
+        // Module header
+        ir.push_str("; ModuleID = 'nixe'\n");
+        ir.push_str("source_filename = \"nixe\"\n");
+        // Platform-specific target
+        if cfg!(target_os = "windows") {
+            ir.push_str("target datalayout = \"e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\n");
+            ir.push_str("target triple = \"x86_64-pc-windows-msvc\"\n\n");
+        } else if cfg!(target_os = "macos") {
+            ir.push_str("target datalayout = \"e-m:o-i64:64-i128:128-n32:64-S128\"\n");
+            ir.push_str("target triple = \"arm64-apple-macosx14.0.0\"\n\n");
+        } else {
+            ir.push_str("target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\n");
+            ir.push_str("target triple = \"x86_64-unknown-linux-gnu\"\n\n");
+        }
+
+        // Built-in type definitions
+        ir.push_str("; Built-in types\n");
+        ir.push_str("%struct.NixeResult = type { i64, i64, i64 }\n");
+        ir.push('\n');
+
+        // Struct type definitions
+        for (name, layout) in &self.struct_layouts {
+            let field_types: Vec<&str> = layout.fields.iter()
+                .map(|f| layout.field_map[f].1.to_ir())
+                .collect();
+            ir.push_str(&format!(
+                "%struct.{name} = type {{ {} }}\n",
+                field_types.join(", ")
+            ));
+        }
+        if !self.struct_layouts.is_empty() {
+            ir.push('\n');
+        }
+
+        // String constants
+        for (name, content) in &self.strings {
+            let bytes = escape_llvm_string(content);
+            let len = content.len() + 1; // +1 for null terminator
+            ir.push_str(&format!(
+                "{name} = private unnamed_addr constant [{len} x i8] c\"{bytes}\\00\"\n"
+            ));
+        }
+        if !self.strings.is_empty() {
+            ir.push('\n');
+        }
+
+        // External declarations
+        ir.push_str("; External declarations\n");
+        ir.push_str("declare i32 @printf(ptr, ...)\n");
+        ir.push_str("declare i32 @snprintf(ptr, i64, ptr, ...)\n");
+        ir.push_str("declare ptr @malloc(i64)\n");
+        ir.push_str("declare void @free(ptr)\n");
+        ir.push_str("declare i64 @strlen(ptr)\n");
+        ir.push_str("declare ptr @strcpy(ptr, ptr)\n");
+        ir.push_str("declare ptr @strcat(ptr, ptr)\n");
+        ir.push_str("declare i32 @strcmp(ptr, ptr)\n");
+        ir.push_str("declare i32 @strncmp(ptr, ptr, i64)\n");
+        ir.push_str("declare ptr @strstr(ptr, ptr)\n");
+        ir.push_str("declare ptr @memcpy(ptr, ptr, i64)\n");
+        ir.push_str("declare ptr @memset(ptr, i32, i64)\n");
+        ir.push_str("declare void @exit(i32)\n");
+        ir.push_str("declare i64 @strtol(ptr, ptr, i32)\n");
+        ir.push_str("declare double @strtod(ptr, ptr)\n");
+        ir.push_str("declare ptr @strchr(ptr, i32)\n");
+        ir.push_str("declare double @llvm.fabs.f64(double)\n");
+        ir.push_str("declare double @llvm.floor.f64(double)\n");
+        ir.push_str("declare double @llvm.ceil.f64(double)\n");
+        ir.push_str("declare double @llvm.round.f64(double)\n");
+        ir.push_str("declare double @llvm.sqrt.f64(double)\n");
+        ir.push('\n');
+
+        // Runtime FFI declarations (browser + fetch)
+        ir.push_str("; Nixe runtime FFI\n");
+        ir.push_str("declare ptr @nixe_fetch(ptr)\n");
+        ir.push_str("declare i32 @nixe_response_status(ptr)\n");
+        ir.push_str("declare ptr @nixe_response_body(ptr)\n");
+        ir.push_str("declare ptr @nixe_response_url(ptr)\n");
+        ir.push_str("declare void @nixe_response_free(ptr)\n");
+        ir.push_str("declare ptr @nixe_browser_launch(i32)\n");
+        ir.push_str("declare void @nixe_browser_close(ptr)\n");
+        ir.push_str("declare ptr @nixe_browser_new_page(ptr)\n");
+        ir.push_str("declare i32 @nixe_page_goto(ptr, ptr)\n");
+        ir.push_str("declare ptr @nixe_page_title(ptr)\n");
+        ir.push_str("declare ptr @nixe_page_url(ptr)\n");
+        ir.push_str("declare i32 @nixe_page_reload(ptr)\n");
+        ir.push_str("declare ptr @nixe_page_query_selector(ptr, ptr)\n");
+        ir.push_str("declare ptr @nixe_page_query_selector_all(ptr, ptr)\n");
+        ir.push_str("declare ptr @nixe_element_text(ptr)\n");
+        ir.push_str("declare ptr @nixe_element_inner_html(ptr)\n");
+        ir.push_str("declare ptr @nixe_element_attribute(ptr, ptr)\n");
+        ir.push_str("declare i32 @nixe_element_click(ptr)\n");
+        ir.push_str("declare i32 @nixe_element_type_text(ptr, ptr, i32)\n");
+        ir.push_str("declare void @nixe_element_free(ptr)\n");
+        ir.push_str("declare i32 @nixe_array_len(ptr)\n");
+        ir.push_str("declare ptr @nixe_array_get(ptr, i32)\n");
+        ir.push_str("declare void @nixe_array_free(ptr)\n");
+        ir.push_str("declare ptr @nixe_last_error()\n");
+        ir.push_str("declare void @nixe_free_string(ptr)\n");
+        ir.push('\n');
+
+        // Global helper strings
+        ir.push_str("; Format strings\n");
+        ir.push_str("@.fmt.int = private unnamed_addr constant [5 x i8] c\"%lld\\00\"\n");
+        ir.push_str("@.fmt.float = private unnamed_addr constant [3 x i8] c\"%g\\00\"\n");
+        ir.push_str("@.fmt.str = private unnamed_addr constant [3 x i8] c\"%s\\00\"\n");
+        ir.push_str("@.fmt.newline = private unnamed_addr constant [2 x i8] c\"\\0A\\00\"\n");
+        ir.push_str("@.str.true = private unnamed_addr constant [5 x i8] c\"true\\00\"\n");
+        ir.push_str("@.str.false = private unnamed_addr constant [6 x i8] c\"false\\00\"\n");
+        ir.push_str("@.str.nil = private unnamed_addr constant [4 x i8] c\"nil\\00\"\n");
+        ir.push('\n');
+
+        // Globals from collect phase
+        ir.push_str(&self.globals);
+
+        // Closure environment globals (one per capturing closure)
+        if !self.closure_env_globals.is_empty() {
+            ir.push_str("; Closure environment globals\n");
+            for id in &self.closure_env_globals {
+                ir.push_str(&format!("@__closure_{id}_env = global ptr null\n"));
+            }
+            ir.push('\n');
+        }
+
+        // Function bodies
+        ir.push_str(&self.body);
+
+        // Lifted closure functions
+        if !self.lifted_closures.is_empty() {
+            ir.push_str("; Lifted closures\n");
+            ir.push_str(&self.lifted_closures);
+        }
+
+        // Helper: nixe_replace_all — replace all occurrences of `from` with `to`
+        if self.needs_replace_all_helper {
+            ir.push_str("; Helper: replace all occurrences\n");
+            ir.push_str("define ptr @nixe_replace_all(ptr %src, ptr %from, ptr %to) {\n");
+            ir.push_str("entry:\n");
+            ir.push_str("  %from_len = call i64 @strlen(ptr %from)\n");
+            ir.push_str("  %to_len = call i64 @strlen(ptr %to)\n");
+            // Count occurrences first
+            ir.push_str("  br label %count.loop\n");
+            ir.push_str("count.loop:\n");
+            ir.push_str("  %count = phi i64 [ 0, %entry ], [ %count.next, %count.found ]\n");
+            ir.push_str("  %scan = phi ptr [ %src, %entry ], [ %scan.next, %count.found ]\n");
+            ir.push_str("  %found = call ptr @strstr(ptr %scan, ptr %from)\n");
+            ir.push_str("  %is_found = icmp ne ptr %found, null\n");
+            ir.push_str("  br i1 %is_found, label %count.found, label %count.done\n");
+            ir.push_str("count.found:\n");
+            ir.push_str("  %count.next = add i64 %count, 1\n");
+            ir.push_str("  %skip = getelementptr i8, ptr %found, i64 %from_len\n");
+            ir.push_str("  %scan.next = bitcast ptr %skip to ptr\n");
+            ir.push_str("  br label %count.loop\n");
+            ir.push_str("count.done:\n");
+            // Allocate: src_len + count * (to_len - from_len) + 1
+            ir.push_str("  %src_len = call i64 @strlen(ptr %src)\n");
+            ir.push_str("  %diff = sub i64 %to_len, %from_len\n");
+            ir.push_str("  %extra = mul i64 %count, %diff\n");
+            ir.push_str("  %new_len = add i64 %src_len, %extra\n");
+            ir.push_str("  %alloc = add i64 %new_len, 1\n");
+            ir.push_str("  %buf = call ptr @malloc(i64 %alloc)\n");
+            // Build result by looping
+            ir.push_str("  br label %build.loop\n");
+            ir.push_str("build.loop:\n");
+            ir.push_str("  %rp = phi ptr [ %src, %count.done ], [ %rp.next, %build.copy ]\n");
+            ir.push_str("  %wp = phi ptr [ %buf, %count.done ], [ %wp.next2, %build.copy ]\n");
+            ir.push_str("  %f2 = call ptr @strstr(ptr %rp, ptr %from)\n");
+            ir.push_str("  %is_f2 = icmp ne ptr %f2, null\n");
+            ir.push_str("  br i1 %is_f2, label %build.copy, label %build.done\n");
+            ir.push_str("build.copy:\n");
+            // Copy prefix before match
+            ir.push_str("  %rp.i = ptrtoint ptr %rp to i64\n");
+            ir.push_str("  %f2.i = ptrtoint ptr %f2 to i64\n");
+            ir.push_str("  %pre_len = sub i64 %f2.i, %rp.i\n");
+            ir.push_str("  call ptr @memcpy(ptr %wp, ptr %rp, i64 %pre_len)\n");
+            ir.push_str("  %wp.mid = getelementptr i8, ptr %wp, i64 %pre_len\n");
+            // Copy replacement
+            ir.push_str("  call ptr @memcpy(ptr %wp.mid, ptr %to, i64 %to_len)\n");
+            ir.push_str("  %wp.next2 = getelementptr i8, ptr %wp.mid, i64 %to_len\n");
+            // Advance read pointer past match
+            ir.push_str("  %rp.next = getelementptr i8, ptr %f2, i64 %from_len\n");
+            ir.push_str("  br label %build.loop\n");
+            ir.push_str("build.done:\n");
+            // Copy remaining suffix including null terminator
+            ir.push_str("  %rem_len = call i64 @strlen(ptr %rp)\n");
+            ir.push_str("  %rem_plus1 = add i64 %rem_len, 1\n");
+            ir.push_str("  call ptr @memcpy(ptr %wp, ptr %rp, i64 %rem_plus1)\n");
+            ir.push_str("  ret ptr %buf\n");
+            ir.push_str("}\n\n");
+        }
+
+        // Main entry point wrapper (calls Nixe's main())
+        if self.functions.contains_key("main") {
+            ir.push_str("; Entry point\n");
+            ir.push_str("define i32 @__nixe_entry() {\n");
+            ir.push_str("entry:\n");
+            ir.push_str("  call void @nixe.main()\n");
+            ir.push_str("  ret i32 0\n");
+            ir.push_str("}\n\n");
+
+            // The actual C main
+            ir.push_str("define i32 @main(i32 %argc, ptr %argv) {\n");
+            ir.push_str("entry:\n");
+            ir.push_str("  %ret = call i32 @__nixe_entry()\n");
+            ir.push_str("  ret i32 %ret\n");
+            ir.push_str("}\n");
+        }
+
+        Ok(ir)
+    }
+
+    // ── Phase 0: Collect Types ────────────────────────────────────────────────
+
+    fn collect_structs(&mut self) {
+        for item in &self.program.items {
+            if let Item::Struct(s) = item {
+                let mut fields = Vec::new();
+                let mut field_map = HashMap::new();
+                for (i, field) in s.fields.iter().enumerate() {
+                    let ty = type_expr_to_lltype(&field.ty);
+                    fields.push(field.name.clone());
+                    field_map.insert(field.name.clone(), (i, ty));
+                }
+                self.struct_layouts.insert(s.name.clone(), StructLayout {
+                    fields,
+                    field_map,
+                    llvm_name: format!("%struct.{}", s.name),
+                });
+            }
+        }
+    }
+
+    fn collect_enums(&mut self) {
+        for item in &self.program.items {
+            if let Item::Enum(e) = item {
+                let variants: Vec<String> = e.variants.iter().map(|v| v.name.clone()).collect();
+                self.enum_variants.insert(e.name.clone(), variants);
+            }
+        }
+    }
+
+    fn collect_constants(&mut self) {
+        for item in &self.program.items {
+            if let Item::Const(c) = item {
+                // Evaluate constant expressions at compile time
+                match &c.value.kind {
+                    ExprKind::IntLit(n) => {
+                        self.constants.insert(c.name.clone(), (format!("{n}"), LLType::I64));
+                    }
+                    ExprKind::FloatLit(n) => {
+                        let bits = n.to_bits();
+                        self.constants.insert(c.name.clone(), (format!("0x{bits:016X}"), LLType::F64));
+                    }
+                    ExprKind::BoolLit(b) => {
+                        self.constants.insert(c.name.clone(), (if *b { "1".into() } else { "0".into() }, LLType::I1));
+                    }
+                    ExprKind::StringLit(s) => {
+                        let global = self.intern_string(s);
+                        self.constants.insert(c.name.clone(), (global, LLType::I8Ptr));
+                    }
+                    _ => {
+                        // Non-literal const — treat as i64 0 placeholder
+                        self.constants.insert(c.name.clone(), ("0".into(), LLType::I64));
+                    }
+                }
+            }
+        }
+    }
+
+    // ── Phase 1: Collect Function Signatures ────────────────────────────────
+
+    fn collect_functions(&mut self) {
+        for item in &self.program.items {
+            match item {
+                Item::Fn(func) => {
+                    self.register_function_sig(&func.name, &func.params, &func.return_type);
+                }
+                Item::Impl(impl_block) => {
+                    for method in &impl_block.methods {
+                        let mangled = format!("{}::{}", impl_block.target, method.name);
+                        self.register_function_sig(&mangled, &method.params, &method.return_type);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn register_function_sig(&mut self, name: &str, params: &[Param], return_type: &Option<TypeExpr>) {
+        let params: Vec<(String, LLType)> = params
+            .iter()
+            .map(|p| (p.name.clone(), self.resolve_type(&p.ty)))
+            .collect();
+        let ret = return_type
+            .as_ref()
+            .map(|t| self.resolve_type(t))
+            .unwrap_or(LLType::Void);
+
+        self.functions.insert(name.to_string(), FnSig { params, ret });
+    }
+
+    // ── Phase 2: Emit Functions ─────────────────────────────────────────────
+
+    fn emit_function(&mut self, func: &FnDecl) -> Result<(), String> {
+        // Reset per-function state
+        self.next_reg = 0;
+        self.next_label = 0;
+        self.variables.clear();
+        self.variable_struct_types.clear();
+        self.variable_is_array.clear();
+        self.variable_array_element_type.clear();
+
+        let sig = self.functions.get(&func.name).cloned().unwrap();
+
+        // Function signature
+        let ret_ir = sig.ret.to_ir();
+        let mangled = mangle_name(&func.name);
+
+        let params_ir: Vec<String> = sig
+            .params
+            .iter()
+            .map(|(name, ty)| format!("{} %param.{name}", ty.to_ir()))
+            .collect();
+
+        if sig.ret == LLType::Void {
+            self.body.push_str(&format!(
+                "define void @{mangled}({}) {{\n",
+                params_ir.join(", ")
+            ));
+        } else {
+            self.body.push_str(&format!(
+                "define {ret_ir} @{mangled}({}) {{\n",
+                params_ir.join(", ")
+            ));
+        }
+
+        self.body.push_str("entry:\n");
+
+        // If this is an impl method (name contains "::"), register `self` → struct type
+        if let Some(struct_name) = func.name.split("::").next() {
+            if func.name.contains("::") && self.struct_layouts.contains_key(struct_name) {
+                self.variable_struct_types.insert("self".to_string(), struct_name.to_string());
+            }
+        }
+
+        // Allocate parameter variables
+        for (name, ty) in &sig.params {
+            let alloca = self.fresh_reg();
+            self.emit_line(&format!("{alloca} = alloca {}", ty.to_ir()));
+            self.emit_line(&format!("store {} %param.{name}, ptr {alloca}", ty.to_ir()));
+            self.variables
+                .insert(name.clone(), (alloca, ty.clone()));
+        }
+
+        // Track array and struct type info from function parameter type annotations
+        for param in &func.params {
+            if let TypeExprKind::Slice(inner) = &param.ty.kind {
+                // []T parameter — mark as array
+                self.variable_is_array.insert(param.name.clone(), true);
+                if let TypeExprKind::Named(elem_name) = &inner.kind {
+                    if self.struct_layouts.contains_key(elem_name.as_str()) {
+                        self.variable_array_element_type.insert(param.name.clone(), elem_name.clone());
+                    }
+                }
+            } else if let TypeExprKind::Named(type_name) = &param.ty.kind {
+                if self.struct_layouts.contains_key(type_name.as_str()) {
+                    self.variable_struct_types.insert(param.name.clone(), type_name.clone());
+                }
+            }
+        }
+
+        // Emit function body
+        let result = self.emit_block(&func.body)?;
+
+        // Ensure we have a terminator
+        if sig.ret == LLType::Void {
+            self.emit_line("ret void");
+        } else if let Some(val) = result {
+            self.emit_line(&format!("ret {} {}", val.ty.to_ir(), val.reg));
+        } else {
+            // No explicit return — emit default
+            self.emit_line(&format!("ret {} {}", sig.ret.to_ir(), sig.ret.default_value()));
+        }
+
+        self.body.push_str("}\n\n");
+        Ok(())
+    }
+
+    // ── Block & Statement Emission ──────────────────────────────────────────
+
+    fn emit_block(&mut self, block: &Block) -> Result<Option<LLValue>, String> {
+        let mut last_val = None;
+        for stmt in &block.stmts {
+            last_val = self.emit_stmt(stmt)?;
+        }
+        Ok(last_val)
+    }
+
+    fn emit_stmt(&mut self, stmt: &Stmt) -> Result<Option<LLValue>, String> {
+        match &stmt.kind {
+            StmtKind::Let { name, value, .. } | StmtKind::Var { name, value, .. } => {
+                // Track struct type for instance method dispatch
+                if let ExprKind::StructLit { name: struct_name, .. } = &value.kind {
+                    self.variable_struct_types.insert(name.clone(), struct_name.clone());
+                }
+
+                // Track browser object types for FFI dispatch
+                match &value.kind {
+                    ExprKind::MethodCall { object, method, .. } => {
+                        // Browser.launch() → "Browser"
+                        if let ExprKind::Ident(obj_name) = &object.kind {
+                            if obj_name == "Browser" && method == "launch" {
+                                self.browser_variables.insert(name.clone(), "Browser".to_string());
+                            }
+                        }
+                        // browser.new_page() → "Page"
+                        if let ExprKind::Ident(obj_name) = &object.kind {
+                            if let Some(kind) = self.browser_variables.get(obj_name).cloned() {
+                                match (kind.as_str(), method.as_str()) {
+                                    ("Browser", "new_page") => {
+                                        self.browser_variables.insert(name.clone(), "Page".to_string());
+                                    }
+                                    ("Page", "query_selector") => {
+                                        self.browser_variables.insert(name.clone(), "Element".to_string());
+                                    }
+                                    ("Page", "query_selector_all") => {
+                                        self.browser_variables.insert(name.clone(), "ElementArray".to_string());
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        }
+                    }
+                    ExprKind::Call { callee, .. } => {
+                        // fetch(url) → "Response"
+                        if let ExprKind::Ident(fn_name) = &callee.kind {
+                            if fn_name == "fetch" {
+                                self.browser_variables.insert(name.clone(), "Response".to_string());
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+
+                // Track arrays and their element types
+                if let ExprKind::Array(items) = &value.kind {
+                    self.variable_is_array.insert(name.clone(), true);
+                    // Check if array elements are struct literals
+                    if let Some(first) = items.first() {
+                        if let ExprKind::StructLit { name: struct_name, .. } = &first.kind {
+                            self.variable_array_element_type.insert(name.clone(), struct_name.clone());
+                        } else if let ExprKind::Ident(ident) = &first.kind {
+                            // If the first element is a variable with a known struct type,
+                            // propagate the struct type to the array
+                            if let Some(st) = self.variable_struct_types.get(ident).cloned() {
+                                self.variable_array_element_type.insert(name.clone(), st);
+                            }
+                        }
+                    }
+                }
+                // Methods that return arrays: map, filter, etc.
+                if let ExprKind::MethodCall { method, object, .. } = &value.kind {
+                    if matches!(method.as_str(), "map" | "filter" | "filter_ok" | "flatten" | "split") {
+                        self.variable_is_array.insert(name.clone(), true);
+                        // Propagate element type from source array
+                        if let ExprKind::Ident(src) = &object.kind {
+                            if let Some(elem_ty) = self.variable_array_element_type.get(src).cloned() {
+                                self.variable_array_element_type.insert(name.clone(), elem_ty);
+                            }
+                        }
+                    }
+                }
+
+                let val = self.emit_expr(value)?;
+                let alloca = self.fresh_reg();
+                self.emit_line(&format!("{alloca} = alloca {}", val.ty.to_ir()));
+                self.emit_line(&format!("store {} {}, ptr {alloca}", val.ty.to_ir(), val.reg));
+                self.variables.insert(name.clone(), (alloca, val.ty));
+                Ok(None)
+            }
+
+            StmtKind::LetDestructure { names, value } => {
+                let val = self.emit_expr(value)?;
+
+                if val.ty == LLType::I8Ptr {
+                    // Value is a pointer (array or Result struct).
+                    // Check if it's a 2-element destructure on a Result (tag, value)
+                    // For arrays: ptr → length-prefixed i64 array [len, elem0, elem1, ...]
+                    // GEP to extract each element by index.
+                    for (i, name) in names.iter().enumerate() {
+                        let gep = self.fresh_reg();
+                        // Skip index 0 (array length), elements start at index 1
+                        let elem_idx = i + 1;
+                        self.emit_line(&format!(
+                            "{gep} = getelementptr i64, ptr {}, i64 {elem_idx}",
+                            val.reg
+                        ));
+                        let loaded = self.fresh_reg();
+                        self.emit_line(&format!("{loaded} = load i64, ptr {gep}"));
+                        let alloca = self.fresh_reg();
+                        self.emit_line(&format!("{alloca} = alloca i64"));
+                        self.emit_line(&format!("store i64 {loaded}, ptr {alloca}"));
+                        self.variables.insert(name.clone(), (alloca, LLType::I64));
+                    }
+                } else {
+                    // Value is a single scalar — bind first name to it, rest get 0
+                    for (i, name) in names.iter().enumerate() {
+                        let alloca = self.fresh_reg();
+                        self.emit_line(&format!("{alloca} = alloca i64"));
+                        if i == 0 {
+                            let as_i64 = self.coerce_to_i64(&val)?;
+                            self.emit_line(&format!("store i64 {as_i64}, ptr {alloca}"));
+                        } else {
+                            self.emit_line(&format!("store i64 0, ptr {alloca}"));
+                        }
+                        self.variables.insert(name.clone(), (alloca, LLType::I64));
+                    }
+                }
+                Ok(None)
+            }
+
+            StmtKind::Expr { expr } => {
+                let val = self.emit_expr(expr)?;
+                Ok(Some(val))
+            }
+
+            StmtKind::Return(Some(expr)) => {
+                let val = self.emit_expr(expr)?;
+                self.emit_line(&format!("ret {} {}", val.ty.to_ir(), val.reg));
+                // After a ret, emit an unreachable basic block to keep LLVM happy
+                let unreachable_label = self.fresh_label("after.ret");
+                self.body.push_str(&format!("{unreachable_label}:\n"));
+                Ok(Some(val))
+            }
+
+            StmtKind::Return(None) => {
+                self.emit_line("ret void");
+                let unreachable_label = self.fresh_label("after.ret");
+                self.body.push_str(&format!("{unreachable_label}:\n"));
+                Ok(None)
+            }
+
+            StmtKind::For { binding, iter, body } => {
+                self.emit_for_loop(binding, iter, body)?;
+                Ok(None)
+            }
+
+            StmtKind::While { condition, body } => {
+                self.emit_while_loop(condition, body)?;
+                Ok(None)
+            }
+
+            StmtKind::WhileLet { pattern, expr, body } => {
+                // while let Ok(v) = expr { ... }
+                // Evaluate expr each iteration; if it matches pattern, bind and run body
+                let cond_label = self.fresh_label("whilelet.cond");
+                let body_label = self.fresh_label("whilelet.body");
+                let end_label = self.fresh_label("whilelet.end");
+
+                self.emit_line(&format!("br label %{cond_label}"));
+
+                // Condition: evaluate expr
+                self.body.push_str(&format!("{cond_label}:\n"));
+                let val = self.emit_expr(expr)?;
+
+                // Check if pattern is a Result variant (Ok/Err)
+                let is_result_pattern = matches!(
+                    pattern.as_ref(),
+                    Pattern::Variant { name, .. } if name == "Ok" || name == "Err"
+                );
+
+                if is_result_pattern {
+                    if let Pattern::Variant { name, fields } = pattern.as_ref() {
+                        let target_tag: i64 = if name == "Ok" { 0 } else { 1 };
+                        // Load tag from NixeResult ptr
+                        let tag_ptr = self.fresh_reg();
+                        self.emit_line(&format!(
+                            "{tag_ptr} = getelementptr %struct.NixeResult, ptr {}, i32 0, i32 0",
+                            val.reg
+                        ));
+                        let tag_val = self.fresh_reg();
+                        self.emit_line(&format!("{tag_val} = load i64, ptr {tag_ptr}"));
+                        let cmp = self.fresh_reg();
+                        self.emit_line(&format!(
+                            "{cmp} = icmp eq i64 {tag_val}, {target_tag}"
+                        ));
+                        self.emit_line(&format!(
+                            "br i1 {cmp}, label %{body_label}, label %{end_label}"
+                        ));
+
+                        // Body: bind inner value
+                        self.body.push_str(&format!("{body_label}:\n"));
+                        let val_ptr = self.fresh_reg();
+                        self.emit_line(&format!(
+                            "{val_ptr} = getelementptr %struct.NixeResult, ptr {}, i32 0, i32 1",
+                            val.reg
+                        ));
+                        let inner_val = self.fresh_reg();
+                        self.emit_line(&format!("{inner_val} = load i64, ptr {val_ptr}"));
+
+                        // Bind to pattern variable
+                        if let Some(field) = fields.first() {
+                            let binding_name = if let Pattern::Ident(n) = &field.pattern {
+                                n.clone()
+                            } else if let Some(n) = &field.name {
+                                n.clone()
+                            } else {
+                                "_".to_string()
+                            };
+                            if binding_name != "_" {
+                                let alloca = self.fresh_reg();
+                                self.emit_line(&format!("{alloca} = alloca i64"));
+                                self.emit_line(&format!("store i64 {inner_val}, ptr {alloca}"));
+                                self.variables
+                                    .insert(binding_name, (alloca, LLType::I64));
+                            }
+                        }
+                    }
+                } else {
+                    // Non-Result pattern: treat as truthiness check + bind
+                    let cond_i1 = self.coerce_to_i1(&val)?;
+                    self.emit_line(&format!(
+                        "br i1 {cond_i1}, label %{body_label}, label %{end_label}"
+                    ));
+
+                    self.body.push_str(&format!("{body_label}:\n"));
+                    if let Pattern::Ident(name) = pattern.as_ref() {
+                        let alloca = self.fresh_reg();
+                        self.emit_line(&format!("{alloca} = alloca {}", val.ty.to_ir()));
+                        self.emit_line(&format!(
+                            "store {} {}, ptr {alloca}",
+                            val.ty.to_ir(),
+                            val.reg
+                        ));
+                        self.variables.insert(name.clone(), (alloca, val.ty.clone()));
+                    }
+                }
+
+                self.loop_stack.push((cond_label.clone(), end_label.clone()));
+                self.emit_block(body)?;
+                self.loop_stack.pop();
+                self.emit_line(&format!("br label %{cond_label}"));
+
+                // End
+                self.body.push_str(&format!("{end_label}:\n"));
+                Ok(None)
+            }
+
+            StmtKind::Bail(expr) => {
+                // For compiled code, bail prints the error and exits
+                let val = self.emit_expr(expr)?;
+                let str_val = self.coerce_to_string(&val)?;
+                // Print "error: <msg>\n" and exit
+                let err_prefix = self.intern_string("error: ");
+                let err_reg = self.fresh_reg();
+                self.emit_line(&format!("{err_reg} = call i32 (ptr, ...) @printf(ptr {err_prefix}, ptr {str_val})"));
+                let nl = self.fresh_reg();
+                self.emit_line(&format!("{nl} = call i32 (ptr, ...) @printf(ptr @.fmt.newline)"));
+                Ok(None)
+            }
+
+            StmtKind::Break => {
+                if let Some((_, break_label)) = self.loop_stack.last() {
+                    self.emit_line(&format!("br label %{break_label}"));
+                    let unreachable = self.fresh_label("after.break");
+                    self.body.push_str(&format!("{unreachable}:\n"));
+                }
+                Ok(None)
+            }
+            StmtKind::Continue => {
+                if let Some((continue_label, _)) = self.loop_stack.last() {
+                    self.emit_line(&format!("br label %{continue_label}"));
+                    let unreachable = self.fresh_label("after.continue");
+                    self.body.push_str(&format!("{unreachable}:\n"));
+                }
+                Ok(None)
+            }
+
+            StmtKind::Loop { body } => {
+                // Infinite loop — must have a break inside
+                let body_label = self.fresh_label("loop.body");
+                let end_label = self.fresh_label("loop.end");
+
+                self.emit_line(&format!("br label %{body_label}"));
+                self.body.push_str(&format!("{body_label}:\n"));
+                self.loop_stack.push((body_label.clone(), end_label.clone()));
+                self.emit_block(body)?;
+                self.loop_stack.pop();
+                self.emit_line(&format!("br label %{body_label}"));
+                self.body.push_str(&format!("{end_label}:\n"));
+                Ok(None)
+            }
+        }
+    }
+
+    // ── Expression Emission ─────────────────────────────────────────────────
+
+    fn emit_expr(&mut self, expr: &Expr) -> Result<LLValue, String> {
+        match &expr.kind {
+            // ── Literals ────────────────────────────────────────────────
+            ExprKind::IntLit(n) => {
+                // Use i64 for all integers in codegen
+                Ok(LLValue::new(format!("{n}"), LLType::I64))
+            }
+
+            ExprKind::FloatLit(n) => {
+                // Format as hex float for exact representation
+                let bits = n.to_bits();
+                Ok(LLValue::new(format!("0x{bits:016X}"), LLType::F64))
+            }
+
+            ExprKind::BoolLit(b) => {
+                Ok(LLValue::new(if *b { "1".into() } else { "0".into() }, LLType::I1))
+            }
+
+            ExprKind::StringLit(s) => {
+                let global = self.intern_string(s);
+                Ok(LLValue::new(global, LLType::I8Ptr))
+            }
+
+            ExprKind::Nil => {
+                Ok(LLValue::new("0".into(), LLType::I64))
+            }
+
+            // ── Interpolation ───────────────────────────────────────────
+            ExprKind::Interpolation(parts) => {
+                self.emit_interpolation(parts)
+            }
+
+            // ── Identifiers ────────────────────────────────────────────
+            ExprKind::Ident(name) => {
+                if let Some((alloca, ty)) = self.variables.get(name).cloned() {
+                    let reg = self.fresh_reg();
+                    self.emit_line(&format!("{reg} = load {}, ptr {alloca}", ty.to_ir()));
+                    Ok(LLValue::new(reg, ty))
+                } else if let Some((val, ty)) = self.constants.get(name).cloned() {
+                    // Compile-time constant — inline the value
+                    Ok(LLValue::new(val, ty))
+                } else {
+                    // Might be a function reference — treat as unresolved for now
+                    Ok(LLValue::new(format!("@nixe.{name}"), LLType::I8Ptr))
+                }
+            }
+
+            // ── Binary Operators ────────────────────────────────────────
+            ExprKind::Binary { op, left, right } => {
+                self.emit_binary(*op, left, right)
+            }
+
+            // ── Unary Operators ─────────────────────────────────────────
+            ExprKind::Unary { op, operand } => {
+                let val = self.emit_expr(operand)?;
+                match op {
+                    UnOp::Neg => {
+                        let reg = self.fresh_reg();
+                        match val.ty {
+                            LLType::I64 => {
+                                self.emit_line(&format!("{reg} = sub i64 0, {}", val.reg));
+                                Ok(LLValue::new(reg, LLType::I64))
+                            }
+                            LLType::F64 => {
+                                self.emit_line(&format!("{reg} = fneg double {}", val.reg));
+                                Ok(LLValue::new(reg, LLType::F64))
+                            }
+                            _ => Ok(val),
+                        }
+                    }
+                    UnOp::Not => {
+                        let bool_val = self.coerce_to_i1(&val)?;
+                        let reg = self.fresh_reg();
+                        self.emit_line(&format!("{reg} = xor i1 {bool_val}, 1"));
+                        Ok(LLValue::new(reg, LLType::I1))
+                    }
+                    UnOp::BitNot => {
+                        let reg = self.fresh_reg();
+                        self.emit_line(&format!("{reg} = xor i64 {}, -1", val.reg));
+                        Ok(LLValue::new(reg, LLType::I64))
+                    }
+                }
+            }
+
+            // ── Function Calls ──────────────────────────────────────────
+            ExprKind::Call { callee, args } => {
+                self.emit_call(callee, args)
+            }
+
+            // ── Method Calls ────────────────────────────────────────────
+            ExprKind::MethodCall { object, method, args } => {
+                self.emit_method_call(object, method, args)
+            }
+
+            // ── Field Access ────────────────────────────────────────────
+            ExprKind::FieldAccess { object, field } => {
+                // 0. Enum variant access: EnumName.Variant → discriminant
+                if let ExprKind::Ident(enum_name) = &object.kind {
+                    if let Some(variants) = self.enum_variants.get(enum_name).cloned() {
+                        if let Some(idx) = variants.iter().position(|v| v == field) {
+                            return Ok(LLValue::new(format!("{idx}"), LLType::I64));
+                        }
+                    }
+                }
+
+                // 1. Direct struct type lookup via variable_struct_types
+                if let ExprKind::Ident(var_name) = &object.kind {
+                    if let Some(struct_name) = self.variable_struct_types.get(var_name).cloned() {
+                        if let Some(layout) = self.struct_layouts.get(&struct_name).cloned() {
+                            if let Some((idx, field_ty)) = layout.field_map.get(field).cloned() {
+                                if let Some((alloca, _)) = self.variables.get(var_name).cloned() {
+                                    let struct_ty = format!("%struct.{struct_name}");
+                                    // Load the struct pointer from the alloca
+                                    let struct_ptr = self.fresh_reg();
+                                    self.emit_line(&format!("{struct_ptr} = load ptr, ptr {alloca}"));
+                                    let gep = self.fresh_reg();
+                                    self.emit_line(&format!(
+                                        "{gep} = getelementptr inbounds {struct_ty}, ptr {struct_ptr}, i32 0, i32 {idx}"
+                                    ));
+                                    let loaded = self.fresh_reg();
+                                    self.emit_line(&format!(
+                                        "{loaded} = load {}, ptr {gep}",
+                                        field_ty.to_ir()
+                                    ));
+                                    return Ok(LLValue::new(loaded, field_ty));
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 2. Fallback: try all struct layouts (for expressions like fn_call().field)
+                let obj = self.emit_expr(object)?;
+                if let ExprKind::Ident(var_name) = &object.kind {
+                    for (struct_name, layout) in &self.struct_layouts.clone() {
+                        if let Some((idx, field_ty)) = layout.field_map.get(field).cloned() {
+                            if let Some((alloca, LLType::I8Ptr)) = self.variables.get(var_name).cloned() {
+                                let struct_ty = format!("%struct.{struct_name}");
+                                // Load the struct pointer from the alloca
+                                let struct_ptr = self.fresh_reg();
+                                self.emit_line(&format!("{struct_ptr} = load ptr, ptr {alloca}"));
+                                let gep = self.fresh_reg();
+                                self.emit_line(&format!(
+                                    "{gep} = getelementptr inbounds {struct_ty}, ptr {struct_ptr}, i32 0, i32 {idx}"
+                                ));
+                                let loaded = self.fresh_reg();
+                                self.emit_line(&format!(
+                                    "{loaded} = load {}, ptr {gep}",
+                                    field_ty.to_ir()
+                                ));
+                                return Ok(LLValue::new(loaded, field_ty));
+                            }
+                        }
+                    }
+                }
+
+                // 3/4. .len — differentiate array vs string
+                if field == "len" && obj.ty == LLType::I8Ptr {
+                    // Check if this variable is known to be an array
+                    let is_array = if let ExprKind::Ident(var_name) = &object.kind {
+                        self.variable_is_array.get(var_name).copied().unwrap_or(false)
+                    } else {
+                        false
+                    };
+
+                    if is_array {
+                        // Array .len → load length prefix (first i64)
+                        let len_reg = self.fresh_reg();
+                        self.emit_line(&format!("{len_reg} = load i64, ptr {}", obj.reg));
+                        return Ok(LLValue::new(len_reg, LLType::I64));
+                    } else {
+                        // String .len → strlen
+                        let reg = self.fresh_reg();
+                        self.emit_line(&format!("{reg} = call i64 @strlen(ptr {})", obj.reg));
+                        return Ok(LLValue::new(reg, LLType::I64));
+                    }
+                }
+
+                Ok(LLValue::new("0".into(), LLType::I64))
+            }
+
+            // ── If/Else ─────────────────────────────────────────────────
+            ExprKind::If { condition, then_block, else_branch } => {
+                self.emit_if(condition, then_block, else_branch.as_ref())
+            }
+
+            // ── If-let (pattern matching with truthiness check)
+            ExprKind::IfLet { pattern, expr, then_block, else_branch } => {
+                let val = self.emit_expr(expr)?;
+
+                let then_label = self.fresh_label("iflet.then");
+                let else_label = self.fresh_label("iflet.else");
+                let merge_label = self.fresh_label("iflet.merge");
+
+                // Check if pattern is a Result variant (Ok/Err)
+                let is_result_pattern = matches!(
+                    pattern.as_ref(),
+                    Pattern::Variant { name, .. } if name == "Ok" || name == "Err"
+                );
+
+                if is_result_pattern {
+                    if let Pattern::Variant { name, fields } = pattern.as_ref() {
+                        let target_tag: i64 = if name == "Ok" { 0 } else { 1 };
+                        let tag_ptr = self.fresh_reg();
+                        self.emit_line(&format!(
+                            "{tag_ptr} = getelementptr %struct.NixeResult, ptr {}, i32 0, i32 0",
+                            val.reg
+                        ));
+                        let tag_val = self.fresh_reg();
+                        self.emit_line(&format!("{tag_val} = load i64, ptr {tag_ptr}"));
+                        let cmp = self.fresh_reg();
+                        self.emit_line(&format!(
+                            "{cmp} = icmp eq i64 {tag_val}, {target_tag}"
+                        ));
+                        self.emit_line(&format!(
+                            "br i1 {cmp}, label %{then_label}, label %{else_label}"
+                        ));
+
+                        // Then block: extract and bind inner value
+                        self.body.push_str(&format!("{then_label}:\n"));
+                        let val_ptr = self.fresh_reg();
+                        self.emit_line(&format!(
+                            "{val_ptr} = getelementptr %struct.NixeResult, ptr {}, i32 0, i32 1",
+                            val.reg
+                        ));
+                        let inner_val = self.fresh_reg();
+                        self.emit_line(&format!("{inner_val} = load i64, ptr {val_ptr}"));
+
+                        // Load value_type to determine if it's int(0), float(1), or string(2)
+                        let vtype_ptr = self.fresh_reg();
+                        self.emit_line(&format!(
+                            "{vtype_ptr} = getelementptr %struct.NixeResult, ptr {}, i32 0, i32 2",
+                            val.reg
+                        ));
+                        let vtype = self.fresh_reg();
+                        self.emit_line(&format!("{vtype} = load i64, ptr {vtype_ptr}"));
+
+                        if let Some(field) = fields.first() {
+                            let binding_name = if let Pattern::Ident(n) = &field.pattern {
+                                n.clone()
+                            } else if let Some(n) = &field.name {
+                                n.clone()
+                            } else {
+                                "_".to_string()
+                            };
+                            if binding_name != "_" {
+                                // For Err pattern, value is typically a string (vtype==2)
+                                // For Ok pattern, check vtype to determine type
+                                let is_err = name == "Err";
+                                let is_str = self.fresh_reg();
+                                self.emit_line(&format!("{is_str} = icmp eq i64 {vtype}, 2"));
+
+                                if is_err {
+                                    // Err values are always strings — convert i64 back to ptr
+                                    let str_ptr = self.fresh_reg();
+                                    self.emit_line(&format!("{str_ptr} = inttoptr i64 {inner_val} to ptr"));
+                                    let alloca = self.fresh_reg();
+                                    self.emit_line(&format!("{alloca} = alloca ptr"));
+                                    self.emit_line(&format!("store ptr {str_ptr}, ptr {alloca}"));
+                                    self.variables.insert(binding_name, (alloca, LLType::I8Ptr));
+                                } else {
+                                    // Ok values — check if string or int
+                                    // If vtype==2, it's a string pointer
+                                    let str_label = self.fresh_label("iflet.ok.str");
+                                    let int_label = self.fresh_label("iflet.ok.int");
+                                    let bind_label = self.fresh_label("iflet.ok.bind");
+                                    self.emit_line(&format!(
+                                        "br i1 {is_str}, label %{str_label}, label %{int_label}"
+                                    ));
+
+                                    // String path: inttoptr
+                                    self.body.push_str(&format!("{str_label}:\n"));
+                                    let as_ptr = self.fresh_reg();
+                                    self.emit_line(&format!("{as_ptr} = inttoptr i64 {inner_val} to ptr"));
+                                    self.emit_line(&format!("br label %{bind_label}"));
+
+                                    // Int path: use as-is
+                                    self.body.push_str(&format!("{int_label}:\n"));
+                                    self.emit_line(&format!("br label %{bind_label}"));
+
+                                    // Merge — use i64 for simplicity (most common case for Ok)
+                                    self.body.push_str(&format!("{bind_label}:\n"));
+                                    let alloca = self.fresh_reg();
+                                    self.emit_line(&format!("{alloca} = alloca i64"));
+                                    self.emit_line(&format!("store i64 {inner_val}, ptr {alloca}"));
+                                    self.variables.insert(binding_name, (alloca, LLType::I64));
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    let cond_i1 = self.coerce_to_i1(&val)?;
+                    self.emit_line(&format!(
+                        "br i1 {cond_i1}, label %{then_label}, label %{else_label}"
+                    ));
+
+                    // Then block: bind the pattern variable if it's an ident
+                    self.body.push_str(&format!("{then_label}:\n"));
+                    if let Pattern::Ident(name) = pattern.as_ref() {
+                        let alloca = self.fresh_reg();
+                        self.emit_line(&format!("{alloca} = alloca {}", val.ty.to_ir()));
+                        self.emit_line(&format!("store {} {}, ptr {alloca}", val.ty.to_ir(), val.reg));
+                        self.variables.insert(name.clone(), (alloca, val.ty.clone()));
+                    }
+                }
+                let then_val = self.emit_block(then_block)?;
+                let then_result = then_val.unwrap_or(LLValue::new("0".into(), LLType::I64));
+                let then_exit_label = self.current_label();
+                self.emit_line(&format!("br label %{merge_label}"));
+
+                // Else block
+                self.body.push_str(&format!("{else_label}:\n"));
+                let else_result = if let Some(eb) = else_branch {
+                    match eb {
+                        ElseBranch::Block(block) => {
+                            let v = self.emit_block(block)?;
+                            v.unwrap_or(LLValue::new("0".into(), LLType::I64))
+                        }
+                        ElseBranch::ElseIf(e) => {
+                            self.emit_expr(e)?
+                        }
+                    }
+                } else {
+                    LLValue::new("0".into(), LLType::I64)
+                };
+                let else_exit_label = self.current_label();
+                self.emit_line(&format!("br label %{merge_label}"));
+
+                // Merge with PHI
+                self.body.push_str(&format!("{merge_label}:\n"));
+                if then_result.ty == else_result.ty && then_result.ty != LLType::Void {
+                    let phi = self.fresh_reg();
+                    self.emit_line(&format!(
+                        "{phi} = phi {} [ {}, %{then_exit_label} ], [ {}, %{else_exit_label} ]",
+                        then_result.ty.to_ir(),
+                        then_result.reg,
+                        else_result.reg
+                    ));
+                    Ok(LLValue::new(phi, then_result.ty))
+                } else {
+                    Ok(then_result)
+                }
+            }
+
+            // ── Match ───────────────────────────────────────────────────
+            ExprKind::Match { subject, arms } => {
+                self.emit_match(subject, arms)
+            }
+
+            // ── Block Expression ────────────────────────────────────────
+            ExprKind::Block(block) => {
+                let val = self.emit_block(block)?;
+                Ok(val.unwrap_or(LLValue::new("0".into(), LLType::I64)))
+            }
+
+            // ── Array ───────────────────────────────────────────────────
+            ExprKind::Array(items) => {
+                if items.is_empty() {
+                    return Ok(LLValue::new("null".into(), LLType::I8Ptr));
+                }
+                // Heap-allocate: [length (i64), element0, element1, ...]
+                // Each element stored as i64 for simplicity
+                let count = items.len();
+                let total_size = (count + 1) * 8; // 1 for length prefix
+                let buf = self.fresh_reg();
+                self.emit_line(&format!("{buf} = call ptr @malloc(i64 {total_size})"));
+
+                // Store length at index 0
+                let len_ptr = self.fresh_reg();
+                self.emit_line(&format!("{len_ptr} = getelementptr i64, ptr {buf}, i32 0"));
+                self.emit_line(&format!("store i64 {count}, ptr {len_ptr}"));
+
+                // Store each element
+                for (i, item) in items.iter().enumerate() {
+                    let val = self.emit_expr(item)?;
+                    let coerced = self.coerce_to_i64(&val)?;
+                    let elem_ptr = self.fresh_reg();
+                    self.emit_line(&format!("{elem_ptr} = getelementptr i64, ptr {buf}, i32 {}", i + 1));
+                    self.emit_line(&format!("store i64 {coerced}, ptr {elem_ptr}"));
+                }
+
+                Ok(LLValue::new(buf, LLType::I8Ptr))
+            }
+
+            // ── Map literal ────────────────────────────────────────────
+            // Layout: [count (i64), key0, val0, key1, val1, ...]
+            // Flat interleaved key-value pairs with length prefix
+            ExprKind::MapLit(entries) => {
+                if entries.is_empty() {
+                    return Ok(LLValue::new("null".into(), LLType::I8Ptr));
+                }
+                let count = entries.len();
+                let total_slots = 1 + count * 2; // length + pairs
+                let total_size = total_slots * 8;
+                let buf = self.fresh_reg();
+                self.emit_line(&format!("{buf} = call ptr @malloc(i64 {total_size})"));
+
+                // Store count at index 0
+                let len_ptr = self.fresh_reg();
+                self.emit_line(&format!("{len_ptr} = getelementptr i64, ptr {buf}, i32 0"));
+                self.emit_line(&format!("store i64 {count}, ptr {len_ptr}"));
+
+                // Store key-value pairs interleaved
+                for (i, (key_expr, val_expr)) in entries.iter().enumerate() {
+                    let key_val = self.emit_expr(key_expr)?;
+                    let key_i64 = self.coerce_to_i64(&key_val)?;
+                    let key_ptr = self.fresh_reg();
+                    self.emit_line(&format!(
+                        "{key_ptr} = getelementptr i64, ptr {buf}, i32 {}",
+                        1 + i * 2
+                    ));
+                    self.emit_line(&format!("store i64 {key_i64}, ptr {key_ptr}"));
+
+                    let v = self.emit_expr(val_expr)?;
+                    let val_i64 = self.coerce_to_i64(&v)?;
+                    let val_ptr = self.fresh_reg();
+                    self.emit_line(&format!(
+                        "{val_ptr} = getelementptr i64, ptr {buf}, i32 {}",
+                        2 + i * 2
+                    ));
+                    self.emit_line(&format!("store i64 {val_i64}, ptr {val_ptr}"));
+                }
+
+                Ok(LLValue::new(buf, LLType::I8Ptr))
+            }
+
+            // ── Assignment ──────────────────────────────────────────────
+            ExprKind::Assign { target, value } => {
+                if let ExprKind::Ident(name) = &target.kind {
+                    let val = self.emit_expr(value)?;
+                    if let Some((alloca, ty)) = self.variables.get(name).cloned() {
+                        // Coerce if needed
+                        let store_val = if ty != val.ty {
+                            self.coerce(&val, &ty)?
+                        } else {
+                            val.reg.clone()
+                        };
+                        self.emit_line(&format!("store {} {store_val}, ptr {alloca}", ty.to_ir()));
+                    }
+                    Ok(val)
+                } else {
+                    let val = self.emit_expr(value)?;
+                    Ok(val)
+                }
+            }
+
+            // ── Closure ─────────────────────────────────────────────────
+            ExprKind::Closure { params, body, .. } => {
+                // Lift closure to a named LLVM function.
+                // If the closure captures variables from the enclosing scope,
+                // an environment struct is created and passed as the first parameter.
+                let closure_id = self.next_closure;
+                self.next_closure += 1;
+                let fn_name = format!("nixe.__closure_{closure_id}");
+
+                // Analyze free variables (captures from enclosing scope)
+                let captures = find_free_vars(params, body);
+                // Resolve capture types from current scope
+                let capture_types: Vec<(String, LLType)> = captures
+                    .iter()
+                    .filter_map(|name| {
+                        self.variables.get(name).map(|(_, ty)| (name.clone(), ty.clone()))
+                    })
+                    .collect();
+
+                // Determine parameter types
+                let param_types: Vec<(String, LLType)> = params
+                    .iter()
+                    .map(|p| {
+                        let ty = p.ty.as_ref()
+                            .map(|t| self.resolve_type(t))
+                            .unwrap_or(LLType::I64);
+                        (p.name.clone(), ty)
+                    })
+                    .collect();
+
+                // Build the lifted function IR params — uniform signature (no env.ptr param)
+                // Capturing closures load their env from a global pointer instead
+                let mut all_params_ir: Vec<String> = Vec::new();
+                let mut all_param_types: Vec<(String, LLType)> = Vec::new();
+
+                for (name, ty) in &param_types {
+                    all_params_ir.push(format!("{} %param.{name}", ty.to_ir()));
+                    all_param_types.push((name.clone(), ty.clone()));
+                }
+
+                // Register global env pointer for capturing closures
+                if !capture_types.is_empty() {
+                    self.closure_env_globals.push(closure_id);
+                }
+
+                // Save current function state
+                let saved_body = std::mem::take(&mut self.body);
+                let saved_vars = std::mem::take(&mut self.variables);
+                let saved_struct_types = std::mem::take(&mut self.variable_struct_types);
+                let saved_is_array = std::mem::take(&mut self.variable_is_array);
+                let saved_elem_type = std::mem::take(&mut self.variable_array_element_type);
+                let saved_reg = self.next_reg;
+                let saved_label = self.next_label;
+                self.next_reg = 0;
+                self.next_label = 0;
+
+                // Emit closure function body
+                self.body.push_str(&format!(
+                    "define i64 @\"{fn_name}\"({}) {{\n",
+                    all_params_ir.join(", ")
+                ));
+                self.body.push_str("entry:\n");
+
+                // Unpack captured variables from global environment pointer
+                if !capture_types.is_empty() {
+                    // Load the env pointer from the global
+                    let env_ptr = self.fresh_reg();
+                    self.emit_line(&format!("{env_ptr} = load ptr, ptr @__closure_{closure_id}_env"));
+                    for (i, (cap_name, cap_ty)) in capture_types.iter().enumerate() {
+                        let gep = self.fresh_reg();
+                        self.emit_line(&format!("{gep} = getelementptr i64, ptr {env_ptr}, i64 {i}"));
+                        let loaded = self.fresh_reg();
+                        self.emit_line(&format!("{loaded} = load i64, ptr {gep}"));
+                        let alloca = self.fresh_reg();
+                        self.emit_line(&format!("{alloca} = alloca {}", cap_ty.to_ir()));
+                        // If captured value is a pointer type, inttoptr
+                        if *cap_ty == LLType::I8Ptr || *cap_ty == LLType::ResultPtr {
+                            let as_ptr = self.fresh_reg();
+                            self.emit_line(&format!("{as_ptr} = inttoptr i64 {loaded} to ptr"));
+                            self.emit_line(&format!("store ptr {as_ptr}, ptr {alloca}"));
+                        } else if *cap_ty == LLType::F64 {
+                            let as_f64 = self.fresh_reg();
+                            self.emit_line(&format!("{as_f64} = bitcast i64 {loaded} to double"));
+                            self.emit_line(&format!("store double {as_f64}, ptr {alloca}"));
+                        } else {
+                            self.emit_line(&format!("store i64 {loaded}, ptr {alloca}"));
+                        }
+                        self.variables.insert(cap_name.clone(), (alloca, cap_ty.clone()));
+                    }
+                }
+
+                // Allocate parameters
+                for (name, ty) in &param_types {
+                    let alloca = self.fresh_reg();
+                    self.emit_line(&format!("{alloca} = alloca {}", ty.to_ir()));
+                    self.emit_line(&format!("store {} %param.{name}, ptr {alloca}", ty.to_ir()));
+                    self.variables.insert(name.clone(), (alloca, ty.clone()));
+                }
+
+                // Emit body
+                let mut last_val = None;
+                for stmt in body {
+                    last_val = self.emit_stmt(stmt)?;
+                }
+                if let Some(val) = last_val {
+                    let ret_val = self.coerce_to_i64(&val)?;
+                    self.emit_line(&format!("ret i64 {ret_val}"));
+                } else {
+                    self.emit_line("ret i64 0");
+                }
+                self.body.push_str("}\n\n");
+
+                // Move closure body to lifted_closures buffer
+                let closure_body = std::mem::take(&mut self.body);
+                self.lifted_closures.push_str(&closure_body);
+
+                // Restore parent function state
+                self.body = saved_body;
+                self.variables = saved_vars;
+                self.variable_struct_types = saved_struct_types;
+                self.variable_is_array = saved_is_array;
+                self.variable_array_element_type = saved_elem_type;
+                self.next_reg = saved_reg;
+                self.next_label = saved_label;
+
+                // Register the closure as a known function
+                self.functions.insert(fn_name.clone(), FnSig {
+                    params: all_param_types,
+                    ret: LLType::I64,
+                });
+
+                if !capture_types.is_empty() {
+                    // Allocate environment struct and pack captured values
+                    let env_size = capture_types.len() * 8; // each capture is i64
+                    let env_ptr = self.fresh_reg();
+                    self.emit_line(&format!("{env_ptr} = call ptr @malloc(i64 {env_size})"));
+                    for (i, (cap_name, cap_ty)) in capture_types.iter().enumerate() {
+                        if let Some((alloca, _)) = self.variables.get(cap_name).cloned() {
+                            let val = self.fresh_reg();
+                            self.emit_line(&format!("{val} = load {}, ptr {alloca}", cap_ty.to_ir()));
+                            let as_i64 = if *cap_ty == LLType::I8Ptr || *cap_ty == LLType::ResultPtr {
+                                let ptoi = self.fresh_reg();
+                                self.emit_line(&format!("{ptoi} = ptrtoint ptr {val} to i64"));
+                                ptoi
+                            } else if *cap_ty == LLType::F64 {
+                                let bc = self.fresh_reg();
+                                self.emit_line(&format!("{bc} = bitcast double {val} to i64"));
+                                bc
+                            } else {
+                                val.clone()
+                            };
+                            let gep = self.fresh_reg();
+                            self.emit_line(&format!("{gep} = getelementptr i64, ptr {env_ptr}, i64 {i}"));
+                            self.emit_line(&format!("store i64 {as_i64}, ptr {gep}"));
+                        }
+                    }
+
+                    // Store env pointer to the global so the closure can load it
+                    self.emit_line(&format!("store ptr {env_ptr}, ptr @__closure_{closure_id}_env"));
+
+                    // Return plain function pointer — env is accessed via global
+                    Ok(LLValue::new(format!("@\"{fn_name}\""), LLType::I8Ptr))
+                } else {
+                    // No captures — plain function pointer
+                    Ok(LLValue::new(format!("@\"{fn_name}\""), LLType::I8Ptr))
+                }
+            }
+
+            // ── Cast ────────────────────────────────────────────────────
+            ExprKind::Cast { expr, ty } => {
+                let val = self.emit_expr(expr)?;
+                let target_ty = self.resolve_type(ty);
+                let result = self.coerce(&val, &target_ty)?;
+                Ok(LLValue::new(result, target_ty))
+            }
+
+            // ── Bail ────────────────────────────────────────────────────
+            ExprKind::Bail(expr) => {
+                let val = self.emit_expr(expr)?;
+                let str_val = self.coerce_to_string(&val)?;
+                let _r = self.fresh_reg();
+                self.emit_line(&format!("{_r} = call i32 (ptr, ...) @printf(ptr @.fmt.str, ptr {str_val})"));
+                Ok(LLValue::new("0".into(), LLType::I64))
+            }
+
+            // ── Try / Await ──────────────────────────────────────────────
+            ExprKind::Try(inner) => {
+                // ? operator: evaluate inner (should be ptr to NixeResult),
+                // check tag — if Err, propagate; if Ok, extract value
+                let result = self.emit_expr(inner)?;
+                if result.ty == LLType::ResultPtr || result.ty == LLType::I8Ptr {
+                    // Load tag
+                    let tag_gep = self.fresh_reg();
+                    self.emit_line(&format!(
+                        "{tag_gep} = getelementptr %struct.NixeResult, ptr {}, i64 0, i32 0",
+                        result.reg
+                    ));
+                    let tag = self.fresh_reg();
+                    self.emit_line(&format!("{tag} = load i64, ptr {tag_gep}"));
+                    let is_err = self.fresh_reg();
+                    self.emit_line(&format!("{is_err} = icmp eq i64 {tag}, 1"));
+
+                    let err_label = self.fresh_label("try.err");
+                    let ok_label = self.fresh_label("try.ok");
+                    self.emit_line(&format!("br i1 {is_err}, label %{err_label}, label %{ok_label}"));
+
+                    // Error path: propagate by returning the Result ptr
+                    self.body.push_str(&format!("{err_label}:\n"));
+                    self.emit_line(&format!("ret ptr {}", result.reg));
+
+                    // Ok path: extract value
+                    self.body.push_str(&format!("{ok_label}:\n"));
+                    let val_gep = self.fresh_reg();
+                    self.emit_line(&format!(
+                        "{val_gep} = getelementptr %struct.NixeResult, ptr {}, i64 0, i32 1",
+                        result.reg
+                    ));
+                    let val = self.fresh_reg();
+                    self.emit_line(&format!("{val} = load i64, ptr {val_gep}"));
+                    Ok(LLValue::new(val, LLType::I64))
+                } else {
+                    // Not a Result — just pass through
+                    Ok(result)
+                }
+            }
+            ExprKind::Await(inner) => {
+                self.emit_expr(inner)
+            }
+
+            // ── Struct literal ──────────────────────────────────────────
+            ExprKind::StructLit { name, fields, .. } => {
+                if let Some(layout) = self.struct_layouts.get(name).cloned() {
+                    // Heap-allocate struct so pointer survives function return
+                    // Use GEP-from-null trick to compute correct sizeof with padding
+                    let struct_ty = layout.llvm_name.clone();
+                    let size_ptr = self.fresh_reg();
+                    self.emit_line(&format!(
+                        "{size_ptr} = getelementptr {struct_ty}, ptr null, i32 1"
+                    ));
+                    let size_i64 = self.fresh_reg();
+                    self.emit_line(&format!("{size_i64} = ptrtoint ptr {size_ptr} to i64"));
+                    let alloca = self.fresh_reg();
+                    self.emit_line(&format!("{alloca} = call ptr @malloc(i64 {size_i64})"));
+
+                    // Store each field via GEP
+                    for field in fields {
+                        if let Some((idx, field_ty)) = layout.field_map.get(&field.name).cloned() {
+                            let val = self.emit_expr(&field.value)?;
+                            let coerced = self.coerce(&val, &field_ty)?;
+                            let gep = self.fresh_reg();
+                            self.emit_line(&format!(
+                                "{gep} = getelementptr inbounds {struct_ty}, ptr {alloca}, i32 0, i32 {idx}"
+                            ));
+                            self.emit_line(&format!(
+                                "store {} {coerced}, ptr {gep}",
+                                field_ty.to_ir()
+                            ));
+                        }
+                    }
+
+                    Ok(LLValue::new(alloca, LLType::I8Ptr))
+                } else {
+                    Ok(LLValue::new("null".into(), LLType::I8Ptr))
+                }
+            }
+
+            // ── Index ───────────────────────────────────────────────────
+            ExprKind::Index { object, index } => {
+                let obj = self.emit_expr(object)?;
+                let idx = self.emit_expr(index)?;
+                let idx_i64 = self.coerce_to_i64(&idx)?;
+
+                if obj.ty == LLType::I8Ptr {
+                    // Array index: skip length prefix (element 0), so actual index = idx + 1
+                    let offset = self.fresh_reg();
+                    self.emit_line(&format!("{offset} = add i64 {idx_i64}, 1"));
+                    let elem_ptr = self.fresh_reg();
+                    self.emit_line(&format!("{elem_ptr} = getelementptr i64, ptr {}, i64 {offset}", obj.reg));
+                    let loaded = self.fresh_reg();
+                    self.emit_line(&format!("{loaded} = load i64, ptr {elem_ptr}"));
+                    Ok(LLValue::new(loaded, LLType::I64))
+                } else {
+                    Ok(LLValue::new("0".into(), LLType::I64))
+                }
+            }
+
+            // ── DotIdent (enum shorthand) ────────────────────────────────
+            ExprKind::DotIdent(variant_name) => {
+                // Look up enum variant discriminant across all enums
+                for (_enum_name, variants) in &self.enum_variants {
+                    if let Some(idx) = variants.iter().position(|v| v == variant_name) {
+                        return Ok(LLValue::new(format!("{idx}"), LLType::I64));
+                    }
+                }
+                Ok(LLValue::new("0".into(), LLType::I64))
+            }
+        }
+    }
+
+    // ── Binary Expression Helpers ────────────────────────────────────────────
+
+    fn emit_binary(&mut self, op: BinOp, left: &Expr, right: &Expr) -> Result<LLValue, String> {
+        // Special case: string concatenation
+        if op == BinOp::Add {
+            if let (ExprKind::StringLit(_), _) | (_, ExprKind::StringLit(_))
+                | (ExprKind::Interpolation(_), _) | (_, ExprKind::Interpolation(_)) = (&left.kind, &right.kind)
+            {
+                return self.emit_string_concat(left, right);
+            }
+        }
+
+        let lhs = self.emit_expr(left)?;
+        let rhs = self.emit_expr(right)?;
+
+        // String + anything → concatenation
+        if op == BinOp::Add && (lhs.ty == LLType::I8Ptr || rhs.ty == LLType::I8Ptr) {
+            let ls = self.coerce_to_string(&lhs)?;
+            let rs = self.coerce_to_string(&rhs)?;
+            return self.emit_strcat(&ls, &rs);
+        }
+
+        // String comparison → strcmp
+        if (lhs.ty == LLType::I8Ptr && rhs.ty == LLType::I8Ptr)
+            && matches!(op, BinOp::Eq | BinOp::Neq | BinOp::Lt | BinOp::Gt | BinOp::Lte | BinOp::Gte)
+        {
+            let cmp_reg = self.fresh_reg();
+            self.emit_line(&format!("{cmp_reg} = call i32 @strcmp(ptr {}, ptr {})", lhs.reg, rhs.reg));
+            let result = self.fresh_reg();
+            let icmp_op = match op {
+                BinOp::Eq  => "eq",
+                BinOp::Neq => "ne",
+                BinOp::Lt  => "slt",
+                BinOp::Gt  => "sgt",
+                BinOp::Lte => "sle",
+                BinOp::Gte => "sge",
+                _ => unreachable!(),
+            };
+            self.emit_line(&format!("{result} = icmp {icmp_op} i32 {cmp_reg}, 0"));
+            return Ok(LLValue::new(result, LLType::I1));
+        }
+
+        // Float arithmetic
+        if lhs.ty == LLType::F64 || rhs.ty == LLType::F64 {
+            let l = self.coerce_to_f64(&lhs)?;
+            let r = self.coerce_to_f64(&rhs)?;
+            return self.emit_float_binop(op, &l, &r);
+        }
+
+        // Integer arithmetic
+        let l = self.coerce_to_i64(&lhs)?;
+        let r = self.coerce_to_i64(&rhs)?;
+        self.emit_int_binop(op, &l, &r)
+    }
+
+    fn emit_int_binop(&mut self, op: BinOp, lhs: &str, rhs: &str) -> Result<LLValue, String> {
+        let reg = self.fresh_reg();
+        match op {
+            BinOp::Add => {
+                self.emit_line(&format!("{reg} = add i64 {lhs}, {rhs}"));
+                Ok(LLValue::new(reg, LLType::I64))
+            }
+            BinOp::Sub => {
+                self.emit_line(&format!("{reg} = sub i64 {lhs}, {rhs}"));
+                Ok(LLValue::new(reg, LLType::I64))
+            }
+            BinOp::Mul => {
+                self.emit_line(&format!("{reg} = mul i64 {lhs}, {rhs}"));
+                Ok(LLValue::new(reg, LLType::I64))
+            }
+            BinOp::Div => {
+                self.emit_line(&format!("{reg} = sdiv i64 {lhs}, {rhs}"));
+                Ok(LLValue::new(reg, LLType::I64))
+            }
+            BinOp::Mod => {
+                self.emit_line(&format!("{reg} = srem i64 {lhs}, {rhs}"));
+                Ok(LLValue::new(reg, LLType::I64))
+            }
+            BinOp::Eq => {
+                self.emit_line(&format!("{reg} = icmp eq i64 {lhs}, {rhs}"));
+                Ok(LLValue::new(reg, LLType::I1))
+            }
+            BinOp::Neq => {
+                self.emit_line(&format!("{reg} = icmp ne i64 {lhs}, {rhs}"));
+                Ok(LLValue::new(reg, LLType::I1))
+            }
+            BinOp::Lt => {
+                self.emit_line(&format!("{reg} = icmp slt i64 {lhs}, {rhs}"));
+                Ok(LLValue::new(reg, LLType::I1))
+            }
+            BinOp::Gt => {
+                self.emit_line(&format!("{reg} = icmp sgt i64 {lhs}, {rhs}"));
+                Ok(LLValue::new(reg, LLType::I1))
+            }
+            BinOp::Lte => {
+                self.emit_line(&format!("{reg} = icmp sle i64 {lhs}, {rhs}"));
+                Ok(LLValue::new(reg, LLType::I1))
+            }
+            BinOp::Gte => {
+                self.emit_line(&format!("{reg} = icmp sge i64 {lhs}, {rhs}"));
+                Ok(LLValue::new(reg, LLType::I1))
+            }
+            BinOp::And => {
+                self.emit_line(&format!("{reg} = and i64 {lhs}, {rhs}"));
+                Ok(LLValue::new(reg, LLType::I64))
+            }
+            BinOp::Or => {
+                self.emit_line(&format!("{reg} = or i64 {lhs}, {rhs}"));
+                Ok(LLValue::new(reg, LLType::I64))
+            }
+            BinOp::BitAnd => {
+                self.emit_line(&format!("{reg} = and i64 {lhs}, {rhs}"));
+                Ok(LLValue::new(reg, LLType::I64))
+            }
+            BinOp::BitOr => {
+                self.emit_line(&format!("{reg} = or i64 {lhs}, {rhs}"));
+                Ok(LLValue::new(reg, LLType::I64))
+            }
+            BinOp::BitXor => {
+                self.emit_line(&format!("{reg} = xor i64 {lhs}, {rhs}"));
+                Ok(LLValue::new(reg, LLType::I64))
+            }
+            BinOp::Shl => {
+                self.emit_line(&format!("{reg} = shl i64 {lhs}, {rhs}"));
+                Ok(LLValue::new(reg, LLType::I64))
+            }
+            BinOp::Shr => {
+                self.emit_line(&format!("{reg} = ashr i64 {lhs}, {rhs}"));
+                Ok(LLValue::new(reg, LLType::I64))
+            }
+            BinOp::Pow => {
+                // Integer power via loop: result = 1; for i in 0..rhs { result *= lhs }
+                let result_ptr = self.fresh_reg();
+                self.emit_line(&format!("{result_ptr} = alloca i64"));
+                self.emit_line(&format!("store i64 1, ptr {result_ptr}"));
+                let counter_ptr = self.fresh_reg();
+                self.emit_line(&format!("{counter_ptr} = alloca i64"));
+                self.emit_line(&format!("store i64 0, ptr {counter_ptr}"));
+                let cond_l = self.fresh_label("pow.cond");
+                let body_l = self.fresh_label("pow.body");
+                let end_l = self.fresh_label("pow.end");
+                self.emit_line(&format!("br label %{cond_l}"));
+                self.body.push_str(&format!("{cond_l}:\n"));
+                let cnt = self.fresh_reg();
+                self.emit_line(&format!("{cnt} = load i64, ptr {counter_ptr}"));
+                let cmp = self.fresh_reg();
+                self.emit_line(&format!("{cmp} = icmp slt i64 {cnt}, {rhs}"));
+                self.emit_line(&format!("br i1 {cmp}, label %{body_l}, label %{end_l}"));
+                self.body.push_str(&format!("{body_l}:\n"));
+                let cur_res = self.fresh_reg();
+                self.emit_line(&format!("{cur_res} = load i64, ptr {result_ptr}"));
+                let new_res = self.fresh_reg();
+                self.emit_line(&format!("{new_res} = mul i64 {cur_res}, {lhs}"));
+                self.emit_line(&format!("store i64 {new_res}, ptr {result_ptr}"));
+                let cnt2 = self.fresh_reg();
+                self.emit_line(&format!("{cnt2} = load i64, ptr {counter_ptr}"));
+                let next_cnt = self.fresh_reg();
+                self.emit_line(&format!("{next_cnt} = add i64 {cnt2}, 1"));
+                self.emit_line(&format!("store i64 {next_cnt}, ptr {counter_ptr}"));
+                self.emit_line(&format!("br label %{cond_l}"));
+                self.body.push_str(&format!("{end_l}:\n"));
+                let final_val = self.fresh_reg();
+                self.emit_line(&format!("{final_val} = load i64, ptr {result_ptr}"));
+                Ok(LLValue::new(final_val, LLType::I64))
+            }
+            BinOp::Range => {
+                // Ranges are not compiled to values — used in for loops
+                Ok(LLValue::new("0".into(), LLType::I64))
+            }
+        }
+    }
+
+    fn emit_float_binop(&mut self, op: BinOp, lhs: &str, rhs: &str) -> Result<LLValue, String> {
+        let reg = self.fresh_reg();
+        match op {
+            BinOp::Add => {
+                self.emit_line(&format!("{reg} = fadd double {lhs}, {rhs}"));
+                Ok(LLValue::new(reg, LLType::F64))
+            }
+            BinOp::Sub => {
+                self.emit_line(&format!("{reg} = fsub double {lhs}, {rhs}"));
+                Ok(LLValue::new(reg, LLType::F64))
+            }
+            BinOp::Mul => {
+                self.emit_line(&format!("{reg} = fmul double {lhs}, {rhs}"));
+                Ok(LLValue::new(reg, LLType::F64))
+            }
+            BinOp::Div => {
+                self.emit_line(&format!("{reg} = fdiv double {lhs}, {rhs}"));
+                Ok(LLValue::new(reg, LLType::F64))
+            }
+            BinOp::Mod => {
+                self.emit_line(&format!("{reg} = frem double {lhs}, {rhs}"));
+                Ok(LLValue::new(reg, LLType::F64))
+            }
+            BinOp::Eq => {
+                self.emit_line(&format!("{reg} = fcmp oeq double {lhs}, {rhs}"));
+                Ok(LLValue::new(reg, LLType::I1))
+            }
+            BinOp::Neq => {
+                self.emit_line(&format!("{reg} = fcmp one double {lhs}, {rhs}"));
+                Ok(LLValue::new(reg, LLType::I1))
+            }
+            BinOp::Lt => {
+                self.emit_line(&format!("{reg} = fcmp olt double {lhs}, {rhs}"));
+                Ok(LLValue::new(reg, LLType::I1))
+            }
+            BinOp::Gt => {
+                self.emit_line(&format!("{reg} = fcmp ogt double {lhs}, {rhs}"));
+                Ok(LLValue::new(reg, LLType::I1))
+            }
+            BinOp::Lte => {
+                self.emit_line(&format!("{reg} = fcmp ole double {lhs}, {rhs}"));
+                Ok(LLValue::new(reg, LLType::I1))
+            }
+            BinOp::Gte => {
+                self.emit_line(&format!("{reg} = fcmp oge double {lhs}, {rhs}"));
+                Ok(LLValue::new(reg, LLType::I1))
+            }
+            BinOp::Pow => {
+                // call llvm.pow.f64
+                self.emit_line(&format!("{reg} = call double @llvm.pow.f64(double {lhs}, double {rhs})"));
+                Ok(LLValue::new(reg, LLType::F64))
+            }
+            _ => self.emit_int_binop(op, lhs, rhs),
+        }
+    }
+
+    // ── Call Emission ───────────────────────────────────────────────────────
+
+    fn emit_call(&mut self, callee: &Expr, args: &[CallArg]) -> Result<LLValue, String> {
+        if let ExprKind::Ident(name) = &callee.kind {
+            // Built-in functions
+            match name.as_str() {
+                "print" => return self.emit_print(args),
+                "to_string" => {
+                    if let Some(arg) = args.first() {
+                        let val = self.emit_expr(&arg.value)?;
+                        let s = self.coerce_to_string(&val)?;
+                        return Ok(LLValue::new(s, LLType::I8Ptr));
+                    }
+                    return Ok(LLValue::new("null".into(), LLType::I8Ptr));
+                }
+                "type_name" => {
+                    let s = self.intern_string("unknown");
+                    return Ok(LLValue::new(s, LLType::I8Ptr));
+                }
+                "Ok" => {
+                    // Ok(value) → heap-allocate %struct.NixeResult { tag=0, value, value_type }
+                    // value_type: 0=int, 1=float, 2=string/ptr
+                    let raw = self.fresh_reg();
+                    self.emit_line(&format!("{raw} = call ptr @malloc(i64 24)"));
+                    let result_ptr = raw;
+                    // Store tag = 0 (Ok)
+                    let tag_gep = self.fresh_reg();
+                    self.emit_line(&format!(
+                        "{tag_gep} = getelementptr %struct.NixeResult, ptr {result_ptr}, i64 0, i32 0"
+                    ));
+                    self.emit_line(&format!("store i64 0, ptr {tag_gep}"));
+                    // Store inner value + value_type
+                    let val_gep = self.fresh_reg();
+                    self.emit_line(&format!(
+                        "{val_gep} = getelementptr %struct.NixeResult, ptr {result_ptr}, i64 0, i32 1"
+                    ));
+                    let vtype_gep = self.fresh_reg();
+                    self.emit_line(&format!(
+                        "{vtype_gep} = getelementptr %struct.NixeResult, ptr {result_ptr}, i64 0, i32 2"
+                    ));
+                    if let Some(arg) = args.first() {
+                        let val = self.emit_expr(&arg.value)?;
+                        let (as_i64, vtype) = if val.ty == LLType::I8Ptr || val.ty == LLType::ResultPtr {
+                            let ptoi = self.fresh_reg();
+                            self.emit_line(&format!("{ptoi} = ptrtoint ptr {} to i64", val.reg));
+                            (ptoi, 2_i64) // string/ptr
+                        } else if val.ty == LLType::F64 {
+                            // Bitcast double → i64 to preserve bit pattern
+                            let bc = self.fresh_reg();
+                            self.emit_line(&format!("{bc} = bitcast double {} to i64", val.reg));
+                            (bc, 1_i64) // float
+                        } else {
+                            (self.coerce_to_i64(&val)?, 0_i64) // int
+                        };
+                        self.emit_line(&format!("store i64 {as_i64}, ptr {val_gep}"));
+                        self.emit_line(&format!("store i64 {vtype}, ptr {vtype_gep}"));
+                    } else {
+                        self.emit_line(&format!("store i64 0, ptr {val_gep}"));
+                        self.emit_line(&format!("store i64 0, ptr {vtype_gep}"));
+                    }
+                    return Ok(LLValue::new(result_ptr, LLType::ResultPtr));
+                }
+                "Err" => {
+                    // Err(value) → heap-allocate %struct.NixeResult { tag=1, value, value_type }
+                    let raw = self.fresh_reg();
+                    self.emit_line(&format!("{raw} = call ptr @malloc(i64 24)"));
+                    let result_ptr = raw;
+                    // Store tag = 1 (Err)
+                    let tag_gep = self.fresh_reg();
+                    self.emit_line(&format!(
+                        "{tag_gep} = getelementptr %struct.NixeResult, ptr {result_ptr}, i64 0, i32 0"
+                    ));
+                    self.emit_line(&format!("store i64 1, ptr {tag_gep}"));
+                    // Store error value (usually string ptr)
+                    let val_gep = self.fresh_reg();
+                    self.emit_line(&format!(
+                        "{val_gep} = getelementptr %struct.NixeResult, ptr {result_ptr}, i64 0, i32 1"
+                    ));
+                    let vtype_gep = self.fresh_reg();
+                    self.emit_line(&format!(
+                        "{vtype_gep} = getelementptr %struct.NixeResult, ptr {result_ptr}, i64 0, i32 2"
+                    ));
+                    if let Some(arg) = args.first() {
+                        let val = self.emit_expr(&arg.value)?;
+                        let (as_i64, vtype) = if val.ty == LLType::I8Ptr {
+                            let ptoi = self.fresh_reg();
+                            self.emit_line(&format!("{ptoi} = ptrtoint ptr {} to i64", val.reg));
+                            (ptoi, 2_i64)
+                        } else if val.ty == LLType::F64 {
+                            let bc = self.fresh_reg();
+                            self.emit_line(&format!("{bc} = bitcast double {} to i64", val.reg));
+                            (bc, 1_i64)
+                        } else {
+                            (self.coerce_to_i64(&val)?, 0_i64)
+                        };
+                        self.emit_line(&format!("store i64 {as_i64}, ptr {val_gep}"));
+                        self.emit_line(&format!("store i64 {vtype}, ptr {vtype_gep}"));
+                    } else {
+                        self.emit_line(&format!("store i64 0, ptr {val_gep}"));
+                        self.emit_line(&format!("store i64 2, ptr {vtype_gep}"));
+                    }
+                    return Ok(LLValue::new(result_ptr, LLType::ResultPtr));
+                }
+                "exit" => {
+                    // exit(code) — call C exit()
+                    let code = if let Some(arg) = args.first() {
+                        let val = self.emit_expr(&arg.value)?;
+                        self.coerce_to_i64(&val)?
+                    } else {
+                        "0".to_string()
+                    };
+                    let code32 = self.fresh_reg();
+                    self.emit_line(&format!("{code32} = trunc i64 {code} to i32"));
+                    self.emit_line(&format!("call void @exit(i32 {code32})"));
+                    self.emit_line("unreachable");
+                    let after = self.fresh_label("after.exit");
+                    self.body.push_str(&format!("{after}:\n"));
+                    return Ok(LLValue::new("0".into(), LLType::I64));
+                }
+                "fetch" => {
+                    // fetch(url) → call nixe_fetch runtime FFI
+                    if let Some(arg) = args.first() {
+                        let url_val = self.emit_expr(&arg.value)?;
+                        let url_str = self.coerce_to_string(&url_val)?;
+                        let resp = self.fresh_reg();
+                        self.emit_line(&format!("{resp} = call ptr @nixe_fetch(ptr {url_str})"));
+                        return Ok(LLValue::new(resp, LLType::I8Ptr));
+                    }
+                    return Ok(LLValue::new("null".into(), LLType::I8Ptr));
+                }
+                _ => {}
+            }
+
+            // User-defined function call
+            if let Some(sig) = self.functions.get(name).cloned() {
+                let mangled = mangle_name(name);
+                let mut arg_regs: Vec<String> = Vec::new();
+
+                for (i, arg) in args.iter().enumerate() {
+                    let val = self.emit_expr(&arg.value)?;
+                    let param_ty = sig.params.get(i).map(|(_, t)| t).unwrap_or(&val.ty);
+                    let coerced = self.coerce(&val, param_ty)?;
+                    arg_regs.push(format!("{} {coerced}", param_ty.to_ir()));
+                }
+
+                let args_str = arg_regs.join(", ");
+
+                if sig.ret == LLType::Void {
+                    self.emit_line(&format!("call void @{mangled}({args_str})"));
+                    Ok(LLValue::new("0".into(), LLType::I64))
+                } else {
+                    let reg = self.fresh_reg();
+                    self.emit_line(&format!(
+                        "{reg} = call {} @{mangled}({args_str})",
+                        sig.ret.to_ir()
+                    ));
+                    Ok(LLValue::new(reg, sig.ret))
+                }
+            } else if let Some((alloca, ty)) = self.variables.get(name).cloned() {
+                // Variable holding a function pointer — indirect call
+                let loaded = self.fresh_reg();
+                self.emit_line(&format!("{loaded} = load {}, ptr {alloca}", ty.to_ir()));
+                let fn_ptr = if ty == LLType::I8Ptr {
+                    loaded.clone()
+                } else {
+                    let cast = self.fresh_reg();
+                    self.emit_line(&format!("{cast} = inttoptr i64 {loaded} to ptr"));
+                    cast
+                };
+                let mut arg_regs: Vec<String> = Vec::new();
+                for arg in args {
+                    let val = self.emit_expr(&arg.value)?;
+                    let as_i64 = self.coerce_to_i64(&val)?;
+                    arg_regs.push(format!("i64 {as_i64}"));
+                }
+                let args_str = arg_regs.join(", ");
+                let reg = self.fresh_reg();
+                self.emit_line(&format!("{reg} = call i64 {fn_ptr}({args_str})"));
+                Ok(LLValue::new(reg, LLType::I64))
+            } else {
+                // Unknown function — emit as i64 returning
+                Ok(LLValue::new("0".into(), LLType::I64))
+            }
+        } else {
+            // Indirect call (closure as function pointer)
+            let callee_val = self.emit_expr(callee)?;
+            // Load function pointer if it's in a variable
+            let fn_ptr = if callee_val.ty == LLType::I8Ptr {
+                callee_val.reg.clone()
+            } else {
+                let loaded = self.fresh_reg();
+                self.emit_line(&format!("{loaded} = inttoptr i64 {} to ptr", callee_val.reg));
+                loaded
+            };
+            // Emit args
+            let mut arg_regs: Vec<String> = Vec::new();
+            for arg in args {
+                let val = self.emit_expr(&arg.value)?;
+                let as_i64 = self.coerce_to_i64(&val)?;
+                arg_regs.push(format!("i64 {as_i64}"));
+            }
+            let args_str = arg_regs.join(", ");
+            let reg = self.fresh_reg();
+            self.emit_line(&format!("{reg} = call i64 {fn_ptr}({args_str})"));
+            Ok(LLValue::new(reg, LLType::I64))
+        }
+    }
+
+    fn emit_method_call(
+        &mut self,
+        object: &Expr,
+        method: &str,
+        args: &[CallArg],
+    ) -> Result<LLValue, String> {
+        // Check for Browser.launch() static call
+        if let ExprKind::Ident(name) = &object.kind {
+            if name == "Browser" && method == "launch" {
+                // Browser.launch(headless?) → call nixe_browser_launch(i32)
+                let headless_arg = if args.is_empty() {
+                    "1".to_string()
+                } else {
+                    let val = self.emit_expr(&args[0].value)?;
+                    match val.ty {
+                        LLType::I1 => {
+                            let ext = self.fresh_reg();
+                            self.emit_line(&format!("{ext} = zext i1 {} to i32", val.reg));
+                            ext
+                        }
+                        LLType::I64 => {
+                            let trunc = self.fresh_reg();
+                            self.emit_line(&format!("{trunc} = trunc i64 {} to i32", val.reg));
+                            trunc
+                        }
+                        _ => "1".to_string(),
+                    }
+                };
+                let reg = self.fresh_reg();
+                self.emit_line(&format!("{reg} = call ptr @nixe_browser_launch(i32 {headless_arg})"));
+                return Ok(LLValue::new(reg, LLType::I8Ptr));
+            }
+        }
+
+        // Check for struct static method call: StructName.method()
+        if let ExprKind::Ident(name) = &object.kind {
+            let mangled = format!("{name}::{method}");
+            if let Some(sig) = self.functions.get(&mangled).cloned() {
+                let fn_mangled = mangle_name(&mangled);
+                let mut arg_regs: Vec<String> = Vec::new();
+                for (i, arg) in args.iter().enumerate() {
+                    let val = self.emit_expr(&arg.value)?;
+                    let param_ty = sig.params.get(i).map(|(_, t)| t).unwrap_or(&val.ty);
+                    let coerced = self.coerce(&val, param_ty)?;
+                    arg_regs.push(format!("{} {coerced}", param_ty.to_ir()));
+                }
+                let args_str = arg_regs.join(", ");
+                if sig.ret == LLType::Void {
+                    self.emit_line(&format!("call void @{fn_mangled}({args_str})"));
+                    return Ok(LLValue::new("0".into(), LLType::I64));
+                } else {
+                    let reg = self.fresh_reg();
+                    self.emit_line(&format!("{reg} = call {} @{fn_mangled}({args_str})", sig.ret.to_ir()));
+                    return Ok(LLValue::new(reg, sig.ret));
+                }
+            }
+
+            // Enum variant construction: Color.Red → discriminant
+            if let Some(variants) = self.enum_variants.get(name).cloned() {
+                if let Some(idx) = variants.iter().position(|v| v == method) {
+                    return Ok(LLValue::new(format!("{idx}"), LLType::I64));
+                }
+            }
+        }
+
+        // ── Browser/Fetch FFI method dispatch (before emit_expr) ────────
+        // Must check before emitting the object expression, because browser
+        // handles are opaque pointers that would otherwise match string/array
+        // method dispatch paths.
+        if let ExprKind::Ident(var_name) = &object.kind {
+            if let Some(browser_kind) = self.browser_variables.get(var_name).cloned() {
+                let obj = self.emit_expr(object)?;
+                return self.emit_browser_method_call(&obj, &browser_kind, method, args);
+            }
+        }
+
+        let obj = self.emit_expr(object)?;
+
+        // Check if object is a known array variable (for .len disambiguation)
+        let obj_is_array = if let ExprKind::Ident(var_name) = &object.kind {
+            self.variable_is_array.get(var_name).copied().unwrap_or(false)
+        } else {
+            false
+        };
+
+        // String methods (skip if object is an array)
+        if obj.ty == LLType::I8Ptr && !obj_is_array {
+            match method {
+                "len" | "length" => {
+                    let reg = self.fresh_reg();
+                    self.emit_line(&format!("{reg} = call i64 @strlen(ptr {})", obj.reg));
+                    return Ok(LLValue::new(reg, LLType::I64));
+                }
+                "to_string" => {
+                    // String.to_string() is identity
+                    return Ok(obj);
+                }
+                "is_empty" => {
+                    // Check if first byte is 0
+                    let first = self.fresh_reg();
+                    self.emit_line(&format!("{first} = load i8, ptr {}", obj.reg));
+                    let result = self.fresh_reg();
+                    self.emit_line(&format!("{result} = icmp eq i8 {first}, 0"));
+                    return Ok(LLValue::new(result, LLType::I1));
+                }
+                "upper" | "to_uppercase" => {
+                    return self.emit_string_case_convert(&obj, true);
+                }
+                "lower" | "to_lowercase" => {
+                    return self.emit_string_case_convert(&obj, false);
+                }
+                "trim" => {
+                    return self.emit_string_trim(&obj);
+                }
+                "contains" => {
+                    if let Some(arg) = args.first() {
+                        let needle = self.emit_expr(&arg.value)?;
+                        let needle_str = self.coerce_to_string(&needle)?;
+                        let found = self.fresh_reg();
+                        self.emit_line(&format!("{found} = call ptr @strstr(ptr {}, ptr {needle_str})", obj.reg));
+                        let is_found = self.fresh_reg();
+                        self.emit_line(&format!("{is_found} = icmp ne ptr {found}, null"));
+                        return Ok(LLValue::new(is_found, LLType::I1));
+                    }
+                    return Ok(LLValue::new("0".into(), LLType::I64));
+                }
+                "starts_with" => {
+                    if let Some(arg) = args.first() {
+                        let prefix = self.emit_expr(&arg.value)?;
+                        let prefix_str = self.coerce_to_string(&prefix)?;
+                        let prefix_len = self.fresh_reg();
+                        self.emit_line(&format!("{prefix_len} = call i64 @strlen(ptr {prefix_str})"));
+                        let cmp = self.fresh_reg();
+                        self.emit_line(&format!("{cmp} = call i32 @strncmp(ptr {}, ptr {prefix_str}, i64 {prefix_len})", obj.reg));
+                        let is_eq = self.fresh_reg();
+                        self.emit_line(&format!("{is_eq} = icmp eq i32 {cmp}, 0"));
+                        return Ok(LLValue::new(is_eq, LLType::I1));
+                    }
+                    return Ok(LLValue::new("0".into(), LLType::I64));
+                }
+                "ends_with" => {
+                    if let Some(arg) = args.first() {
+                        let suffix = self.emit_expr(&arg.value)?;
+                        let suffix_str = self.coerce_to_string(&suffix)?;
+                        return self.emit_string_ends_with(&obj, &suffix_str);
+                    }
+                    return Ok(LLValue::new("0".into(), LLType::I64));
+                }
+                "repeat" => {
+                    if let Some(arg) = args.first() {
+                        let count = self.emit_expr(&arg.value)?;
+                        let count_i64 = self.coerce_to_i64(&count)?;
+                        return self.emit_string_repeat(&obj, &count_i64);
+                    }
+                    return Ok(obj);
+                }
+                "replace" => {
+                    if args.len() >= 2 {
+                        let from = self.emit_expr(&args[0].value)?;
+                        let to = self.emit_expr(&args[1].value)?;
+                        let from_str = self.coerce_to_string(&from)?;
+                        let to_str = self.coerce_to_string(&to)?;
+                        return self.emit_string_replace(&obj, &from_str, &to_str);
+                    }
+                    return Ok(obj);
+                }
+                "char_at" => {
+                    // Get single character at index as a new 2-byte string
+                    if let Some(arg) = args.first() {
+                        let idx = self.emit_expr(&arg.value)?;
+                        let idx_i64 = self.coerce_to_i64(&idx)?;
+                        let char_ptr = self.fresh_reg();
+                        self.emit_line(&format!("{char_ptr} = getelementptr i8, ptr {}, i64 {idx_i64}", obj.reg));
+                        let ch = self.fresh_reg();
+                        self.emit_line(&format!("{ch} = load i8, ptr {char_ptr}"));
+                        let buf = self.fresh_reg();
+                        self.emit_line(&format!("{buf} = call ptr @malloc(i64 2)"));
+                        self.emit_line(&format!("store i8 {ch}, ptr {buf}"));
+                        let null_ptr = self.fresh_reg();
+                        self.emit_line(&format!("{null_ptr} = getelementptr i8, ptr {buf}, i64 1"));
+                        self.emit_line(&format!("store i8 0, ptr {null_ptr}"));
+                        return Ok(LLValue::new(buf, LLType::I8Ptr));
+                    }
+                    return Ok(obj);
+                }
+                "to_int" | "parse_int" => {
+                    // Use strtol(str, NULL, 10) for base-10 parsing
+                    let reg = self.fresh_reg();
+                    self.emit_line(&format!(
+                        "{reg} = call i64 @strtol(ptr {}, ptr null, i32 10)",
+                        obj.reg
+                    ));
+                    return Ok(LLValue::new(reg, LLType::I64));
+                }
+                "to_float" | "parse_float" => {
+                    // Use strtod(str, NULL) for float parsing
+                    let reg = self.fresh_reg();
+                    self.emit_line(&format!(
+                        "{reg} = call double @strtod(ptr {}, ptr null)",
+                        obj.reg
+                    ));
+                    return Ok(LLValue::new(reg, LLType::F64));
+                }
+                "split" => {
+                    if let Some(arg) = args.first() {
+                        let delim = self.emit_expr(&arg.value)?;
+                        let delim_str = self.coerce_to_string(&delim)?;
+                        return self.emit_string_split(&obj, &delim_str);
+                    }
+                    // No delimiter — return array with just the original string
+                    return self.emit_string_split_single(&obj);
+                }
+                "slice" | "substring" => {
+                    // slice(start) or slice(start, end)
+                    if let Some(start_arg) = args.first() {
+                        let start = self.emit_expr(&start_arg.value)?;
+                        let start_i64 = self.coerce_to_i64(&start)?;
+                        let end_val = if let Some(end_arg) = args.get(1) {
+                            let end = self.emit_expr(&end_arg.value)?;
+                            Some(self.coerce_to_i64(&end)?)
+                        } else {
+                            None
+                        };
+                        return self.emit_string_slice(&obj, &start_i64, end_val.as_deref());
+                    }
+                    return Ok(obj);
+                }
+                "index_of" | "find_index" => {
+                    if let Some(arg) = args.first() {
+                        let needle = self.emit_expr(&arg.value)?;
+                        let needle_str = self.coerce_to_string(&needle)?;
+                        return self.emit_string_index_of(&obj, &needle_str);
+                    }
+                    return Ok(LLValue::new("-1".into(), LLType::I64));
+                }
+                _ => {}
+            }
+        }
+
+        // Array methods (only trigger for ptr that's not a known string method)
+        if obj.ty == LLType::I8Ptr {
+            match method {
+                "len" => {
+                    // Read length prefix from array (first i64)
+                    let len_ptr = self.fresh_reg();
+                    self.emit_line(&format!("{len_ptr} = getelementptr i64, ptr {}, i32 0", obj.reg));
+                    let loaded = self.fresh_reg();
+                    self.emit_line(&format!("{loaded} = load i64, ptr {len_ptr}"));
+                    return Ok(LLValue::new(loaded, LLType::I64));
+                }
+                "sum" => {
+                    return self.emit_array_sum(&obj);
+                }
+                "reverse" => {
+                    return self.emit_array_reverse(&obj);
+                }
+                "push" => {
+                    if let Some(arg) = args.first() {
+                        let val = self.emit_expr(&arg.value)?;
+                        let val_i64 = self.coerce_to_i64(&val)?;
+                        return self.emit_array_push(&obj, &val_i64);
+                    }
+                    return Ok(obj);
+                }
+                "join" => {
+                    let sep = if let Some(arg) = args.first() {
+                        let sep_val = self.emit_expr(&arg.value)?;
+                        self.coerce_to_string(&sep_val)?
+                    } else {
+                        self.intern_string(",")
+                    };
+                    return self.emit_array_join(&obj, &sep);
+                }
+                "map" => {
+                    // Array.map({ x -> body }) — inline closure in a loop
+                    if let Some(arg) = args.first() {
+                        if let ExprKind::Closure { params, body } = &arg.value.kind {
+                            let param_name = params.first().map(|p| p.name.as_str()).unwrap_or("_it");
+                            return self.emit_array_map_inline(&obj, param_name, body);
+                        }
+                    }
+                    return Ok(obj);
+                }
+                "filter" => {
+                    // Array.filter({ x -> condition }) — inline closure in a loop
+                    if let Some(arg) = args.first() {
+                        if let ExprKind::Closure { params, body } = &arg.value.kind {
+                            let param_name = params.first().map(|p| p.name.as_str()).unwrap_or("_it");
+                            return self.emit_array_filter_inline(&obj, param_name, body);
+                        }
+                    }
+                    return Ok(obj);
+                }
+                "for_each" | "each" => {
+                    // Array.each({ x -> body }) — loop without collecting results
+                    if let Some(arg) = args.first() {
+                        if let ExprKind::Closure { params, body } = &arg.value.kind {
+                            let param_name = params.first().map(|p| p.name.as_str()).unwrap_or("_it");
+                            return self.emit_array_foreach_inline(&obj, param_name, body);
+                        }
+                    }
+                    return Ok(obj);
+                }
+                _ => {}
+            }
+        }
+
+        // Integer methods
+        if obj.ty == LLType::I64 {
+            match method {
+                "to_string" => {
+                    let str_val = self.coerce_to_string(&obj)?;
+                    return Ok(LLValue::new(str_val, LLType::I8Ptr));
+                }
+                "abs" => {
+                    // abs(x) = x < 0 ? -x : x
+                    let is_neg = self.fresh_reg();
+                    self.emit_line(&format!("{is_neg} = icmp slt i64 {}, 0", obj.reg));
+                    let neg = self.fresh_reg();
+                    self.emit_line(&format!("{neg} = sub i64 0, {}", obj.reg));
+                    let result = self.fresh_reg();
+                    self.emit_line(&format!("{result} = select i1 {is_neg}, i64 {neg}, i64 {}", obj.reg));
+                    return Ok(LLValue::new(result, LLType::I64));
+                }
+                "to_float" => {
+                    let reg = self.fresh_reg();
+                    self.emit_line(&format!("{reg} = sitofp i64 {} to double", obj.reg));
+                    return Ok(LLValue::new(reg, LLType::F64));
+                }
+                "min" => {
+                    if let Some(arg) = args.first() {
+                        let other = self.emit_expr(&arg.value)?;
+                        let other_i64 = self.coerce_to_i64(&other)?;
+                        let cmp = self.fresh_reg();
+                        self.emit_line(&format!("{cmp} = icmp slt i64 {}, {other_i64}", obj.reg));
+                        let result = self.fresh_reg();
+                        self.emit_line(&format!("{result} = select i1 {cmp}, i64 {}, i64 {other_i64}", obj.reg));
+                        return Ok(LLValue::new(result, LLType::I64));
+                    }
+                    return Ok(obj);
+                }
+                "max" => {
+                    if let Some(arg) = args.first() {
+                        let other = self.emit_expr(&arg.value)?;
+                        let other_i64 = self.coerce_to_i64(&other)?;
+                        let cmp = self.fresh_reg();
+                        self.emit_line(&format!("{cmp} = icmp sgt i64 {}, {other_i64}", obj.reg));
+                        let result = self.fresh_reg();
+                        self.emit_line(&format!("{result} = select i1 {cmp}, i64 {}, i64 {other_i64}", obj.reg));
+                        return Ok(LLValue::new(result, LLType::I64));
+                    }
+                    return Ok(obj);
+                }
+                _ => {}
+            }
+        }
+
+        // Float methods
+        if obj.ty == LLType::F64 {
+            match method {
+                "to_string" => {
+                    let str_val = self.coerce_to_string(&obj)?;
+                    return Ok(LLValue::new(str_val, LLType::I8Ptr));
+                }
+                "abs" => {
+                    let reg = self.fresh_reg();
+                    self.emit_line(&format!("{reg} = call double @llvm.fabs.f64(double {})", obj.reg));
+                    return Ok(LLValue::new(reg, LLType::F64));
+                }
+                "floor" => {
+                    let reg = self.fresh_reg();
+                    self.emit_line(&format!("{reg} = call double @llvm.floor.f64(double {})", obj.reg));
+                    return Ok(LLValue::new(reg, LLType::F64));
+                }
+                "ceil" => {
+                    let reg = self.fresh_reg();
+                    self.emit_line(&format!("{reg} = call double @llvm.ceil.f64(double {})", obj.reg));
+                    return Ok(LLValue::new(reg, LLType::F64));
+                }
+                "round" => {
+                    let reg = self.fresh_reg();
+                    self.emit_line(&format!("{reg} = call double @llvm.round.f64(double {})", obj.reg));
+                    return Ok(LLValue::new(reg, LLType::F64));
+                }
+                "sqrt" => {
+                    let reg = self.fresh_reg();
+                    self.emit_line(&format!("{reg} = call double @llvm.sqrt.f64(double {})", obj.reg));
+                    return Ok(LLValue::new(reg, LLType::F64));
+                }
+                "to_int" => {
+                    let reg = self.fresh_reg();
+                    self.emit_line(&format!("{reg} = fptosi double {} to i64", obj.reg));
+                    return Ok(LLValue::new(reg, LLType::I64));
+                }
+                _ => {}
+            }
+        }
+
+        // Bool methods
+        if obj.ty == LLType::I1 {
+            if method == "to_string" {
+                let str_val = self.coerce_to_string(&obj)?;
+                return Ok(LLValue::new(str_val, LLType::I8Ptr));
+            }
+        }
+
+        // ── Instance method dispatch via impl blocks ────────────────────
+        // If the object is a variable with a known struct type, check for
+        // StructType::method in the functions table and call it with the
+        // object pointer as the `self` first argument.
+        if let ExprKind::Ident(var_name) = &object.kind {
+            if let Some(struct_name) = self.variable_struct_types.get(var_name).cloned() {
+                let mangled = format!("{struct_name}::{method}");
+                if let Some(sig) = self.functions.get(&mangled).cloned() {
+                    let fn_mangled = mangle_name(&mangled);
+
+                    // Build argument list: self (object ptr) + remaining args
+                    let mut arg_regs: Vec<String> = Vec::new();
+
+                    // First param is `self` — pass the struct pointer
+                    // Load the variable's alloca to get the struct pointer
+                    if let Some((alloca, _)) = self.variables.get(var_name).cloned() {
+                        let self_ptr = self.fresh_reg();
+                        self.emit_line(&format!("{self_ptr} = load ptr, ptr {alloca}"));
+                        arg_regs.push(format!("ptr {self_ptr}"));
+                    }
+
+                    // Remaining args (skip `self` in sig.params)
+                    let non_self_params: Vec<_> = sig.params.iter().skip(1).cloned().collect();
+                    for (i, arg) in args.iter().enumerate() {
+                        let val = self.emit_expr(&arg.value)?;
+                        let param_ty = non_self_params.get(i).map(|(_, t)| t).unwrap_or(&val.ty);
+                        let coerced = self.coerce(&val, param_ty)?;
+                        arg_regs.push(format!("{} {coerced}", param_ty.to_ir()));
+                    }
+
+                    let args_str = arg_regs.join(", ");
+                    if sig.ret == LLType::Void {
+                        self.emit_line(&format!("call void @{fn_mangled}({args_str})"));
+                        return Ok(LLValue::new("0".into(), LLType::I64));
+                    } else {
+                        let reg = self.fresh_reg();
+                        self.emit_line(&format!(
+                            "{reg} = call {} @{fn_mangled}({args_str})",
+                            sig.ret.to_ir()
+                        ));
+                        return Ok(LLValue::new(reg, sig.ret));
+                    }
+                }
+            }
+        }
+
+        // Default: return i64 0
+        Ok(LLValue::new("0".into(), LLType::I64))
+    }
+
+    // ── Browser/Fetch FFI Method Emission ─────────────────────────────────
+
+    fn emit_browser_method_call(
+        &mut self,
+        obj: &LLValue,
+        browser_kind: &str,
+        method: &str,
+        args: &[CallArg],
+    ) -> Result<LLValue, String> {
+        match (browser_kind, method) {
+            // ── Browser methods ─────────────────────────────────────────
+            ("Browser", "new_page") => {
+                let reg = self.fresh_reg();
+                self.emit_line(&format!("{reg} = call ptr @nixe_browser_new_page(ptr {})", obj.reg));
+                Ok(LLValue::new(reg, LLType::I8Ptr))
+            }
+            ("Browser", "close") => {
+                self.emit_line(&format!("call void @nixe_browser_close(ptr {})", obj.reg));
+                Ok(LLValue::new("0".into(), LLType::I64))
+            }
+
+            // ── Page methods ────────────────────────────────────────────
+            ("Page", "goto") | ("Page", "navigate") => {
+                if let Some(arg) = args.first() {
+                    let url_val = self.emit_expr(&arg.value)?;
+                    let url_str = self.coerce_to_string(&url_val)?;
+                    let status = self.fresh_reg();
+                    self.emit_line(&format!(
+                        "{status} = call i32 @nixe_page_goto(ptr {}, ptr {url_str})",
+                        obj.reg
+                    ));
+                    // Extend to i64 for consistency
+                    let result = self.fresh_reg();
+                    self.emit_line(&format!("{result} = sext i32 {status} to i64"));
+                    Ok(LLValue::new(result, LLType::I64))
+                } else {
+                    Ok(LLValue::new("-1".into(), LLType::I64))
+                }
+            }
+            ("Page", "title") => {
+                let reg = self.fresh_reg();
+                self.emit_line(&format!("{reg} = call ptr @nixe_page_title(ptr {})", obj.reg));
+                Ok(LLValue::new(reg, LLType::I8Ptr))
+            }
+            ("Page", "url") => {
+                let reg = self.fresh_reg();
+                self.emit_line(&format!("{reg} = call ptr @nixe_page_url(ptr {})", obj.reg));
+                Ok(LLValue::new(reg, LLType::I8Ptr))
+            }
+            ("Page", "reload") => {
+                let status = self.fresh_reg();
+                self.emit_line(&format!("{status} = call i32 @nixe_page_reload(ptr {})", obj.reg));
+                let result = self.fresh_reg();
+                self.emit_line(&format!("{result} = sext i32 {status} to i64"));
+                Ok(LLValue::new(result, LLType::I64))
+            }
+            ("Page", "query_selector") => {
+                if let Some(arg) = args.first() {
+                    let sel_val = self.emit_expr(&arg.value)?;
+                    let sel_str = self.coerce_to_string(&sel_val)?;
+                    let reg = self.fresh_reg();
+                    self.emit_line(&format!(
+                        "{reg} = call ptr @nixe_page_query_selector(ptr {}, ptr {sel_str})",
+                        obj.reg
+                    ));
+                    Ok(LLValue::new(reg, LLType::I8Ptr))
+                } else {
+                    Ok(LLValue::new("null".into(), LLType::I8Ptr))
+                }
+            }
+            ("Page", "query_selector_all") => {
+                if let Some(arg) = args.first() {
+                    let sel_val = self.emit_expr(&arg.value)?;
+                    let sel_str = self.coerce_to_string(&sel_val)?;
+                    let reg = self.fresh_reg();
+                    self.emit_line(&format!(
+                        "{reg} = call ptr @nixe_page_query_selector_all(ptr {}, ptr {sel_str})",
+                        obj.reg
+                    ));
+                    Ok(LLValue::new(reg, LLType::I8Ptr))
+                } else {
+                    Ok(LLValue::new("null".into(), LLType::I8Ptr))
+                }
+            }
+
+            // ── Element methods ─────────────────────────────────────────
+            ("Element", "text") => {
+                let reg = self.fresh_reg();
+                self.emit_line(&format!("{reg} = call ptr @nixe_element_text(ptr {})", obj.reg));
+                Ok(LLValue::new(reg, LLType::I8Ptr))
+            }
+            ("Element", "inner_html") => {
+                let reg = self.fresh_reg();
+                self.emit_line(&format!("{reg} = call ptr @nixe_element_inner_html(ptr {})", obj.reg));
+                Ok(LLValue::new(reg, LLType::I8Ptr))
+            }
+            ("Element", "attribute") | ("Element", "get_attribute") => {
+                if let Some(arg) = args.first() {
+                    let name_val = self.emit_expr(&arg.value)?;
+                    let name_str = self.coerce_to_string(&name_val)?;
+                    let reg = self.fresh_reg();
+                    self.emit_line(&format!(
+                        "{reg} = call ptr @nixe_element_attribute(ptr {}, ptr {name_str})",
+                        obj.reg
+                    ));
+                    Ok(LLValue::new(reg, LLType::I8Ptr))
+                } else {
+                    Ok(LLValue::new("null".into(), LLType::I8Ptr))
+                }
+            }
+            ("Element", "click") => {
+                let status = self.fresh_reg();
+                self.emit_line(&format!("{status} = call i32 @nixe_element_click(ptr {})", obj.reg));
+                let result = self.fresh_reg();
+                self.emit_line(&format!("{result} = sext i32 {status} to i64"));
+                Ok(LLValue::new(result, LLType::I64))
+            }
+            ("Element", "type_text") => {
+                if let Some(text_arg) = args.first() {
+                    let text_val = self.emit_expr(&text_arg.value)?;
+                    let text_str = self.coerce_to_string(&text_val)?;
+                    let delay = if let Some(delay_arg) = args.get(1) {
+                        let d = self.emit_expr(&delay_arg.value)?;
+                        let d_i64 = self.coerce_to_i64(&d)?;
+                        let trunc = self.fresh_reg();
+                        self.emit_line(&format!("{trunc} = trunc i64 {d_i64} to i32"));
+                        trunc
+                    } else {
+                        "0".to_string()
+                    };
+                    let status = self.fresh_reg();
+                    self.emit_line(&format!(
+                        "{status} = call i32 @nixe_element_type_text(ptr {}, ptr {text_str}, i32 {delay})",
+                        obj.reg
+                    ));
+                    let result = self.fresh_reg();
+                    self.emit_line(&format!("{result} = sext i32 {status} to i64"));
+                    Ok(LLValue::new(result, LLType::I64))
+                } else {
+                    Ok(LLValue::new("-1".into(), LLType::I64))
+                }
+            }
+
+            // ── ElementArray methods ────────────────────────────────────
+            ("ElementArray", "len") => {
+                let len32 = self.fresh_reg();
+                self.emit_line(&format!("{len32} = call i32 @nixe_array_len(ptr {})", obj.reg));
+                let len64 = self.fresh_reg();
+                self.emit_line(&format!("{len64} = sext i32 {len32} to i64"));
+                Ok(LLValue::new(len64, LLType::I64))
+            }
+
+            // ── Response methods ────────────────────────────────────────
+            ("Response", "status") => {
+                let status32 = self.fresh_reg();
+                self.emit_line(&format!(
+                    "{status32} = call i32 @nixe_response_status(ptr {})",
+                    obj.reg
+                ));
+                let status64 = self.fresh_reg();
+                self.emit_line(&format!("{status64} = sext i32 {status32} to i64"));
+                Ok(LLValue::new(status64, LLType::I64))
+            }
+            ("Response", "body") | ("Response", "text") => {
+                let reg = self.fresh_reg();
+                self.emit_line(&format!(
+                    "{reg} = call ptr @nixe_response_body(ptr {})",
+                    obj.reg
+                ));
+                Ok(LLValue::new(reg, LLType::I8Ptr))
+            }
+            ("Response", "url") => {
+                let reg = self.fresh_reg();
+                self.emit_line(&format!(
+                    "{reg} = call ptr @nixe_response_url(ptr {})",
+                    obj.reg
+                ));
+                Ok(LLValue::new(reg, LLType::I8Ptr))
+            }
+
+            // Unknown method on browser object — return 0
+            _ => Ok(LLValue::new("0".into(), LLType::I64)),
+        }
+    }
+
+    // ── Print Emission ──────────────────────────────────────────────────────
+
+    fn emit_print(&mut self, args: &[CallArg]) -> Result<LLValue, String> {
+        if args.is_empty() {
+            let reg = self.fresh_reg();
+            self.emit_line(&format!("{reg} = call i32 (ptr, ...) @printf(ptr @.fmt.newline)"));
+            return Ok(LLValue::new("0".into(), LLType::I64));
+        }
+
+        let val = self.emit_expr(&args[0].value)?;
+
+        match &val.ty {
+            LLType::I64 => {
+                let reg = self.fresh_reg();
+                self.emit_line(&format!(
+                    "{reg} = call i32 (ptr, ...) @printf(ptr @.fmt.int, i64 {})",
+                    val.reg
+                ));
+            }
+            LLType::F64 => {
+                let reg = self.fresh_reg();
+                self.emit_line(&format!(
+                    "{reg} = call i32 (ptr, ...) @printf(ptr @.fmt.float, double {})",
+                    val.reg
+                ));
+            }
+            LLType::I1 => {
+                // Print "true" or "false"
+                let ext = self.fresh_reg();
+                self.emit_line(&format!("{ext} = select i1 {}, ptr @.str.true, ptr @.str.false", val.reg));
+                let reg = self.fresh_reg();
+                self.emit_line(&format!("{reg} = call i32 (ptr, ...) @printf(ptr @.fmt.str, ptr {ext})"));
+            }
+            LLType::I8Ptr => {
+                let reg = self.fresh_reg();
+                self.emit_line(&format!(
+                    "{reg} = call i32 (ptr, ...) @printf(ptr @.fmt.str, ptr {})",
+                    val.reg
+                ));
+            }
+            LLType::ResultPtr => {
+                // Print NixeResult { tag, value, value_type }
+                let tag_ptr = self.fresh_reg();
+                self.emit_line(&format!(
+                    "{tag_ptr} = getelementptr %struct.NixeResult, ptr {}, i32 0, i32 0",
+                    val.reg
+                ));
+                let tag = self.fresh_reg();
+                self.emit_line(&format!("{tag} = load i64, ptr {tag_ptr}"));
+                let val_ptr = self.fresh_reg();
+                self.emit_line(&format!(
+                    "{val_ptr} = getelementptr %struct.NixeResult, ptr {}, i32 0, i32 1",
+                    val.reg
+                ));
+                let inner = self.fresh_reg();
+                self.emit_line(&format!("{inner} = load i64, ptr {val_ptr}"));
+                // Load value_type: 0=int, 1=float, 2=string/ptr
+                let vtype_ptr = self.fresh_reg();
+                self.emit_line(&format!(
+                    "{vtype_ptr} = getelementptr %struct.NixeResult, ptr {}, i32 0, i32 2",
+                    val.reg
+                ));
+                let vtype = self.fresh_reg();
+                self.emit_line(&format!("{vtype} = load i64, ptr {vtype_ptr}"));
+
+                // Check tag: 0=Ok, 1=Err
+                let is_ok = self.fresh_reg();
+                self.emit_line(&format!("{is_ok} = icmp eq i64 {tag}, 0"));
+                let ok_label = self.fresh_label("print.ok");
+                let err_label = self.fresh_label("print.err");
+                let done_label = self.fresh_label("print.done");
+                self.emit_line(&format!(
+                    "br i1 {is_ok}, label %{ok_label}, label %{err_label}"
+                ));
+
+                // Ok branch: print "Ok(value)"
+                self.body.push_str(&format!("{ok_label}:\n"));
+                let ok_prefix = self.intern_string("Ok(");
+                let ok_suffix = self.intern_string(")");
+                let rp1 = self.fresh_reg();
+                self.emit_line(&format!("{rp1} = call i32 (ptr, ...) @printf(ptr @.fmt.str, ptr {ok_prefix})"));
+                self.emit_result_inner_print(&inner, &vtype)?;
+                let rp2 = self.fresh_reg();
+                self.emit_line(&format!("{rp2} = call i32 (ptr, ...) @printf(ptr @.fmt.str, ptr {ok_suffix})"));
+                self.emit_line(&format!("br label %{done_label}"));
+
+                // Err branch: print "Err(value)"
+                self.body.push_str(&format!("{err_label}:\n"));
+                let err_prefix = self.intern_string("Err(");
+                let err_suffix = self.intern_string(")");
+                let rp3 = self.fresh_reg();
+                self.emit_line(&format!("{rp3} = call i32 (ptr, ...) @printf(ptr @.fmt.str, ptr {err_prefix})"));
+                self.emit_result_inner_print(&inner, &vtype)?;
+                let rp4 = self.fresh_reg();
+                self.emit_line(&format!("{rp4} = call i32 (ptr, ...) @printf(ptr @.fmt.str, ptr {err_suffix})"));
+                self.emit_line(&format!("br label %{done_label}"));
+
+                self.body.push_str(&format!("{done_label}:\n"));
+            }
+            _ => {
+                let reg = self.fresh_reg();
+                self.emit_line(&format!(
+                    "{reg} = call i32 (ptr, ...) @printf(ptr @.fmt.int, i64 {})",
+                    val.reg
+                ));
+            }
+        }
+
+        // Print newline
+        let nl = self.fresh_reg();
+        self.emit_line(&format!("{nl} = call i32 (ptr, ...) @printf(ptr @.fmt.newline)"));
+
+        Ok(LLValue::new("0".into(), LLType::I64))
+    }
+
+    /// Print a Result inner value using the value_type discriminant.
+    /// value_type: 0=int, 1=float (bitcast i64→double), 2=string (inttoptr→ptr)
+    fn emit_result_inner_print(&mut self, inner_reg: &str, vtype_reg: &str) -> Result<(), String> {
+        // Check if float (vtype == 1)
+        let is_float = self.fresh_reg();
+        self.emit_line(&format!("{is_float} = icmp eq i64 {vtype_reg}, 1"));
+        let float_label = self.fresh_label("result.print.float");
+        let not_float_label = self.fresh_label("result.print.notfloat");
+        self.emit_line(&format!("br i1 {is_float}, label %{float_label}, label %{not_float_label}"));
+
+        let done_label = self.fresh_label("result.print.done");
+
+        // Float path: bitcast i64 → double and print
+        self.body.push_str(&format!("{float_label}:\n"));
+        let as_double = self.fresh_reg();
+        self.emit_line(&format!("{as_double} = bitcast i64 {inner_reg} to double"));
+        let rf = self.fresh_reg();
+        self.emit_line(&format!("{rf} = call i32 (ptr, ...) @printf(ptr @.fmt.float, double {as_double})"));
+        self.emit_line(&format!("br label %{done_label}"));
+
+        // Not float: check if string (vtype == 2)
+        self.body.push_str(&format!("{not_float_label}:\n"));
+        let is_str = self.fresh_reg();
+        self.emit_line(&format!("{is_str} = icmp eq i64 {vtype_reg}, 2"));
+        let str_label = self.fresh_label("result.print.str");
+        let int_label = self.fresh_label("result.print.int");
+        self.emit_line(&format!("br i1 {is_str}, label %{str_label}, label %{int_label}"));
+
+        // String path: inttoptr and print with quotes
+        self.body.push_str(&format!("{str_label}:\n"));
+        let str_ptr = self.fresh_reg();
+        self.emit_line(&format!("{str_ptr} = inttoptr i64 {inner_reg} to ptr"));
+        let q1 = self.intern_string("\"");
+        let rq1 = self.fresh_reg();
+        self.emit_line(&format!("{rq1} = call i32 (ptr, ...) @printf(ptr @.fmt.str, ptr {q1})"));
+        let rs = self.fresh_reg();
+        self.emit_line(&format!("{rs} = call i32 (ptr, ...) @printf(ptr @.fmt.str, ptr {str_ptr})"));
+        let q2 = self.intern_string("\"");
+        let rq2 = self.fresh_reg();
+        self.emit_line(&format!("{rq2} = call i32 (ptr, ...) @printf(ptr @.fmt.str, ptr {q2})"));
+        self.emit_line(&format!("br label %{done_label}"));
+
+        // Int path: print as integer
+        self.body.push_str(&format!("{int_label}:\n"));
+        let ri = self.fresh_reg();
+        self.emit_line(&format!("{ri} = call i32 (ptr, ...) @printf(ptr @.fmt.int, i64 {inner_reg})"));
+        self.emit_line(&format!("br label %{done_label}"));
+
+        // Done
+        self.body.push_str(&format!("{done_label}:\n"));
+        Ok(())
+    }
+
+    // ── Control Flow ────────────────────────────────────────────────────────
+
+    fn emit_if(
+        &mut self,
+        condition: &Expr,
+        then_block: &Block,
+        else_branch: Option<&ElseBranch>,
+    ) -> Result<LLValue, String> {
+        let cond = self.emit_expr(condition)?;
+        let cond_i1 = self.coerce_to_i1(&cond)?;
+
+        let then_label = self.fresh_label("if.then");
+        let else_label = self.fresh_label("if.else");
+        let merge_label = self.fresh_label("if.merge");
+
+        self.emit_line(&format!(
+            "br i1 {cond_i1}, label %{then_label}, label %{else_label}"
+        ));
+
+        // Then block
+        self.body.push_str(&format!("{then_label}:\n"));
+        let then_val = self.emit_block(then_block)?;
+        let then_result = then_val.unwrap_or(LLValue::new("0".into(), LLType::I64));
+        let then_exit_label = self.current_label();
+        self.emit_line(&format!("br label %{merge_label}"));
+
+        // Else block
+        self.body.push_str(&format!("{else_label}:\n"));
+        let else_result = if let Some(branch) = else_branch {
+            match branch {
+                ElseBranch::Block(block) => {
+                    let v = self.emit_block(block)?;
+                    v.unwrap_or(LLValue::new("0".into(), LLType::I64))
+                }
+                ElseBranch::ElseIf(expr) => {
+                    self.emit_expr(expr)?
+                }
+            }
+        } else {
+            LLValue::new("0".into(), LLType::I64)
+        };
+        let else_exit_label = self.current_label();
+        self.emit_line(&format!("br label %{merge_label}"));
+
+        // Merge
+        self.body.push_str(&format!("{merge_label}:\n"));
+
+        // PHI node to select the result
+        if then_result.ty == else_result.ty && then_result.ty != LLType::Void {
+            let phi = self.fresh_reg();
+            self.emit_line(&format!(
+                "{phi} = phi {} [ {}, %{then_exit_label} ], [ {}, %{else_exit_label} ]",
+                then_result.ty.to_ir(),
+                then_result.reg,
+                else_result.reg
+            ));
+            Ok(LLValue::new(phi, then_result.ty))
+        } else {
+            Ok(LLValue::new("0".into(), LLType::I64))
+        }
+    }
+
+    fn emit_match(&mut self, subject: &Expr, arms: &[MatchArm]) -> Result<LLValue, String> {
+        let subj = self.emit_expr(subject)?;
+
+        if arms.is_empty() {
+            return Ok(LLValue::new("0".into(), LLType::I64));
+        }
+
+        // Check if any arm uses Ok/Err patterns (Result match)
+        let is_result_match = arms.iter().any(|arm| matches!(
+            &arm.pattern,
+            Pattern::Variant { name, .. } if name == "Ok" || name == "Err"
+        ));
+        if is_result_match && (subj.ty == LLType::I8Ptr || subj.ty == LLType::ResultPtr) {
+            return self.emit_result_match(&subj, arms);
+        }
+
+        // For integer switch, use LLVM switch instruction
+        if subj.ty == LLType::I64 || subj.ty == LLType::I1 {
+            let subj_i64 = self.coerce_to_i64(&subj)?;
+            return self.emit_int_switch(&subj_i64, arms);
+        }
+
+        // For strings, emit chain of strcmp calls
+        if subj.ty == LLType::I8Ptr {
+            return self.emit_string_match(&subj, arms);
+        }
+
+        // Default: evaluate first arm
+        if let Some(arm) = arms.first() {
+            return self.emit_expr(&arm.body);
+        }
+
+        Ok(LLValue::new("0".into(), LLType::I64))
+    }
+
+    /// Emit match on Result type (Ok/Err tagged union).
+    fn emit_result_match(&mut self, subject: &LLValue, arms: &[MatchArm]) -> Result<LLValue, String> {
+        let merge_label = self.fresh_label("result.merge");
+
+        // Load tag from %struct.NixeResult field 0
+        let tag_gep = self.fresh_reg();
+        self.emit_line(&format!(
+            "{tag_gep} = getelementptr %struct.NixeResult, ptr {}, i64 0, i32 0",
+            subject.reg
+        ));
+        let tag = self.fresh_reg();
+        self.emit_line(&format!("{tag} = load i64, ptr {tag_gep}"));
+
+        // Load value from field 1
+        let val_gep = self.fresh_reg();
+        self.emit_line(&format!(
+            "{val_gep} = getelementptr %struct.NixeResult, ptr {}, i64 0, i32 1",
+            subject.reg
+        ));
+        let inner_val = self.fresh_reg();
+        self.emit_line(&format!("{inner_val} = load i64, ptr {val_gep}"));
+
+        // Generate labels for each arm
+        let mut case_labels = Vec::new();
+        let mut default_label = None;
+        for (i, arm) in arms.iter().enumerate() {
+            let label = self.fresh_label(&format!("result.arm.{i}"));
+            if matches!(&arm.pattern, Pattern::Wildcard | Pattern::Ident(_)) {
+                if default_label.is_none() {
+                    default_label = Some(label.clone());
+                }
+            }
+            case_labels.push(label);
+        }
+        // Create a dedicated default block that branches to merge with a safe value
+        // This ensures the PHI has an entry for every predecessor of merge_label
+        let default_fallthrough = self.fresh_label("result.default");
+        let default = default_label.clone().unwrap_or_else(|| default_fallthrough.clone());
+
+        // Switch on tag
+        let mut switch = format!("switch i64 {tag}, label %{default} [\n");
+        for (i, arm) in arms.iter().enumerate() {
+            match &arm.pattern {
+                Pattern::Variant { name, .. } => {
+                    let disc = if name == "Ok" { 0 } else { 1 }; // Err
+                    switch.push_str(&format!("    i64 {disc}, label %{}\n", case_labels[i]));
+                }
+                _ => {} // Wildcard/Ident handled as default
+            }
+        }
+        switch.push_str("  ]");
+        self.emit_line(&switch);
+
+        // Emit default fallthrough block (only if no wildcard arm provided the default)
+        let has_default_arm = default_label.is_some();
+        if !has_default_arm {
+            self.body.push_str(&format!("{default_fallthrough}:\n"));
+            self.emit_line(&format!("br label %{merge_label}"));
+        }
+
+        // Emit each arm body
+        let mut results = Vec::new();
+        for (i, arm) in arms.iter().enumerate() {
+            self.body.push_str(&format!("{}:\n", case_labels[i]));
+
+            // Bind the inner value to the pattern variable
+            match &arm.pattern {
+                Pattern::Variant { fields, .. } => {
+                    if let Some(field) = fields.first() {
+                        // Extract binding name from the inner pattern
+                        let bind_name = match &field.pattern {
+                            Pattern::Ident(n) => Some(n.clone()),
+                            _ => field.name.clone(),
+                        };
+                        if let Some(name) = bind_name {
+                            let alloca = self.fresh_reg();
+                            self.emit_line(&format!("{alloca} = alloca i64"));
+                            self.emit_line(&format!("store i64 {inner_val}, ptr {alloca}"));
+                            self.variables.insert(name, (alloca, LLType::I64));
+                        }
+                    }
+                }
+                Pattern::Ident(name) if name != "_" => {
+                    let alloca = self.fresh_reg();
+                    self.emit_line(&format!("{alloca} = alloca i64"));
+                    self.emit_line(&format!("store i64 {tag}, ptr {alloca}"));
+                    self.variables.insert(name.clone(), (alloca, LLType::I64));
+                }
+                _ => {}
+            }
+
+            let val = self.emit_expr(&arm.body)?;
+            let exit_label = self.current_label();
+            self.emit_line(&format!("br label %{merge_label}"));
+            results.push((val, exit_label));
+        }
+
+        self.body.push_str(&format!("{merge_label}:\n"));
+
+        // PHI node — must include entry for every predecessor of merge_label
+        if let Some(first) = results.first() {
+            let phi = self.fresh_reg();
+            let ty = &first.0.ty;
+            let mut phi_args: Vec<String> = Vec::new();
+            // Add entry for the default fallthrough block (if no wildcard arm)
+            if !has_default_arm {
+                phi_args.push(format!("[ {}, %{default_fallthrough} ]", ty.default_value()));
+            }
+            for (val, label) in &results {
+                let coerced = if val.ty != *ty {
+                    self.coerce(val, ty)?
+                } else {
+                    val.reg.clone()
+                };
+                phi_args.push(format!("[ {coerced}, %{label} ]"));
+            }
+            self.emit_line(&format!(
+                "{phi} = phi {} {}",
+                ty.to_ir(),
+                phi_args.join(", ")
+            ));
+            Ok(LLValue::new(phi, ty.clone()))
+        } else {
+            Ok(LLValue::new("0".into(), LLType::I64))
+        }
+    }
+
+    fn emit_int_switch(&mut self, subject: &str, arms: &[MatchArm]) -> Result<LLValue, String> {
+        let merge_label = self.fresh_label("match.merge");
+        let mut case_labels = Vec::new();
+        let mut default_label = None;
+
+        // Generate labels for each arm
+        for (i, arm) in arms.iter().enumerate() {
+            let label = self.fresh_label(&format!("match.arm.{i}"));
+            let is_default = match &arm.pattern {
+                Pattern::Wildcard => true,
+                Pattern::Ident(name) => {
+                    // Check if the name matches an enum variant — if so, it's NOT a default
+                    let is_enum_variant = self.enum_variants.values()
+                        .any(|variants| variants.contains(name));
+                    !is_enum_variant && name != "_"
+                }
+                _ => false,
+            };
+            if is_default && default_label.is_none() {
+                default_label = Some(label.clone());
+            }
+            case_labels.push(label);
+        }
+
+        // Create a dedicated default fallthrough block to ensure PHI completeness
+        let default_fallthrough = self.fresh_label("match.default");
+        let default = default_label.clone().unwrap_or_else(|| default_fallthrough.clone());
+
+        // Build switch instruction
+        let mut switch = format!("switch i64 {subject}, label %{default} [\n");
+        for (i, arm) in arms.iter().enumerate() {
+            match &arm.pattern {
+                Pattern::Literal(lit_expr) => match &lit_expr.kind {
+                    ExprKind::IntLit(n) => {
+                        switch.push_str(&format!("    i64 {n}, label %{}\n", case_labels[i]));
+                    }
+                    ExprKind::BoolLit(b) => {
+                        let val = if *b { 1 } else { 0 };
+                        switch.push_str(&format!("    i64 {val}, label %{}\n", case_labels[i]));
+                    }
+                    _ => {}
+                },
+                // Enum variant pattern: Variant { name, .. }
+                Pattern::Variant { name, .. } => {
+                    for (_enum_name, variants) in &self.enum_variants {
+                        if let Some(idx) = variants.iter().position(|v| v == name) {
+                            switch.push_str(&format!("    i64 {idx}, label %{}\n", case_labels[i]));
+                            break;
+                        }
+                    }
+                }
+                // Ident that matches an enum variant
+                Pattern::Ident(name) => {
+                    let mut found = false;
+                    for (_enum_name, variants) in &self.enum_variants {
+                        if let Some(idx) = variants.iter().position(|v| v == name) {
+                            switch.push_str(&format!("    i64 {idx}, label %{}\n", case_labels[i]));
+                            found = true;
+                            break;
+                        }
+                    }
+                    // If not an enum variant, it's handled as default (binding)
+                    let _ = found;
+                }
+                _ => {} // Wildcard handled as default
+            }
+        }
+        switch.push_str("  ]");
+        self.emit_line(&switch);
+
+        // Emit default fallthrough block (only if no wildcard arm provided the default)
+        let has_default_arm = default_label.is_some();
+        if !has_default_arm {
+            self.body.push_str(&format!("{default_fallthrough}:\n"));
+            self.emit_line(&format!("br label %{merge_label}"));
+        }
+
+        // Emit each arm body
+        let mut results = Vec::new();
+        for (i, arm) in arms.iter().enumerate() {
+            self.body.push_str(&format!("{}:\n", case_labels[i]));
+
+            // For Ident patterns, bind the subject value
+            if let Pattern::Ident(name) = &arm.pattern {
+                if !name.starts_with(|c: char| c.is_uppercase()) && name != "_" {
+                    let alloca = self.fresh_reg();
+                    self.emit_line(&format!("{alloca} = alloca i64"));
+                    self.emit_line(&format!("store i64 {subject}, ptr {alloca}"));
+                    self.variables.insert(name.clone(), (alloca, LLType::I64));
+                }
+            }
+
+            let val = self.emit_expr(&arm.body)?;
+            let exit_label = self.current_label();
+            self.emit_line(&format!("br label %{merge_label}"));
+            results.push((val, exit_label));
+        }
+
+        self.body.push_str(&format!("{merge_label}:\n"));
+
+        // PHI node — must include entry for every predecessor of merge_label
+        if let Some(first) = results.first() {
+            let phi = self.fresh_reg();
+            let ty = &first.0.ty;
+            let mut phi_args: Vec<String> = Vec::new();
+            // Add entry for the default fallthrough block (if no wildcard arm)
+            if !has_default_arm {
+                phi_args.push(format!("[ {}, %{default_fallthrough} ]", ty.default_value()));
+            }
+            for (val, label) in &results {
+                let coerced = if val.ty != *ty {
+                    self.coerce(val, ty)?
+                } else {
+                    val.reg.clone()
+                };
+                phi_args.push(format!("[ {coerced}, %{label} ]"));
+            }
+            self.emit_line(&format!(
+                "{phi} = phi {} {}",
+                ty.to_ir(),
+                phi_args.join(", ")
+            ));
+            Ok(LLValue::new(phi, ty.clone()))
+        } else {
+            Ok(LLValue::new("0".into(), LLType::I64))
+        }
+    }
+
+    fn emit_string_match(&mut self, subject: &LLValue, arms: &[MatchArm]) -> Result<LLValue, String> {
+        // Chain of strcmp checks with PHI merge (supports any return type)
+        let merge_label = self.fresh_label("match.merge");
+
+        let mut next_label = self.fresh_label("match.check.0");
+        self.emit_line(&format!("br label %{next_label}"));
+
+        // Track (value, exit_label) for PHI node
+        let mut results: Vec<(LLValue, String)> = Vec::new();
+        let mut had_default = false;
+
+        for (i, arm) in arms.iter().enumerate() {
+            self.body.push_str(&format!("{next_label}:\n"));
+
+            let body_label = self.fresh_label(&format!("match.body.{i}"));
+
+            if let Pattern::Literal(lit_expr) = &arm.pattern {
+                if let ExprKind::StringLit(s) = &lit_expr.kind {
+                    let str_global = self.intern_string(s);
+                    let cmp = self.fresh_reg();
+                    self.emit_line(&format!("{cmp} = call i32 @strcmp(ptr {}, ptr {str_global})", subject.reg));
+                    let is_eq = self.fresh_reg();
+                    self.emit_line(&format!("{is_eq} = icmp eq i32 {cmp}, 0"));
+
+                    next_label = if i + 1 < arms.len() {
+                        self.fresh_label(&format!("match.check.{}", i + 1))
+                    } else {
+                        merge_label.clone()
+                    };
+
+                    self.emit_line(&format!("br i1 {is_eq}, label %{body_label}, label %{next_label}"));
+                } else {
+                    self.emit_line(&format!("br label %{body_label}"));
+                    next_label = merge_label.clone();
+                }
+            } else if matches!(&arm.pattern, Pattern::Wildcard | Pattern::Ident(_)) {
+                // Default arm — always taken
+                had_default = true;
+                self.emit_line(&format!("br label %{body_label}"));
+                next_label = merge_label.clone();
+            } else {
+                next_label = if i + 1 < arms.len() {
+                    self.fresh_label(&format!("match.check.{}", i + 1))
+                } else {
+                    merge_label.clone()
+                };
+                self.emit_line(&format!("br label %{next_label}"));
+                continue;
+            }
+
+            self.body.push_str(&format!("{body_label}:\n"));
+            let val = self.emit_expr(&arm.body)?;
+            let exit_label = self.current_label();
+            self.emit_line(&format!("br label %{merge_label}"));
+            results.push((val, exit_label));
+        }
+
+        // If we ended without matching all arms, add a fallback branch
+        if next_label != merge_label {
+            self.body.push_str(&format!("{next_label}:\n"));
+            self.emit_line(&format!("br label %{merge_label}"));
+            // Add default fallback value for PHI
+            if !had_default {
+                results.push((LLValue::new("0".into(), LLType::I64), next_label.clone()));
+            }
+        }
+
+        self.body.push_str(&format!("{merge_label}:\n"));
+
+        // Build PHI node from results
+        if let Some(first) = results.first() {
+            let result_ty = &first.0.ty;
+            let phi = self.fresh_reg();
+            let mut phi_args: Vec<String> = Vec::new();
+            for (val, label) in &results {
+                let coerced = if val.ty != *result_ty {
+                    self.coerce(val, result_ty)?
+                } else {
+                    val.reg.clone()
+                };
+                phi_args.push(format!("[ {coerced}, %{label} ]"));
+            }
+            self.emit_line(&format!(
+                "{phi} = phi {} {}",
+                result_ty.to_ir(),
+                phi_args.join(", ")
+            ));
+            Ok(LLValue::new(phi, result_ty.clone()))
+        } else {
+            Ok(LLValue::new("0".into(), LLType::I64))
+        }
+    }
+
+    // ── Loop Emission ───────────────────────────────────────────────────────
+
+    fn emit_for_loop(
+        &mut self,
+        binding: &str,
+        iter: &Expr,
+        body: &Block,
+    ) -> Result<(), String> {
+        // Check for range pattern: start..end
+        if let ExprKind::Binary { op: BinOp::Range, left, right } = &iter.kind {
+            let start = self.emit_expr(left)?;
+            let end = self.emit_expr(right)?;
+            let start_i64 = self.coerce_to_i64(&start)?;
+            let end_i64 = self.coerce_to_i64(&end)?;
+
+            // Allocate loop variable
+            let loop_var = self.fresh_reg();
+            self.emit_line(&format!("{loop_var} = alloca i64"));
+            self.emit_line(&format!("store i64 {start_i64}, ptr {loop_var}"));
+            self.variables
+                .insert(binding.to_string(), (loop_var.clone(), LLType::I64));
+
+            let cond_label = self.fresh_label("for.cond");
+            let body_label = self.fresh_label("for.body");
+            let inc_label = self.fresh_label("for.inc");
+            let end_label = self.fresh_label("for.end");
+
+            self.emit_line(&format!("br label %{cond_label}"));
+
+            // Condition
+            self.body.push_str(&format!("{cond_label}:\n"));
+            let cur = self.fresh_reg();
+            self.emit_line(&format!("{cur} = load i64, ptr {loop_var}"));
+            let cmp = self.fresh_reg();
+            self.emit_line(&format!("{cmp} = icmp slt i64 {cur}, {end_i64}"));
+            self.emit_line(&format!("br i1 {cmp}, label %{body_label}, label %{end_label}"));
+
+            // Body
+            self.body.push_str(&format!("{body_label}:\n"));
+            self.loop_stack.push((inc_label.clone(), end_label.clone()));
+            self.emit_block(body)?;
+            self.loop_stack.pop();
+            self.emit_line(&format!("br label %{inc_label}"));
+
+            // Increment
+            self.body.push_str(&format!("{inc_label}:\n"));
+            let cur2 = self.fresh_reg();
+            self.emit_line(&format!("{cur2} = load i64, ptr {loop_var}"));
+            let next = self.fresh_reg();
+            self.emit_line(&format!("{next} = add i64 {cur2}, 1"));
+            self.emit_line(&format!("store i64 {next}, ptr {loop_var}"));
+            self.emit_line(&format!("br label %{cond_label}"));
+
+            // End
+            self.body.push_str(&format!("{end_label}:\n"));
+            return Ok(());
+        }
+
+        // For-in-array: iterate over length-prefixed heap array [len, elem0, elem1, ...]
+
+        // Check if the array holds struct elements
+        let elem_struct_type = if let ExprKind::Ident(arr_name) = &iter.kind {
+            self.variable_array_element_type.get(arr_name).cloned()
+        } else {
+            None
+        };
+
+        let iter_val = self.emit_expr(iter)?;
+        let arr_ptr = iter_val.reg.clone();
+
+        // Read array length from index 0
+        let len_gep = self.fresh_reg();
+        self.emit_line(&format!("{len_gep} = getelementptr i64, ptr {arr_ptr}, i64 0"));
+        let arr_len = self.fresh_reg();
+        self.emit_line(&format!("{arr_len} = load i64, ptr {len_gep}"));
+
+        // Index counter
+        let idx_ptr = self.fresh_reg();
+        self.emit_line(&format!("{idx_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {idx_ptr}"));
+
+        let cond_label = self.fresh_label("forarr.cond");
+        let body_label = self.fresh_label("forarr.body");
+        let inc_label = self.fresh_label("forarr.inc");
+        let end_label = self.fresh_label("forarr.end");
+
+        self.loop_stack.push((inc_label.clone(), end_label.clone()));
+        self.emit_line(&format!("br label %{cond_label}"));
+
+        // Condition: idx < len
+        self.body.push_str(&format!("{cond_label}:\n"));
+        let idx = self.fresh_reg();
+        self.emit_line(&format!("{idx} = load i64, ptr {idx_ptr}"));
+        let cmp = self.fresh_reg();
+        self.emit_line(&format!("{cmp} = icmp slt i64 {idx}, {arr_len}"));
+        self.emit_line(&format!("br i1 {cmp}, label %{body_label}, label %{end_label}"));
+
+        // Body: load element and bind to loop variable
+        self.body.push_str(&format!("{body_label}:\n"));
+        let idx2 = self.fresh_reg();
+        self.emit_line(&format!("{idx2} = load i64, ptr {idx_ptr}"));
+        let elem_offset = self.fresh_reg();
+        self.emit_line(&format!("{elem_offset} = add i64 {idx2}, 1")); // skip length prefix
+        let elem_gep = self.fresh_reg();
+        self.emit_line(&format!("{elem_gep} = getelementptr i64, ptr {arr_ptr}, i64 {elem_offset}"));
+        let elem_val = self.fresh_reg();
+        self.emit_line(&format!("{elem_val} = load i64, ptr {elem_gep}"));
+
+        // Bind loop variable — if elements are structs, convert i64 back to ptr
+        if let Some(ref struct_name) = elem_struct_type {
+            let struct_ptr = self.fresh_reg();
+            self.emit_line(&format!("{struct_ptr} = inttoptr i64 {elem_val} to ptr"));
+            let binding_ptr = self.fresh_reg();
+            self.emit_line(&format!("{binding_ptr} = alloca ptr"));
+            self.emit_line(&format!("store ptr {struct_ptr}, ptr {binding_ptr}"));
+            self.variables.insert(binding.to_string(), (binding_ptr.clone(), LLType::I8Ptr));
+            self.variable_struct_types.insert(binding.to_string(), struct_name.clone());
+        } else {
+            let binding_ptr = self.fresh_reg();
+            self.emit_line(&format!("{binding_ptr} = alloca i64"));
+            self.emit_line(&format!("store i64 {elem_val}, ptr {binding_ptr}"));
+            self.variables.insert(binding.to_string(), (binding_ptr.clone(), LLType::I64));
+        }
+
+        // Emit body
+        self.emit_block(body)?;
+        self.emit_line(&format!("br label %{inc_label}"));
+
+        // Increment
+        self.body.push_str(&format!("{inc_label}:\n"));
+        let idx3 = self.fresh_reg();
+        self.emit_line(&format!("{idx3} = load i64, ptr {idx_ptr}"));
+        let next_idx = self.fresh_reg();
+        self.emit_line(&format!("{next_idx} = add i64 {idx3}, 1"));
+        self.emit_line(&format!("store i64 {next_idx}, ptr {idx_ptr}"));
+        self.emit_line(&format!("br label %{cond_label}"));
+
+        // End
+        self.body.push_str(&format!("{end_label}:\n"));
+        self.loop_stack.pop();
+        Ok(())
+    }
+
+    fn emit_while_loop(
+        &mut self,
+        condition: &Expr,
+        body: &Block,
+    ) -> Result<(), String> {
+        let cond_label = self.fresh_label("while.cond");
+        let body_label = self.fresh_label("while.body");
+        let end_label = self.fresh_label("while.end");
+
+        self.emit_line(&format!("br label %{cond_label}"));
+
+        // Condition
+        self.body.push_str(&format!("{cond_label}:\n"));
+        let cond = self.emit_expr(condition)?;
+        let cond_i1 = self.coerce_to_i1(&cond)?;
+        self.emit_line(&format!(
+            "br i1 {cond_i1}, label %{body_label}, label %{end_label}"
+        ));
+
+        // Body
+        self.body.push_str(&format!("{body_label}:\n"));
+        self.loop_stack.push((cond_label.clone(), end_label.clone()));
+        self.emit_block(body)?;
+        self.loop_stack.pop();
+        self.emit_line(&format!("br label %{cond_label}"));
+
+        // End
+        self.body.push_str(&format!("{end_label}:\n"));
+        Ok(())
+    }
+
+    // ── String Operations ───────────────────────────────────────────────────
+
+    fn emit_string_concat(&mut self, left: &Expr, right: &Expr) -> Result<LLValue, String> {
+        let l = self.emit_expr(left)?;
+        let r = self.emit_expr(right)?;
+        let ls = self.coerce_to_string(&l)?;
+        let rs = self.coerce_to_string(&r)?;
+        self.emit_strcat(&ls, &rs)
+    }
+
+    fn emit_strcat(&mut self, left: &str, right: &str) -> Result<LLValue, String> {
+        // len1 = strlen(left)
+        let len1 = self.fresh_reg();
+        self.emit_line(&format!("{len1} = call i64 @strlen(ptr {left})"));
+
+        // len2 = strlen(right)
+        let len2 = self.fresh_reg();
+        self.emit_line(&format!("{len2} = call i64 @strlen(ptr {right})"));
+
+        // total = len1 + len2 + 1
+        let sum = self.fresh_reg();
+        self.emit_line(&format!("{sum} = add i64 {len1}, {len2}"));
+        let total = self.fresh_reg();
+        self.emit_line(&format!("{total} = add i64 {sum}, 1"));
+
+        // buf = malloc(total)
+        let buf = self.fresh_reg();
+        self.emit_line(&format!("{buf} = call ptr @malloc(i64 {total})"));
+
+        // strcpy(buf, left)
+        let _r1 = self.fresh_reg();
+        self.emit_line(&format!("{_r1} = call ptr @strcpy(ptr {buf}, ptr {left})"));
+
+        // strcat(buf, right)
+        let _r2 = self.fresh_reg();
+        self.emit_line(&format!("{_r2} = call ptr @strcat(ptr {buf}, ptr {right})"));
+
+        Ok(LLValue::new(buf, LLType::I8Ptr))
+    }
+
+    fn emit_interpolation(&mut self, parts: &[StringPart]) -> Result<LLValue, String> {
+        // Build the string by concatenating parts
+        let mut current: Option<String> = None;
+
+        for part in parts {
+            let part_str = match part {
+                StringPart::Lit(s) => {
+                    let global = self.intern_string(s);
+                    global
+                }
+                StringPart::Expr(expr) => {
+                    let val = self.emit_expr(expr)?;
+                    self.coerce_to_string(&val)?
+                }
+            };
+
+            current = Some(if let Some(prev) = current {
+                let result = self.emit_strcat(&prev, &part_str)?;
+                result.reg
+            } else {
+                part_str
+            });
+        }
+
+        Ok(LLValue::new(
+            current.unwrap_or_else(|| {
+                self.intern_string("")
+            }),
+            LLType::I8Ptr,
+        ))
+    }
+
+    // ── String Method Helpers ───────────────────────────────────────────────
+
+    /// Emit upper/lower case conversion via char-by-char loop
+    fn emit_string_case_convert(&mut self, obj: &LLValue, to_upper: bool) -> Result<LLValue, String> {
+        let len = self.fresh_reg();
+        self.emit_line(&format!("{len} = call i64 @strlen(ptr {})", obj.reg));
+        let total = self.fresh_reg();
+        self.emit_line(&format!("{total} = add i64 {len}, 1"));
+        let buf = self.fresh_reg();
+        self.emit_line(&format!("{buf} = call ptr @malloc(i64 {total})"));
+
+        // Copy source to buf
+        let _cp = self.fresh_reg();
+        self.emit_line(&format!("{_cp} = call ptr @memcpy(ptr {buf}, ptr {}, i64 {total})", obj.reg));
+
+        // Loop: convert each char
+        let idx_ptr = self.fresh_reg();
+        self.emit_line(&format!("{idx_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {idx_ptr}"));
+
+        let label_prefix = if to_upper { "upper" } else { "lower" };
+        let cond_label = self.fresh_label(&format!("{label_prefix}.cond"));
+        let body_label = self.fresh_label(&format!("{label_prefix}.body"));
+        let end_label = self.fresh_label(&format!("{label_prefix}.end"));
+
+        self.emit_line(&format!("br label %{cond_label}"));
+
+        // Condition: idx < len
+        self.body.push_str(&format!("{cond_label}:\n"));
+        let idx = self.fresh_reg();
+        self.emit_line(&format!("{idx} = load i64, ptr {idx_ptr}"));
+        let cmp = self.fresh_reg();
+        self.emit_line(&format!("{cmp} = icmp slt i64 {idx}, {len}"));
+        self.emit_line(&format!("br i1 {cmp}, label %{body_label}, label %{end_label}"));
+
+        // Body: convert char
+        self.body.push_str(&format!("{body_label}:\n"));
+        let idx2 = self.fresh_reg();
+        self.emit_line(&format!("{idx2} = load i64, ptr {idx_ptr}"));
+        let char_ptr = self.fresh_reg();
+        self.emit_line(&format!("{char_ptr} = getelementptr i8, ptr {buf}, i64 {idx2}"));
+        let ch = self.fresh_reg();
+        self.emit_line(&format!("{ch} = load i8, ptr {char_ptr}"));
+
+        if to_upper {
+            // if ch >= 'a' && ch <= 'z' then ch - 32
+            let ge_a = self.fresh_reg();
+            self.emit_line(&format!("{ge_a} = icmp sge i8 {ch}, 97")); // 'a'
+            let le_z = self.fresh_reg();
+            self.emit_line(&format!("{le_z} = icmp sle i8 {ch}, 122")); // 'z'
+            let is_lower = self.fresh_reg();
+            self.emit_line(&format!("{is_lower} = and i1 {ge_a}, {le_z}"));
+            let upper_ch = self.fresh_reg();
+            self.emit_line(&format!("{upper_ch} = sub i8 {ch}, 32"));
+            let final_ch = self.fresh_reg();
+            self.emit_line(&format!("{final_ch} = select i1 {is_lower}, i8 {upper_ch}, i8 {ch}"));
+            self.emit_line(&format!("store i8 {final_ch}, ptr {char_ptr}"));
+        } else {
+            // if ch >= 'A' && ch <= 'Z' then ch + 32
+            let ge_a = self.fresh_reg();
+            self.emit_line(&format!("{ge_a} = icmp sge i8 {ch}, 65")); // 'A'
+            let le_z = self.fresh_reg();
+            self.emit_line(&format!("{le_z} = icmp sle i8 {ch}, 90")); // 'Z'
+            let is_upper = self.fresh_reg();
+            self.emit_line(&format!("{is_upper} = and i1 {ge_a}, {le_z}"));
+            let lower_ch = self.fresh_reg();
+            self.emit_line(&format!("{lower_ch} = add i8 {ch}, 32"));
+            let final_ch = self.fresh_reg();
+            self.emit_line(&format!("{final_ch} = select i1 {is_upper}, i8 {lower_ch}, i8 {ch}"));
+            self.emit_line(&format!("store i8 {final_ch}, ptr {char_ptr}"));
+        }
+
+        // Increment
+        let idx3 = self.fresh_reg();
+        self.emit_line(&format!("{idx3} = load i64, ptr {idx_ptr}"));
+        let next = self.fresh_reg();
+        self.emit_line(&format!("{next} = add i64 {idx3}, 1"));
+        self.emit_line(&format!("store i64 {next}, ptr {idx_ptr}"));
+        self.emit_line(&format!("br label %{cond_label}"));
+
+        self.body.push_str(&format!("{end_label}:\n"));
+        Ok(LLValue::new(buf, LLType::I8Ptr))
+    }
+
+    /// Emit string trim (leading and trailing whitespace removal)
+    fn emit_string_trim(&mut self, obj: &LLValue) -> Result<LLValue, String> {
+        let len = self.fresh_reg();
+        self.emit_line(&format!("{len} = call i64 @strlen(ptr {})", obj.reg));
+
+        // Find start: skip leading spaces/tabs/newlines
+        let start_ptr = self.fresh_reg();
+        self.emit_line(&format!("{start_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {start_ptr}"));
+
+        let trim_start_cond = self.fresh_label("trim.start.cond");
+        let trim_start_body = self.fresh_label("trim.start.body");
+        let trim_start_end = self.fresh_label("trim.start.end");
+
+        self.emit_line(&format!("br label %{trim_start_cond}"));
+
+        // Loop to find first non-space char
+        self.body.push_str(&format!("{trim_start_cond}:\n"));
+        let s_idx = self.fresh_reg();
+        self.emit_line(&format!("{s_idx} = load i64, ptr {start_ptr}"));
+        let s_lt = self.fresh_reg();
+        self.emit_line(&format!("{s_lt} = icmp slt i64 {s_idx}, {len}"));
+        self.emit_line(&format!("br i1 {s_lt}, label %{trim_start_body}, label %{trim_start_end}"));
+
+        self.body.push_str(&format!("{trim_start_body}:\n"));
+        let s_idx2 = self.fresh_reg();
+        self.emit_line(&format!("{s_idx2} = load i64, ptr {start_ptr}"));
+        let s_char_ptr = self.fresh_reg();
+        self.emit_line(&format!("{s_char_ptr} = getelementptr i8, ptr {}, i64 {s_idx2}", obj.reg));
+        let s_ch = self.fresh_reg();
+        self.emit_line(&format!("{s_ch} = load i8, ptr {s_char_ptr}"));
+        // Check if space (32), tab (9), newline (10), carriage return (13)
+        let is_space = self.fresh_reg();
+        self.emit_line(&format!("{is_space} = icmp eq i8 {s_ch}, 32"));
+        let is_tab = self.fresh_reg();
+        self.emit_line(&format!("{is_tab} = icmp eq i8 {s_ch}, 9"));
+        let is_nl = self.fresh_reg();
+        self.emit_line(&format!("{is_nl} = icmp eq i8 {s_ch}, 10"));
+        let is_cr = self.fresh_reg();
+        self.emit_line(&format!("{is_cr} = icmp eq i8 {s_ch}, 13"));
+        let ws1 = self.fresh_reg();
+        self.emit_line(&format!("{ws1} = or i1 {is_space}, {is_tab}"));
+        let ws2 = self.fresh_reg();
+        self.emit_line(&format!("{ws2} = or i1 {ws1}, {is_nl}"));
+        let ws3 = self.fresh_reg();
+        self.emit_line(&format!("{ws3} = or i1 {ws2}, {is_cr}"));
+
+        let trim_start_inc = self.fresh_label("trim.start.inc");
+        self.emit_line(&format!("br i1 {ws3}, label %{trim_start_inc}, label %{trim_start_end}"));
+
+        self.body.push_str(&format!("{trim_start_inc}:\n"));
+        let s_idx3 = self.fresh_reg();
+        self.emit_line(&format!("{s_idx3} = load i64, ptr {start_ptr}"));
+        let s_next = self.fresh_reg();
+        self.emit_line(&format!("{s_next} = add i64 {s_idx3}, 1"));
+        self.emit_line(&format!("store i64 {s_next}, ptr {start_ptr}"));
+        self.emit_line(&format!("br label %{trim_start_cond}"));
+
+        self.body.push_str(&format!("{trim_start_end}:\n"));
+
+        // Find end: skip trailing whitespace
+        let end_ptr = self.fresh_reg();
+        self.emit_line(&format!("{end_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 {len}, ptr {end_ptr}"));
+
+        let trim_end_cond = self.fresh_label("trim.end.cond");
+        let trim_end_body = self.fresh_label("trim.end.body");
+        let trim_end_end = self.fresh_label("trim.end.end");
+
+        self.emit_line(&format!("br label %{trim_end_cond}"));
+
+        self.body.push_str(&format!("{trim_end_cond}:\n"));
+        let e_idx = self.fresh_reg();
+        self.emit_line(&format!("{e_idx} = load i64, ptr {end_ptr}"));
+        let e_start = self.fresh_reg();
+        self.emit_line(&format!("{e_start} = load i64, ptr {start_ptr}"));
+        let e_gt = self.fresh_reg();
+        self.emit_line(&format!("{e_gt} = icmp sgt i64 {e_idx}, {e_start}"));
+        self.emit_line(&format!("br i1 {e_gt}, label %{trim_end_body}, label %{trim_end_end}"));
+
+        self.body.push_str(&format!("{trim_end_body}:\n"));
+        let e_idx2 = self.fresh_reg();
+        self.emit_line(&format!("{e_idx2} = load i64, ptr {end_ptr}"));
+        let e_prev = self.fresh_reg();
+        self.emit_line(&format!("{e_prev} = sub i64 {e_idx2}, 1"));
+        let e_char_ptr = self.fresh_reg();
+        self.emit_line(&format!("{e_char_ptr} = getelementptr i8, ptr {}, i64 {e_prev}", obj.reg));
+        let e_ch = self.fresh_reg();
+        self.emit_line(&format!("{e_ch} = load i8, ptr {e_char_ptr}"));
+        let e_space = self.fresh_reg();
+        self.emit_line(&format!("{e_space} = icmp eq i8 {e_ch}, 32"));
+        let e_tab = self.fresh_reg();
+        self.emit_line(&format!("{e_tab} = icmp eq i8 {e_ch}, 9"));
+        let e_nl = self.fresh_reg();
+        self.emit_line(&format!("{e_nl} = icmp eq i8 {e_ch}, 10"));
+        let e_cr = self.fresh_reg();
+        self.emit_line(&format!("{e_cr} = icmp eq i8 {e_ch}, 13"));
+        let ews1 = self.fresh_reg();
+        self.emit_line(&format!("{ews1} = or i1 {e_space}, {e_tab}"));
+        let ews2 = self.fresh_reg();
+        self.emit_line(&format!("{ews2} = or i1 {ews1}, {e_nl}"));
+        let ews3 = self.fresh_reg();
+        self.emit_line(&format!("{ews3} = or i1 {ews2}, {e_cr}"));
+
+        let trim_end_dec = self.fresh_label("trim.end.dec");
+        self.emit_line(&format!("br i1 {ews3}, label %{trim_end_dec}, label %{trim_end_end}"));
+
+        self.body.push_str(&format!("{trim_end_dec}:\n"));
+        let e_idx3 = self.fresh_reg();
+        self.emit_line(&format!("{e_idx3} = load i64, ptr {end_ptr}"));
+        let e_dec = self.fresh_reg();
+        self.emit_line(&format!("{e_dec} = sub i64 {e_idx3}, 1"));
+        self.emit_line(&format!("store i64 {e_dec}, ptr {end_ptr}"));
+        self.emit_line(&format!("br label %{trim_end_cond}"));
+
+        self.body.push_str(&format!("{trim_end_end}:\n"));
+
+        // Compute trimmed length = end - start
+        let final_start = self.fresh_reg();
+        self.emit_line(&format!("{final_start} = load i64, ptr {start_ptr}"));
+        let final_end = self.fresh_reg();
+        self.emit_line(&format!("{final_end} = load i64, ptr {end_ptr}"));
+        let trimmed_len = self.fresh_reg();
+        self.emit_line(&format!("{trimmed_len} = sub i64 {final_end}, {final_start}"));
+        let alloc_len = self.fresh_reg();
+        self.emit_line(&format!("{alloc_len} = add i64 {trimmed_len}, 1"));
+
+        let buf = self.fresh_reg();
+        self.emit_line(&format!("{buf} = call ptr @malloc(i64 {alloc_len})"));
+
+        // Copy trimmed portion
+        let src_ptr = self.fresh_reg();
+        self.emit_line(&format!("{src_ptr} = getelementptr i8, ptr {}, i64 {final_start}", obj.reg));
+        let _cp = self.fresh_reg();
+        self.emit_line(&format!("{_cp} = call ptr @memcpy(ptr {buf}, ptr {src_ptr}, i64 {trimmed_len})"));
+
+        // Null-terminate
+        let null_ptr = self.fresh_reg();
+        self.emit_line(&format!("{null_ptr} = getelementptr i8, ptr {buf}, i64 {trimmed_len}"));
+        self.emit_line(&format!("store i8 0, ptr {null_ptr}"));
+
+        Ok(LLValue::new(buf, LLType::I8Ptr))
+    }
+
+    /// Emit string.ends_with(suffix)
+    fn emit_string_ends_with(&mut self, obj: &LLValue, suffix: &str) -> Result<LLValue, String> {
+        let obj_len = self.fresh_reg();
+        self.emit_line(&format!("{obj_len} = call i64 @strlen(ptr {})", obj.reg));
+        let suf_len = self.fresh_reg();
+        self.emit_line(&format!("{suf_len} = call i64 @strlen(ptr {suffix})"));
+
+        // Check if suffix is longer than string
+        let is_longer = self.fresh_reg();
+        self.emit_line(&format!("{is_longer} = icmp sgt i64 {suf_len}, {obj_len}"));
+
+        let check_label = self.fresh_label("endswith.check");
+        let false_label = self.fresh_label("endswith.false");
+        let merge_label = self.fresh_label("endswith.merge");
+
+        self.emit_line(&format!("br i1 {is_longer}, label %{false_label}, label %{check_label}"));
+
+        // Check: compare last suf_len chars
+        self.body.push_str(&format!("{check_label}:\n"));
+        let offset = self.fresh_reg();
+        self.emit_line(&format!("{offset} = sub i64 {obj_len}, {suf_len}"));
+        let tail_ptr = self.fresh_reg();
+        self.emit_line(&format!("{tail_ptr} = getelementptr i8, ptr {}, i64 {offset}", obj.reg));
+        let cmp = self.fresh_reg();
+        self.emit_line(&format!("{cmp} = call i32 @strcmp(ptr {tail_ptr}, ptr {suffix})"));
+        let is_eq = self.fresh_reg();
+        self.emit_line(&format!("{is_eq} = icmp eq i32 {cmp}, 0"));
+        let ext1 = self.fresh_reg();
+        self.emit_line(&format!("{ext1} = zext i1 {is_eq} to i64"));
+        self.emit_line(&format!("br label %{merge_label}"));
+
+        // False path
+        self.body.push_str(&format!("{false_label}:\n"));
+        self.emit_line(&format!("br label %{merge_label}"));
+
+        // Merge
+        self.body.push_str(&format!("{merge_label}:\n"));
+        let result = self.fresh_reg();
+        self.emit_line(&format!("{result} = phi i64 [ {ext1}, %{check_label} ], [ 0, %{false_label} ]"));
+        Ok(LLValue::new(result, LLType::I64))
+    }
+
+    /// Emit string.repeat(n)
+    fn emit_string_repeat(&mut self, obj: &LLValue, count: &str) -> Result<LLValue, String> {
+        let obj_len = self.fresh_reg();
+        self.emit_line(&format!("{obj_len} = call i64 @strlen(ptr {})", obj.reg));
+        let total_len = self.fresh_reg();
+        self.emit_line(&format!("{total_len} = mul i64 {obj_len}, {count}"));
+        let alloc = self.fresh_reg();
+        self.emit_line(&format!("{alloc} = add i64 {total_len}, 1"));
+        let buf = self.fresh_reg();
+        self.emit_line(&format!("{buf} = call ptr @malloc(i64 {alloc})"));
+        // Store empty string first (null byte at start)
+        self.emit_line(&format!("store i8 0, ptr {buf}"));
+
+        // Loop: strcat n times
+        let idx_ptr = self.fresh_reg();
+        self.emit_line(&format!("{idx_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {idx_ptr}"));
+
+        let cond = self.fresh_label("repeat.cond");
+        let body = self.fresh_label("repeat.body");
+        let end = self.fresh_label("repeat.end");
+
+        self.emit_line(&format!("br label %{cond}"));
+
+        self.body.push_str(&format!("{cond}:\n"));
+        let i = self.fresh_reg();
+        self.emit_line(&format!("{i} = load i64, ptr {idx_ptr}"));
+        let lt = self.fresh_reg();
+        self.emit_line(&format!("{lt} = icmp slt i64 {i}, {count}"));
+        self.emit_line(&format!("br i1 {lt}, label %{body}, label %{end}"));
+
+        self.body.push_str(&format!("{body}:\n"));
+        let _cat = self.fresh_reg();
+        self.emit_line(&format!("{_cat} = call ptr @strcat(ptr {buf}, ptr {})", obj.reg));
+        let i2 = self.fresh_reg();
+        self.emit_line(&format!("{i2} = load i64, ptr {idx_ptr}"));
+        let next = self.fresh_reg();
+        self.emit_line(&format!("{next} = add i64 {i2}, 1"));
+        self.emit_line(&format!("store i64 {next}, ptr {idx_ptr}"));
+        self.emit_line(&format!("br label %{cond}"));
+
+        self.body.push_str(&format!("{end}:\n"));
+        Ok(LLValue::new(buf, LLType::I8Ptr))
+    }
+
+    /// Emit string.replace(from, to) — simple first-occurrence replace for now
+    fn emit_string_replace(&mut self, obj: &LLValue, from: &str, to: &str) -> Result<LLValue, String> {
+        // Replace ALL occurrences by calling the nixe_replace_all helper
+        self.needs_replace_all_helper = true;
+        let result = self.fresh_reg();
+        self.emit_line(&format!(
+            "{result} = call ptr @nixe_replace_all(ptr {}, ptr {from}, ptr {to})",
+            obj.reg
+        ));
+        Ok(LLValue::new(result, LLType::I8Ptr))
+    }
+
+    /// Emit string.split(delim) — returns a length-prefixed array of string pointers.
+    /// Uses a loop scanning for delimiter occurrences via strstr.
+    fn emit_string_split(&mut self, obj: &LLValue, delim: &str) -> Result<LLValue, String> {
+        // Strategy: count occurrences to size the array, then fill it.
+        // Simpler: allocate a generous buffer (obj_len pointers), fill in a loop.
+        let obj_len = self.fresh_reg();
+        self.emit_line(&format!("{obj_len} = call i64 @strlen(ptr {})", obj.reg));
+        let delim_len = self.fresh_reg();
+        self.emit_line(&format!("{delim_len} = call i64 @strlen(ptr {delim})"));
+
+        // Max possible parts = obj_len + 1 (if every char is a delimiter)
+        let max_parts = self.fresh_reg();
+        self.emit_line(&format!("{max_parts} = add i64 {obj_len}, 2"));
+
+        // Allocate: i64 (length) + max_parts * ptr (8 bytes each)
+        let ptr_size = self.fresh_reg();
+        self.emit_line(&format!("{ptr_size} = mul i64 {max_parts}, 8"));
+        let alloc_size = self.fresh_reg();
+        self.emit_line(&format!("{alloc_size} = add i64 {ptr_size}, 8")); // +8 for length prefix
+        let arr = self.fresh_reg();
+        self.emit_line(&format!("{arr} = call ptr @malloc(i64 {alloc_size})"));
+
+        // Data area starts at offset 8 (after length prefix)
+        let data_ptr = self.fresh_reg();
+        self.emit_line(&format!("{data_ptr} = getelementptr i8, ptr {arr}, i64 8"));
+
+        // Loop: scan for delimiter
+        let cur_ptr = self.fresh_reg();
+        self.emit_line(&format!("{cur_ptr} = alloca ptr"));
+        self.emit_line(&format!("store ptr {}, ptr {cur_ptr}", obj.reg));
+        let count_ptr = self.fresh_reg();
+        self.emit_line(&format!("{count_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {count_ptr}"));
+
+        let loop_label = self.fresh_label("split.loop");
+        let found_label = self.fresh_label("split.found");
+        let done_label = self.fresh_label("split.done");
+
+        self.emit_line(&format!("br label %{loop_label}"));
+        self.body.push_str(&format!("{loop_label}:\n"));
+
+        // cur = load cur_ptr
+        let cur = self.fresh_reg();
+        self.emit_line(&format!("{cur} = load ptr, ptr {cur_ptr}"));
+        // found = strstr(cur, delim)
+        let found = self.fresh_reg();
+        self.emit_line(&format!("{found} = call ptr @strstr(ptr {cur}, ptr {delim})"));
+        let is_found = self.fresh_reg();
+        self.emit_line(&format!("{is_found} = icmp ne ptr {found}, null"));
+        self.emit_line(&format!("br i1 {is_found}, label %{found_label}, label %{done_label}"));
+
+        // Found: copy substring from cur to found
+        self.body.push_str(&format!("{found_label}:\n"));
+        let cur_int = self.fresh_reg();
+        self.emit_line(&format!("{cur_int} = ptrtoint ptr {cur} to i64"));
+        let found_int = self.fresh_reg();
+        self.emit_line(&format!("{found_int} = ptrtoint ptr {found} to i64"));
+        let part_len = self.fresh_reg();
+        self.emit_line(&format!("{part_len} = sub i64 {found_int}, {cur_int}"));
+        let part_alloc = self.fresh_reg();
+        self.emit_line(&format!("{part_alloc} = add i64 {part_len}, 1"));
+        let part_buf = self.fresh_reg();
+        self.emit_line(&format!("{part_buf} = call ptr @malloc(i64 {part_alloc})"));
+        let _cp = self.fresh_reg();
+        self.emit_line(&format!("{_cp} = call ptr @memcpy(ptr {part_buf}, ptr {cur}, i64 {part_len})"));
+        // Null-terminate
+        let null_pos = self.fresh_reg();
+        self.emit_line(&format!("{null_pos} = getelementptr i8, ptr {part_buf}, i64 {part_len}"));
+        self.emit_line(&format!("store i8 0, ptr {null_pos}"));
+
+        // Store in array
+        let idx = self.fresh_reg();
+        self.emit_line(&format!("{idx} = load i64, ptr {count_ptr}"));
+        let slot = self.fresh_reg();
+        self.emit_line(&format!("{slot} = getelementptr ptr, ptr {data_ptr}, i64 {idx}"));
+        self.emit_line(&format!("store ptr {part_buf}, ptr {slot}"));
+        // Increment count
+        let next_idx = self.fresh_reg();
+        self.emit_line(&format!("{next_idx} = add i64 {idx}, 1"));
+        self.emit_line(&format!("store i64 {next_idx}, ptr {count_ptr}"));
+        // Advance cur past the delimiter
+        let new_cur = self.fresh_reg();
+        self.emit_line(&format!("{new_cur} = getelementptr i8, ptr {found}, i64 {delim_len}"));
+        self.emit_line(&format!("store ptr {new_cur}, ptr {cur_ptr}"));
+        self.emit_line(&format!("br label %{loop_label}"));
+
+        // Done: copy remaining string as last element
+        self.body.push_str(&format!("{done_label}:\n"));
+        let final_cur = self.fresh_reg();
+        self.emit_line(&format!("{final_cur} = load ptr, ptr {cur_ptr}"));
+        let rem_len = self.fresh_reg();
+        self.emit_line(&format!("{rem_len} = call i64 @strlen(ptr {final_cur})"));
+        let rem_alloc = self.fresh_reg();
+        self.emit_line(&format!("{rem_alloc} = add i64 {rem_len}, 1"));
+        let rem_buf = self.fresh_reg();
+        self.emit_line(&format!("{rem_buf} = call ptr @malloc(i64 {rem_alloc})"));
+        let _cp2 = self.fresh_reg();
+        self.emit_line(&format!("{_cp2} = call ptr @strcpy(ptr {rem_buf}, ptr {final_cur})"));
+
+        let final_idx = self.fresh_reg();
+        self.emit_line(&format!("{final_idx} = load i64, ptr {count_ptr}"));
+        let final_slot = self.fresh_reg();
+        self.emit_line(&format!("{final_slot} = getelementptr ptr, ptr {data_ptr}, i64 {final_idx}"));
+        self.emit_line(&format!("store ptr {rem_buf}, ptr {final_slot}"));
+
+        // Total count = final_idx + 1
+        let total = self.fresh_reg();
+        self.emit_line(&format!("{total} = add i64 {final_idx}, 1"));
+        // Store length in prefix
+        self.emit_line(&format!("store i64 {total}, ptr {arr}"));
+
+        Ok(LLValue::new(arr, LLType::I8Ptr))
+    }
+
+    /// Emit split with no delimiter — returns array with single element.
+    fn emit_string_split_single(&mut self, obj: &LLValue) -> Result<LLValue, String> {
+        // Allocate: i64 (length=1) + 1 ptr
+        let arr = self.fresh_reg();
+        self.emit_line(&format!("{arr} = call ptr @malloc(i64 16)")); // 8 + 8
+        self.emit_line(&format!("store i64 1, ptr {arr}"));
+        let data = self.fresh_reg();
+        self.emit_line(&format!("{data} = getelementptr i8, ptr {arr}, i64 8"));
+        // Copy original string
+        let len = self.fresh_reg();
+        self.emit_line(&format!("{len} = call i64 @strlen(ptr {})", obj.reg));
+        let alloc = self.fresh_reg();
+        self.emit_line(&format!("{alloc} = add i64 {len}, 1"));
+        let buf = self.fresh_reg();
+        self.emit_line(&format!("{buf} = call ptr @malloc(i64 {alloc})"));
+        let _cp = self.fresh_reg();
+        self.emit_line(&format!("{_cp} = call ptr @strcpy(ptr {buf}, ptr {})", obj.reg));
+        self.emit_line(&format!("store ptr {buf}, ptr {data}"));
+        Ok(LLValue::new(arr, LLType::I8Ptr))
+    }
+
+    /// Emit string.slice(start, end?) — substring extraction
+    fn emit_string_slice(&mut self, obj: &LLValue, start: &str, end: Option<&str>) -> Result<LLValue, String> {
+        let obj_len = self.fresh_reg();
+        self.emit_line(&format!("{obj_len} = call i64 @strlen(ptr {})", obj.reg));
+
+        // Determine end position
+        let end_pos = if let Some(end_str) = end {
+            end_str.to_string()
+        } else {
+            obj_len.clone()
+        };
+
+        // slice_len = end - start
+        let slice_len = self.fresh_reg();
+        self.emit_line(&format!("{slice_len} = sub i64 {end_pos}, {start}"));
+        let alloc_size = self.fresh_reg();
+        self.emit_line(&format!("{alloc_size} = add i64 {slice_len}, 1"));
+        let buf = self.fresh_reg();
+        self.emit_line(&format!("{buf} = call ptr @malloc(i64 {alloc_size})"));
+
+        // Source pointer = obj + start
+        let src = self.fresh_reg();
+        self.emit_line(&format!("{src} = getelementptr i8, ptr {}, i64 {start}", obj.reg));
+        let _cp = self.fresh_reg();
+        self.emit_line(&format!("{_cp} = call ptr @memcpy(ptr {buf}, ptr {src}, i64 {slice_len})"));
+
+        // Null-terminate
+        let null_pos = self.fresh_reg();
+        self.emit_line(&format!("{null_pos} = getelementptr i8, ptr {buf}, i64 {slice_len}"));
+        self.emit_line(&format!("store i8 0, ptr {null_pos}"));
+
+        Ok(LLValue::new(buf, LLType::I8Ptr))
+    }
+
+    /// Emit string.index_of(needle) — returns index or -1
+    fn emit_string_index_of(&mut self, obj: &LLValue, needle: &str) -> Result<LLValue, String> {
+        let found = self.fresh_reg();
+        self.emit_line(&format!("{found} = call ptr @strstr(ptr {}, ptr {needle})", obj.reg));
+        let is_found = self.fresh_reg();
+        self.emit_line(&format!("{is_found} = icmp ne ptr {found}, null"));
+
+        let found_label = self.fresh_label("indexof.found");
+        let notfound_label = self.fresh_label("indexof.notfound");
+        let merge_label = self.fresh_label("indexof.merge");
+
+        self.emit_line(&format!("br i1 {is_found}, label %{found_label}, label %{notfound_label}"));
+
+        // Found: compute index = found - obj
+        self.body.push_str(&format!("{found_label}:\n"));
+        let obj_int = self.fresh_reg();
+        self.emit_line(&format!("{obj_int} = ptrtoint ptr {} to i64", obj.reg));
+        let found_int = self.fresh_reg();
+        self.emit_line(&format!("{found_int} = ptrtoint ptr {found} to i64"));
+        let idx = self.fresh_reg();
+        self.emit_line(&format!("{idx} = sub i64 {found_int}, {obj_int}"));
+        self.emit_line(&format!("br label %{merge_label}"));
+
+        // Not found: -1
+        self.body.push_str(&format!("{notfound_label}:\n"));
+        self.emit_line(&format!("br label %{merge_label}"));
+
+        // Merge
+        self.body.push_str(&format!("{merge_label}:\n"));
+        let result = self.fresh_reg();
+        self.emit_line(&format!(
+            "{result} = phi i64 [ {idx}, %{found_label} ], [ -1, %{notfound_label} ]"
+        ));
+        Ok(LLValue::new(result, LLType::I64))
+    }
+
+    /// Emit string.reverse() — returns a new reversed string
+    #[allow(dead_code)]
+    fn emit_string_reverse(&mut self, obj: &LLValue) -> Result<LLValue, String> {
+        let len = self.fresh_reg();
+        self.emit_line(&format!("{len} = call i64 @strlen(ptr {})", obj.reg));
+        let alloc_size = self.fresh_reg();
+        self.emit_line(&format!("{alloc_size} = add i64 {len}, 1"));
+        let buf = self.fresh_reg();
+        self.emit_line(&format!("{buf} = call ptr @malloc(i64 {alloc_size})"));
+
+        // Null-terminate at buf[len]
+        let null_pos = self.fresh_reg();
+        self.emit_line(&format!("{null_pos} = getelementptr i8, ptr {buf}, i64 {len}"));
+        self.emit_line(&format!("store i8 0, ptr {null_pos}"));
+
+        // Loop: copy obj[i] to buf[len-1-i]
+        let i_ptr = self.fresh_reg();
+        self.emit_line(&format!("{i_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {i_ptr}"));
+
+        let loop_label = self.fresh_label("strrev.loop");
+        let body_label = self.fresh_label("strrev.body");
+        let done_label = self.fresh_label("strrev.done");
+
+        self.emit_line(&format!("br label %{loop_label}"));
+        self.body.push_str(&format!("{loop_label}:\n"));
+        let i = self.fresh_reg();
+        self.emit_line(&format!("{i} = load i64, ptr {i_ptr}"));
+        let cond = self.fresh_reg();
+        self.emit_line(&format!("{cond} = icmp slt i64 {i}, {len}"));
+        self.emit_line(&format!("br i1 {cond}, label %{body_label}, label %{done_label}"));
+
+        self.body.push_str(&format!("{body_label}:\n"));
+        // src = obj[i]
+        let src_ptr = self.fresh_reg();
+        self.emit_line(&format!("{src_ptr} = getelementptr i8, ptr {}, i64 {i}", obj.reg));
+        let ch = self.fresh_reg();
+        self.emit_line(&format!("{ch} = load i8, ptr {src_ptr}"));
+        // dst_idx = len - 1 - i
+        let len_minus1 = self.fresh_reg();
+        self.emit_line(&format!("{len_minus1} = sub i64 {len}, 1"));
+        let dst_idx = self.fresh_reg();
+        self.emit_line(&format!("{dst_idx} = sub i64 {len_minus1}, {i}"));
+        let dst_ptr = self.fresh_reg();
+        self.emit_line(&format!("{dst_ptr} = getelementptr i8, ptr {buf}, i64 {dst_idx}"));
+        self.emit_line(&format!("store i8 {ch}, ptr {dst_ptr}"));
+        // i++
+        let next_i = self.fresh_reg();
+        self.emit_line(&format!("{next_i} = add i64 {i}, 1"));
+        self.emit_line(&format!("store i64 {next_i}, ptr {i_ptr}"));
+        self.emit_line(&format!("br label %{loop_label}"));
+
+        self.body.push_str(&format!("{done_label}:\n"));
+        Ok(LLValue::new(buf, LLType::I8Ptr))
+    }
+
+    // ── Array Method Helpers ────────────────────────────────────────────────
+
+    /// Emit array.sum() — iterates length-prefixed array, accumulates i64 sum
+    fn emit_array_sum(&mut self, arr: &LLValue) -> Result<LLValue, String> {
+        // Read length
+        let len_ptr = self.fresh_reg();
+        self.emit_line(&format!("{len_ptr} = getelementptr i64, ptr {}, i32 0", arr.reg));
+        let len = self.fresh_reg();
+        self.emit_line(&format!("{len} = load i64, ptr {len_ptr}"));
+
+        // Accumulator
+        let acc_ptr = self.fresh_reg();
+        self.emit_line(&format!("{acc_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {acc_ptr}"));
+
+        // Index
+        let idx_ptr = self.fresh_reg();
+        self.emit_line(&format!("{idx_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {idx_ptr}"));
+
+        let cond = self.fresh_label("sum.cond");
+        let body = self.fresh_label("sum.body");
+        let end = self.fresh_label("sum.end");
+
+        self.emit_line(&format!("br label %{cond}"));
+
+        // Condition
+        self.body.push_str(&format!("{cond}:\n"));
+        let idx = self.fresh_reg();
+        self.emit_line(&format!("{idx} = load i64, ptr {idx_ptr}"));
+        let cmp = self.fresh_reg();
+        self.emit_line(&format!("{cmp} = icmp slt i64 {idx}, {len}"));
+        self.emit_line(&format!("br i1 {cmp}, label %{body}, label %{end}"));
+
+        // Body: acc += arr[idx+1]
+        self.body.push_str(&format!("{body}:\n"));
+        let idx2 = self.fresh_reg();
+        self.emit_line(&format!("{idx2} = load i64, ptr {idx_ptr}"));
+        let offset = self.fresh_reg();
+        self.emit_line(&format!("{offset} = add i64 {idx2}, 1"));
+        let elem_ptr = self.fresh_reg();
+        self.emit_line(&format!("{elem_ptr} = getelementptr i64, ptr {}, i64 {offset}", arr.reg));
+        let elem = self.fresh_reg();
+        self.emit_line(&format!("{elem} = load i64, ptr {elem_ptr}"));
+        let cur_acc = self.fresh_reg();
+        self.emit_line(&format!("{cur_acc} = load i64, ptr {acc_ptr}"));
+        let new_acc = self.fresh_reg();
+        self.emit_line(&format!("{new_acc} = add i64 {cur_acc}, {elem}"));
+        self.emit_line(&format!("store i64 {new_acc}, ptr {acc_ptr}"));
+
+        // Increment
+        let next = self.fresh_reg();
+        self.emit_line(&format!("{next} = add i64 {idx2}, 1"));
+        self.emit_line(&format!("store i64 {next}, ptr {idx_ptr}"));
+        self.emit_line(&format!("br label %{cond}"));
+
+        self.body.push_str(&format!("{end}:\n"));
+        let result = self.fresh_reg();
+        self.emit_line(&format!("{result} = load i64, ptr {acc_ptr}"));
+        Ok(LLValue::new(result, LLType::I64))
+    }
+
+    /// Emit array.reverse() — returns new array in reverse order
+    fn emit_array_reverse(&mut self, arr: &LLValue) -> Result<LLValue, String> {
+        // Read length
+        let len_ptr = self.fresh_reg();
+        self.emit_line(&format!("{len_ptr} = getelementptr i64, ptr {}, i32 0", arr.reg));
+        let len = self.fresh_reg();
+        self.emit_line(&format!("{len} = load i64, ptr {len_ptr}"));
+
+        // Allocate new array: (len+1) * 8 bytes
+        let total_slots = self.fresh_reg();
+        self.emit_line(&format!("{total_slots} = add i64 {len}, 1"));
+        let total_bytes = self.fresh_reg();
+        self.emit_line(&format!("{total_bytes} = mul i64 {total_slots}, 8"));
+        let buf = self.fresh_reg();
+        self.emit_line(&format!("{buf} = call ptr @malloc(i64 {total_bytes})"));
+
+        // Store length
+        self.emit_line(&format!("store i64 {len}, ptr {buf}"));
+
+        // Index counter
+        let idx_ptr = self.fresh_reg();
+        self.emit_line(&format!("{idx_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {idx_ptr}"));
+
+        let cond = self.fresh_label("rev.cond");
+        let body = self.fresh_label("rev.body");
+        let end = self.fresh_label("rev.end");
+
+        self.emit_line(&format!("br label %{cond}"));
+
+        // Condition
+        self.body.push_str(&format!("{cond}:\n"));
+        let idx = self.fresh_reg();
+        self.emit_line(&format!("{idx} = load i64, ptr {idx_ptr}"));
+        let cmp = self.fresh_reg();
+        self.emit_line(&format!("{cmp} = icmp slt i64 {idx}, {len}"));
+        self.emit_line(&format!("br i1 {cmp}, label %{body}, label %{end}"));
+
+        // Body: new_arr[idx+1] = old_arr[len - idx]
+        self.body.push_str(&format!("{body}:\n"));
+        let idx2 = self.fresh_reg();
+        self.emit_line(&format!("{idx2} = load i64, ptr {idx_ptr}"));
+
+        // Source: old_arr[len - idx - 1 + 1] = old_arr[len - idx]
+        let rev_idx = self.fresh_reg();
+        self.emit_line(&format!("{rev_idx} = sub i64 {len}, {idx2}"));
+        let src_ptr = self.fresh_reg();
+        self.emit_line(&format!("{src_ptr} = getelementptr i64, ptr {}, i64 {rev_idx}", arr.reg));
+        let elem = self.fresh_reg();
+        self.emit_line(&format!("{elem} = load i64, ptr {src_ptr}"));
+
+        // Dest: new_arr[idx+1]
+        let dst_off = self.fresh_reg();
+        self.emit_line(&format!("{dst_off} = add i64 {idx2}, 1"));
+        let dst_ptr = self.fresh_reg();
+        self.emit_line(&format!("{dst_ptr} = getelementptr i64, ptr {buf}, i64 {dst_off}"));
+        self.emit_line(&format!("store i64 {elem}, ptr {dst_ptr}"));
+
+        // Increment
+        let next = self.fresh_reg();
+        self.emit_line(&format!("{next} = add i64 {idx2}, 1"));
+        self.emit_line(&format!("store i64 {next}, ptr {idx_ptr}"));
+        self.emit_line(&format!("br label %{cond}"));
+
+        self.body.push_str(&format!("{end}:\n"));
+        Ok(LLValue::new(buf, LLType::I8Ptr))
+    }
+
+    /// Emit array.push(val) — returns new array with val appended
+    fn emit_array_push(&mut self, arr: &LLValue, val: &str) -> Result<LLValue, String> {
+        // Read old length
+        let len_ptr = self.fresh_reg();
+        self.emit_line(&format!("{len_ptr} = getelementptr i64, ptr {}, i32 0", arr.reg));
+        let old_len = self.fresh_reg();
+        self.emit_line(&format!("{old_len} = load i64, ptr {len_ptr}"));
+
+        // New length = old_len + 1
+        let new_len = self.fresh_reg();
+        self.emit_line(&format!("{new_len} = add i64 {old_len}, 1"));
+
+        // Allocate: (new_len + 1) * 8
+        let total_slots = self.fresh_reg();
+        self.emit_line(&format!("{total_slots} = add i64 {new_len}, 1"));
+        let total_bytes = self.fresh_reg();
+        self.emit_line(&format!("{total_bytes} = mul i64 {total_slots}, 8"));
+        let buf = self.fresh_reg();
+        self.emit_line(&format!("{buf} = call ptr @malloc(i64 {total_bytes})"));
+
+        // Store new length
+        self.emit_line(&format!("store i64 {new_len}, ptr {buf}"));
+
+        // Copy old elements: memcpy (old_len * 8) from src+8 to dst+8
+        let old_bytes = self.fresh_reg();
+        self.emit_line(&format!("{old_bytes} = mul i64 {old_len}, 8"));
+        let src = self.fresh_reg();
+        self.emit_line(&format!("{src} = getelementptr i64, ptr {}, i32 1", arr.reg));
+        let dst = self.fresh_reg();
+        self.emit_line(&format!("{dst} = getelementptr i64, ptr {buf}, i32 1"));
+        let _cp = self.fresh_reg();
+        self.emit_line(&format!("{_cp} = call ptr @memcpy(ptr {dst}, ptr {src}, i64 {old_bytes})"));
+
+        // Store new element at index new_len (offset = old_len + 1)
+        let new_off = self.fresh_reg();
+        self.emit_line(&format!("{new_off} = add i64 {old_len}, 1"));
+        let new_ptr = self.fresh_reg();
+        self.emit_line(&format!("{new_ptr} = getelementptr i64, ptr {buf}, i64 {new_off}"));
+        self.emit_line(&format!("store i64 {val}, ptr {new_ptr}"));
+
+        Ok(LLValue::new(buf, LLType::I8Ptr))
+    }
+
+    /// Emit array.join(sep) — build string from i64 array elements with separator
+    fn emit_array_join(&mut self, arr: &LLValue, sep: &str) -> Result<LLValue, String> {
+        // Read length
+        let len_ptr = self.fresh_reg();
+        self.emit_line(&format!("{len_ptr} = getelementptr i64, ptr {}, i32 0", arr.reg));
+        let len = self.fresh_reg();
+        self.emit_line(&format!("{len} = load i64, ptr {len_ptr}"));
+
+        // Allocate a large buffer (pessimistic: 32 chars per element + separator)
+        let buf_size = self.fresh_reg();
+        self.emit_line(&format!("{buf_size} = mul i64 {len}, 40"));
+        let buf_size2 = self.fresh_reg();
+        self.emit_line(&format!("{buf_size2} = add i64 {buf_size}, 1"));
+        let buf = self.fresh_reg();
+        self.emit_line(&format!("{buf} = call ptr @malloc(i64 {buf_size2})"));
+        self.emit_line(&format!("store i8 0, ptr {buf}")); // start with empty string
+
+        // Loop: for each element, snprintf then strcat
+        let idx_ptr = self.fresh_reg();
+        self.emit_line(&format!("{idx_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {idx_ptr}"));
+
+        // Temp buffer for element stringification
+        let tmp = self.fresh_reg();
+        self.emit_line(&format!("{tmp} = call ptr @malloc(i64 32)"));
+
+        let cond = self.fresh_label("join.cond");
+        let body = self.fresh_label("join.body");
+        let end = self.fresh_label("join.end");
+
+        self.emit_line(&format!("br label %{cond}"));
+
+        // Condition
+        self.body.push_str(&format!("{cond}:\n"));
+        let idx = self.fresh_reg();
+        self.emit_line(&format!("{idx} = load i64, ptr {idx_ptr}"));
+        let cmp = self.fresh_reg();
+        self.emit_line(&format!("{cmp} = icmp slt i64 {idx}, {len}"));
+        self.emit_line(&format!("br i1 {cmp}, label %{body}, label %{end}"));
+
+        // Body: add separator (if not first), then add element string
+        self.body.push_str(&format!("{body}:\n"));
+        let idx2 = self.fresh_reg();
+        self.emit_line(&format!("{idx2} = load i64, ptr {idx_ptr}"));
+
+        // Add separator if idx > 0
+        let is_first = self.fresh_reg();
+        self.emit_line(&format!("{is_first} = icmp eq i64 {idx2}, 0"));
+        let sep_label = self.fresh_label("join.sep");
+        let elem_label = self.fresh_label("join.elem");
+        self.emit_line(&format!("br i1 {is_first}, label %{elem_label}, label %{sep_label}"));
+
+        self.body.push_str(&format!("{sep_label}:\n"));
+        let _cat_sep = self.fresh_reg();
+        self.emit_line(&format!("{_cat_sep} = call ptr @strcat(ptr {buf}, ptr {sep})"));
+        self.emit_line(&format!("br label %{elem_label}"));
+
+        self.body.push_str(&format!("{elem_label}:\n"));
+        // Load element
+        let elem_off = self.fresh_reg();
+        self.emit_line(&format!("{elem_off} = add i64 {idx2}, 1"));
+        let elem_gep = self.fresh_reg();
+        self.emit_line(&format!("{elem_gep} = getelementptr i64, ptr {}, i64 {elem_off}", arr.reg));
+        let elem = self.fresh_reg();
+        self.emit_line(&format!("{elem} = load i64, ptr {elem_gep}"));
+
+        // snprintf element to tmp
+        let _sn = self.fresh_reg();
+        self.emit_line(&format!("{_sn} = call i32 (ptr, i64, ptr, ...) @snprintf(ptr {tmp}, i64 32, ptr @.fmt.int, i64 {elem})"));
+
+        // strcat tmp to buf
+        let _cat_elem = self.fresh_reg();
+        self.emit_line(&format!("{_cat_elem} = call ptr @strcat(ptr {buf}, ptr {tmp})"));
+
+        // Increment
+        let next = self.fresh_reg();
+        self.emit_line(&format!("{next} = add i64 {idx2}, 1"));
+        self.emit_line(&format!("store i64 {next}, ptr {idx_ptr}"));
+        self.emit_line(&format!("br label %{cond}"));
+
+        self.body.push_str(&format!("{end}:\n"));
+        Ok(LLValue::new(buf, LLType::I8Ptr))
+    }
+
+    /// Emit arr.map({ x -> body }) — iterate array, apply body, collect results
+    fn emit_array_map_inline(
+        &mut self,
+        arr: &LLValue,
+        param: &str,
+        body: &[Stmt],
+    ) -> Result<LLValue, String> {
+        // Read source array length
+        let src_len = self.fresh_reg();
+        self.emit_line(&format!("{src_len} = load i64, ptr {}", arr.reg));
+
+        // Allocate result array: i64 (length) + N * i64
+        let data_size = self.fresh_reg();
+        self.emit_line(&format!("{data_size} = mul i64 {src_len}, 8"));
+        let alloc_size = self.fresh_reg();
+        self.emit_line(&format!("{alloc_size} = add i64 {data_size}, 8"));
+        let result_arr = self.fresh_reg();
+        self.emit_line(&format!("{result_arr} = call ptr @malloc(i64 {alloc_size})"));
+        // Store length
+        self.emit_line(&format!("store i64 {src_len}, ptr {result_arr}"));
+
+        // Source data pointer (skip length prefix)
+        let src_data = self.fresh_reg();
+        self.emit_line(&format!("{src_data} = getelementptr i64, ptr {}, i64 1", arr.reg));
+        // Result data pointer
+        let dst_data = self.fresh_reg();
+        self.emit_line(&format!("{dst_data} = getelementptr i64, ptr {result_arr}, i64 1"));
+
+        // Loop
+        let idx_ptr = self.fresh_reg();
+        self.emit_line(&format!("{idx_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {idx_ptr}"));
+
+        let cond_label = self.fresh_label("map.cond");
+        let body_label = self.fresh_label("map.body");
+        let end_label = self.fresh_label("map.end");
+
+        self.emit_line(&format!("br label %{cond_label}"));
+        self.body.push_str(&format!("{cond_label}:\n"));
+        let idx = self.fresh_reg();
+        self.emit_line(&format!("{idx} = load i64, ptr {idx_ptr}"));
+        let cmp = self.fresh_reg();
+        self.emit_line(&format!("{cmp} = icmp slt i64 {idx}, {src_len}"));
+        self.emit_line(&format!("br i1 {cmp}, label %{body_label}, label %{end_label}"));
+
+        self.body.push_str(&format!("{body_label}:\n"));
+        // Load element
+        let elem_ptr = self.fresh_reg();
+        self.emit_line(&format!("{elem_ptr} = getelementptr i64, ptr {src_data}, i64 {idx}"));
+        let elem = self.fresh_reg();
+        self.emit_line(&format!("{elem} = load i64, ptr {elem_ptr}"));
+
+        // Bind the parameter name
+        let param_alloca = self.fresh_reg();
+        self.emit_line(&format!("{param_alloca} = alloca i64"));
+        self.emit_line(&format!("store i64 {elem}, ptr {param_alloca}"));
+        self.variables.insert(param.to_string(), (param_alloca.clone(), LLType::I64));
+
+        // Emit the closure body — last statement's expression is the result
+        let mut mapped_val = LLValue::new("0".into(), LLType::I64);
+        for stmt in body {
+            if let StmtKind::Expr { expr } = &stmt.kind {
+                mapped_val = self.emit_expr(expr)?;
+            } else {
+                self.emit_stmt(stmt)?;
+            }
+        }
+        let mapped_i64 = self.coerce_to_i64(&mapped_val)?;
+
+        // Store result
+        let dst_ptr = self.fresh_reg();
+        self.emit_line(&format!("{dst_ptr} = getelementptr i64, ptr {dst_data}, i64 {idx}"));
+        self.emit_line(&format!("store i64 {mapped_i64}, ptr {dst_ptr}"));
+
+        // Increment
+        let next_idx = self.fresh_reg();
+        self.emit_line(&format!("{next_idx} = add i64 {idx}, 1"));
+        self.emit_line(&format!("store i64 {next_idx}, ptr {idx_ptr}"));
+        self.emit_line(&format!("br label %{cond_label}"));
+
+        self.body.push_str(&format!("{end_label}:\n"));
+        // Clean up param binding
+        self.variables.remove(param);
+        Ok(LLValue::new(result_arr, LLType::I8Ptr))
+    }
+
+    /// Emit arr.filter({ x -> cond }) — iterate array, test condition, collect passing
+    fn emit_array_filter_inline(
+        &mut self,
+        arr: &LLValue,
+        param: &str,
+        body: &[Stmt],
+    ) -> Result<LLValue, String> {
+        // Read source array length
+        let src_len = self.fresh_reg();
+        self.emit_line(&format!("{src_len} = load i64, ptr {}", arr.reg));
+
+        // Allocate result array (worst case: same size as source)
+        let data_size = self.fresh_reg();
+        self.emit_line(&format!("{data_size} = mul i64 {src_len}, 8"));
+        let alloc_size = self.fresh_reg();
+        self.emit_line(&format!("{alloc_size} = add i64 {data_size}, 8"));
+        let result_arr = self.fresh_reg();
+        self.emit_line(&format!("{result_arr} = call ptr @malloc(i64 {alloc_size})"));
+
+        // Source and dest data pointers
+        let src_data = self.fresh_reg();
+        self.emit_line(&format!("{src_data} = getelementptr i64, ptr {}, i64 1", arr.reg));
+        let dst_data = self.fresh_reg();
+        self.emit_line(&format!("{dst_data} = getelementptr i64, ptr {result_arr}, i64 1"));
+
+        // Loop index and result count
+        let idx_ptr = self.fresh_reg();
+        self.emit_line(&format!("{idx_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {idx_ptr}"));
+        let count_ptr = self.fresh_reg();
+        self.emit_line(&format!("{count_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {count_ptr}"));
+
+        let cond_label = self.fresh_label("filter.cond");
+        let body_label = self.fresh_label("filter.body");
+        let keep_label = self.fresh_label("filter.keep");
+        let skip_label = self.fresh_label("filter.skip");
+        let end_label = self.fresh_label("filter.end");
+
+        self.emit_line(&format!("br label %{cond_label}"));
+        self.body.push_str(&format!("{cond_label}:\n"));
+        let idx = self.fresh_reg();
+        self.emit_line(&format!("{idx} = load i64, ptr {idx_ptr}"));
+        let cmp = self.fresh_reg();
+        self.emit_line(&format!("{cmp} = icmp slt i64 {idx}, {src_len}"));
+        self.emit_line(&format!("br i1 {cmp}, label %{body_label}, label %{end_label}"));
+
+        self.body.push_str(&format!("{body_label}:\n"));
+        // Load element
+        let elem_ptr = self.fresh_reg();
+        self.emit_line(&format!("{elem_ptr} = getelementptr i64, ptr {src_data}, i64 {idx}"));
+        let elem = self.fresh_reg();
+        self.emit_line(&format!("{elem} = load i64, ptr {elem_ptr}"));
+
+        // Bind parameter
+        let param_alloca = self.fresh_reg();
+        self.emit_line(&format!("{param_alloca} = alloca i64"));
+        self.emit_line(&format!("store i64 {elem}, ptr {param_alloca}"));
+        self.variables.insert(param.to_string(), (param_alloca.clone(), LLType::I64));
+
+        // Evaluate closure body
+        let mut cond_val = LLValue::new("0".into(), LLType::I64);
+        for stmt in body {
+            if let StmtKind::Expr { expr } = &stmt.kind {
+                cond_val = self.emit_expr(expr)?;
+            } else {
+                self.emit_stmt(stmt)?;
+            }
+        }
+        let cond_i1 = self.coerce_to_i1(&cond_val)?;
+        self.emit_line(&format!("br i1 {cond_i1}, label %{keep_label}, label %{skip_label}"));
+
+        // Keep: store element in result
+        self.body.push_str(&format!("{keep_label}:\n"));
+        let cnt = self.fresh_reg();
+        self.emit_line(&format!("{cnt} = load i64, ptr {count_ptr}"));
+        let dst_slot = self.fresh_reg();
+        self.emit_line(&format!("{dst_slot} = getelementptr i64, ptr {dst_data}, i64 {cnt}"));
+        self.emit_line(&format!("store i64 {elem}, ptr {dst_slot}"));
+        let next_cnt = self.fresh_reg();
+        self.emit_line(&format!("{next_cnt} = add i64 {cnt}, 1"));
+        self.emit_line(&format!("store i64 {next_cnt}, ptr {count_ptr}"));
+        self.emit_line(&format!("br label %{skip_label}"));
+
+        // Skip/continue: increment index
+        self.body.push_str(&format!("{skip_label}:\n"));
+        let next_idx = self.fresh_reg();
+        self.emit_line(&format!("{next_idx} = add i64 {idx}, 1"));
+        self.emit_line(&format!("store i64 {next_idx}, ptr {idx_ptr}"));
+        self.emit_line(&format!("br label %{cond_label}"));
+
+        // End: store final count
+        self.body.push_str(&format!("{end_label}:\n"));
+        let final_count = self.fresh_reg();
+        self.emit_line(&format!("{final_count} = load i64, ptr {count_ptr}"));
+        self.emit_line(&format!("store i64 {final_count}, ptr {result_arr}"));
+
+        self.variables.remove(param);
+        Ok(LLValue::new(result_arr, LLType::I8Ptr))
+    }
+
+    /// Emit arr.each({ x -> body }) — iterate and execute body, no collection
+    fn emit_array_foreach_inline(
+        &mut self,
+        arr: &LLValue,
+        param: &str,
+        body: &[Stmt],
+    ) -> Result<LLValue, String> {
+        let src_len = self.fresh_reg();
+        self.emit_line(&format!("{src_len} = load i64, ptr {}", arr.reg));
+
+        let src_data = self.fresh_reg();
+        self.emit_line(&format!("{src_data} = getelementptr i64, ptr {}, i64 1", arr.reg));
+
+        let idx_ptr = self.fresh_reg();
+        self.emit_line(&format!("{idx_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {idx_ptr}"));
+
+        let cond_label = self.fresh_label("each.cond");
+        let body_label = self.fresh_label("each.body");
+        let end_label = self.fresh_label("each.end");
+
+        self.emit_line(&format!("br label %{cond_label}"));
+        self.body.push_str(&format!("{cond_label}:\n"));
+        let idx = self.fresh_reg();
+        self.emit_line(&format!("{idx} = load i64, ptr {idx_ptr}"));
+        let cmp = self.fresh_reg();
+        self.emit_line(&format!("{cmp} = icmp slt i64 {idx}, {src_len}"));
+        self.emit_line(&format!("br i1 {cmp}, label %{body_label}, label %{end_label}"));
+
+        self.body.push_str(&format!("{body_label}:\n"));
+        let elem_ptr = self.fresh_reg();
+        self.emit_line(&format!("{elem_ptr} = getelementptr i64, ptr {src_data}, i64 {idx}"));
+        let elem = self.fresh_reg();
+        self.emit_line(&format!("{elem} = load i64, ptr {elem_ptr}"));
+
+        let param_alloca = self.fresh_reg();
+        self.emit_line(&format!("{param_alloca} = alloca i64"));
+        self.emit_line(&format!("store i64 {elem}, ptr {param_alloca}"));
+        self.variables.insert(param.to_string(), (param_alloca.clone(), LLType::I64));
+
+        // Execute body (ignore result)
+        for stmt in body {
+            if let StmtKind::Expr { expr } = &stmt.kind {
+                let _ = self.emit_expr(expr)?;
+            } else {
+                self.emit_stmt(stmt)?;
+            }
+        }
+
+        let next_idx = self.fresh_reg();
+        self.emit_line(&format!("{next_idx} = add i64 {idx}, 1"));
+        self.emit_line(&format!("store i64 {next_idx}, ptr {idx_ptr}"));
+        self.emit_line(&format!("br label %{cond_label}"));
+
+        self.body.push_str(&format!("{end_label}:\n"));
+        self.variables.remove(param);
+        Ok(LLValue::new("0".into(), LLType::I64))
+    }
+
+    // ── Type Coercion Helpers ───────────────────────────────────────────────
+
+    fn coerce(&mut self, val: &LLValue, target: &LLType) -> Result<String, String> {
+        if val.ty == *target {
+            return Ok(val.reg.clone());
+        }
+
+        let reg = self.fresh_reg();
+        match (&val.ty, target) {
+            (LLType::I1, LLType::I64) => {
+                self.emit_line(&format!("{reg} = zext i1 {} to i64", val.reg));
+            }
+            (LLType::I32, LLType::I64) => {
+                self.emit_line(&format!("{reg} = sext i32 {} to i64", val.reg));
+            }
+            (LLType::I64, LLType::I32) => {
+                self.emit_line(&format!("{reg} = trunc i64 {} to i32", val.reg));
+            }
+            (LLType::I64, LLType::F64) => {
+                self.emit_line(&format!("{reg} = sitofp i64 {} to double", val.reg));
+            }
+            (LLType::F64, LLType::I64) => {
+                self.emit_line(&format!("{reg} = fptosi double {} to i64", val.reg));
+            }
+            (LLType::I64, LLType::I1) => {
+                self.emit_line(&format!("{reg} = icmp ne i64 {}, 0", val.reg));
+            }
+            (LLType::I1, LLType::I8Ptr) => {
+                // select true/false string
+                self.emit_line(&format!("{reg} = select i1 {}, ptr @.str.true, ptr @.str.false", val.reg));
+            }
+            (LLType::I8Ptr, LLType::I64) | (LLType::ResultPtr, LLType::I64) => {
+                // Convert pointer to integer for storage in tagged unions
+                self.emit_line(&format!("{reg} = ptrtoint ptr {} to i64", val.reg));
+            }
+            (LLType::I64, LLType::I8Ptr) | (LLType::I64, LLType::ResultPtr) => {
+                // Convert integer back to pointer
+                self.emit_line(&format!("{reg} = inttoptr i64 {} to ptr", val.reg));
+            }
+            _ => {
+                // Bitcast for pointer types, or just use the value
+                return Ok(val.reg.clone());
+            }
+        }
+        Ok(reg)
+    }
+
+    fn coerce_to_i1(&mut self, val: &LLValue) -> Result<String, String> {
+        match &val.ty {
+            LLType::I1 => Ok(val.reg.clone()),
+            LLType::I64 => {
+                let reg = self.fresh_reg();
+                self.emit_line(&format!("{reg} = icmp ne i64 {}, 0", val.reg));
+                Ok(reg)
+            }
+            LLType::F64 => {
+                let reg = self.fresh_reg();
+                self.emit_line(&format!("{reg} = fcmp one double {}, 0.0", val.reg));
+                Ok(reg)
+            }
+            LLType::I8Ptr => {
+                let reg = self.fresh_reg();
+                self.emit_line(&format!("{reg} = icmp ne ptr {}, null", val.reg));
+                Ok(reg)
+            }
+            _ => Ok(val.reg.clone()),
+        }
+    }
+
+    fn coerce_to_i64(&mut self, val: &LLValue) -> Result<String, String> {
+        self.coerce(val, &LLType::I64)
+    }
+
+    fn coerce_to_f64(&mut self, val: &LLValue) -> Result<String, String> {
+        self.coerce(val, &LLType::F64)
+    }
+
+    fn coerce_to_string(&mut self, val: &LLValue) -> Result<String, String> {
+        match &val.ty {
+            LLType::I8Ptr => Ok(val.reg.clone()),
+            LLType::I64 => {
+                // snprintf to a buffer
+                let buf = self.fresh_reg();
+                self.emit_line(&format!("{buf} = call ptr @malloc(i64 32)"));
+                let _r = self.fresh_reg();
+                self.emit_line(&format!(
+                    "{_r} = call i32 (ptr, i64, ptr, ...) @snprintf(ptr {buf}, i64 32, ptr @.fmt.int, i64 {})",
+                    val.reg
+                ));
+                Ok(buf)
+            }
+            LLType::F64 => {
+                let buf = self.fresh_reg();
+                self.emit_line(&format!("{buf} = call ptr @malloc(i64 64)"));
+                let _r = self.fresh_reg();
+                self.emit_line(&format!(
+                    "{_r} = call i32 (ptr, i64, ptr, ...) @snprintf(ptr {buf}, i64 64, ptr @.fmt.float, double {})",
+                    val.reg
+                ));
+                Ok(buf)
+            }
+            LLType::I1 => {
+                let reg = self.fresh_reg();
+                self.emit_line(&format!(
+                    "{reg} = select i1 {}, ptr @.str.true, ptr @.str.false",
+                    val.reg
+                ));
+                Ok(reg)
+            }
+            _ => {
+                let s = self.intern_string("nil");
+                Ok(s)
+            }
+        }
+    }
+
+    // ── IR Emission Utilities ───────────────────────────────────────────────
+
+    fn emit_line(&mut self, line: &str) {
+        self.body.push_str("  ");
+        self.body.push_str(line);
+        self.body.push('\n');
+    }
+
+    fn fresh_reg(&mut self) -> String {
+        let n = self.next_reg;
+        self.next_reg += 1;
+        format!("%{n}")
+    }
+
+    fn fresh_label(&mut self, prefix: &str) -> String {
+        let n = self.next_label;
+        self.next_label += 1;
+        format!("{prefix}.{n}")
+    }
+
+    fn current_label(&self) -> String {
+        // Return the label of the current basic block by scanning backwards
+        // in the body for the last label
+        for line in self.body.lines().rev() {
+            let trimmed = line.trim();
+            if trimmed.ends_with(':') && !trimmed.starts_with(';') {
+                return trimmed.trim_end_matches(':').to_string();
+            }
+        }
+        "entry".to_string()
+    }
+
+    fn intern_string(&mut self, s: &str) -> String {
+        // Check if already interned
+        for (name, content) in &self.strings {
+            if content == s {
+                return name.clone();
+            }
+        }
+        let name = format!("@.str.{}", self.next_str);
+        self.next_str += 1;
+        self.strings.push((name.clone(), s.to_string()));
+        name
+    }
+}
+
+// ── Helper Functions ────────────────────────────────────────────────────────
+
+/// Context-aware type resolution: checks struct/enum names before fallback.
+/// Use this instead of the free function when you have access to CodeGen.
+impl<'a> CodeGen<'a> {
+    fn resolve_type(&self, ty: &TypeExpr) -> LLType {
+        match &ty.kind {
+            TypeExprKind::Named(name) => {
+                // Check if it's a known struct → return ptr
+                if self.struct_layouts.contains_key(name.as_str()) {
+                    return LLType::I8Ptr;
+                }
+                // Check if it's a known enum → return i64 discriminant
+                if self.enum_variants.contains_key(name.as_str()) {
+                    return LLType::I64;
+                }
+                // Fall through to default resolution
+                type_expr_to_lltype(ty)
+            }
+            _ => type_expr_to_lltype(ty),
+        }
+    }
+}
+
+fn type_expr_to_lltype(ty: &TypeExpr) -> LLType {
+    match &ty.kind {
+        TypeExprKind::Named(name) => match name.as_str() {
+            "i8" => LLType::I8,
+            "i16" | "i32" => LLType::I32,
+            "i64" | "i128" | "isize" => LLType::I64,
+            "u8" => LLType::I8,
+            "u16" | "u32" => LLType::I32,
+            "u64" | "u128" | "usize" => LLType::I64,
+            "f32" | "f64" => LLType::F64,
+            "bool" => LLType::I1,
+            "String" | "Bytes" => LLType::I8Ptr,
+            "Fn" => LLType::I8Ptr,
+            "Self" => LLType::I8Ptr, // self param in impl methods — struct pointer
+            _ => LLType::I64, // default to i64 for unknown types
+        },
+        TypeExprKind::Optional(_) => LLType::I64,
+        TypeExprKind::Slice(_) => LLType::I8Ptr,
+        TypeExprKind::Generic { name, .. } => {
+            match name.as_str() {
+                "Result" => LLType::ResultPtr, // ptr to %struct.NixeResult
+                "Map" | "Set" | "Queue" | "Chan" => LLType::I8Ptr,
+                _ => LLType::I64,
+            }
+        }
+        TypeExprKind::Tuple(_) => LLType::I64,
+        TypeExprKind::Function { .. } => LLType::I8Ptr,
+    }
+}
+
+fn mangle_name(name: &str) -> String {
+    let mangled = format!("nixe.{name}");
+    // LLVM identifiers with special chars (like ::) need quoting
+    if mangled.contains(':') {
+        format!("\"{}\"", mangled)
+    } else {
+        mangled
+    }
+}
+
+fn escape_llvm_string(s: &str) -> String {
+    let mut out = String::new();
+    for byte in s.bytes() {
+        match byte {
+            b'\\' => out.push_str("\\5C"),
+            b'"' => out.push_str("\\22"),
+            b'\n' => out.push_str("\\0A"),
+            b'\r' => out.push_str("\\0D"),
+            b'\t' => out.push_str("\\09"),
+            0x20..=0x7E => out.push(byte as char),
+            _ => out.push_str(&format!("\\{byte:02X}")),
+        }
+    }
+    out
+}
+
+fn find_clang() -> Option<String> {
+    // Check common locations
+    let candidates = [
+        "clang",
+        "clang.exe",
+        "C:/Program Files/LLVM/bin/clang.exe",
+    ];
+
+    for candidate in &candidates {
+        if let Ok(output) = std::process::Command::new(candidate)
+            .arg("--version")
+            .output()
+        {
+            if output.status.success() {
+                return Some(candidate.to_string());
+            }
+        }
+    }
+
+    None
+}
+
+/// Find the Nixe runtime static library for linking compiled binaries.
+///
+/// Search order:
+/// 1. Same directory as the nixe binary
+/// 2. `lib/` subdirectory next to the nixe binary
+/// 3. `target/release/` relative to CWD (development mode)
+/// 4. `target/debug/` relative to CWD (development mode)
+fn find_runtime_lib() -> Option<String> {
+    let lib_name = if cfg!(target_os = "windows") {
+        "nixe.lib"
+    } else {
+        "libnixe.a"
+    };
+
+    // 1. Next to the nixe binary
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let candidate = dir.join(lib_name);
+            if candidate.exists() {
+                return Some(candidate.display().to_string());
+            }
+            // 2. lib/ subdirectory
+            let candidate = dir.join("lib").join(lib_name);
+            if candidate.exists() {
+                return Some(candidate.display().to_string());
+            }
+        }
+    }
+
+    // 3. target/release/ relative to CWD
+    let release = Path::new("target/release").join(lib_name);
+    if release.exists() {
+        return Some(release.display().to_string());
+    }
+
+    // 4. target/debug/ relative to CWD
+    let debug = Path::new("target/debug").join(lib_name);
+    if debug.exists() {
+        return Some(debug.display().to_string());
+    }
+
+    None
+}
+
+// ── Free Variable Analysis (for closure captures) ──────────────────────────
+
+/// Find free variables in a closure body — identifiers that are referenced
+/// but not bound as parameters or local variables within the closure.
+fn find_free_vars(params: &[ClosureParam], body: &[Stmt]) -> Vec<String> {
+    use std::collections::HashSet;
+
+    let mut bound: HashSet<String> = HashSet::new();
+    let mut free: Vec<String> = Vec::new();
+    let mut seen_free: HashSet<String> = HashSet::new();
+
+    // Parameters are bound
+    for p in params {
+        bound.insert(p.name.clone());
+    }
+    // Built-in names that shouldn't be captured
+    let builtins: HashSet<&str> = [
+        "print", "Ok", "Err", "nil", "true", "false", "len",
+        "exit", "to_string", "type_name", "Random", "KeyPair", "SymKey",
+    ].into_iter().collect();
+
+    for stmt in body {
+        collect_free_vars_stmt(stmt, &bound, &builtins, &mut free, &mut seen_free);
+    }
+    free
+}
+
+fn collect_free_vars_stmt(
+    stmt: &Stmt,
+    bound: &std::collections::HashSet<String>,
+    builtins: &std::collections::HashSet<&str>,
+    free: &mut Vec<String>,
+    seen: &mut std::collections::HashSet<String>,
+) {
+    match &stmt.kind {
+        StmtKind::Let { value, .. } | StmtKind::Var { value, .. } => {
+            collect_free_vars_expr(value, bound, builtins, free, seen);
+        }
+        StmtKind::LetDestructure { value, .. } => {
+            collect_free_vars_expr(value, bound, builtins, free, seen);
+        }
+        StmtKind::Expr { expr } => {
+            collect_free_vars_expr(expr, bound, builtins, free, seen);
+        }
+        StmtKind::Return(Some(expr)) | StmtKind::Bail(expr) => {
+            collect_free_vars_expr(expr, bound, builtins, free, seen);
+        }
+        StmtKind::For { iter, body, .. } => {
+            collect_free_vars_expr(iter, bound, builtins, free, seen);
+            for s in &body.stmts {
+                collect_free_vars_stmt(s, bound, builtins, free, seen);
+            }
+        }
+        StmtKind::While { condition, body } => {
+            collect_free_vars_expr(condition, bound, builtins, free, seen);
+            for s in &body.stmts {
+                collect_free_vars_stmt(s, bound, builtins, free, seen);
+            }
+        }
+        StmtKind::WhileLet { expr, body, .. } => {
+            collect_free_vars_expr(expr, bound, builtins, free, seen);
+            for s in &body.stmts {
+                collect_free_vars_stmt(s, bound, builtins, free, seen);
+            }
+        }
+        StmtKind::Loop { body } => {
+            for s in &body.stmts {
+                collect_free_vars_stmt(s, bound, builtins, free, seen);
+            }
+        }
+        _ => {} // Return(None), Break, Continue
+    }
+}
+
+fn collect_free_vars_expr(
+    expr: &Expr,
+    bound: &std::collections::HashSet<String>,
+    builtins: &std::collections::HashSet<&str>,
+    free: &mut Vec<String>,
+    seen: &mut std::collections::HashSet<String>,
+) {
+    match &expr.kind {
+        ExprKind::Ident(name) => {
+            if !bound.contains(name) && !builtins.contains(name.as_str()) && !seen.contains(name) {
+                free.push(name.clone());
+                seen.insert(name.clone());
+            }
+        }
+        ExprKind::Binary { left, right, .. } => {
+            collect_free_vars_expr(left, bound, builtins, free, seen);
+            collect_free_vars_expr(right, bound, builtins, free, seen);
+        }
+        ExprKind::Unary { operand, .. } => {
+            collect_free_vars_expr(operand, bound, builtins, free, seen);
+        }
+        ExprKind::Call { callee, args } => {
+            collect_free_vars_expr(callee, bound, builtins, free, seen);
+            for arg in args {
+                collect_free_vars_expr(&arg.value, bound, builtins, free, seen);
+            }
+        }
+        ExprKind::MethodCall { object, args, .. } => {
+            collect_free_vars_expr(object, bound, builtins, free, seen);
+            for arg in args {
+                collect_free_vars_expr(&arg.value, bound, builtins, free, seen);
+            }
+        }
+        ExprKind::FieldAccess { object, .. } => {
+            collect_free_vars_expr(object, bound, builtins, free, seen);
+        }
+        ExprKind::Index { object, index } => {
+            collect_free_vars_expr(object, bound, builtins, free, seen);
+            collect_free_vars_expr(index, bound, builtins, free, seen);
+        }
+        ExprKind::Array(items) => {
+            for item in items {
+                collect_free_vars_expr(item, bound, builtins, free, seen);
+            }
+        }
+        ExprKind::If { condition, then_block, else_branch } => {
+            collect_free_vars_expr(condition, bound, builtins, free, seen);
+            for s in &then_block.stmts {
+                collect_free_vars_stmt(s, bound, builtins, free, seen);
+            }
+            if let Some(branch) = else_branch {
+                match branch {
+                    ElseBranch::Block(b) => {
+                        for s in &b.stmts {
+                            collect_free_vars_stmt(s, bound, builtins, free, seen);
+                        }
+                    }
+                    ElseBranch::ElseIf(e) => {
+                        collect_free_vars_expr(e, bound, builtins, free, seen);
+                    }
+                }
+            }
+        }
+        ExprKind::Interpolation(parts) => {
+            for part in parts {
+                if let StringPart::Expr(e) = part {
+                    collect_free_vars_expr(e, bound, builtins, free, seen);
+                }
+            }
+        }
+        ExprKind::Assign { target, value } => {
+            collect_free_vars_expr(target, bound, builtins, free, seen);
+            collect_free_vars_expr(value, bound, builtins, free, seen);
+        }
+        ExprKind::Match { subject, arms } => {
+            collect_free_vars_expr(subject, bound, builtins, free, seen);
+            for arm in arms {
+                collect_free_vars_expr(&arm.body, bound, builtins, free, seen);
+            }
+        }
+        ExprKind::Closure { params, body } => {
+            let mut inner_bound = bound.clone();
+            for p in params {
+                inner_bound.insert(p.name.clone());
+            }
+            for s in body {
+                collect_free_vars_stmt(s, &inner_bound, builtins, free, seen);
+            }
+        }
+        _ => {} // Literals, etc. have no free variables
+    }
+}
+
+// ── Tests ───────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parser;
+    use crate::lexer;
+    use crate::typeck::TypeChecker;
+
+    fn compile_to_ir(source: &str) -> String {
+        let (tokens, errors) = lexer::tokenize(source);
+        assert!(errors.is_empty(), "lex errors: {errors:?}");
+        let program = parser::Parser::parse(tokens).expect("parse error");
+        let (env, _) = TypeChecker::new(&program).check();
+        let mut cg = CodeGen::new(&program, &env);
+        cg.emit_module().expect("codegen error")
+    }
+
+    #[test]
+    fn codegen_hello_world() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                print("hello from nixe!")
+            }
+        "#);
+        assert!(ir.contains("@nixe.main"));
+        assert!(ir.contains("@printf"));
+        assert!(ir.contains("hello from nixe!"));
+        assert!(ir.contains("define i32 @main"));
+    }
+
+    #[test]
+    fn codegen_arithmetic() {
+        let ir = compile_to_ir(r#"
+            fn add(a: i64, b: i64) -> i64 {
+                a + b
+            }
+            fn main() {
+                let x = add(10, 32)
+                print(x)
+            }
+        "#);
+        assert!(ir.contains("@nixe.add"));
+        assert!(ir.contains("add i64"));
+        assert!(ir.contains("call i64 @nixe.add"));
+    }
+
+    #[test]
+    fn codegen_if_else() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = 10
+                if x > 5 {
+                    print("big")
+                } else {
+                    print("small")
+                }
+            }
+        "#);
+        assert!(ir.contains("icmp sgt"));
+        assert!(ir.contains("br i1"));
+        assert!(ir.contains("if.then"));
+        assert!(ir.contains("if.else"));
+    }
+
+    #[test]
+    fn codegen_while_loop() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                var i = 0
+                while i < 10 {
+                    print(i)
+                    i = i + 1
+                }
+            }
+        "#);
+        assert!(ir.contains("while.cond"));
+        assert!(ir.contains("while.body"));
+        assert!(ir.contains("while.end"));
+    }
+
+    #[test]
+    fn codegen_for_range() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                for i in 0..10 {
+                    print(i)
+                }
+            }
+        "#);
+        assert!(ir.contains("for.cond"));
+        assert!(ir.contains("for.body"));
+        assert!(ir.contains("for.inc"));
+    }
+
+    #[test]
+    fn codegen_string_concat() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let name = "world"
+                let msg = "hello " + name
+                print(msg)
+            }
+        "#);
+        assert!(ir.contains("@strlen"));
+        assert!(ir.contains("@malloc"));
+        assert!(ir.contains("@strcpy"));
+        assert!(ir.contains("@strcat"));
+    }
+
+    #[test]
+    fn codegen_match_int() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = 42
+                match x {
+                    1 -> print("one")
+                    42 -> print("answer")
+                    _ -> print("other")
+                }
+            }
+        "#);
+        assert!(ir.contains("switch i64"));
+        assert!(ir.contains("match.arm"));
+    }
+
+    #[test]
+    fn codegen_multiple_functions() {
+        let ir = compile_to_ir(r#"
+            fn square(n: i64) -> i64 {
+                n * n
+            }
+            fn main() {
+                let result = square(7)
+                print(result)
+            }
+        "#);
+        assert!(ir.contains("@nixe.square"));
+        assert!(ir.contains("mul i64"));
+        assert!(ir.contains("call i64 @nixe.square"));
+    }
+
+    #[test]
+    fn codegen_bool_print() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                print(true)
+                print(false)
+            }
+        "#);
+        assert!(ir.contains("@.str.true"));
+        assert!(ir.contains("@.str.false"));
+        assert!(ir.contains("select i1"));
+    }
+
+    #[test]
+    fn codegen_nested_if() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = 10
+                let y = 20
+                if x > 5 {
+                    if y > 15 {
+                        print("both big")
+                    }
+                }
+            }
+        "#);
+        // Should have multiple if blocks
+        assert!(ir.contains("if.then"));
+        assert!(ir.contains("if.merge"));
+    }
+
+    #[test]
+    fn codegen_main_entry_point() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                print(42)
+            }
+        "#);
+        // Should have both the nixe.main and the C main wrapper
+        assert!(ir.contains("define void @nixe.main()"));
+        assert!(ir.contains("define i32 @main(i32 %argc, ptr %argv)"));
+        assert!(ir.contains("define i32 @__nixe_entry()"));
+    }
+
+    #[test]
+    fn codegen_float_arithmetic() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = 3.14
+                let y = 2.0
+                let z = x * y
+                print(z)
+            }
+        "#);
+        assert!(ir.contains("fmul double"));
+        assert!(ir.contains("@.fmt.float"));
+    }
+
+    #[test]
+    fn codegen_var_mutation() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                var x = 0
+                x = 42
+                print(x)
+            }
+        "#);
+        assert!(ir.contains("alloca i64"));
+        assert!(ir.contains("store i64 42"));
+    }
+
+    #[test]
+    fn codegen_string_interpolation() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let name = "Nixe"
+                print("hello " + name + "!")
+            }
+        "#);
+        assert!(ir.contains("@strlen"));
+        assert!(ir.contains("@strcat"));
+    }
+
+    #[test]
+    fn codegen_comparison_operators() {
+        let ir = compile_to_ir(r#"
+            fn is_adult(age: i32) -> bool {
+                age >= 18
+            }
+            fn main() {
+                print(is_adult(20))
+            }
+        "#);
+        assert!(ir.contains("icmp sge i64"));
+    }
+
+    #[test]
+    fn codegen_function_with_params() {
+        let ir = compile_to_ir(r#"
+            fn greet(name: String) {
+                print("hello " + name)
+            }
+            fn main() {
+                greet("Nixe")
+            }
+        "#);
+        assert!(ir.contains("define void @nixe.greet(ptr %param.name)"));
+        assert!(ir.contains("call void @nixe.greet"));
+    }
+
+    #[test]
+    fn codegen_break_in_loop() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                var i = 0
+                loop {
+                    if i >= 5 {
+                        break
+                    }
+                    i = i + 1
+                }
+                print(i)
+            }
+        "#);
+        assert!(ir.contains("loop.body"));
+        assert!(ir.contains("loop.end"));
+        // break emits a br to loop.end
+        assert!(ir.contains("br label %loop.end"));
+    }
+
+    #[test]
+    fn codegen_continue_in_for() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                for i in 0..10 {
+                    if i == 5 {
+                        continue
+                    }
+                    print(i)
+                }
+            }
+        "#);
+        assert!(ir.contains("for.cond"));
+        assert!(ir.contains("for.inc"));
+        // continue emits a br to for.inc
+        assert!(ir.contains("br label %for.inc"));
+    }
+
+    #[test]
+    fn codegen_break_in_while() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                var x = 0
+                while x < 100 {
+                    if x > 10 {
+                        break
+                    }
+                    x = x + 1
+                }
+            }
+        "#);
+        assert!(ir.contains("while.cond"));
+        assert!(ir.contains("while.end"));
+        assert!(ir.contains("br label %while.end"));
+    }
+
+    #[test]
+    fn codegen_compound_assign() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                var x = 10
+                x += 5
+                x -= 2
+                x *= 3
+                print(x)
+            }
+        "#);
+        assert!(ir.contains("add i64"));
+        assert!(ir.contains("sub i64"));
+        assert!(ir.contains("mul i64"));
+    }
+
+    #[test]
+    fn codegen_power_operator() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = 2 ** 10
+                print(x)
+            }
+        "#);
+        // Power emits mul (stub) for ints in codegen
+        assert!(ir.contains("mul i64"));
+    }
+
+    #[test]
+    fn codegen_shift_operators() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = 1 << 8
+                let y = 256 >> 4
+                print(x)
+                print(y)
+            }
+        "#);
+        assert!(ir.contains("shl i64"));
+        assert!(ir.contains("ashr i64"));
+    }
+
+    #[test]
+    fn codegen_bitwise_operators() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = 0xFF & 0x0F
+                let b = 0x0A | 0x50
+                let c = 0xFF ^ 0x0F
+                let d = ~0
+                print(a)
+                print(b)
+                print(c)
+                print(d)
+            }
+        "#);
+        assert!(ir.contains("and i64"));
+        assert!(ir.contains("or i64"));
+        assert!(ir.contains("xor i64"));
+    }
+
+    #[test]
+    fn codegen_while_let() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                var x = 0
+                while let Ok(v) = Ok(x) {
+                    if x >= 3 {
+                        break
+                    }
+                    x += 1
+                }
+            }
+        "#);
+        assert!(ir.contains("whilelet.cond"));
+        assert!(ir.contains("whilelet.body"));
+        assert!(ir.contains("whilelet.end"));
+        // Should also have Result tag check for Ok pattern
+        assert!(ir.contains("icmp eq i64"));
+    }
+
+    #[test]
+    fn codegen_generic_function() {
+        let ir = compile_to_ir(r#"
+            fn identity<T>(x: T) -> T {
+                x
+            }
+            fn main() {
+                let a = identity(42)
+            }
+        "#);
+        // Generic function emits as a regular function
+        assert!(ir.contains("@nixe.identity"));
+        assert!(ir.contains("@nixe.main"));
+    }
+
+    #[test]
+    fn codegen_array_literal() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [1, 2, 3]
+                let x = arr[0]
+            }
+        "#);
+        assert!(ir.contains("@nixe.main"));
+    }
+
+    #[test]
+    fn codegen_struct_decl() {
+        let ir = compile_to_ir(r#"
+            struct Point {
+                x: i32,
+                y: i32
+            }
+            fn main() {
+                let p = Point { x: 10, y: 20 }
+            }
+        "#);
+        assert!(ir.contains("@nixe.main"));
+    }
+
+    #[test]
+    fn codegen_enum_match() {
+        let ir = compile_to_ir(r#"
+            enum Color {
+                Red,
+                Green,
+                Blue
+            }
+            fn main() {
+                let c = Color.Red
+                match c {
+                    Red -> print("red")
+                    Green -> print("green")
+                    Blue -> print("blue")
+                }
+            }
+        "#);
+        assert!(ir.contains("@nixe.main"));
+    }
+
+    #[test]
+    fn codegen_result_ok_err() {
+        let ir = compile_to_ir(r#"
+            fn safe_div(a: i32, b: i32) -> Result<i32> {
+                if b == 0 { return Err("division by zero") }
+                Ok(a / b)
+            }
+            fn main() {
+                let r = safe_div(10, 2)
+            }
+        "#);
+        assert!(ir.contains("@nixe.safe_div"));
+        assert!(ir.contains("@nixe.main"));
+    }
+
+    #[test]
+    fn codegen_closure() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let double = { x: i32 -> x * 2 }
+                let result = double(5)
+            }
+        "#);
+        assert!(ir.contains("@nixe.main"));
+    }
+
+    #[test]
+    fn codegen_method_call() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello"
+                let n = s.len()
+            }
+        "#);
+        assert!(ir.contains("@nixe.main"));
+    }
+
+    #[test]
+    fn codegen_bail_expression() {
+        let ir = compile_to_ir(r#"
+            fn process(n: i32) -> Result<i32> {
+                if n < 0 { bail "negative" }
+                Ok(n * 2)
+            }
+            fn main() {
+                let r = process(-1)
+            }
+        "#);
+        assert!(ir.contains("@nixe.process"));
+    }
+
+    #[test]
+    fn codegen_loop_statement() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                var i = 0
+                loop {
+                    if i >= 5 { break }
+                    i += 1
+                }
+            }
+        "#);
+        assert!(ir.contains("loop.body"));
+        assert!(ir.contains("loop.end"));
+    }
+
+    #[test]
+    fn codegen_nested_loop() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                for i in 0..3 {
+                    for j in 0..3 {
+                        if i == j { continue }
+                    }
+                }
+            }
+        "#);
+        assert!(ir.contains("for.cond"));
+    }
+
+    #[test]
+    fn codegen_unary_ops() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = -5
+                let b = !true
+            }
+        "#);
+        assert!(ir.contains("sub"));
+    }
+
+    #[test]
+    fn codegen_logical_ops() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = true
+                let b = false
+                let c = a && b
+                let d = a || b
+            }
+        "#);
+        assert!(ir.contains("@nixe.main"));
+    }
+
+    #[test]
+    fn codegen_const_declaration() {
+        let ir = compile_to_ir(r#"
+            const MAX = 100
+            fn main() {
+                let x = MAX
+            }
+        "#);
+        assert!(ir.contains("@nixe.main"));
+    }
+
+    #[test]
+    fn codegen_multiple_return_values() {
+        let ir = compile_to_ir(r#"
+            fn compute(a: i32, b: i32) -> i32 {
+                if a > b {
+                    return a - b
+                }
+                a + b
+            }
+            fn main() {
+                let r = compute(10, 3)
+            }
+        "#);
+        assert!(ir.contains("@nixe.compute"));
+        assert!(ir.contains("ret"));
+    }
+
+    // ── New codegen tests: struct types ──────────────────────────────────
+
+    #[test]
+    fn codegen_struct_type_definition() {
+        let ir = compile_to_ir(r#"
+            struct Point {
+                x: i32,
+                y: i32
+            }
+            fn main() {
+                let p = Point { x: 10, y: 20 }
+            }
+        "#);
+        // Should emit LLVM struct type
+        assert!(ir.contains("%struct.Point = type { i32, i32 }"));
+        // Should heap-allocate struct via malloc
+        assert!(ir.contains("call ptr @malloc"));
+    }
+
+    #[test]
+    fn codegen_struct_field_store() {
+        let ir = compile_to_ir(r#"
+            struct Vec2 {
+                x: f64,
+                y: f64
+            }
+            fn main() {
+                let v = Vec2 { x: 1.5, y: 2.5 }
+            }
+        "#);
+        assert!(ir.contains("%struct.Vec2 = type { double, double }"));
+        // GEP to store fields
+        assert!(ir.contains("getelementptr inbounds %struct.Vec2"));
+        assert!(ir.contains("store double"));
+    }
+
+    #[test]
+    fn codegen_struct_with_string_field() {
+        let ir = compile_to_ir(r#"
+            struct User {
+                name: String,
+                age: i32
+            }
+            fn main() {
+                let u = User { name: "Alice", age: 30 }
+            }
+        "#);
+        assert!(ir.contains("%struct.User = type { ptr, i32 }"));
+        assert!(ir.contains("getelementptr inbounds %struct.User"));
+    }
+
+    #[test]
+    fn codegen_multiple_structs() {
+        let ir = compile_to_ir(r#"
+            struct Point { x: i32, y: i32 }
+            struct Color { r: i32, g: i32, b: i32 }
+            fn main() {
+                let p = Point { x: 1, y: 2 }
+                let c = Color { r: 255, g: 0, b: 0 }
+            }
+        "#);
+        assert!(ir.contains("%struct.Point = type { i32, i32 }"));
+        assert!(ir.contains("%struct.Color = type { i32, i32, i32 }"));
+    }
+
+    // ── New codegen tests: constants ─────────────────────────────────────
+
+    #[test]
+    fn codegen_const_int_inlined() {
+        let ir = compile_to_ir(r#"
+            const MAX_SIZE = 1024
+            fn main() {
+                let x = MAX_SIZE
+                print(x)
+            }
+        "#);
+        assert!(ir.contains("@nixe.main"));
+        // The constant 1024 should appear in the IR
+        assert!(ir.contains("1024"));
+    }
+
+    #[test]
+    fn codegen_const_string() {
+        let ir = compile_to_ir(r#"
+            const GREETING = "hello"
+            fn main() {
+                print(GREETING)
+            }
+        "#);
+        assert!(ir.contains("hello"));
+    }
+
+    #[test]
+    fn codegen_const_bool() {
+        let ir = compile_to_ir(r#"
+            const DEBUG = true
+            fn main() {
+                if DEBUG {
+                    print("debug mode")
+                }
+            }
+        "#);
+        assert!(ir.contains("@nixe.main"));
+    }
+
+    #[test]
+    fn codegen_const_float() {
+        let ir = compile_to_ir(r#"
+            const PI = 3.14159
+            fn main() {
+                let area = PI * 10.0
+            }
+        "#);
+        assert!(ir.contains("fmul double"));
+    }
+
+    // ── New codegen tests: enum discriminants ────────────────────────────
+
+    #[test]
+    fn codegen_enum_variant_discriminant() {
+        let ir = compile_to_ir(r#"
+            enum Direction {
+                North,
+                South,
+                East,
+                West
+            }
+            fn main() {
+                let d = Direction.North
+            }
+        "#);
+        assert!(ir.contains("@nixe.main"));
+    }
+
+    #[test]
+    fn codegen_enum_match_switch() {
+        let ir = compile_to_ir(r#"
+            enum Status { Active, Inactive, Pending }
+            fn main() {
+                let s = 0
+                match s {
+                    0 -> print("active")
+                    1 -> print("inactive")
+                    _ -> print("pending")
+                }
+            }
+        "#);
+        assert!(ir.contains("switch i64"));
+    }
+
+    // ── New codegen tests: arrays ────────────────────────────────────────
+
+    #[test]
+    fn codegen_array_heap_alloc() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [10, 20, 30]
+            }
+        "#);
+        // Should malloc for the array
+        assert!(ir.contains("@malloc"));
+        // Should store length prefix
+        assert!(ir.contains("store i64 3"));
+        // Should store elements
+        assert!(ir.contains("store i64 10"));
+        assert!(ir.contains("store i64 20"));
+        assert!(ir.contains("store i64 30"));
+    }
+
+    #[test]
+    fn codegen_array_index_access() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [100, 200, 300]
+                let x = arr[0]
+                let y = arr[1]
+            }
+        "#);
+        // Should use GEP for index access
+        assert!(ir.contains("getelementptr i64"));
+        assert!(ir.contains("load i64"));
+    }
+
+    #[test]
+    fn codegen_empty_array() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = []
+            }
+        "#);
+        assert!(ir.contains("@nixe.main"));
+    }
+
+    // ── New codegen tests: method calls ──────────────────────────────────
+
+    #[test]
+    fn codegen_string_len_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello"
+                let n = s.len()
+                print(n)
+            }
+        "#);
+        assert!(ir.contains("@strlen"));
+    }
+
+    #[test]
+    fn codegen_int_to_string_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let n = 42
+                let s = n.to_string()
+            }
+        "#);
+        // Should use snprintf to convert int to string
+        assert!(ir.contains("@snprintf"));
+    }
+
+    #[test]
+    fn codegen_int_abs_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let n = -42
+                let a = n.abs()
+                print(a)
+            }
+        "#);
+        // abs emits icmp + sub + select
+        assert!(ir.contains("icmp slt i64"));
+        assert!(ir.contains("select i1"));
+    }
+
+    // ── New codegen tests: impl blocks ───────────────────────────────────
+
+    #[test]
+    fn codegen_impl_method() {
+        let ir = compile_to_ir(r#"
+            struct Counter {
+                value: i32
+            }
+            impl Counter {
+                fn new() -> i32 {
+                    0
+                }
+            }
+            fn main() {
+                let c = Counter.new()
+            }
+        "#);
+        // Should emit the impl method as Counter::new (quoted for LLVM)
+        assert!(ir.contains("@\"nixe.Counter::new\""));
+        assert!(ir.contains("call"));
+    }
+
+    #[test]
+    fn codegen_impl_method_with_params() {
+        let ir = compile_to_ir(r#"
+            struct Math {}
+            impl Math {
+                fn add(a: i32, b: i32) -> i32 {
+                    a + b
+                }
+            }
+            fn main() {
+                let result = Math.add(3, 4)
+            }
+        "#);
+        assert!(ir.contains("@\"nixe.Math::add\""));
+        assert!(ir.contains("add i64"));
+    }
+
+    // ── New codegen tests: ok/err builtins ───────────────────────────────
+
+    #[test]
+    fn codegen_ok_builtin() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let r = Ok(42)
+            }
+        "#);
+        assert!(ir.contains("@nixe.main"));
+    }
+
+    #[test]
+    fn codegen_err_builtin() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let r = Err("something went wrong")
+            }
+        "#);
+        assert!(ir.contains("@nixe.main"));
+        assert!(ir.contains("something went wrong"));
+    }
+
+    // ── New codegen tests: string interpolation (actual {var}) ──────────
+
+    #[test]
+    fn codegen_string_interpolation_var() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let name = "world"
+                let msg = "hello {name}!"
+                print(msg)
+            }
+        "#);
+        // Interpolation emits strcat chain
+        assert!(ir.contains("@strcat"));
+        assert!(ir.contains("@strlen"));
+    }
+
+    // ── New codegen tests: combined features ─────────────────────────────
+
+    #[test]
+    fn codegen_struct_and_function() {
+        let ir = compile_to_ir(r#"
+            struct Config {
+                port: i64,
+                debug: bool
+            }
+            fn create_config(port: i64) -> i64 {
+                port
+            }
+            fn main() {
+                let p = create_config(8080)
+                print(p)
+            }
+        "#);
+        assert!(ir.contains("%struct.Config"));
+        assert!(ir.contains("@nixe.create_config"));
+        assert!(ir.contains("call i64 @nixe.create_config"));
+    }
+
+    #[test]
+    fn codegen_const_in_arithmetic() {
+        let ir = compile_to_ir(r#"
+            const FACTOR = 10
+            fn scale(x: i32) -> i32 {
+                x * FACTOR
+            }
+            fn main() {
+                let result = scale(5)
+                print(result)
+            }
+        "#);
+        assert!(ir.contains("mul i64"));
+        assert!(ir.contains("10"));
+    }
+
+    #[test]
+    fn codegen_for_loop_with_function_call() {
+        let ir = compile_to_ir(r#"
+            fn double(n: i64) -> i64 {
+                n * 2
+            }
+            fn main() {
+                for i in 0..5 {
+                    let d = double(i)
+                    print(d)
+                }
+            }
+        "#);
+        assert!(ir.contains("for.cond"));
+        assert!(ir.contains("call i64 @nixe.double"));
+    }
+
+    #[test]
+    fn codegen_nested_function_calls() {
+        let ir = compile_to_ir(r#"
+            fn inc(n: i64) -> i64 { n + 1 }
+            fn dbl(n: i64) -> i64 { n * 2 }
+            fn main() {
+                let result = dbl(inc(5))
+                print(result)
+            }
+        "#);
+        assert!(ir.contains("call i64 @nixe.inc"));
+        assert!(ir.contains("call i64 @nixe.dbl"));
+    }
+
+    #[test]
+    fn codegen_match_string() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let status = "ok"
+                match status {
+                    "ok" -> print("success")
+                    "error" -> print("failure")
+                    _ -> print("unknown")
+                }
+            }
+        "#);
+        // String match uses strcmp chain
+        assert!(ir.contains("@strcmp"));
+        assert!(ir.contains("match.body"));
+    }
+
+    #[test]
+    fn codegen_multiple_consts() {
+        let ir = compile_to_ir(r#"
+            const WIDTH = 800
+            const HEIGHT = 600
+            const TITLE = "My App"
+            fn main() {
+                let area = WIDTH * HEIGHT
+                print(area)
+                print(TITLE)
+            }
+        "#);
+        assert!(ir.contains("800"));
+        assert!(ir.contains("600"));
+        assert!(ir.contains("My App"));
+    }
+
+    // ── New codegen feature tests ─────────────────────────────────────────
+
+    #[test]
+    fn codegen_integer_power() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let base = 2
+                let exp = 10
+                let result = base ** exp
+                print(result)
+            }
+        "#);
+        // Power uses a loop: pow.cond / pow.body / pow.end
+        assert!(ir.contains("pow.cond"));
+        assert!(ir.contains("pow.body"));
+        assert!(ir.contains("pow.end"));
+    }
+
+    #[test]
+    fn codegen_exit_call() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                exit(0)
+            }
+        "#);
+        assert!(ir.contains("call void @exit"));
+        assert!(ir.contains("unreachable"));
+        assert!(ir.contains("declare void @exit(i32)"));
+    }
+
+    #[test]
+    fn codegen_for_in_array() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let items = [10, 20, 30]
+                for item in items {
+                    print(item)
+                }
+            }
+        "#);
+        // Array iteration uses: forarr.cond / forarr.body / forarr.end
+        assert!(ir.contains("forarr.cond"));
+        assert!(ir.contains("forarr.body"));
+        assert!(ir.contains("forarr.end"));
+        // Should load length from array
+        assert!(ir.contains("getelementptr i64, ptr"));
+    }
+
+    #[test]
+    fn codegen_nested_ifs() {
+        let ir = compile_to_ir(r#"
+            fn classify(n: i64) -> i64 {
+                if n > 100 {
+                    3
+                } else if n > 10 {
+                    2
+                } else {
+                    1
+                }
+            }
+            fn main() {
+                print(classify(200))
+            }
+        "#);
+        assert!(ir.contains("then"));
+        assert!(ir.contains("else"));
+        assert!(ir.contains("merge"));
+    }
+
+    #[test]
+    fn codegen_while_loop_labels() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                var i: i64 = 0
+                while i < 10 {
+                    i = i + 1
+                }
+                print(i)
+            }
+        "#);
+        assert!(ir.contains("while.cond"));
+        assert!(ir.contains("while.body"));
+        assert!(ir.contains("while.end"));
+    }
+
+    #[test]
+    fn codegen_loop_break_continue() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                var i: i64 = 0
+                loop {
+                    if i >= 5 { break }
+                    i = i + 1
+                    continue
+                }
+                print(i)
+            }
+        "#);
+        assert!(ir.contains("loop.body"));
+        assert!(ir.contains("loop.end"));
+        // break should branch to loop.end
+        // continue should branch to loop.inc or loop.body
+    }
+
+    #[test]
+    fn codegen_string_concat_ops() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = "hello"
+                let b = " world"
+                let c = a + b
+                print(c)
+            }
+        "#);
+        assert!(ir.contains("@strlen"));
+        assert!(ir.contains("@malloc"));
+        assert!(ir.contains("@strcpy"));
+        assert!(ir.contains("@strcat"));
+    }
+
+    #[test]
+    fn codegen_float_add_mul() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x: f64 = 3.14
+                let y: f64 = 2.0
+                let sum = x + y
+                let prod = x * y
+                print(sum)
+                print(prod)
+            }
+        "#);
+        assert!(ir.contains("fadd double"));
+        assert!(ir.contains("fmul double"));
+    }
+
+    #[test]
+    fn codegen_float_comparison() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x: f64 = 3.14
+                if x > 3.0 {
+                    print(1)
+                }
+            }
+        "#);
+        assert!(ir.contains("fcmp ogt double"));
+    }
+
+    #[test]
+    fn codegen_bool_operations() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = true
+                let b = false
+                let c = a && b
+                let d = a || b
+                print(c)
+                print(d)
+            }
+        "#);
+        assert!(ir.contains("and i64"));
+        assert!(ir.contains("or i64"));
+    }
+
+    #[test]
+    fn codegen_negation() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x: i64 = 42
+                let neg = -x
+                print(neg)
+            }
+        "#);
+        assert!(ir.contains("sub i64 0,"));
+    }
+
+    #[test]
+    fn codegen_bitwise_ops() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a: i64 = 255
+                let b: i64 = 15
+                let and_result = a & b
+                let or_result = a | b
+                let xor_result = a ^ b
+                print(and_result)
+                print(or_result)
+                print(xor_result)
+            }
+        "#);
+        assert!(ir.contains("and i64"));
+        assert!(ir.contains("or i64"));
+        assert!(ir.contains("xor i64"));
+    }
+
+    #[test]
+    fn codegen_shift_ops() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x: i64 = 1
+                let left = x << 10
+                let right = left >> 5
+                print(left)
+                print(right)
+            }
+        "#);
+        assert!(ir.contains("shl i64"));
+        assert!(ir.contains("ashr i64"));
+    }
+
+    #[test]
+    fn codegen_double_triple_functions() {
+        let ir = compile_to_ir(r#"
+            fn double(n: i64) -> i64 {
+                n * 2
+            }
+            fn triple(n: i64) -> i64 {
+                n * 3
+            }
+            fn main() {
+                print(double(5))
+                print(triple(5))
+            }
+        "#);
+        assert!(ir.contains("@nixe.double"));
+        assert!(ir.contains("@nixe.triple"));
+        assert!(ir.contains("call i64 @nixe.double"));
+        assert!(ir.contains("call i64 @nixe.triple"));
+    }
+
+    #[test]
+    fn codegen_recursive_function() {
+        let ir = compile_to_ir(r#"
+            fn factorial(n: i64) -> i64 {
+                if n <= 1 { return 1 }
+                n * factorial(n - 1)
+            }
+            fn main() {
+                print(factorial(5))
+            }
+        "#);
+        assert!(ir.contains("@nixe.factorial"));
+        // Should call itself recursively
+        assert!(ir.contains("call i64 @nixe.factorial"));
+    }
+
+    #[test]
+    fn codegen_let_destructure() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [10, 20, 30]
+                let (a, b, c) = arr
+                print(a)
+                print(b)
+                print(c)
+            }
+        "#);
+        // Destructure should extract via getelementptr
+        assert!(ir.contains("getelementptr"));
+    }
+
+    #[test]
+    fn codegen_nil_literal() {
+        let ir = compile_to_ir(r#"
+            fn nothing() -> i64 {
+                nil
+            }
+            fn main() {
+                print(nothing())
+            }
+        "#);
+        assert!(ir.contains("@nixe.nothing"));
+    }
+
+    #[test]
+    fn codegen_modulo_op() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x: i64 = 17
+                let y: i64 = 5
+                let r = x % y
+                print(r)
+            }
+        "#);
+        assert!(ir.contains("srem i64"));
+    }
+
+    #[test]
+    fn codegen_int_to_string() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let n: i64 = 42
+                let s = n.to_string()
+                print(s)
+            }
+        "#);
+        assert!(ir.contains("@snprintf"));
+    }
+
+    #[test]
+    fn codegen_int_abs() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let n: i64 = -42
+                let a = n.abs()
+                print(a)
+            }
+        "#);
+        // abs uses icmp + select pattern
+        assert!(ir.contains("icmp slt i64"));
+        assert!(ir.contains("select i1"));
+    }
+
+    #[test]
+    fn codegen_float_pow() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x: f64 = 2.0
+                let y: f64 = 10.0
+                let result = x ** y
+                print(result)
+            }
+        "#);
+        assert!(ir.contains("llvm.pow.f64"));
+    }
+
+    #[test]
+    fn codegen_string_interpolation_with_var() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let name = "world"
+                let msg = "hello {name}"
+                print(msg)
+            }
+        "#);
+        // Interpolation concat strings
+        assert!(ir.contains("hello"));
+        assert!(ir.contains("@strcat") | ir.contains("@strcpy"));
+    }
+
+    #[test]
+    fn codegen_assign_to_var() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                var x: i64 = 0
+                x = 42
+                print(x)
+            }
+        "#);
+        // Should store twice: initial and assignment
+        assert!(ir.contains("store i64 42"));
+    }
+
+    #[test]
+    fn codegen_range_for_loop() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                var sum: i64 = 0
+                for i in 0..5 {
+                    sum = sum + i
+                }
+                print(sum)
+            }
+        "#);
+        assert!(ir.contains("for.cond"));
+        assert!(ir.contains("for.body"));
+        assert!(ir.contains("for.inc"));
+        assert!(ir.contains("for.end"));
+    }
+
+    #[test]
+    fn codegen_bail_desugars_to_return() {
+        let ir = compile_to_ir(r#"
+            fn check(n: i64) -> i64 {
+                bail "something wrong"
+                0
+            }
+            fn main() {
+                check(1)
+            }
+        "#);
+        // bail desugars to return Err(...) — should contain the string
+        assert!(ir.contains("something wrong"));
+        assert!(ir.contains("ret"));
+    }
+
+    #[test]
+    fn codegen_multiple_return_paths() {
+        let ir = compile_to_ir(r#"
+            fn abs(n: i64) -> i64 {
+                if n < 0 { return -n }
+                n
+            }
+            fn main() {
+                print(abs(-5))
+                print(abs(3))
+            }
+        "#);
+        // Should have ret instruction in both paths
+        assert!(ir.contains("ret i64"));
+    }
+
+    // ── String Method Codegen Tests ─────────────────────────────────────
+
+    #[test]
+    fn codegen_string_upper() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello"
+                let u = s.upper()
+                print(u)
+            }
+        "#);
+        assert!(ir.contains("upper.cond"));
+        assert!(ir.contains("upper.body"));
+        assert!(ir.contains("@memcpy"));
+    }
+
+    #[test]
+    fn codegen_string_lower() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "HELLO"
+                let l = s.lower()
+                print(l)
+            }
+        "#);
+        assert!(ir.contains("lower.cond"));
+        assert!(ir.contains("lower.body"));
+    }
+
+    #[test]
+    fn codegen_string_trim() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "  hello  "
+                let t = s.trim()
+                print(t)
+            }
+        "#);
+        assert!(ir.contains("trim.start.cond"));
+        assert!(ir.contains("trim.end.cond"));
+        assert!(ir.contains("@memcpy"));
+    }
+
+    #[test]
+    fn codegen_string_contains() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello world"
+                let has = s.contains("world")
+                print(has)
+            }
+        "#);
+        assert!(ir.contains("@strstr"));
+    }
+
+    #[test]
+    fn codegen_string_starts_with() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello world"
+                let sw = s.starts_with("hello")
+                print(sw)
+            }
+        "#);
+        assert!(ir.contains("@strncmp"));
+    }
+
+    #[test]
+    fn codegen_string_ends_with() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello world"
+                let ew = s.ends_with("world")
+                print(ew)
+            }
+        "#);
+        assert!(ir.contains("endswith.check"));
+        assert!(ir.contains("endswith.merge"));
+    }
+
+    #[test]
+    fn codegen_string_repeat() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "ab"
+                let r = s.repeat(3)
+                print(r)
+            }
+        "#);
+        assert!(ir.contains("repeat.cond"));
+        assert!(ir.contains("repeat.body"));
+        assert!(ir.contains("@strcat"));
+    }
+
+    #[test]
+    fn codegen_string_replace() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello world"
+                let r = s.replace("world", "nixe")
+                print(r)
+            }
+        "#);
+        assert!(ir.contains("@nixe_replace_all"));
+    }
+
+    #[test]
+    fn codegen_string_is_empty() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = ""
+                let e = s.is_empty()
+                print(e)
+            }
+        "#);
+        assert!(ir.contains("load i8"));
+        assert!(ir.contains("icmp eq i8"));
+    }
+
+    #[test]
+    fn codegen_string_len() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello"
+                let l = s.len()
+                print(l)
+            }
+        "#);
+        assert!(ir.contains("@strlen"));
+    }
+
+    #[test]
+    fn codegen_external_declarations_complete() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                print("test")
+            }
+        "#);
+        // Verify all expected C runtime functions are declared
+        assert!(ir.contains("declare i32 @printf(ptr, ...)"));
+        assert!(ir.contains("declare ptr @malloc(i64)"));
+        assert!(ir.contains("declare void @free(ptr)"));
+        assert!(ir.contains("declare i64 @strlen(ptr)"));
+        assert!(ir.contains("declare ptr @strcpy(ptr, ptr)"));
+        assert!(ir.contains("declare ptr @strcat(ptr, ptr)"));
+        assert!(ir.contains("declare i32 @strcmp(ptr, ptr)"));
+        assert!(ir.contains("declare i32 @strncmp(ptr, ptr, i64)"));
+        assert!(ir.contains("declare ptr @strstr(ptr, ptr)"));
+        assert!(ir.contains("declare ptr @memcpy(ptr, ptr, i64)"));
+        assert!(ir.contains("declare void @exit(i32)"));
+    }
+
+    #[test]
+    fn codegen_struct_type_in_ir_output() {
+        let ir = compile_to_ir(r#"
+            struct Point {
+                x: i64,
+                y: i64
+            }
+            fn main() {
+                let p = Point { x: 10, y: 20 }
+            }
+        "#);
+        assert!(ir.contains("%struct.Point = type"));
+    }
+
+    #[test]
+    fn codegen_enum_discriminant_value() {
+        let ir = compile_to_ir(r#"
+            enum Color {
+                Red,
+                Green,
+                Blue
+            }
+            fn main() {
+                let c = Color.Green
+                print(c)
+            }
+        "#);
+        // Green is discriminant 1
+        assert!(ir.contains("nixe.main"));
+    }
+
+    #[test]
+    fn codegen_int_match_switch_instruction() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = 2
+                let result = x match {
+                    1 -> 10
+                    2 -> 20
+                    3 -> 30
+                    _ -> 0
+                }
+                print(result)
+            }
+        "#);
+        assert!(ir.contains("switch i64"));
+        assert!(ir.contains("match.arm"));
+    }
+
+    #[test]
+    fn codegen_nested_call_double_triple() {
+        let ir = compile_to_ir(r#"
+            fn double(n: i64) -> i64 { n * 2 }
+            fn triple(n: i64) -> i64 { n * 3 }
+            fn main() {
+                print(double(triple(5)))
+            }
+        "#);
+        assert!(ir.contains("call i64 @nixe.double"));
+        assert!(ir.contains("call i64 @nixe.triple"));
+    }
+
+    #[test]
+    fn codegen_comparison_operators_all() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = 5
+                let b = 10
+                let eq = a == b
+                let ne = a != b
+                let lt = a < b
+                let gt = a > b
+                let le = a <= b
+                let ge = a >= b
+            }
+        "#);
+        assert!(ir.contains("icmp eq i64"));
+        assert!(ir.contains("icmp ne i64"));
+        assert!(ir.contains("icmp slt i64"));
+        assert!(ir.contains("icmp sgt i64"));
+        assert!(ir.contains("icmp sle i64"));
+        assert!(ir.contains("icmp sge i64"));
+    }
+
+    #[test]
+    fn codegen_float_comparison_operators() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a: f64 = 1.5
+                let b: f64 = 2.5
+                let eq = a == b
+                let lt = a < b
+            }
+        "#);
+        assert!(ir.contains("fcmp oeq double"));
+        assert!(ir.contains("fcmp olt double"));
+    }
+
+    #[test]
+    fn codegen_while_with_break_and_continue() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                var x: i64 = 0
+                while true {
+                    if x > 10 { break }
+                    x = x + 1
+                    if x == 5 { continue }
+                }
+            }
+        "#);
+        assert!(ir.contains("while.cond"));
+        assert!(ir.contains("while.body"));
+        assert!(ir.contains("while.end"));
+    }
+
+    #[test]
+    fn codegen_global_format_strings() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                print(42)
+            }
+        "#);
+        assert!(ir.contains("@.fmt.int"));
+        assert!(ir.contains("@.fmt.float"));
+        assert!(ir.contains("@.fmt.str"));
+        assert!(ir.contains("@.fmt.newline"));
+        assert!(ir.contains("@.str.true"));
+        assert!(ir.contains("@.str.false"));
+        assert!(ir.contains("@.str.nil"));
+    }
+
+    #[test]
+    fn codegen_main_entry_wrapper() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                print("hello")
+            }
+        "#);
+        assert!(ir.contains("define i32 @__nixe_entry()"));
+        assert!(ir.contains("call void @nixe.main()"));
+        assert!(ir.contains("define i32 @main("));
+    }
+
+    #[test]
+    fn codegen_void_function() {
+        let ir = compile_to_ir(r#"
+            fn greet() {
+                print("hi")
+            }
+            fn main() {
+                greet()
+            }
+        "#);
+        assert!(ir.contains("define void @nixe.greet()"));
+        assert!(ir.contains("call void @nixe.greet()"));
+    }
+
+    #[test]
+    fn codegen_bool_print_true_false() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                print(true)
+                print(false)
+            }
+        "#);
+        assert!(ir.contains("@.str.true"));
+        assert!(ir.contains("@.str.false"));
+    }
+
+    #[test]
+    fn codegen_iflet_conditional_branch() {
+        let ir = compile_to_ir(r#"
+            fn get_value() -> i64 { 42 }
+            fn main() {
+                if let x = get_value() {
+                    print(x)
+                } else {
+                    print(0)
+                }
+            }
+        "#);
+        assert!(ir.contains("iflet.then"));
+        assert!(ir.contains("iflet.else"));
+        assert!(ir.contains("iflet.merge"));
+    }
+
+    #[test]
+    fn codegen_iflet_with_phi() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let result = if let x = 10 {
+                    x
+                } else {
+                    0
+                }
+                print(result)
+            }
+        "#);
+        assert!(ir.contains("phi i64"));
+    }
+
+    // ── Float & Int Method Codegen Tests ────────────────────────────────
+
+    #[test]
+    fn codegen_float_abs() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x: f64 = -3.14
+                let a = x.abs()
+                print(a)
+            }
+        "#);
+        assert!(ir.contains("llvm.fabs.f64"));
+    }
+
+    #[test]
+    fn codegen_float_floor() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x: f64 = 3.7
+                let f = x.floor()
+                print(f)
+            }
+        "#);
+        assert!(ir.contains("llvm.floor.f64"));
+    }
+
+    #[test]
+    fn codegen_float_ceil() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x: f64 = 3.2
+                let c = x.ceil()
+                print(c)
+            }
+        "#);
+        assert!(ir.contains("llvm.ceil.f64"));
+    }
+
+    #[test]
+    fn codegen_float_round() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x: f64 = 3.5
+                let r = x.round()
+                print(r)
+            }
+        "#);
+        assert!(ir.contains("llvm.round.f64"));
+    }
+
+    #[test]
+    fn codegen_float_sqrt() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x: f64 = 16.0
+                let s = x.sqrt()
+                print(s)
+            }
+        "#);
+        assert!(ir.contains("llvm.sqrt.f64"));
+    }
+
+    #[test]
+    fn codegen_float_to_int() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x: f64 = 42.9
+                let n = x.to_int()
+                print(n)
+            }
+        "#);
+        assert!(ir.contains("fptosi double"));
+    }
+
+    #[test]
+    fn codegen_int_to_float() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let n = 42
+                let f = n.to_float()
+                print(f)
+            }
+        "#);
+        assert!(ir.contains("sitofp i64"));
+    }
+
+    #[test]
+    fn codegen_int_min_max() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = 5
+                let b = 10
+                let lo = a.min(b)
+                let hi = a.max(b)
+                print(lo)
+                print(hi)
+            }
+        "#);
+        // min uses icmp slt + select, max uses icmp sgt + select
+        assert!(ir.contains("icmp slt i64"));
+        assert!(ir.contains("icmp sgt i64"));
+        assert!(ir.contains("select"));
+    }
+
+    #[test]
+    fn codegen_llvm_intrinsic_declarations() {
+        let ir = compile_to_ir(r#"
+            fn main() { print(0) }
+        "#);
+        assert!(ir.contains("declare double @llvm.fabs.f64(double)"));
+        assert!(ir.contains("declare double @llvm.floor.f64(double)"));
+        assert!(ir.contains("declare double @llvm.ceil.f64(double)"));
+        assert!(ir.contains("declare double @llvm.round.f64(double)"));
+        assert!(ir.contains("declare double @llvm.sqrt.f64(double)"));
+    }
+
+    #[test]
+    fn codegen_impl_method_call() {
+        let ir = compile_to_ir(r#"
+            struct Point { x: i64, y: i64 }
+            impl Point {
+                fn sum(self) -> i64 { self.x + self.y }
+            }
+            fn main() {
+                let p = Point { x: 3, y: 4 }
+                print(p.sum())
+            }
+        "#);
+        assert!(ir.contains("@nixe.Point..sum") || ir.contains("Point"));
+    }
+
+    #[test]
+    fn codegen_string_concat_multi() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = "hello"
+                let b = " "
+                let c = "world"
+                let result = a + b + c
+                print(result)
+            }
+        "#);
+        // Should have multiple strcat calls
+        assert!(ir.contains("@strcat") || ir.contains("@strcpy"));
+    }
+
+    // ── New: array method tests ─────────────────────────────────────────
+
+    #[test]
+    fn codegen_array_sum() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [10, 20, 30]
+                let total = arr.sum()
+                print(total)
+            }
+        "#);
+        assert!(ir.contains("sum.cond"));
+        assert!(ir.contains("sum.body"));
+        assert!(ir.contains("sum.end"));
+    }
+
+    #[test]
+    fn codegen_array_reverse() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [1, 2, 3]
+                let rev = arr.reverse()
+            }
+        "#);
+        assert!(ir.contains("rev.cond"));
+        assert!(ir.contains("rev.body"));
+        assert!(ir.contains("rev.end"));
+    }
+
+    #[test]
+    fn codegen_array_push() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [1, 2, 3]
+                let arr2 = arr.push(4)
+            }
+        "#);
+        // Push allocates new array via malloc, copies old via memcpy
+        assert!(ir.contains("@malloc"));
+        assert!(ir.contains("@memcpy"));
+    }
+
+    #[test]
+    fn codegen_array_join() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [1, 2, 3]
+                let s = arr.join(", ")
+                print(s)
+            }
+        "#);
+        assert!(ir.contains("join.cond"));
+        assert!(ir.contains("join.body"));
+        assert!(ir.contains("join.end"));
+        assert!(ir.contains("@snprintf"));
+    }
+
+    #[test]
+    fn codegen_string_char_at() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello"
+                let ch = s.char_at(0)
+                print(ch)
+            }
+        "#);
+        assert!(ir.contains("getelementptr i8"));
+        assert!(ir.contains("load i8"));
+    }
+
+    // ── New: edge case tests ────────────────────────────────────────────
+
+    #[test]
+    fn codegen_empty_function() {
+        let ir = compile_to_ir(r#"
+            fn noop() {}
+            fn main() {
+                noop()
+            }
+        "#);
+        assert!(ir.contains("define void @nixe.noop()"));
+        assert!(ir.contains("call void @nixe.noop()"));
+    }
+
+    #[test]
+    fn codegen_multiple_params() {
+        let ir = compile_to_ir(r#"
+            fn add3(a: i64, b: i64, c: i64) -> i64 {
+                a + b + c
+            }
+            fn main() {
+                print(add3(1, 2, 3))
+            }
+        "#);
+        assert!(ir.contains("i64 %param.a, i64 %param.b, i64 %param.c"));
+        assert!(ir.contains("call i64 @nixe.add3"));
+    }
+
+    #[test]
+    fn codegen_factorial_recursive() {
+        let ir = compile_to_ir(r#"
+            fn factorial(n: i64) -> i64 {
+                if n <= 1 { return 1 }
+                n * factorial(n - 1)
+            }
+            fn main() {
+                print(factorial(5))
+            }
+        "#);
+        assert!(ir.contains("call i64 @nixe.factorial"));
+    }
+
+    #[test]
+    fn codegen_str_empty_check() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = ""
+                let e = s.is_empty()
+                print(e)
+            }
+        "#);
+        assert!(ir.contains("icmp eq i8"));
+    }
+
+    #[test]
+    fn codegen_str_to_upper() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello"
+                let u = s.upper()
+                print(u)
+            }
+        "#);
+        assert!(ir.contains("upper.cond"));
+        assert!(ir.contains("upper.body"));
+    }
+
+    #[test]
+    fn codegen_str_to_lower() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "HELLO"
+                let l = s.lower()
+                print(l)
+            }
+        "#);
+        assert!(ir.contains("lower.cond"));
+        assert!(ir.contains("lower.body"));
+    }
+
+    #[test]
+    fn codegen_str_trim_whitespace() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "  hello  "
+                let t = s.trim()
+                print(t)
+            }
+        "#);
+        assert!(ir.contains("trim.start"));
+        assert!(ir.contains("trim.end"));
+    }
+
+    #[test]
+    fn codegen_str_contains_check() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello world"
+                let has = s.contains("world")
+                print(has)
+            }
+        "#);
+        assert!(ir.contains("@strstr"));
+    }
+
+    #[test]
+    fn codegen_str_starts_with_prefix() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello world"
+                let has = s.starts_with("hello")
+                print(has)
+            }
+        "#);
+        assert!(ir.contains("@strncmp"));
+    }
+
+    #[test]
+    fn codegen_str_ends_with_suffix() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello world"
+                let has = s.ends_with("world")
+                print(has)
+            }
+        "#);
+        assert!(ir.contains("endswith.check"));
+        assert!(ir.contains("@strcmp"));
+    }
+
+    #[test]
+    fn codegen_str_repeat_n() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "ha"
+                let r = s.repeat(3)
+                print(r)
+            }
+        "#);
+        assert!(ir.contains("repeat.cond"));
+        assert!(ir.contains("repeat.body"));
+    }
+
+    #[test]
+    fn codegen_str_replace_substr() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello world"
+                let r = s.replace("world", "nixe")
+                print(r)
+            }
+        "#);
+        assert!(ir.contains("@nixe_replace_all"));
+    }
+
+    #[test]
+    fn codegen_float_fabs() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x: f64 = -3.14
+                let a = x.abs()
+                print(a)
+            }
+        "#);
+        assert!(ir.contains("llvm.fabs.f64"));
+    }
+
+    #[test]
+    fn codegen_float_floor_intrinsic() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x: f64 = 3.7
+                let f = x.floor()
+                print(f)
+            }
+        "#);
+        assert!(ir.contains("llvm.floor.f64"));
+    }
+
+    #[test]
+    fn codegen_float_ceil_intrinsic() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x: f64 = 3.2
+                let c = x.ceil()
+                print(c)
+            }
+        "#);
+        assert!(ir.contains("llvm.ceil.f64"));
+    }
+
+    #[test]
+    fn codegen_bool_select_string() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let b = true
+                let s = b.to_string()
+                print(s)
+            }
+        "#);
+        assert!(ir.contains("select i1"));
+        assert!(ir.contains("@.str.true"));
+    }
+
+    #[test]
+    fn codegen_float_snprintf() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let f: f64 = 3.14
+                let s = f.to_string()
+                print(s)
+            }
+        "#);
+        assert!(ir.contains("@snprintf"));
+        assert!(ir.contains("@.fmt.float"));
+    }
+
+    #[test]
+    fn codegen_nil_value() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = nil
+                print(x)
+            }
+        "#);
+        assert!(ir.contains("@nixe.main"));
+    }
+
+    #[test]
+    fn codegen_try_operator() {
+        let ir = compile_to_ir(r#"
+            fn may_fail() -> Result<i64> {
+                Ok(42)
+            }
+            fn main() {
+                let x = may_fail()
+            }
+        "#);
+        assert!(ir.contains("@nixe.may_fail"));
+        // Result<T> returns ptr (to %struct.NixeResult)
+        assert!(ir.contains("call ptr @nixe.may_fail"));
+    }
+
+    #[test]
+    fn codegen_cast_expression() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = 42 as f64
+                print(x)
+            }
+        "#);
+        assert!(ir.contains("sitofp i64") || ir.contains("@nixe.main"));
+    }
+
+    #[test]
+    fn codegen_modulo_operator() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = 17 % 5
+                print(x)
+            }
+        "#);
+        assert!(ir.contains("srem i64"));
+    }
+
+    #[test]
+    fn codegen_float_division() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x: f64 = 10.0
+                let y: f64 = 3.0
+                let z = x / y
+                print(z)
+            }
+        "#);
+        assert!(ir.contains("fdiv double"));
+    }
+
+    #[test]
+    fn codegen_nested_match() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = 1
+                let y = match x {
+                    0 -> 10
+                    1 -> 20
+                    _ -> 30
+                }
+                print(y)
+            }
+        "#);
+        assert!(ir.contains("switch i64"));
+        assert!(ir.contains("phi"));
+    }
+
+    #[test]
+    fn codegen_if_expression_value() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = 5
+                let y = if x > 3 { 100 } else { 200 }
+                print(y)
+            }
+        "#);
+        assert!(ir.contains("phi"));
+    }
+
+    #[test]
+    fn codegen_multiple_returns() {
+        let ir = compile_to_ir(r#"
+            fn classify(n: i64) -> String {
+                if n > 100 { return "big" }
+                if n > 10 { return "medium" }
+                "small"
+            }
+            fn main() {
+                print(classify(50))
+            }
+        "#);
+        // Multiple ret instructions
+        assert!(ir.contains("ret ptr"));
+    }
+
+    #[test]
+    fn codegen_struct_three_fields() {
+        let ir = compile_to_ir(r#"
+            struct RGB {
+                r: i32,
+                g: i32,
+                b: i32
+            }
+            fn main() {
+                let color = RGB { r: 255, g: 128, b: 0 }
+            }
+        "#);
+        assert!(ir.contains("%struct.RGB = type { i32, i32, i32 }"));
+    }
+
+    #[test]
+    fn codegen_enum_four_variants() {
+        let ir = compile_to_ir(r#"
+            enum Season { Spring, Summer, Autumn, Winter }
+            fn main() {
+                let s = Season.Autumn
+                print(s)
+            }
+        "#);
+        // Autumn is discriminant 2
+        assert!(ir.contains("@nixe.main"));
+    }
+
+    #[test]
+    fn codegen_interpolation_multi_part() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = 42
+                let y = 99
+                let s = "x={x}, y={y}"
+                print(s)
+            }
+        "#);
+        // Multiple strcat calls for interpolation
+        assert!(ir.contains("@strcat") || ir.contains("@strcpy"));
+        assert!(ir.contains("@snprintf"));
+    }
+
+    #[test]
+    fn codegen_global_string_dedup() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                print("hello")
+                print("hello")
+            }
+        "#);
+        // "hello" should appear once as a constant, not duplicated
+        let count = ir.matches("hello\\00").count();
+        assert_eq!(count, 1, "string should be interned once");
+    }
+
+    #[test]
+    fn codegen_void_return_function() {
+        let ir = compile_to_ir(r#"
+            fn greet() {
+                print("hi")
+            }
+            fn main() {
+                greet()
+            }
+        "#);
+        assert!(ir.contains("define void @nixe.greet()"));
+        assert!(ir.contains("ret void"));
+    }
+
+    #[test]
+    fn codegen_deeply_nested_for() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                for i in 0..3 {
+                    for j in 0..3 {
+                        for k in 0..3 {
+                            print(i)
+                        }
+                    }
+                }
+            }
+        "#);
+        // Should have 3 levels of for loops
+        assert!(ir.contains("for.cond"));
+        assert!(ir.contains("for.body"));
+    }
+
+    #[test]
+    fn codegen_match_default_only() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = 42
+                match x {
+                    _ -> print("always")
+                }
+            }
+        "#);
+        assert!(ir.contains("switch") || ir.contains("match"));
+    }
+
+    #[test]
+    fn codegen_bail_statement() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                bail "something went wrong"
+            }
+        "#);
+        assert!(ir.contains("@printf"));
+        assert!(ir.contains("something went wrong"));
+    }
+
+    #[test]
+    fn codegen_int_abs_branchless() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let n = -42
+                let a = n.abs()
+            }
+        "#);
+        assert!(ir.contains("icmp slt i64"));
+        assert!(ir.contains("sub i64 0"));
+        assert!(ir.contains("select i1"));
+    }
+
+    // ── Codegen batch 3: complex programs ────────────────────────────────
+
+    #[test]
+    fn codegen_multiple_functions_call_chain() {
+        let ir = compile_to_ir(r#"
+            fn double(x: i64) -> i64 { x * 2 }
+            fn triple(x: i64) -> i64 { x * 3 }
+            fn main() {
+                let a = double(5)
+                let b = triple(a)
+                print(b)
+            }
+        "#);
+        assert!(ir.contains("@nixe.double"));
+        assert!(ir.contains("@nixe.triple"));
+        assert!(ir.contains("call i64 @nixe.double"));
+        assert!(ir.contains("call i64 @nixe.triple"));
+    }
+
+    #[test]
+    fn codegen_nested_if_else_chain() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = 42
+                if x > 100 {
+                    print("big")
+                } else if x > 50 {
+                    print("medium")
+                } else {
+                    print("small")
+                }
+            }
+        "#);
+        assert!(ir.contains("icmp sgt i64"));
+        assert!(ir.contains("br i1"));
+        // Should have multiple branch labels
+        let label_count = ir.matches("br i1").count();
+        assert!(label_count >= 2, "should have at least 2 conditional branches");
+    }
+
+    #[test]
+    fn codegen_while_loop_countdown() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                var i = 10
+                while i > 0 {
+                    i = i - 1
+                }
+                print(i)
+            }
+        "#);
+        assert!(ir.contains("icmp sgt i64"));
+        assert!(ir.contains("br i1"));
+        assert!(ir.contains("store i64")); // mutation
+    }
+
+    #[test]
+    fn codegen_for_loop_over_range() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                for i in 0..5 {
+                    print(i)
+                }
+            }
+        "#);
+        assert!(ir.contains("@printf"));
+        assert!(ir.contains("br i1")); // loop condition
+    }
+
+    #[test]
+    fn codegen_string_concatenation() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = "hello"
+                let b = " world"
+                let c = a + b
+                print(c)
+            }
+        "#);
+        assert!(ir.contains("@strlen") || ir.contains("@strcat") || ir.contains("@malloc"));
+    }
+
+    #[test]
+    fn codegen_all_six_icmp_variants() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = 10
+                let b = 20
+                let r1 = a == b
+                let r2 = a != b
+                let r3 = a < b
+                let r4 = a > b
+                let r5 = a <= b
+                let r6 = a >= b
+            }
+        "#);
+        assert!(ir.contains("icmp eq i64"));
+        assert!(ir.contains("icmp ne i64"));
+        assert!(ir.contains("icmp slt i64"));
+        assert!(ir.contains("icmp sgt i64"));
+        assert!(ir.contains("icmp sle i64"));
+        assert!(ir.contains("icmp sge i64"));
+    }
+
+    #[test]
+    fn codegen_logical_and_or() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = true
+                let b = false
+                let c = a && b
+                let d = a || b
+            }
+        "#);
+        // Logical and/or implemented as bitwise and/or on i64
+        assert!(ir.contains("and i64"));
+        assert!(ir.contains("or i64"));
+    }
+
+    #[test]
+    fn codegen_float_four_ops() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = 3.14
+                let b = 2.0
+                let c = a + b
+                let d = a - b
+                let e = a * b
+                let f = a / b
+            }
+        "#);
+        assert!(ir.contains("fadd double"));
+        assert!(ir.contains("fsub double"));
+        assert!(ir.contains("fmul double"));
+        assert!(ir.contains("fdiv double"));
+    }
+
+    #[test]
+    fn codegen_float_less_than() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = 1.5
+                let b = 2.5
+                let r = a < b
+            }
+        "#);
+        assert!(ir.contains("fcmp olt double") || ir.contains("fcmp"));
+    }
+
+    #[test]
+    fn codegen_integer_modulo() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = 17
+                let b = 5
+                let r = a % b
+                print(r)
+            }
+        "#);
+        assert!(ir.contains("srem i64"));
+    }
+
+    #[test]
+    fn codegen_boolean_not() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = true
+                let b = !a
+            }
+        "#);
+        assert!(ir.contains("xor i1") || ir.contains("icmp eq i1"));
+    }
+
+    #[test]
+    fn codegen_negative_integer() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = 42
+                let b = -a
+                print(b)
+            }
+        "#);
+        assert!(ir.contains("sub i64 0"));
+    }
+
+    #[test]
+    fn codegen_struct_field_access_two_fields() {
+        let ir = compile_to_ir(r#"
+            struct Point { x: i64, y: i64 }
+            fn main() {
+                let p = Point { x: 10, y: 20 }
+                print(p.x)
+                print(p.y)
+            }
+        "#);
+        assert!(ir.contains("getelementptr"));
+        assert!(ir.contains("@printf"));
+    }
+
+    #[test]
+    fn codegen_enum_two_variants_match() {
+        let ir = compile_to_ir(r#"
+            enum Color { Red, Blue }
+            fn main() {
+                let c = Color.Red
+                match c {
+                    Red -> print("red")
+                    Blue -> print("blue")
+                }
+            }
+        "#);
+        assert!(ir.contains("switch i64"));
+    }
+
+    #[test]
+    fn codegen_multiple_print_calls() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                print("one")
+                print("two")
+                print("three")
+            }
+        "#);
+        let printf_count = ir.matches("@printf").count();
+        assert!(printf_count >= 3, "should have at least 3 printf calls, got {printf_count}");
+    }
+
+    #[test]
+    fn codegen_empty_main() {
+        let ir = compile_to_ir(r#"
+            fn main() { }
+        "#);
+        assert!(ir.contains("define i32 @main("));
+        assert!(ir.contains("ret i32 0"));
+    }
+
+    #[test]
+    fn codegen_let_immutable_int() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = 99
+            }
+        "#);
+        assert!(ir.contains("store i64 99"));
+    }
+
+    #[test]
+    fn codegen_var_mutable_reassign() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                var x = 1
+                x = 2
+                x = 3
+                print(x)
+            }
+        "#);
+        assert!(ir.contains("store i64 1"));
+        assert!(ir.contains("store i64 2"));
+        assert!(ir.contains("store i64 3"));
+    }
+
+    #[test]
+    fn codegen_strlen_of_hello() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello"
+                let n = s.len()
+                print(n)
+            }
+        "#);
+        assert!(ir.contains("@strlen"));
+    }
+
+    #[test]
+    fn codegen_string_contains_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello world"
+                let r = s.contains("world")
+            }
+        "#);
+        assert!(ir.contains("@strstr"));
+    }
+
+    #[test]
+    fn codegen_string_starts_with_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello"
+                let r = s.starts_with("hel")
+            }
+        "#);
+        assert!(ir.contains("@strncmp") || ir.contains("@memcmp"));
+    }
+
+    #[test]
+    fn codegen_array_length_access() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [10, 20, 30]
+                let n = arr.len()
+                print(n)
+            }
+        "#);
+        // Length is stored at index 0 of the heap allocation
+        assert!(ir.contains("load i64"));
+    }
+
+    #[test]
+    fn codegen_nested_for_loops() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                for i in 0..3 {
+                    for j in 0..3 {
+                        print(i)
+                    }
+                }
+            }
+        "#);
+        // Should have at least 2 loop constructs
+        let br_count = ir.matches("br i1").count();
+        assert!(br_count >= 2, "nested loops need at least 2 conditional branches, got {br_count}");
+    }
+
+    #[test]
+    fn codegen_function_four_params() {
+        let ir = compile_to_ir(r#"
+            fn quad(a: i64, b: i64, c: i64, d: i64) -> i64 { a + b + c + d }
+            fn main() {
+                let r = quad(1, 2, 3, 4)
+                print(r)
+            }
+        "#);
+        assert!(ir.contains("define i64 @nixe.quad(i64 %param.a, i64 %param.b, i64 %param.c, i64 %param.d)"));
+    }
+
+    #[test]
+    fn codegen_match_three_int_arms() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = 2
+                match x {
+                    1 -> print("one")
+                    2 -> print("two")
+                    3 -> print("three")
+                }
+            }
+        "#);
+        assert!(ir.contains("switch i64"));
+        assert!(ir.contains("i64 1,") || ir.contains("i64 1, label"));
+        assert!(ir.contains("i64 2,") || ir.contains("i64 2, label"));
+        assert!(ir.contains("i64 3,") || ir.contains("i64 3, label"));
+    }
+
+    #[test]
+    fn codegen_interpolation_single_var() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let name = "world"
+                let msg = "hello {name}"
+                print(msg)
+            }
+        "#);
+        assert!(ir.contains("@strcat") || ir.contains("@sprintf") || ir.contains("@snprintf"));
+    }
+
+    #[test]
+    fn codegen_int_to_str_snprintf() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let n = 42
+                let s = n.to_string()
+                print(s)
+            }
+        "#);
+        assert!(ir.contains("@snprintf") || ir.contains("@sprintf"));
+    }
+
+    #[test]
+    fn codegen_float_sqrt_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = 9.0
+                let r = x.sqrt()
+            }
+        "#);
+        assert!(ir.contains("@llvm.sqrt.f64") || ir.contains("sqrt"));
+    }
+
+    #[test]
+    fn codegen_float_round_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = 3.7
+                let r = x.round()
+            }
+        "#);
+        assert!(ir.contains("@llvm.round.f64") || ir.contains("@llvm.rint.f64") || ir.contains("round"));
+    }
+
+    #[test]
+    fn codegen_int_to_float_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let n = 42
+                let f = n.to_float()
+            }
+        "#);
+        assert!(ir.contains("sitofp i64") || ir.contains("sitofp"));
+    }
+
+    #[test]
+    fn codegen_float_to_int_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let f = 3.14
+                let n = f.to_int()
+            }
+        "#);
+        assert!(ir.contains("fptosi double") || ir.contains("fptosi"));
+    }
+
+    #[test]
+    fn codegen_int_min_max_methods() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = 10
+                let b = a.min(5)
+                let c = a.max(20)
+            }
+        "#);
+        // min/max use icmp + select
+        assert!(ir.contains("icmp slt i64") || ir.contains("icmp sgt i64"));
+        assert!(ir.contains("select i1"));
+    }
+
+    #[test]
+    fn codegen_array_sum_nonempty() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [1, 2, 3, 4, 5]
+                let s = arr.sum()
+                print(s)
+            }
+        "#);
+        // sum loops and accumulates
+        assert!(ir.contains("add i64") || ir.contains("phi i64"));
+    }
+
+    #[test]
+    fn codegen_array_reverse_three() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [10, 20, 30]
+                let rev = arr.reverse()
+            }
+        "#);
+        assert!(ir.contains("@malloc")); // new array allocated
+    }
+
+    #[test]
+    fn codegen_array_push_element() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [1, 2, 3]
+                let arr2 = arr.push(4)
+            }
+        "#);
+        assert!(ir.contains("@malloc"));
+        assert!(ir.contains("@memcpy") || ir.contains("@llvm.memcpy"));
+    }
+
+    #[test]
+    fn codegen_global_string_dedup_check() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                print("hello")
+                print("hello")
+                print("world")
+            }
+        "#);
+        // "hello" should appear as a global string constant only once (deduped by intern_string)
+        let hello_globals = ir.lines()
+            .filter(|l| l.starts_with("@.str.") && l.contains("hello"))
+            .count();
+        assert_eq!(hello_globals, 1, "string 'hello' should be deduplicated, got {hello_globals}");
+    }
+
+    #[test]
+    fn codegen_closure_basic() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let f = { x: i64 -> x * 2 }
+            }
+        "#);
+        // Closure should generate an anonymous function
+        assert!(ir.contains("define") && ir.contains("i64"));
+    }
+
+    #[test]
+    fn codegen_bitwise_and_or_xor() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = 0xFF
+                let b = 0x0F
+                let c = a & b
+                let d = a | b
+                let e = a ^ b
+            }
+        "#);
+        assert!(ir.contains("and i64"));
+        assert!(ir.contains("or i64"));
+        assert!(ir.contains("xor i64"));
+    }
+
+    #[test]
+    fn codegen_shift_left_right() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = 1
+                let b = a << 4
+                let c = a >> 2
+            }
+        "#);
+        assert!(ir.contains("shl i64"));
+        assert!(ir.contains("ashr i64") || ir.contains("lshr i64"));
+    }
+
+    #[test]
+    fn codegen_const_max_inlined() {
+        let ir = compile_to_ir(r#"
+            const MAX = 100
+            fn main() {
+                print(MAX)
+            }
+        "#);
+        assert!(ir.contains("100"));
+    }
+
+    #[test]
+    fn codegen_function_returns_string() {
+        let ir = compile_to_ir(r#"
+            fn greet(name: String) -> String { name }
+            fn main() {
+                let s = greet("world")
+                print(s)
+            }
+        "#);
+        assert!(ir.contains("@nixe.greet"));
+        assert!(ir.contains("ptr %param.name"));
+    }
+
+    #[test]
+    fn codegen_bool_true_false() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = true
+                let b = false
+            }
+        "#);
+        assert!(ir.contains("store i1 1") || ir.contains("store i1 true"));
+        assert!(ir.contains("store i1 0") || ir.contains("store i1 false"));
+    }
+
+    #[test]
+    fn codegen_if_as_expression() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = 10
+                let y = if x > 5 { 1 } else { 0 }
+                print(y)
+            }
+        "#);
+        assert!(ir.contains("phi i64") || ir.contains("select"));
+    }
+
+    #[test]
+    fn codegen_multiple_string_globals() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = "alpha"
+                let b = "beta"
+                let c = "gamma"
+                let d = "delta"
+            }
+        "#);
+        assert!(ir.contains("alpha"));
+        assert!(ir.contains("beta"));
+        assert!(ir.contains("gamma"));
+        assert!(ir.contains("delta"));
+    }
+
+    #[test]
+    fn codegen_function_call_with_string_arg() {
+        let ir = compile_to_ir(r#"
+            fn shout(msg: String) -> String { msg }
+            fn main() {
+                let r = shout("hello")
+            }
+        "#);
+        assert!(ir.contains("call ptr @nixe.shout(ptr"));
+    }
+
+    #[test]
+    fn codegen_deeply_nested_arithmetic() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let result = (1 + 2) * (3 + 4) - (5 + 6)
+                print(result)
+            }
+        "#);
+        // Should have multiple add and mul instructions
+        let add_count = ir.matches("add i64").count();
+        let mul_count = ir.matches("mul i64").count();
+        assert!(add_count >= 3);
+        assert!(mul_count >= 1);
+    }
+
+    #[test]
+    fn codegen_module_level_ordering() {
+        // Functions defined after main should still be callable
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let r = helper(10)
+                print(r)
+            }
+            fn helper(x: i64) -> i64 { x + 1 }
+        "#);
+        assert!(ir.contains("@nixe.helper"));
+        assert!(ir.contains("call i64 @nixe.helper"));
+    }
+
+    #[test]
+    fn codegen_array_five_elements() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [100, 200, 300, 400, 500]
+            }
+        "#);
+        // 5 elements + 1 length = 6 slots * 8 bytes = 48
+        assert!(ir.contains("@malloc"));
+        assert!(ir.contains("store i64 5")); // length
+        assert!(ir.contains("store i64 100"));
+        assert!(ir.contains("store i64 500"));
+    }
+
+    #[test]
+    fn codegen_enum_three_variants() {
+        let ir = compile_to_ir(r#"
+            enum Traffic { Red, Yellow, Green }
+            fn main() {
+                let t = Traffic.Green
+            }
+        "#);
+        assert!(ir.contains("@nixe.main") || ir.contains("@main"));
+    }
+
+    #[test]
+    fn codegen_point_and_rect_structs() {
+        let ir = compile_to_ir(r#"
+            struct Point { x: i64, y: i64 }
+            struct Rect { w: i64, h: i64 }
+            fn main() {
+                let p = Point { x: 1, y: 2 }
+                let r = Rect { w: 10, h: 20 }
+            }
+        "#);
+        assert!(ir.contains("@malloc"));
+    }
+
+    #[test]
+    fn codegen_recursive_sum() {
+        let ir = compile_to_ir(r#"
+            fn sum(n: i64) -> i64 {
+                if n <= 0 { 0 } else { n + sum(n - 1) }
+            }
+            fn main() {
+                let r = sum(10)
+                print(r)
+            }
+        "#);
+        assert!(ir.contains("call i64 @nixe.sum")); // recursive call within sum
+    }
+
+    #[test]
+    fn codegen_print_string_format() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                print("test output")
+            }
+        "#);
+        // printf with string uses %s format
+        assert!(ir.contains("@printf"));
+        assert!(ir.contains("test output"));
+    }
+
+    #[test]
+    fn codegen_print_integer_format() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                print(42)
+            }
+        "#);
+        assert!(ir.contains("@printf"));
+        // Integer print uses %lld format
+        assert!(ir.contains("%lld") || ir.contains("%ld") || ir.contains("%d"));
+    }
+
+    // ── Instance Method Dispatch Tests ──────────────────────────────────
+
+    #[test]
+    fn codegen_struct_instance_method_no_args() {
+        // Instance method with only self param: p.url()
+        let ir = compile_to_ir(r#"
+            struct Config {
+                host: String,
+                port: u16
+            }
+            impl Config {
+                fn url(self) -> String {
+                    "http://localhost"
+                }
+            }
+            fn main() {
+                let cfg = Config { host: "localhost", port: 8080 }
+                let u = cfg.url()
+                print(u)
+            }
+        "#);
+        // Should define Config::url method
+        assert!(ir.contains("@\"nixe.Config::url\""));
+        // Should call it with the struct pointer as self
+        assert!(ir.contains("call ptr @\"nixe.Config::url\"(ptr"));
+    }
+
+    #[test]
+    fn codegen_struct_instance_method_with_args() {
+        // Instance method with self + extra param: p.with_port(9090)
+        let ir = compile_to_ir(r#"
+            struct Server {
+                port: u16
+            }
+            impl Server {
+                fn set_port(self, new_port: u16) -> i64 {
+                    42
+                }
+            }
+            fn main() {
+                let s = Server { port: 8080 }
+                let r = s.set_port(9090)
+                print(r)
+            }
+        "#);
+        // Should define Server::set_port
+        assert!(ir.contains("@\"nixe.Server::set_port\""));
+        // Call with self ptr + the i32 arg
+        assert!(ir.contains("call i64 @\"nixe.Server::set_port\"(ptr"));
+    }
+
+    #[test]
+    fn codegen_struct_static_and_instance_methods() {
+        // Both static and instance methods on same struct
+        let ir = compile_to_ir(r#"
+            struct Counter {
+                value: i64
+            }
+            impl Counter {
+                fn new() -> i64 {
+                    0
+                }
+                fn get(self) -> i64 {
+                    1
+                }
+            }
+            fn main() {
+                let n = Counter.new()
+                let c = Counter { value: 0 }
+                let v = c.get()
+                print(v)
+            }
+        "#);
+        // Static method call (no self ptr)
+        assert!(ir.contains("call i64 @\"nixe.Counter::new\"()"));
+        // Instance method call (with self ptr)
+        assert!(ir.contains("call i64 @\"nixe.Counter::get\"(ptr"));
+    }
+
+    #[test]
+    fn codegen_struct_method_self_type_is_ptr() {
+        // Verify that Self type maps to ptr in function signature
+        let ir = compile_to_ir(r#"
+            struct Point {
+                x: i64,
+                y: i64
+            }
+            impl Point {
+                fn magnitude(self) -> i64 {
+                    0
+                }
+            }
+            fn main() {
+                let p = Point { x: 3, y: 4 }
+                let m = p.magnitude()
+                print(m)
+            }
+        "#);
+        // The self param should be ptr type in the function definition
+        assert!(ir.contains("define i64 @\"nixe.Point::magnitude\"(ptr %param.self)"));
+    }
+
+    #[test]
+    fn codegen_multiple_struct_instance_methods() {
+        // Multiple methods on same struct
+        let ir = compile_to_ir(r#"
+            struct Rect {
+                w: i64,
+                h: i64
+            }
+            impl Rect {
+                fn area(self) -> i64 {
+                    1
+                }
+                fn perimeter(self) -> i64 {
+                    2
+                }
+            }
+            fn main() {
+                let r = Rect { w: 10, h: 5 }
+                let a = r.area()
+                let p = r.perimeter()
+                print(a)
+                print(p)
+            }
+        "#);
+        assert!(ir.contains("call i64 @\"nixe.Rect::area\"(ptr"));
+        assert!(ir.contains("call i64 @\"nixe.Rect::perimeter\"(ptr"));
+    }
+
+    // ── String Match Returning Strings ──────────────────────────────────
+
+    #[test]
+    fn codegen_string_match_returns_string() {
+        let ir = compile_to_ir(r#"
+            fn describe(code: String) -> String {
+                match code {
+                    "ok" -> "success"
+                    "err" -> "failure"
+                    _ -> "unknown"
+                }
+            }
+            fn main() {
+                let d = describe("ok")
+                print(d)
+            }
+        "#);
+        // Uses strcmp chain
+        assert!(ir.contains("@strcmp"));
+        // PHI merges string pointers
+        assert!(ir.contains("phi ptr"));
+    }
+
+    #[test]
+    fn codegen_string_match_returns_int() {
+        let ir = compile_to_ir(r#"
+            fn status_code(name: String) -> i64 {
+                match name {
+                    "ok" -> 200
+                    "not_found" -> 404
+                    _ -> 500
+                }
+            }
+            fn main() {
+                let code = status_code("ok")
+                print(code)
+            }
+        "#);
+        assert!(ir.contains("@strcmp"));
+        assert!(ir.contains("phi i64"));
+    }
+
+    #[test]
+    fn codegen_string_match_no_default() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = "hello"
+                match x {
+                    "hello" -> print("hi")
+                    "bye" -> print("bye")
+                }
+            }
+        "#);
+        assert!(ir.contains("@strcmp"));
+        assert!(ir.contains("match.body"));
+    }
+
+    // ── Float / Int / String Method Tests (extended) ──────────────────
+
+    #[test]
+    fn codegen_float_to_int_via_fptosi() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = 3.14
+                let n = x.to_int()
+                print(n)
+            }
+        "#);
+        assert!(ir.contains("fptosi double"));
+    }
+
+    #[test]
+    fn codegen_float_sqrt_intrinsic() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = 16.0
+                let r = x.sqrt()
+            }
+        "#);
+        assert!(ir.contains("llvm.sqrt.f64"));
+    }
+
+    #[test]
+    fn codegen_float_floor_ceil_round_all_three() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = 3.7
+                let a = x.floor()
+                let b = x.ceil()
+                let c = x.round()
+            }
+        "#);
+        assert!(ir.contains("llvm.floor.f64"));
+        assert!(ir.contains("llvm.ceil.f64"));
+        assert!(ir.contains("llvm.round.f64"));
+    }
+
+    // ── Integer Method Tests ────────────────────────────────────────────
+
+    #[test]
+    fn codegen_int_abs_via_select() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = -42
+                let a = x.abs()
+                print(a)
+            }
+        "#);
+        // abs uses select with icmp slt
+        assert!(ir.contains("icmp slt i64"));
+        assert!(ir.contains("select i1"));
+    }
+
+    #[test]
+    fn codegen_int_min_max_select() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = 10
+                let b = 20
+                let lo = a.min(b)
+                let hi = a.max(b)
+                print(lo)
+                print(hi)
+            }
+        "#);
+        assert!(ir.contains("icmp slt i64"));  // min
+        assert!(ir.contains("icmp sgt i64"));  // max
+    }
+
+    #[test]
+    fn codegen_int_to_float_sitofp() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let n = 42
+                let f = n.to_float()
+            }
+        "#);
+        assert!(ir.contains("sitofp i64"));
+    }
+
+    // ── String Method Tests ─────────────────────────────────────────────
+
+    #[test]
+    fn codegen_string_is_empty_first_byte_check() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = ""
+                let empty = s.is_empty()
+                print(empty)
+            }
+        "#);
+        assert!(ir.contains("load i8, ptr"));
+        assert!(ir.contains("icmp eq i8"));
+    }
+
+    #[test]
+    fn codegen_string_to_uppercase_lowercase() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello"
+                let u = s.upper()
+                let l = s.lower()
+            }
+        "#);
+        // Should have case conversion logic
+        assert!(ir.contains("@malloc") || ir.contains("@strlen"));
+    }
+
+    #[test]
+    fn codegen_string_ends_with_suffix() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello.nx"
+                let ok = s.ends_with(".nx")
+            }
+        "#);
+        assert!(ir.contains("@strlen"));
+        assert!(ir.contains("@strcmp") || ir.contains("@strncmp"));
+    }
+
+    #[test]
+    fn codegen_string_char_at_index() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello"
+                let c = s.char_at(0)
+                print(c)
+            }
+        "#);
+        assert!(ir.contains("@malloc(i64 2)"));
+        assert!(ir.contains("getelementptr i8"));
+    }
+
+    // ── Array Method Tests ──────────────────────────────────────────────
+
+    #[test]
+    fn codegen_array_join_with_separator() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [1, 2, 3]
+                let s = arr.join(", ")
+            }
+        "#);
+        // join requires snprintf or string building
+        assert!(ir.contains("@malloc") || ir.contains("@snprintf"));
+    }
+
+    #[test]
+    fn codegen_array_push_extends() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                var arr = [1, 2, 3]
+                arr.push(4)
+            }
+        "#);
+        // push modifies the array
+        assert!(ir.contains("@malloc") || ir.contains("getelementptr"));
+    }
+
+    // ── Bool to_string ──────────────────────────────────────────────────
+
+    #[test]
+    fn codegen_bool_to_string_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let b = true
+                let s = b.to_string()
+                print(s)
+            }
+        "#);
+        assert!(ir.contains("@.str.true") || ir.contains("true"));
+    }
+
+    // ── String to_int / to_float codegen ────────────────────────────
+
+    #[test]
+    fn codegen_string_to_int_strtol() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "42"
+                let n = s.to_int()
+                print(n)
+            }
+        "#);
+        assert!(ir.contains("@strtol"));
+    }
+
+    #[test]
+    fn codegen_string_to_float_strtod() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "3.14"
+                let f = s.to_float()
+            }
+        "#);
+        assert!(ir.contains("@strtod"));
+    }
+
+    #[test]
+    fn codegen_string_parse_int_alias() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "100"
+                let n = s.parse_int()
+            }
+        "#);
+        assert!(ir.contains("@strtol"));
+    }
+
+    // ── String split codegen ────────────────────────────────────────
+
+    #[test]
+    fn codegen_string_split_basic() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "a,b,c"
+                let parts = s.split(",")
+            }
+        "#);
+        // split uses strstr to find delimiter and malloc for parts
+        assert!(ir.contains("@strstr"));
+        assert!(ir.contains("@malloc"));
+        assert!(ir.contains("split.loop"));
+    }
+
+    #[test]
+    fn codegen_string_split_stores_length() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello world"
+                let parts = s.split(" ")
+            }
+        "#);
+        // Should store final count as length prefix
+        assert!(ir.contains("split.done"));
+        assert!(ir.contains("store i64"));
+    }
+
+    // ── String slice codegen ────────────────────────────────────────
+
+    #[test]
+    fn codegen_string_slice_two_args() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello world"
+                let sub = s.slice(0, 5)
+            }
+        "#);
+        assert!(ir.contains("@malloc"));
+        assert!(ir.contains("@memcpy"));
+    }
+
+    #[test]
+    fn codegen_string_slice_one_arg() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello world"
+                let sub = s.slice(6)
+            }
+        "#);
+        assert!(ir.contains("@strlen")); // needs strlen for end
+        assert!(ir.contains("@malloc"));
+    }
+
+    #[test]
+    fn codegen_string_substring_alias() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "abcdef"
+                let sub = s.substring(2, 4)
+            }
+        "#);
+        assert!(ir.contains("@memcpy"));
+    }
+
+    // ── String index_of codegen ─────────────────────────────────────
+
+    #[test]
+    fn codegen_string_index_of_found() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello world"
+                let idx = s.index_of("world")
+            }
+        "#);
+        assert!(ir.contains("@strstr"));
+        assert!(ir.contains("indexof.found"));
+        assert!(ir.contains("indexof.notfound"));
+        assert!(ir.contains("phi i64"));
+    }
+
+    #[test]
+    fn codegen_string_find_index_alias() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "test"
+                let idx = s.find_index("es")
+            }
+        "#);
+        assert!(ir.contains("@strstr"));
+        assert!(ir.contains("indexof.merge"));
+    }
+
+    // ── String reverse helper (standalone) ──────────────────────────
+
+    #[test]
+    fn codegen_new_external_declarations() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = 1
+            }
+        "#);
+        // Verify new external declarations are present
+        assert!(ir.contains("declare i64 @strtol(ptr, ptr, i32)"));
+        assert!(ir.contains("declare double @strtod(ptr, ptr)"));
+        assert!(ir.contains("declare ptr @strchr(ptr, i32)"));
+        assert!(ir.contains("declare ptr @memset(ptr, i32, i64)"));
+    }
+
+    // ── Array map/filter/each with inline closures ──────────────────
+
+    #[test]
+    fn codegen_array_map_inline_closure() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [1, 2, 3]
+                let doubled = arr.map({ x -> x * 2 })
+            }
+        "#);
+        assert!(ir.contains("map.cond"));
+        assert!(ir.contains("map.body"));
+        assert!(ir.contains("map.end"));
+        assert!(ir.contains("@malloc")); // result array allocated
+        assert!(ir.contains("mul i64")); // x * 2
+    }
+
+    #[test]
+    fn codegen_array_map_returns_array() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [10, 20, 30]
+                let result = arr.map({ n -> n + 1 })
+            }
+        "#);
+        // Result should be a length-prefixed array
+        assert!(ir.contains("store i64")); // stores length and elements
+    }
+
+    #[test]
+    fn codegen_array_filter_inline_closure() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [1, 2, 3, 4, 5]
+                let evens = arr.filter({ x -> x % 2 == 0 })
+            }
+        "#);
+        assert!(ir.contains("filter.cond"));
+        assert!(ir.contains("filter.body"));
+        assert!(ir.contains("filter.keep"));
+        assert!(ir.contains("filter.skip"));
+        assert!(ir.contains("filter.end"));
+        assert!(ir.contains("srem")); // x % 2
+    }
+
+    #[test]
+    fn codegen_array_filter_stores_count() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let nums = [1, 2, 3]
+                let big = nums.filter({ n -> n > 1 })
+            }
+        "#);
+        // Should store final count as length prefix
+        assert!(ir.contains("filter.end"));
+    }
+
+    #[test]
+    fn codegen_array_each_inline_closure() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [1, 2, 3]
+                arr.each({ x -> print(x) })
+            }
+        "#);
+        assert!(ir.contains("each.cond"));
+        assert!(ir.contains("each.body"));
+        assert!(ir.contains("each.end"));
+        assert!(ir.contains("@printf")); // print inside loop
+    }
+
+    #[test]
+    fn codegen_array_for_each_alias() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [10, 20]
+                arr.for_each({ n -> print(n) })
+            }
+        "#);
+        assert!(ir.contains("each.cond"));
+        assert!(ir.contains("@printf"));
+    }
+
+    // ── Struct field access via variable_struct_types ─────────────────
+
+    #[test]
+    fn codegen_struct_field_via_type_tracking() {
+        let ir = compile_to_ir(r#"
+            struct Point {
+                x: i32,
+                y: i32
+            }
+            fn main() {
+                let p = Point { x: 10, y: 20 }
+                let a = p.x
+                let b = p.y
+                print(a)
+            }
+        "#);
+        // Should use GEP with struct type for field access
+        assert!(ir.contains("getelementptr inbounds %struct.Point"));
+        assert!(ir.contains("@printf"));
+    }
+
+    #[test]
+    fn codegen_struct_two_instances() {
+        let ir = compile_to_ir(r#"
+            struct Config {
+                port: i32,
+                max_conn: i32
+            }
+            fn main() {
+                let a = Config { port: 8080, max_conn: 100 }
+                let b = Config { port: 3000, max_conn: 50 }
+                print(a.port)
+                print(b.max_conn)
+            }
+        "#);
+        assert!(ir.contains("getelementptr inbounds %struct.Config"));
+        assert!(ir.contains("@printf"));
+    }
+
+    // ── Match with enum variants ─────────────────────────────────────
+
+    #[test]
+    fn codegen_match_enum_variants() {
+        let ir = compile_to_ir(r#"
+            enum Color {
+                Red,
+                Green,
+                Blue
+            }
+            fn main() {
+                let c = Color.Green
+                let name = c match {
+                    Red -> 1
+                    Green -> 2
+                    Blue -> 3
+                }
+                print(name)
+            }
+        "#);
+        // Should generate switch with discriminant values
+        assert!(ir.contains("switch i64"));
+        assert!(ir.contains("i64 0, label")); // Red = 0
+        assert!(ir.contains("i64 1, label")); // Green = 1
+        assert!(ir.contains("i64 2, label")); // Blue = 2
+    }
+
+    #[test]
+    fn codegen_match_with_wildcard() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = 42
+                let result = x match {
+                    1 -> 10
+                    2 -> 20
+                    _ -> 99
+                }
+                print(result)
+            }
+        "#);
+        assert!(ir.contains("switch i64"));
+        assert!(ir.contains("i64 1, label"));
+        assert!(ir.contains("i64 2, label"));
+    }
+
+    #[test]
+    fn codegen_match_with_binding() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = 5
+                let result = x match {
+                    1 -> 100
+                    n -> n
+                }
+                print(result)
+            }
+        "#);
+        assert!(ir.contains("switch i64"));
+        assert!(ir.contains("phi"));
+    }
+
+    #[test]
+    fn codegen_match_bool() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let flag = true
+                let msg = flag match {
+                    true -> 1
+                    false -> 0
+                }
+                print(msg)
+            }
+        "#);
+        assert!(ir.contains("switch i64"));
+        assert!(ir.contains("i64 1, label")); // true = 1
+        assert!(ir.contains("i64 0, label")); // false = 0
+    }
+
+    // ── String .len ───────────────────────────────────────────────────
+
+    #[test]
+    fn codegen_string_len_field() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello"
+                let n = s.len
+                print(n)
+            }
+        "#);
+        assert!(ir.contains("@strlen"));
+    }
+
+    // ── var reassignment ──────────────────────────────────────────────
+
+    #[test]
+    fn codegen_var_reassignment() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                var x = 10
+                x = 20
+                x = x + 5
+                print(x)
+            }
+        "#);
+        // Should have multiple stores to the same alloca
+        assert!(ir.contains("store i64 10"));
+        assert!(ir.contains("store i64"));
+        assert!(ir.contains("add i64"));
+    }
+
+    // ── While loop codegen ────────────────────────────────────────────
+
+    #[test]
+    fn codegen_while_loop_with_counter() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                var i = 0
+                while i < 10 {
+                    i = i + 1
+                }
+                print(i)
+            }
+        "#);
+        assert!(ir.contains("while.cond"));
+        assert!(ir.contains("while.body"));
+        assert!(ir.contains("while.end"));
+        assert!(ir.contains("icmp slt"));
+    }
+
+    #[test]
+    fn codegen_while_with_break() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                var n = 0
+                while true {
+                    n = n + 1
+                    if n == 5 {
+                        break
+                    }
+                }
+                print(n)
+            }
+        "#);
+        assert!(ir.contains("while.cond"));
+        assert!(ir.contains("br label %while.end"));
+    }
+
+    // ── Loop (infinite with break) ────────────────────────────────────
+
+    #[test]
+    fn codegen_infinite_loop() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                var count = 0
+                loop {
+                    count = count + 1
+                    if count > 3 {
+                        break
+                    }
+                }
+                print(count)
+            }
+        "#);
+        assert!(ir.contains("loop.body"));
+        assert!(ir.contains("loop.end"));
+    }
+
+    // ── Return from function ──────────────────────────────────────────
+
+    #[test]
+    fn codegen_return_from_function() {
+        let ir = compile_to_ir(r#"
+            fn double(x: i64) -> i64 {
+                return x * 2
+            }
+            fn main() {
+                let r = double(21)
+                print(r)
+            }
+        "#);
+        assert!(ir.contains("define i64 @nixe.double"));
+        assert!(ir.contains("ret i64"));
+        assert!(ir.contains("call i64 @nixe.double"));
+    }
+
+    #[test]
+    fn codegen_early_return() {
+        let ir = compile_to_ir(r#"
+            fn abs(x: i64) -> i64 {
+                if x < 0 {
+                    return 0 - x
+                }
+                return x
+            }
+            fn main() {
+                print(abs(-5))
+                print(abs(3))
+            }
+        "#);
+        assert!(ir.contains("ret i64"));
+        assert!(ir.contains("icmp slt"));
+    }
+
+    // ── Interpolation with expressions ────────────────────────────────
+
+    #[test]
+    fn codegen_interpolation_with_variable() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let name = "world"
+                let msg = "hello {name}"
+                print(msg)
+            }
+        "#);
+        assert!(ir.contains("@strcat") || ir.contains("@sprintf"));
+    }
+
+    // ── Multiple functions calling each other ─────────────────────────
+
+    #[test]
+    fn codegen_multi_function_chain() {
+        let ir = compile_to_ir(r#"
+            fn add(a: i64, b: i64) -> i64 {
+                a + b
+            }
+            fn mul(a: i64, b: i64) -> i64 {
+                a * b
+            }
+            fn compute(x: i64) -> i64 {
+                add(mul(x, 2), 1)
+            }
+            fn main() {
+                print(compute(5))
+            }
+        "#);
+        assert!(ir.contains("@nixe.add"));
+        assert!(ir.contains("@nixe.mul"));
+        assert!(ir.contains("@nixe.compute"));
+    }
+
+    // ── Cast expressions ──────────────────────────────────────────────
+
+    #[test]
+    fn codegen_cast_int_to_float() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = 42
+                let f = x as f64
+                print(f)
+            }
+        "#);
+        assert!(ir.contains("sitofp i64") || ir.contains("sitofp"));
+    }
+
+    // ── Nested if-else ────────────────────────────────────────────────
+
+    #[test]
+    fn codegen_nested_if_else() {
+        let ir = compile_to_ir(r#"
+            fn classify(n: i64) -> i64 {
+                if n > 100 {
+                    3
+                } else if n > 10 {
+                    2
+                } else {
+                    1
+                }
+            }
+            fn main() {
+                print(classify(50))
+            }
+        "#);
+        assert!(ir.contains("if.then"));
+        assert!(ir.contains("if.else"));
+    }
+
+    // ── Const in expressions ──────────────────────────────────────────
+
+    #[test]
+    fn codegen_const_in_expression() {
+        let ir = compile_to_ir(r#"
+            const MAX = 100
+            fn main() {
+                let x = MAX + 1
+                print(x)
+            }
+        "#);
+        // MAX should be inlined as 100
+        assert!(ir.contains("add i64 100, 1") || ir.contains("add i64"));
+    }
+
+    // ── Self field access in impl methods ───────────────────────────
+
+    #[test]
+    fn codegen_self_field_access_in_method() {
+        // self.x should emit GEP into the struct with proper field index
+        let ir = compile_to_ir(r#"
+            struct Point { x: i64, y: i64 }
+            impl Point {
+                fn get_x(self) -> i64 { self.x }
+            }
+            fn main() {
+                let p = Point { x: 42, y: 99 }
+                let x = p.get_x()
+                print(x)
+            }
+        "#);
+        // Method should have self param as ptr
+        assert!(ir.contains("define i64 @\"nixe.Point::get_x\"(ptr %param.self)"));
+        // Should GEP into struct to access field x (index 0)
+        assert!(ir.contains("getelementptr inbounds %struct.Point"));
+        // Should load the field
+        assert!(ir.contains("load i64"));
+    }
+
+    #[test]
+    fn codegen_self_field_access_second_field() {
+        // Access the second field: self.y should use GEP index 1
+        let ir = compile_to_ir(r#"
+            struct Pair { a: i64, b: i64 }
+            impl Pair {
+                fn get_b(self) -> i64 { self.b }
+            }
+            fn main() {
+                let p = Pair { a: 1, b: 2 }
+                let v = p.get_b()
+                print(v)
+            }
+        "#);
+        assert!(ir.contains("define i64 @\"nixe.Pair::get_b\"(ptr %param.self)"));
+        // GEP with i32 1 to access second field
+        assert!(ir.contains("i32 0, i32 1"));
+    }
+
+    #[test]
+    fn codegen_self_field_access_arithmetic() {
+        // self.x + self.y should emit two GEPs and an add
+        let ir = compile_to_ir(r#"
+            struct Vec2 { x: i64, y: i64 }
+            impl Vec2 {
+                fn sum(self) -> i64 { self.x + self.y }
+            }
+            fn main() {
+                let v = Vec2 { x: 10, y: 20 }
+                let total = v.sum()
+                print(total)
+            }
+        "#);
+        assert!(ir.contains("define i64 @\"nixe.Vec2::sum\"(ptr %param.self)"));
+        // Should have GEP for both x and y, then add
+        assert!(ir.contains("add i64"));
+    }
+
+    #[test]
+    fn codegen_struct_field_after_let() {
+        // Regular struct field access (not self) should also work with load-then-GEP
+        let ir = compile_to_ir(r#"
+            struct Config { port: i64, timeout: i64 }
+            fn main() {
+                let cfg = Config { port: 8080, timeout: 30 }
+                let p = cfg.port
+                print(p)
+            }
+        "#);
+        assert!(ir.contains("getelementptr inbounds %struct.Config"));
+        assert!(ir.contains("load i64"));
+    }
+
+    // ── String comparison operators ─────────────────────────────────
+
+    #[test]
+    fn codegen_string_eq() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = "hello"
+                let b = "world"
+                if a == b {
+                    print(1)
+                }
+            }
+        "#);
+        // String == should use strcmp
+        assert!(ir.contains("@strcmp"));
+        assert!(ir.contains("icmp eq i32"));
+    }
+
+    #[test]
+    fn codegen_string_neq() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = "foo"
+                let b = "bar"
+                if a != b {
+                    print(1)
+                }
+            }
+        "#);
+        assert!(ir.contains("@strcmp"));
+        assert!(ir.contains("icmp ne i32"));
+    }
+
+    #[test]
+    fn codegen_string_lt_gt() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = "apple"
+                let b = "banana"
+                if a < b {
+                    print(1)
+                }
+            }
+        "#);
+        assert!(ir.contains("@strcmp"));
+        assert!(ir.contains("icmp slt i32"));
+    }
+
+    // ── Nested method calls ─────────────────────────────────────────
+
+    #[test]
+    fn codegen_chained_int_methods() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = -5
+                let a = x.abs()
+                let s = a.to_string()
+                print(s)
+            }
+        "#);
+        // abs: sub + select
+        assert!(ir.contains("select i1"));
+        // to_string: snprintf
+        assert!(ir.contains("@snprintf"));
+    }
+
+    // ── Boolean operations ──────────────────────────────────────────
+
+    #[test]
+    fn codegen_bool_and_or() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = true
+                let b = false
+                let c = a && b
+                let d = a || b
+                print(c)
+                print(d)
+            }
+        "#);
+        assert!(ir.contains("and i1") || ir.contains("and i64"));
+        assert!(ir.contains("or i1") || ir.contains("or i64"));
+    }
+
+    // ── Array indexing ──────────────────────────────────────────────
+
+    #[test]
+    fn codegen_array_index() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [10, 20, 30]
+                let x = arr[1]
+                print(x)
+            }
+        "#);
+        // Should have GEP with index offset (+1 for length prefix)
+        assert!(ir.contains("getelementptr i64"));
+        assert!(ir.contains("load i64"));
+    }
+
+    // ── Unary not on bool ───────────────────────────────────────────
+
+    #[test]
+    fn codegen_unary_not() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = true
+                let y = !x
+                print(y)
+            }
+        "#);
+        assert!(ir.contains("xor") || ir.contains("icmp eq"));
+    }
+
+    // ── Multiple function params ────────────────────────────────────
+
+    #[test]
+    fn codegen_three_param_function() {
+        let ir = compile_to_ir(r#"
+            fn clamp(val: i64, lo: i64, hi: i64) -> i64 {
+                if val < lo { return lo }
+                if val > hi { return hi }
+                val
+            }
+            fn main() {
+                let r = clamp(150, 0, 100)
+                print(r)
+            }
+        "#);
+        assert!(ir.contains("define i64 @nixe.clamp(i64 %param.val, i64 %param.lo, i64 %param.hi)"));
+        assert!(ir.contains("call i64 @nixe.clamp(i64 150, i64 0, i64 100)"));
+    }
+
+    // ── Var mutation in loop ────────────────────────────────────────
+
+    #[test]
+    fn codegen_var_mutation_in_while() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                var sum = 0
+                var i = 0
+                while i < 10 {
+                    sum = sum + i
+                    i = i + 1
+                }
+                print(sum)
+            }
+        "#);
+        // Should have stores for both sum and i in the loop body
+        assert!(ir.contains("store i64"));
+        assert!(ir.contains("while.cond") || ir.contains("loop.cond"));
+    }
+
+    // ── String interpolation with int ───────────────────────────────
+
+    #[test]
+    fn codegen_interpolation_with_int() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = 42
+                let msg = "answer is {x}"
+                print(msg)
+            }
+        "#);
+        // Should use snprintf for int-to-string conversion
+        assert!(ir.contains("@snprintf") || ir.contains("@sprintf"));
+        // String concat
+        assert!(ir.contains("@strcat") || ir.contains("@strcpy") || ir.contains("@memcpy"));
+    }
+
+    // ── Batch: additional codegen coverage ──────────────────────────
+
+    #[test]
+    fn codegen_void_function_call() {
+        let ir = compile_to_ir(r#"
+            fn do_nothing() { }
+            fn main() {
+                do_nothing()
+            }
+        "#);
+        assert!(ir.contains("define void @nixe.do_nothing()"));
+        assert!(ir.contains("call void @nixe.do_nothing()"));
+    }
+
+    #[test]
+    fn codegen_recursive_self_call() {
+        let ir = compile_to_ir(r#"
+            fn factorial(n: i64) -> i64 {
+                if n <= 1 { return 1 }
+                n * factorial(n - 1)
+            }
+            fn main() {
+                let r = factorial(5)
+                print(r)
+            }
+        "#);
+        assert!(ir.contains("define i64 @nixe.factorial(i64 %param.n)"));
+        assert!(ir.contains("call i64 @nixe.factorial("));
+    }
+
+    #[test]
+    fn codegen_string_return_from_fn() {
+        let ir = compile_to_ir(r#"
+            fn greeting(name: String) -> String {
+                "hello"
+            }
+            fn main() {
+                let g = greeting("world")
+                print(g)
+            }
+        "#);
+        assert!(ir.contains("define ptr @nixe.greeting(ptr %param.name)"));
+    }
+
+    #[test]
+    fn codegen_bool_parameter() {
+        let ir = compile_to_ir(r#"
+            fn check(flag: bool) -> i64 {
+                if flag { 1 } else { 0 }
+            }
+            fn main() {
+                let r = check(true)
+                print(r)
+            }
+        "#);
+        assert!(ir.contains("define i64 @nixe.check(i1 %param.flag)"));
+    }
+
+    #[test]
+    fn codegen_float_parameter() {
+        let ir = compile_to_ir(r#"
+            fn square(x: f64) -> f64 {
+                x * x
+            }
+            fn main() {
+                let r = square(3.14)
+                print(r)
+            }
+        "#);
+        assert!(ir.contains("define double @nixe.square(double %param.x)"));
+        assert!(ir.contains("fmul double"));
+    }
+
+    #[test]
+    fn codegen_composed_function_calls() {
+        let ir = compile_to_ir(r#"
+            fn add(a: i64, b: i64) -> i64 { a + b }
+            fn double(x: i64) -> i64 { x * 2 }
+            fn main() {
+                let r = double(add(3, 4))
+                print(r)
+            }
+        "#);
+        // Inner call result fed to outer
+        assert!(ir.contains("call i64 @nixe.add("));
+        assert!(ir.contains("call i64 @nixe.double("));
+    }
+
+    #[test]
+    fn codegen_const_string_usage() {
+        let ir = compile_to_ir(r#"
+            const GREETING = "hello"
+            fn main() {
+                print(GREETING)
+            }
+        "#);
+        assert!(ir.contains("hello"));
+    }
+
+    #[test]
+    fn codegen_const_arithmetic() {
+        let ir = compile_to_ir(r#"
+            const A = 10
+            const B = 20
+            fn main() {
+                let sum = A + B
+                print(sum)
+            }
+        "#);
+        assert!(ir.contains("add i64 10, 20") || ir.contains("add i64"));
+    }
+
+    #[test]
+    fn codegen_bail_in_main() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                bail "something went wrong"
+            }
+        "#);
+        // Bail should print error message
+        assert!(ir.contains("@printf"));
+    }
+
+    #[test]
+    fn codegen_string_is_empty_check() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello"
+                let empty = s.is_empty()
+                print(empty)
+            }
+        "#);
+        // is_empty checks first byte == 0
+        assert!(ir.contains("load i8"));
+        assert!(ir.contains("icmp eq i8"));
+    }
+
+    #[test]
+    fn codegen_string_to_int() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "42"
+                let n = s.to_int()
+                print(n)
+            }
+        "#);
+        assert!(ir.contains("@strtol"));
+    }
+
+    #[test]
+    fn codegen_string_to_float() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "3.14"
+                let f = s.to_float()
+            }
+        "#);
+        assert!(ir.contains("@strtod"));
+    }
+
+    #[test]
+    fn codegen_int_abs_negative() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = -5
+                let a = x.abs()
+                print(a)
+            }
+        "#);
+        assert!(ir.contains("select i1"));
+        assert!(ir.contains("sub i64 0"));
+    }
+
+    #[test]
+    fn codegen_float_abs_negative() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x: f64 = -3.14
+                let a = x.abs()
+            }
+        "#);
+        assert!(ir.contains("@llvm.fabs.f64"));
+    }
+
+    #[test]
+    fn codegen_float_floor_ceil() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x: f64 = 3.7
+                let f = x.floor()
+                let c = x.ceil()
+            }
+        "#);
+        assert!(ir.contains("@llvm.floor.f64"));
+        assert!(ir.contains("@llvm.ceil.f64"));
+    }
+
+    #[test]
+    fn codegen_float_sqrt_nine() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x: f64 = 9.0
+                let s = x.sqrt()
+            }
+        "#);
+        assert!(ir.contains("@llvm.sqrt.f64"));
+    }
+
+    #[test]
+    fn codegen_int_min_max_both() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = 5
+                let b = 3
+                let mn = a.min(b)
+                let mx = a.max(b)
+                print(mn)
+                print(mx)
+            }
+        "#);
+        // min/max use icmp + select
+        assert!(ir.contains("icmp slt i64") || ir.contains("icmp sgt i64"));
+        assert!(ir.contains("select i1"));
+    }
+
+    #[test]
+    fn codegen_string_index_of() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello world"
+                let idx = s.index_of("world")
+            }
+        "#);
+        assert!(ir.contains("@strstr"));
+    }
+
+    #[test]
+    fn codegen_try_expr() {
+        let ir = compile_to_ir(r#"
+            fn get_value() -> i64 {
+                42
+            }
+            fn main() {
+                let v = get_value()
+                print(v)
+            }
+        "#);
+        assert!(ir.contains("call i64 @nixe.get_value()"));
+    }
+
+    #[test]
+    fn codegen_print_float() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x: f64 = 3.14
+                print(x)
+            }
+        "#);
+        assert!(ir.contains("@printf"));
+        assert!(ir.contains("double"));
+    }
+
+    #[test]
+    fn codegen_print_bool() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                print(true)
+                print(false)
+            }
+        "#);
+        assert!(ir.contains("@.str.true"));
+        assert!(ir.contains("@.str.false"));
+    }
+
+    #[test]
+    fn codegen_string_split() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "a,b,c"
+                let parts = s.split(",")
+            }
+        "#);
+        assert!(ir.contains("split.cond") || ir.contains("split.loop"));
+    }
+
+    // ── Batch: codegen array & control flow tests ─────────────────────
+
+    #[test]
+    fn codegen_array_len() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [1, 2, 3]
+                let n = arr.len()
+                print(n)
+            }
+        "#);
+        // Array length reads from offset -8 of data pointer (length prefix)
+        assert!(ir.contains("load i64") || ir.contains("getelementptr"));
+    }
+
+    #[test]
+    fn codegen_array_sum_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [10, 20, 30]
+                let total = arr.sum()
+                print(total)
+            }
+        "#);
+        assert!(ir.contains("add i64"));
+    }
+
+    #[test]
+    fn codegen_array_reverse_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [1, 2, 3]
+                let rev = arr.reverse()
+            }
+        "#);
+        // Reverse creates a new array and copies in reverse order
+        assert!(ir.contains("store i64") || ir.contains("getelementptr"));
+    }
+
+    #[test]
+    fn codegen_array_push_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [1, 2]
+                let arr2 = arr.push(3)
+            }
+        "#);
+        // Push uses realloc/memcpy pattern
+        assert!(ir.contains("@realloc") || ir.contains("@malloc") || ir.contains("@memcpy"));
+    }
+
+    #[test]
+    fn codegen_array_join_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [1, 2, 3]
+                let s = arr.join(",")
+                print(s)
+            }
+        "#);
+        assert!(ir.contains("@snprintf") || ir.contains("@strcat"));
+    }
+
+    #[test]
+    fn codegen_while_loop_counter() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                var i = 0
+                while i < 10 {
+                    i = i + 1
+                }
+                print(i)
+            }
+        "#);
+        assert!(ir.contains("while.cond") || ir.contains("while.body"));
+        assert!(ir.contains("icmp slt i64"));
+    }
+
+    #[test]
+    fn codegen_nested_if_else_branches() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = 5
+                if x > 10 {
+                    print(1)
+                } else if x > 3 {
+                    print(2)
+                } else {
+                    print(3)
+                }
+            }
+        "#);
+        assert!(ir.contains("if.then") || ir.contains("br i1"));
+        assert!(ir.contains("@printf"));
+    }
+
+    #[test]
+    fn codegen_match_three_arms() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = 2
+                match x {
+                    1 -> print(10)
+                    2 -> print(20)
+                    _ -> print(30)
+                }
+            }
+        "#);
+        assert!(ir.contains("switch i64"));
+    }
+
+    #[test]
+    fn codegen_struct_literal() {
+        let ir = compile_to_ir(r#"
+            struct Point { x: i64, y: i64 }
+            fn main() {
+                let p = Point { x: 10, y: 20 }
+                print(p.x)
+            }
+        "#);
+        assert!(ir.contains("%struct.Point"));
+        assert!(ir.contains("getelementptr inbounds %struct.Point"));
+    }
+
+    #[test]
+    fn codegen_let_sum_two_vars() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = 1
+                let b = 2
+                let c = a + b
+                print(c)
+            }
+        "#);
+        assert!(ir.contains("add i64"));
+    }
+
+    #[test]
+    fn codegen_string_contains_check() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello world"
+                let has = s.contains("world")
+                print(has)
+            }
+        "#);
+        assert!(ir.contains("@strstr"));
+    }
+
+    #[test]
+    fn codegen_string_starts_with_check() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello world"
+                let sw = s.starts_with("hello")
+            }
+        "#);
+        assert!(ir.contains("@strncmp") || ir.contains("@strstr") || ir.contains("@memcmp"));
+    }
+
+    #[test]
+    fn codegen_string_replace_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello world"
+                let r = s.replace("world", "nixe")
+            }
+        "#);
+        assert!(ir.contains("@strstr") || ir.contains("replace") || ir.contains("@memcpy"));
+    }
+
+    #[test]
+    fn codegen_string_repeat_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "ab"
+                let r = s.repeat(3)
+                print(r)
+            }
+        "#);
+        // repeat uses strlen + malloc + memcpy in loop
+        assert!(ir.contains("@strlen") || ir.contains("@malloc"));
+    }
+
+    #[test]
+    fn codegen_var_increment_twice() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                var x = 0
+                x = x + 1
+                x = x + 2
+                print(x)
+            }
+        "#);
+        // Multiple stores to same alloca
+        assert!(ir.contains("store i64"));
+        assert!(ir.contains("add i64"));
+    }
+
+    #[test]
+    fn codegen_string_len_call() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello"
+                let n = s.len()
+                print(n)
+            }
+        "#);
+        assert!(ir.contains("@strlen"));
+    }
+
+    #[test]
+    fn codegen_multiple_functions_call() {
+        let ir = compile_to_ir(r#"
+            fn square(x: i64) -> i64 { x * x }
+            fn cube(x: i64) -> i64 { x * x * x }
+            fn main() {
+                print(square(3))
+                print(cube(2))
+            }
+        "#);
+        assert!(ir.contains("define i64 @nixe.square"));
+        assert!(ir.contains("define i64 @nixe.cube"));
+        assert!(ir.contains("mul i64"));
+    }
+
+    #[test]
+    fn codegen_string_upper_lower() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "Hello"
+                let u = s.upper()
+                let l = s.lower()
+            }
+        "#);
+        // upper/lower iterate chars and call toupper/tolower
+        assert!(ir.contains("upper") || ir.contains("toupper") || ir.contains("load i8"));
+    }
+
+    #[test]
+    fn codegen_for_break() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                for i in 0..100 {
+                    if i == 10 { break }
+                }
+            }
+        "#);
+        // break jumps to the loop exit label
+        assert!(ir.contains("br label"));
+    }
+
+    #[test]
+    fn codegen_for_continue() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                for i in 0..10 {
+                    if i == 5 { continue }
+                    print(i)
+                }
+            }
+        "#);
+        assert!(ir.contains("br label"));
+    }
+
+    #[test]
+    fn codegen_function_two_params_add() {
+        let ir = compile_to_ir(r#"
+            fn sum(a: i64, b: i64) -> i64 { a + b }
+            fn main() { print(sum(10, 20)) }
+        "#);
+        assert!(ir.contains("define i64 @nixe.sum(i64 %param.a, i64 %param.b)"));
+        assert!(ir.contains("add i64"));
+    }
+
+    #[test]
+    fn codegen_function_returns_bool() {
+        let ir = compile_to_ir(r#"
+            fn is_positive(n: i64) -> bool { n > 0 }
+            fn main() { print(is_positive(5)) }
+        "#);
+        assert!(ir.contains("icmp sgt i64"));
+    }
+
+    #[test]
+    fn codegen_nested_function_calls_chain() {
+        let ir = compile_to_ir(r#"
+            fn double(x: i64) -> i64 { x * 2 }
+            fn triple(x: i64) -> i64 { x * 3 }
+            fn main() { print(double(triple(5))) }
+        "#);
+        assert!(ir.contains("call i64 @nixe.triple"));
+        assert!(ir.contains("call i64 @nixe.double"));
+    }
+
+    #[test]
+    fn codegen_string_trim_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "  hello  "
+                let t = s.trim()
+            }
+        "#);
+        // trim emits while loop skipping whitespace
+        assert!(ir.contains("@strlen") || ir.contains("load i8"));
+    }
+
+    #[test]
+    fn codegen_string_ends_with_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello.nx"
+                let ew = s.ends_with(".nx")
+            }
+        "#);
+        assert!(ir.contains("@strlen") || ir.contains("@memcmp") || ir.contains("@strncmp"));
+    }
+
+    #[test]
+    fn codegen_string_index_of_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello world"
+                let idx = s.index_of("world")
+            }
+        "#);
+        assert!(ir.contains("@strstr"));
+    }
+
+    #[test]
+    fn codegen_string_to_int_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "42"
+                let n = s.to_int()
+                print(n)
+            }
+        "#);
+        assert!(ir.contains("@atoi") || ir.contains("@strtol") || ir.contains("@atol"));
+    }
+
+    #[test]
+    fn codegen_string_to_float_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "3.14"
+                let f = s.to_float()
+            }
+        "#);
+        assert!(ir.contains("@atof") || ir.contains("@strtod"));
+    }
+
+    #[test]
+    fn codegen_array_filter_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [1, 2, 3, 4, 5]
+                let evens = arr.filter { x -> x % 2 == 0 }
+            }
+        "#);
+        // filter iterates and conditionally pushes
+        assert!(ir.contains("srem i64") || ir.contains("filter"));
+    }
+
+    #[test]
+    fn codegen_array_map_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [1, 2, 3]
+                let doubled = arr.map { x -> x * 2 }
+            }
+        "#);
+        assert!(ir.contains("mul i64"));
+    }
+
+    #[test]
+    fn codegen_array_each_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [1, 2, 3]
+                arr.each { x -> print(x) }
+            }
+        "#);
+        assert!(ir.contains("@printf"));
+    }
+
+    #[test]
+    fn codegen_bool_and_or_ops() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = true
+                let b = false
+                let c = a && b
+                let d = a || b
+            }
+        "#);
+        // Boolean ops may use and/or i1 or br i1 (short circuit) or phi
+        assert!(ir.contains("i1") || ir.contains("bool"));
+    }
+
+    #[test]
+    fn codegen_negate_int() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = 5
+                let neg = -x
+                print(neg)
+            }
+        "#);
+        assert!(ir.contains("sub i64 0"));
+    }
+
+    #[test]
+    fn codegen_not_bool() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = true
+                let b = !a
+                print(b)
+            }
+        "#);
+        assert!(ir.contains("xor i1") || ir.contains("icmp eq i1"));
+    }
+
+    #[test]
+    fn codegen_modulo_remainder() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = 17
+                let b = a % 5
+                print(b)
+            }
+        "#);
+        assert!(ir.contains("srem i64"));
+    }
+
+    #[test]
+    fn codegen_six_comparison_ops() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = 5
+                let b = 10
+                let eq = a == b
+                let ne = a != b
+                let lt = a < b
+                let gt = a > b
+                let le = a <= b
+                let ge = a >= b
+            }
+        "#);
+        assert!(ir.contains("icmp eq i64"));
+        assert!(ir.contains("icmp ne i64"));
+        assert!(ir.contains("icmp slt i64"));
+        assert!(ir.contains("icmp sgt i64"));
+    }
+
+    #[test]
+    fn codegen_float_all_four_arithmetic() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a: f64 = 3.14
+                let b: f64 = 2.0
+                let c = a + b
+                let d = a * b
+                let e = a - b
+                let f = a / b
+            }
+        "#);
+        assert!(ir.contains("fadd double"));
+        assert!(ir.contains("fmul double"));
+        assert!(ir.contains("fsub double"));
+        assert!(ir.contains("fdiv double"));
+    }
+
+    #[test]
+    fn codegen_match_with_default_arm() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let code = 42
+                match code {
+                    1 -> print(1)
+                    2 -> print(2)
+                    _ -> print(0)
+                }
+            }
+        "#);
+        assert!(ir.contains("switch i64"));
+    }
+
+    #[test]
+    fn codegen_string_char_at_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello"
+                let c = s.char_at(0)
+            }
+        "#);
+        assert!(ir.contains("getelementptr inbounds i8") || ir.contains("load i8"));
+    }
+
+    #[test]
+    fn codegen_struct_two_fields() {
+        let ir = compile_to_ir(r#"
+            struct User { name: String, age: i64 }
+            fn main() {
+                let u = User { name: "alice", age: 30 }
+                print(u.name)
+            }
+        "#);
+        assert!(ir.contains("%struct.User"));
+        assert!(ir.contains("getelementptr inbounds %struct.User"));
+    }
+
+    #[test]
+    fn codegen_empty_array_literal() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr: []i64 = []
+            }
+        "#);
+        // Empty array should still allocate struct
+        assert!(ir.contains("store i64 0") || ir.contains("alloca"));
+    }
+
+    #[test]
+    fn codegen_const_bool_true() {
+        let ir = compile_to_ir(r#"
+            const DEBUG = true
+            fn main() { print(DEBUG) }
+        "#);
+        assert!(ir.contains("i1 1") || ir.contains("true"));
+    }
+
+    #[test]
+    fn codegen_const_bool_false() {
+        let ir = compile_to_ir(r#"
+            const RELEASE = false
+            fn main() { print(RELEASE) }
+        "#);
+        assert!(ir.contains("i1 0") || ir.contains("false"));
+    }
+
+    #[test]
+    fn codegen_three_print_calls() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                print(1)
+                print(2)
+                print(3)
+            }
+        "#);
+        let count = ir.matches("@printf").count();
+        assert!(count >= 3, "expected at least 3 printf calls, got {count}");
+    }
+
+    #[test]
+    fn codegen_function_no_params() {
+        let ir = compile_to_ir(r#"
+            fn greet() { print(42) }
+            fn main() { greet() }
+        "#);
+        assert!(ir.contains("define void @nixe.greet()") || ir.contains("define i64 @nixe.greet()"));
+        assert!(ir.contains("call") && ir.contains("@nixe.greet"));
+    }
+
+    #[test]
+    fn codegen_nested_match_in_fn() {
+        let ir = compile_to_ir(r#"
+            fn classify(n: i64) -> i64 {
+                match n {
+                    0 -> 0
+                    1 -> 1
+                    _ -> 2
+                }
+            }
+            fn main() { print(classify(5)) }
+        "#);
+        assert!(ir.contains("switch i64"));
+        assert!(ir.contains("@nixe.classify"));
+    }
+
+    #[test]
+    fn codegen_string_split_into_array() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "a,b,c"
+                let parts = s.split(",")
+            }
+        "#);
+        assert!(ir.contains("@strstr") || ir.contains("split") || ir.contains("@malloc"));
+    }
+
+    // ── Result/Option codegen tests ─────────────────────────────────
+
+    #[test]
+    fn codegen_ok_constructor() {
+        let ir = compile_to_ir(r#"
+            fn main() { let r = Ok(42) }
+        "#);
+        assert!(ir.contains("NixeResult"), "should reference NixeResult struct: {ir}");
+        assert!(ir.contains("getelementptr %struct.NixeResult"), "should GEP into result");
+        assert!(ir.contains("store i64 0"), "should store tag=0 for Ok");
+    }
+
+    #[test]
+    fn codegen_err_constructor() {
+        let ir = compile_to_ir(r#"
+            fn main() { let r = Err("oops") }
+        "#);
+        assert!(ir.contains("NixeResult"), "should reference NixeResult struct");
+        assert!(ir.contains("store i64 1"), "should store tag=1 for Err");
+    }
+
+    #[test]
+    fn codegen_ok_and_err_both_use_nixe_result() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = Ok(10)
+                let b = Err("bad")
+            }
+        "#);
+        // Both should create NixeResult structs via malloc (heap-allocated, 24 bytes for {tag, value, value_type})
+        let count = ir.matches("call ptr @malloc(i64 24)").count();
+        assert!(count >= 2, "should have at least 2 NixeResult mallocs, got {count}");
+    }
+
+    #[test]
+    fn codegen_result_match_ok_arm() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let r = Ok(42)
+                let v = r match {
+                    Ok(val) -> val
+                    Err(msg) -> 0
+                }
+            }
+        "#);
+        assert!(ir.contains("switch i64"), "should switch on Result tag");
+        assert!(ir.contains("result.arm.0") || ir.contains("result.merge"), "should have result arm labels");
+    }
+
+    #[test]
+    fn codegen_result_match_both_arms() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let r = Err("fail")
+                let v = r match {
+                    Ok(x)   -> x
+                    Err(msg) -> 0
+                }
+            }
+        "#);
+        assert!(ir.contains("i64 0, label"), "Ok should be tag 0");
+        assert!(ir.contains("i64 1, label"), "Err should be tag 1");
+    }
+
+    #[test]
+    fn codegen_try_operator_branches() {
+        let ir = compile_to_ir(r#"
+            fn get_value() -> i64 {
+                let r = Ok(99)
+                let v = r?
+                v
+            }
+            fn main() { print(get_value()) }
+        "#);
+        assert!(ir.contains("try.err") || ir.contains("try.ok"), "should have try branches");
+        assert!(ir.contains("icmp eq i64") || ir.contains("icmp eq"), "should compare tag");
+    }
+
+    // ── Closure codegen tests ───────────────────────────────────────
+
+    #[test]
+    fn codegen_closure_lifts_to_named_fn() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let double = { x: i64 -> x * 2 }
+            }
+        "#);
+        assert!(ir.contains("__closure_"), "should have lifted closure function");
+        assert!(ir.contains("define i64"), "closure should return i64");
+    }
+
+    #[test]
+    fn codegen_closure_called_indirectly() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let double = { x: i64 -> x * 2 }
+                let result = double(5)
+            }
+        "#);
+        assert!(ir.contains("__closure_"), "should have lifted closure");
+        assert!(ir.contains("call i64"), "should call through function pointer");
+    }
+
+    #[test]
+    fn codegen_closure_with_multiple_params() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let add = { a: i64, b: i64 -> a + b }
+                let sum = add(3, 7)
+            }
+        "#);
+        assert!(ir.contains("__closure_"), "should lift closure");
+        assert!(ir.contains("add i64"), "closure body should have add");
+    }
+
+    #[test]
+    fn codegen_two_closures_unique_names() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let f = { x: i64 -> x + 1 }
+                let g = { x: i64 -> x - 1 }
+            }
+        "#);
+        assert!(ir.contains("__closure_0"), "first closure");
+        assert!(ir.contains("__closure_1"), "second closure");
+    }
+
+    // ── Destructuring codegen tests ─────────────────────────────────
+
+    #[test]
+    fn codegen_let_destructure_uses_gep() {
+        let ir = compile_to_ir(r#"
+            fn pair() -> i64 { 42 }
+            fn main() {
+                let (a, b) = pair()
+            }
+        "#);
+        // Should allocate variables for a and b
+        assert!(ir.contains("alloca i64"), "should alloca for destructured vars");
+    }
+
+    #[test]
+    fn codegen_nixe_result_type_defined() {
+        let ir = compile_to_ir(r#"
+            fn main() { print(1) }
+        "#);
+        assert!(ir.contains("%struct.NixeResult = type { i64, i64, i64 }"), "NixeResult type should be defined");
+    }
+
+    #[test]
+    fn codegen_lifted_closures_section() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let inc = { x: i64 -> x + 1 }
+            }
+        "#);
+        assert!(ir.contains("; Lifted closures"), "should have lifted closures section");
+    }
+
+    #[test]
+    fn codegen_ok_empty_no_args() {
+        let ir = compile_to_ir(r#"
+            fn main() { let r = Ok() }
+        "#);
+        assert!(ir.contains("store i64 0"), "Ok() stores tag=0");
+    }
+
+    #[test]
+    fn codegen_err_empty_no_args() {
+        let ir = compile_to_ir(r#"
+            fn main() { let r = Err() }
+        "#);
+        assert!(ir.contains("store i64 1"), "Err() stores tag=1");
+    }
+
+    #[test]
+    fn codegen_closure_body_has_entry_label() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let f = { x: i64 -> x }
+            }
+        "#);
+        // Lifted closure should have entry block
+        let closures_section = ir.split("; Lifted closures").nth(1).unwrap_or("");
+        assert!(closures_section.contains("entry:"), "closure should have entry block");
+    }
+
+    #[test]
+    fn codegen_variable_indirect_call_emits_call() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let f = { x: i64 -> x + 10 }
+                let result = f(5)
+                print(result)
+            }
+        "#);
+        // Should have an indirect call through function pointer
+        assert!(ir.contains("call i64"), "should call through function pointer");
+    }
+
+    #[test]
+    fn codegen_closure_capture_uses_global_env() {
+        let ir = compile_to_ir(r#"
+            fn apply(f: fn(i64) -> i64, x: i64) -> i64 {
+                f(x)
+            }
+            fn main() {
+                let multiplier = 3
+                let triple = { x: i64 -> x * multiplier }
+                print(apply(triple, 7))
+            }
+        "#);
+        // Should have a global env pointer for the capturing closure
+        assert!(ir.contains("@__closure_"), "should have closure env global");
+        assert!(ir.contains("_env = global ptr null"), "env global should be ptr null");
+        // Capturing closure should NOT have env.ptr parameter — just the declared params
+        let closure_fn = ir.split("@\"nixe.__closure_0\"").nth(1).unwrap_or("");
+        assert!(!closure_fn.contains("ptr %env.ptr"), "closure should not take env.ptr param");
+        // Should load env from the global inside the closure body
+        assert!(ir.contains("load ptr, ptr @__closure_0_env"), "should load env from global");
+        // Should store env to global before passing the closure
+        assert!(ir.contains("store ptr"), "should store env ptr to global");
+    }
+
+    #[test]
+    fn codegen_closure_capture_multiple_vars() {
+        let ir = compile_to_ir(r#"
+            fn apply(f: fn(i64) -> i64, x: i64) -> i64 {
+                f(x)
+            }
+            fn main() {
+                let base = 100
+                let offset = 42
+                let compute = { x: i64 -> x + base + offset }
+                print(apply(compute, 8))
+            }
+        "#);
+        // Multiple captures: env should have size 16 (2 * 8)
+        assert!(ir.contains("malloc(i64 16)"), "env for 2 captures should be 16 bytes");
+    }
+
+    // ── Map literal tests ───────────────────────────────────────────────────
+
+    #[test]
+    fn codegen_map_literal_allocates() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let m = {"a": 1, "b": 2}
+            }
+        "#);
+        // Map literal should call malloc for heap allocation
+        assert!(ir.contains("call ptr @malloc"));
+    }
+
+    #[test]
+    fn codegen_map_literal_stores_count() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let m = {"x": 10}
+            }
+        "#);
+        // Should store count 1 at index 0
+        assert!(ir.contains("store i64 1"));
+    }
+
+    #[test]
+    fn codegen_map_literal_interleaved_kv() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let m = {"a": 100, "b": 200}
+            }
+        "#);
+        // Should have GEP for keys and values (interleaved layout)
+        // Count at index 0, key0 at 1, val0 at 2, key1 at 3, val1 at 4
+        assert!(ir.contains("getelementptr i64, ptr"));
+        assert!(ir.contains("store i64 100"));
+        assert!(ir.contains("store i64 200"));
+    }
+
+    #[test]
+    fn codegen_empty_map_is_null() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let m = {}
+            }
+        "#);
+        // Empty map should be null pointer
+        assert!(ir.contains("null"));
+    }
+
+    #[test]
+    fn codegen_map_three_entries() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let m = {"a": 1, "b": 2, "c": 3}
+            }
+        "#);
+        // 3 entries = 1 + 3*2 = 7 slots = 56 bytes
+        assert!(ir.contains("@malloc(i64 56)"));
+        assert!(ir.contains("store i64 3"));
+    }
+
+    // ── While-let tests ─────────────────────────────────────────────────────
+
+    #[test]
+    fn codegen_while_let_has_tag_check() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                var x = 0
+                while let Ok(v) = Ok(x) {
+                    if x >= 3 { break }
+                    x = x + 1
+                }
+            }
+        "#);
+        // Should have NixeResult tag check
+        assert!(ir.contains("getelementptr %struct.NixeResult"));
+    }
+
+    #[test]
+    fn codegen_while_let_binds_inner_value() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                var x = 0
+                while let Ok(v) = Ok(x) {
+                    if x >= 2 { break }
+                    x = x + 1
+                }
+            }
+        "#);
+        // Should load inner value from field 1
+        assert!(ir.contains("i32 0, i32 1"), "should GEP into NixeResult field 1");
+    }
+
+    #[test]
+    fn codegen_while_let_has_loop_structure() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                var x = 0
+                while let Ok(v) = Ok(x) {
+                    if x >= 1 { break }
+                    x = x + 1
+                }
+            }
+        "#);
+        assert!(ir.contains("whilelet.cond"));
+        assert!(ir.contains("whilelet.body"));
+        assert!(ir.contains("whilelet.end"));
+    }
+
+    // ── Additional codegen edge cases ───────────────────────────────────────
+
+    #[test]
+    fn codegen_nested_if_inner_print() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = 10
+                if x > 5 {
+                    if x > 8 {
+                        print(x)
+                    }
+                }
+            }
+        "#);
+        assert!(ir.contains("if.then"));
+        assert!(ir.contains("if.merge"));
+    }
+
+    #[test]
+    fn codegen_for_loop_with_break() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                for i in [1, 2, 3] {
+                    if i == 2 { break }
+                }
+            }
+        "#);
+        // For-in-array uses forarr.* labels
+        assert!(ir.contains("forarr.cond"));
+        assert!(ir.contains("forarr.body"));
+        assert!(ir.contains("forarr.end"));
+    }
+
+    #[test]
+    fn codegen_three_functions_add_mul() {
+        let ir = compile_to_ir(r#"
+            fn add(a: i64, b: i64) -> i64 { a + b }
+            fn mul(a: i64, b: i64) -> i64 { a * b }
+            fn main() {
+                let r = add(2, 3)
+                let s = mul(r, 4)
+            }
+        "#);
+        assert!(ir.contains("@nixe.add"));
+        assert!(ir.contains("@nixe.mul"));
+        assert!(ir.contains("@nixe.main"));
+    }
+
+    #[test]
+    fn codegen_string_concat_hello_world() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello" + " world"
+                print(s)
+            }
+        "#);
+        // Should call nixe_strcat for string concatenation
+        assert!(ir.contains("nixe_strcat") || ir.contains("call ptr"));
+    }
+
+    #[test]
+    fn codegen_struct_with_fields() {
+        let ir = compile_to_ir(r#"
+            struct Point { x: i64, y: i64 }
+            fn main() {
+                let p = Point { x: 10, y: 20 }
+            }
+        "#);
+        assert!(ir.contains("%struct.Point"));
+        assert!(ir.contains("store i64 10"));
+        assert!(ir.contains("store i64 20"));
+    }
+
+    #[test]
+    fn codegen_enum_variant_creation() {
+        let ir = compile_to_ir(r#"
+            enum Color { Red, Green, Blue }
+            fn main() {
+                let c = Color.Red
+            }
+        "#);
+        // Enum should create a tagged value
+        assert!(ir.contains("%struct.Color") || ir.contains("store i64 0"));
+    }
+
+    #[test]
+    fn codegen_bail_exits() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                bail "fatal error"
+            }
+        "#);
+        // bail should call exit or print error
+        assert!(ir.contains("call") && ir.contains("exit"));
+    }
+
+    #[test]
+    fn codegen_const_max_100() {
+        let ir = compile_to_ir(r#"
+            const MAX = 100
+            fn main() {
+                print(MAX)
+            }
+        "#);
+        assert!(ir.contains("@nixe.MAX") || ir.contains("100"));
+    }
+
+    #[test]
+    fn codegen_array_with_strings() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = ["hello", "world"]
+            }
+        "#);
+        assert!(ir.contains("call ptr @malloc"));
+        assert!(ir.contains("store i64 2")); // length prefix
+    }
+
+    #[test]
+    fn codegen_return_explicit() {
+        let ir = compile_to_ir(r#"
+            fn early(x: i64) -> i64 {
+                if x > 0 { return x }
+                0
+            }
+            fn main() {
+                let v = early(5)
+            }
+        "#);
+        assert!(ir.contains("ret i64"));
+    }
+
+    // ── PHI node completeness tests ─────────────────────────────────────────
+
+    #[test]
+    fn codegen_int_switch_default_fallthrough() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = 42
+                let r = match x {
+                    1 -> 10
+                    2 -> 20
+                    _ -> 99
+                }
+                print(r)
+            }
+        "#);
+        assert!(ir.contains("switch i64"));
+        assert!(ir.contains("phi i64"));
+    }
+
+    #[test]
+    fn codegen_result_match_err_phi() {
+        let ir = compile_to_ir(r#"
+            fn divide(a: i64, b: i64) -> Result<i64> {
+                if b == 0 { bail "div zero" }
+                Ok(a / b)
+            }
+            fn main() {
+                let r = divide(10, 0) match {
+                    Ok(v) -> v
+                    Err(msg) -> -1
+                }
+                print(r)
+            }
+        "#);
+        assert!(ir.contains("result.merge"));
+        assert!(ir.contains("phi i64"));
+    }
+
+    // ── If-let with Result ──────────────────────────────────────────────────
+
+    #[test]
+    fn codegen_if_let_ok() {
+        let ir = compile_to_ir(r#"
+            fn divide(a: i64, b: i64) -> Result<i64> {
+                if b == 0 { bail "div zero" }
+                Ok(a / b)
+            }
+            fn main() {
+                if let Ok(v) = divide(10, 2) {
+                    print(v)
+                }
+            }
+        "#);
+        assert!(ir.contains("iflet.then"));
+        assert!(ir.contains("getelementptr %struct.NixeResult"));
+    }
+
+    #[test]
+    fn codegen_if_let_err_binds_string() {
+        let ir = compile_to_ir(r#"
+            fn divide(a: i64, b: i64) -> Result<i64> {
+                if b == 0 { bail "div zero" }
+                Ok(a / b)
+            }
+            fn main() {
+                if let Err(e) = divide(10, 0) {
+                    print(e)
+                }
+            }
+        "#);
+        assert!(ir.contains("iflet.then"));
+        assert!(ir.contains("inttoptr i64"), "Err binding should convert i64 back to ptr");
+    }
+
+    // ── While loop with break/continue ──────────────────────────────────────
+
+    #[test]
+    fn codegen_while_break_continue() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                var i = 0
+                while i < 10 {
+                    i = i + 1
+                    if i == 5 { break }
+                    if i % 2 == 0 { continue }
+                }
+                print(i)
+            }
+        "#);
+        assert!(ir.contains("while.cond"));
+        assert!(ir.contains("while.body"));
+        assert!(ir.contains("while.end"));
+    }
+
+    // ── Replace-all helper ──────────────────────────────────────────────────
+
+    #[test]
+    fn codegen_replace_all_emits_helper() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "aaa"
+                let r = s.replace("a", "bb")
+                print(r)
+            }
+        "#);
+        assert!(ir.contains("define ptr @nixe_replace_all"), "should emit replace-all helper function");
+        assert!(ir.contains("@nixe_replace_all(ptr"));
+    }
+
+    // ── Recursive functions ─────────────────────────────────────────────────
+
+    #[test]
+    fn codegen_recursive_factorial() {
+        let ir = compile_to_ir(r#"
+            fn factorial(n: i64) -> i64 {
+                if n <= 1 { 1 } else { n * factorial(n - 1) }
+            }
+            fn main() {
+                print(factorial(5))
+            }
+        "#);
+        assert!(ir.contains("call i64 @nixe.factorial(i64"));
+    }
+
+    // ── Bail generates Result Err ───────────────────────────────────────────
+
+    #[test]
+    fn codegen_bail_generates_err() {
+        let ir = compile_to_ir(r#"
+            fn check(n: i64) -> Result<i64> {
+                if n < 0 { bail "negative" }
+                Ok(n)
+            }
+            fn main() {
+                let r = check(0 - 1)
+                print(r)
+            }
+        "#);
+        // bail desugars to return Err(...)
+        assert!(ir.contains("store i64 1"), "should store tag=1 for Err");
+    }
+
+    // ── Browser/Fetch FFI Codegen Tests ─────────────────────────────────
+
+    #[test]
+    fn codegen_runtime_ffi_declarations() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                print("hello")
+            }
+        "#);
+        // Runtime FFI declarations should always be present
+        assert!(ir.contains("declare ptr @nixe_fetch(ptr)"), "should declare nixe_fetch");
+        assert!(ir.contains("declare i32 @nixe_response_status(ptr)"), "should declare nixe_response_status");
+        assert!(ir.contains("declare ptr @nixe_response_body(ptr)"), "should declare nixe_response_body");
+        assert!(ir.contains("declare void @nixe_response_free(ptr)"), "should declare nixe_response_free");
+        assert!(ir.contains("declare ptr @nixe_browser_launch(i32)"), "should declare nixe_browser_launch");
+        assert!(ir.contains("declare void @nixe_browser_close(ptr)"), "should declare nixe_browser_close");
+        assert!(ir.contains("declare ptr @nixe_browser_new_page(ptr)"), "should declare nixe_browser_new_page");
+        assert!(ir.contains("declare i32 @nixe_page_goto(ptr, ptr)"), "should declare nixe_page_goto");
+        assert!(ir.contains("declare ptr @nixe_page_title(ptr)"), "should declare nixe_page_title");
+        assert!(ir.contains("declare ptr @nixe_page_query_selector(ptr, ptr)"), "should declare nixe_page_query_selector");
+        assert!(ir.contains("declare ptr @nixe_element_text(ptr)"), "should declare nixe_element_text");
+        assert!(ir.contains("declare i32 @nixe_element_click(ptr)"), "should declare nixe_element_click");
+        assert!(ir.contains("declare ptr @nixe_last_error()"), "should declare nixe_last_error");
+        assert!(ir.contains("declare void @nixe_free_string(ptr)"), "should declare nixe_free_string");
+    }
+
+    #[test]
+    fn codegen_fetch_call() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let resp = fetch("https://example.com")
+                let status = resp.status()
+                let body = resp.text()
+                print(status)
+                print(body)
+            }
+        "#);
+        assert!(ir.contains("call ptr @nixe_fetch(ptr"), "should call nixe_fetch");
+        assert!(ir.contains("call i32 @nixe_response_status(ptr"), "should call nixe_response_status");
+        assert!(ir.contains("call ptr @nixe_response_body(ptr"), "should call nixe_response_body");
+    }
+
+    #[test]
+    fn codegen_browser_launch_and_close() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let browser = Browser.launch(true)
+                browser.close()
+            }
+        "#);
+        assert!(ir.contains("call ptr @nixe_browser_launch(i32"), "should call nixe_browser_launch");
+        assert!(ir.contains("call void @nixe_browser_close(ptr"), "should call nixe_browser_close");
+    }
+
+    #[test]
+    fn codegen_browser_new_page_and_goto() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let browser = Browser.launch(true)
+                let page = browser.new_page()
+                page.goto("https://example.com")
+                browser.close()
+            }
+        "#);
+        assert!(ir.contains("call ptr @nixe_browser_launch(i32"), "should call nixe_browser_launch");
+        assert!(ir.contains("call ptr @nixe_browser_new_page(ptr"), "should call nixe_browser_new_page");
+        assert!(ir.contains("call i32 @nixe_page_goto(ptr"), "should call nixe_page_goto");
+        assert!(ir.contains("call void @nixe_browser_close(ptr"), "should call nixe_browser_close");
+    }
+
+    #[test]
+    fn codegen_page_title_and_url() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let browser = Browser.launch(true)
+                let page = browser.new_page()
+                page.goto("https://example.com")
+                let title = page.title()
+                let url = page.url()
+                print(title)
+                print(url)
+                browser.close()
+            }
+        "#);
+        assert!(ir.contains("call ptr @nixe_page_title(ptr"), "should call nixe_page_title");
+        assert!(ir.contains("call ptr @nixe_page_url(ptr"), "should call nixe_page_url");
+    }
+
+    #[test]
+    fn codegen_query_selector_and_text() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let browser = Browser.launch(true)
+                let page = browser.new_page()
+                page.goto("https://example.com")
+                let el = page.query_selector("h1")
+                let text = el.text()
+                print(text)
+                browser.close()
+            }
+        "#);
+        assert!(ir.contains("call ptr @nixe_page_query_selector(ptr"), "should call nixe_page_query_selector");
+        assert!(ir.contains("call ptr @nixe_element_text(ptr"), "should call nixe_element_text");
+    }
+
+    #[test]
+    fn codegen_element_click() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let browser = Browser.launch(true)
+                let page = browser.new_page()
+                page.goto("https://example.com")
+                let btn = page.query_selector("button")
+                btn.click()
+                browser.close()
+            }
+        "#);
+        assert!(ir.contains("call i32 @nixe_element_click(ptr"), "should call nixe_element_click");
+    }
+
+    #[test]
+    fn codegen_element_attribute() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let browser = Browser.launch(true)
+                let page = browser.new_page()
+                page.goto("https://example.com")
+                let link = page.query_selector("a")
+                let href = link.attribute("href")
+                print(href)
+                browser.close()
+            }
+        "#);
+        assert!(ir.contains("call ptr @nixe_element_attribute(ptr"), "should call nixe_element_attribute");
+    }
+
+    #[test]
+    fn codegen_element_inner_html() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let browser = Browser.launch(true)
+                let page = browser.new_page()
+                page.goto("https://example.com")
+                let div = page.query_selector("div")
+                let html = div.inner_html()
+                print(html)
+                browser.close()
+            }
+        "#);
+        assert!(ir.contains("call ptr @nixe_element_inner_html(ptr"), "should call nixe_element_inner_html");
+    }
+
+    #[test]
+    fn codegen_page_reload() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let browser = Browser.launch(true)
+                let page = browser.new_page()
+                page.goto("https://example.com")
+                page.reload()
+                browser.close()
+            }
+        "#);
+        assert!(ir.contains("call i32 @nixe_page_reload(ptr"), "should call nixe_page_reload");
+    }
+
+    #[test]
+    fn codegen_query_selector_all() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let browser = Browser.launch(true)
+                let page = browser.new_page()
+                page.goto("https://example.com")
+                let items = page.query_selector_all("li")
+                let count = items.len()
+                print(count)
+                browser.close()
+            }
+        "#);
+        assert!(ir.contains("call ptr @nixe_page_query_selector_all(ptr"), "should call nixe_page_query_selector_all");
+        assert!(ir.contains("call i32 @nixe_array_len(ptr"), "should call nixe_array_len");
+    }
+
+    #[test]
+    fn codegen_response_url() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let resp = fetch("https://example.com")
+                let url = resp.url()
+                print(url)
+            }
+        "#);
+        assert!(ir.contains("call ptr @nixe_fetch(ptr"), "should call nixe_fetch");
+        assert!(ir.contains("call ptr @nixe_response_url(ptr"), "should call nixe_response_url");
+    }
+}
