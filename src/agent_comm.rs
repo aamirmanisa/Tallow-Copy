@@ -1,15 +1,221 @@
 //! Agent Communication — encrypted channel messaging for inter-agent communication.
 //!
-//! Provides encrypt/decrypt helpers for channel messages between agents.
-//! Uses the same SHA-256 CTR-mode + MAC pattern as browser session encryption
-//! (see `src/browser/session.rs`).
+//! Provides:
+//! - `ChannelInner` — buffered, encrypted message store for typed channels
+//! - `encrypt_channel_message` / `decrypt_channel_message` — SHA-256 CTR-mode + MAC
+//! - `generate_channel_secret` — 32-byte random shared secret for in-process channels
+//! - `same_trust_group` — determines if two agents share a trust group
+//! - `value_to_channel_bytes` / `channel_bytes_to_value` — Value serialization for transport
 //!
 //! Wire format: nonce (12 bytes) || ciphertext || MAC tag (32 bytes)
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::rc::Rc;
 
 use sha2::{Digest, Sha256};
 
 /// Minimum encrypted message size: 12 (nonce) + 0 (ciphertext) + 32 (MAC) = 44 bytes.
 const MIN_ENCRYPTED_LEN: usize = 44;
+
+// ── ChannelInner ────────────────────────────────────────────────────────────
+
+/// Buffered encrypted channel for inter-agent message passing.
+///
+/// Messages are serialized to JSON bytes, encrypted with the channel's shared secret,
+/// then stored in the buffer. On receive, they are decrypted and deserialized back.
+pub struct ChannelInner {
+    /// Encrypted message bytes (FIFO queue).
+    pub buffer: VecDeque<Vec<u8>>,
+    /// Maximum buffered messages (default 256).
+    pub capacity: usize,
+    /// Whether the channel has been closed.
+    pub closed: bool,
+    /// 32-byte shared secret derived from ML-KEM key exchange (or random for in-process).
+    pub shared_secret: Vec<u8>,
+    /// Trust group: None = default group, Some(name) = explicit group.
+    pub trust_group: Option<String>,
+    /// Total messages sent through this channel (for audit).
+    pub message_count: u64,
+}
+
+/// Reference-counted channel handle for sharing between sender and receiver.
+pub type ChannelRef = Rc<RefCell<ChannelInner>>;
+
+impl ChannelInner {
+    /// Create a new channel with the given capacity, shared secret, and trust group.
+    pub fn new(capacity: usize, shared_secret: Vec<u8>, trust_group: Option<String>) -> Self {
+        Self {
+            buffer: VecDeque::new(),
+            capacity,
+            closed: false,
+            shared_secret,
+            trust_group,
+            message_count: 0,
+        }
+    }
+
+    /// Returns true if the buffer is at capacity.
+    pub fn is_full(&self) -> bool {
+        self.buffer.len() >= self.capacity
+    }
+
+    /// Returns true if the buffer is empty.
+    pub fn is_empty(&self) -> bool {
+        self.buffer.is_empty()
+    }
+
+    /// Close the channel. Future sends will fail; buffered messages can still be received.
+    pub fn close(&mut self) {
+        self.closed = true;
+    }
+}
+
+// ── Channel Secret Generation ───────────────────────────────────────────────
+
+/// Generate a 32-byte random shared secret for in-process channel encryption.
+///
+/// For the interpreter (single-process, sequential), both sender and receiver share
+/// the same `ChannelInner` via `Rc<RefCell>`, so a simple random secret suffices.
+/// The ML-KEM key exchange path is available for future cross-process/network channels.
+pub fn generate_channel_secret() -> Vec<u8> {
+    use rand::Rng;
+    let mut secret = vec![0u8; 32];
+    rand::rng().fill(&mut secret[..]);
+    secret
+}
+
+// ── Trust Group Logic ───────────────────────────────────────────────────────
+
+/// Determine if two agents share the same trust group.
+///
+/// - Both `None` (default group) → same group
+/// - Both `Some` with matching names → same group
+/// - Mixed or mismatched → different groups
+pub fn same_trust_group(group_a: &Option<String>, group_b: &Option<String>) -> bool {
+    match (group_a, group_b) {
+        (Some(a), Some(b)) => a == b,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+// ── Value Serialization for Channels ────────────────────────────────────────
+
+/// Serialize an interpreter Value to JSON bytes for channel transport.
+///
+/// Supports: Int, Float, String, Bool, Nil, Array, Struct.
+/// Other variants return an error.
+pub fn value_to_channel_bytes(val: &crate::interp::Value) -> Result<Vec<u8>, String> {
+    let json_val = value_to_json(val)?;
+    serde_json::to_vec(&json_val).map_err(|e| format!("JSON serialization failed: {e}"))
+}
+
+/// Deserialize JSON bytes back into an interpreter Value.
+pub fn channel_bytes_to_value(bytes: &[u8]) -> Result<crate::interp::Value, String> {
+    let json_val: serde_json::Value =
+        serde_json::from_slice(bytes).map_err(|e| format!("JSON deserialization failed: {e}"))?;
+    json_to_value(&json_val)
+}
+
+/// Convert interpreter Value → serde_json::Value.
+fn value_to_json(val: &crate::interp::Value) -> Result<serde_json::Value, String> {
+    use crate::interp::Value;
+
+    match val {
+        Value::Int(n) => Ok(serde_json::Value::Number(
+            serde_json::Number::from(*n as i64),
+        )),
+        Value::Float(f) => serde_json::Number::from_f64(*f)
+            .map(serde_json::Value::Number)
+            .ok_or_else(|| "cannot serialize NaN/Infinity float".to_string()),
+        Value::String(s) => Ok(serde_json::Value::String(s.clone())),
+        Value::Bool(b) => Ok(serde_json::Value::Bool(*b)),
+        Value::Nil => Ok(serde_json::Value::Null),
+        Value::Array(items) => {
+            let arr: Result<Vec<serde_json::Value>, String> =
+                items.iter().map(value_to_json).collect();
+            Ok(serde_json::Value::Array(arr?))
+        }
+        Value::Struct { name, fields } => {
+            let mut map = serde_json::Map::new();
+            map.insert(
+                "__type".to_string(),
+                serde_json::Value::String(name.clone()),
+            );
+            for (k, v) in fields {
+                map.insert(k.clone(), value_to_json(v)?);
+            }
+            Ok(serde_json::Value::Object(map))
+        }
+        _ => Err(format!(
+            "unsupported type for channel: {}",
+            std::mem::discriminant(val).hash_code()
+        )),
+    }
+}
+
+/// Helper trait for discriminant display.
+trait HashCode {
+    fn hash_code(&self) -> &'static str;
+}
+
+impl HashCode for std::mem::Discriminant<crate::interp::Value> {
+    fn hash_code(&self) -> &'static str {
+        // We just need a label for error messages
+        "non-serializable variant"
+    }
+}
+
+/// Convert serde_json::Value → interpreter Value.
+fn json_to_value(json: &serde_json::Value) -> Result<crate::interp::Value, String> {
+    use crate::interp::Value;
+
+    match json {
+        serde_json::Value::Null => Ok(Value::Nil),
+        serde_json::Value::Bool(b) => Ok(Value::Bool(*b)),
+        serde_json::Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Ok(Value::Int(i as i128))
+            } else if let Some(f) = n.as_f64() {
+                Ok(Value::Float(f))
+            } else {
+                Err("unsupported JSON number".to_string())
+            }
+        }
+        serde_json::Value::String(s) => Ok(Value::String(s.clone())),
+        serde_json::Value::Array(arr) => {
+            let items: Result<Vec<Value>, String> = arr.iter().map(json_to_value).collect();
+            Ok(Value::Array(items?))
+        }
+        serde_json::Value::Object(map) => {
+            if let Some(serde_json::Value::String(type_name)) = map.get("__type") {
+                // Reconstruct a struct
+                let fields: Result<Vec<(String, Value)>, String> = map
+                    .iter()
+                    .filter(|(k, _)| k.as_str() != "__type")
+                    .map(|(k, v)| Ok((k.clone(), json_to_value(v)?)))
+                    .collect();
+                Ok(Value::Struct {
+                    name: type_name.clone(),
+                    fields: fields?,
+                })
+            } else {
+                // Generic object → struct with name "Object"
+                let fields: Result<Vec<(String, Value)>, String> = map
+                    .iter()
+                    .map(|(k, v)| Ok((k.clone(), json_to_value(v)?)))
+                    .collect();
+                Ok(Value::Struct {
+                    name: "Object".to_string(),
+                    fields: fields?,
+                })
+            }
+        }
+    }
+}
+
+// ── Encryption Helpers ──────────────────────────────────────────────────────
 
 /// Derive a 256-bit key from a shared secret using SHA-256.
 fn derive_key(shared_secret: &[u8]) -> [u8; 32] {
@@ -133,6 +339,8 @@ pub fn decrypt_channel_message(data: &[u8], shared_secret: &[u8]) -> Result<Vec<
 mod tests {
     use super::*;
 
+    // ── Encryption Tests (existing) ─────────────────────────────────────
+
     #[test]
     fn encrypt_decrypt_round_trip() {
         let secret = b"my_shared_secret_key_1234567890";
@@ -210,5 +418,228 @@ mod tests {
             decrypt_channel_message(&enc1, secret).unwrap(),
             decrypt_channel_message(&enc2, secret).unwrap()
         );
+    }
+
+    // ── ChannelInner Tests ──────────────────────────────────────────────
+
+    #[test]
+    fn channel_inner_new_creates_empty() {
+        let ch = ChannelInner::new(256, vec![0u8; 32], None);
+        assert_eq!(ch.capacity, 256);
+        assert!(ch.is_empty());
+        assert!(!ch.is_full());
+        assert!(!ch.closed);
+        assert_eq!(ch.message_count, 0);
+        assert_eq!(ch.trust_group, None);
+    }
+
+    #[test]
+    fn channel_inner_is_full_at_capacity() {
+        let mut ch = ChannelInner::new(3, vec![0u8; 32], None);
+        assert!(!ch.is_full());
+        ch.buffer.push_back(vec![1]);
+        ch.buffer.push_back(vec![2]);
+        assert!(!ch.is_full());
+        ch.buffer.push_back(vec![3]);
+        assert!(ch.is_full());
+    }
+
+    #[test]
+    fn channel_inner_is_empty_after_drain() {
+        let mut ch = ChannelInner::new(256, vec![0u8; 32], None);
+        assert!(ch.is_empty());
+        ch.buffer.push_back(vec![1]);
+        assert!(!ch.is_empty());
+        ch.buffer.pop_front();
+        assert!(ch.is_empty());
+    }
+
+    #[test]
+    fn channel_inner_close_sets_flag() {
+        let mut ch = ChannelInner::new(256, vec![0u8; 32], None);
+        assert!(!ch.closed);
+        ch.close();
+        assert!(ch.closed);
+    }
+
+    #[test]
+    fn channel_inner_with_trust_group() {
+        let ch = ChannelInner::new(
+            128,
+            vec![0u8; 32],
+            Some("research-team".to_string()),
+        );
+        assert_eq!(ch.trust_group, Some("research-team".to_string()));
+    }
+
+    // ── Trust Group Tests ───────────────────────────────────────────────
+
+    #[test]
+    fn same_trust_group_both_none() {
+        assert!(same_trust_group(&None, &None));
+    }
+
+    #[test]
+    fn same_trust_group_matching_names() {
+        let a = Some("team-alpha".to_string());
+        let b = Some("team-alpha".to_string());
+        assert!(same_trust_group(&a, &b));
+    }
+
+    #[test]
+    fn same_trust_group_different_names() {
+        let a = Some("team-alpha".to_string());
+        let b = Some("team-beta".to_string());
+        assert!(!same_trust_group(&a, &b));
+    }
+
+    #[test]
+    fn same_trust_group_mixed_none_some() {
+        let a = None;
+        let b = Some("team-alpha".to_string());
+        assert!(!same_trust_group(&a, &b));
+        assert!(!same_trust_group(&b, &a));
+    }
+
+    // ── Channel Secret Tests ────────────────────────────────────────────
+
+    #[test]
+    fn generate_channel_secret_returns_32_bytes() {
+        let secret = generate_channel_secret();
+        assert_eq!(secret.len(), 32);
+    }
+
+    #[test]
+    fn generate_channel_secret_unique() {
+        let s1 = generate_channel_secret();
+        let s2 = generate_channel_secret();
+        assert_ne!(s1, s2, "two generated secrets should differ");
+    }
+
+    // ── Value Serialization Tests ───────────────────────────────────────
+
+    #[test]
+    fn value_round_trip_int() {
+        use crate::interp::Value;
+        let val = Value::Int(42);
+        let bytes = value_to_channel_bytes(&val).unwrap();
+        let restored = channel_bytes_to_value(&bytes).unwrap();
+        match restored {
+            Value::Int(n) => assert_eq!(n, 42),
+            other => panic!("expected Int, got: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn value_round_trip_string() {
+        use crate::interp::Value;
+        let val = Value::String("hello channel".to_string());
+        let bytes = value_to_channel_bytes(&val).unwrap();
+        let restored = channel_bytes_to_value(&bytes).unwrap();
+        match restored {
+            Value::String(s) => assert_eq!(s, "hello channel"),
+            other => panic!("expected String, got: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn value_round_trip_bool() {
+        use crate::interp::Value;
+        let val = Value::Bool(true);
+        let bytes = value_to_channel_bytes(&val).unwrap();
+        let restored = channel_bytes_to_value(&bytes).unwrap();
+        match restored {
+            Value::Bool(b) => assert!(b),
+            other => panic!("expected Bool, got: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn value_round_trip_nil() {
+        use crate::interp::Value;
+        let val = Value::Nil;
+        let bytes = value_to_channel_bytes(&val).unwrap();
+        let restored = channel_bytes_to_value(&bytes).unwrap();
+        assert!(matches!(restored, Value::Nil));
+    }
+
+    #[test]
+    fn value_round_trip_float() {
+        use crate::interp::Value;
+        let val = Value::Float(3.14);
+        let bytes = value_to_channel_bytes(&val).unwrap();
+        let restored = channel_bytes_to_value(&bytes).unwrap();
+        match restored {
+            Value::Float(f) => assert!((f - 3.14).abs() < 1e-10),
+            other => panic!("expected Float, got: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn value_round_trip_array() {
+        use crate::interp::Value;
+        let val = Value::Array(vec![
+            Value::Int(1),
+            Value::String("two".to_string()),
+            Value::Bool(false),
+        ]);
+        let bytes = value_to_channel_bytes(&val).unwrap();
+        let restored = channel_bytes_to_value(&bytes).unwrap();
+        match restored {
+            Value::Array(items) => {
+                assert_eq!(items.len(), 3);
+                assert!(matches!(items[0], Value::Int(1)));
+                assert!(matches!(&items[1], Value::String(s) if s == "two"));
+                assert!(matches!(items[2], Value::Bool(false)));
+            }
+            other => panic!("expected Array, got: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn value_round_trip_struct() {
+        use crate::interp::Value;
+        let val = Value::Struct {
+            name: "Price".to_string(),
+            fields: vec![
+                ("value".to_string(), Value::Float(29.99)),
+                ("currency".to_string(), Value::String("USD".to_string())),
+            ],
+        };
+        let bytes = value_to_channel_bytes(&val).unwrap();
+        let restored = channel_bytes_to_value(&bytes).unwrap();
+        match restored {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "Price");
+                assert!(fields.iter().any(|(k, _)| k == "value"));
+                assert!(fields.iter().any(|(k, _)| k == "currency"));
+            }
+            other => panic!("expected Struct, got: {other:?}"),
+        }
+    }
+
+    // ── Encrypt+Decrypt through channel (end-to-end) ────────────────────
+
+    #[test]
+    fn channel_encrypt_decrypt_round_trip_value() {
+        use crate::interp::Value;
+        let secret = generate_channel_secret();
+        let val = Value::String("secret message through channel".to_string());
+
+        // Serialize
+        let json_bytes = value_to_channel_bytes(&val).unwrap();
+        // Encrypt
+        let encrypted = encrypt_channel_message(&json_bytes, &secret).unwrap();
+        // Verify encrypted bytes differ from plaintext
+        assert_ne!(encrypted, json_bytes, "encrypted should differ from raw JSON");
+        // Decrypt
+        let decrypted = decrypt_channel_message(&encrypted, &secret).unwrap();
+        // Deserialize
+        let restored = channel_bytes_to_value(&decrypted).unwrap();
+
+        match restored {
+            Value::String(s) => assert_eq!(s, "secret message through channel"),
+            other => panic!("expected String, got: {other:?}"),
+        }
     }
 }

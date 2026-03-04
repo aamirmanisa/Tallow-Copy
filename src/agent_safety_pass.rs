@@ -19,7 +19,7 @@
 //! - Redundant verify warning: .verify() on already-Trusted value (W0702)
 //! - Fresh storage check: Fresh values stored in non-Fresh struct fields (E0703)
 //!
-//! Error codes: E0600, E0610-E0619, E0621, E0622, E0623, E0700, W0702, E0703
+//! Error codes: E0600, E0610-E0619, E0621, E0622, E0623, E0700, W0702, E0703, E0900
 
 use std::collections::HashMap;
 
@@ -253,6 +253,14 @@ impl<'a> AgentSafetyPass<'a> {
 
         // E0703: Fresh value stored in non-Fresh struct field
         self.check_fresh_storage(&f.body);
+
+        // E0900: Non-orchestrator agent creating channel
+        // Only orchestrator agents (can_spawn: true) should create channels.
+        // Peer-to-peer channels within the same group are created by the orchestrator
+        // and passed to children.
+        if !info.can_spawn {
+            self.check_no_channel_creation(&f.body, info);
+        }
     }
 
     /// Check that explicit annotation permissions don't exceed level ceiling.
@@ -1865,6 +1873,154 @@ impl<'a> AgentSafetyPass<'a> {
         }
     }
 
+    // ── E0900: Channel creation restriction ───────────────────────────
+
+    /// Check that non-orchestrator agents (can_spawn: false) do not create channels.
+    /// Only orchestrator agents should create channels; peer-to-peer channels within
+    /// the same group are created by the orchestrator and passed to children.
+    fn check_no_channel_creation(&mut self, block: &Block, info: &AgentFunctionInfo) {
+        for stmt in &block.stmts {
+            self.check_stmt_no_channel(stmt, info);
+        }
+    }
+
+    fn check_stmt_no_channel(&mut self, stmt: &Stmt, info: &AgentFunctionInfo) {
+        match &stmt.kind {
+            StmtKind::Expr { expr } => self.check_expr_no_channel(expr, info),
+            StmtKind::Let { value, .. }
+            | StmtKind::Var { value, .. }
+            | StmtKind::LetDestructure { value, .. } => self.check_expr_no_channel(value, info),
+            StmtKind::Return(Some(e)) | StmtKind::Bail(e) => {
+                self.check_expr_no_channel(e, info)
+            }
+            StmtKind::Return(None) => {}
+            StmtKind::For { iter, body, .. } => {
+                self.check_expr_no_channel(iter, info);
+                self.check_no_channel_creation(body, info);
+            }
+            StmtKind::While { condition, body } => {
+                self.check_expr_no_channel(condition, info);
+                self.check_no_channel_creation(body, info);
+            }
+            StmtKind::WhileLet { expr, body, .. } => {
+                self.check_expr_no_channel(expr, info);
+                self.check_no_channel_creation(body, info);
+            }
+            StmtKind::Loop { body } => {
+                self.check_no_channel_creation(body, info);
+            }
+            StmtKind::Break | StmtKind::Continue => {}
+        }
+    }
+
+    fn check_expr_no_channel(&mut self, expr: &Expr, info: &AgentFunctionInfo) {
+        match &expr.kind {
+            ExprKind::Call { callee, args } => {
+                if let ExprKind::Ident(name) = &callee.kind {
+                    if name == "channel" {
+                        self.diags.push(
+                            Diagnostic::error(
+                                "E0900",
+                                format!(
+                                    "agent `{}` cannot create channels without `can_spawn: true`",
+                                    info.name,
+                                ),
+                                expr.span,
+                            )
+                            .with_help(
+                                "only orchestrator agents (can_spawn: true) should create channels; \
+                                 receive channels as function arguments instead"
+                            ),
+                        );
+                    }
+                }
+                for arg in args {
+                    self.check_expr_no_channel(&arg.value, info);
+                }
+            }
+            ExprKind::MethodCall {
+                object,
+                method,
+                args,
+            } => {
+                // Detect Chan.new() pattern
+                if method == "new" {
+                    if let ExprKind::Ident(name) = &object.kind {
+                        if name == "Chan" {
+                            self.diags.push(
+                                Diagnostic::error(
+                                    "E0900",
+                                    format!(
+                                        "agent `{}` cannot create channels without `can_spawn: true`",
+                                        info.name,
+                                    ),
+                                    expr.span,
+                                )
+                                .with_help(
+                                    "only orchestrator agents (can_spawn: true) should create channels; \
+                                     receive channels as function arguments instead"
+                                ),
+                            );
+                        }
+                    }
+                }
+                self.check_expr_no_channel(object, info);
+                for arg in args {
+                    self.check_expr_no_channel(&arg.value, info);
+                }
+            }
+            ExprKind::If {
+                condition,
+                then_block,
+                else_branch,
+            } => {
+                self.check_expr_no_channel(condition, info);
+                self.check_no_channel_creation(then_block, info);
+                if let Some(eb) = else_branch {
+                    match eb {
+                        ElseBranch::Block(b) => self.check_no_channel_creation(b, info),
+                        ElseBranch::ElseIf(e) => self.check_expr_no_channel(e, info),
+                    }
+                }
+            }
+            ExprKind::IfLet {
+                expr: inner,
+                then_block,
+                else_branch,
+                ..
+            } => {
+                self.check_expr_no_channel(inner, info);
+                self.check_no_channel_creation(then_block, info);
+                if let Some(eb) = else_branch {
+                    match eb {
+                        ElseBranch::Block(b) => self.check_no_channel_creation(b, info),
+                        ElseBranch::ElseIf(e) => self.check_expr_no_channel(e, info),
+                    }
+                }
+            }
+            ExprKind::Match { subject, arms } => {
+                self.check_expr_no_channel(subject, info);
+                for arm in arms {
+                    self.check_expr_no_channel(&arm.body, info);
+                }
+            }
+            ExprKind::Block(b) => self.check_no_channel_creation(b, info),
+            ExprKind::Binary { left, right, .. } => {
+                self.check_expr_no_channel(left, info);
+                self.check_expr_no_channel(right, info);
+            }
+            ExprKind::Closure { body, .. } => {
+                for s in body {
+                    self.check_stmt_no_channel(s, info);
+                }
+            }
+            ExprKind::Try(inner) | ExprKind::Await(inner) => {
+                self.check_expr_no_channel(inner, info)
+            }
+            _ => {}
+        }
+    }
+
     /// Find a struct declaration by name in the program.
     fn find_struct_decl(&self, name: &str) -> Option<&StructDecl> {
         for item in &self.program.items {
@@ -3074,5 +3230,70 @@ mod tests {
         registry.update_score("agent_b", "agent_a", -0.1); // b->a = 0.4
         assert!((registry.get_score("agent_a", "agent_b") - 0.8).abs() < 0.001);
         assert!((registry.get_score("agent_b", "agent_a") - 0.4).abs() < 0.001);
+    }
+
+    // ── E0900 Tests: Channel creation restriction ───────────────────────
+
+    #[test]
+    fn e0900_non_spawning_agent_channel_call() {
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 5.seconds)
+            fn worker() -> String {
+                let ch = channel(10)
+                "done"
+            }
+        "#);
+        assert!(has_error(&diags, "E0900"), "non-spawning agent creating channel should emit E0900");
+    }
+
+    #[test]
+    fn e0900_non_spawning_agent_chan_new() {
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 5.seconds)
+            fn worker() -> String {
+                let ch = Chan.new(10)
+                "done"
+            }
+        "#);
+        assert!(has_error(&diags, "E0900"), "non-spawning agent using Chan.new() should emit E0900");
+    }
+
+    #[test]
+    fn e0900_not_for_orchestrator() {
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 5.seconds, can_spawn: true, level: .L4)
+            fn orchestrator() -> String {
+                let ch = channel(10)
+                "done"
+            }
+        "#);
+        assert!(!has_error(&diags, "E0900"), "orchestrator agent (can_spawn: true) should NOT get E0900");
+    }
+
+    #[test]
+    fn e0900_not_for_non_agent_function() {
+        let diags = check(r#"
+            fn helper() -> String {
+                let ch = channel(10)
+                "done"
+            }
+        "#);
+        assert!(!has_error(&diags, "E0900"), "non-agent function should NOT get E0900");
+    }
+
+    #[test]
+    fn e0900_message_includes_guidance() {
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 5.seconds)
+            fn worker() -> String {
+                let ch = channel(10)
+                "done"
+            }
+        "#);
+        let e0900 = diags.items.iter().find(|d| d.code == "E0900").unwrap();
+        assert!(e0900.msg.contains("cannot create channels"), "E0900 message should explain the restriction");
+        assert!(e0900.help.is_some(), "E0900 should have a help message");
+        let help = e0900.help.as_ref().unwrap();
+        assert!(help.contains("can_spawn") || help.contains("orchestrator"), "E0900 help should mention can_spawn or orchestrator");
     }
 }
