@@ -10,6 +10,7 @@ use std::rc::Rc;
 use std::cell::RefCell;
 
 use crate::agent_memory;
+use crate::agent_reasoning;
 use crate::agent_runtime::{AgentRuntime, ResourceBudget, StepAction};
 use crate::ast::*;
 
@@ -2907,6 +2908,109 @@ impl Interpreter {
                     let count = brain.procedural.count()
                         .map_err(|e| RuntimeError::Error(format!("procedural_count failed: {e}")))?;
                     Ok(Value::Int(count as i128))
+                }
+                // ── Reasoning methods ──
+                "reason" => {
+                    let prompt = match args.first() {
+                        Some(Value::String(s)) => s.clone(),
+                        Some(other) => format!("{}", other),
+                        None => return Err(RuntimeError::TypeError(
+                            "brain.reason() requires a prompt argument".to_string()
+                        )),
+                    };
+
+                    // Collect working memory items for rule engine context
+                    let wm_items: Vec<(String, String)> = {
+                        let brain = handle.0.borrow();
+                        brain.working.recall_all()
+                            .iter()
+                            .map(|item| (item.key.clone(), item.value.clone()))
+                            .collect()
+                    };
+
+                    // Call the reasoning backend
+                    let result = {
+                        let brain = handle.0.borrow();
+                        agent_reasoning::reason_with_backend(
+                            &brain.reasoning_backend,
+                            &prompt,
+                            &wm_items,
+                            30, // default 30s timeout
+                        )
+                    };
+
+                    // Record the step in the reasoning chain
+                    {
+                        let mut brain = handle.0.borrow_mut();
+                        let step_number = brain.reasoning_chain_len() as u32 + 1;
+                        brain.record_reasoning_step(agent_memory::ReasoningStep {
+                            step_number,
+                            backend: result.backend_name.clone(),
+                            prompt,
+                            response: result.response.clone(),
+                            timestamp: chrono::Utc::now().to_rfc3339(),
+                            duration_ms: result.duration_ms,
+                            tokens_used: result.tokens_used,
+                        });
+                    }
+
+                    Ok(Value::String(result.response))
+                }
+                "reasoning_chain" => {
+                    let brain = handle.0.borrow();
+                    let chain: Vec<Value> = brain.get_reasoning_chain()
+                        .iter()
+                        .map(|step| Value::Struct {
+                            name: "ReasoningStep".to_string(),
+                            fields: vec![
+                                ("step_number".to_string(), Value::Int(step.step_number as i128)),
+                                ("backend".to_string(), Value::String(step.backend.clone())),
+                                ("prompt".to_string(), Value::String(step.prompt.clone())),
+                                ("response".to_string(), Value::String(step.response.clone())),
+                                ("timestamp".to_string(), Value::String(step.timestamp.clone())),
+                                ("duration_ms".to_string(), Value::Int(step.duration_ms as i128)),
+                                ("tokens_used".to_string(), match step.tokens_used {
+                                    Some(t) => Value::Int(t as i128),
+                                    None => Value::Nil,
+                                }),
+                            ],
+                        })
+                        .collect();
+                    Ok(Value::Array(chain))
+                }
+                "reasoning_chain_len" => {
+                    let brain = handle.0.borrow();
+                    Ok(Value::Int(brain.reasoning_chain_len() as i128))
+                }
+                "add_rule" => {
+                    // brain.add_rule(name, conditions_array, action, priority)
+                    let name = match args.first() {
+                        Some(Value::String(s)) => s.clone(),
+                        _ => return Err(RuntimeError::TypeError(
+                            "brain.add_rule() requires name as first argument".to_string()
+                        )),
+                    };
+                    let conditions = match args.get(1) {
+                        Some(Value::Array(arr)) => arr.iter().map(|v| match v {
+                            Value::String(s) => s.clone(),
+                            other => format!("{}", other),
+                        }).collect::<Vec<String>>(),
+                        _ => return Err(RuntimeError::TypeError(
+                            "brain.add_rule() requires conditions array as second argument".to_string()
+                        )),
+                    };
+                    let action = match args.get(2) {
+                        Some(Value::String(s)) => s.clone(),
+                        _ => return Err(RuntimeError::TypeError(
+                            "brain.add_rule() requires action string as third argument".to_string()
+                        )),
+                    };
+                    let priority = match args.get(3) {
+                        Some(Value::Int(n)) => *n as i32,
+                        _ => 0,
+                    };
+                    handle.0.borrow_mut().add_rule(name, conditions, action, priority);
+                    Ok(Value::Nil)
                 }
                 _ => Err(RuntimeError::TypeError(format!(
                     "unknown method: .{method}() on Brain"
@@ -19715,5 +19819,165 @@ world
         }
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    // ── Brain Reasoning Integration Tests ────────────────────────────────
+
+    #[test]
+    fn brain_reason_rule_engine() {
+        let (_, output) = run(
+            r#"fn main() {
+                let brain = Brain { working_capacity: 10, persistence: ":memory:", reasoning: "rule_engine" }
+                brain.add_rule("price_check", ["price", "high"], "consider negotiating", 1)
+                brain.working.store("price", "500")
+                brain.working.store("level", "high")
+                let answer = brain.reason("what should I do?")
+                print(answer)
+            }"#,
+        );
+        assert_eq!(output, vec!["consider negotiating"]);
+    }
+
+    #[test]
+    fn brain_reasoning_chain_logging() {
+        let (_, output) = run(
+            r#"fn main() {
+                let brain = Brain { working_capacity: 10, persistence: ":memory:", reasoning: "rule_engine" }
+                brain.add_rule("greet", ["hello"], "wave back", 1)
+                brain.working.store("msg", "hello world")
+                brain.reason("first query")
+                brain.reason("second query")
+                let chain_len = brain.reasoning_chain_len()
+                print(chain_len)
+                let chain = brain.reasoning_chain()
+                print(chain.len)
+                let first = chain[0]
+                print(first.backend)
+                print(first.step_number)
+                let second = chain[1]
+                print(second.step_number)
+            }"#,
+        );
+        assert_eq!(output, vec!["2", "2", "rule_engine", "1", "2"]);
+    }
+
+    #[test]
+    fn brain_reason_no_rules_match() {
+        let (_, output) = run(
+            r#"fn main() {
+                let brain = Brain { working_capacity: 10, persistence: ":memory:", reasoning: "rule_engine" }
+                let answer = brain.reason("test prompt")
+                print(answer)
+            }"#,
+        );
+        assert!(
+            output[0].contains("No rules matched"),
+            "expected 'No rules matched', got: {}",
+            output[0]
+        );
+    }
+
+    #[test]
+    fn brain_add_multiple_rules_priority() {
+        let (_, output) = run(
+            r#"fn main() {
+                let brain = Brain { working_capacity: 10, persistence: ":memory:", reasoning: "rule_engine" }
+                brain.add_rule("low", ["task"], "low priority action", 1)
+                brain.add_rule("high", ["task"], "high priority action", 10)
+                brain.add_rule("mid", ["task"], "mid priority action", 5)
+                brain.working.store("task", "do something")
+                let answer = brain.reason("go")
+                print(answer)
+            }"#,
+        );
+        // All rules match, joined by "; " in priority order (high, mid, low)
+        let response = &output[0];
+        assert!(response.starts_with("high priority action"), "got: {response}");
+        assert!(response.contains("mid priority action"), "got: {response}");
+        assert!(response.ends_with("low priority action"), "got: {response}");
+    }
+
+    #[test]
+    fn brain_cloud_llm_config_graceful_error() {
+        // Cloud LLM with fake API key should return error response, not panic
+        let (_, output) = run(
+            r#"fn main() {
+                let brain = Brain {
+                    working_capacity: 10,
+                    persistence: ":memory:",
+                    reasoning: "cloud_llm",
+                    model: "gpt-4",
+                    api_key: "sk-fake-key-for-testing",
+                    api_url: "http://127.0.0.1:1"
+                }
+                let answer = brain.reason("test")
+                print(answer)
+            }"#,
+        );
+        // Should get an error message, not a panic
+        assert!(
+            output[0].contains("reasoning error") || output[0].contains("failed"),
+            "expected graceful error, got: {}",
+            output[0]
+        );
+    }
+
+    #[test]
+    fn brain_full_lifecycle_with_reasoning() {
+        let (_, output) = run(
+            r#"fn main() {
+                let brain = Brain { working_capacity: 10, persistence: ":memory:", reasoning: "rule_engine" }
+
+                // Store working memory items
+                brain.working.store("market", "bearish")
+                brain.working.store("price", "dropping")
+
+                // Record episodic entries
+                brain.episodic.record("observed market downturn")
+
+                // Store semantic triples
+                brain.semantic.store("gold", "correlates_with", "uncertainty")
+
+                // Add rules
+                brain.add_rule("bear_market", ["bearish", "dropping"], "sell positions", 5)
+                brain.add_rule("fallback", ["market"], "hold steady", 1)
+
+                // Reason -- both rules should match (bearish + dropping present)
+                let answer = brain.reason("what to do?")
+                print(answer)
+
+                // Verify reasoning chain
+                let chain_len = brain.reasoning_chain_len()
+                print(chain_len)
+
+                // Verify chain entry has correct fields
+                let chain = brain.reasoning_chain()
+                let step = chain[0]
+                print(step.backend)
+
+                // Verify memory state
+                let wc = brain.working_count()
+                print(wc)
+
+                let ec = brain.episodic_count()
+                print(ec)
+
+                let sc = brain.semantic_count()
+                print(sc)
+            }"#,
+        );
+        // First output: joined actions (bear_market higher priority, then fallback)
+        assert!(output[0].contains("sell positions"), "got: {}", output[0]);
+        assert!(output[0].contains("hold steady"), "got: {}", output[0]);
+        // Chain length = 1
+        assert_eq!(output[1], "1");
+        // Backend name
+        assert_eq!(output[2], "rule_engine");
+        // Working memory count = 2
+        assert_eq!(output[3], "2");
+        // Episodic count = 1
+        assert_eq!(output[4], "1");
+        // Semantic count = 1
+        assert_eq!(output[5], "1");
     }
 }
