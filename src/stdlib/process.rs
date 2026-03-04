@@ -8,12 +8,16 @@ use super::StdlibResult;
 use crate::interp::Value;
 
 /// Dispatch a `nixe.process.*` function call.
+///
+/// Functions already implemented inline in interp.rs (exec/run, exit, pid)
+/// return None to fall through.
 pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
     let _ = args;
     match function {
-        "exec" => Some(not_yet("process.exec")),
+        // Implemented inline in interp.rs — fall through
+        "exec" | "run" | "exit" | "pid" => None,
+        // Not yet implemented
         "spawn" => Some(not_yet("process.spawn")),
-        "exit" => Some(not_yet("process.exit")),
         _ => None,
     }
 }

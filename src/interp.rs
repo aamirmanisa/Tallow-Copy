@@ -1727,6 +1727,20 @@ impl Interpreter {
         let positional: Vec<Value> = args.iter().map(|(_, v)| v.clone()).collect();
         let named_args = args; // keep for named matching
 
+        // Module-qualified stdlib dispatch (e.g., "fs.read_file", "time.now")
+        // These arrive via the __module_ mechanism in eval_expr (line 1162-1170)
+        if let Some(dot_pos) = name.find('.') {
+            let module = &name[..dot_pos];
+            let function = &name[dot_pos + 1..];
+            // Only dispatch to stdlib router for known stdlib modules.
+            // Existing builtins (db.open, KeyPair.generate, IPPool.from_list, etc.)
+            // are NOT in the stdlib router -- they return None and fall through
+            // to the existing match block below.
+            if let Some(result) = crate::stdlib::dispatch(module, function, positional.clone()) {
+                return result.map_err(|e| RuntimeError::Error(e));
+            }
+        }
+
         // Built-in functions
         match name {
             "print" => {

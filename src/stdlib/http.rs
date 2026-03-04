@@ -4,13 +4,15 @@ use super::StdlibResult;
 use crate::interp::Value;
 
 /// Dispatch a `nixe.http.*` function call.
+///
+/// Functions already implemented inline in interp.rs (get, post, put, delete,
+/// Client, Server) return None to fall through.
 pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
     let _ = args;
     match function {
-        "get" => Some(not_yet("http.get")),
-        "post" => Some(not_yet("http.post")),
-        "put" => Some(not_yet("http.put")),
-        "delete" => Some(not_yet("http.delete")),
+        // Implemented inline in interp.rs — fall through
+        "get" | "post" | "put" | "delete" | "Client" | "Server" => None,
+        // Not yet implemented
         "server" => Some(not_yet("http.server")),
         _ => None,
     }

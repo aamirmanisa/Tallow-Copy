@@ -4,13 +4,16 @@ use super::StdlibResult;
 use crate::interp::Value;
 
 /// Dispatch a `nixe.regex.*` function call.
+///
+/// Functions already implemented inline in interp.rs (is_match, find, replace)
+/// return None to fall through.
 pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
     let _ = args;
     match function {
+        // Implemented inline in interp.rs — fall through
+        "is_match" | "find" | "replace" => None,
+        // Not yet implemented
         "new" => Some(not_yet("regex.new")),
-        "is_match" => Some(not_yet("regex.is_match")),
-        "find" => Some(not_yet("regex.find")),
-        "replace" => Some(not_yet("regex.replace")),
         _ => None,
     }
 }

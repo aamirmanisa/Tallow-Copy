@@ -4,14 +4,14 @@ use super::StdlibResult;
 use crate::interp::Value;
 
 /// Dispatch a `nixe.log.*` function call.
+///
+/// All log functions (info, warn, error, debug, fatal) are implemented inline
+/// in interp.rs — return None to fall through.
 pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
     let _ = args;
     match function {
-        "info" => Some(not_yet("log.info")),
-        "warn" => Some(not_yet("log.warn")),
-        "error" => Some(not_yet("log.error")),
-        "debug" => Some(not_yet("log.debug")),
-        "fatal" => Some(not_yet("log.fatal")),
+        // Implemented inline in interp.rs — fall through
+        "info" | "warn" | "error" | "debug" | "fatal" => None,
         _ => None,
     }
 }
@@ -19,8 +19,4 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
 /// Dispatch a method call on a `nixe.log` object.
 pub fn dispatch_method(_object: &Value, _method: &str, _args: Vec<Value>) -> Option<StdlibResult> {
     None
-}
-
-fn not_yet(name: &str) -> StdlibResult {
-    Err(format!("{name} is not yet implemented"))
 }

@@ -106,25 +106,31 @@ mod tests {
     }
 
     #[test]
-    fn all_14_modules_routable() {
-        let modules_and_fns = [
+    fn stub_functions_return_not_yet_implemented() {
+        // Functions that have NO inline interp.rs implementation — these return
+        // Some(Err("not yet implemented")) to give users a descriptive error.
+        let stubs = [
             ("fs", "read_file"),
-            ("json", "parse"),
-            ("time", "now"),
-            ("env", "get"),
-            ("math", "sin"),
+            ("fs", "write_file"),
+            ("fs", "rename"),
+            ("fs", "stat"),
             ("rand", "bytes"),
-            ("log", "info"),
-            ("url", "parse"),
-            ("process", "exec"),
-            ("regex", "new"),
+            ("rand", "u64"),
             ("crypto", "hash"),
-            ("compress", "gzip"),
-            ("http", "get"),
+            ("crypto", "encrypt"),
             ("net", "connect"),
+            ("net", "listen"),
+            ("regex", "new"),
+            ("compress", "zstd"),
+            ("math", "tan"),
+            ("time", "sleep"),
+            ("env", "set"),
+            ("process", "spawn"),
+            ("http", "server"),
+            ("json", "to_string"),
         ];
 
-        for (module, function) in &modules_and_fns {
+        for (module, function) in &stubs {
             let result = dispatch(module, function, vec![]);
             assert!(
                 result.is_some(),
@@ -138,6 +144,33 @@ mod tests {
             assert!(
                 inner.unwrap_err().contains("not yet implemented"),
                 "{module}.{function} should say 'not yet implemented'"
+            );
+        }
+    }
+
+    #[test]
+    fn inline_implemented_functions_fall_through() {
+        // Functions already implemented inline in interp.rs — these return
+        // None so the call falls through to the existing match block.
+        let inline = [
+            ("fs", "exists"),
+            ("math", "sqrt"),
+            ("time", "now"),
+            ("env", "get"),
+            ("log", "info"),
+            ("json", "parse"),
+            ("url", "parse"),
+            ("regex", "is_match"),
+            ("http", "get"),
+            ("compress", "gzip"),
+            ("process", "exec"),
+        ];
+
+        for (module, function) in &inline {
+            let result = dispatch(module, function, vec![]);
+            assert!(
+                result.is_none(),
+                "{module}.{function} has inline impl — should return None for fallthrough"
             );
         }
     }

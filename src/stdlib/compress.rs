@@ -4,11 +4,15 @@ use super::StdlibResult;
 use crate::interp::Value;
 
 /// Dispatch a `nixe.compress.*` function call.
+///
+/// Functions already implemented inline in interp.rs (gzip/deflate,
+/// gunzip/inflate) return None to fall through.
 pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
     let _ = args;
     match function {
-        "gzip" => Some(not_yet("compress.gzip")),
-        "gunzip" => Some(not_yet("compress.gunzip")),
+        // Implemented inline in interp.rs — fall through
+        "gzip" | "deflate" | "gunzip" | "inflate" => None,
+        // Not yet implemented
         "zstd" => Some(not_yet("compress.zstd")),
         "unzstd" => Some(not_yet("compress.unzstd")),
         "brotli" => Some(not_yet("compress.brotli")),

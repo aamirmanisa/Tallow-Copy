@@ -4,15 +4,17 @@ use super::StdlibResult;
 use crate::interp::Value;
 
 /// Dispatch a `nixe.env.*` function call.
+///
+/// Functions already implemented inline in interp.rs (get, cwd, home, args)
+/// return None to fall through.
 pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
     let _ = args;
     match function {
-        "get" => Some(not_yet("env.get")),
+        // Implemented inline in interp.rs — fall through
+        "get" | "cwd" | "home" | "args" => None,
+        // Not yet implemented
         "set" => Some(not_yet("env.set")),
         "all" => Some(not_yet("env.all")),
-        "cwd" => Some(not_yet("env.cwd")),
-        "home" => Some(not_yet("env.home")),
-        "args" => Some(not_yet("env.args")),
         _ => None,
     }
 }

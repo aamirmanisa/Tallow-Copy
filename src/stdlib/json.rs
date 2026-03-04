@@ -4,10 +4,15 @@ use super::StdlibResult;
 use crate::interp::Value;
 
 /// Dispatch a `nixe.json.*` function call.
+///
+/// Functions already implemented inline in interp.rs (parse/decode,
+/// stringify/encode) return None to fall through.
 pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
     let _ = args;
     match function {
-        "parse" => Some(not_yet("json.parse")),
+        // Implemented inline in interp.rs — fall through
+        "parse" | "decode" | "stringify" | "encode" => None,
+        // Not yet implemented
         "to_string" => Some(not_yet("json.to_string")),
         _ => None,
     }
