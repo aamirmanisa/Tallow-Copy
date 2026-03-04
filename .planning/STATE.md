@@ -5,14 +5,14 @@
 See: .planning/PROJECT.md (updated 2026-03-03)
 
 **Core value:** Privacy, legal compliance, and AI safety enforced at compile time — not bolted on after.
-**Current focus:** Phase 9: Agent Intelligence
+**Current focus:** Phase 10: Agent Production & Deployment
 
 ## Current Position
 
 Phase: 9 of 10 (Agent Intelligence) -- COMPLETE
 Plan: 3 of 3 in current phase -- COMPLETE
-Status: Phase 9 complete, all 3 plans finished
-Last activity: 2026-03-04 -- Phase 9 Plan 03 complete (LLM inference routing, cost tracking, Anthropic API, tiered data sensitivity)
+Status: Phase 9 complete, ready for Phase 10
+Last activity: 2026-03-04 -- Phase 9 verified (13/14, AGLI-02 deferred), urgency_factor gap fixed
 
 Progress: [███████████████████████████████████] 96%
 
@@ -204,6 +204,8 @@ Recent decisions affecting current work:
 - 09-03: Model pricing uses substring matching for flexibility (gpt-4o, gpt-4, claude-opus/sonnet/haiku)
 - 09-03: Local/unknown models have zero cost (free inference)
 - 09-03: Budget enforcement is post-call (after tokens consumed) to prevent partial work loss
+- 09-XX: urgency_factor() wired into fetch timeout: base 30s / factor (higher urgency = fail faster)
+- 09-XX: AGLI-02 (embedded local inference) deferred to codegen phase -- Ollama HTTP is correct interpreter approach
 
 ### Pending Todos
 
