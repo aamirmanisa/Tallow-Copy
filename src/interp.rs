@@ -1709,8 +1709,20 @@ impl Interpreter {
                     runtime.record_request();
                 }
                 let url = positional.first().map(|v| v.as_string()).unwrap_or_default();
+                // Urgency modulates fetch timeout: higher urgency = shorter timeout (fail fast)
+                let base_timeout_secs = 30u64;
+                let effective_timeout = if let Some(ref runtime) = self.agent_runtime {
+                    let factor = runtime.emotional_state.urgency_factor(); // 1.0..2.0
+                    std::time::Duration::from_secs_f64(base_timeout_secs as f64 / factor)
+                } else {
+                    std::time::Duration::from_secs(base_timeout_secs)
+                };
+                let agent = ureq::Agent::config_builder()
+                    .timeout_global(Some(effective_timeout))
+                    .build()
+                    .new_agent();
                 let fetch_start = std::time::Instant::now();
-                return match ureq::get(&url).call() {
+                return match agent.get(&url).call() {
                     Ok(resp) => {
                         let status = resp.status().as_u16();
                         let body = resp.into_body().read_to_string().unwrap_or_default();
