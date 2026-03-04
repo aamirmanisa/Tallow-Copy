@@ -2059,12 +2059,17 @@ impl Interpreter {
                 return match &self.agent_runtime {
                     Some(rt) => {
                         let (c, u, unc) = rt.emotional_state.summary();
+                        let (inp, out, cost, calls, _remaining) = rt.llm_cost_tracker.summary();
                         Ok(Value::Struct {
                             name: "EmotionalSummary".to_string(),
                             fields: vec![
                                 ("confidence".to_string(), Value::Float(c)),
                                 ("urgency".to_string(), Value::Float(u)),
                                 ("uncertainty".to_string(), Value::Float(unc)),
+                                ("llm_input_tokens".to_string(), Value::Int(inp as i128)),
+                                ("llm_output_tokens".to_string(), Value::Int(out as i128)),
+                                ("llm_cost_usd".to_string(), Value::Float(cost)),
+                                ("llm_calls".to_string(), Value::Int(calls as i128)),
                             ],
                         })
                     }
@@ -2077,6 +2082,7 @@ impl Interpreter {
                 return match &self.agent_runtime {
                     Some(rt) => {
                         let (c, u, unc) = rt.emotional_state.summary();
+                        let (inp, out, cost, calls, remaining) = rt.llm_cost_tracker.summary();
                         Ok(Value::Struct {
                             name: "AgentTelemetry".to_string(),
                             fields: vec![
@@ -2088,11 +2094,54 @@ impl Interpreter {
                                 ("urgency".to_string(), Value::Float(u)),
                                 ("uncertainty".to_string(), Value::Float(unc)),
                                 ("is_alive".to_string(), Value::Bool(rt.is_alive())),
+                                ("llm_input_tokens".to_string(), Value::Int(inp as i128)),
+                                ("llm_output_tokens".to_string(), Value::Int(out as i128)),
+                                ("llm_cost_usd".to_string(), Value::Float(cost)),
+                                ("llm_calls".to_string(), Value::Int(calls as i128)),
+                                ("llm_budget_remaining".to_string(), match remaining {
+                                    Some(r) => Value::Float(r),
+                                    None => Value::Nil,
+                                }),
                             ],
                         })
                     }
                     None => Err(RuntimeError::Error(
                         "agent_telemetry only available in @agent_task functions".to_string(),
+                    )),
+                };
+            }
+            "agent_llm_cost" => {
+                return match &self.agent_runtime {
+                    Some(rt) => {
+                        let (inp, out, cost, calls, remaining) = rt.llm_cost_tracker.summary();
+                        Ok(Value::Struct {
+                            name: "LlmCost".to_string(),
+                            fields: vec![
+                                ("input_tokens".to_string(), Value::Int(inp as i128)),
+                                ("output_tokens".to_string(), Value::Int(out as i128)),
+                                ("cost_usd".to_string(), Value::Float(cost)),
+                                ("calls".to_string(), Value::Int(calls as i128)),
+                                ("budget_remaining".to_string(), match remaining {
+                                    Some(r) => Value::Float(r),
+                                    None => Value::Nil,
+                                }),
+                            ],
+                        })
+                    }
+                    None => Err(RuntimeError::Error(
+                        "agent_llm_cost only available in @agent_task functions".to_string(),
+                    )),
+                };
+            }
+            "agent_llm_tokens" => {
+                return match &self.agent_runtime {
+                    Some(rt) => {
+                        let total = rt.llm_cost_tracker.total_input_tokens
+                            + rt.llm_cost_tracker.total_output_tokens;
+                        Ok(Value::Int(total as i128))
+                    }
+                    None => Err(RuntimeError::Error(
+                        "agent_llm_tokens only available in @agent_task functions".to_string(),
                     )),
                 };
             }
@@ -3154,6 +3203,8 @@ impl Interpreter {
         let mut max_runtime: Option<std::time::Duration> = None;
         let mut heartbeat_interval: Option<std::time::Duration> = None;
         let mut checkpoint_frequency: Option<u32> = None;
+        let mut llm_policy: Option<agent_reasoning::LlmPolicy> = None;
+        let mut llm_budget: Option<f64> = None;
 
         for ann in &func.annotations {
             if ann.name == "agent_task" {
@@ -3234,18 +3285,33 @@ impl Interpreter {
                                 checkpoint_frequency = Some(*n as u32);
                             }
                         }
+                        "llm_policy" => {
+                            if let ExprKind::DotIdent(s) = &arg.value.kind {
+                                llm_policy = agent_reasoning::LlmPolicy::from_str(s);
+                            }
+                        }
+                        "llm_budget" => {
+                            if let ExprKind::FloatLit(f) = &arg.value.kind {
+                                llm_budget = Some(*f);
+                            } else if let ExprKind::IntLit(n) = &arg.value.kind {
+                                llm_budget = Some(*n as f64);
+                            }
+                        }
                         _ => {} // Ignore other annotations (can_write, can_store, etc.)
                     }
                 }
             }
         }
 
-        AgentRuntime::new(
+        let mut rt = AgentRuntime::new(
             agent_id,
             heartbeat_interval,
             checkpoint_frequency,
             ResourceBudget::new(max_requests, max_memory_bytes, max_runtime),
-        )
+        );
+        rt.llm_policy = llm_policy;
+        rt.llm_cost_tracker = crate::agent_runtime::LlmCostTracker::new(llm_budget);
+        rt
     }
 
     fn call_method(
@@ -3311,6 +3377,33 @@ impl Interpreter {
                             .collect()
                     };
 
+                    // Tiered routing check: validate backend is acceptable for policy
+                    if let Some(ref rt) = self.agent_runtime {
+                        if let Some(ref policy) = rt.llm_policy {
+                            // Determine data sensitivity from llm_policy annotation
+                            let sensitivity = match policy {
+                                agent_reasoning::LlmPolicy::LocalOnly
+                                | agent_reasoning::LlmPolicy::TeeRequired => {
+                                    agent_reasoning::DataSensitivity::Secret
+                                }
+                                agent_reasoning::LlmPolicy::RedactPrivate => {
+                                    agent_reasoning::DataSensitivity::Private
+                                }
+                                agent_reasoning::LlmPolicy::AllowCloud => {
+                                    agent_reasoning::DataSensitivity::Public
+                                }
+                            };
+                            let brain = handle.0.borrow();
+                            if let Err(routing_err) = agent_reasoning::route_inference(
+                                &sensitivity,
+                                policy,
+                                &brain.reasoning_backend,
+                            ) {
+                                return Err(RuntimeError::Error(routing_err));
+                            }
+                        }
+                    }
+
                     // Call the reasoning backend
                     let result = {
                         let brain = handle.0.borrow();
@@ -3321,6 +3414,29 @@ impl Interpreter {
                             30, // default 30s timeout
                         )
                     };
+
+                    // LLM cost tracking: record tokens and check budget
+                    if let Some(ref mut rt) = self.agent_runtime {
+                        let model_name = {
+                            let brain = handle.0.borrow();
+                            match &brain.reasoning_backend {
+                                agent_reasoning::ReasoningBackend::CloudLLM { model, .. } => model.clone(),
+                                agent_reasoning::ReasoningBackend::LocalLLM { model, .. } => model.clone(),
+                                agent_reasoning::ReasoningBackend::RuleEngine { .. } => "rule_engine".to_string(),
+                            }
+                        };
+                        let inp = result.input_tokens.unwrap_or(0);
+                        let out = result.output_tokens.unwrap_or(0);
+                        rt.llm_cost_tracker.record_call(&model_name, inp, out);
+
+                        if rt.llm_cost_tracker.is_over_budget() {
+                            let cost = rt.llm_cost_tracker.total_cost_usd;
+                            let budget = rt.llm_cost_tracker.budget_usd.unwrap_or(0.0);
+                            return Err(RuntimeError::Error(
+                                format!("LLM budget exhausted: ${cost:.4} spent of ${budget:.4} budget")
+                            ));
+                        }
+                    }
 
                     // Record the step in the reasoning chain
                     {
@@ -21583,5 +21699,181 @@ world
         "#);
         // The function should be defined successfully (Ok)
         assert!(output[0].contains("spy"), "expected Ok(spy), got: {}", output[0]);
+    }
+
+    // ── LLM Cost Tracking Integration Tests ─────────────────────────────
+
+    #[test]
+    fn test_agent_llm_cost_rule_engine_zero() {
+        // brain.reason() with rule engine -> zero cost tracked
+        let (_, output) = run(r#"
+            @agent_task(id: cost_agent, timeout: 60.seconds, can_write: false, can_store: false)
+            @legal(basis: .public_data, purpose: "test")
+            async fn cost_test() -> String {
+                let brain = Brain { working_capacity: 10, persistence: ":memory:", reasoning: "rule_engine" }
+                brain.add_rule("greet", ["hello"], "wave", 1)
+                brain.working.store("msg", "hello world")
+                brain.reason("check")
+                let cost = agent_llm_cost()
+                let calls = cost.calls
+                let usd = cost.cost_usd
+                "{calls},{usd}"
+            }
+            fn main() {
+                let r = cost_test().await
+                print(r)
+            }
+        "#);
+        assert_eq!(output, vec!["1,0"]);
+    }
+
+    #[test]
+    fn test_agent_llm_tokens_accumulates() {
+        // agent_llm_tokens() returns total (input + output) as integer
+        let (_, output) = run(r#"
+            @agent_task(id: tokens_agent, timeout: 60.seconds, can_write: false, can_store: false)
+            @legal(basis: .public_data, purpose: "test")
+            async fn tokens_test() -> String {
+                let brain = Brain { working_capacity: 10, persistence: ":memory:", reasoning: "rule_engine" }
+                brain.add_rule("r1", ["test"], "ok", 1)
+                brain.working.store("key", "test")
+                brain.reason("first")
+                brain.reason("second")
+                let tokens = agent_llm_tokens()
+                "{tokens}"
+            }
+            fn main() {
+                let r = tokens_test().await
+                print(r)
+            }
+        "#);
+        // Rule engine returns no tokens, so total should be 0
+        assert_eq!(output, vec!["0"]);
+    }
+
+    #[test]
+    fn test_agent_llm_cost_struct_fields() {
+        // agent_llm_cost() returns proper struct with all fields
+        let (_, output) = run(r#"
+            @agent_task(id: cost_struct_agent, timeout: 60.seconds, can_write: false, can_store: false)
+            @legal(basis: .public_data, purpose: "test")
+            async fn struct_test() -> String {
+                let cost = agent_llm_cost()
+                let inp = cost.input_tokens
+                let out = cost.output_tokens
+                let usd = cost.cost_usd
+                let calls = cost.calls
+                "{inp},{out},{usd},{calls}"
+            }
+            fn main() {
+                let r = struct_test().await
+                print(r)
+            }
+        "#);
+        assert_eq!(output, vec!["0,0,0,0"]);
+    }
+
+    #[test]
+    fn test_agent_llm_cost_outside_agent_errors() {
+        // agent_llm_cost() and agent_llm_tokens() error outside agent context
+        for func in &["agent_llm_cost()", "agent_llm_tokens()"] {
+            let code = format!(r#"fn main() {{
+                let r = {func}
+            }}"#);
+            let result = run_result(&code);
+            assert!(result.is_err(), "Expected error for {func} outside agent context");
+        }
+    }
+
+    #[test]
+    fn test_agent_llm_policy_local_only_cloud_routing_error() {
+        // llm_policy: .local_only agent with cloud backend -> routing error
+        let result = run_result(r#"
+            @agent_task(id: policy_agent, timeout: 60.seconds, can_write: false, can_store: false, llm_policy: .local_only)
+            @legal(basis: .public_data, purpose: "test")
+            async fn policy_test() -> String {
+                let brain = Brain {
+                    working_capacity: 10,
+                    persistence: ":memory:",
+                    reasoning: "cloud_llm",
+                    model: "gpt-4",
+                    api_key: "sk-fake",
+                    api_url: "http://127.0.0.1:1"
+                }
+                let answer = brain.reason("test")
+                answer
+            }
+            fn main() {
+                let r = policy_test().await
+                print(r)
+            }
+        "#);
+        // Should fail with routing error before even trying HTTP
+        assert!(result.is_err());
+        let err_msg = result.unwrap_err().to_string();
+        assert!(
+            err_msg.contains("local inference") || err_msg.contains("local_only"),
+            "Expected routing error, got: {err_msg}"
+        );
+    }
+
+    #[test]
+    fn test_agent_llm_policy_parsed_in_annotation() {
+        // llm_policy annotation accepted and used at runtime
+        let (_, output) = run(r#"
+            @agent_task(id: policy_parsed_agent, timeout: 60.seconds, can_write: false, can_store: false, llm_policy: .allow_cloud)
+            @legal(basis: .public_data, purpose: "test")
+            async fn policy_ok() -> String {
+                let brain = Brain { working_capacity: 10, persistence: ":memory:", reasoning: "rule_engine" }
+                brain.add_rule("r1", ["x"], "result", 1)
+                brain.working.store("x", "y")
+                brain.reason("test")
+            }
+            fn main() {
+                let r = policy_ok().await
+                print(r)
+            }
+        "#);
+        assert_eq!(output, vec!["result"]);
+    }
+
+    #[test]
+    fn test_agent_telemetry_includes_llm_data() {
+        // agent_telemetry() now includes llm fields
+        let (_, output) = run(r#"
+            @agent_task(id: tele_llm_agent, timeout: 60.seconds, can_write: false, can_store: false)
+            @legal(basis: .public_data, purpose: "test")
+            async fn tele_llm_test() -> String {
+                let t = agent_telemetry()
+                let calls = t.llm_calls
+                let inp = t.llm_input_tokens
+                "{calls},{inp}"
+            }
+            fn main() {
+                let r = tele_llm_test().await
+                print(r)
+            }
+        "#);
+        assert_eq!(output, vec!["0,0"]);
+    }
+
+    #[test]
+    fn test_agent_emotional_summary_includes_llm_data() {
+        // agent_emotional_summary() now includes llm fields
+        let (_, output) = run(r#"
+            @agent_task(id: emo_llm_agent, timeout: 60.seconds, can_write: false, can_store: false)
+            @legal(basis: .public_data, purpose: "test")
+            async fn emo_llm_test() -> String {
+                let s = agent_emotional_summary()
+                let calls = s.llm_calls
+                let usd = s.llm_cost_usd
+                "{calls},{usd}"
+            }
+            fn main() {
+                let r = emo_llm_test().await
+                print(r)
+            }
+        "#);
+        assert_eq!(output, vec!["0,0"]);
     }
 }

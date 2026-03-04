@@ -304,6 +304,91 @@ impl ResourceBudget {
     }
 }
 
+// ── LlmCostTracker ─────────────────────────────────────────────────────────
+
+/// Per-agent LLM cost tracking with token accumulation and budget enforcement.
+///
+/// Tracks total input/output tokens, estimates USD cost based on model pricing,
+/// and enforces optional budget limits.
+#[derive(Debug, Clone)]
+pub struct LlmCostTracker {
+    pub total_input_tokens: u64,
+    pub total_output_tokens: u64,
+    pub total_cost_usd: f64,
+    pub budget_usd: Option<f64>,
+    pub calls: u32,
+}
+
+impl LlmCostTracker {
+    /// Create a new cost tracker with an optional budget limit.
+    pub fn new(budget: Option<f64>) -> Self {
+        Self {
+            total_input_tokens: 0,
+            total_output_tokens: 0,
+            total_cost_usd: 0.0,
+            budget_usd: budget,
+            calls: 0,
+        }
+    }
+
+    /// Record a completed LLM call, accumulating tokens and computing cost.
+    pub fn record_call(&mut self, model: &str, input_tokens: u32, output_tokens: u32) {
+        self.total_input_tokens += input_tokens as u64;
+        self.total_output_tokens += output_tokens as u64;
+        self.calls += 1;
+
+        let (input_price, output_price) = model_pricing(model);
+        let cost = (input_tokens as f64 / 1_000_000.0) * input_price
+            + (output_tokens as f64 / 1_000_000.0) * output_price;
+        self.total_cost_usd += cost;
+    }
+
+    /// Remaining budget, or None if unlimited.
+    pub fn budget_remaining(&self) -> Option<f64> {
+        self.budget_usd.map(|b| (b - self.total_cost_usd).max(0.0))
+    }
+
+    /// Check if cost has exceeded budget.
+    pub fn is_over_budget(&self) -> bool {
+        match self.budget_usd {
+            Some(budget) => self.total_cost_usd >= budget,
+            None => false,
+        }
+    }
+
+    /// Summary tuple: (input_tokens, output_tokens, cost_usd, calls, budget_remaining).
+    pub fn summary(&self) -> (u64, u64, f64, u32, Option<f64>) {
+        (
+            self.total_input_tokens,
+            self.total_output_tokens,
+            self.total_cost_usd,
+            self.calls,
+            self.budget_remaining(),
+        )
+    }
+}
+
+/// Per-model pricing in USD per 1 million tokens: (input_price, output_price).
+pub fn model_pricing(model: &str) -> (f64, f64) {
+    let model_lower = model.to_lowercase();
+    if model_lower.contains("gpt-4o") {
+        (2.50, 10.00)
+    } else if model_lower.contains("gpt-4") {
+        (30.00, 60.00)
+    } else if model_lower.contains("gpt-3.5") {
+        (0.50, 1.50)
+    } else if model_lower.contains("claude-opus") || model_lower.contains("opus") {
+        (15.00, 75.00)
+    } else if model_lower.contains("claude-sonnet") || model_lower.contains("sonnet") {
+        (3.00, 15.00)
+    } else if model_lower.contains("claude-haiku") || model_lower.contains("haiku") {
+        (0.25, 1.25)
+    } else {
+        // Local/unknown models: zero cost
+        (0.0, 0.0)
+    }
+}
+
 // ── AgentRuntime ────────────────────────────────────────────────────────────
 
 /// Runtime safety wrapper for agent execution.
@@ -335,6 +420,10 @@ pub struct AgentRuntime {
     pub emotional_state: EmotionalState,
     /// If set, pre_step() triggers checkpoint when uncertainty exceeds this threshold.
     pub uncertainty_checkpoint_threshold: Option<f64>,
+    /// LLM inference cost tracking with optional budget enforcement.
+    pub llm_cost_tracker: LlmCostTracker,
+    /// LLM policy for this agent (from annotation), determining inference routing.
+    pub llm_policy: Option<crate::agent_reasoning::LlmPolicy>,
 }
 
 impl AgentRuntime {
@@ -360,6 +449,8 @@ impl AgentRuntime {
             max_total_agents: None, // Unlimited by default
             emotional_state: EmotionalState::new(),
             uncertainty_checkpoint_threshold: None, // Disabled unless agent sets it
+            llm_cost_tracker: LlmCostTracker::new(None),
+            llm_policy: None,
         }
     }
 
@@ -388,6 +479,8 @@ impl AgentRuntime {
             max_total_agents,
             emotional_state: EmotionalState::new(),
             uncertainty_checkpoint_threshold: None,
+            llm_cost_tracker: LlmCostTracker::new(None),
+            llm_policy: None,
         }
     }
 
@@ -1159,5 +1252,90 @@ mod tests {
         let mut rt = make_runtime(None, None, None, None);
         // No threshold set (default) -> should never trigger uncertainty checkpoint
         assert_eq!(rt.pre_step().unwrap(), StepAction::Continue);
+    }
+
+    // ── LlmCostTracker ────────────────────────────────────────────────────
+
+    #[test]
+    fn cost_tracker_record_call_accumulates() {
+        let mut tracker = LlmCostTracker::new(None);
+        tracker.record_call("gpt-4o", 100, 50);
+        assert_eq!(tracker.total_input_tokens, 100);
+        assert_eq!(tracker.total_output_tokens, 50);
+        assert_eq!(tracker.calls, 1);
+        assert!(tracker.total_cost_usd > 0.0);
+
+        tracker.record_call("gpt-4o", 200, 100);
+        assert_eq!(tracker.total_input_tokens, 300);
+        assert_eq!(tracker.total_output_tokens, 150);
+        assert_eq!(tracker.calls, 2);
+    }
+
+    #[test]
+    fn cost_tracker_budget_enforcement() {
+        let mut tracker = LlmCostTracker::new(Some(0.001)); // Very small budget
+        assert!(!tracker.is_over_budget());
+        // gpt-4: $30/$60 per 1M tokens. 1000 input tokens = $0.03 > $0.001
+        tracker.record_call("gpt-4", 1000, 1000);
+        assert!(tracker.is_over_budget());
+    }
+
+    #[test]
+    fn cost_tracker_budget_remaining_decreases() {
+        let mut tracker = LlmCostTracker::new(Some(1.0));
+        let before = tracker.budget_remaining().unwrap();
+        assert!((before - 1.0).abs() < f64::EPSILON);
+
+        tracker.record_call("gpt-4o", 10000, 5000);
+        let after = tracker.budget_remaining().unwrap();
+        assert!(after < before, "budget remaining should decrease");
+    }
+
+    #[test]
+    fn cost_tracker_unlimited_budget() {
+        let mut tracker = LlmCostTracker::new(None);
+        tracker.record_call("gpt-4", 100000, 50000);
+        assert!(!tracker.is_over_budget());
+        assert_eq!(tracker.budget_remaining(), None);
+    }
+
+    #[test]
+    fn cost_tracker_unknown_model_zero_cost() {
+        let mut tracker = LlmCostTracker::new(None);
+        tracker.record_call("llama3.2", 1000, 500);
+        assert!((tracker.total_cost_usd - 0.0).abs() < f64::EPSILON);
+        assert_eq!(tracker.total_input_tokens, 1000);
+        assert_eq!(tracker.total_output_tokens, 500);
+    }
+
+    #[test]
+    fn cost_tracker_summary() {
+        let mut tracker = LlmCostTracker::new(Some(10.0));
+        tracker.record_call("claude-sonnet", 500, 200);
+        let (inp, out, cost, calls, remaining) = tracker.summary();
+        assert_eq!(inp, 500);
+        assert_eq!(out, 200);
+        assert!(cost > 0.0);
+        assert_eq!(calls, 1);
+        assert!(remaining.unwrap() < 10.0);
+    }
+
+    #[test]
+    fn model_pricing_known_models() {
+        assert_eq!(model_pricing("gpt-4o"), (2.50, 10.00));
+        assert_eq!(model_pricing("gpt-4"), (30.00, 60.00));
+        assert_eq!(model_pricing("gpt-3.5-turbo"), (0.50, 1.50));
+        assert_eq!(model_pricing("claude-opus-4"), (15.00, 75.00));
+        assert_eq!(model_pricing("claude-sonnet-4"), (3.00, 15.00));
+        assert_eq!(model_pricing("claude-haiku-3"), (0.25, 1.25));
+        assert_eq!(model_pricing("llama3.2"), (0.0, 0.0));
+    }
+
+    #[test]
+    fn cost_tracker_on_agent_runtime() {
+        let rt = make_runtime(None, None, None, None);
+        assert_eq!(rt.llm_cost_tracker.calls, 0);
+        assert_eq!(rt.llm_cost_tracker.total_input_tokens, 0);
+        assert!(!rt.llm_cost_tracker.is_over_budget());
     }
 }
