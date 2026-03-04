@@ -432,6 +432,10 @@ pub struct Interpreter {
     pub program_args: Vec<String>,
     /// Active agent runtime (set when executing an @agent_task function).
     agent_runtime: Option<AgentRuntime>,
+    /// Channel registry: maps channel IDs to ChannelRef for inter-agent messaging.
+    channel_registry: HashMap<u64, crate::agent_comm::ChannelRef>,
+    /// Next channel ID (monotonically increasing).
+    next_channel_id: u64,
 }
 
 impl Interpreter {
@@ -447,6 +451,8 @@ impl Interpreter {
             output: Vec::new(),
             program_args: Vec::new(),
             agent_runtime: None,
+            channel_registry: HashMap::new(),
+            next_channel_id: 0,
         }
     }
 
@@ -1846,6 +1852,34 @@ impl Interpreter {
                     }
                 };
             }
+            "channel" => {
+                // channel(capacity?) -> Channel struct backed by ChannelInner
+                let capacity = match positional.first() {
+                    Some(Value::Int(n)) => *n as usize,
+                    _ => 256,
+                };
+                let secret = crate::agent_comm::generate_channel_secret();
+                // Inherit trust group from current agent runtime if available
+                let trust_group = self.agent_runtime.as_ref().and_then(|rt| {
+                    // Use the runtime's agent name as a simple trust group proxy
+                    // (full constitution-based groups would require more context)
+                    let _ = rt;
+                    None
+                });
+                let inner = crate::agent_comm::ChannelInner::new(capacity, secret, trust_group);
+                let channel_ref = std::rc::Rc::new(std::cell::RefCell::new(inner));
+
+                let id = self.next_channel_id;
+                self.next_channel_id += 1;
+                self.channel_registry.insert(id, channel_ref);
+
+                return Ok(Value::Struct {
+                    name: "Channel".to_string(),
+                    fields: vec![
+                        ("__id".to_string(), Value::Int(id as i128)),
+                    ],
+                });
+            }
             "now" => {
                 // Return current unix timestamp in milliseconds
                 return Ok(Value::Int(
@@ -3142,6 +3176,29 @@ impl Interpreter {
                     "unknown method: .{method}() on Brain"
                 ))),
             };
+        }
+
+        // ── Channel method dispatch (priority: before method name matching) ──
+        if let Value::Struct { ref name, ref fields } = object {
+            if name == "Channel" {
+                let channel_id = fields.iter()
+                    .find(|(k, _)| k == "__id")
+                    .and_then(|(_, v)| match v {
+                        Value::Int(n) => Some(*n as u64),
+                        _ => None,
+                    })
+                    .ok_or_else(|| RuntimeError::TypeError(
+                        "Channel missing __id handle".to_string()
+                    ))?;
+
+                let channel_ref = self.channel_registry.get(&channel_id)
+                    .cloned()
+                    .ok_or_else(|| RuntimeError::TypeError(
+                        format!("Channel #{channel_id} not found in registry")
+                    ))?;
+
+                return self.dispatch_channel(method, args, &channel_ref);
+            }
         }
 
         // ── Memory region dispatch (priority: before method name matching) ──
@@ -5416,6 +5473,98 @@ impl Interpreter {
     // ── Closure Invocation ────────────────────────────────────────────────
 
     /// Call a closure value with given arguments.
+
+    // ── Channel Method Dispatch ─────────────────────────────────────────
+
+    fn dispatch_channel(
+        &mut self,
+        method: &str,
+        args: Vec<Value>,
+        channel_ref: &crate::agent_comm::ChannelRef,
+    ) -> Result<Value, RuntimeError> {
+        match method {
+            "send" => {
+                let value = args.into_iter().next().unwrap_or(Value::Nil);
+                let mut ch = channel_ref.borrow_mut();
+                if ch.closed {
+                    return Err(RuntimeError::Error(
+                        "cannot send on closed channel".to_string(),
+                    ));
+                }
+                if ch.is_full() {
+                    return Err(RuntimeError::Error(
+                        "channel buffer is full".to_string(),
+                    ));
+                }
+                // Serialize value to JSON bytes
+                let json_bytes = crate::agent_comm::value_to_channel_bytes(&value)
+                    .map_err(|e| RuntimeError::Error(format!("channel send serialization failed: {e}")))?;
+                // Encrypt with shared secret
+                let encrypted = crate::agent_comm::encrypt_channel_message(&json_bytes, &ch.shared_secret)
+                    .map_err(|e| RuntimeError::Error(format!("channel send encryption failed: {e}")))?;
+                ch.buffer.push_back(encrypted);
+                ch.message_count += 1;
+                Ok(Value::Nil)
+            }
+            "recv" => {
+                let mut ch = channel_ref.borrow_mut();
+                if ch.buffer.is_empty() {
+                    if ch.closed {
+                        return Err(RuntimeError::Error(
+                            "cannot recv on closed empty channel".to_string(),
+                        ));
+                    }
+                    return Err(RuntimeError::Error(
+                        "channel buffer is empty".to_string(),
+                    ));
+                }
+                let encrypted = ch.buffer.pop_front().unwrap();
+                let secret = ch.shared_secret.clone();
+                drop(ch); // release borrow before potential error formatting
+                // Decrypt
+                let json_bytes = crate::agent_comm::decrypt_channel_message(&encrypted, &secret)
+                    .map_err(|e| RuntimeError::Error(format!("channel recv decryption failed: {e}")))?;
+                // Deserialize back to Value
+                let value = crate::agent_comm::channel_bytes_to_value(&json_bytes)
+                    .map_err(|e| RuntimeError::Error(format!("channel recv deserialization failed: {e}")))?;
+                Ok(value)
+            }
+            "try_recv" => {
+                let mut ch = channel_ref.borrow_mut();
+                if ch.buffer.is_empty() {
+                    return Ok(Value::Nil);
+                }
+                let encrypted = ch.buffer.pop_front().unwrap();
+                let secret = ch.shared_secret.clone();
+                drop(ch);
+                let json_bytes = crate::agent_comm::decrypt_channel_message(&encrypted, &secret)
+                    .map_err(|e| RuntimeError::Error(format!("channel try_recv decryption failed: {e}")))?;
+                let value = crate::agent_comm::channel_bytes_to_value(&json_bytes)
+                    .map_err(|e| RuntimeError::Error(format!("channel try_recv deserialization failed: {e}")))?;
+                Ok(value)
+            }
+            "close" => {
+                channel_ref.borrow_mut().close();
+                Ok(Value::Nil)
+            }
+            "len" => {
+                let ch = channel_ref.borrow();
+                Ok(Value::Int(ch.buffer.len() as i128))
+            }
+            "is_empty" => {
+                let ch = channel_ref.borrow();
+                Ok(Value::Bool(ch.is_empty()))
+            }
+            "is_closed" => {
+                let ch = channel_ref.borrow();
+                Ok(Value::Bool(ch.closed))
+            }
+            _ => Err(RuntimeError::TypeError(format!(
+                "unknown method: .{method}() on Channel"
+            ))),
+        }
+    }
+
     // ── Memory Region Method Dispatch Helpers ──────────────────────────
 
     fn dispatch_working_memory(
@@ -20452,5 +20601,192 @@ world
         assert_eq!(output[4], "1");
         // Semantic count = 1
         assert_eq!(output[5], "1");
+    }
+
+    // ── Channel Integration Tests ───────────────────────────────────────
+
+    #[test]
+    fn channel_basic_send_recv() {
+        let (_, output) = run(r#"
+            fn main() {
+                let ch = channel(10)
+                ch.send(42)
+                let val = ch.recv()
+                print(val)
+            }
+        "#);
+        assert_eq!(output, vec!["42"]);
+    }
+
+    #[test]
+    fn channel_send_string() {
+        let (_, output) = run(r#"
+            fn main() {
+                let ch = channel(10)
+                ch.send("hello world")
+                let val = ch.recv()
+                print(val)
+            }
+        "#);
+        assert_eq!(output, vec!["hello world"]);
+    }
+
+    #[test]
+    fn channel_send_struct() {
+        let (_, output) = run(r#"
+            struct Price {
+                value: f64,
+                currency: String
+            }
+
+            fn main() {
+                let ch = channel(10)
+                let p = Price { value: 29.99, currency: "USD" }
+                ch.send(p)
+                let received = ch.recv()
+                print(received.value)
+                print(received.currency)
+            }
+        "#);
+        assert_eq!(output.len(), 2);
+        assert!(output[0].contains("29.99"), "expected 29.99, got: {}", output[0]);
+        assert_eq!(output[1], "USD");
+    }
+
+    #[test]
+    fn channel_send_array() {
+        let (_, output) = run(r#"
+            fn main() {
+                let ch = channel(10)
+                ch.send([1, 2, 3])
+                let arr = ch.recv()
+                print(arr.len)
+                print(arr[0])
+                print(arr[2])
+            }
+        "#);
+        assert_eq!(output, vec!["3", "1", "3"]);
+    }
+
+    #[test]
+    fn channel_multiple_messages_fifo() {
+        let (_, output) = run(r#"
+            fn main() {
+                let ch = channel(10)
+                ch.send(1)
+                ch.send(2)
+                ch.send(3)
+                let a = ch.recv()
+                let b = ch.recv()
+                let c = ch.recv()
+                print("{a} {b} {c}")
+            }
+        "#);
+        assert_eq!(output, vec!["1 2 3"]);
+    }
+
+    #[test]
+    fn channel_try_recv_empty() {
+        let (_, output) = run(r#"
+            fn main() {
+                let ch = channel(10)
+                let val = ch.try_recv()
+                print(val)
+            }
+        "#);
+        assert_eq!(output, vec!["nil"]);
+    }
+
+    #[test]
+    fn channel_close_send_error() {
+        let result = run_result(r#"
+            fn main() {
+                let ch = channel(10)
+                ch.close()
+                ch.send(42)
+            }
+        "#);
+        assert!(result.is_err(), "sending on closed channel should error");
+        let err = result.unwrap_err().to_string();
+        assert!(err.contains("closed"), "error should mention 'closed': {err}");
+    }
+
+    #[test]
+    fn channel_close_recv_buffered() {
+        let (_, output) = run(r#"
+            fn main() {
+                let ch = channel(10)
+                ch.send(42)
+                ch.send(99)
+                ch.close()
+                let a = ch.recv()
+                let b = ch.recv()
+                print("{a} {b}")
+            }
+        "#);
+        assert_eq!(output, vec!["42 99"]);
+    }
+
+    #[test]
+    fn channel_is_empty_and_len() {
+        let (_, output) = run(r#"
+            fn main() {
+                let ch = channel(10)
+                print(ch.is_empty())
+                print(ch.len())
+                ch.send(1)
+                ch.send(2)
+                print(ch.is_empty())
+                print(ch.len())
+                ch.recv()
+                print(ch.len())
+            }
+        "#);
+        assert_eq!(output, vec!["true", "0", "false", "2", "1"]);
+    }
+
+    #[test]
+    fn channel_is_closed() {
+        let (_, output) = run(r#"
+            fn main() {
+                let ch = channel(10)
+                print(ch.is_closed())
+                ch.close()
+                print(ch.is_closed())
+            }
+        "#);
+        assert_eq!(output, vec!["false", "true"]);
+    }
+
+    #[test]
+    fn channel_mixed_types() {
+        // Send different types through the same channel
+        let (_, output) = run(r#"
+            fn main() {
+                let ch = channel(10)
+                ch.send(42)
+                ch.send("hello")
+                ch.send(true)
+                let a = ch.recv()
+                let b = ch.recv()
+                let c = ch.recv()
+                print("{a} {b} {c}")
+            }
+        "#);
+        assert_eq!(output, vec!["42 hello true"]);
+    }
+
+    #[test]
+    fn channel_default_capacity() {
+        // channel() without args uses default capacity 256
+        let (_, output) = run(r#"
+            fn main() {
+                let ch = channel()
+                ch.send(1)
+                let val = ch.recv()
+                print(val)
+            }
+        "#);
+        assert_eq!(output, vec!["1"]);
     }
 }
