@@ -149,12 +149,12 @@ Requirements for v0.2 release. Each maps to roadmap phases.
 
 ### Agent — Cognitive Memory
 
-- [ ] **AGMM-01**: Working memory (short-term, in-process, bounded capacity)
-- [ ] **AGMM-02**: Episodic memory (experiences, timestamped, queryable by similarity)
-- [ ] **AGMM-03**: Semantic memory (facts/knowledge, persistent, graph-structured)
-- [ ] **AGMM-04**: Procedural memory (learned skills/functions, versioned)
+- [x] **AGMM-01**: Working memory (short-term, in-process, bounded capacity)
+- [x] **AGMM-02**: Episodic memory (experiences, timestamped, queryable by similarity)
+- [x] **AGMM-03**: Semantic memory (facts/knowledge, persistent, graph-structured)
+- [x] **AGMM-04**: Procedural memory (learned skills/functions, versioned)
 - [ ] **AGMM-05**: Memory consolidation (working → long-term transfer during idle)
-- [ ] **AGMM-06**: Brain struct with named regions (brain.working, brain.episodic, brain.semantic, brain.procedural)
+- [x] **AGMM-06**: Brain struct with named regions (brain.working, brain.episodic, brain.semantic, brain.procedural)
 
 ### Agent — Reasoning Engine
 
@@ -391,12 +391,12 @@ Deferred to future releases. Tracked but not in current roadmap.
 | AGCO-02 | Phase 6 | Complete |
 | AGCO-03 | Phase 6 | Complete |
 | AGCO-04 | Phase 6 | Complete |
-| AGMM-01 | Phase 7 | Pending |
-| AGMM-02 | Phase 7 | Pending |
-| AGMM-03 | Phase 7 | Pending |
-| AGMM-04 | Phase 7 | Pending |
+| AGMM-01 | Phase 7 | Complete |
+| AGMM-02 | Phase 7 | Complete |
+| AGMM-03 | Phase 7 | Complete |
+| AGMM-04 | Phase 7 | Complete |
 | AGMM-05 | Phase 7 | Pending |
-| AGMM-06 | Phase 7 | Pending |
+| AGMM-06 | Phase 7 | Complete |
 | AGRN-01 | Phase 7 | Pending |
 | AGRN-02 | Phase 7 | Pending |
 | AGRN-03 | Phase 7 | Pending |
