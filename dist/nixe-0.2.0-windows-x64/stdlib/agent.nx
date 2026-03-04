@@ -1,0 +1,90 @@
+// nixe.agent — Agent task runtime
+//
+// Runtime support for @agent_task annotated functions.
+// Provides sandboxing, resource tracking, and inter-agent communication.
+
+/// Agent task handle
+struct AgentHandle<T> {
+    id:     String,
+    status: AgentStatus,
+}
+
+/// Agent execution status
+enum AgentStatus {
+    Pending,
+    Running,
+    Completed,
+    Failed(error: String),
+    TimedOut,
+    Cancelled,
+}
+
+impl AgentHandle<T> {
+    /// Wait for agent to complete
+    fn await(self) -> Result<T> {
+        // native: blocks until agent finishes
+    }
+
+    /// Wait with custom timeout (cannot exceed @agent_task timeout)
+    fn await(self, timeout: Duration) -> Result<T> {
+        // native: blocks with timeout
+    }
+
+    /// Cancel the agent
+    fn cancel(self) -> Result<()> {
+        // native: signals cancellation
+    }
+
+    /// Check if completed
+    fn is_done(self) -> bool {
+        match self.status {
+            Completed -> true
+            Failed(_) -> true
+            TimedOut  -> true
+            _         -> false
+        }
+    }
+
+    /// Get status
+    fn status(self) -> AgentStatus {
+        // native: checks current status
+    }
+}
+
+/// Spawn an agent function (requires can_spawn permission)
+fn spawn<T>(f: fn() -> T) -> AgentHandle<T> {
+    // native: starts agent in sandboxed environment
+}
+
+/// Spawn a named agent
+fn spawn_agent<T>(name: String, f: fn() -> T) -> AgentHandle<T> {
+    // native: starts named agent
+}
+
+/// Wait for all agents to complete
+fn await_all<T>(handles: []AgentHandle<T>) -> []Result<T> {
+    // native: waits for all to finish
+}
+
+/// Wait for first agent to complete
+fn await_any<T>(handles: []AgentHandle<T>) -> (usize, Result<T>) {
+    // native: returns index and result of first to finish
+}
+
+/// Run functions in parallel, collect results
+fn parallel_map<T, R>(items: []T, f: fn(T) -> R) -> []R {
+    // native: spawns one agent per item, collects results
+}
+
+/// Agent resource usage stats
+struct AgentStats {
+    memory_used:    u64,
+    requests_made:  u32,
+    elapsed:        Duration,
+    cpu_time:       Duration,
+}
+
+/// Get stats for current agent
+fn current_stats() -> AgentStats {
+    // native: returns resource usage
+}
