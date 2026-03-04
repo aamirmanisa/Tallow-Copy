@@ -10,11 +10,11 @@ See: .planning/PROJECT.md (updated 2026-03-03)
 ## Current Position
 
 Phase: 10 of 10 (Agent Production & Deployment)
-Plan: 1 of 3 in current phase -- COMPLETE
-Status: Plan 10-01 complete, ready for Plan 10-02
-Last activity: 2026-03-04 -- Completed 10-01 (OTel spans, EventStore, trace context)
+Plan: 2 of 3 in current phase -- COMPLETE
+Status: Plan 10-02 complete, ready for Plan 10-03
+Last activity: 2026-03-04 -- Completed 10-02 (health data, checkpointing, crash recovery)
 
-Progress: [████████████████████████████████████] 97%
+Progress: [█████████████████████████████████████] 98%
 
 ## Performance Metrics
 
@@ -64,6 +64,7 @@ Progress: [███████████████████████
 | Phase 09 P02 | 25min | 2 tasks | 2 files |
 | Phase 09 P03 | 23min | 2 tasks | 6 files |
 | Phase 10 P01 | 7min | 2 tasks | 3 files |
+| Phase 10 P02 | 12min | 2 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -212,6 +213,11 @@ Recent decisions affecting current work:
 - 10-01: is_some() guard then next_event_sequence() then if-let borrow to satisfy Rust borrow checker
 - 10-01: pre_step() auto-emits step spans when EventStore is set -- zero overhead when not observing
 - 10-01: Zero new crate dependencies -- uses existing serde_json, rusqlite, rand, chrono
+- 10-02: CheckpointStore shares Brain's SQLite connection via Rc<RefCell<Connection>> -- same pattern as EventStore
+- 10-02: Auto-checkpoint (checkpoint_interval) separate from human checkpoint (checkpoint_frequency)
+- 10-02: Brain.db_connection() exposes shared Rc for external connection sharing
+- 10-02: Inline WM collection in exec_stmt to avoid borrow checker conflict with &mut self.agent_runtime
+- 10-02: Working memory serialized as JSON array of {key, value} objects for checkpoint persistence
 
 ### Pending Todos
 
@@ -224,5 +230,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-03-04
-Stopped at: Completed 10-01-PLAN.md
+Stopped at: Completed 10-02-PLAN.md
 Resume file: None
