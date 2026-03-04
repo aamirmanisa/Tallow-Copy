@@ -15,6 +15,92 @@ use std::time::{Duration, Instant};
 
 use crate::agent_safety_pass::TrustScoreRegistry;
 
+// ── EmotionalState ──────────────────────────────────────────────────────────
+
+/// Adaptive emotional signals that modulate agent behavior.
+///
+/// Three f64 signals in [0.0, 1.0]:
+/// - **confidence**: affects decision thresholds (high = bold, low = cautious)
+/// - **urgency**: affects resource allocation priority (used as multiplier)
+/// - **uncertainty**: triggers checkpoint/human review when high
+///
+/// Signals update via exponential moving average (EMA) after each operation outcome,
+/// preventing wild oscillation while remaining responsive to trends.
+#[derive(Debug, Clone)]
+pub struct EmotionalState {
+    pub confidence: f64,
+    pub urgency: f64,
+    pub uncertainty: f64,
+}
+
+impl EmotionalState {
+    /// EMA smoothing factor. Higher = faster adaptation, lower = more stable.
+    const ALPHA: f64 = 0.15;
+
+    /// Create default emotional state: moderate confidence, no urgency, moderate uncertainty.
+    pub fn new() -> Self {
+        Self {
+            confidence: 0.5,
+            urgency: 0.0,
+            uncertainty: 0.5,
+        }
+    }
+
+    /// Clamp a value to [0.0, 1.0].
+    fn clamp(v: f64) -> f64 {
+        v.clamp(0.0, 1.0)
+    }
+
+    /// Update signals based on an operation outcome using EMA.
+    ///
+    /// - On success: confidence increases, uncertainty decreases.
+    /// - On failure: confidence decreases (2x penalty), uncertainty increases.
+    /// - If duration > 2*expected: urgency increases (operations taking too long).
+    pub fn record_outcome(&mut self, success: bool, duration_ms: u64, expected_ms: u64) {
+        let alpha = Self::ALPHA;
+
+        if success {
+            // Confidence moves toward 1.0
+            self.confidence = Self::clamp(self.confidence + alpha * (1.0 - self.confidence));
+            // Uncertainty moves toward 0.0
+            self.uncertainty = Self::clamp(self.uncertainty - alpha * self.uncertainty);
+        } else {
+            // Confidence decays faster on failure (2x penalty)
+            self.confidence = Self::clamp(self.confidence - alpha * self.confidence * 2.0);
+            // Uncertainty moves toward 1.0
+            self.uncertainty = Self::clamp(self.uncertainty + alpha * (1.0 - self.uncertainty));
+        }
+
+        // Urgency increases when operations take longer than expected
+        if expected_ms > 0 && duration_ms > 2 * expected_ms {
+            let overshoot = (duration_ms as f64 / expected_ms as f64) - 1.0;
+            self.urgency = Self::clamp(self.urgency + alpha * overshoot.min(1.0));
+        }
+    }
+
+    /// Returns true if uncertainty exceeds the given threshold (should pause for human review).
+    pub fn should_checkpoint(&self, threshold: f64) -> bool {
+        self.uncertainty > threshold
+    }
+
+    /// Returns a multiplier for rate limits and concurrency: 1.0 + urgency.
+    /// At urgency=0.0 returns 1.0 (no change); at urgency=1.0 returns 2.0 (double speed).
+    pub fn urgency_factor(&self) -> f64 {
+        1.0 + self.urgency
+    }
+
+    /// Auto-update urgency based on remaining budget fraction.
+    /// As budget depletes (fraction -> 0.0), urgency increases toward 1.0.
+    pub fn update_urgency_from_budget(&mut self, budget_fraction_remaining: f64) {
+        self.urgency = Self::clamp(1.0 - budget_fraction_remaining.clamp(0.0, 1.0));
+    }
+
+    /// Returns all three signals as a tuple for telemetry.
+    pub fn summary(&self) -> (f64, f64, f64) {
+        (self.confidence, self.urgency, self.uncertainty)
+    }
+}
+
 // ── StepAction ──────────────────────────────────────────────────────────────
 
 /// Action to take before executing an agent step.
@@ -245,6 +331,10 @@ pub struct AgentRuntime {
     pub total_agents_spawned: u32,
     /// Maximum total agents this agent may spawn (from annotation).
     pub max_total_agents: Option<u32>,
+    /// Adaptive emotional signals (confidence, urgency, uncertainty).
+    pub emotional_state: EmotionalState,
+    /// If set, pre_step() triggers checkpoint when uncertainty exceeds this threshold.
+    pub uncertainty_checkpoint_threshold: Option<f64>,
 }
 
 impl AgentRuntime {
@@ -268,6 +358,8 @@ impl AgentRuntime {
             remaining_spawn_depth: 3, // Default: up to 3 levels of nesting
             total_agents_spawned: 0,
             max_total_agents: None, // Unlimited by default
+            emotional_state: EmotionalState::new(),
+            uncertainty_checkpoint_threshold: None, // Disabled unless agent sets it
         }
     }
 
@@ -294,6 +386,8 @@ impl AgentRuntime {
             remaining_spawn_depth: max_spawn_depth,
             total_agents_spawned: 0,
             max_total_agents,
+            emotional_state: EmotionalState::new(),
+            uncertainty_checkpoint_threshold: None,
         }
     }
 
@@ -352,6 +446,13 @@ impl AgentRuntime {
             reason
         })?;
 
+        // Uncertainty-driven checkpoint: if uncertainty exceeds configured threshold
+        if let Some(threshold) = self.uncertainty_checkpoint_threshold {
+            if self.emotional_state.should_checkpoint(threshold) {
+                return Ok(StepAction::PauseForHumanCheckpoint);
+            }
+        }
+
         // Increment step counters
         self.steps_executed += 1;
         self.steps_since_checkpoint += 1;
@@ -375,6 +476,11 @@ impl AgentRuntime {
     /// Record a network request against the budget.
     pub fn record_request(&mut self) {
         self.budget.record_request();
+    }
+
+    /// Record an operation outcome and update emotional signals.
+    pub fn record_operation_outcome(&mut self, success: bool, duration_ms: u64, expected_ms: u64) {
+        self.emotional_state.record_outcome(success, duration_ms, expected_ms);
     }
 
     /// Manually kill this agent.
@@ -883,5 +989,175 @@ mod tests {
         rt.record_spawn();
         assert!(rt.can_spawn().is_err());
         assert!(rt.can_spawn().unwrap_err().contains("max total agents exceeded"));
+    }
+
+    // ── EmotionalState ──────────────────────────────────────────────────
+
+    #[test]
+    fn emotional_state_defaults() {
+        let es = EmotionalState::new();
+        assert!((es.confidence - 0.5).abs() < f64::EPSILON);
+        assert!((es.urgency - 0.0).abs() < f64::EPSILON);
+        assert!((es.uncertainty - 0.5).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn emotional_ema_convergence_after_successes() {
+        let mut es = EmotionalState::new();
+        // 10 successes should drive confidence high and uncertainty low
+        for _ in 0..10 {
+            es.record_outcome(true, 100, 200);
+        }
+        assert!(es.confidence > 0.8, "confidence after 10 successes: {}", es.confidence);
+        assert!(es.uncertainty < 0.2, "uncertainty after 10 successes: {}", es.uncertainty);
+    }
+
+    #[test]
+    fn emotional_ema_decay_after_failures() {
+        let mut es = EmotionalState::new();
+        // Build up confidence with 10 successes
+        for _ in 0..10 {
+            es.record_outcome(true, 100, 200);
+        }
+        let high_conf = es.confidence;
+        assert!(high_conf > 0.8);
+
+        // 5 failures should drop confidence significantly
+        for _ in 0..5 {
+            es.record_outcome(false, 100, 200);
+        }
+        assert!(es.confidence < high_conf - 0.2,
+            "confidence should drop significantly: was {high_conf}, now {}", es.confidence);
+    }
+
+    #[test]
+    fn emotional_urgency_from_budget() {
+        let mut es = EmotionalState::new();
+        // 10% remaining -> urgency near 0.9
+        es.update_urgency_from_budget(0.1);
+        assert!((es.urgency - 0.9).abs() < f64::EPSILON,
+            "urgency with 10% budget remaining: {}", es.urgency);
+
+        // 100% remaining -> urgency 0.0
+        es.update_urgency_from_budget(1.0);
+        assert!((es.urgency - 0.0).abs() < f64::EPSILON);
+
+        // 0% remaining -> urgency 1.0
+        es.update_urgency_from_budget(0.0);
+        assert!((es.urgency - 1.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn emotional_checkpoint_trigger() {
+        let mut es = EmotionalState::new();
+        // Default uncertainty is 0.5
+        assert!(es.should_checkpoint(0.3)); // 0.5 > 0.3
+        assert!(!es.should_checkpoint(0.7)); // 0.5 < 0.7
+
+        // Drive uncertainty high with failures
+        for _ in 0..10 {
+            es.record_outcome(false, 100, 200);
+        }
+        assert!(es.should_checkpoint(0.7), "uncertainty after failures: {}", es.uncertainty);
+    }
+
+    #[test]
+    fn emotional_signal_clamping() {
+        let mut es = EmotionalState::new();
+        // Many successes: confidence should not exceed 1.0, uncertainty should not go below 0.0
+        for _ in 0..100 {
+            es.record_outcome(true, 100, 200);
+        }
+        assert!(es.confidence <= 1.0, "confidence clamped: {}", es.confidence);
+        assert!(es.confidence >= 0.0);
+        assert!(es.uncertainty >= 0.0, "uncertainty clamped: {}", es.uncertainty);
+        assert!(es.uncertainty <= 1.0);
+
+        // Many failures
+        for _ in 0..100 {
+            es.record_outcome(false, 100, 200);
+        }
+        assert!(es.confidence >= 0.0, "confidence clamped after failures: {}", es.confidence);
+        assert!(es.confidence <= 1.0);
+        assert!(es.uncertainty >= 0.0);
+        assert!(es.uncertainty <= 1.0);
+
+        // Urgency clamping
+        es.update_urgency_from_budget(-0.5); // negative fraction
+        assert!(es.urgency >= 0.0 && es.urgency <= 1.0);
+        es.update_urgency_from_budget(2.0); // over 1.0 fraction
+        assert!(es.urgency >= 0.0 && es.urgency <= 1.0);
+    }
+
+    #[test]
+    fn emotional_urgency_factor() {
+        let mut es = EmotionalState::new();
+        assert!((es.urgency_factor() - 1.0).abs() < f64::EPSILON); // no urgency
+
+        es.update_urgency_from_budget(0.5); // 50% remaining -> urgency 0.5
+        assert!((es.urgency_factor() - 1.5).abs() < f64::EPSILON);
+
+        es.update_urgency_from_budget(0.0); // 0% remaining -> urgency 1.0
+        assert!((es.urgency_factor() - 2.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn emotional_summary_returns_tuple() {
+        let es = EmotionalState::new();
+        let (c, u, unc) = es.summary();
+        assert!((c - 0.5).abs() < f64::EPSILON);
+        assert!((u - 0.0).abs() < f64::EPSILON);
+        assert!((unc - 0.5).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn emotional_urgency_from_slow_operations() {
+        let mut es = EmotionalState::new();
+        // Operation takes 3x expected -> should increase urgency
+        es.record_outcome(true, 3000, 1000);
+        assert!(es.urgency > 0.0, "urgency after slow op: {}", es.urgency);
+        // Operation within expected -> urgency unchanged by this mechanism
+        let prev = es.urgency;
+        es.record_outcome(true, 500, 1000);
+        // Urgency should not increase (op was fast)
+        assert!((es.urgency - prev).abs() < f64::EPSILON,
+            "urgency should not increase for fast op");
+    }
+
+    #[test]
+    fn emotional_runtime_integration() {
+        // Verify EmotionalState is on AgentRuntime and accessible
+        let mut rt = make_runtime(None, None, None, None);
+        assert!((rt.emotional_state.confidence - 0.5).abs() < f64::EPSILON);
+
+        // Record operation outcome via AgentRuntime
+        rt.record_operation_outcome(true, 100, 200);
+        assert!(rt.emotional_state.confidence > 0.5);
+        assert!(rt.emotional_state.uncertainty < 0.5);
+    }
+
+    #[test]
+    fn emotional_uncertainty_checkpoint_in_pre_step() {
+        let mut rt = make_runtime(None, None, None, None);
+        // Set threshold
+        rt.uncertainty_checkpoint_threshold = Some(0.3);
+        // Default uncertainty is 0.5, which is > 0.3
+        assert_eq!(rt.pre_step().unwrap(), StepAction::PauseForHumanCheckpoint);
+
+        // Lower uncertainty by recording successes
+        for _ in 0..20 {
+            rt.emotional_state.record_outcome(true, 100, 200);
+        }
+        // Uncertainty should now be well below 0.3
+        assert!(rt.emotional_state.uncertainty < 0.3,
+            "uncertainty: {}", rt.emotional_state.uncertainty);
+        assert_eq!(rt.pre_step().unwrap(), StepAction::Continue);
+    }
+
+    #[test]
+    fn emotional_no_checkpoint_when_threshold_none() {
+        let mut rt = make_runtime(None, None, None, None);
+        // No threshold set (default) -> should never trigger uncertainty checkpoint
+        assert_eq!(rt.pre_step().unwrap(), StepAction::Continue);
     }
 }
