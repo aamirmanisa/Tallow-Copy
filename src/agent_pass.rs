@@ -55,6 +55,9 @@ impl AgentInfo {
                         info.level = AgentLevel::from_str(s);
                     }
                 }
+                "llm_policy" => {
+                    // Validated in agent_safety_pass, accepted here
+                }
                 // max_requests, memory_limit, can_read, can_query, max_spawn_depth,
                 // max_total_agents, checkpoint_frequency, heartbeat_interval, constitution
                 // — accepted but not validated in this pass (handled by agent_safety_pass)
@@ -1273,5 +1276,43 @@ mod tests {
             }
         "#);
         assert!(diags.items.iter().any(|d| d.code == "E0302"));
+    }
+
+    // ── llm_policy annotation parsing ────────────────────────────────────
+
+    #[test]
+    fn agent_llm_policy_local_only_accepted() {
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 60.seconds, llm_policy: .local_only)
+            fn handler() -> String { "ok" }
+        "#);
+        assert_eq!(diags.error_count(), 0, "llm_policy: .local_only should be accepted");
+    }
+
+    #[test]
+    fn agent_llm_policy_allow_cloud_accepted() {
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 60.seconds, llm_policy: .allow_cloud)
+            fn handler() -> String { "ok" }
+        "#);
+        assert_eq!(diags.error_count(), 0, "llm_policy: .allow_cloud should be accepted");
+    }
+
+    #[test]
+    fn agent_llm_policy_redact_private_accepted() {
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 60.seconds, llm_policy: .redact_private)
+            fn handler() -> String { "ok" }
+        "#);
+        assert_eq!(diags.error_count(), 0, "llm_policy: .redact_private should be accepted");
+    }
+
+    #[test]
+    fn agent_llm_policy_tee_required_accepted() {
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 60.seconds, llm_policy: .tee_required)
+            fn handler() -> String { "ok" }
+        "#);
+        assert_eq!(diags.error_count(), 0, "llm_policy: .tee_required should be accepted");
     }
 }

@@ -5,9 +5,120 @@
 //! - **LocalLLM**: Ollama API via HTTP POST (llama3, mistral, etc.)
 //! - **RuleEngine**: Condition-action rules evaluated against working memory
 //!
+//! Tiered inference routing:
+//! - Secret data -> local-only backends (never sent to cloud APIs)
+//! - Private data -> depends on LlmPolicy (local_only, redact_private, allow_cloud)
+//! - Public data -> any backend
+//!
 //! All reasoning steps are logged in an auditable chain.
 
 use std::time::Duration;
+
+// ── LlmPolicy ─────────────────────────────────────────────────────────────
+
+/// Policy controlling which inference backends an agent may use.
+/// Parsed from `llm_policy:` field in @agent_task annotations.
+#[derive(Debug, Clone, PartialEq)]
+pub enum LlmPolicy {
+    /// Only local inference backends (LocalLLM, RuleEngine). No cloud API calls.
+    LocalOnly,
+    /// Redact private fields before sending to cloud. Secret still blocked.
+    RedactPrivate,
+    /// Requires trusted execution environment. Treated as LocalOnly for now.
+    TeeRequired,
+    /// Any backend is acceptable (default for public data).
+    AllowCloud,
+}
+
+impl LlmPolicy {
+    /// Parse from annotation string value (e.g., ".local_only").
+    pub fn from_str(s: &str) -> Option<Self> {
+        match s {
+            "local_only" => Some(LlmPolicy::LocalOnly),
+            "redact_private" => Some(LlmPolicy::RedactPrivate),
+            "tee_required" => Some(LlmPolicy::TeeRequired),
+            "allow_cloud" => Some(LlmPolicy::AllowCloud),
+            _ => None,
+        }
+    }
+}
+
+// ── DataSensitivity ────────────────────────────────────────────────────────
+
+/// Sensitivity level of data being processed, determines routing constraints.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DataSensitivity {
+    /// Secret data -- must use local-only inference, never cloud.
+    Secret,
+    /// Private data -- depends on LlmPolicy.
+    Private,
+    /// Public data -- any backend is fine.
+    Public,
+}
+
+// ── Tiered Routing ─────────────────────────────────────────────────────────
+
+/// Check if a backend is acceptable for the given data sensitivity and policy.
+///
+/// Returns `Ok(true)` if the backend is acceptable.
+/// Returns `Err(message)` if the backend is NOT acceptable for this sensitivity+policy.
+pub fn route_inference(
+    sensitivity: &DataSensitivity,
+    policy: &LlmPolicy,
+    backend: &ReasoningBackend,
+) -> Result<bool, String> {
+    let is_local = matches!(backend, ReasoningBackend::LocalLLM { .. } | ReasoningBackend::RuleEngine { .. });
+
+    match sensitivity {
+        DataSensitivity::Secret => {
+            if is_local {
+                Ok(true)
+            } else {
+                Err("secret data requires local inference -- cannot send to cloud API".to_string())
+            }
+        }
+        DataSensitivity::Private => {
+            match policy {
+                LlmPolicy::LocalOnly | LlmPolicy::TeeRequired => {
+                    if is_local {
+                        Ok(true)
+                    } else {
+                        Err("llm_policy: .local_only requires local inference for private data".to_string())
+                    }
+                }
+                LlmPolicy::RedactPrivate => {
+                    // Caller must redact private fields before sending, but backend is OK
+                    Ok(true)
+                }
+                LlmPolicy::AllowCloud => {
+                    Ok(true)
+                }
+            }
+        }
+        DataSensitivity::Public => {
+            Ok(true)
+        }
+    }
+}
+
+// ── Cloud Provider Detection ───────────────────────────────────────────────
+
+/// Detected cloud API provider for format selection.
+#[derive(Debug, Clone, PartialEq)]
+pub enum CloudProvider {
+    OpenAI,
+    Anthropic,
+}
+
+/// Detect provider from API URL.
+fn detect_provider(api_url: &str) -> CloudProvider {
+    let url_lower = api_url.to_lowercase();
+    if url_lower.contains("anthropic.com") || url_lower.contains("claude") {
+        CloudProvider::Anthropic
+    } else {
+        CloudProvider::OpenAI
+    }
+}
 
 // ── ReasoningBackend ─────────────────────────────────────────────────────────
 
@@ -101,6 +212,8 @@ pub struct ReasoningResult {
     pub duration_ms: u64,
     pub backend_name: String,
     pub tokens_used: Option<u32>,
+    pub input_tokens: Option<u32>,
+    pub output_tokens: Option<u32>,
     pub success: bool,
 }
 
@@ -124,10 +237,17 @@ pub fn reason_with_backend(
     };
     let duration_ms = start.elapsed().as_millis() as u64;
 
-    // Extract tokens_used from Ok result for cloud backend
-    let (response, tokens_used, success) = match result {
-        Ok((resp, tokens)) => (resp, tokens, true),
-        Err(e) => (format!("reasoning error: {e}"), None, false),
+    // Extract tokens from Ok result
+    let (response, input_tokens, output_tokens, success) = match result {
+        Ok((resp, inp, out)) => (resp, inp, out, true),
+        Err(e) => (format!("reasoning error: {e}"), None, None, false),
+    };
+
+    let tokens_used = match (input_tokens, output_tokens) {
+        (Some(i), Some(o)) => Some(i + o),
+        (Some(i), None) => Some(i),
+        (None, Some(o)) => Some(o),
+        (None, None) => None,
     };
 
     ReasoningResult {
@@ -135,18 +255,20 @@ pub fn reason_with_backend(
         duration_ms,
         backend_name: backend.name().to_string(),
         tokens_used,
+        input_tokens,
+        output_tokens,
         success,
     }
 }
 
 // ── Cloud LLM backend ────────────────────────────────────────────────────────
 
-/// Send a prompt to an OpenAI-compatible API endpoint.
+/// Send a prompt to an OpenAI-compatible or Anthropic API endpoint.
 fn reason_cloud(
     backend: &ReasoningBackend,
     prompt: &str,
     timeout_secs: u64,
-) -> Result<(String, Option<u32>), String> {
+) -> Result<(String, Option<u32>, Option<u32>), String> {
     let ReasoningBackend::CloudLLM {
         api_url,
         api_key,
@@ -156,35 +278,66 @@ fn reason_cloud(
         return Err("reason_cloud called with non-cloud backend".to_string());
     };
 
-    let url = resolve_cloud_url(api_url);
-
-    let body = serde_json::json!({
-        "model": model,
-        "messages": [{"role": "user", "content": prompt}],
-        "max_tokens": 1024
-    });
+    let provider = detect_provider(api_url);
 
     let agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(timeout_secs)))
         .build()
         .new_agent();
 
-    let resp = agent
-        .post(&url)
-        .header("Authorization", &format!("Bearer {api_key}"))
-        .header("Content-Type", "application/json")
-        .send_json(&body)
-        .map_err(|e| format!("cloud LLM request failed: {e}"))?;
+    match provider {
+        CloudProvider::Anthropic => {
+            let url = resolve_anthropic_url(api_url);
+            let body = serde_json::json!({
+                "model": model,
+                "max_tokens": 4096,
+                "messages": [{"role": "user", "content": prompt}]
+            });
 
-    let body_str = resp
-        .into_body()
-        .read_to_string()
-        .map_err(|e| format!("cloud LLM response read failed: {e}"))?;
+            let resp = agent
+                .post(&url)
+                .header("x-api-key", api_key)
+                .header("anthropic-version", "2023-06-01")
+                .header("Content-Type", "application/json")
+                .send_json(&body)
+                .map_err(|e| format!("Anthropic API request failed: {e}"))?;
 
-    let json: serde_json::Value =
-        serde_json::from_str(&body_str).map_err(|e| format!("cloud LLM response parse failed: {e}"))?;
+            let body_str = resp
+                .into_body()
+                .read_to_string()
+                .map_err(|e| format!("Anthropic API response read failed: {e}"))?;
 
-    parse_cloud_response(&json)
+            let json: serde_json::Value = serde_json::from_str(&body_str)
+                .map_err(|e| format!("Anthropic API response parse failed: {e}"))?;
+
+            parse_anthropic_response(&json)
+        }
+        CloudProvider::OpenAI => {
+            let url = resolve_cloud_url(api_url);
+            let body = serde_json::json!({
+                "model": model,
+                "messages": [{"role": "user", "content": prompt}],
+                "max_tokens": 1024
+            });
+
+            let resp = agent
+                .post(&url)
+                .header("Authorization", &format!("Bearer {api_key}"))
+                .header("Content-Type", "application/json")
+                .send_json(&body)
+                .map_err(|e| format!("cloud LLM request failed: {e}"))?;
+
+            let body_str = resp
+                .into_body()
+                .read_to_string()
+                .map_err(|e| format!("cloud LLM response read failed: {e}"))?;
+
+            let json: serde_json::Value = serde_json::from_str(&body_str)
+                .map_err(|e| format!("cloud LLM response parse failed: {e}"))?;
+
+            parse_cloud_response(&json)
+        }
+    }
 }
 
 /// Resolve the cloud API URL: if it already ends with a completions path, use as-is.
@@ -198,9 +351,20 @@ pub fn resolve_cloud_url(api_url: &str) -> String {
     }
 }
 
+/// Resolve the Anthropic API URL: if it already ends with /messages, use as-is.
+/// Otherwise, append `/v1/messages`.
+pub fn resolve_anthropic_url(api_url: &str) -> String {
+    if api_url.ends_with("/messages") {
+        api_url.to_string()
+    } else {
+        let base = api_url.trim_end_matches('/');
+        format!("{base}/v1/messages")
+    }
+}
+
 /// Parse an OpenAI-compatible chat completion response.
-/// Extracted as a separate function for unit testing with mock JSON.
-pub fn parse_cloud_response(json: &serde_json::Value) -> Result<(String, Option<u32>), String> {
+/// Returns (text, input_tokens, output_tokens).
+pub fn parse_cloud_response(json: &serde_json::Value) -> Result<(String, Option<u32>, Option<u32>), String> {
     let content = json
         .get("choices")
         .and_then(|c| c.get(0))
@@ -216,13 +380,51 @@ pub fn parse_cloud_response(json: &serde_json::Value) -> Result<(String, Option<
             format!("cloud LLM: {err_msg}")
         })?;
 
-    let tokens = json
+    let input_tokens = json
         .get("usage")
-        .and_then(|u| u.get("total_tokens"))
+        .and_then(|u| u.get("prompt_tokens"))
         .and_then(|t| t.as_u64())
         .map(|t| t as u32);
 
-    Ok((content.to_string(), tokens))
+    let output_tokens = json
+        .get("usage")
+        .and_then(|u| u.get("completion_tokens"))
+        .and_then(|t| t.as_u64())
+        .map(|t| t as u32);
+
+    Ok((content.to_string(), input_tokens, output_tokens))
+}
+
+/// Parse an Anthropic Messages API response.
+/// Returns (text, input_tokens, output_tokens).
+pub fn parse_anthropic_response(json: &serde_json::Value) -> Result<(String, Option<u32>, Option<u32>), String> {
+    let content = json
+        .get("content")
+        .and_then(|c| c.get(0))
+        .and_then(|c| c.get("text"))
+        .and_then(|t| t.as_str())
+        .ok_or_else(|| {
+            let err_msg = json
+                .get("error")
+                .and_then(|e| e.get("message"))
+                .and_then(|m| m.as_str())
+                .unwrap_or("unexpected response format");
+            format!("Anthropic API: {err_msg}")
+        })?;
+
+    let input_tokens = json
+        .get("usage")
+        .and_then(|u| u.get("input_tokens"))
+        .and_then(|t| t.as_u64())
+        .map(|t| t as u32);
+
+    let output_tokens = json
+        .get("usage")
+        .and_then(|u| u.get("output_tokens"))
+        .and_then(|t| t.as_u64())
+        .map(|t| t as u32);
+
+    Ok((content.to_string(), input_tokens, output_tokens))
 }
 
 // ── Local LLM backend (Ollama) ───────────────────────────────────────────────
@@ -232,7 +434,7 @@ fn reason_local(
     backend: &ReasoningBackend,
     prompt: &str,
     timeout_secs: u64,
-) -> Result<(String, Option<u32>), String> {
+) -> Result<(String, Option<u32>, Option<u32>), String> {
     let ReasoningBackend::LocalLLM { url, model } = backend else {
         return Err("reason_local called with non-local backend".to_string());
     };
@@ -268,8 +470,8 @@ fn reason_local(
 }
 
 /// Parse an Ollama generate response.
-/// Extracted as a separate function for unit testing with mock JSON.
-pub fn parse_local_response(json: &serde_json::Value) -> Result<(String, Option<u32>), String> {
+/// Returns (text, input_tokens, output_tokens).
+pub fn parse_local_response(json: &serde_json::Value) -> Result<(String, Option<u32>, Option<u32>), String> {
     let response = json
         .get("response")
         .and_then(|r| r.as_str())
@@ -281,7 +483,17 @@ pub fn parse_local_response(json: &serde_json::Value) -> Result<(String, Option<
             format!("local LLM: {err_msg}")
         })?;
 
-    Ok((response.to_string(), None))
+    let input_tokens = json
+        .get("prompt_eval_count")
+        .and_then(|t| t.as_u64())
+        .map(|t| t as u32);
+
+    let output_tokens = json
+        .get("eval_count")
+        .and_then(|t| t.as_u64())
+        .map(|t| t as u32);
+
+    Ok((response.to_string(), input_tokens, output_tokens))
 }
 
 // ── Rule-based backend ───────────────────────────────────────────────────────
@@ -294,9 +506,9 @@ fn reason_rules(
     prompt: &str,
     rules: &[Rule],
     working_memory_items: &[(String, String)],
-) -> Result<(String, Option<u32>), String> {
+) -> Result<(String, Option<u32>, Option<u32>), String> {
     if rules.is_empty() {
-        return Ok((format!("No rules matched for: {prompt}"), None));
+        return Ok((format!("No rules matched for: {prompt}"), None, None));
     }
 
     // Sort rules by priority descending
@@ -327,9 +539,9 @@ fn reason_rules(
     }
 
     if fired_actions.is_empty() {
-        Ok((format!("No rules matched for: {prompt}"), None))
+        Ok((format!("No rules matched for: {prompt}"), None, None))
     } else {
-        Ok((fired_actions.join("; "), None))
+        Ok((fired_actions.join("; "), None, None))
     }
 }
 
@@ -463,12 +675,15 @@ mod tests {
                 }
             }],
             "usage": {
+                "prompt_tokens": 50,
+                "completion_tokens": 100,
                 "total_tokens": 150
             }
         });
-        let (content, tokens) = parse_cloud_response(&json).unwrap();
+        let (content, inp, out) = parse_cloud_response(&json).unwrap();
         assert_eq!(content, "The answer is 42.");
-        assert_eq!(tokens, Some(150));
+        assert_eq!(inp, Some(50));
+        assert_eq!(out, Some(100));
     }
 
     #[test]
@@ -480,9 +695,10 @@ mod tests {
                 }
             }]
         });
-        let (content, tokens) = parse_cloud_response(&json).unwrap();
+        let (content, inp, out) = parse_cloud_response(&json).unwrap();
         assert_eq!(content, "hello");
-        assert_eq!(tokens, None);
+        assert_eq!(inp, None);
+        assert_eq!(out, None);
     }
 
     #[test]
@@ -503,6 +719,51 @@ mod tests {
         assert!(err.contains("unexpected response format"), "got: {err}");
     }
 
+    // ── Anthropic response parsing tests ──────────────────────────────────
+
+    #[test]
+    fn parse_anthropic_response_valid() {
+        let json = serde_json::json!({
+            "content": [{
+                "type": "text",
+                "text": "Hello from Claude."
+            }],
+            "usage": {
+                "input_tokens": 25,
+                "output_tokens": 42
+            }
+        });
+        let (text, inp, out) = parse_anthropic_response(&json).unwrap();
+        assert_eq!(text, "Hello from Claude.");
+        assert_eq!(inp, Some(25));
+        assert_eq!(out, Some(42));
+    }
+
+    #[test]
+    fn parse_anthropic_response_no_usage() {
+        let json = serde_json::json!({
+            "content": [{
+                "type": "text",
+                "text": "answer"
+            }]
+        });
+        let (text, inp, out) = parse_anthropic_response(&json).unwrap();
+        assert_eq!(text, "answer");
+        assert_eq!(inp, None);
+        assert_eq!(out, None);
+    }
+
+    #[test]
+    fn parse_anthropic_response_error() {
+        let json = serde_json::json!({
+            "error": {
+                "message": "invalid x-api-key"
+            }
+        });
+        let err = parse_anthropic_response(&json).unwrap_err();
+        assert!(err.contains("invalid x-api-key"), "got: {err}");
+    }
+
     // ── Local response parsing tests ──────────────────────────────────────
 
     #[test]
@@ -510,9 +771,23 @@ mod tests {
         let json = serde_json::json!({
             "response": "Local model says hello!"
         });
-        let (content, tokens) = parse_local_response(&json).unwrap();
+        let (content, inp, out) = parse_local_response(&json).unwrap();
         assert_eq!(content, "Local model says hello!");
-        assert_eq!(tokens, None);
+        assert_eq!(inp, None);
+        assert_eq!(out, None);
+    }
+
+    #[test]
+    fn parse_local_response_with_tokens() {
+        let json = serde_json::json!({
+            "response": "Local answer",
+            "prompt_eval_count": 30,
+            "eval_count": 55
+        });
+        let (content, inp, out) = parse_local_response(&json).unwrap();
+        assert_eq!(content, "Local answer");
+        assert_eq!(inp, Some(30));
+        assert_eq!(out, Some(55));
     }
 
     #[test]
@@ -531,12 +806,121 @@ mod tests {
         assert!(err.contains("unexpected response format"), "got: {err}");
     }
 
+    // ── Route inference tests ─────────────────────────────────────────────
+
+    #[test]
+    fn route_inference_secret_cloud_rejected() {
+        let backend = ReasoningBackend::CloudLLM {
+            api_url: "https://api.openai.com".to_string(),
+            api_key: "sk-test".to_string(),
+            model: "gpt-4".to_string(),
+        };
+        let result = route_inference(&DataSensitivity::Secret, &LlmPolicy::AllowCloud, &backend);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("secret data requires local inference"));
+    }
+
+    #[test]
+    fn route_inference_secret_local_ok() {
+        let backend = ReasoningBackend::LocalLLM {
+            url: "http://localhost:11434".to_string(),
+            model: "llama3".to_string(),
+        };
+        assert!(route_inference(&DataSensitivity::Secret, &LlmPolicy::AllowCloud, &backend).is_ok());
+    }
+
+    #[test]
+    fn route_inference_secret_rule_engine_ok() {
+        let backend = ReasoningBackend::RuleEngine { rules: vec![] };
+        assert!(route_inference(&DataSensitivity::Secret, &LlmPolicy::AllowCloud, &backend).is_ok());
+    }
+
+    #[test]
+    fn route_inference_public_cloud_ok() {
+        let backend = ReasoningBackend::CloudLLM {
+            api_url: "https://api.openai.com".to_string(),
+            api_key: "sk-test".to_string(),
+            model: "gpt-4".to_string(),
+        };
+        assert!(route_inference(&DataSensitivity::Public, &LlmPolicy::AllowCloud, &backend).is_ok());
+    }
+
+    #[test]
+    fn route_inference_private_redact_private_cloud_ok() {
+        let backend = ReasoningBackend::CloudLLM {
+            api_url: "https://api.openai.com".to_string(),
+            api_key: "sk-test".to_string(),
+            model: "gpt-4".to_string(),
+        };
+        assert!(route_inference(&DataSensitivity::Private, &LlmPolicy::RedactPrivate, &backend).is_ok());
+    }
+
+    #[test]
+    fn route_inference_private_local_only_cloud_rejected() {
+        let backend = ReasoningBackend::CloudLLM {
+            api_url: "https://api.openai.com".to_string(),
+            api_key: "sk-test".to_string(),
+            model: "gpt-4".to_string(),
+        };
+        let result = route_inference(&DataSensitivity::Private, &LlmPolicy::LocalOnly, &backend);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("local_only requires local inference"));
+    }
+
+    #[test]
+    fn route_inference_private_local_only_local_ok() {
+        let backend = ReasoningBackend::LocalLLM {
+            url: "http://localhost:11434".to_string(),
+            model: "llama3".to_string(),
+        };
+        assert!(route_inference(&DataSensitivity::Private, &LlmPolicy::LocalOnly, &backend).is_ok());
+    }
+
+    // ── Cloud provider detection tests ────────────────────────────────────
+
+    #[test]
+    fn detect_anthropic_from_url() {
+        assert_eq!(detect_provider("https://api.anthropic.com/v1/messages"), CloudProvider::Anthropic);
+        assert_eq!(detect_provider("https://claude.example.com/api"), CloudProvider::Anthropic);
+    }
+
+    #[test]
+    fn detect_openai_from_url() {
+        assert_eq!(detect_provider("https://api.openai.com/v1/chat/completions"), CloudProvider::OpenAI);
+        assert_eq!(detect_provider("https://custom-llm.example.com"), CloudProvider::OpenAI);
+    }
+
+    // ── Anthropic URL resolution tests ────────────────────────────────────
+
+    #[test]
+    fn resolve_anthropic_url_already_has_messages() {
+        let url = resolve_anthropic_url("https://api.anthropic.com/v1/messages");
+        assert_eq!(url, "https://api.anthropic.com/v1/messages");
+    }
+
+    #[test]
+    fn resolve_anthropic_url_base_only() {
+        let url = resolve_anthropic_url("https://api.anthropic.com");
+        assert_eq!(url, "https://api.anthropic.com/v1/messages");
+    }
+
+    // ── LlmPolicy parsing tests ──────────────────────────────────────────
+
+    #[test]
+    fn llm_policy_from_str_all_values() {
+        assert_eq!(LlmPolicy::from_str("local_only"), Some(LlmPolicy::LocalOnly));
+        assert_eq!(LlmPolicy::from_str("redact_private"), Some(LlmPolicy::RedactPrivate));
+        assert_eq!(LlmPolicy::from_str("tee_required"), Some(LlmPolicy::TeeRequired));
+        assert_eq!(LlmPolicy::from_str("allow_cloud"), Some(LlmPolicy::AllowCloud));
+        assert_eq!(LlmPolicy::from_str("invalid"), None);
+    }
+
     // ── Rule engine tests ─────────────────────────────────────────────────
 
     #[test]
     fn rule_engine_no_rules() {
         let result = reason_rules("test prompt", &[], &[]);
-        let (resp, _) = result.unwrap();
+        let (resp, _, _) = result.unwrap();
         assert!(resp.contains("No rules matched"), "got: {resp}");
     }
 
@@ -549,7 +933,7 @@ mod tests {
             priority: 1,
         }];
         let wm = vec![("price".to_string(), "100".to_string())];
-        let (resp, _) = reason_rules("what?", &rules, &wm).unwrap();
+        let (resp, _, _) = reason_rules("what?", &rules, &wm).unwrap();
         assert_eq!(resp, "check pricing");
     }
 
@@ -564,7 +948,7 @@ mod tests {
 
         // Only "price" in WM, not "high" -> should not match
         let wm_partial = vec![("price".to_string(), "100".to_string())];
-        let (resp, _) = reason_rules("query", &rules, &wm_partial).unwrap();
+        let (resp, _, _) = reason_rules("query", &rules, &wm_partial).unwrap();
         assert!(resp.contains("No rules matched"), "got: {resp}");
 
         // Both present -> should match
@@ -572,7 +956,7 @@ mod tests {
             ("price".to_string(), "100".to_string()),
             ("level".to_string(), "high".to_string()),
         ];
-        let (resp, _) = reason_rules("query", &rules, &wm_full).unwrap();
+        let (resp, _, _) = reason_rules("query", &rules, &wm_full).unwrap();
         assert_eq!(resp, "negotiate");
     }
 
@@ -585,7 +969,7 @@ mod tests {
             priority: 1,
         }];
         let wm = vec![("status".to_string(), "urgent task".to_string())];
-        let (resp, _) = reason_rules("check", &rules, &wm).unwrap();
+        let (resp, _, _) = reason_rules("check", &rules, &wm).unwrap();
         assert_eq!(resp, "handle urgently");
     }
 
@@ -612,7 +996,7 @@ mod tests {
             },
         ];
         let wm = vec![("task".to_string(), "something".to_string())];
-        let (resp, _) = reason_rules("go", &rules, &wm).unwrap();
+        let (resp, _, _) = reason_rules("go", &rules, &wm).unwrap();
         // Highest priority first
         assert!(resp.starts_with("high priority action"), "got: {resp}");
         assert!(resp.contains("mid priority action"));
@@ -639,7 +1023,7 @@ mod tests {
             ("alpha".to_string(), "yes".to_string()),
             ("beta".to_string(), "yes".to_string()),
         ];
-        let (resp, _) = reason_rules("go", &rules, &wm).unwrap();
+        let (resp, _, _) = reason_rules("go", &rules, &wm).unwrap();
         assert_eq!(resp, "action_a; action_b");
     }
 
@@ -654,12 +1038,12 @@ mod tests {
 
         // Condition matches the KEY
         let wm_key = vec![("temperature".to_string(), "72".to_string())];
-        let (resp, _) = reason_rules("check", &rules, &wm_key).unwrap();
+        let (resp, _, _) = reason_rules("check", &rules, &wm_key).unwrap();
         assert_eq!(resp, "adjust cooling");
 
         // Condition matches the VALUE
         let wm_val = vec![("sensor".to_string(), "temperature_high".to_string())];
-        let (resp, _) = reason_rules("check", &rules, &wm_val).unwrap();
+        let (resp, _, _) = reason_rules("check", &rules, &wm_val).unwrap();
         assert_eq!(resp, "adjust cooling");
     }
 
@@ -672,12 +1056,16 @@ mod tests {
             duration_ms: 42,
             backend_name: "rule_engine".to_string(),
             tokens_used: Some(100),
+            input_tokens: Some(40),
+            output_tokens: Some(60),
             success: true,
         };
         assert_eq!(result.response, "test response");
         assert_eq!(result.duration_ms, 42);
         assert_eq!(result.backend_name, "rule_engine");
         assert_eq!(result.tokens_used, Some(100));
+        assert_eq!(result.input_tokens, Some(40));
+        assert_eq!(result.output_tokens, Some(60));
         assert!(result.success);
     }
 

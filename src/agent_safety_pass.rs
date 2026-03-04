@@ -261,6 +261,10 @@ impl<'a> AgentSafetyPass<'a> {
         if !info.can_spawn {
             self.check_no_channel_creation(&f.body, info);
         }
+
+        // E0950: Agent handling secret types requires llm_policy: .local_only
+        // W0951: Agent handling private types with allow_cloud policy
+        self.check_llm_policy(f, info);
     }
 
     /// Check that explicit annotation permissions don't exceed level ceiling.
@@ -2033,6 +2037,61 @@ impl<'a> AgentSafetyPass<'a> {
         None
     }
 
+    // ── LLM Policy Validation (E0950, W0951) ────────────────────────────────
+
+    /// Check that agents handling secret types have llm_policy: .local_only,
+    /// and warn when private types are used with allow_cloud.
+    fn check_llm_policy(&mut self, f: &FnDecl, info: &AgentFunctionInfo) {
+        use crate::agent_reasoning::LlmPolicy;
+
+        let sig = match self.env.functions.get(&f.name) {
+            Some(sig) => sig,
+            None => return,
+        };
+
+        let has_secret_param = sig.params.iter().any(|(_, ty)| ty.is_secret());
+        let has_secret_return = self.return_type_contains_secret(&sig.return_type);
+        let has_private_param = sig.params.iter().any(|(_, ty)| ty.is_private());
+        let has_private_return = self.return_type_contains_private(&sig.return_type);
+
+        let handles_secret = has_secret_param || has_secret_return;
+        let handles_private = has_private_param || has_private_return;
+
+        // E0950: secret types + non-local policy
+        if handles_secret {
+            let is_local_only = matches!(info.llm_policy, Some(LlmPolicy::LocalOnly));
+            if !is_local_only {
+                self.diags.push(
+                    Diagnostic::error(
+                        "E0950",
+                        format!(
+                            "agent `{}` handles secret types but llm_policy is not `.local_only` -- secret data must never reach cloud APIs",
+                            f.name
+                        ),
+                        info.span,
+                    )
+                    .with_help("add `llm_policy: .local_only` to @agent_task annotation"),
+                );
+            }
+        }
+
+        // W0951: private types + allow_cloud
+        if handles_private && !handles_secret {
+            if matches!(info.llm_policy, Some(LlmPolicy::AllowCloud)) {
+                self.diags.push(
+                    Diagnostic::warning(
+                        "W0951",
+                        format!(
+                            "agent `{}` handles private types with `llm_policy: .allow_cloud`; consider `.redact_private`",
+                            f.name
+                        ),
+                        info.span,
+                    ),
+                );
+            }
+        }
+    }
+
     /// Check if a variable name corresponds to a Fresh-typed parameter in any
     /// @agent_task function. Best-effort for Phase 6.
     fn is_var_fresh_typed(&self, var_name: &str) -> bool {
@@ -3295,5 +3354,81 @@ mod tests {
         assert!(e0900.help.is_some(), "E0900 should have a help message");
         let help = e0900.help.as_ref().unwrap();
         assert!(help.contains("can_spawn") || help.contains("orchestrator"), "E0900 help should mention can_spawn or orchestrator");
+    }
+
+    // ── E0950 / W0951: LLM Policy validation tests ──────────────────────
+
+    #[test]
+    fn e0950_secret_return_allow_cloud_error() {
+        let diags = check(r#"
+            type Token = secret String
+            @agent_task(id: task_id, timeout: 60.seconds, llm_policy: .allow_cloud)
+            fn handler() -> Token {
+                "tok" as Token
+            }
+        "#);
+        assert!(has_error(&diags, "E0950"), "secret return type + allow_cloud should emit E0950");
+    }
+
+    #[test]
+    fn e0950_secret_return_local_only_ok() {
+        let diags = check(r#"
+            type Token = secret String
+            @agent_task(id: task_id, timeout: 60.seconds, llm_policy: .local_only)
+            fn handler() -> Token {
+                "tok" as Token
+            }
+        "#);
+        assert!(!has_error(&diags, "E0950"), "secret return type + local_only should not emit E0950");
+    }
+
+    #[test]
+    fn e0950_secret_param_no_policy_error() {
+        // No llm_policy set (defaults to None, which is not LocalOnly) -- should error
+        let diags = check(r#"
+            type APIKey = secret String
+            @agent_task(id: task_id, timeout: 60.seconds)
+            fn handler(key: APIKey) -> String {
+                "ok"
+            }
+        "#);
+        assert!(has_error(&diags, "E0950"), "secret param without llm_policy should emit E0950");
+    }
+
+    #[test]
+    fn w0951_private_param_allow_cloud_warning() {
+        let diags = check(r#"
+            type Email = private String
+            @agent_task(id: task_id, timeout: 60.seconds, llm_policy: .allow_cloud)
+            fn handler(email: Email) -> String {
+                "ok"
+            }
+        "#);
+        assert!(has_warning(&diags, "W0951"), "private param + allow_cloud should emit W0951");
+    }
+
+    #[test]
+    fn w0951_private_param_redact_private_no_warning() {
+        let diags = check(r#"
+            type Email = private String
+            @agent_task(id: task_id, timeout: 60.seconds, llm_policy: .redact_private)
+            fn handler(email: Email) -> String {
+                "ok"
+            }
+        "#);
+        assert!(!has_warning(&diags, "W0951"), "private param + redact_private should not warn");
+    }
+
+    #[test]
+    fn e0950_tee_required_treated_as_local_for_secret() {
+        // TeeRequired is NOT LocalOnly, so secret types should still error
+        let diags = check(r#"
+            type Token = secret String
+            @agent_task(id: task_id, timeout: 60.seconds, llm_policy: .tee_required)
+            fn handler() -> Token {
+                "tok" as Token
+            }
+        "#);
+        assert!(has_error(&diags, "E0950"), "secret + tee_required should emit E0950 (TEE treated as local_only only in routing, not in compile check)");
     }
 }

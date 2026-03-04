@@ -182,6 +182,7 @@ pub struct AgentFunctionInfo {
     pub checkpoint_frequency: Option<u32>,
     pub heartbeat_interval: Option<u64>, // milliseconds
     pub constitution: Option<String>,
+    pub llm_policy: Option<crate::agent_reasoning::LlmPolicy>,
     pub span: Span,
 }
 
@@ -487,6 +488,7 @@ impl<'a> TypeChecker<'a> {
         let mut checkpoint_frequency: Option<u32> = None;
         let mut heartbeat_interval: Option<u64> = None;
         let mut constitution: Option<String> = None;
+        let mut llm_policy: Option<crate::agent_reasoning::LlmPolicy> = None;
 
         for arg in &ann.args {
             match arg.name.as_str() {
@@ -528,9 +530,14 @@ impl<'a> TypeChecker<'a> {
                         constitution = Some(s.clone());
                     }
                 }
+                "llm_policy" => {
+                    if let ExprKind::DotIdent(s) = &arg.value.kind {
+                        llm_policy = crate::agent_reasoning::LlmPolicy::from_str(s);
+                    }
+                }
                 "max_requests" => has_max_requests = true,
                 "memory_limit" => has_memory_limit = true,
-                _ => {} // id, can_read, can_query — accepted
+                _ => {} // id, can_read, can_query, llm_budget — accepted
             }
         }
 
@@ -552,6 +559,7 @@ impl<'a> TypeChecker<'a> {
                 checkpoint_frequency,
                 heartbeat_interval,
                 constitution,
+                llm_policy,
                 span: ann.span,
             },
         );
