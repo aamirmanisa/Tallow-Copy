@@ -8,6 +8,11 @@ repository = "https://github.com/nixe-lang/nixe"
 keywords = ["language", "compiler", "privacy", "systems"]
 categories = ["compilers", "development-tools"]
 
+[lib]
+name = "nixe"
+path = "src/lib.rs"
+crate-type = ["lib", "staticlib"]
+
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 anyhow = "1"
