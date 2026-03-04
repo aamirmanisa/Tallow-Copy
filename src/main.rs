@@ -782,7 +782,7 @@ fn create_project(name: &str, template: &str) -> anyhow::Result<()> {
         format!(
             r#"[package]
 name    = "{name}"
-version = "0.1.0"
+version = "0.2.0"
 author  = ""
 license = "MIT"
 
@@ -1377,7 +1377,7 @@ fn run_audit(
         let mut json = String::from("{\n");
         json.push_str(&format!("  \"file\": \"{filename}\",\n"));
         json.push_str(&format!("  \"timestamp\": \"{}\",\n", chrono_stub()));
-        json.push_str(&format!("  \"nixe_version\": \"0.1.0\",\n"));
+        json.push_str(&format!("  \"nixe_version\": \"0.2.0\",\n"));
         json.push_str(&format!("  \"total_functions\": {total_fns},\n"));
         json.push_str(&format!("  \"annotated_functions\": {},\n", entries.len()));
         json.push_str(&format!("  \"network_functions\": {},\n", env.network_functions.len()));

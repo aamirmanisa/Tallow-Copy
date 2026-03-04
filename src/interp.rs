@@ -7930,7 +7930,7 @@ mod tests {
     #[test]
     fn e2e_interpolation() {
         let (_, output) = run(include_str!("../tests/fixtures/interpolation.nx"));
-        assert_eq!(output[0], "Welcome to Nixe v0.1.0");
+        assert_eq!(output[0], "Welcome to Nixe v0.2.0");
         assert_eq!(output[1], "Array has 3 items");
         assert_eq!(output[2], "10 + 20 = 30");
     }
