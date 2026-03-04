@@ -19,4 +19,5 @@ pub mod parser;
 pub mod privacy_pass;
 pub mod runtime;
 pub mod stealth_pass;
+pub mod stdlib;
 pub mod typeck;

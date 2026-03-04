@@ -1,0 +1,167 @@
+//! Standard library dispatch infrastructure.
+//!
+//! Central router that delegates stdlib function calls to per-module
+//! dispatch functions. Each module exports `dispatch()` and `dispatch_method()`.
+
+use crate::interp::Value;
+
+/// Result type for all stdlib dispatch functions.
+pub type StdlibResult = Result<Value, String>;
+
+pub mod compress;
+pub mod crypto;
+pub mod env;
+pub mod fs;
+pub mod http;
+pub mod json;
+pub mod log;
+pub mod math;
+pub mod net;
+pub mod process;
+pub mod rand;
+pub mod regex;
+pub mod time;
+pub mod url;
+
+/// Dispatch a stdlib function call by module and function name.
+///
+/// Returns `Some(Ok(value))` on success, `Some(Err(msg))` if the function
+/// is known but failed, or `None` if the module/function is not recognized
+/// (allowing the caller to fall through to other dispatch mechanisms).
+pub fn dispatch(module: &str, function: &str, args: Vec<Value>) -> Option<StdlibResult> {
+    match module {
+        "compress" => compress::dispatch(function, args),
+        "crypto" => crypto::dispatch(function, args),
+        "env" => env::dispatch(function, args),
+        "fs" => fs::dispatch(function, args),
+        "http" => http::dispatch(function, args),
+        "json" => json::dispatch(function, args),
+        "log" => log::dispatch(function, args),
+        "math" => math::dispatch(function, args),
+        "net" => net::dispatch(function, args),
+        "process" => process::dispatch(function, args),
+        "rand" => rand::dispatch(function, args),
+        "regex" => regex::dispatch(function, args),
+        "time" => time::dispatch(function, args),
+        "url" => url::dispatch(function, args),
+        _ => None,
+    }
+}
+
+/// Dispatch a method call on a stdlib object type.
+///
+/// Matches on the struct name of `Value::Struct` variants to route
+/// method calls to the appropriate module. Returns `None` if the
+/// object type is not a stdlib type.
+///
+/// Phase 11: All arms are placeholders returning None.
+/// Phase 12-13 will add: FileInfo, JsonValue, Timestamp, Duration,
+/// UrlParts, Regex, HttpClient, Process.
+pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option<StdlibResult> {
+    if let Value::Struct { name, .. } = object {
+        match name.as_str() {
+            // "FileInfo" => fs::dispatch_method(object, method, args),
+            // "JsonValue" => json::dispatch_method(object, method, args),
+            // "Timestamp" => time::dispatch_method(object, method, args),
+            // "Duration" => time::dispatch_method(object, method, args),
+            // "UrlParts" => url::dispatch_method(object, method, args),
+            // "Regex" => regex::dispatch_method(object, method, args),
+            // "HttpClient" => http::dispatch_method(object, method, args),
+            // "Process" => process::dispatch_method(object, method, args),
+            _ => None,
+        }
+    } else {
+        let _ = method;
+        let _ = args;
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn known_module_dispatch_returns_some() {
+        let result = dispatch("fs", "read_file", vec![Value::String("test.txt".into())]);
+        assert!(result.is_some(), "fs.read_file should be routable");
+        let err = result.unwrap();
+        assert!(err.is_err(), "skeleton should return Err");
+        assert!(
+            err.unwrap_err().contains("not yet implemented"),
+            "should contain 'not yet implemented'"
+        );
+    }
+
+    #[test]
+    fn unknown_module_dispatch_returns_none() {
+        let result = dispatch("unknown_module", "anything", vec![]);
+        assert!(result.is_none(), "unknown module should return None");
+    }
+
+    #[test]
+    fn unknown_function_in_known_module_returns_none() {
+        let result = dispatch("fs", "nonexistent_function", vec![]);
+        assert!(result.is_none(), "unknown function should return None");
+    }
+
+    #[test]
+    fn all_14_modules_routable() {
+        let modules_and_fns = [
+            ("fs", "read_file"),
+            ("json", "parse"),
+            ("time", "now"),
+            ("env", "get"),
+            ("math", "sin"),
+            ("rand", "bytes"),
+            ("log", "info"),
+            ("url", "parse"),
+            ("process", "exec"),
+            ("regex", "new"),
+            ("crypto", "hash"),
+            ("compress", "gzip"),
+            ("http", "get"),
+            ("net", "connect"),
+        ];
+
+        for (module, function) in &modules_and_fns {
+            let result = dispatch(module, function, vec![]);
+            assert!(
+                result.is_some(),
+                "{module}.{function} should be routable but returned None"
+            );
+            let inner = result.unwrap();
+            assert!(
+                inner.is_err(),
+                "{module}.{function} skeleton should return Err"
+            );
+            assert!(
+                inner.unwrap_err().contains("not yet implemented"),
+                "{module}.{function} should say 'not yet implemented'"
+            );
+        }
+    }
+
+    #[test]
+    fn dispatch_method_returns_none_for_non_stdlib_types() {
+        let result = dispatch_method(
+            &Value::String("test".into()),
+            "method",
+            vec![],
+        );
+        assert!(result.is_none(), "dispatch_method should return None for String values");
+    }
+
+    #[test]
+    fn dispatch_method_returns_none_for_unknown_struct() {
+        let result = dispatch_method(
+            &Value::Struct {
+                name: "UnknownStruct".to_string(),
+                fields: vec![],
+            },
+            "method",
+            vec![],
+        );
+        assert!(result.is_none(), "dispatch_method should return None for unknown struct types");
+    }
+}
