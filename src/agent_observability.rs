@@ -423,6 +423,169 @@ impl EventStore {
     }
 }
 
+// ── CheckpointStore ───────────────────────────────────────────────────
+
+/// Schema for the agent_checkpoints table.
+pub const CHECKPOINT_SCHEMA: &str = "\
+CREATE TABLE IF NOT EXISTS agent_checkpoints (\
+    id INTEGER PRIMARY KEY AUTOINCREMENT, \
+    agent_id TEXT NOT NULL, \
+    timestamp TEXT NOT NULL DEFAULT (datetime('now')), \
+    steps_executed INTEGER NOT NULL, \
+    requests_used INTEGER NOT NULL, \
+    memory_used INTEGER NOT NULL, \
+    confidence REAL NOT NULL, \
+    urgency REAL NOT NULL, \
+    uncertainty REAL NOT NULL, \
+    working_memory TEXT NOT NULL, \
+    llm_tracker TEXT NOT NULL, \
+    event_sequence INTEGER NOT NULL, \
+    goals_attempted INTEGER NOT NULL DEFAULT 0, \
+    goals_completed INTEGER NOT NULL DEFAULT 0\
+);\
+CREATE INDEX IF NOT EXISTS idx_checkpoints_agent ON agent_checkpoints(agent_id, timestamp);";
+
+/// Data restored from a checkpoint row.
+#[derive(Debug, Clone)]
+pub struct CheckpointData {
+    pub agent_id: String,
+    pub timestamp: String,
+    pub steps_executed: u32,
+    pub requests_used: u32,
+    pub memory_used: u64,
+    pub confidence: f64,
+    pub urgency: f64,
+    pub uncertainty: f64,
+    pub working_memory: String,
+    pub llm_tracker: String,
+    pub event_sequence: u64,
+    pub goals_attempted: u32,
+    pub goals_completed: u32,
+}
+
+/// Persistent checkpoint store backed by SQLite.
+///
+/// Shares the Brain/EventStore's SQLite connection via `Rc<RefCell<Connection>>`.
+/// Saves and loads agent runtime state for crash recovery.
+#[derive(Debug)]
+pub struct CheckpointStore {
+    db: Rc<RefCell<Connection>>,
+}
+
+impl CheckpointStore {
+    /// Create a new CheckpointStore, executing schema creation on the connection.
+    pub fn new(conn: Rc<RefCell<Connection>>) -> Result<Self, String> {
+        {
+            let db = conn.borrow();
+            db.execute_batch(CHECKPOINT_SCHEMA)
+                .map_err(|e| format!("failed to create checkpoint schema: {e}"))?;
+        }
+        Ok(Self { db: conn })
+    }
+
+    /// Save a checkpoint from the current AgentRuntime state.
+    ///
+    /// `working_memory_json` should be a JSON-serialized array of working memory items.
+    /// LlmCostTracker is serialized as a JSON object inline.
+    pub fn save_checkpoint(
+        &self,
+        agent_id: &str,
+        rt: &crate::agent_runtime::AgentRuntime,
+        working_memory_json: &str,
+        event_sequence: u64,
+    ) -> Result<(), String> {
+        let llm_tracker_json = serde_json::json!({
+            "input_tokens": rt.llm_cost_tracker.total_input_tokens,
+            "output_tokens": rt.llm_cost_tracker.total_output_tokens,
+            "cost_usd": rt.llm_cost_tracker.total_cost_usd,
+            "calls": rt.llm_cost_tracker.calls,
+            "cache_hits": rt.llm_cost_tracker.cache_hits,
+            "cache_misses": rt.llm_cost_tracker.cache_misses,
+        })
+        .to_string();
+
+        let db = self.db.borrow();
+        db.execute(
+            "INSERT INTO agent_checkpoints \
+             (agent_id, steps_executed, requests_used, memory_used, \
+              confidence, urgency, uncertainty, working_memory, \
+              llm_tracker, event_sequence, goals_attempted, goals_completed) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            rusqlite::params![
+                agent_id,
+                rt.steps_executed,
+                rt.budget.requests_used,
+                rt.budget.memory_used_bytes,
+                rt.emotional_state.confidence,
+                rt.emotional_state.urgency,
+                rt.emotional_state.uncertainty,
+                working_memory_json,
+                llm_tracker_json,
+                event_sequence,
+                rt.goals_attempted,
+                rt.goals_completed,
+            ],
+        )
+        .map_err(|e| format!("failed to save checkpoint: {e}"))?;
+        Ok(())
+    }
+
+    /// Load the latest checkpoint for an agent. Returns None if no checkpoints exist.
+    pub fn load_latest_checkpoint(
+        &self,
+        agent_id: &str,
+    ) -> Result<Option<CheckpointData>, String> {
+        let db = self.db.borrow();
+        let mut stmt = db
+            .prepare(
+                "SELECT agent_id, timestamp, steps_executed, requests_used, \
+                 memory_used, confidence, urgency, uncertainty, \
+                 working_memory, llm_tracker, event_sequence, \
+                 goals_attempted, goals_completed \
+                 FROM agent_checkpoints WHERE agent_id = ?1 \
+                 ORDER BY id DESC LIMIT 1",
+            )
+            .map_err(|e| format!("failed to prepare checkpoint query: {e}"))?;
+
+        let result = stmt.query_row(rusqlite::params![agent_id], |row| {
+            Ok(CheckpointData {
+                agent_id: row.get(0)?,
+                timestamp: row.get(1)?,
+                steps_executed: row.get::<_, i32>(2)? as u32,
+                requests_used: row.get::<_, i32>(3)? as u32,
+                memory_used: row.get::<_, i64>(4)? as u64,
+                confidence: row.get(5)?,
+                urgency: row.get(6)?,
+                uncertainty: row.get(7)?,
+                working_memory: row.get(8)?,
+                llm_tracker: row.get(9)?,
+                event_sequence: row.get::<_, i64>(10)? as u64,
+                goals_attempted: row.get::<_, i32>(11)? as u32,
+                goals_completed: row.get::<_, i32>(12)? as u32,
+            })
+        });
+
+        match result {
+            Ok(data) => Ok(Some(data)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(format!("failed to load checkpoint: {e}")),
+        }
+    }
+
+    /// Count the number of checkpoints stored for an agent.
+    pub fn count_checkpoints(&self, agent_id: &str) -> Result<u64, String> {
+        let db = self.db.borrow();
+        let count: i64 = db
+            .query_row(
+                "SELECT COUNT(*) FROM agent_checkpoints WHERE agent_id = ?1",
+                rusqlite::params![agent_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| format!("failed to count checkpoints: {e}"))?;
+        Ok(count as u64)
+    }
+}
+
 // ── Tests ──────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -783,5 +946,131 @@ mod tests {
         let events = store2.query_events("a1", 0).unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].event_type, "from_store1");
+    }
+
+    // ── CheckpointStore ─────────────────────────────────────────────────
+
+    fn make_checkpoint_store() -> (CheckpointStore, Rc<RefCell<Connection>>) {
+        let conn = Connection::open_in_memory().unwrap();
+        let shared = Rc::new(RefCell::new(conn));
+        let store = CheckpointStore::new(Rc::clone(&shared)).unwrap();
+        (store, shared)
+    }
+
+    fn make_test_runtime() -> crate::agent_runtime::AgentRuntime {
+        use crate::agent_runtime::{AgentRuntime, ResourceBudget};
+        use std::time::Duration;
+        let mut rt = AgentRuntime::new(
+            "test_agent".to_string(),
+            None,
+            None,
+            ResourceBudget::new(Some(100), Some(1024 * 1024), Some(Duration::from_secs(60))),
+        );
+        rt.steps_executed = 10;
+        rt.budget.requests_used = 5;
+        rt.budget.memory_used_bytes = 2048;
+        rt.emotional_state.confidence = 0.8;
+        rt.emotional_state.urgency = 0.3;
+        rt.emotional_state.uncertainty = 0.2;
+        rt.goals_attempted = 4;
+        rt.goals_completed = 3;
+        rt.llm_cost_tracker.record_call("gpt-4o", 100, 50);
+        rt.llm_cost_tracker.record_cache_hit();
+        rt
+    }
+
+    #[test]
+    fn checkpoint_store_new_creates_table() {
+        let (store, _) = make_checkpoint_store();
+        // Should be able to query without error
+        let count = store.count_checkpoints("nobody").unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn checkpoint_store_save_inserts_row() {
+        let (store, _) = make_checkpoint_store();
+        let rt = make_test_runtime();
+        store.save_checkpoint("test_agent", &rt, "[]", 42).unwrap();
+        let count = store.count_checkpoints("test_agent").unwrap();
+        assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn checkpoint_store_load_returns_none_when_empty() {
+        let (store, _) = make_checkpoint_store();
+        let result = store.load_latest_checkpoint("nonexistent").unwrap();
+        assert!(result.is_none());
+    }
+
+    #[test]
+    fn checkpoint_store_load_returns_latest_after_multiple_saves() {
+        let (store, _) = make_checkpoint_store();
+        let mut rt = make_test_runtime();
+        rt.steps_executed = 5;
+        store.save_checkpoint("test_agent", &rt, "[1]", 10).unwrap();
+
+        rt.steps_executed = 15;
+        store.save_checkpoint("test_agent", &rt, "[1,2]", 20).unwrap();
+
+        rt.steps_executed = 25;
+        store.save_checkpoint("test_agent", &rt, "[1,2,3]", 30).unwrap();
+
+        let latest = store.load_latest_checkpoint("test_agent").unwrap().unwrap();
+        assert_eq!(latest.steps_executed, 25);
+        assert_eq!(latest.event_sequence, 30);
+        assert_eq!(latest.working_memory, "[1,2,3]");
+    }
+
+    #[test]
+    fn checkpoint_data_fields_roundtrip() {
+        let (store, _) = make_checkpoint_store();
+        let rt = make_test_runtime();
+        let wm_json = r#"[{"key":"fact","value":"sky is blue"}]"#;
+        store.save_checkpoint("test_agent", &rt, wm_json, 42).unwrap();
+
+        let cp = store.load_latest_checkpoint("test_agent").unwrap().unwrap();
+        assert_eq!(cp.agent_id, "test_agent");
+        assert_eq!(cp.steps_executed, 10);
+        assert_eq!(cp.requests_used, 5);
+        assert_eq!(cp.memory_used, 2048);
+        assert!((cp.confidence - 0.8).abs() < f64::EPSILON);
+        assert!((cp.urgency - 0.3).abs() < f64::EPSILON);
+        assert!((cp.uncertainty - 0.2).abs() < f64::EPSILON);
+        assert_eq!(cp.working_memory, wm_json);
+        assert_eq!(cp.event_sequence, 42);
+        assert_eq!(cp.goals_attempted, 4);
+        assert_eq!(cp.goals_completed, 3);
+
+        // Verify LLM tracker JSON
+        let llm: serde_json::Value = serde_json::from_str(&cp.llm_tracker).unwrap();
+        assert_eq!(llm["calls"], 1);
+        assert_eq!(llm["cache_hits"], 1);
+        assert_eq!(llm["input_tokens"], 100);
+        assert_eq!(llm["output_tokens"], 50);
+    }
+
+    #[test]
+    fn checkpoint_store_count_returns_correct_count() {
+        let (store, _) = make_checkpoint_store();
+        let rt = make_test_runtime();
+        assert_eq!(store.count_checkpoints("test_agent").unwrap(), 0);
+        store.save_checkpoint("test_agent", &rt, "[]", 1).unwrap();
+        assert_eq!(store.count_checkpoints("test_agent").unwrap(), 1);
+        store.save_checkpoint("test_agent", &rt, "[]", 2).unwrap();
+        assert_eq!(store.count_checkpoints("test_agent").unwrap(), 2);
+    }
+
+    #[test]
+    fn checkpoint_store_shared_connection_with_event_store() {
+        // CheckpointStore and EventStore can share the same connection
+        let conn = Connection::open_in_memory().unwrap();
+        let shared = Rc::new(RefCell::new(conn));
+        let _event_store = EventStore::new(Rc::clone(&shared)).unwrap();
+        let cp_store = CheckpointStore::new(Rc::clone(&shared)).unwrap();
+
+        let rt = make_test_runtime();
+        cp_store.save_checkpoint("test_agent", &rt, "[]", 1).unwrap();
+        assert_eq!(cp_store.count_checkpoints("test_agent").unwrap(), 1);
     }
 }

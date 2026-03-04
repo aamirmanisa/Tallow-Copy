@@ -6,6 +6,8 @@
 //! - Resource budget tracking with enforcement
 //! - Runtime trust score tracking between agent pairs
 //! - OTel-compatible span emission and event sourcing
+//! - Agent health data for production dashboards
+//! - Auto-checkpointing at configurable step intervals
 //!
 //! Not all safety can be checked at compile time. Runtime safety ensures agents
 //! don't run forever, don't consume unbounded resources, and can be paused for
@@ -110,6 +112,32 @@ impl EmotionalState {
     pub fn summary(&self) -> (f64, f64, f64) {
         (self.confidence, self.urgency, self.uncertainty)
     }
+}
+
+// ── AgentHealthData ─────────────────────────────────────────────────────────
+
+/// Complete health snapshot of an agent for production dashboarding.
+///
+/// Contains resource usage, timing, goal metrics, emotional signals, and LLM
+/// cost data. Returned by `AgentRuntime::health_data()`.
+#[derive(Debug, Clone)]
+pub struct AgentHealthData {
+    pub agent_id: String,
+    pub memory_used: u64,
+    pub memory_limit: u64,
+    pub requests_used: u32,
+    pub requests_limit: u32,
+    pub uptime_ms: u64,
+    pub steps_executed: u32,
+    pub goals_attempted: u32,
+    pub goals_completed: u32,
+    pub goal_completion_rate: f64,
+    pub confidence: f64,
+    pub urgency: f64,
+    pub uncertainty: f64,
+    pub llm_calls: u32,
+    pub llm_cost_usd: f64,
+    pub llm_cache_hit_rate: f64,
 }
 
 // ── StepAction ──────────────────────────────────────────────────────────────
@@ -459,6 +487,17 @@ pub struct AgentRuntime {
     pub llm_cost_tracker: LlmCostTracker,
     /// LLM policy for this agent (from annotation), determining inference routing.
     pub llm_policy: Option<crate::agent_reasoning::LlmPolicy>,
+    /// Wall-clock start time for uptime tracking.
+    pub started_at: Instant,
+    /// Goals attempted by this agent (user-reported).
+    pub goals_attempted: u32,
+    /// Goals successfully completed by this agent (user-reported).
+    pub goals_completed: u32,
+    /// Auto-checkpoint interval in steps (None = disabled). Separate from
+    /// `checkpoint_frequency` which is for human checkpoints.
+    pub checkpoint_interval: Option<u32>,
+    /// Steps executed since last auto-checkpoint.
+    pub steps_since_auto_checkpoint: u32,
     /// OTel trace ID for this agent execution (32 hex chars, propagated to children).
     pub current_trace_id: String,
     /// Current span ID (16 hex chars, updated per step).
@@ -496,6 +535,11 @@ impl AgentRuntime {
             uncertainty_checkpoint_threshold: None, // Disabled unless agent sets it
             llm_cost_tracker: LlmCostTracker::new(None),
             llm_policy: None,
+            started_at: Instant::now(),
+            goals_attempted: 0,
+            goals_completed: 0,
+            checkpoint_interval: None,
+            steps_since_auto_checkpoint: 0,
             current_trace_id: generate_trace_id(),
             current_span_id: generate_span_id(),
             span_buffer: SpanBuffer::new(),
@@ -531,6 +575,11 @@ impl AgentRuntime {
             uncertainty_checkpoint_threshold: None,
             llm_cost_tracker: LlmCostTracker::new(None),
             llm_policy: None,
+            started_at: Instant::now(),
+            goals_attempted: 0,
+            goals_completed: 0,
+            checkpoint_interval: None,
+            steps_since_auto_checkpoint: 0,
             current_trace_id: generate_trace_id(),
             current_span_id: generate_span_id(),
             span_buffer: SpanBuffer::new(),
@@ -834,6 +883,57 @@ impl AgentRuntime {
     pub fn record_failed_call(&mut self, callee_id: &str) {
         self.trust_scores
             .update_score(&self.agent_id, callee_id, -0.1);
+    }
+
+    /// Record a goal attempt by this agent.
+    pub fn record_goal_attempt(&mut self) {
+        self.goals_attempted += 1;
+    }
+
+    /// Record a goal completion by this agent.
+    pub fn record_goal_completion(&mut self) {
+        self.goals_completed += 1;
+    }
+
+    /// Returns true if an auto-checkpoint is due (steps since last >= interval).
+    pub fn auto_checkpoint_due(&self) -> bool {
+        match self.checkpoint_interval {
+            Some(interval) => self.steps_since_auto_checkpoint >= interval,
+            None => false,
+        }
+    }
+
+    /// Reset the auto-checkpoint step counter (call after saving a checkpoint).
+    pub fn reset_auto_checkpoint_counter(&mut self) {
+        self.steps_since_auto_checkpoint = 0;
+    }
+
+    /// Produce a full health data snapshot for dashboarding.
+    pub fn health_data(&self) -> AgentHealthData {
+        let goal_completion_rate = if self.goals_attempted == 0 {
+            0.0
+        } else {
+            self.goals_completed as f64 / self.goals_attempted as f64
+        };
+
+        AgentHealthData {
+            agent_id: self.agent_id.clone(),
+            memory_used: self.budget.memory_used_bytes,
+            memory_limit: self.budget.max_memory_bytes.unwrap_or(0),
+            requests_used: self.budget.requests_used,
+            requests_limit: self.budget.max_requests.unwrap_or(0),
+            uptime_ms: self.started_at.elapsed().as_millis() as u64,
+            steps_executed: self.steps_executed,
+            goals_attempted: self.goals_attempted,
+            goals_completed: self.goals_completed,
+            goal_completion_rate,
+            confidence: self.emotional_state.confidence,
+            urgency: self.emotional_state.urgency,
+            uncertainty: self.emotional_state.uncertainty,
+            llm_calls: self.llm_cost_tracker.calls,
+            llm_cost_usd: self.llm_cost_tracker.total_cost_usd,
+            llm_cache_hit_rate: self.llm_cost_tracker.cache_hit_rate(),
+        }
     }
 
     /// Get trust score from this agent to another.
@@ -1755,5 +1855,99 @@ mod tests {
 
         // Should have recorded a step_started event
         assert!(rt.event_sequence > 0, "event_sequence should be > 0 after pre_step with event store");
+    }
+
+    // ── AgentHealthData ──────────────────────────────────────────────────
+
+    #[test]
+    fn health_data_populates_from_runtime() {
+        let mut rt = make_runtime(None, None, Some(100), None);
+        rt.budget.max_memory_bytes = Some(1024 * 1024);
+        rt.budget.memory_used_bytes = 2048;
+        rt.budget.record_request();
+        rt.budget.record_request();
+        rt.budget.record_request();
+        let _ = rt.pre_step(); // steps_executed = 1
+        rt.goals_attempted = 5;
+        rt.goals_completed = 3;
+        rt.emotional_state.confidence = 0.9;
+        rt.emotional_state.urgency = 0.2;
+        rt.emotional_state.uncertainty = 0.1;
+        rt.llm_cost_tracker.record_call("gpt-4o", 100, 50);
+
+        let hd = rt.health_data();
+        assert_eq!(hd.agent_id, "test_agent");
+        assert_eq!(hd.memory_used, 2048);
+        assert_eq!(hd.memory_limit, 1024 * 1024);
+        assert_eq!(hd.requests_used, 3);
+        assert_eq!(hd.requests_limit, 100);
+        assert_eq!(hd.steps_executed, 1);
+        assert_eq!(hd.goals_attempted, 5);
+        assert_eq!(hd.goals_completed, 3);
+        assert!((hd.confidence - 0.9).abs() < f64::EPSILON);
+        assert!((hd.urgency - 0.2).abs() < f64::EPSILON);
+        assert!((hd.uncertainty - 0.1).abs() < f64::EPSILON);
+        assert_eq!(hd.llm_calls, 1);
+        assert!(hd.llm_cost_usd > 0.0);
+    }
+
+    #[test]
+    fn health_data_uptime_positive() {
+        let rt = make_runtime(None, None, None, None);
+        std::thread::sleep(Duration::from_millis(5));
+        let hd = rt.health_data();
+        assert!(hd.uptime_ms > 0, "uptime_ms should be > 0");
+    }
+
+    #[test]
+    fn goal_completion_rate_zero_when_no_goals() {
+        let rt = make_runtime(None, None, None, None);
+        let hd = rt.health_data();
+        assert!((hd.goal_completion_rate - 0.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn goal_completion_rate_correct_after_recording() {
+        let mut rt = make_runtime(None, None, None, None);
+        rt.record_goal_attempt();
+        rt.record_goal_attempt();
+        rt.record_goal_attempt();
+        rt.record_goal_attempt();
+        rt.record_goal_completion();
+        rt.record_goal_completion();
+        rt.record_goal_completion();
+        // 3/4 = 0.75
+        let hd = rt.health_data();
+        assert!((hd.goal_completion_rate - 0.75).abs() < f64::EPSILON);
+    }
+
+    // ── Auto-checkpoint ──────────────────────────────────────────────────
+
+    #[test]
+    fn auto_checkpoint_due_false_when_interval_none() {
+        let rt = make_runtime(None, None, None, None);
+        assert!(!rt.auto_checkpoint_due());
+    }
+
+    #[test]
+    fn auto_checkpoint_due_true_when_steps_exceed_interval() {
+        let mut rt = make_runtime(None, None, None, None);
+        rt.checkpoint_interval = Some(5);
+        rt.steps_since_auto_checkpoint = 4;
+        assert!(!rt.auto_checkpoint_due());
+        rt.steps_since_auto_checkpoint = 5;
+        assert!(rt.auto_checkpoint_due());
+        rt.steps_since_auto_checkpoint = 10;
+        assert!(rt.auto_checkpoint_due());
+    }
+
+    #[test]
+    fn reset_auto_checkpoint_counter_resets() {
+        let mut rt = make_runtime(None, None, None, None);
+        rt.checkpoint_interval = Some(5);
+        rt.steps_since_auto_checkpoint = 7;
+        rt.reset_auto_checkpoint_counter();
+        assert_eq!(rt.steps_since_auto_checkpoint, 0);
+        assert!(!rt.auto_checkpoint_due());
     }
 }
