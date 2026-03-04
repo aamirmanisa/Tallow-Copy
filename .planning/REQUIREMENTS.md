@@ -178,9 +178,9 @@ Requirements for v0.2 release. Each maps to roadmap phases.
 - [x] **AGSF-03**: Spawn bounds -- max spawn depth and total agents enforced (compile-time)
 - [x] **AGSF-04**: Budget bounds -- token/cost/time budgets enforced (compile-time + runtime)
 - [x] **AGSF-05**: Info flow control -- private/secret types cannot leak across agent boundaries without explicit declaration
-- [ ] **AGSF-06**: Dead man's switch — auto-kill if no heartbeat within configurable interval
-- [ ] **AGSF-07**: Human checkpoint — @agent_task(checkpoint_frequency: N) pauses for supervisor
-- [ ] **AGSF-08**: Resource budget — max_memory, max_requests, max_runtime enforced with runtime counters
+- [x] **AGSF-06**: Dead man's switch — auto-kill if no heartbeat within configurable interval
+- [x] **AGSF-07**: Human checkpoint — @agent_task(checkpoint_frequency: N) pauses for supervisor
+- [x] **AGSF-08**: Resource budget — max_memory, max_requests, max_runtime enforced with runtime counters
 
 ### Agent — Communication
 
@@ -198,10 +198,10 @@ Requirements for v0.2 release. Each maps to roadmap phases.
 
 ### Agent — Constitution
 
-- [ ] **AGCO-01**: Global constitution (language-level values — cannot be overridden)
-- [ ] **AGCO-02**: Project constitution (nixe.toml values — override project defaults)
-- [ ] **AGCO-03**: Agent-level constitution (per-agent values within project bounds)
-- [ ] **AGCO-04**: Constitution violation is a compile error
+- [x] **AGCO-01**: Global constitution (language-level values — cannot be overridden)
+- [x] **AGCO-02**: Project constitution (nixe.toml values — override project defaults)
+- [x] **AGCO-03**: Agent-level constitution (per-agent values within project bounds)
+- [x] **AGCO-04**: Constitution violation is a compile error
 
 ### Agent — Emotional Modeling
 
@@ -380,17 +380,17 @@ Deferred to future releases. Tracked but not in current roadmap.
 | AGSF-03 | Phase 6 | Complete |
 | AGSF-04 | Phase 6 | Complete |
 | AGSF-05 | Phase 6 | Complete |
-| AGSF-06 | Phase 6 | Pending |
-| AGSF-07 | Phase 6 | Pending |
-| AGSF-08 | Phase 6 | Pending |
+| AGSF-06 | Phase 6 Plan 5 | Complete |
+| AGSF-07 | Phase 6 Plan 5 | Complete |
+| AGSF-08 | Phase 6 Plan 5 | Complete |
 | AGTT-01 | Phase 6 Plan 3 | Complete |
 | AGTT-02 | Phase 6 Plan 3 | Complete |
 | AGTT-03 | Phase 6 Plan 3 | Complete |
 | AGTT-04 | Phase 6 Plan 3 | Complete |
-| AGCO-01 | Phase 6 | Pending |
-| AGCO-02 | Phase 6 | Pending |
-| AGCO-03 | Phase 6 | Pending |
-| AGCO-04 | Phase 6 | Pending |
+| AGCO-01 | Phase 6 | Complete |
+| AGCO-02 | Phase 6 | Complete |
+| AGCO-03 | Phase 6 | Complete |
+| AGCO-04 | Phase 6 | Complete |
 | AGMM-01 | Phase 7 | Pending |
 | AGMM-02 | Phase 7 | Pending |
 | AGMM-03 | Phase 7 | Pending |

@@ -10,18 +10,18 @@ See: .planning/PROJECT.md (updated 2026-03-03)
 ## Current Position
 
 Phase: 6 of 10 (Agent Foundation)
-Plan: 3 of 5 in current phase
-Status: Executing (plan 03 complete, 2 remaining)
-Last activity: 2026-03-04 -- Completed 06-03: Trust & Temporal Type Wrappers
+Plan: 5 of 5 in current phase
+Status: Executing (plan 05 complete, 0 remaining)
+Last activity: 2026-03-04 -- Completed 06-05: Agent Runtime Safety
 
-Progress: [████████████████████░] 63%
+Progress: [█████████████████████] 67%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 18
+- Total plans completed: 20
 - Average duration: 15min
-- Total execution time: 4.6 hours
+- Total execution time: 5.0 hours
 
 **By Phase:**
 
@@ -53,6 +53,8 @@ Progress: [████████████████████░] 63%
 | Phase 06 P01 | 17min | 2 tasks | 6 files |
 | Phase 06 P02 | 22min | 2 tasks | 3 files |
 | Phase 06 P03 | 30min | 2 tasks | 4 files |
+| Phase 06 P04 | 12min | 2 tasks | 3 files |
+| Phase 06 P05 | 18min | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -142,6 +144,16 @@ Recent decisions affecting current work:
 - 06-03: Conservative trust checking -- only flag explicit Trusted/Unverified mismatches, not inferred types
 - 06-03: TrustScoreRegistry uses asymmetric (from, to) pairs with 0.5 default and 0.0-1.0 clamping
 - 06-03: Agent safety error codes E07xx reserved for trust-related violations
+- 06-04: ConstitutionRef enum (.project/.global/path) for annotation-level constitution references
+- 06-04: DotIdent parsing in annotation for constitution: .project and constitution: .global
+- 06-04: L5 agents with explicit constitution fields satisfy E0800 even without constitution: reference
+- 06-04: Global constitution require_encryption_output and require_legal_annotation both default true
+- 06-04: Prohibited action detection walks full AST including closures, if-let, match arms
+- 06-05: Checkpoint output goes to self.output (testable) + stderr (user visible), not stdin blocking
+- 06-05: Agent runtime stored as Option<AgentRuntime> on Interpreter struct for minimal coupling
+- 06-05: Nested agent calls save/restore parent runtime with trust score updates on child completion
+- 06-05: Only fetch() calls record_request() -- other network builtins can be added incrementally
+- 06-05: Annotation parsing handles MethodCall (60.seconds, 512.mb) and IntLit values
 
 ### Pending Todos
 
@@ -154,5 +166,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-03-04
-Stopped at: Completed 06-03-PLAN.md (Trust & Temporal Type Wrappers)
+Stopped at: Completed 06-04-PLAN.md (Hierarchical Constitution Enforcement) — all phase 6 plans now complete
 Resume file: None
