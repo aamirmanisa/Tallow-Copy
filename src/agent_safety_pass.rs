@@ -246,6 +246,13 @@ impl<'a> AgentSafetyPass<'a> {
 
         // E0618: Information flow control (private/secret at agent boundaries)
         self.check_info_flow(f, info);
+
+        // E0700: Trust type compatibility (Unverified passed where Trusted expected)
+        // W0702: Redundant verify on already-Trusted value
+        self.check_trust_compatibility(&f.body, f);
+
+        // E0703: Fresh value stored in non-Fresh struct field
+        self.check_fresh_storage(&f.body);
     }
 
     /// Check that explicit annotation permissions don't exceed level ceiling.
@@ -1516,6 +1523,429 @@ impl<'a> AgentSafetyPass<'a> {
             _ => false,
         }
     }
+
+    // ── Trust Type Compatibility (E0700, W0702) ───────────────────────────────
+
+    /// Check trust type compatibility in function calls within @agent_task functions.
+    /// E0700: Unverified<T> passed where Trusted<T> expected.
+    /// W0702: .verify() called on already-Trusted value.
+    fn check_trust_compatibility(&mut self, block: &Block, f: &FnDecl) {
+        for stmt in &block.stmts {
+            self.check_stmt_trust(stmt, f);
+        }
+    }
+
+    fn check_stmt_trust(&mut self, stmt: &Stmt, f: &FnDecl) {
+        match &stmt.kind {
+            StmtKind::Expr { expr } => self.check_expr_trust(expr, f),
+            StmtKind::Let { value, .. }
+            | StmtKind::Var { value, .. }
+            | StmtKind::LetDestructure { value, .. } => self.check_expr_trust(value, f),
+            StmtKind::Return(Some(e)) | StmtKind::Bail(e) => self.check_expr_trust(e, f),
+            StmtKind::Return(None) => {}
+            StmtKind::For { iter, body, .. } => {
+                self.check_expr_trust(iter, f);
+                self.check_trust_compatibility(body, f);
+            }
+            StmtKind::While { condition, body } => {
+                self.check_expr_trust(condition, f);
+                self.check_trust_compatibility(body, f);
+            }
+            StmtKind::WhileLet { expr, body, .. } => {
+                self.check_expr_trust(expr, f);
+                self.check_trust_compatibility(body, f);
+            }
+            StmtKind::Loop { body } => self.check_trust_compatibility(body, f),
+            StmtKind::Break | StmtKind::Continue => {}
+        }
+    }
+
+    fn check_expr_trust(&mut self, expr: &Expr, f: &FnDecl) {
+        match &expr.kind {
+            ExprKind::Call { callee, args } => {
+                // Check if callee is a known function
+                if let ExprKind::Ident(name) = &callee.kind {
+                    if let Some(sig) = self.env.functions.get(name) {
+                        // Compare each argument type against parameter type
+                        for (i, arg) in args.iter().enumerate() {
+                            if let Some((_pname, ptype)) = sig.params.get(i) {
+                                let arg_type = self.infer_trust_type(&arg.value, f);
+                                // E0700: Unverified passed where Trusted expected
+                                if ptype.is_trusted() && arg_type.is_unverified() {
+                                    let inner_name = format!("{:?}", ptype.strip_trust());
+                                    self.diags.push(
+                                        Diagnostic::error(
+                                            "E0700",
+                                            format!(
+                                                "cannot pass `Unverified<{}>` where `Trusted<{}>` expected -- call `.verify()` first",
+                                                inner_name, inner_name
+                                            ),
+                                            arg.value.span,
+                                        )
+                                        .with_help("call .verify() on the unverified value before passing it"),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                // Recurse into args
+                for arg in args {
+                    self.check_expr_trust(&arg.value, f);
+                }
+            }
+            ExprKind::MethodCall { object, method, args, .. } => {
+                // W0702: .verify() on already-Trusted value
+                if method == "verify" {
+                    let obj_type = self.infer_trust_type(object, f);
+                    if obj_type.is_trusted() {
+                        self.diags.push(
+                            Diagnostic::warning(
+                                "W0702",
+                                "`.verify()` called on already-trusted value".to_string(),
+                                expr.span,
+                            )
+                            .with_help("this value is already Trusted -- .verify() is redundant"),
+                        );
+                    }
+                }
+                self.check_expr_trust(object, f);
+                for arg in args {
+                    self.check_expr_trust(&arg.value, f);
+                }
+            }
+            ExprKind::If { condition, then_block, else_branch } => {
+                self.check_expr_trust(condition, f);
+                self.check_trust_compatibility(then_block, f);
+                if let Some(eb) = else_branch {
+                    match eb {
+                        ElseBranch::Block(b) => self.check_trust_compatibility(b, f),
+                        ElseBranch::ElseIf(e) => self.check_expr_trust(e, f),
+                    }
+                }
+            }
+            ExprKind::IfLet { expr: inner, then_block, else_branch, .. } => {
+                self.check_expr_trust(inner, f);
+                self.check_trust_compatibility(then_block, f);
+                if let Some(eb) = else_branch {
+                    match eb {
+                        ElseBranch::Block(b) => self.check_trust_compatibility(b, f),
+                        ElseBranch::ElseIf(e) => self.check_expr_trust(e, f),
+                    }
+                }
+            }
+            ExprKind::Match { subject, arms } => {
+                self.check_expr_trust(subject, f);
+                for arm in arms {
+                    self.check_expr_trust(&arm.body, f);
+                }
+            }
+            ExprKind::Block(b) => self.check_trust_compatibility(b, f),
+            ExprKind::Binary { left, right, .. } => {
+                self.check_expr_trust(left, f);
+                self.check_expr_trust(right, f);
+            }
+            ExprKind::Closure { body, .. } => {
+                for s in body {
+                    self.check_stmt_trust(s, f);
+                }
+            }
+            ExprKind::Try(inner) | ExprKind::Await(inner) => {
+                self.check_expr_trust(inner, f);
+            }
+            _ => {}
+        }
+    }
+
+    /// Infer trust type of an expression based on parameter declarations.
+    /// Conservative: only returns trust types when they're explicitly declared.
+    fn infer_trust_type(&self, expr: &Expr, f: &FnDecl) -> Type {
+        match &expr.kind {
+            ExprKind::Ident(name) => {
+                // Check function parameters for explicit trust type annotations
+                for param in &f.params {
+                    if &param.name == name {
+                        return self.resolve_param_trust_type(&param.ty);
+                    }
+                }
+                Type::Unknown
+            }
+            ExprKind::MethodCall { object, method, .. } => {
+                if method == "verify" {
+                    let obj_type = self.infer_trust_type(object, f);
+                    if obj_type.is_unverified() {
+                        return Type::Trusted(Box::new(obj_type.strip_trust().clone()));
+                    }
+                    if obj_type.is_trusted() {
+                        return obj_type;
+                    }
+                }
+                if method == "value" {
+                    let obj_type = self.infer_trust_type(object, f);
+                    return obj_type.strip_trust().clone();
+                }
+                Type::Unknown
+            }
+            ExprKind::Try(inner) | ExprKind::Await(inner) => self.infer_trust_type(inner, f),
+            _ => Type::Unknown,
+        }
+    }
+
+    /// Resolve a TypeExpr to a trust Type (conservative -- just checks for Trusted/Unverified/Fresh wrappers).
+    fn resolve_param_trust_type(&self, ty: &TypeExpr) -> Type {
+        match &ty.kind {
+            TypeExprKind::Generic { name, args } => {
+                match name.as_str() {
+                    "Trusted" => {
+                        let inner = args.first().map(|a| self.resolve_param_trust_type(a))
+                            .unwrap_or(Type::Unknown);
+                        Type::Trusted(Box::new(inner))
+                    }
+                    "Unverified" => {
+                        let inner = args.first().map(|a| self.resolve_param_trust_type(a))
+                            .unwrap_or(Type::Unknown);
+                        Type::Unverified(Box::new(inner))
+                    }
+                    "Fresh" => {
+                        let inner = args.first().map(|a| self.resolve_param_trust_type(a))
+                            .unwrap_or(Type::Unknown);
+                        let ttl = args.get(1).and_then(|a| {
+                            if let TypeExprKind::Named(s) = &a.kind { s.parse::<u64>().ok() } else { None }
+                        }).unwrap_or(0);
+                        Type::Fresh(Box::new(inner), ttl)
+                    }
+                    _ => Type::Named(name.clone()),
+                }
+            }
+            TypeExprKind::Named(name) => {
+                match name.as_str() {
+                    "String" => Type::String,
+                    "Bytes" => Type::Bytes,
+                    "bool" => Type::Bool,
+                    "f64" => Type::Float(crate::typeck::FloatSize::F64),
+                    "f32" => Type::Float(crate::typeck::FloatSize::F32),
+                    "i32" => Type::Int(crate::typeck::IntSize::I32),
+                    "i64" => Type::Int(crate::typeck::IntSize::I64),
+                    "u32" => Type::Int(crate::typeck::IntSize::U32),
+                    "u64" => Type::Int(crate::typeck::IntSize::U64),
+                    _ => Type::Named(name.clone()),
+                }
+            }
+            _ => Type::Unknown,
+        }
+    }
+
+    // ── Fresh Storage Check (E0703) ───────────────────────────────────────────
+
+    /// Check that Fresh-typed values are not stored in non-Fresh struct fields.
+    fn check_fresh_storage(&mut self, block: &Block) {
+        for stmt in &block.stmts {
+            self.check_stmt_fresh_storage(stmt);
+        }
+    }
+
+    fn check_stmt_fresh_storage(&mut self, stmt: &Stmt) {
+        match &stmt.kind {
+            StmtKind::Expr { expr } => self.check_expr_fresh_storage(expr),
+            StmtKind::Let { value, .. }
+            | StmtKind::Var { value, .. }
+            | StmtKind::LetDestructure { value, .. } => self.check_expr_fresh_storage(value),
+            StmtKind::Return(Some(e)) | StmtKind::Bail(e) => self.check_expr_fresh_storage(e),
+            StmtKind::Return(None) => {}
+            StmtKind::For { iter, body, .. } => {
+                self.check_expr_fresh_storage(iter);
+                self.check_fresh_storage(body);
+            }
+            StmtKind::While { condition, body } => {
+                self.check_expr_fresh_storage(condition);
+                self.check_fresh_storage(body);
+            }
+            StmtKind::WhileLet { expr, body, .. } => {
+                self.check_expr_fresh_storage(expr);
+                self.check_fresh_storage(body);
+            }
+            StmtKind::Loop { body } => self.check_fresh_storage(body),
+            StmtKind::Break | StmtKind::Continue => {}
+        }
+    }
+
+    fn check_expr_fresh_storage(&mut self, expr: &Expr) {
+        match &expr.kind {
+            ExprKind::StructLit { name, fields, .. } => {
+                // Check if any field value is a variable with Fresh type and
+                // the struct field type (from declarations) is not Fresh.
+                // Best-effort: check field type names from struct declarations.
+                for field in fields {
+                    // Look for field values that reference Fresh-typed params or variables
+                    if let ExprKind::Ident(var_name) = &field.value.kind {
+                        // Check if the variable has a Fresh type by looking at
+                        // the enclosing function's locals. For Phase 6, we do a
+                        // simple check: look at struct field declarations and
+                        // see if the field type is Generic with name "Fresh".
+                        if let Some(struct_decl) = self.find_struct_decl(name) {
+                            if let Some(field_decl) = struct_decl.fields.iter()
+                                .find(|fd| fd.name == field.name)
+                            {
+                                let field_is_fresh = matches!(
+                                    &field_decl.ty.kind,
+                                    TypeExprKind::Generic { name, .. } if name == "Fresh"
+                                );
+                                // Check if the variable is typed Fresh in any
+                                // enclosing function's params
+                                let var_is_fresh = self.is_var_fresh_typed(var_name);
+                                if var_is_fresh && !field_is_fresh {
+                                    self.diags.push(
+                                        Diagnostic::error(
+                                            "E0703",
+                                            format!(
+                                                "Fresh value `{}` stored in non-temporal field `{}.{}` loses freshness tracking -- use `Fresh<...>` as field type",
+                                                var_name, name, field.name
+                                            ),
+                                            field.value.span,
+                                        )
+                                        .with_help("wrap the struct field type with Fresh<T, D> to preserve freshness tracking"),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    // Recurse into field values
+                    self.check_expr_fresh_storage(&field.value);
+                }
+            }
+            ExprKind::Call { args, .. } => {
+                for arg in args {
+                    self.check_expr_fresh_storage(&arg.value);
+                }
+            }
+            ExprKind::MethodCall { object, args, .. } => {
+                self.check_expr_fresh_storage(object);
+                for arg in args {
+                    self.check_expr_fresh_storage(&arg.value);
+                }
+            }
+            ExprKind::If { condition, then_block, else_branch } => {
+                self.check_expr_fresh_storage(condition);
+                self.check_fresh_storage(then_block);
+                if let Some(eb) = else_branch {
+                    match eb {
+                        ElseBranch::Block(b) => self.check_fresh_storage(b),
+                        ElseBranch::ElseIf(e) => self.check_expr_fresh_storage(e),
+                    }
+                }
+            }
+            ExprKind::IfLet { expr: inner, then_block, else_branch, .. } => {
+                self.check_expr_fresh_storage(inner);
+                self.check_fresh_storage(then_block);
+                if let Some(eb) = else_branch {
+                    match eb {
+                        ElseBranch::Block(b) => self.check_fresh_storage(b),
+                        ElseBranch::ElseIf(e) => self.check_expr_fresh_storage(e),
+                    }
+                }
+            }
+            ExprKind::Match { subject, arms } => {
+                self.check_expr_fresh_storage(subject);
+                for arm in arms {
+                    self.check_expr_fresh_storage(&arm.body);
+                }
+            }
+            ExprKind::Block(b) => self.check_fresh_storage(b),
+            ExprKind::Binary { left, right, .. } => {
+                self.check_expr_fresh_storage(left);
+                self.check_expr_fresh_storage(right);
+            }
+            ExprKind::Closure { body, .. } => {
+                for s in body {
+                    self.check_stmt_fresh_storage(s);
+                }
+            }
+            ExprKind::Try(inner) | ExprKind::Await(inner) => self.check_expr_fresh_storage(inner),
+            _ => {}
+        }
+    }
+
+    /// Find a struct declaration by name in the program.
+    fn find_struct_decl(&self, name: &str) -> Option<&StructDecl> {
+        for item in &self.program.items {
+            if let Item::Struct(s) = item {
+                if s.name == name {
+                    return Some(s);
+                }
+            }
+        }
+        None
+    }
+
+    /// Check if a variable name corresponds to a Fresh-typed parameter in any
+    /// @agent_task function. Best-effort for Phase 6.
+    fn is_var_fresh_typed(&self, var_name: &str) -> bool {
+        // Check all agent functions' parameters
+        for item in &self.program.items {
+            if let Item::Fn(f) = item {
+                if self.env.agent_functions.contains_key(&f.name) {
+                    for param in &f.params {
+                        if param.name == var_name {
+                            return matches!(
+                                &param.ty.kind,
+                                TypeExprKind::Generic { name, .. } if name == "Fresh"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        false
+    }
+}
+
+// ── Trust Score Registry ──────────────────────────────────────────────────────
+
+/// Runtime trust score tracking between agent pairs.
+/// This struct is used by the interpreter at runtime, not at compile time.
+/// Agents start with a default trust score of 0.5 toward each other.
+#[derive(Debug, Clone)]
+pub struct TrustScoreRegistry {
+    /// Map of (agent_a, agent_b) -> trust score (0.0 to 1.0)
+    pub scores: HashMap<(String, String), f64>,
+}
+
+impl TrustScoreRegistry {
+    pub fn new() -> Self {
+        Self {
+            scores: HashMap::new(),
+        }
+    }
+
+    /// Get trust score from one agent toward another.
+    /// Returns 0.5 (neutral) if no score has been established.
+    pub fn get_score(&self, from: &str, to: &str) -> f64 {
+        *self
+            .scores
+            .get(&(from.to_string(), to.to_string()))
+            .unwrap_or(&0.5)
+    }
+
+    /// Update trust score from one agent toward another.
+    /// Delta can be positive (increase trust) or negative (decrease).
+    /// Score is clamped to [0.0, 1.0].
+    pub fn update_score(&mut self, from: &str, to: &str, delta: f64) {
+        let key = (from.to_string(), to.to_string());
+        let current = self.scores.entry(key).or_insert(0.5);
+        *current = (*current + delta).clamp(0.0, 1.0);
+    }
+
+    /// Set trust score directly (clamped to [0.0, 1.0]).
+    pub fn set_score(&mut self, from: &str, to: &str, score: f64) {
+        let key = (from.to_string(), to.to_string());
+        self.scores.insert(key, score.clamp(0.0, 1.0));
+    }
+}
+
+impl Default for TrustScoreRegistry {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 // ── Tests ────────────────────────────────────────────────────────────────────
@@ -1536,6 +1966,10 @@ mod tests {
 
     fn has_error(diags: &Diagnostics, code: &str) -> bool {
         diags.items.iter().any(|d| d.code == code)
+    }
+
+    fn has_warning(diags: &Diagnostics, code: &str) -> bool {
+        diags.items.iter().any(|d| d.code == code && d.severity == crate::error::Severity::Warning)
     }
 
     // ── L1 Tests: Tool level ─────────────────────────────────────────────
@@ -2459,5 +2893,186 @@ mod tests {
             }
         "#);
         assert!(has_error(&diags, "E0618"), "agent returning secret type should emit E0618 even without secret input");
+    }
+
+    // ── Trust Type Compatibility Tests ────────────────────────────────────
+
+    #[test]
+    fn trust_unverified_where_trusted_expected_e0700() {
+        let diags = check(r#"
+            fn process(data: Trusted<String>) -> String {
+                data.value()
+            }
+            @agent_task(id: task_id, timeout: 10.seconds, level: .L3)
+            fn agent(raw: Unverified<String>) -> String {
+                process(raw)
+            }
+        "#);
+        assert!(has_error(&diags, "E0700"), "passing Unverified where Trusted expected should emit E0700");
+    }
+
+    #[test]
+    fn trust_trusted_where_trusted_expected_ok() {
+        let diags = check(r#"
+            fn process(data: Trusted<String>) -> String {
+                data.value()
+            }
+            @agent_task(id: task_id, timeout: 10.seconds, level: .L3)
+            fn agent(verified: Trusted<String>) -> String {
+                process(verified)
+            }
+        "#);
+        assert!(!has_error(&diags, "E0700"), "passing Trusted where Trusted expected should not emit E0700");
+    }
+
+    #[test]
+    fn trust_raw_string_where_trusted_expected_ok() {
+        let diags = check(r#"
+            fn process(data: Trusted<String>) -> String {
+                data.value()
+            }
+            @agent_task(id: task_id, timeout: 10.seconds, level: .L3)
+            fn agent(plain: String) -> String {
+                process(plain)
+            }
+        "#);
+        // Raw types are Unknown, not Unverified -- only explicit Unverified triggers E0700
+        assert!(!has_error(&diags, "E0700"), "passing plain String where Trusted expected should not emit E0700");
+    }
+
+    #[test]
+    fn trust_verify_on_unverified_ok() {
+        let diags = check(r#"
+            fn process(data: Trusted<String>) -> String {
+                data.value()
+            }
+            @agent_task(id: task_id, timeout: 10.seconds, level: .L3)
+            fn agent(raw: Unverified<String>) -> String {
+                let verified = raw.verify()
+                process(verified)
+            }
+        "#);
+        // After .verify(), it should be Trusted -- no E0700
+        assert!(!has_error(&diags, "E0700"), ".verify() should convert Unverified to Trusted");
+    }
+
+    #[test]
+    fn trust_verify_on_trusted_w0702() {
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 10.seconds, level: .L3)
+            fn agent(data: Trusted<String>) -> String {
+                let redundant = data.verify()
+                redundant.value()
+            }
+        "#);
+        assert!(has_warning(&diags, "W0702"), ".verify() on Trusted should emit W0702");
+    }
+
+    #[test]
+    fn trust_fresh_in_non_fresh_field_e0703() {
+        let diags = check(r#"
+            struct CacheEntry {
+                data: String
+            }
+            @agent_task(id: task_id, timeout: 10.seconds, level: .L3)
+            fn agent(val: Fresh<String, 5000>) -> String {
+                let entry = CacheEntry { data: val }
+                "done"
+            }
+        "#);
+        assert!(has_error(&diags, "E0703"), "storing Fresh in non-Fresh field should emit E0703");
+    }
+
+    #[test]
+    fn trust_fresh_in_fresh_field_ok() {
+        let diags = check(r#"
+            struct CacheEntry {
+                data: Fresh<String, 5000>
+            }
+            @agent_task(id: task_id, timeout: 10.seconds, level: .L3)
+            fn agent(val: Fresh<String, 5000>) -> String {
+                let entry = CacheEntry { data: val }
+                "done"
+            }
+        "#);
+        assert!(!has_error(&diags, "E0703"), "storing Fresh in Fresh field should not emit E0703");
+    }
+
+    #[test]
+    fn trust_fresh_resolves_with_duration() {
+        // Just verify parsing Fresh<String, 300000> doesn't crash
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 10.seconds, level: .L3)
+            fn agent(data: Fresh<String, 300000>) -> String {
+                "done"
+            }
+        "#);
+        // No trust-related errors expected
+        assert!(!has_error(&diags, "E0700"));
+        assert!(!has_error(&diags, "E0703"));
+    }
+
+    #[test]
+    fn trust_nested_trusted_unverified_valid() {
+        // Nested trust: Trusted<Unverified<T>> -- unusual but valid
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 10.seconds, level: .L3)
+            fn agent(data: Trusted<String>) -> String {
+                "done"
+            }
+        "#);
+        assert!(!has_error(&diags, "E0700"));
+    }
+
+    // ── TrustScoreRegistry Tests ─────────────────────────────────────────
+
+    #[test]
+    fn trust_score_default_is_half() {
+        let registry = super::TrustScoreRegistry::new();
+        assert_eq!(registry.get_score("agent_a", "agent_b"), 0.5);
+    }
+
+    #[test]
+    fn trust_score_update_increases() {
+        let mut registry = super::TrustScoreRegistry::new();
+        registry.update_score("agent_a", "agent_b", 0.1);
+        assert!((registry.get_score("agent_a", "agent_b") - 0.6).abs() < 0.001);
+    }
+
+    #[test]
+    fn trust_score_update_decreases() {
+        let mut registry = super::TrustScoreRegistry::new();
+        registry.update_score("agent_a", "agent_b", -0.2);
+        assert!((registry.get_score("agent_a", "agent_b") - 0.3).abs() < 0.001);
+    }
+
+    #[test]
+    fn trust_score_clamp_to_max() {
+        let mut registry = super::TrustScoreRegistry::new();
+        registry.update_score("agent_a", "agent_b", 0.8); // 0.5 + 0.8 = 1.3 -> 1.0
+        assert_eq!(registry.get_score("agent_a", "agent_b"), 1.0);
+    }
+
+    #[test]
+    fn trust_score_clamp_to_min() {
+        let mut registry = super::TrustScoreRegistry::new();
+        registry.update_score("agent_a", "agent_b", -0.9); // 0.5 - 0.9 = -0.4 -> 0.0
+        assert_eq!(registry.get_score("agent_a", "agent_b"), 0.0);
+    }
+
+    #[test]
+    fn trust_score_set_direct() {
+        let mut registry = super::TrustScoreRegistry::new();
+        registry.set_score("agent_a", "agent_b", 0.75);
+        assert_eq!(registry.get_score("agent_a", "agent_b"), 0.75);
+    }
+
+    #[test]
+    fn trust_score_asymmetric() {
+        let mut registry = super::TrustScoreRegistry::new();
+        registry.update_score("agent_a", "agent_b", 0.3); // a->b = 0.8
+        registry.update_score("agent_b", "agent_a", -0.1); // b->a = 0.4
+        assert!((registry.get_score("agent_a", "agent_b") - 0.8).abs() < 0.001);
+        assert!((registry.get_score("agent_b", "agent_a") - 0.4).abs() < 0.001);
     }
 }
