@@ -171,13 +171,12 @@ Plans:
   3. Memory rollback reverts to previous snapshots, and quarantine flags suspect memories for human review
   4. Agents can create new functions at runtime but cannot modify types or the compiler (sandboxed extension)
   5. LLM inference routes automatically by type sensitivity (secret to local-only, private to local/TEE, public to any), and per-agent cost tracking reports tokens, USD cost, and budget remaining
-**Plans**: TBD
+**Plans**: 3 plans
 
 Plans:
-- [ ] 09-01: Emotional modeling (confidence, urgency, uncertainty signals and behavioral effects)
-- [ ] 09-02: Continual learning (skill accumulation, strategy refinement, memory rollback, quarantine)
-- [ ] 09-03: Sandboxed extension (runtime function creation, type modification blocked)
-- [ ] 09-04: LLM integration (tiered routing, embedded/external inference, llm_policy annotation, cost tracking)
+- [ ] 09-01-PLAN.md -- Emotional modeling (EmotionalState struct, confidence/urgency/uncertainty signals, EMA updates, pre_step checkpoint, telemetry)
+- [ ] 09-02-PLAN.md -- Continual learning and sandboxed extension (memory snapshots/rollback, quarantine, skill accumulation, strategy refinement, runtime function creation)
+- [ ] 09-03-PLAN.md -- LLM tiered routing and cost tracking (LlmPolicy annotation, E0950 compile check, Anthropic API, token extraction, LlmCostTracker)
 
 ### Phase 10: Agent Production
 **Goal**: Agents are production-ready with full observability, crash recovery, and graceful lifecycle management
