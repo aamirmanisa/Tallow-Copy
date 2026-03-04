@@ -121,14 +121,14 @@ Plans:
   3. Trusted<T>/Unverified<T> wrappers enforce compile-time trust provenance, Fresh<T, Duration> prevents stale data usage, and runtime trust scores adjust between agent pairs
   4. Hierarchical constitutions (global, project, agent-level) are enforced at compile time — a constitution violation is a compile error
   5. Dead man's switch auto-kills agents without heartbeat, human checkpoints pause at configured frequency, and resource budgets are tracked at runtime
-**Plans**: TBD
+**Plans**: 5 plans
 
 Plans:
-- [ ] 06-01: Autonomy levels L1-L5 with capability restrictions
-- [ ] 06-02: Compile-time safety passes (permission non-escalation, memory isolation, spawn/budget bounds, info flow)
-- [ ] 06-03: Trust types (Trusted<T>, Unverified<T>, Fresh<T, Duration>) and runtime trust scores
-- [ ] 06-04: Hierarchical constitutions (global, project, agent-level) and constitution compiler pass
-- [ ] 06-05: Runtime safety (dead man's switch, human checkpoints, resource budgets)
+- [ ] 06-01-PLAN.md — Autonomy levels L1-L5 with AgentLevel enum, AgentSafetyPass, and capability validation
+- [ ] 06-02-PLAN.md — Compile-time safety (permission non-escalation, memory isolation, spawn/budget bounds, info flow control)
+- [ ] 06-03-PLAN.md — Trust types (Trusted<T>, Unverified<T>, Fresh<T, Duration>) and runtime trust scores
+- [ ] 06-04-PLAN.md — Hierarchical constitutions (global, project, agent-level) and ConstitutionPass
+- [ ] 06-05-PLAN.md — Runtime safety (dead man's switch, human checkpoints, resource budgets) and interpreter integration
 
 ### Phase 7: Agent Memory & Reasoning
 **Goal**: Agents have a cognitive memory system (Brain struct with named regions) and a pluggable reasoning engine that supports LLM, local model, and rule-based backends
