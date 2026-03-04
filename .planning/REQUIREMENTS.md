@@ -166,10 +166,10 @@ Requirements for v0.2 release. Each maps to roadmap phases.
 
 ### Agent — Self-Replication
 
-- [ ] **AGSR-01**: Agents can spawn sub-agents with reduced permissions (never escalate)
-- [ ] **AGSR-02**: Spawn depth limit enforced at compile time
-- [ ] **AGSR-03**: Total resource budget propagates to children (parent's remaining budget shared)
-- [ ] **AGSR-04**: Child agent crash does not crash parent (isolation)
+- [x] **AGSR-01**: Agents can spawn sub-agents with reduced permissions (never escalate)
+- [x] **AGSR-02**: Spawn depth limit enforced at compile time
+- [x] **AGSR-03**: Total resource budget propagates to children (parent's remaining budget shared)
+- [x] **AGSR-04**: Child agent crash does not crash parent (isolation)
 
 ### Agent — Safety
 
@@ -402,10 +402,10 @@ Deferred to future releases. Tracked but not in current roadmap.
 | AGRN-03 | Phase 7 | Complete |
 | AGRN-04 | Phase 7 | Complete |
 | AGRN-05 | Phase 7 | Complete |
-| AGSR-01 | Phase 8 | Pending |
-| AGSR-02 | Phase 8 | Pending |
-| AGSR-03 | Phase 8 | Pending |
-| AGSR-04 | Phase 8 | Pending |
+| AGSR-01 | Phase 8 | Complete |
+| AGSR-02 | Phase 8 | Complete |
+| AGSR-03 | Phase 8 | Complete |
+| AGSR-04 | Phase 8 | Complete |
 | AGCM-01 | Phase 8 | Pending |
 | AGCM-02 | Phase 8 | Pending |
 | AGCM-03 | Phase 8 | Pending |

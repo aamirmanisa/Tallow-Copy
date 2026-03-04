@@ -9,19 +9,19 @@ See: .planning/PROJECT.md (updated 2026-03-03)
 
 ## Current Position
 
-Phase: 7 of 10 (Agent Memory & Reasoning) -- COMPLETE
-Plan: 3 of 3 in current phase -- ALL COMPLETE
-Status: Phase 7 complete, ready for Phase 8
-Last activity: 2026-03-04 -- Phase 7 Plan 03 complete (Reasoning engine + 36 tests)
+Phase: 8 of 10 (Agent Replication & Communication)
+Plan: 1 of 2 in current phase -- COMPLETE
+Status: Phase 8 Plan 01 complete, ready for Plan 02
+Last activity: 2026-03-04 -- Phase 8 Plan 01 complete (spawn_agent + crash isolation + 30 tests)
 
-Progress: [█████████████████████████] 77%
+Progress: [██████████████████████████] 80%
 
 ## Performance Metrics
 
 **Velocity:**
-- Total plans completed: 21
+- Total plans completed: 22
 - Average duration: 15min
-- Total execution time: 5.1 hours
+- Total execution time: 5.3 hours
 
 **By Phase:**
 
@@ -58,6 +58,7 @@ Progress: [███████████████████████
 | Phase 07 P01 | 7min | 2 tasks | 2 files |
 | Phase 07 P02 | 34min | 2 tasks | 2 files |
 | Phase 07 P03 | 22min | 2 tasks | 4 files |
+| Phase 08 P01 | 11min | 2 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -171,6 +172,10 @@ Recent decisions affecting current work:
 - 07-03: Rule engine case-insensitive substring matching against both key and value of working memory items
 - 07-03: Reasoning chain capped at 1000 entries with oldest-first drain eviction
 - 07-03: parse_cloud_response/parse_local_response as public helpers for unit testing without network calls
+- 08-01: Reservation-based budget splitting (requests_reserved/memory_reserved) instead of reducing max_requests
+- 08-01: Value::Err from child bail propagated directly (not wrapped in Value::Ok)
+- 08-01: Default spawn depth of 3 levels for new AgentRuntime (configurable via with_spawn_limits)
+- 08-01: CTR-mode SHA-256 encryption reused from browser/session.rs for channel messages
 
 ### Pending Todos
 
@@ -183,5 +188,5 @@ None yet.
 ## Session Continuity
 
 Last session: 2026-03-04
-Stopped at: Completed 07-03-PLAN.md (Phase 7 fully complete)
+Stopped at: Completed 08-01-PLAN.md
 Resume file: None
