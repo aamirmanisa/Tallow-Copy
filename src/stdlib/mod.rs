@@ -65,9 +65,9 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
             // "Timestamp" => time::dispatch_method(object, method, args),
             // "Duration" => time::dispatch_method(object, method, args),
             // "UrlParts" => url::dispatch_method(object, method, args),
-            // "Regex" => regex::dispatch_method(object, method, args),
+            "Regex" => regex::dispatch_method(object, method, args),
             // "HttpClient" => http::dispatch_method(object, method, args),
-            // "Process" => process::dispatch_method(object, method, args),
+            "ChildProcess" => process::dispatch_method(object, method, args),
             _ => None,
         }
     } else {
@@ -118,9 +118,7 @@ mod tests {
             ("crypto", "encrypt"),
             ("net", "connect"),
             ("net", "listen"),
-            ("regex", "new"),
             ("compress", "zstd"),
-            ("process", "spawn"),
             ("http", "server"),
             // json.to_string is now implemented (Phase 12-04)
         ];
@@ -155,10 +153,8 @@ mod tests {
             ("log", "info"),
             ("json", "parse"),
             ("url", "parse"),
-            ("regex", "is_match"),
             ("http", "get"),
             ("compress", "gzip"),
-            ("process", "exec"),
         ];
 
         for (module, function) in &inline {

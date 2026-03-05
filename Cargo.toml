@@ -40,6 +40,7 @@ chrono = "0.4"
 png = "0.17"
 sha1 = "0.10"
 ctrlc = "3"
+regex = "1.12"
 
 [dev-dependencies]
 insta = "1"

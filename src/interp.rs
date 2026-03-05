@@ -2952,7 +2952,7 @@ impl Interpreter {
                 return Ok(Value::Array(args));
             }
 
-            // ── regex module ──
+            // ── regex module (DEAD CODE — now intercepted by stdlib::regex dispatch) ──
             "regex.is_match" => {
                 let pattern = match positional.first() {
                     Some(Value::String(s)) => s.clone(),
@@ -3072,7 +3072,7 @@ impl Interpreter {
                 };
             }
 
-            // ── process module ──
+            // ── process module (DEAD CODE — now intercepted by stdlib::process dispatch) ──
             "process.exit" => {
                 let code = match positional.first() {
                     Some(Value::Int(n)) => *n as i32,
@@ -18171,21 +18171,23 @@ world
     // ── New Module Tests ─────────────────────────────────────────
 
     #[test]
-    fn regex_find_returns_index() {
+    fn regex_find_returns_match_struct() {
+        // regex.find now returns a RegexMatch struct with matched/start/end, or Nil
         let (_, output) = run(r#"
             fn main() {
                 let result = regex.find("world", "hello world")
-                print(result.is_ok())
+                print(result.matched)
             }
         "#);
-        assert_eq!(output, vec!["true"]);
+        assert_eq!(output, vec!["world"]);
     }
 
     #[test]
     fn regex_replace_basic() {
+        // regex.replace args: (pattern, text, replacement)
         let (_, output) = run(r#"
             fn main() {
-                let result = regex.replace("world", "nixe", "hello world")
+                let result = regex.replace("world", "hello world", "nixe")
                 print(result)
             }
         "#);
