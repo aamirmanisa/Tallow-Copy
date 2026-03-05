@@ -142,9 +142,96 @@ impl GlobalCache {
 
     /// Link all packages from a lockfile into a project's nixe_modules/.
     pub fn link_all(&self, lockfile: &Lockfile, project_dir: &Path) -> Result<()> {
-        for (name, pkg) in &lockfile.packages {
-            self.link_to_project(&pkg.content_hash, name, project_dir)?;
+        #[cfg(windows)]
+        {
+            self.link_all_batch(lockfile, project_dir)?;
         }
+        #[cfg(not(windows))]
+        {
+            for (name, pkg) in &lockfile.packages {
+                self.link_to_project(&pkg.content_hash, name, project_dir)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Batch link all packages on Windows using a single cmd script.
+    ///
+    /// Instead of spawning one `cmd /C mklink /J` per package (50 processes for 50 deps),
+    /// this writes a temporary .bat script with all mklink commands and runs it once.
+    #[cfg(windows)]
+    fn link_all_batch(&self, lockfile: &Lockfile, project_dir: &Path) -> Result<()> {
+        let modules_dir = project_dir.join("nixe_modules");
+        fs::create_dir_all(&modules_dir)
+            .context("failed to create nixe_modules directory")?;
+
+        // First try symlink_dir for all (works with Developer Mode)
+        let mut junction_needed: Vec<(String, PathBuf, PathBuf)> = Vec::new();
+
+        for (name, pkg) in &lockfile.packages {
+            let cache_path = self.cache_path(&pkg.content_hash);
+            if !cache_path.exists() {
+                anyhow::bail!(
+                    "package not in cache: {} (hash: {})",
+                    name,
+                    pkg.content_hash
+                );
+            }
+
+            let target = modules_dir.join(name);
+
+            // Remove existing link/dir if present
+            if target.exists() || target.symlink_metadata().is_ok() {
+                if target.is_dir() {
+                    let _ = fs::remove_dir(&target);
+                }
+            }
+
+            // Try symlink_dir first
+            match std::os::windows::fs::symlink_dir(&cache_path, &target) {
+                Ok(()) => continue, // success, no junction needed
+                Err(_) => {
+                    junction_needed.push((name.clone(), cache_path, target));
+                }
+            }
+        }
+
+        if junction_needed.is_empty() {
+            return Ok(());
+        }
+
+        // Batch all junction creations into one cmd script
+        let script_path = project_dir.join("__nixe_link.bat");
+        let mut script = String::from("@echo off\r\n");
+        for (_, source, target) in &junction_needed {
+            script.push_str(&format!(
+                "mklink /J \"{}\" \"{}\"\r\n",
+                target.to_string_lossy(),
+                source.to_string_lossy()
+            ));
+        }
+        fs::write(&script_path, &script)
+            .context("failed to write junction batch script")?;
+
+        let status = std::process::Command::new("cmd")
+            .args(["/C", &script_path.to_string_lossy()])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .context("failed to run junction batch script")?;
+
+        // Clean up script
+        let _ = fs::remove_file(&script_path);
+
+        if !status.success() {
+            // Fall back to individual link_to_project for better error reporting
+            for (name, _, _) in &junction_needed {
+                if let Some(pkg) = lockfile.packages.get(name) {
+                    self.link_to_project(&pkg.content_hash, name, project_dir)?;
+                }
+            }
+        }
+
         Ok(())
     }
 }
