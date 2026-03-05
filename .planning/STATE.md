@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v0.3
 milestone_name: Package Ecosystem + Stdlib Runtime
 status: in-progress
-stopped_at: Completed 16-01-PLAN.md (unified stdlib codegen dispatch + math/env/time)
-last_updated: "2026-03-05T19:59:00Z"
-last_activity: 2026-03-05 — Completed 16-01 (stdlib codegen dispatch + math/env/time)
+stopped_at: Completed 16-02-PLAN.md (fs codegen + parity test)
+last_updated: "2026-03-05T20:47:00Z"
+last_activity: 2026-03-05 — Completed 16-02 (fs codegen + parity test) — Phase 16 COMPLETE
 progress:
   total_phases: 7
-  completed_phases: 5
+  completed_phases: 6
   total_plans: 17
-  completed_plans: 16
-  percent: 94
+  completed_plans: 17
+  percent: 100
 ---
 
 # Project State
@@ -21,17 +21,17 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-04)
 
 **Core value:** Privacy, legal compliance, and AI safety enforced at compile time -- not bolted on after.
-**Current focus:** Phase 16 Codegen Stdlib — plan 01 complete, plan 02 (fs codegen + parity test) next
+**Current focus:** Phase 16 Codegen Stdlib — COMPLETE (both plans done)
 
 ## Current Position
 
 Milestone: v0.3 Package Ecosystem + Stdlib Runtime
-Phase: 16 of 17 (Codegen Stdlib) -- IN PROGRESS
-Plan: 1 of 2 in current phase
-Status: Plan 16-01 Complete
-Last activity: 2026-03-05 — Completed 16-01 (stdlib codegen dispatch + math/env/time)
+Phase: 16 of 17 (Codegen Stdlib) -- COMPLETE
+Plan: 2 of 2 in current phase
+Status: Phase 16 Complete
+Last activity: 2026-03-05 — Completed 16-02 (fs codegen + parity test)
 
-Progress: [█████████░] 94% (16/17 plans in Phases 11-16)
+Progress: [██████████] 100% (17/17 plans in Phases 11-16)
 
 ## Performance Metrics
 
@@ -63,6 +63,7 @@ Progress: [█████████░] 94% (16/17 plans in Phases 11-16)
 | Phase 15 P01 | 10min | 2 tasks | 5 files |
 | Phase 15 P02 | 7min | 2 tasks | 3 files |
 | Phase 16 P01 | 7min | 2 tasks | 2 files |
+| Phase 16 P02 | 5min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -114,6 +115,9 @@ v0.3 research decisions:
 - [Phase 16-01]: Math constants (pi/e/tau) dispatched via FieldAccess path (not MethodCall) since parser generates FieldAccess for property-style access
 - [Phase 16-01]: C math functions use direct C library calls; abs/floor/ceil/round/sqrt reuse LLVM intrinsics
 - [Phase 16-01]: Unified emit_stdlib_module_call returns Option<LLValue> for graceful fallthrough
+- [Phase 16-02]: fs.read_file uses fopen+fseek+ftell+fread with null-check phi for graceful failure
+- [Phase 16-02]: fs.exists uses _access(path, 0) on Windows returning I1 bool
+- [Phase 16-02]: Parity test optional clang compilation — runs full binary comparison only if clang on PATH
 
 ### Pending Todos
 
@@ -127,6 +131,6 @@ None.
 
 ## Session Continuity
 
-Last session: 2026-03-05T19:59:00Z
-Stopped at: Completed 16-01-PLAN.md (unified stdlib codegen dispatch + math/env/time)
+Last session: 2026-03-05T20:47:00Z
+Stopped at: Completed 16-02-PLAN.md (fs codegen + parity test) — Phase 16 COMPLETE
 Resume file: None
