@@ -93,20 +93,17 @@ fn stdlib_dispatch_fs_write_file_returns_not_yet_implemented() {
 }
 
 #[test]
-fn stdlib_dispatch_math_tan_returns_not_yet_implemented() {
+fn stdlib_dispatch_math_tan_now_works() {
+    // math.tan is now implemented in stdlib/math.rs (Phase 12-01).
     let result = run_interp(
         r#"
         fn main() {
-            math.tan(1.0)
+            let x = math.tan(0.0)
+            print(x)
         }
         "#,
     );
-    assert!(result.is_err());
-    let err_msg = format!("{}", result.unwrap_err());
-    assert!(
-        err_msg.contains("not yet implemented"),
-        "Expected 'not yet implemented', got: {err_msg}"
-    );
+    assert!(result.is_ok(), "math.tan should work: {:?}", result.err());
 }
 
 // ── 2. Backward compatibility tests ──────────────────────────────────────────
