@@ -54,6 +54,8 @@ zstd = "0.13"
 brotli = "7.0"
 semver = "1.0"
 pubgrub = "0.3"
+tar = "0.4"
+tempfile = "3.26"
 toml = "1.0"
 toml_edit = "0.25"
 
