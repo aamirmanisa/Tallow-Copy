@@ -31,7 +31,7 @@
 
 - [x] **Phase 11: Stdlib Dispatch Infrastructure** - Extract module dispatch system from interpreter monolith (completed 2026-03-04)
 - [x] **Phase 12: Core Stdlib Modules** - 8 modules using zero new dependencies (fs, json, time, env, math, rand, log, url) (completed 2026-03-05)
-- [ ] **Phase 13: Extended Stdlib Modules** - 5 modules requiring new crate dependencies (process, regex, crypto, compress, http)
+- [x] **Phase 13: Extended Stdlib Modules** - 5 modules requiring new crate dependencies (process, regex, crypto, compress, http) (completed 2026-03-05)
 - [ ] **Phase 14: Package Manager Core** - Manifest, resolver, lockfile, content-addressed cache, local registry
 - [ ] **Phase 15: Package Manager CLI** - User-facing commands (add, remove, update, install) and import resolution
 - [ ] **Phase 16: Codegen Stdlib** - FFI shim layer so compiled binaries can call stdlib functions
@@ -81,11 +81,11 @@ Plans:
   3. A Nixe program can hash data with BLAKE3, encrypt/decrypt with AES-256-GCM and ChaCha20-Poly1305, hash passwords with Argon2id/bcrypt/scrypt, and generate Ed25519/X25519 keypairs for signing and key exchange
   4. A Nixe program can compress and decompress data using gzip, zstd, and brotli
   5. A Nixe program can make HTTP GET/POST requests with custom headers and timeouts, and can start an HTTP server that routes GET/POST/PUT/DELETE to handler functions
-**Plans:** 2/3 plans executed
+**Plans:** 3/3 plans complete
 Plans:
 - [x] 13-01-PLAN.md -- Implement process module (exec/spawn/exit) and regex module with real regex crate, add agent can_execute check
-- [ ] 13-02-PLAN.md -- Implement crypto module (BLAKE3, AES-GCM, ChaCha20, Argon2id, bcrypt, scrypt, Ed25519, X25519)
-- [ ] 13-03-PLAN.md -- Implement compress module (gzip, zstd, brotli) and HTTP client/server
+- [x] 13-02-PLAN.md -- Implement crypto module (BLAKE3, AES-GCM, ChaCha20, Argon2id, bcrypt, scrypt, Ed25519, X25519)
+- [x] 13-03-PLAN.md -- Implement compress module (gzip, zstd, brotli) and HTTP client/server
 
 ### Phase 14: Package Manager Core
 **Goal**: Nixe has a working dependency resolver, content-addressed cache, and lockfile system
@@ -148,7 +148,7 @@ Plans:
 | 10. Agent Production | v0.2 | 3/3 | Complete | 2026-03-04 |
 | 11. Stdlib Dispatch Infrastructure | v0.3 | 2/2 | Complete | 2026-03-05 |
 | 12. Core Stdlib Modules | 5/5 | Complete    | 2026-03-05 | - |
-| 13. Extended Stdlib Modules | 2/3 | In Progress|  | - |
+| 13. Extended Stdlib Modules | v0.3 | 3/3 | Complete | 2026-03-05 |
 | 14. Package Manager Core | v0.3 | 0/? | Not started | - |
 | 15. Package Manager CLI | v0.3 | 0/? | Not started | - |
 | 16. Codegen Stdlib | v0.3 | 0/? | Not started | - |

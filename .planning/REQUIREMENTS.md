@@ -100,16 +100,16 @@ Requirements for v0.3 release. Each maps to roadmap phases.
 
 ### Compression (nixe.compress)
 
-- [ ] **COMP-01**: `compress.gzip(data)` / `compress.gunzip(data)` for gzip compression/decompression
-- [ ] **COMP-02**: `compress.zstd(data)` / `compress.unzstd(data)` for Zstandard compression/decompression
-- [ ] **COMP-03**: `compress.brotli(data)` / `compress.unbrotli(data)` for Brotli compression/decompression
+- [x] **COMP-01**: `compress.gzip(data)` / `compress.gunzip(data)` for gzip compression/decompression
+- [x] **COMP-02**: `compress.zstd(data)` / `compress.unzstd(data)` for Zstandard compression/decompression
+- [x] **COMP-03**: `compress.brotli(data)` / `compress.unbrotli(data)` for Brotli compression/decompression
 
 ### HTTP (nixe.http)
 
-- [ ] **HTTP-01**: `http.get(url)` / `http.post(url, body)` make HTTP requests returning response with status, body, headers
-- [ ] **HTTP-02**: HTTP client supports custom headers, timeout, and connection pooling
-- [ ] **HTTP-03**: `http.Server` can bind port, define route handlers, and serve HTTP responses
-- [ ] **HTTP-04**: HTTP server supports GET/POST/PUT/DELETE method routing
+- [x] **HTTP-01**: `http.get(url)` / `http.post(url, body)` make HTTP requests returning response with status, body, headers
+- [x] **HTTP-02**: HTTP client supports custom headers, timeout, and connection pooling
+- [x] **HTTP-03**: `http.Server` can bind port, define route handlers, and serve HTTP responses
+- [x] **HTTP-04**: HTTP server supports GET/POST/PUT/DELETE method routing
 
 ### Package Manager Core
 
@@ -241,13 +241,13 @@ Which phases cover which requirements. Updated during roadmap creation.
 | CRYPTO-06 | Phase 13 | Complete |
 | CRYPTO-07 | Phase 13 | Complete |
 | CRYPTO-08 | Phase 13 | Complete |
-| COMP-01 | Phase 13 | Pending |
-| COMP-02 | Phase 13 | Pending |
-| COMP-03 | Phase 13 | Pending |
-| HTTP-01 | Phase 13 | Pending |
-| HTTP-02 | Phase 13 | Pending |
-| HTTP-03 | Phase 13 | Pending |
-| HTTP-04 | Phase 13 | Pending |
+| COMP-01 | Phase 13 | Complete |
+| COMP-02 | Phase 13 | Complete |
+| COMP-03 | Phase 13 | Complete |
+| HTTP-01 | Phase 13 | Complete |
+| HTTP-02 | Phase 13 | Complete |
+| HTTP-03 | Phase 13 | Complete |
+| HTTP-04 | Phase 13 | Complete |
 | PKG-01 | Phase 14 | Pending |
 | PKG-02 | Phase 14 | Pending |
 | PKG-03 | Phase 14 | Pending |
