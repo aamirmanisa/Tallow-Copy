@@ -3,26 +3,433 @@
 use super::StdlibResult;
 use crate::interp::Value;
 
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read as IoRead, Write as IoWrite};
+use std::net::TcpListener;
+use std::sync::{LazyLock, Mutex};
+use std::time::Duration;
+
+/// Global storage for active TcpListeners keyed by port.
+static HTTP_LISTENERS: LazyLock<Mutex<HashMap<u16, TcpListener>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Global storage for active TcpStreams keyed by stream_id.
+static HTTP_STREAMS: LazyLock<Mutex<HashMap<u64, std::net::TcpStream>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Counter for stream IDs.
+static STREAM_ID_COUNTER: LazyLock<Mutex<u64>> = LazyLock::new(|| Mutex::new(0));
+
 /// Dispatch a `nixe.http.*` function call.
-///
-/// Functions already implemented inline in interp.rs (get, post, put, delete,
-/// Client, Server) return None to fall through.
 pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
-    let _ = args;
     match function {
-        // Implemented inline in interp.rs — fall through
-        "get" | "post" | "put" | "delete" | "Client" | "Server" => None,
-        // Not yet implemented
-        "server" => Some(not_yet("http.server")),
+        "get" => Some(http_get(args)),
+        "post" => Some(http_post(args)),
+        "put" => Some(http_request("PUT", args)),
+        "delete" => Some(http_request("DELETE", args)),
+        "listen" => Some(http_listen(args)),
+        // Client/Server constructors still fall through to interp.rs inline
+        "Client" | "Server" => None,
+        "server" => Some(Err("http.server is not yet implemented".to_string())),
         _ => None,
     }
 }
 
-/// Dispatch a method call on a `nixe.http` object (e.g., HttpClient).
-pub fn dispatch_method(_object: &Value, _method: &str, _args: Vec<Value>) -> Option<StdlibResult> {
+/// Dispatch a method call on an HTTP object.
+pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option<StdlibResult> {
+    if let Value::Struct { name, .. } = object {
+        match name.as_str() {
+            "HttpListener" => Some(listener_method(object, method, args)),
+            _ => None,
+        }
+    } else {
+        None
+    }
+}
+
+// ── HTTP Client ──
+
+fn extract_headers(args: &[Value]) -> HashMap<String, String> {
+    let mut headers = HashMap::new();
+    for arg in args {
+        if let Value::Map(entries) = arg {
+            for (k, v) in entries {
+                headers.insert(k.as_string(), v.as_string());
+            }
+        }
+    }
+    headers
+}
+
+fn extract_timeout(args: &[Value]) -> Option<Duration> {
+    for arg in args {
+        if let Value::Int(ms) = arg {
+            if *ms > 0 {
+                return Some(Duration::from_millis(*ms as u64));
+            }
+        }
+    }
     None
 }
 
-fn not_yet(name: &str) -> StdlibResult {
-    Err(format!("{name} is not yet implemented"))
+fn build_response_value(
+    status: u16,
+    body: String,
+    url: &str,
+    resp_headers: Vec<(String, String)>,
+) -> Value {
+    let header_map: Vec<(Value, Value)> = resp_headers
+        .into_iter()
+        .map(|(k, v)| (Value::String(k), Value::String(v)))
+        .collect();
+    Value::Struct {
+        name: "Response".to_string(),
+        fields: vec![
+            ("status".to_string(), Value::Int(status as i128)),
+            ("body".to_string(), Value::String(body)),
+            ("url".to_string(), Value::String(url.to_string())),
+            ("headers".to_string(), Value::Map(header_map)),
+        ],
+    }
+}
+
+fn collect_response_headers(resp: &ureq::http::Response<ureq::Body>) -> Vec<(String, String)> {
+    resp.headers()
+        .iter()
+        .map(|(name, value)| {
+            (
+                name.as_str().to_string(),
+                value.to_str().unwrap_or("").to_string(),
+            )
+        })
+        .collect()
+}
+
+fn http_get(args: Vec<Value>) -> StdlibResult {
+    let url = args
+        .first()
+        .map(|v| v.as_string())
+        .ok_or_else(|| "http.get requires a URL argument".to_string())?;
+
+    let headers = extract_headers(&args[1..]);
+    let timeout = extract_timeout(&args[1..]);
+
+    let mut agent_builder = ureq::Agent::config_builder();
+    if let Some(t) = timeout {
+        agent_builder = agent_builder.timeout_global(Some(t));
+    } else {
+        agent_builder = agent_builder.timeout_global(Some(Duration::from_secs(30)));
+    }
+    let agent = agent_builder.build().new_agent();
+
+    let mut req = agent.get(&url);
+    for (k, v) in &headers {
+        req = req.header(k.as_str(), v.as_str());
+    }
+
+    match req.call() {
+        Ok(resp) => {
+            let status = resp.status().as_u16();
+            let resp_headers = collect_response_headers(&resp);
+            let body = resp.into_body().read_to_string().unwrap_or_default();
+            Ok(build_response_value(status, body, &url, resp_headers))
+        }
+        Err(e) => Ok(Value::Err(Box::new(Value::String(format!(
+            "http.get: {e}"
+        ))))),
+    }
+}
+
+fn http_post(args: Vec<Value>) -> StdlibResult {
+    let url = args
+        .first()
+        .map(|v| v.as_string())
+        .ok_or_else(|| "http.post requires a URL argument".to_string())?;
+
+    let body = args.get(1).map(|v| v.as_string()).unwrap_or_default();
+    let headers = extract_headers(&args[2..]);
+    let timeout = extract_timeout(&args[2..]);
+
+    let mut agent_builder = ureq::Agent::config_builder();
+    if let Some(t) = timeout {
+        agent_builder = agent_builder.timeout_global(Some(t));
+    } else {
+        agent_builder = agent_builder.timeout_global(Some(Duration::from_secs(30)));
+    }
+    let agent = agent_builder.build().new_agent();
+
+    let mut req = agent.post(&url);
+    let mut has_ct = false;
+    for (k, v) in &headers {
+        req = req.header(k.as_str(), v.as_str());
+        if k.eq_ignore_ascii_case("content-type") {
+            has_ct = true;
+        }
+    }
+    if !has_ct {
+        req = req.header("Content-Type", "text/plain");
+    }
+
+    match req.send(body.as_bytes()) {
+        Ok(resp) => {
+            let status = resp.status().as_u16();
+            let resp_headers = collect_response_headers(&resp);
+            let resp_body = resp.into_body().read_to_string().unwrap_or_default();
+            Ok(build_response_value(status, resp_body, &url, resp_headers))
+        }
+        Err(e) => Ok(Value::Err(Box::new(Value::String(format!(
+            "http.post: {e}"
+        ))))),
+    }
+}
+
+fn http_request(method: &str, args: Vec<Value>) -> StdlibResult {
+    let url = args
+        .first()
+        .map(|v| v.as_string())
+        .ok_or_else(|| format!("http.{} requires a URL argument", method.to_lowercase()))?;
+
+    let body = args.get(1).map(|v| v.as_string()).unwrap_or_default();
+    let headers = extract_headers(&args[2..]);
+    let timeout = extract_timeout(&args[2..]);
+
+    let mut agent_builder = ureq::Agent::config_builder();
+    if let Some(t) = timeout {
+        agent_builder = agent_builder.timeout_global(Some(t));
+    } else {
+        agent_builder = agent_builder.timeout_global(Some(Duration::from_secs(30)));
+    }
+    let agent = agent_builder.build().new_agent();
+
+    let method_lower = method.to_lowercase();
+
+    // ureq 3.x has typed builders: WithBody vs WithoutBody.
+    // PUT has body, DELETE doesn't. Handle separately.
+    let result: Result<ureq::http::Response<ureq::Body>, ureq::Error> = match method {
+        "PUT" => {
+            let mut req = agent.put(&url);
+            for (k, v) in &headers {
+                req = req.header(k.as_str(), v.as_str());
+            }
+            if body.is_empty() {
+                req.send(&[] as &[u8])
+            } else {
+                req.send(body.as_bytes())
+            }
+        }
+        _ => {
+            // DELETE and others are WithoutBody
+            let mut req = agent.delete(&url);
+            for (k, v) in &headers {
+                req = req.header(k.as_str(), v.as_str());
+            }
+            req.call()
+        }
+    };
+
+    match result {
+        Ok(resp) => {
+            let status = resp.status().as_u16();
+            let resp_headers = collect_response_headers(&resp);
+            let resp_body = resp.into_body().read_to_string().unwrap_or_default();
+            Ok(build_response_value(status, resp_body, &url, resp_headers))
+        }
+        Err(e) => Ok(Value::Err(Box::new(Value::String(format!(
+            "http.{method_lower}: {e}"
+        ))))),
+    }
+}
+
+// ── HTTP Server ──
+
+fn http_listen(args: Vec<Value>) -> StdlibResult {
+    let port = args
+        .first()
+        .and_then(|v| match v {
+            Value::Int(n) => Some(*n as u16),
+            _ => None,
+        })
+        .unwrap_or(8080);
+
+    let addr = format!("127.0.0.1:{port}");
+    let listener = TcpListener::bind(&addr).map_err(|e| format!("http.listen: {e}"))?;
+
+    let actual_port = listener.local_addr().map(|a| a.port()).unwrap_or(port);
+    let actual_addr = format!("127.0.0.1:{actual_port}");
+
+    let mut listeners = HTTP_LISTENERS.lock().unwrap();
+    listeners.insert(actual_port, listener);
+
+    Ok(Value::Struct {
+        name: "HttpListener".to_string(),
+        fields: vec![
+            ("port".to_string(), Value::Int(actual_port as i128)),
+            ("address".to_string(), Value::String(actual_addr)),
+        ],
+    })
+}
+
+fn listener_method(object: &Value, method: &str, args: Vec<Value>) -> StdlibResult {
+    let port = if let Value::Struct { fields, .. } = object {
+        fields
+            .iter()
+            .find(|(n, _)| n == "port")
+            .and_then(|(_, v)| match v {
+                Value::Int(n) => Some(*n as u16),
+                _ => None,
+            })
+            .ok_or_else(|| "HttpListener: missing port field".to_string())?
+    } else {
+        return Err("HttpListener method called on non-struct".to_string());
+    };
+
+    match method {
+        "accept" => listener_accept(port),
+        "close" => listener_close(port),
+        "respond" => {
+            let request = args.first().ok_or("respond requires a request argument")?;
+            let status = args
+                .get(1)
+                .and_then(|v| match v {
+                    Value::Int(n) => Some(*n as u16),
+                    _ => None,
+                })
+                .unwrap_or(200);
+            let body = args.get(2).map(|v| v.as_string()).unwrap_or_default();
+
+            let stream_id = if let Value::Struct { fields, .. } = request {
+                fields
+                    .iter()
+                    .find(|(n, _)| n == "_stream_id")
+                    .and_then(|(_, v)| match v {
+                        Value::Int(n) => Some(*n as u64),
+                        _ => None,
+                    })
+                    .ok_or_else(|| "respond: request missing _stream_id".to_string())?
+            } else {
+                return Err("respond: first argument must be an HttpRequest".to_string());
+            };
+
+            stream_respond(stream_id, status, &body)
+        }
+        _ => Err(format!("HttpListener has no method '{method}'")),
+    }
+}
+
+fn listener_accept(port: u16) -> StdlibResult {
+    let listeners = HTTP_LISTENERS.lock().unwrap();
+    let listener = listeners
+        .get(&port)
+        .ok_or_else(|| format!("HttpListener on port {port} not found"))?;
+
+    let (stream, _addr) = listener
+        .accept()
+        .map_err(|e| format!("http accept: {e}"))?;
+
+    // Clone stream for reading -- the original will be stored for responding
+    let read_stream = stream
+        .try_clone()
+        .map_err(|e| format!("http stream clone: {e}"))?;
+
+    let mut reader = BufReader::new(read_stream);
+    let mut first_line = String::new();
+    reader
+        .read_line(&mut first_line)
+        .map_err(|e| format!("http read: {e}"))?;
+
+    let parts: Vec<&str> = first_line.trim().splitn(3, ' ').collect();
+    let method = parts.first().unwrap_or(&"GET").to_string();
+    let path = parts.get(1).unwrap_or(&"/").to_string();
+
+    // Read headers
+    let mut headers = Vec::new();
+    let mut content_length: usize = 0;
+    loop {
+        let mut line = String::new();
+        reader
+            .read_line(&mut line)
+            .map_err(|e| format!("http read headers: {e}"))?;
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            break;
+        }
+        if let Some((key, value)) = trimmed.split_once(':') {
+            let key = key.trim().to_string();
+            let value = value.trim().to_string();
+            if key.eq_ignore_ascii_case("content-length") {
+                content_length = value.parse().unwrap_or(0);
+            }
+            headers.push((Value::String(key), Value::String(value)));
+        }
+    }
+
+    // Read body if content-length > 0
+    let body = if content_length > 0 {
+        let mut body_buf = vec![0u8; content_length];
+        reader
+            .read_exact(&mut body_buf)
+            .map_err(|e| format!("http read body: {e}"))?;
+        String::from_utf8_lossy(&body_buf).to_string()
+    } else {
+        String::new()
+    };
+
+    // Store the stream for later respond()
+    let stream_id = {
+        let mut counter = STREAM_ID_COUNTER.lock().unwrap();
+        *counter += 1;
+        *counter
+    };
+
+    {
+        let mut streams = HTTP_STREAMS.lock().unwrap();
+        streams.insert(stream_id, stream);
+    }
+
+    Ok(Value::Struct {
+        name: "HttpRequest".to_string(),
+        fields: vec![
+            ("method".to_string(), Value::String(method)),
+            ("path".to_string(), Value::String(path)),
+            ("headers".to_string(), Value::Map(headers)),
+            ("body".to_string(), Value::String(body)),
+            ("_stream_id".to_string(), Value::Int(stream_id as i128)),
+        ],
+    })
+}
+
+fn stream_respond(stream_id: u64, status: u16, body: &str) -> StdlibResult {
+    let mut streams = HTTP_STREAMS.lock().unwrap();
+    let stream = streams
+        .remove(&stream_id)
+        .ok_or_else(|| format!("respond: stream {stream_id} not found (already responded?)"))?;
+
+    let status_text = match status {
+        200 => "OK",
+        201 => "Created",
+        204 => "No Content",
+        400 => "Bad Request",
+        404 => "Not Found",
+        500 => "Internal Server Error",
+        _ => "OK",
+    };
+
+    let response = format!(
+        "HTTP/1.1 {status} {status_text}\r\nContent-Length: {}\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+
+    let mut writer = stream;
+    writer
+        .write_all(response.as_bytes())
+        .map_err(|e| format!("respond write: {e}"))?;
+    writer.flush().map_err(|e| format!("respond flush: {e}"))?;
+
+    Ok(Value::Nil)
+}
+
+fn listener_close(port: u16) -> StdlibResult {
+    let mut listeners = HTTP_LISTENERS.lock().unwrap();
+    listeners.remove(&port);
+    Ok(Value::Nil)
 }

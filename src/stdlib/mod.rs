@@ -66,7 +66,7 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
             // "Duration" => time::dispatch_method(object, method, args),
             // "UrlParts" => url::dispatch_method(object, method, args),
             "Regex" => regex::dispatch_method(object, method, args),
-            // "HttpClient" => http::dispatch_method(object, method, args),
+            "HttpListener" => http::dispatch_method(object, method, args),
             "ChildProcess" => process::dispatch_method(object, method, args),
             _ => None,
         }
@@ -151,7 +151,6 @@ mod tests {
             ("log", "info"),
             ("json", "parse"),
             ("url", "parse"),
-            ("http", "get"),
         ];
 
         for (module, function) in &inline {

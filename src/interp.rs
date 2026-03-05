@@ -3999,6 +3999,13 @@ impl Interpreter {
             }
         }
 
+        // ── Stdlib dispatch for method calls on stdlib types ──
+        // Try stdlib dispatch_method before the built-in method match.
+        // This allows stdlib modules (HttpListener, etc.) to handle their own methods.
+        if let Some(result) = crate::stdlib::dispatch_method(&object, method, args.clone()) {
+            return result.map_err(|e| RuntimeError::Error(e));
+        }
+
         match method {
             // Privacy methods
             "redact" => Ok(object.redact()),
@@ -9806,18 +9813,84 @@ world
         assert!(output[0].contains("10") && output[0].contains("20"));
     }
 
-    // ── http module stub tests ───────────────────────────────────────────
+    // ── http module tests ───────────────────────────────────────────
 
     #[test]
-    fn http_module_get() {
+    #[ignore] // requires network
+    fn http_get_real_request() {
         let (_, output) = run(
             r#"fn main() {
                 let resp = http.get("https://example.com")
                 print(resp.status)
-                print(resp.method)
+                let has_body = resp.body.len() > 0
+                print(has_body)
             }"#,
         );
-        assert_eq!(output, vec!["200", "GET"]);
+        assert_eq!(output[0], "200");
+        assert_eq!(output[1], "true");
+    }
+
+    #[test]
+    fn http_listen_creates_server() {
+        // Port 0 = OS-assigned ephemeral port
+        let (_, output) = run(
+            r#"fn main() {
+                let server = http.listen(0)
+                let has_port = server.port > 0
+                print(has_port)
+                print(server.address)
+                server.close()
+            }"#,
+        );
+        assert_eq!(output[0], "true");
+        assert!(output[1].starts_with("127.0.0.1:"), "address should start with 127.0.0.1:");
+    }
+
+    #[test]
+    fn http_server_accept_respond() {
+        use std::io::{Read as _, Write as _};
+        use std::net::TcpStream;
+        use std::thread;
+
+        // Bind to port 0 (OS-assigned)
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener); // free the port
+
+        // Start server in Nixe via stdlib
+        let port_val = port;
+        let handle = thread::spawn(move || {
+            let code = format!(
+                r#"fn main() {{
+                    let server = http.listen({port_val})
+                    let req = server.accept()
+                    print(req.method)
+                    print(req.path)
+                    server.respond(req, 200, "hello from nixe")
+                    server.close()
+                }}"#
+            );
+            let (_, output) = run(&code);
+            output
+        });
+
+        // Give server a moment to start
+        thread::sleep(std::time::Duration::from_millis(100));
+
+        // Connect as client
+        let mut stream = TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();
+        stream.write_all(b"GET /test HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+        stream.flush().unwrap();
+
+        // Read response
+        let mut response = String::new();
+        stream.read_to_string(&mut response).unwrap();
+
+        let output = handle.join().unwrap();
+        assert_eq!(output[0], "GET");
+        assert_eq!(output[1], "/test");
+        assert!(response.contains("200 OK"));
+        assert!(response.contains("hello from nixe"));
     }
 
     // ── E2E: compliant price scraper pattern ─────────────────────────────
@@ -10839,6 +10912,7 @@ world
     }
 
     #[test]
+    #[ignore] // requires network -- http.get now makes real requests via ureq
     fn http_module_stubs() {
         let (_, output) = run(
             r#"fn main() {
