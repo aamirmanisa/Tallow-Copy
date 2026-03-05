@@ -835,7 +835,7 @@ fn create_project(name: &str, template: &str) -> anyhow::Result<()> {
         format!(
             r#"[package]
 name    = "{name}"
-version = "0.2.0"
+version = "0.3.0"
 author  = ""
 license = "MIT"
 

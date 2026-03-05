@@ -791,7 +791,7 @@ impl HarRecorderState {
                 version: "1.2".to_string(),
                 creator: HarCreator {
                     name: "Nixe".to_string(),
-                    version: "0.2.0".to_string(),
+                    version: "0.3.0".to_string(),
                 },
                 pages: Vec::new(),
                 entries: self.completed_entries.clone(),
@@ -1625,7 +1625,7 @@ mod tests {
                 version: "1.2".to_string(),
                 creator: HarCreator {
                     name: "Nixe".to_string(),
-                    version: "0.2.0".to_string(),
+                    version: "0.3.0".to_string(),
                 },
                 pages: Vec::new(),
                 entries: Vec::new(),
@@ -1637,7 +1637,7 @@ mod tests {
 
         assert_eq!(parsed["log"]["version"], "1.2");
         assert_eq!(parsed["log"]["creator"]["name"], "Nixe");
-        assert_eq!(parsed["log"]["creator"]["version"], "0.2.0");
+        assert_eq!(parsed["log"]["creator"]["version"], "0.3.0");
         assert!(parsed["log"]["entries"].as_array().unwrap().is_empty());
         // pages should be absent because of skip_serializing_if
         assert!(parsed["log"].get("pages").is_none());
@@ -1650,7 +1650,7 @@ mod tests {
                 version: "1.2".to_string(),
                 creator: HarCreator {
                     name: "Nixe".to_string(),
-                    version: "0.2.0".to_string(),
+                    version: "0.3.0".to_string(),
                 },
                 pages: Vec::new(),
                 entries: Vec::new(),

@@ -1,6 +1,6 @@
 fn main() {
     let name = "Nixe"
-    let version = "0.2.0"
+    let version = "0.3.0"
     print("Welcome to {name} v{version}")
 
     let items = [1, 2, 3]
