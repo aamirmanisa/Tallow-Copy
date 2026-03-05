@@ -1,0 +1,246 @@
+use anyhow::{Context, Result, bail};
+use semver::Version;
+use std::collections::HashMap;
+use std::path::Path;
+
+use crate::pkg::semver_req::{VersionReq, parse_version_req};
+
+/// Parsed nixe.toml manifest.
+#[derive(Debug, Clone)]
+pub struct Manifest {
+    pub name: String,
+    pub version: Version,
+    pub author: Option<String>,
+    pub license: Option<String>,
+    pub dependencies: HashMap<String, DependencySpec>,
+}
+
+/// A single dependency specification from [dependencies].
+#[derive(Debug, Clone)]
+pub struct DependencySpec {
+    /// Raw version requirement string as written in nixe.toml (e.g., "^1.2")
+    pub version_req_raw: String,
+    /// Parsed version requirement
+    pub parsed: VersionReq,
+}
+
+/// Parse a nixe.toml manifest from its string content.
+pub fn parse_manifest(content: &str) -> Result<Manifest> {
+    let doc: toml::Table = content.parse::<toml::Table>()
+        .context("failed to parse nixe.toml as TOML")?;
+
+    // Parse [package] section
+    let package = doc.get("package")
+        .and_then(|v| v.as_table())
+        .ok_or_else(|| anyhow::anyhow!("missing [package] section in nixe.toml"))?;
+
+    let name = package.get("name")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| anyhow::anyhow!("missing 'name' field in [package] section"))?
+        .to_string();
+
+    let version_str = package.get("version")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| anyhow::anyhow!("missing 'version' field in [package] section"))?;
+
+    let version = version_str.parse::<Version>()
+        .map_err(|e| anyhow::anyhow!("invalid version '{}' in [package]: {}", version_str, e))?;
+
+    let author = package.get("author")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string());
+
+    let license = package.get("license")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_string());
+
+    // Parse [dependencies] section
+    let mut dependencies = HashMap::new();
+    if let Some(deps) = doc.get("dependencies").and_then(|v| v.as_table()) {
+        for (pkg_name, value) in deps {
+            let version_req_raw = match value {
+                toml::Value::String(s) => s.clone(),
+                toml::Value::Table(t) => {
+                    t.get("version")
+                        .and_then(|v| v.as_str())
+                        .ok_or_else(|| anyhow::anyhow!(
+                            "dependency '{}': table form requires 'version' field", pkg_name
+                        ))?
+                        .to_string()
+                }
+                _ => bail!(
+                    "dependency '{}': expected string or table, got {}",
+                    pkg_name,
+                    value.type_str()
+                ),
+            };
+
+            let parsed = parse_version_req(&version_req_raw)
+                .with_context(|| format!("dependency '{}': invalid version constraint '{}'", pkg_name, version_req_raw))?;
+
+            dependencies.insert(pkg_name.clone(), DependencySpec {
+                version_req_raw,
+                parsed,
+            });
+        }
+    }
+
+    Ok(Manifest {
+        name,
+        version,
+        author,
+        license,
+        dependencies,
+    })
+}
+
+/// Parse a nixe.toml manifest from a file path.
+pub fn parse_manifest_file(path: &Path) -> Result<Manifest> {
+    let content = std::fs::read_to_string(path)
+        .with_context(|| format!("failed to read manifest file: {}", path.display()))?;
+    parse_manifest(&content)
+        .with_context(|| format!("failed to parse manifest: {}", path.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_basic_manifest() {
+        let toml = r#"
+[package]
+name = "my-app"
+version = "0.1.0"
+author = "Test User"
+license = "MIT"
+
+[dependencies]
+"#;
+        let manifest = parse_manifest(toml).unwrap();
+        assert_eq!(manifest.name, "my-app");
+        assert_eq!(manifest.version, Version::new(0, 1, 0));
+        assert_eq!(manifest.author.as_deref(), Some("Test User"));
+        assert_eq!(manifest.license.as_deref(), Some("MIT"));
+        assert!(manifest.dependencies.is_empty());
+    }
+
+    #[test]
+    fn test_parse_with_dependencies() {
+        let toml = r#"
+[package]
+name = "my-app"
+version = "1.0.0"
+
+[dependencies]
+foo = "^1.2"
+bar = "~0.3.0"
+baz = "=2.0.0"
+qux = "*"
+plain = "1.5.0"
+"#;
+        let manifest = parse_manifest(toml).unwrap();
+        assert_eq!(manifest.dependencies.len(), 5);
+
+        let foo = &manifest.dependencies["foo"];
+        assert_eq!(foo.version_req_raw, "^1.2");
+        assert!(foo.parsed.matches(&Version::new(1, 9, 0)));
+        assert!(!foo.parsed.matches(&Version::new(2, 0, 0)));
+
+        let bar = &manifest.dependencies["bar"];
+        assert_eq!(bar.version_req_raw, "~0.3.0");
+
+        let baz = &manifest.dependencies["baz"];
+        assert!(baz.parsed.matches(&Version::new(2, 0, 0)));
+        assert!(!baz.parsed.matches(&Version::new(2, 0, 1)));
+
+        let qux = &manifest.dependencies["qux"];
+        assert!(qux.parsed.matches(&Version::new(99, 0, 0)));
+    }
+
+    #[test]
+    fn test_parse_table_dependency() {
+        let toml = r#"
+[package]
+name = "my-app"
+version = "1.0.0"
+
+[dependencies]
+foo = { version = "^1.0" }
+"#;
+        let manifest = parse_manifest(toml).unwrap();
+        assert_eq!(manifest.dependencies.len(), 1);
+        let foo = &manifest.dependencies["foo"];
+        assert_eq!(foo.version_req_raw, "^1.0");
+    }
+
+    #[test]
+    fn test_missing_package_section() {
+        let toml = r#"
+[dependencies]
+foo = "^1.0"
+"#;
+        let err = parse_manifest(toml).unwrap_err();
+        assert!(err.to_string().contains("[package]"));
+    }
+
+    #[test]
+    fn test_missing_name() {
+        let toml = r#"
+[package]
+version = "1.0.0"
+"#;
+        let err = parse_manifest(toml).unwrap_err();
+        assert!(err.to_string().contains("name"));
+    }
+
+    #[test]
+    fn test_invalid_version() {
+        let toml = r#"
+[package]
+name = "test"
+version = "not.valid"
+"#;
+        let err = parse_manifest(toml).unwrap_err();
+        assert!(err.to_string().contains("invalid version"));
+    }
+
+    #[test]
+    fn test_invalid_dependency_constraint() {
+        let toml = r#"
+[package]
+name = "test"
+version = "1.0.0"
+
+[dependencies]
+foo = "^not.valid"
+"#;
+        let err = parse_manifest(toml).unwrap_err();
+        assert!(err.to_string().contains("foo"));
+    }
+
+    #[test]
+    fn test_no_dependencies_section() {
+        let toml = r#"
+[package]
+name = "my-app"
+version = "1.0.0"
+"#;
+        let manifest = parse_manifest(toml).unwrap();
+        assert!(manifest.dependencies.is_empty());
+    }
+
+    #[test]
+    fn test_empty_author_treated_as_none() {
+        let toml = r#"
+[package]
+name = "test"
+version = "1.0.0"
+author = ""
+"#;
+        let manifest = parse_manifest(toml).unwrap();
+        assert!(manifest.author.is_none());
+    }
+}

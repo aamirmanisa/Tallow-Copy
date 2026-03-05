@@ -21,3 +21,4 @@ pub mod runtime;
 pub mod stealth_pass;
 pub mod stdlib;
 pub mod typeck;
+pub mod pkg;
