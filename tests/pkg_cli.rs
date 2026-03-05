@@ -1,5 +1,5 @@
 use nixe::pkg::cache::GlobalCache;
-use nixe::pkg::cli::{pkg_add, pkg_remove, pkg_update, pkg_install};
+use nixe::pkg::cli::{pkg_add, pkg_remove, pkg_update, pkg_install, auto_install_with_registry};
 use nixe::pkg::registry::LocalRegistry;
 use std::fs;
 use std::path::Path;
@@ -221,6 +221,128 @@ fn test_pkg_install_offline_uncached_fails() {
     }
 
     // Install offline -- should fail because cache is empty
+    let result = pkg_install(&project_dir, &registry_path, true);
+    assert!(result.is_err());
+    let err_msg = result.unwrap_err().to_string();
+    assert!(
+        err_msg.contains("not in cache") || err_msg.contains("cannot install offline"),
+        "error should mention cache miss: got '{}'", err_msg
+    );
+}
+
+// ── Auto-install tests ─────────────────────────────────────────────
+
+#[test]
+fn test_auto_install_standalone_script_noop() {
+    let tmp = tempfile::tempdir().unwrap();
+    // Just a .nx file, no nixe.toml
+    let script = tmp.path().join("hello.nx");
+    fs::write(&script, "fn main() { print(\"hello\") }").unwrap();
+
+    let result = auto_install_with_registry(&script, &tmp.path().join("fake_registry"));
+    assert!(result.is_ok(), "auto_install should succeed silently for standalone scripts");
+
+    // No nixe_modules should be created
+    assert!(!tmp.path().join("nixe_modules").exists());
+}
+
+#[test]
+fn test_auto_install_no_deps_noop() {
+    let tmp = tempfile::tempdir().unwrap();
+    let project_dir = tmp.path().join("project");
+    fs::create_dir_all(&project_dir).unwrap();
+    fs::write(
+        project_dir.join("nixe.toml"),
+        "[package]\nname = \"nodeps\"\nversion = \"1.0.0\"\n",
+    ).unwrap();
+    let script = project_dir.join("main.nx");
+    fs::write(&script, "fn main() { }").unwrap();
+
+    let result = auto_install_with_registry(&script, &tmp.path().join("fake_registry"));
+    assert!(result.is_ok(), "auto_install should succeed silently when no deps");
+    assert!(!project_dir.join("nixe_modules").exists());
+}
+
+#[test]
+fn test_auto_install_creates_nixe_modules() {
+    let (tmp, project_dir, registry_path) = setup();
+    create_project(&project_dir, "myapp", "1.0.0");
+    let (registry, _cache) = make_registry(&registry_path);
+
+    // Publish and add foo
+    publish_test_package(&registry, tmp.path(), "foo", "1.0.0", &[]);
+    pkg_add("foo", None, &project_dir, &registry_path).unwrap();
+
+    // Delete nixe_modules (lockfile remains)
+    let modules_dir = project_dir.join("nixe_modules");
+    assert!(modules_dir.exists());
+    fs::remove_dir_all(&modules_dir).unwrap();
+    assert!(!modules_dir.exists());
+
+    // Auto-install should recreate nixe_modules/foo
+    let script = project_dir.join("main.nx");
+    fs::write(&script, "fn main() { }").unwrap();
+    auto_install_with_registry(&script, &registry_path).unwrap();
+
+    assert!(project_dir.join("nixe_modules").join("foo").exists(),
+        "auto_install should recreate nixe_modules/foo");
+}
+
+#[test]
+fn test_auto_install_skips_if_already_installed() {
+    let (tmp, project_dir, registry_path) = setup();
+    create_project(&project_dir, "myapp", "1.0.0");
+    let (registry, _cache) = make_registry(&registry_path);
+
+    publish_test_package(&registry, tmp.path(), "foo", "1.0.0", &[]);
+    pkg_add("foo", None, &project_dir, &registry_path).unwrap();
+
+    // nixe_modules/foo already exists -- auto_install should be a no-op
+    assert!(project_dir.join("nixe_modules").join("foo").exists());
+
+    let script = project_dir.join("main.nx");
+    fs::write(&script, "fn main() { }").unwrap();
+    let result = auto_install_with_registry(&script, &registry_path);
+    assert!(result.is_ok(), "auto_install should succeed when already installed");
+}
+
+#[test]
+fn test_install_offline_no_network() {
+    // This is essentially the same as test_pkg_install_offline_cached
+    // but framed as an end-to-end DX-06 validation
+    let (tmp, project_dir, registry_path) = setup();
+    create_project(&project_dir, "myapp", "1.0.0");
+    let (registry, _cache) = make_registry(&registry_path);
+
+    publish_test_package(&registry, tmp.path(), "bar", "2.0.0", &[]);
+    pkg_add("bar", None, &project_dir, &registry_path).unwrap();
+
+    // Delete nixe_modules only (cache still has bar)
+    fs::remove_dir_all(project_dir.join("nixe_modules")).unwrap();
+
+    // Offline install should succeed from cache
+    pkg_install(&project_dir, &registry_path, true).unwrap();
+    assert!(project_dir.join("nixe_modules").join("bar").exists(),
+        "offline install should recreate nixe_modules/bar from cache");
+}
+
+#[test]
+fn test_install_offline_missing_cache_fails() {
+    let (tmp, project_dir, registry_path) = setup();
+    create_project(&project_dir, "myapp", "1.0.0");
+    let (registry, _cache) = make_registry(&registry_path);
+
+    publish_test_package(&registry, tmp.path(), "baz", "1.0.0", &[]);
+    pkg_add("baz", None, &project_dir, &registry_path).unwrap();
+
+    // Delete both nixe_modules AND the cache
+    fs::remove_dir_all(project_dir.join("nixe_modules")).unwrap();
+    let cache_dir = registry_path.join(".cache");
+    if cache_dir.exists() {
+        fs::remove_dir_all(&cache_dir).unwrap();
+    }
+
+    // Offline install should fail with clear error
     let result = pkg_install(&project_dir, &registry_path, true);
     assert!(result.is_err());
     let err_msg = result.unwrap_err().to_string();
