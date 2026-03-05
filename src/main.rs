@@ -417,6 +417,7 @@ fn real_main() -> anyhow::Result<()> {
                     let mut interp = Interpreter::new();
                     interp.program_args = program_args.clone();
                     interp.set_shutdown_flag(shutdown_flag);
+                    interp.set_source_file(file);
                     match interp.run(&program) {
                         Ok(_) => {}
                         Err(e) => {

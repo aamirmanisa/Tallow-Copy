@@ -409,6 +409,21 @@ impl Env {
     }
 }
 
+// ── Import Resolution ────────────────────────────────────────────────────────
+
+/// Source of a resolved import.
+#[derive(Debug)]
+pub enum ImportSource {
+    /// Known stdlib module (fs, json, crypto, etc.) — handled by dispatch.
+    Stdlib,
+    /// Local .nx file relative to the source file's directory.
+    LocalFile(std::path::PathBuf),
+    /// Package from nixe_modules/ directory.
+    NixeModule(std::path::PathBuf),
+    /// Import could not be resolved.
+    NotFound,
+}
+
 // ── Interpreter ──────────────────────────────────────────────────────────────
 
 pub struct Interpreter {
@@ -442,6 +457,12 @@ pub struct Interpreter {
     pub idempotency_store: Option<crate::agent_observability::IdempotencyStore>,
     /// Shutdown flag set by Ctrl-C handler; checked before each agent step.
     pub shutdown_flag: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// Project root directory (found by searching for nixe.toml).
+    pub project_root: Option<std::path::PathBuf>,
+    /// Source file path (set by CLI for import resolution).
+    pub source_file: Option<std::path::PathBuf>,
+    /// Already-imported file paths to prevent double-imports.
+    imported_files: std::collections::HashSet<std::path::PathBuf>,
 }
 
 impl Interpreter {
@@ -462,12 +483,158 @@ impl Interpreter {
             checkpoint_store: None,
             idempotency_store: None,
             shutdown_flag: None,
+            project_root: None,
+            source_file: None,
+            imported_files: std::collections::HashSet::new(),
         }
     }
 
     /// Set the shutdown flag (Arc<AtomicBool>) for graceful Ctrl-C handling.
     pub fn set_shutdown_flag(&mut self, flag: std::sync::Arc<std::sync::atomic::AtomicBool>) {
         self.shutdown_flag = Some(flag);
+    }
+
+    /// Set the source file path and discover the project root (containing nixe.toml).
+    pub fn set_source_file(&mut self, path: &std::path::Path) {
+        let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        self.source_file = Some(canonical.clone());
+
+        // Walk up from source file to find project root (directory containing nixe.toml)
+        let mut dir = canonical.parent().map(|p| p.to_path_buf());
+        while let Some(d) = &dir {
+            if d.join("nixe.toml").exists() {
+                self.project_root = Some(d.clone());
+                return;
+            }
+            dir = d.parent().map(|p| p.to_path_buf());
+        }
+    }
+
+    /// Known stdlib module names. These always take priority over file imports.
+    fn is_stdlib_module(name: &str) -> bool {
+        matches!(
+            name,
+            "fs" | "json" | "time" | "env" | "math" | "rand" | "log" | "url"
+                | "process" | "regex" | "crypto" | "compress" | "http" | "net"
+                | "db" | "legal" | "agent" | "sync" | "test" | "fmt" | "cli"
+                | "config" | "mime" | "html"
+        )
+    }
+
+    /// Resolve an import path to its source.
+    ///
+    /// Priority chain: stdlib (highest) -> local src/ -> nixe_modules/ (lowest)
+    fn resolve_import(&self, import_path: &[String]) -> ImportSource {
+        if import_path.is_empty() {
+            return ImportSource::NotFound;
+        }
+
+        let first = &import_path[0];
+
+        // Strip "nixe" prefix if present (e.g., `import nixe.fs` -> check `fs`)
+        let effective_path = if first == "nixe" && import_path.len() > 1 {
+            &import_path[1..]
+        } else {
+            import_path
+        };
+
+        let module_name = &effective_path[0];
+
+        // 1. Stdlib check
+        if Self::is_stdlib_module(module_name) {
+            return ImportSource::Stdlib;
+        }
+
+        // 2. Local src/ check
+        if let Some(source_file) = &self.source_file {
+            if let Some(source_dir) = source_file.parent() {
+                // Try {source_dir}/{path}.nx
+                let mut file_path = source_dir.to_path_buf();
+                for segment in effective_path {
+                    file_path.push(segment);
+                }
+                let nx_path = file_path.with_extension("nx");
+                if nx_path.exists() {
+                    return ImportSource::LocalFile(nx_path);
+                }
+
+                // Try {source_dir}/{path}/mod.nx
+                let mod_path = file_path.join("mod.nx");
+                if mod_path.exists() {
+                    return ImportSource::LocalFile(mod_path);
+                }
+            }
+        }
+
+        // 3. nixe_modules/ check
+        if let Some(project_root) = &self.project_root {
+            let modules_dir = project_root.join("nixe_modules");
+            if modules_dir.exists() {
+                let pkg_name = &effective_path[0];
+                let pkg_dir = modules_dir.join(pkg_name);
+                if pkg_dir.exists() {
+                    if effective_path.len() > 1 {
+                        // import foo.bar -> nixe_modules/foo/src/bar.nx
+                        let mut file_path = pkg_dir.join("src");
+                        for segment in &effective_path[1..] {
+                            file_path.push(segment);
+                        }
+                        let nx_path = file_path.with_extension("nx");
+                        if nx_path.exists() {
+                            return ImportSource::NixeModule(nx_path);
+                        }
+                        let mod_path = file_path.join("mod.nx");
+                        if mod_path.exists() {
+                            return ImportSource::NixeModule(mod_path);
+                        }
+                    } else {
+                        // import foo -> nixe_modules/foo/src/lib.nx or src/main.nx
+                        let lib_path = pkg_dir.join("src").join("lib.nx");
+                        if lib_path.exists() {
+                            return ImportSource::NixeModule(lib_path);
+                        }
+                        let main_path = pkg_dir.join("src").join("main.nx");
+                        if main_path.exists() {
+                            return ImportSource::NixeModule(main_path);
+                        }
+                    }
+                }
+            }
+        }
+
+        ImportSource::NotFound
+    }
+
+    /// Load and register items from a .nx file (for file-based imports).
+    fn load_import_file(&mut self, path: &std::path::Path) -> Result<(), RuntimeError> {
+        let canonical = std::fs::canonicalize(path)
+            .unwrap_or_else(|_| path.to_path_buf());
+
+        // Skip if already imported
+        if self.imported_files.contains(&canonical) {
+            return Ok(());
+        }
+        self.imported_files.insert(canonical.clone());
+
+        let source = std::fs::read_to_string(path)
+            .map_err(|e| RuntimeError::Error(format!("failed to read import '{}': {}", path.display(), e)))?;
+
+        let (tokens, lex_errors) = crate::lexer::tokenize(&source);
+        if !lex_errors.is_empty() {
+            return Err(RuntimeError::Error(format!(
+                "lex error in '{}': {}",
+                path.display(),
+                lex_errors[0]
+            )));
+        }
+
+        let program = crate::parser::Parser::parse(tokens)
+            .map_err(|e| RuntimeError::Error(format!("parse error in '{}': {}", path.display(), e)))?;
+
+        // Register all top-level items from the imported file
+        self.register(&program)?;
+
+        Ok(())
     }
 
     /// Run a parsed program.
@@ -513,8 +680,16 @@ impl Interpreter {
                     self.enums.insert(e.name.clone(), e.variants.clone());
                 }
                 Item::Import(i) => {
-                    // Register the import path — stdlib modules are built-in
+                    // Register the import path
                     self.imports.push(i.path.join("."));
+                    // Resolve and load file-based imports (local src/ or nixe_modules/)
+                    match self.resolve_import(&i.path) {
+                        ImportSource::Stdlib => {} // handled by stdlib dispatch
+                        ImportSource::LocalFile(path) | ImportSource::NixeModule(path) => {
+                            self.load_import_file(&path)?;
+                        }
+                        ImportSource::NotFound => {} // may be handled elsewhere or unused
+                    }
                 }
                 Item::TypeAlias(ta) => {
                     // Register privacy qualifiers for runtime enforcement
