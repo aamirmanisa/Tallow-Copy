@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v0.3
 milestone_name: Package Ecosystem + Stdlib Runtime
 status: in-progress
-stopped_at: Completed 13-01-PLAN.md (process + regex stdlib)
-last_updated: "2026-03-05T16:16:55Z"
-last_activity: 2026-03-05 — Completed 13-01 process+regex stdlib
+stopped_at: Completed 13-02-PLAN.md (crypto stdlib)
+last_updated: "2026-03-05T16:40:18Z"
+last_activity: 2026-03-05 — Completed 13-02 crypto stdlib
 progress:
   total_phases: 7
   completed_phases: 2
   total_plans: 10
-  completed_plans: 8
-  percent: 80
+  completed_plans: 9
+  percent: 90
 ---
 
 # Project State
@@ -27,11 +27,11 @@ See: .planning/PROJECT.md (updated 2026-03-04)
 
 Milestone: v0.3 Package Ecosystem + Stdlib Runtime
 Phase: 13 of 17 (Extended Stdlib Modules)
-Plan: 1 of 3 in current phase
+Plan: 2 of 3 in current phase
 Status: In Progress
-Last activity: 2026-03-05 — Completed 13-01 process+regex stdlib
+Last activity: 2026-03-05 — Completed 13-02 crypto stdlib
 
-Progress: [████████░░] 80%
+Progress: [█████████░] 90%
 
 ## Performance Metrics
 
@@ -55,6 +55,7 @@ Progress: [████████░░] 80%
 | Phase 12 P04 | 6min | 2 tasks | 3 files |
 | Phase 12 P05 | 6min | 2 tasks | 4 files |
 | Phase 13 P01 | 15min | 2 tasks | 6 files |
+| Phase 13 P02 | 19min | 2 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -80,6 +81,9 @@ v0.3 research decisions:
 - [Phase 13-01]: regex.find returns RegexMatch struct {matched, start, end}; regex.replace args (pattern, text, replacement)
 - [Phase 13-01]: ChildProcess handles in global LazyLock<Mutex<HashMap<u32, Child>>> keyed by pid
 - [Phase 13-01]: E0306 check uses is_execute_method_call() verifying both method name and process object identity
+- [Phase 13-02]: Ed25519/X25519 use rand_core_06::OsRng for dalek crate compatibility (not rand 0.9)
+- [Phase 13-02]: Password verify auto-detects algorithm from hash prefix ($argon2/$2b$/$scrypt$)
+- [Phase 13-02]: crypto.generate_keypair("ml_kem_768") points to KeyPair.generate() rather than duplicating
 
 ### Pending Todos
 
@@ -93,6 +97,6 @@ None.
 
 ## Session Continuity
 
-Last session: 2026-03-05T16:16:55Z
-Stopped at: Completed 13-01-PLAN.md (process + regex stdlib)
+Last session: 2026-03-05T16:40:18Z
+Stopped at: Completed 13-02-PLAN.md (crypto stdlib)
 Resume file: None

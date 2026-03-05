@@ -89,14 +89,14 @@ Requirements for v0.3 release. Each maps to roadmap phases.
 
 ### Cryptography (nixe.crypto)
 
-- [ ] **CRYPTO-01**: `data.hash(algo: .blake3)` available as fast data integrity hash (default for `data.hash()`)
-- [ ] **CRYPTO-02**: `data.encrypt(algo: .aes_256_gcm)` / `.decrypt()` for AES-256-GCM symmetric encryption
-- [ ] **CRYPTO-03**: `data.encrypt(algo: .chacha20_poly)` / `.decrypt()` for ChaCha20-Poly1305 symmetric encryption
-- [ ] **CRYPTO-04**: `password.hash()` defaults to Argon2id; `password.verify(hash)` verifies constant-time
-- [ ] **CRYPTO-05**: `password.hash(algo: .bcrypt)` and `.hash(algo: .scrypt)` alternatives available
-- [ ] **CRYPTO-06**: `KeyPair.generate(algo: .ed25519)` generates Ed25519 signing keypair
-- [ ] **CRYPTO-07**: `keypair.sign(data)` / `keypair.verify(data, sig)` for digital signatures
-- [ ] **CRYPTO-08**: `KeyPair.generate(algo: .x25519)` for X25519 key exchange
+- [x] **CRYPTO-01**: `data.hash(algo: .blake3)` available as fast data integrity hash (default for `data.hash()`)
+- [x] **CRYPTO-02**: `data.encrypt(algo: .aes_256_gcm)` / `.decrypt()` for AES-256-GCM symmetric encryption
+- [x] **CRYPTO-03**: `data.encrypt(algo: .chacha20_poly)` / `.decrypt()` for ChaCha20-Poly1305 symmetric encryption
+- [x] **CRYPTO-04**: `password.hash()` defaults to Argon2id; `password.verify(hash)` verifies constant-time
+- [x] **CRYPTO-05**: `password.hash(algo: .bcrypt)` and `.hash(algo: .scrypt)` alternatives available
+- [x] **CRYPTO-06**: `KeyPair.generate(algo: .ed25519)` generates Ed25519 signing keypair
+- [x] **CRYPTO-07**: `keypair.sign(data)` / `keypair.verify(data, sig)` for digital signatures
+- [x] **CRYPTO-08**: `KeyPair.generate(algo: .x25519)` for X25519 key exchange
 
 ### Compression (nixe.compress)
 
@@ -233,14 +233,14 @@ Which phases cover which requirements. Updated during roadmap creation.
 | REGEX-02 | Phase 13 | Complete |
 | REGEX-03 | Phase 13 | Complete |
 | REGEX-04 | Phase 13 | Complete |
-| CRYPTO-01 | Phase 13 | Pending |
-| CRYPTO-02 | Phase 13 | Pending |
-| CRYPTO-03 | Phase 13 | Pending |
-| CRYPTO-04 | Phase 13 | Pending |
-| CRYPTO-05 | Phase 13 | Pending |
-| CRYPTO-06 | Phase 13 | Pending |
-| CRYPTO-07 | Phase 13 | Pending |
-| CRYPTO-08 | Phase 13 | Pending |
+| CRYPTO-01 | Phase 13 | Complete |
+| CRYPTO-02 | Phase 13 | Complete |
+| CRYPTO-03 | Phase 13 | Complete |
+| CRYPTO-04 | Phase 13 | Complete |
+| CRYPTO-05 | Phase 13 | Complete |
+| CRYPTO-06 | Phase 13 | Complete |
+| CRYPTO-07 | Phase 13 | Complete |
+| CRYPTO-08 | Phase 13 | Complete |
 | COMP-01 | Phase 13 | Pending |
 | COMP-02 | Phase 13 | Pending |
 | COMP-03 | Phase 13 | Pending |
