@@ -2,16 +2,16 @@
 gsd_state_version: 1.0
 milestone: v0.3
 milestone_name: Package Ecosystem + Stdlib Runtime
-status: completed
-stopped_at: Completed 14-03-PLAN.md (local registry + import resolution) — Phase 14 COMPLETE
-last_updated: "2026-03-05T18:44:44.396Z"
-last_activity: "2026-03-05 — Completed Phase 14 (all 3 plans: manifest+resolver, archive+lockfile+cache, registry+imports)"
+status: in-progress
+stopped_at: Completed 15-01-PLAN.md (CLI add/remove/update/install)
+last_updated: "2026-03-05T19:07:00Z"
+last_activity: "2026-03-05 — Completed Phase 15 Plan 01 (4 CLI commands + 8 integration tests)"
 progress:
   total_phases: 7
   completed_phases: 4
-  total_plans: 13
-  completed_plans: 13
-  percent: 100
+  total_plans: 15
+  completed_plans: 14
+  percent: 93
 ---
 
 # Project State
@@ -21,17 +21,17 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-04)
 
 **Core value:** Privacy, legal compliance, and AI safety enforced at compile time -- not bolted on after.
-**Current focus:** Phase 14 Package Manager Core COMPLETE — ready for Phase 15 Package Manager CLI
+**Current focus:** Phase 15 Package Manager CLI — Plan 01 done, Plan 02 next (auto-install on run)
 
 ## Current Position
 
 Milestone: v0.3 Package Ecosystem + Stdlib Runtime
-Phase: 14 of 17 (Package Manager Core) -- COMPLETE
-Plan: 3 of 3 in current phase
-Status: Phase 14 Complete
-Last activity: 2026-03-05 — Completed Phase 14 (all 3 plans: manifest+resolver, archive+lockfile+cache, registry+imports)
+Phase: 15 of 17 (Package Manager CLI)
+Plan: 1 of 2 in current phase
+Status: Plan 01 Complete
+Last activity: 2026-03-05 — Completed 15-01 (add/remove/update/install CLI commands)
 
-Progress: [██████████] 100% (13/13 plans in Phases 11-14)
+Progress: [█████████░] 93% (14/15 plans in Phases 11-15)
 
 ## Performance Metrics
 
@@ -60,6 +60,7 @@ Progress: [██████████] 100% (13/13 plans in Phases 11-14)
 | Phase 14 P01 | 5min | 2 tasks | 8 files |
 | Phase 14 P02 | 10min | 2 tasks | 8 files |
 | Phase 14 P03 | 13min | 2 tasks | 6 files |
+| Phase 15 P01 | 10min | 2 tasks | 5 files |
 
 ## Accumulated Context
 
@@ -103,6 +104,9 @@ v0.3 research decisions:
 - [Phase 14-03]: ImportSource enum for clean three-tier import resolution dispatch
 - [Phase 14-03]: 24 stdlib module names in is_stdlib_module() guarantee priority over nixe_modules
 - [Phase 14-03]: Project root discovered by walking up from source file to find nixe.toml
+- [Phase 15-01]: toml_edit::DocumentMut for formatting-preserving nixe.toml modification
+- [Phase 15-01]: Shared resolve_and_link helper avoids duplication across add/remove/update
+- [Phase 15-01]: metadata_path exposed as pub method on LocalRegistry for content hash lookup
 
 ### Pending Todos
 
@@ -116,6 +120,6 @@ None.
 
 ## Session Continuity
 
-Last session: 2026-03-05T18:35:16Z
-Stopped at: Completed 14-03-PLAN.md (local registry + import resolution) — Phase 14 COMPLETE
+Last session: 2026-03-05T19:07:00Z
+Stopped at: Completed 15-01-PLAN.md (CLI add/remove/update/install)
 Resume file: None

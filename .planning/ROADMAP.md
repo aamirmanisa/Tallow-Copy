@@ -115,7 +115,7 @@ Plans:
   5. `nixe run` automatically installs any missing dependencies before executing the program
 **Plans:** 2 plans
 Plans:
-- [ ] 15-01-PLAN.md -- Core CLI commands: add, remove, update, install with toml_edit formatting preservation
+- [x] 15-01-PLAN.md -- Core CLI commands: add, remove, update, install with toml_edit formatting preservation
 - [ ] 15-02-PLAN.md -- Auto-install on nixe run + offline install mode validation
 
 ### Phase 16: Codegen Stdlib
@@ -157,6 +157,6 @@ Plans:
 | 12. Core Stdlib Modules | 5/5 | Complete    | 2026-03-05 | - |
 | 13. Extended Stdlib Modules | v0.3 | Complete    | 2026-03-05 | 2026-03-05 |
 | 14. Package Manager Core | v0.3 | Complete    | 2026-03-05 | 2026-03-05 |
-| 15. Package Manager CLI | v0.3 | 0/2 | Not started | - |
+| 15. Package Manager CLI | v0.3 | 1/2 | In progress | - |
 | 16. Codegen Stdlib | v0.3 | 0/? | Not started | - |
 | 17. Performance Optimization | v0.3 | 0/? | Not started | - |

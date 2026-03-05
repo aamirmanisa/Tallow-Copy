@@ -125,10 +125,10 @@ Requirements for v0.3 release. Each maps to roadmap phases.
 
 ### Developer Experience
 
-- [ ] **DX-01**: `nixe add <pkg>` adds dependency to nixe.toml [dependencies] and resolves
-- [ ] **DX-02**: `nixe remove <pkg>` removes dependency and prunes lockfile
-- [ ] **DX-03**: `nixe update` updates all dependencies to latest compatible versions
-- [ ] **DX-04**: `nixe install` installs all dependencies from lockfile (CI-friendly)
+- [x] **DX-01**: `nixe add <pkg>` adds dependency to nixe.toml [dependencies] and resolves
+- [x] **DX-02**: `nixe remove <pkg>` removes dependency and prunes lockfile
+- [x] **DX-03**: `nixe update` updates all dependencies to latest compatible versions
+- [x] **DX-04**: `nixe install` installs all dependencies from lockfile (CI-friendly)
 - [ ] **DX-05**: `nixe run` auto-installs missing dependencies before execution
 - [ ] **DX-06**: `nixe install --offline` works without network if global cache is populated
 
@@ -257,10 +257,10 @@ Which phases cover which requirements. Updated during roadmap creation.
 | PKG-07 | Phase 14 | Complete |
 | PKG-08 | Phase 14 | Complete |
 | PKG-09 | Phase 14 | Complete |
-| DX-01 | Phase 15 | Pending |
-| DX-02 | Phase 15 | Pending |
-| DX-03 | Phase 15 | Pending |
-| DX-04 | Phase 15 | Pending |
+| DX-01 | Phase 15 | Complete |
+| DX-02 | Phase 15 | Complete |
+| DX-03 | Phase 15 | Complete |
+| DX-04 | Phase 15 | Complete |
 | DX-05 | Phase 15 | Pending |
 | DX-06 | Phase 15 | Pending |
 | CODEGEN-01 | Phase 16 | Pending |
