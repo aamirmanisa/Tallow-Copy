@@ -115,13 +115,13 @@ Requirements for v0.3 release. Each maps to roadmap phases.
 
 - [x] **PKG-01**: `nixe.toml` manifest supports `[dependencies]` with semver constraints (caret ^, tilde ~, exact =, wildcard *)
 - [x] **PKG-02**: PubGrub-based dependency resolver produces conflict-free version sets
-- [ ] **PKG-03**: `nixe.lock` lockfile has deterministic output, integrity hashes (BLAKE3), and lockfile-version field
-- [ ] **PKG-04**: Content-addressed global cache stores each unique package version exactly once by content hash
-- [ ] **PKG-05**: Cache uses symlinks (Unix) or junctions (Windows) to link packages into project `nixe_modules/`
+- [x] **PKG-03**: `nixe.lock` lockfile has deterministic output, integrity hashes (BLAKE3), and lockfile-version field
+- [x] **PKG-04**: Content-addressed global cache stores each unique package version exactly once by content hash
+- [x] **PKG-05**: Cache uses symlinks (Unix) or junctions (Windows) to link packages into project `nixe_modules/`
 - [ ] **PKG-06**: File-based local registry supports package publishing, discovery, and download
 - [x] **PKG-07**: Resolution failure produces human-readable conflict chain explaining why versions are incompatible
 - [ ] **PKG-08**: Import resolution extended: stdlib (highest) → local src/ → nixe_modules/ (lowest priority)
-- [ ] **PKG-09**: Package .tar.zst archive format with metadata (name, version, nixe.toml, source files)
+- [x] **PKG-09**: Package .tar.zst archive format with metadata (name, version, nixe.toml, source files)
 
 ### Developer Experience
 
@@ -250,13 +250,13 @@ Which phases cover which requirements. Updated during roadmap creation.
 | HTTP-04 | Phase 13 | Complete |
 | PKG-01 | Phase 14 | Complete |
 | PKG-02 | Phase 14 | Complete |
-| PKG-03 | Phase 14 | Pending |
-| PKG-04 | Phase 14 | Pending |
-| PKG-05 | Phase 14 | Pending |
+| PKG-03 | Phase 14 | Complete |
+| PKG-04 | Phase 14 | Complete |
+| PKG-05 | Phase 14 | Complete |
 | PKG-06 | Phase 14 | Pending |
 | PKG-07 | Phase 14 | Complete |
 | PKG-08 | Phase 14 | Pending |
-| PKG-09 | Phase 14 | Pending |
+| PKG-09 | Phase 14 | Complete |
 | DX-01 | Phase 15 | Pending |
 | DX-02 | Phase 15 | Pending |
 | DX-03 | Phase 15 | Pending |

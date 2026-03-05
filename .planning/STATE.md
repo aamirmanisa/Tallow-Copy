@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v0.3
 milestone_name: Package Ecosystem + Stdlib Runtime
 status: in-progress
-stopped_at: Completed 14-01-PLAN.md (manifest + resolver)
-last_updated: "2026-03-05T17:51:51Z"
-last_activity: 2026-03-05 — Completed 14-01 manifest parsing + PubGrub resolver
+stopped_at: Completed 14-02-PLAN.md (archive + lockfile + cache)
+last_updated: "2026-03-05T18:17:08Z"
+last_activity: 2026-03-05 — Completed 14-02 archive/lockfile/cache storage layer
 progress:
   total_phases: 7
   completed_phases: 3
   total_plans: 13
-  completed_plans: 11
-  percent: 84
+  completed_plans: 12
+  percent: 92
 ---
 
 # Project State
@@ -21,17 +21,17 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-04)
 
 **Core value:** Privacy, legal compliance, and AI safety enforced at compile time -- not bolted on after.
-**Current focus:** Phase 14 Package Manager Core — manifest + resolver done, lockfile + cache next
+**Current focus:** Phase 14 Package Manager Core — manifest, resolver, archive, lockfile, cache done; registry + imports next
 
 ## Current Position
 
 Milestone: v0.3 Package Ecosystem + Stdlib Runtime
 Phase: 14 of 17 (Package Manager Core)
-Plan: 1 of 3 in current phase
+Plan: 2 of 3 in current phase
 Status: In Progress
-Last activity: 2026-03-05 — Completed 14-01 manifest parsing + PubGrub resolver
+Last activity: 2026-03-05 — Completed 14-02 archive/lockfile/cache storage layer
 
-Progress: [████████░░] 84% (11/13 plans in Phases 11-14)
+Progress: [█████████░] 92% (12/13 plans in Phases 11-14)
 
 ## Performance Metrics
 
@@ -58,6 +58,7 @@ Progress: [████████░░] 84% (11/13 plans in Phases 11-14)
 | Phase 13 P02 | 19min | 2 tasks | 4 files |
 | Phase 13 P03 | 18min | 2 tasks | 5 files |
 | Phase 14 P01 | 5min | 2 tasks | 8 files |
+| Phase 14 P02 | 10min | 2 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -94,6 +95,9 @@ v0.3 research decisions:
 - [Phase 14-01]: PackageRegistry trait + InMemoryRegistry for test isolation; NixeProvider wraps trait for PubGrub
 - [Phase 14-01]: DefaultStringReporter for PubGrub conflict error formatting
 - [Phase 14-01]: Bare version strings treated as caret (Cargo/npm convention)
+- [Phase 14-02]: Custom lockfile format (not TOML) for exact byte control and determinism
+- [Phase 14-02]: 2-char prefix sharding in cache to avoid flat directory scalability issues
+- [Phase 14-02]: Windows junction fallback via cmd mklink /J when symlink_dir needs admin
 
 ### Pending Todos
 
@@ -107,6 +111,6 @@ None.
 
 ## Session Continuity
 
-Last session: 2026-03-05T17:51:51Z
-Stopped at: Completed 14-01-PLAN.md (manifest + resolver)
+Last session: 2026-03-05T18:17:08Z
+Stopped at: Completed 14-02-PLAN.md (archive + lockfile + cache)
 Resume file: None

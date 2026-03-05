@@ -97,10 +97,10 @@ Plans:
   3. `nixe.lock` is deterministic (same input = byte-identical output), contains BLAKE3 integrity hashes, and has a lockfile-version field
   4. Each unique package version is stored exactly once in the global cache by content hash, and linked into the project via symlinks (Unix) or junctions (Windows)
   5. Import resolution follows the priority chain: stdlib (highest) -> local src/ -> nixe_modules/ (lowest)
-**Plans:** 1/3 plans complete
+**Plans:** 2/3 plans complete
 Plans:
 - [x] 14-01-PLAN.md -- Manifest parsing, semver constraints, PubGrub resolver with conflict errors
-- [ ] 14-02-PLAN.md -- Archive format (.tar.zst), deterministic lockfile, content-addressed cache
+- [x] 14-02-PLAN.md -- Archive format (.tar.zst), deterministic lockfile, content-addressed cache
 - [ ] 14-03-PLAN.md -- File-based local registry, import resolution (stdlib > src/ > nixe_modules/)
 
 ### Phase 15: Package Manager CLI
@@ -153,7 +153,7 @@ Plans:
 | 11. Stdlib Dispatch Infrastructure | v0.3 | 2/2 | Complete | 2026-03-05 |
 | 12. Core Stdlib Modules | 5/5 | Complete    | 2026-03-05 | - |
 | 13. Extended Stdlib Modules | v0.3 | Complete    | 2026-03-05 | 2026-03-05 |
-| 14. Package Manager Core | v0.3 | 1/3 | In Progress | - |
+| 14. Package Manager Core | v0.3 | 2/3 | In Progress | - |
 | 15. Package Manager CLI | v0.3 | 0/? | Not started | - |
 | 16. Codegen Stdlib | v0.3 | 0/? | Not started | - |
 | 17. Performance Optimization | v0.3 | 0/? | Not started | - |
