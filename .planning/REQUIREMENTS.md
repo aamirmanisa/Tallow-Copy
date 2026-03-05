@@ -118,9 +118,9 @@ Requirements for v0.3 release. Each maps to roadmap phases.
 - [x] **PKG-03**: `nixe.lock` lockfile has deterministic output, integrity hashes (BLAKE3), and lockfile-version field
 - [x] **PKG-04**: Content-addressed global cache stores each unique package version exactly once by content hash
 - [x] **PKG-05**: Cache uses symlinks (Unix) or junctions (Windows) to link packages into project `nixe_modules/`
-- [ ] **PKG-06**: File-based local registry supports package publishing, discovery, and download
+- [x] **PKG-06**: File-based local registry supports package publishing, discovery, and download
 - [x] **PKG-07**: Resolution failure produces human-readable conflict chain explaining why versions are incompatible
-- [ ] **PKG-08**: Import resolution extended: stdlib (highest) → local src/ → nixe_modules/ (lowest priority)
+- [x] **PKG-08**: Import resolution extended: stdlib (highest) → local src/ → nixe_modules/ (lowest priority)
 - [x] **PKG-09**: Package .tar.zst archive format with metadata (name, version, nixe.toml, source files)
 
 ### Developer Experience
@@ -253,9 +253,9 @@ Which phases cover which requirements. Updated during roadmap creation.
 | PKG-03 | Phase 14 | Complete |
 | PKG-04 | Phase 14 | Complete |
 | PKG-05 | Phase 14 | Complete |
-| PKG-06 | Phase 14 | Pending |
+| PKG-06 | Phase 14 | Complete |
 | PKG-07 | Phase 14 | Complete |
-| PKG-08 | Phase 14 | Pending |
+| PKG-08 | Phase 14 | Complete |
 | PKG-09 | Phase 14 | Complete |
 | DX-01 | Phase 15 | Pending |
 | DX-02 | Phase 15 | Pending |

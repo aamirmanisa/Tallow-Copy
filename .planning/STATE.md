@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v0.3
 milestone_name: Package Ecosystem + Stdlib Runtime
 status: in-progress
-stopped_at: Completed 14-02-PLAN.md (archive + lockfile + cache)
-last_updated: "2026-03-05T18:17:08Z"
-last_activity: 2026-03-05 — Completed 14-02 archive/lockfile/cache storage layer
+stopped_at: Completed 14-03-PLAN.md (local registry + import resolution)
+last_updated: "2026-03-05T18:35:16Z"
+last_activity: 2026-03-05 — Completed Phase 14 Package Manager Core (all 3 plans)
 progress:
   total_phases: 7
-  completed_phases: 3
+  completed_phases: 4
   total_plans: 13
-  completed_plans: 12
-  percent: 92
+  completed_plans: 13
+  percent: 100
 ---
 
 # Project State
@@ -21,17 +21,17 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-04)
 
 **Core value:** Privacy, legal compliance, and AI safety enforced at compile time -- not bolted on after.
-**Current focus:** Phase 14 Package Manager Core — manifest, resolver, archive, lockfile, cache done; registry + imports next
+**Current focus:** Phase 14 Package Manager Core COMPLETE — ready for Phase 15 Package Manager CLI
 
 ## Current Position
 
 Milestone: v0.3 Package Ecosystem + Stdlib Runtime
-Phase: 14 of 17 (Package Manager Core)
-Plan: 2 of 3 in current phase
-Status: In Progress
-Last activity: 2026-03-05 — Completed 14-02 archive/lockfile/cache storage layer
+Phase: 14 of 17 (Package Manager Core) -- COMPLETE
+Plan: 3 of 3 in current phase
+Status: Phase 14 Complete
+Last activity: 2026-03-05 — Completed Phase 14 (all 3 plans: manifest+resolver, archive+lockfile+cache, registry+imports)
 
-Progress: [█████████░] 92% (12/13 plans in Phases 11-14)
+Progress: [██████████] 100% (13/13 plans in Phases 11-14)
 
 ## Performance Metrics
 
@@ -59,6 +59,7 @@ Progress: [█████████░] 92% (12/13 plans in Phases 11-14)
 | Phase 13 P03 | 18min | 2 tasks | 5 files |
 | Phase 14 P01 | 5min | 2 tasks | 8 files |
 | Phase 14 P02 | 10min | 2 tasks | 8 files |
+| Phase 14 P03 | 13min | 2 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -98,6 +99,10 @@ v0.3 research decisions:
 - [Phase 14-02]: Custom lockfile format (not TOML) for exact byte control and determinism
 - [Phase 14-02]: 2-char prefix sharding in cache to avoid flat directory scalability issues
 - [Phase 14-02]: Windows junction fallback via cmd mklink /J when symlink_dir needs admin
+- [Phase 14-03]: Registry stores metadata.json per version with BTreeMap deps for deterministic JSON
+- [Phase 14-03]: ImportSource enum for clean three-tier import resolution dispatch
+- [Phase 14-03]: 24 stdlib module names in is_stdlib_module() guarantee priority over nixe_modules
+- [Phase 14-03]: Project root discovered by walking up from source file to find nixe.toml
 
 ### Pending Todos
 
@@ -111,6 +116,6 @@ None.
 
 ## Session Continuity
 
-Last session: 2026-03-05T18:17:08Z
-Stopped at: Completed 14-02-PLAN.md (archive + lockfile + cache)
+Last session: 2026-03-05T18:35:16Z
+Stopped at: Completed 14-03-PLAN.md (local registry + import resolution) — Phase 14 COMPLETE
 Resume file: None
