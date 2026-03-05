@@ -159,7 +159,9 @@ fn backward_compat_log_info_still_works() {
         }
         "#,
     );
-    assert_eq!(output, vec!["[INFO] test message"]);
+    assert_eq!(output.len(), 1);
+    assert!(output[0].starts_with("[INFO] ["), "should have structured format: {}", output[0]);
+    assert!(output[0].ends_with("] test message"), "should end with message: {}", output[0]);
 }
 
 #[test]

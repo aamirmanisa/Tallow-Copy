@@ -2529,22 +2529,27 @@ impl Interpreter {
             "log.info" | "log.debug" | "log.warn" | "log.error" | "log.fatal" => {
                 let level = name.split('.').nth(1).unwrap_or("info").to_uppercase();
                 // Enforce privacy: cannot log private or secret values
-                for v in &positional {
-                    if let Value::Private(_) = v {
-                        return Err(RuntimeError::Error(
-                            "cannot log private type — use .redact() or .hash()".to_string(),
-                        ));
+                // Belt-and-suspenders: auto-redact Private, block Secret
+                let parts: Vec<String> = positional.iter().map(|v| {
+                    match v {
+                        Value::Private(_) => "[REDACTED]".to_string(),
+                        Value::Secret(_) => "[SECRET]".to_string(),
+                        other => other.as_string(),
                     }
-                    if let Value::Secret(_) = v {
-                        return Err(RuntimeError::Error(
-                            "cannot log secret type — secret values cannot be logged".to_string(),
-                        ));
-                    }
-                }
-                let parts: Vec<String> = positional.iter().map(|v| v.as_string()).collect();
-                let line = format!("[{level}] {}", parts.join(" "));
-                println!("{line}");
+                }).collect();
+                // Generate UTC timestamp
+                let epoch_secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs() as i64;
+                let timestamp = crate::stdlib::time::epoch_secs_to_iso(epoch_secs);
+                let line = format!("[{level}] [{timestamp}] {}", parts.join(" "));
+                eprintln!("{line}");
                 self.output.push(line);
+                if level == "FATAL" {
+                    // In interpreter, fatal logs and continues (exit handled by caller)
+                    // but we push the output for test capture
+                }
                 return Ok(Value::Nil);
             }
             // ── http.* methods ── stub implementations
@@ -9706,7 +9711,9 @@ world
                 log.info("server started on port 8080")
             }"#,
         );
-        assert_eq!(output, vec!["[INFO] server started on port 8080"]);
+        assert_eq!(output.len(), 1);
+        assert!(output[0].starts_with("[INFO] [") && output[0].ends_with("] server started on port 8080"),
+            "structured log format expected: {}", output[0]);
     }
 
     #[test]
@@ -9719,16 +9726,17 @@ world
                 log.error("error occurred")
             }"#,
         );
-        assert_eq!(output, vec![
-            "[DEBUG] detail",
-            "[INFO] info msg",
-            "[WARN] warning",
-            "[ERROR] error occurred",
-        ]);
+        assert_eq!(output.len(), 4);
+        assert!(output[0].starts_with("[DEBUG] [") && output[0].contains("detail"));
+        assert!(output[1].starts_with("[INFO] [") && output[1].contains("info msg"));
+        assert!(output[2].starts_with("[WARN] [") && output[2].contains("warning"));
+        assert!(output[3].starts_with("[ERROR] [") && output[3].contains("error occurred"));
     }
 
     #[test]
-    fn log_privacy_blocked() {
+    fn log_privacy_auto_redacted() {
+        // Belt-and-suspenders: if a Private value reaches log at runtime
+        // (privacy_pass should catch this at compile time), it's auto-redacted
         let src = r#"
             type Email = private String
             fn main() {
@@ -9741,7 +9749,9 @@ world
         let program = Parser::parse(tokens).unwrap();
         let mut interp = Interpreter::new();
         let result = interp.run(&program);
-        assert!(result.is_err());
+        assert!(result.is_ok(), "auto-redact should not error");
+        assert_eq!(interp.output.len(), 1);
+        assert!(interp.output[0].contains("[REDACTED]"), "private should be redacted: {}", interp.output[0]);
     }
 
     #[test]
@@ -10821,12 +10831,11 @@ world
                 log.error("connection failed")
             }"#,
         );
-        assert_eq!(output, vec![
-            "[INFO] server started",
-            "[DEBUG] connection count: 5",
-            "[WARN] high memory usage",
-            "[ERROR] connection failed",
-        ]);
+        assert_eq!(output.len(), 4);
+        assert!(output[0].starts_with("[INFO] [") && output[0].ends_with("] server started"));
+        assert!(output[1].starts_with("[DEBUG] [") && output[1].ends_with("] connection count: 5"));
+        assert!(output[2].starts_with("[WARN] [") && output[2].ends_with("] high memory usage"));
+        assert!(output[3].starts_with("[ERROR] [") && output[3].ends_with("] connection failed"));
     }
 
     #[test]

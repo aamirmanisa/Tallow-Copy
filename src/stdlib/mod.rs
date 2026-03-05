@@ -115,13 +115,13 @@ mod tests {
             ("fs", "rename"),
             ("fs", "stat"),
             // rand.bytes and rand.u64 are now implemented (Phase 12-02)
+            // time.sleep/parse/format are now implemented (Phase 12-03)
             ("crypto", "hash"),
             ("crypto", "encrypt"),
             ("net", "connect"),
             ("net", "listen"),
             ("regex", "new"),
             ("compress", "zstd"),
-            ("time", "sleep"),
             ("process", "spawn"),
             ("http", "server"),
             // json.to_string is now implemented (Phase 12-04)
@@ -152,7 +152,7 @@ mod tests {
         let inline = [
             ("fs", "exists"),
             ("math", "sqrt"),
-            ("time", "now"),
+            // time.now now intercepted by stdlib (Phase 12-03, returns millis)
             ("env", "get"),
             ("log", "info"),
             ("json", "parse"),
