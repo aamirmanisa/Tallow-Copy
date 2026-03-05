@@ -35,7 +35,7 @@
 - [x] **Phase 14: Package Manager Core** - Manifest, resolver, lockfile, content-addressed cache, local registry (3/3 plans complete)
 - [x] **Phase 15: Package Manager CLI** - User-facing commands (add, remove, update, install) and auto-install on run (2/2 plans complete)
 - [x] **Phase 16: Codegen Stdlib** - FFI shim layer so compiled binaries can call stdlib functions (2/2 plans complete)
-- [ ] **Phase 17: Performance Optimization** - Hit performance targets, binary size audit, polish (2/2 plans complete)
+- [x] **Phase 17: Performance Optimization** - Hit performance targets, binary size audit, polish (2/2 plans complete)
 
 ## Phase Details
 

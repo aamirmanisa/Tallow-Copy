@@ -21,7 +21,7 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-04)
 
 **Core value:** Privacy, legal compliance, and AI safety enforced at compile time -- not bolted on after.
-**Current focus:** Phase 16 Codegen Stdlib — COMPLETE (both plans done)
+**Current focus:** Phase 17 Performance Optimization — COMPLETE (both plans done)
 
 ## Current Position
 
@@ -64,6 +64,7 @@ Progress: [██████████] 100% (19/19 plans in Phases 11-17)
 | Phase 15 P02 | 7min | 2 tasks | 3 files |
 | Phase 16 P01 | 7min | 2 tasks | 2 files |
 | Phase 16 P02 | 5min | 2 tasks | 2 files |
+| Phase 17 P01 | 10min | 2 tasks | 1 files |
 | Phase 17 P02 | 9min | 2 tasks | 2 files |
 
 ## Accumulated Context
@@ -119,6 +120,8 @@ v0.3 research decisions:
 - [Phase 16-02]: fs.read_file uses fopen+fseek+ftell+fread with null-check phi for graceful failure
 - [Phase 16-02]: fs.exists uses _access(path, 0) on Windows returning I1 bool
 - [Phase 16-02]: Parity test optional clang compilation — runs full binary comparison only if clang on PATH
+- [Phase 17-01]: Release binary 11.61MB under 12MB target; no Cargo.toml changes needed
+- [Phase 17-01]: 100ms test bound for startup benchmark (debug mode ~1.1ms; release sub-1ms)
 - [Phase 17-02]: Batch Windows junctions via single .bat script instead of 50 cmd processes — 47% warm install improvement
 - [Phase 17-02]: Generous 500ms warm install test bound for CI variance; actual ~376ms
 

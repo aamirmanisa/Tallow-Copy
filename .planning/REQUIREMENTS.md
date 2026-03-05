@@ -142,8 +142,8 @@ Requirements for v0.3 release. Each maps to roadmap phases.
 
 - [x] **PERF-01**: Cold install (50 deps, empty cache) completes in <2 seconds
 - [x] **PERF-02**: Warm install (50 deps, populated cache) completes in <100ms
-- [ ] **PERF-03**: Script startup with stdlib imports remains <1ms
-- [ ] **PERF-04**: Release binary stays under 12MB with all new dependencies
+- [x] **PERF-03**: Script startup with stdlib imports remains <1ms
+- [x] **PERF-04**: Release binary stays under 12MB with all new dependencies
 
 ## v0.4 Requirements (Deferred)
 
@@ -268,8 +268,8 @@ Which phases cover which requirements. Updated during roadmap creation.
 | CODEGEN-03 | Phase 16 | Complete |
 | PERF-01 | Phase 17 | Complete |
 | PERF-02 | Phase 17 | Complete |
-| PERF-03 | Phase 17 | Pending |
-| PERF-04 | Phase 17 | Pending |
+| PERF-03 | Phase 17 | Complete |
+| PERF-04 | Phase 17 | Complete |
 
 **Coverage:**
 - v0.3 requirements: 84 total
