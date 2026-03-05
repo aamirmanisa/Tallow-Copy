@@ -110,7 +110,7 @@ fn process_spawn(args: Vec<Value>) -> StdlibResult {
 fn child_wait(pid: u32) -> StdlibResult {
     let mut map = CHILD_PROCESSES.lock().unwrap();
     match map.remove(&pid) {
-        Some(mut child) => match child.wait_with_output() {
+        Some(child) => match child.wait_with_output() {
             Ok(output) => {
                 let stdout = String::from_utf8_lossy(&output.stdout).to_string();
                 let stderr = String::from_utf8_lossy(&output.stderr).to_string();

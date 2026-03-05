@@ -22674,4 +22674,82 @@ world
         "#);
         assert_eq!(output, vec!["child got: hello"]);
     }
+
+    // ── Phase 13: regex real pattern matching tests ─────────────────
+
+    #[test]
+    fn regex_real_pattern_matching() {
+        // \\d+ in Nixe source becomes \d+ regex pattern — proves real regex, not string contains
+        let (_, output) = run(r#"
+            fn main() {
+                print(regex.is_match("\\d+", "abc123"))
+                print(regex.is_match("\\d+", "abc"))
+            }
+        "#);
+        assert_eq!(output, vec!["true", "false"]);
+    }
+
+    #[test]
+    fn regex_find_returns_match_struct_with_position() {
+        let (_, output) = run(r#"
+            fn main() {
+                let m = regex.find("\\d+", "hello 42 world")
+                print(m.matched)
+                print(m.start)
+                print(m.end)
+            }
+        "#);
+        assert_eq!(output, vec!["42", "6", "8"]);
+    }
+
+    #[test]
+    fn regex_replace_with_pattern() {
+        let (_, output) = run(r#"
+            fn main() {
+                let result = regex.replace("\\d+", "hello 42 world", "NUM")
+                print(result)
+            }
+        "#);
+        assert_eq!(output, vec!["hello NUM world"]);
+    }
+
+    #[test]
+    fn regex_new_creates_struct() {
+        let (_, output) = run(r#"
+            fn main() {
+                let re = regex.new("\\d+")
+                print(re.pattern)
+            }
+        "#);
+        assert_eq!(output, vec![r"\d+"]);
+    }
+
+    #[test]
+    fn regex_find_nil_on_no_match() {
+        let (_, output) = run(r#"
+            fn main() {
+                let m = regex.find("\\d+", "no digits here")
+                print(m)
+            }
+        "#);
+        assert_eq!(output, vec!["nil"]);
+    }
+
+    // ── Phase 13: process module tests ──────────────────────────────
+
+    #[test]
+    fn process_pid_returns_integer() {
+        let (_, output) = run(r#"
+            fn main() {
+                let pid = process.pid()
+                // pid should be a positive integer
+                if pid > 0 {
+                    print("ok")
+                } else {
+                    print("fail")
+                }
+            }
+        "#);
+        assert_eq!(output, vec!["ok"]);
+    }
 }

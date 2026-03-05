@@ -143,6 +143,11 @@ impl<'a> AgentPass<'a> {
             self.check_no_spawn_calls(&f.body, &info);
         }
 
+        // E0306: can_execute: false but function calls process.exec/spawn
+        if !info.can_execute {
+            self.check_no_execute_calls(&f.body, &info);
+        }
+
         // E0304: can_execute: true is dangerous — warn
         if info.can_execute {
             self.diags.push(Diagnostic::warning(
@@ -514,6 +519,128 @@ impl<'a> AgentPass<'a> {
             _ => {}
         }
     }
+
+    // ── can_execute check ─────────────────────────────────────────────────
+
+    fn check_no_execute_calls(&mut self, block: &Block, _info: &AgentInfo) {
+        for stmt in &block.stmts {
+            self.check_stmt_no_execute(stmt);
+        }
+    }
+
+    fn check_stmt_no_execute(&mut self, stmt: &Stmt) {
+        match &stmt.kind {
+            StmtKind::Expr { expr } => self.check_expr_no_execute(expr),
+            StmtKind::Let { value, .. } | StmtKind::Var { value, .. } | StmtKind::LetDestructure { value, .. } => {
+                self.check_expr_no_execute(value)
+            }
+            StmtKind::Return(Some(e)) | StmtKind::Bail(e) => self.check_expr_no_execute(e),
+            StmtKind::Return(None) => {}
+            StmtKind::For { iter, body, .. } => {
+                self.check_expr_no_execute(iter);
+                for s in &body.stmts {
+                    self.check_stmt_no_execute(s);
+                }
+            }
+            StmtKind::While { condition, body } => {
+                self.check_expr_no_execute(condition);
+                for s in &body.stmts {
+                    self.check_stmt_no_execute(s);
+                }
+            }
+            StmtKind::WhileLet { expr, body, .. } => {
+                self.check_expr_no_execute(expr);
+                for s in &body.stmts {
+                    self.check_stmt_no_execute(s);
+                }
+            }
+            StmtKind::Loop { body } => {
+                for s in &body.stmts {
+                    self.check_stmt_no_execute(s);
+                }
+            }
+            StmtKind::Break | StmtKind::Continue => {}
+        }
+    }
+
+    fn check_expr_no_execute(&mut self, expr: &Expr) {
+        match &expr.kind {
+            ExprKind::Call { callee, args } => {
+                if let ExprKind::Ident(name) = &callee.kind {
+                    if is_execute_function(name) {
+                        self.diags.push(Diagnostic::error(
+                            "E0306",
+                            format!("@agent_task with can_execute: false cannot call `{name}`"),
+                            expr.span,
+                        ));
+                    }
+                }
+                for arg in args {
+                    self.check_expr_no_execute(&arg.value);
+                }
+            }
+            ExprKind::MethodCall { object, method, args } => {
+                if is_execute_method_call(object, method) {
+                    self.diags.push(Diagnostic::error(
+                        "E0306",
+                        format!("@agent_task with can_execute: false cannot call `process.{method}()`"),
+                        expr.span,
+                    ));
+                }
+                self.check_expr_no_execute(object);
+                for arg in args {
+                    self.check_expr_no_execute(&arg.value);
+                }
+            }
+            ExprKind::Binary { left, right, .. } => {
+                self.check_expr_no_execute(left);
+                self.check_expr_no_execute(right);
+            }
+            ExprKind::If { condition, then_block, else_branch } => {
+                self.check_expr_no_execute(condition);
+                for s in &then_block.stmts {
+                    self.check_stmt_no_execute(s);
+                }
+                if let Some(eb) = else_branch {
+                    match eb {
+                        ElseBranch::Block(b) => {
+                            for s in &b.stmts {
+                                self.check_stmt_no_execute(s);
+                            }
+                        }
+                        ElseBranch::ElseIf(e) => self.check_expr_no_execute(e),
+                    }
+                }
+            }
+            ExprKind::IfLet { expr, then_block, else_branch, .. } => {
+                self.check_expr_no_execute(expr);
+                for s in &then_block.stmts {
+                    self.check_stmt_no_execute(s);
+                }
+                if let Some(eb) = else_branch {
+                    match eb {
+                        ElseBranch::Block(b) => {
+                            for s in &b.stmts {
+                                self.check_stmt_no_execute(s);
+                            }
+                        }
+                        ElseBranch::ElseIf(e) => self.check_expr_no_execute(e),
+                    }
+                }
+            }
+            ExprKind::Block(b) => {
+                for s in &b.stmts {
+                    self.check_stmt_no_execute(s);
+                }
+            }
+            ExprKind::Closure { body, .. } => {
+                for s in body {
+                    self.check_stmt_no_execute(s);
+                }
+            }
+            _ => {}
+        }
+    }
 }
 
 // ── Permission classification ───────────────────────────────────────────────
@@ -546,6 +673,24 @@ fn is_spawn_function(name: &str) -> bool {
 
 fn is_spawn_method(method: &str) -> bool {
     matches!(method, "spawn" | "parallel_map" | "await_all")
+}
+
+fn is_execute_function(name: &str) -> bool {
+    matches!(
+        name,
+        "process.exec" | "process.run" | "process.spawn"
+    )
+}
+
+/// Returns true if this is a process execution method on a `process` object.
+/// We check both the method name AND the object to avoid false positives
+/// (e.g., some_object.exec() that isn't process-related).
+fn is_execute_method_call(object: &Expr, method: &str) -> bool {
+    if !matches!(method, "exec" | "run" | "spawn") {
+        return false;
+    }
+    // Check if the object is the `process` identifier
+    matches!(&object.kind, ExprKind::Ident(name) if name == "process")
 }
 
 // ── Tests ────────────────────────────────────────────────────────────────────
@@ -1314,5 +1459,65 @@ mod tests {
             fn handler() -> String { "ok" }
         "#);
         assert_eq!(diags.error_count(), 0, "llm_policy: .tee_required should be accepted");
+    }
+
+    // ── E0306 can_execute checks ─────────────────────────────────────
+
+    #[test]
+    fn agent_no_execute_blocks_process_exec() {
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 30.seconds)
+            fn runner() -> String {
+                let result = process.exec("ls")
+                "done"
+            }
+        "#);
+        assert!(diags.has_errors());
+        assert!(diags.items.iter().any(|d| d.code == "E0306"),
+            "should emit E0306 for process.exec without can_execute");
+    }
+
+    #[test]
+    fn agent_no_execute_blocks_process_spawn() {
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 30.seconds)
+            fn runner() -> String {
+                let handle = process.spawn("ls")
+                "done"
+            }
+        "#);
+        assert!(diags.has_errors());
+        assert!(diags.items.iter().any(|d| d.code == "E0306"),
+            "should emit E0306 for process.spawn without can_execute");
+    }
+
+    #[test]
+    fn agent_no_execute_blocks_process_run() {
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 30.seconds)
+            fn runner() -> String {
+                let result = process.run("ls")
+                "done"
+            }
+        "#);
+        assert!(diags.has_errors());
+        assert!(diags.items.iter().any(|d| d.code == "E0306"),
+            "should emit E0306 for process.run without can_execute");
+    }
+
+    #[test]
+    fn agent_with_execute_allows_process_exec() {
+        let diags = check(r#"
+            @agent_task(id: task_id, timeout: 30.seconds, can_execute: true)
+            fn runner() -> String {
+                let result = process.exec("ls")
+                "done"
+            }
+        "#);
+        // No E0306 errors — but W0304 warning should still fire
+        assert!(!diags.items.iter().any(|d| d.code == "E0306"),
+            "should NOT emit E0306 when can_execute: true");
+        assert!(diags.items.iter().any(|d| d.code == "W0304"),
+            "should still emit W0304 warning for can_execute: true");
     }
 }
