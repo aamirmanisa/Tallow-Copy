@@ -44,17 +44,17 @@ Requirements for v0.3 release. Each maps to roadmap phases.
 
 ### Environment (nixe.env)
 
-- [ ] **ENV-01**: `env.get(name)` reads environment variable, returns nil if not set
-- [ ] **ENV-02**: `env.set(name, value)` sets environment variable for current process
-- [ ] **ENV-03**: `env.all()` returns all environment variables as Map<String, String>
-- [ ] **ENV-04**: `env.cwd()` returns current working directory path
-- [ ] **ENV-05**: `env.home()` returns user home directory path
-- [ ] **ENV-06**: `env.args()` returns command-line arguments as array of strings
+- [x] **ENV-01**: `env.get(name)` reads environment variable, returns nil if not set
+- [x] **ENV-02**: `env.set(name, value)` sets environment variable for current process
+- [x] **ENV-03**: `env.all()` returns all environment variables as Map<String, String>
+- [x] **ENV-04**: `env.cwd()` returns current working directory path
+- [x] **ENV-05**: `env.home()` returns user home directory path
+- [x] **ENV-06**: `env.args()` returns command-line arguments as array of strings
 
 ### Math (nixe.math)
 
-- [ ] **MATH-01**: Math functions available: sin, cos, tan, sqrt, pow, abs, floor, ceil, round, min, max, log, log2, log10
-- [ ] **MATH-02**: Math constants available: PI, E, TAU, INFINITY, NAN
+- [x] **MATH-01**: Math functions available: sin, cos, tan, sqrt, pow, abs, floor, ceil, round, min, max, log, log2, log10
+- [x] **MATH-02**: Math constants available: PI, E, TAU, INFINITY, NAN
 
 ### Random (nixe.rand)
 
@@ -209,14 +209,14 @@ Which phases cover which requirements. Updated during roadmap creation.
 | TIME-02 | Phase 12 | Pending |
 | TIME-03 | Phase 12 | Pending |
 | TIME-04 | Phase 12 | Pending |
-| ENV-01 | Phase 12 | Pending |
-| ENV-02 | Phase 12 | Pending |
-| ENV-03 | Phase 12 | Pending |
-| ENV-04 | Phase 12 | Pending |
-| ENV-05 | Phase 12 | Pending |
-| ENV-06 | Phase 12 | Pending |
-| MATH-01 | Phase 12 | Pending |
-| MATH-02 | Phase 12 | Pending |
+| ENV-01 | Phase 12 | Complete |
+| ENV-02 | Phase 12 | Complete |
+| ENV-03 | Phase 12 | Complete |
+| ENV-04 | Phase 12 | Complete |
+| ENV-05 | Phase 12 | Complete |
+| ENV-06 | Phase 12 | Complete |
+| MATH-01 | Phase 12 | Complete |
+| MATH-02 | Phase 12 | Complete |
 | RAND-01 | Phase 12 | Pending |
 | RAND-02 | Phase 12 | Pending |
 | RAND-03 | Phase 12 | Pending |
