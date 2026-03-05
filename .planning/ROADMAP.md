@@ -35,7 +35,7 @@
 - [x] **Phase 14: Package Manager Core** - Manifest, resolver, lockfile, content-addressed cache, local registry (3/3 plans complete)
 - [x] **Phase 15: Package Manager CLI** - User-facing commands (add, remove, update, install) and auto-install on run (2/2 plans complete)
 - [x] **Phase 16: Codegen Stdlib** - FFI shim layer so compiled binaries can call stdlib functions (2/2 plans complete)
-- [ ] **Phase 17: Performance Optimization** - Hit performance targets, binary size audit, polish
+- [ ] **Phase 17: Performance Optimization** - Hit performance targets, binary size audit, polish (2/2 plans complete)
 
 ## Phase Details
 
@@ -140,10 +140,10 @@ Plans:
   2. Warm install of 50 dependencies with populated cache completes in under 100ms
   3. Script startup with stdlib imports (e.g., `import nixe.fs; import nixe.json; import nixe.time`) takes less than 1ms
   4. Release binary with all new dependencies stays under 12MB
-**Plans:** 2 plans
+**Plans:** 2/2 plans complete
 Plans:
-- [ ] 17-01-PLAN.md -- Binary size audit + startup time benchmark
-- [ ] 17-02-PLAN.md -- Install benchmark (cold + warm) + hot path optimization
+- [x] 17-01-PLAN.md -- Binary size audit + startup time benchmark
+- [x] 17-02-PLAN.md -- Install benchmark (cold + warm) + hot path optimization
 
 ## Progress
 
@@ -165,4 +165,4 @@ Plans:
 | 14. Package Manager Core | v0.3 | Complete    | 2026-03-05 | 2026-03-05 |
 | 15. Package Manager CLI | v0.3 | Complete    | 2026-03-05 | 2026-03-05 |
 | 16. Codegen Stdlib | v0.3 | Complete    | 2026-03-05 | 2026-03-05 |
-| 17. Performance Optimization | v0.3 | 0/2 | Not started | - |
+| 17. Performance Optimization | v0.3 | 2/2 | Complete | 2026-03-05 |

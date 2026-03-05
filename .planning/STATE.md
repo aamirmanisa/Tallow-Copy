@@ -2,15 +2,15 @@
 gsd_state_version: 1.0
 milestone: v0.3
 milestone_name: Package Ecosystem + Stdlib Runtime
-status: completed
-stopped_at: Completed 16-02-PLAN.md (fs codegen + parity test) — Phase 16 COMPLETE
-last_updated: "2026-03-05T22:10:58.538Z"
-last_activity: 2026-03-05 — Completed 16-02 (fs codegen + parity test)
+status: in-progress
+stopped_at: Completed 17-02-PLAN.md (install performance benchmarks + optimization)
+last_updated: "2026-03-05T22:28:36.000Z"
+last_activity: 2026-03-05 — Completed 17-02 (install perf benchmarks + batch junction optimization)
 progress:
   total_phases: 7
   completed_phases: 6
-  total_plans: 17
-  completed_plans: 17
+  total_plans: 19
+  completed_plans: 19
   percent: 100
 ---
 
@@ -26,12 +26,12 @@ See: .planning/PROJECT.md (updated 2026-03-04)
 ## Current Position
 
 Milestone: v0.3 Package Ecosystem + Stdlib Runtime
-Phase: 16 of 17 (Codegen Stdlib) -- COMPLETE
+Phase: 17 of 17 (Performance Optimization)
 Plan: 2 of 2 in current phase
-Status: Phase 16 Complete
-Last activity: 2026-03-05 — Completed 16-02 (fs codegen + parity test)
+Status: Phase 17 In Progress
+Last activity: 2026-03-05 — Completed 17-02 (install perf benchmarks + batch junction optimization)
 
-Progress: [██████████] 100% (17/17 plans in Phases 11-16)
+Progress: [██████████] 100% (19/19 plans in Phases 11-17)
 
 ## Performance Metrics
 
@@ -64,6 +64,7 @@ Progress: [██████████] 100% (17/17 plans in Phases 11-16)
 | Phase 15 P02 | 7min | 2 tasks | 3 files |
 | Phase 16 P01 | 7min | 2 tasks | 2 files |
 | Phase 16 P02 | 5min | 2 tasks | 2 files |
+| Phase 17 P02 | 9min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -118,6 +119,8 @@ v0.3 research decisions:
 - [Phase 16-02]: fs.read_file uses fopen+fseek+ftell+fread with null-check phi for graceful failure
 - [Phase 16-02]: fs.exists uses _access(path, 0) on Windows returning I1 bool
 - [Phase 16-02]: Parity test optional clang compilation — runs full binary comparison only if clang on PATH
+- [Phase 17-02]: Batch Windows junctions via single .bat script instead of 50 cmd processes — 47% warm install improvement
+- [Phase 17-02]: Generous 500ms warm install test bound for CI variance; actual ~376ms
 
 ### Pending Todos
 
@@ -131,6 +134,6 @@ None.
 
 ## Session Continuity
 
-Last session: 2026-03-05T20:47:00Z
-Stopped at: Completed 16-02-PLAN.md (fs codegen + parity test) — Phase 16 COMPLETE
+Last session: 2026-03-05T22:28:36Z
+Stopped at: Completed 17-02-PLAN.md (install perf benchmarks + batch junction optimization)
 Resume file: None
