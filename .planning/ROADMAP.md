@@ -50,8 +50,8 @@
   4. Privacy pass catches attempts to leak private/secret types through module-qualified stdlib calls (e.g., `fs.write_file(path, secret_value)` is a compile error)
 **Plans:** 2/2 plans complete
 Plans:
-- [ ] 11-01-PLAN.md -- Create stdlib dispatch router and 14 skeleton module files
-- [ ] 11-02-PLAN.md -- Wire interpreter dispatch hook, extend typeck and privacy pass
+- [x] 11-01-PLAN.md -- Create stdlib dispatch router and 14 skeleton module files
+- [x] 11-02-PLAN.md -- Wire interpreter dispatch hook, extend typeck and privacy pass
 
 ### Phase 12: Core Stdlib Modules
 **Goal**: Users can perform filesystem, JSON, time, environment, math, random, logging, and URL operations using real runtime implementations
@@ -63,7 +63,13 @@ Plans:
   3. A Nixe program can get the current time, sleep for a duration, and format/parse ISO 8601 timestamps
   4. A Nixe program can read/set environment variables, get the working directory, home directory, and command-line arguments
   5. Math functions (sin, cos, sqrt, pow, abs, floor, ceil, round, min, max) and constants (PI, E) return correct values; rand generates cryptographically secure bytes, integers, UUIDs, and tokens; log outputs structured messages with automatic privacy redaction; URL parse/encode/decode work correctly
-**Plans**: TBD
+**Plans:** 5 plans
+Plans:
+- [ ] 12-01-PLAN.md -- Implement math stubs (tan, round, log2, log10, tau, infinity, nan) and env stubs (set, all)
+- [ ] 12-02-PLAN.md -- Implement rand module (bytes, u64, range, uuid, token) and verify url completeness
+- [ ] 12-03-PLAN.md -- Implement time stubs (sleep, parse, format), upgrade time.now to millis, structured log output
+- [ ] 12-04-PLAN.md -- Implement json.to_string, verify JSON typed access (field access, array indexing)
+- [ ] 12-05-PLAN.md -- Implement fs stubs (read_file, write_file, rename, stat, temp_file), Windows path handling
 
 ### Phase 13: Extended Stdlib Modules
 **Goal**: Users can run shell commands, use regex, perform real cryptographic operations, compress/decompress data, and serve HTTP
@@ -136,8 +142,8 @@ Plans:
 | 8. Agent Replication & Communication | v0.2 | 2/2 | Complete | 2026-03-04 |
 | 9. Agent Intelligence | v0.2 | 3/3 | Complete | 2026-03-04 |
 | 10. Agent Production | v0.2 | 3/3 | Complete | 2026-03-04 |
-| 11. Stdlib Dispatch Infrastructure | 2/2 | Complete    | 2026-03-05 | - |
-| 12. Core Stdlib Modules | v0.3 | 0/? | Not started | - |
+| 11. Stdlib Dispatch Infrastructure | v0.3 | 2/2 | Complete | 2026-03-05 |
+| 12. Core Stdlib Modules | v0.3 | 0/5 | Not started | - |
 | 13. Extended Stdlib Modules | v0.3 | 0/? | Not started | - |
 | 14. Package Manager Core | v0.3 | 0/? | Not started | - |
 | 15. Package Manager CLI | v0.3 | 0/? | Not started | - |
