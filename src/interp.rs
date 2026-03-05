@@ -990,6 +990,9 @@ impl Interpreter {
                                 "db" => Ok(Value::String("__module_db__".to_string())),
                                 "sync" => Ok(Value::String("__module_sync__".to_string())),
                                 "process" => Ok(Value::String("__module_process__".to_string())),
+                                "rand" => Ok(Value::String("__module_rand__".to_string())),
+                                "net" => Ok(Value::String("__module_net__".to_string())),
+                                "crypto" => Ok(Value::String("__module_crypto__".to_string())),
                                 _ => Err(RuntimeError::UndefinedVar(name.clone())),
                             }
                         }
