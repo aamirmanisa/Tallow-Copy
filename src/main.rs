@@ -102,6 +102,29 @@ enum Command {
         #[command(subcommand)]
         action: BrowserAction,
     },
+    /// Add a dependency to nixe.toml
+    Add {
+        /// Package name
+        #[arg()]
+        package: String,
+        /// Version requirement (e.g. "^1.0", "~2.3", defaults to latest or "*")
+        #[arg(long)]
+        version: Option<String>,
+    },
+    /// Remove a dependency from nixe.toml
+    Remove {
+        /// Package name to remove
+        #[arg()]
+        package: String,
+    },
+    /// Update all dependencies to latest compatible versions
+    Update,
+    /// Install dependencies from nixe.lock
+    Install {
+        /// Work without network, using only cached packages
+        #[arg(long)]
+        offline: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -165,6 +188,30 @@ fn real_main() -> anyhow::Result<()> {
         }
         Command::Version => {
             println!("nixe {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        Command::Add { ref package, ref version } => {
+            let project_dir = nixe::pkg::cli::find_project_root(&std::env::current_dir()?)?;
+            let registry_path = nixe::pkg::cli::default_registry_path();
+            nixe::pkg::cli::pkg_add(package, version.as_deref(), &project_dir, &registry_path)?;
+            return Ok(());
+        }
+        Command::Remove { ref package } => {
+            let project_dir = nixe::pkg::cli::find_project_root(&std::env::current_dir()?)?;
+            let registry_path = nixe::pkg::cli::default_registry_path();
+            nixe::pkg::cli::pkg_remove(package, &project_dir, &registry_path)?;
+            return Ok(());
+        }
+        Command::Update => {
+            let project_dir = nixe::pkg::cli::find_project_root(&std::env::current_dir()?)?;
+            let registry_path = nixe::pkg::cli::default_registry_path();
+            nixe::pkg::cli::pkg_update(&project_dir, &registry_path)?;
+            return Ok(());
+        }
+        Command::Install { offline } => {
+            let project_dir = nixe::pkg::cli::find_project_root(&std::env::current_dir()?)?;
+            let registry_path = nixe::pkg::cli::default_registry_path();
+            nixe::pkg::cli::pkg_install(&project_dir, &registry_path, offline)?;
             return Ok(());
         }
         Command::Browser { ref action } => {
