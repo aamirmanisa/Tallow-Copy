@@ -37,10 +37,10 @@ Requirements for v0.3 release. Each maps to roadmap phases.
 
 ### Time (nixe.time)
 
-- [ ] **TIME-01**: `time.now()` returns current UTC timestamp as integer (epoch millis)
-- [ ] **TIME-02**: `time.sleep(duration)` pauses execution for specified duration
-- [ ] **TIME-03**: `time.parse(str)` parses ISO 8601 datetime string
-- [ ] **TIME-04**: `time.format(timestamp, pattern)` formats timestamp to string
+- [x] **TIME-01**: `time.now()` returns current UTC timestamp as integer (epoch millis)
+- [x] **TIME-02**: `time.sleep(duration)` pauses execution for specified duration
+- [x] **TIME-03**: `time.parse(str)` parses ISO 8601 datetime string
+- [x] **TIME-04**: `time.format(timestamp, pattern)` formats timestamp to string
 
 ### Environment (nixe.env)
 
@@ -65,8 +65,8 @@ Requirements for v0.3 release. Each maps to roadmap phases.
 
 ### Logging (nixe.log)
 
-- [ ] **LOG-01**: `log.info(msg)`, `log.warn(msg)`, `log.error(msg)`, `log.debug(msg)` output structured log messages with timestamps
-- [ ] **LOG-02**: Private types in log format strings are automatically redacted (e.g., Email → "e***@***.com")
+- [x] **LOG-01**: `log.info(msg)`, `log.warn(msg)`, `log.error(msg)`, `log.debug(msg)` output structured log messages with timestamps
+- [x] **LOG-02**: Private types in log format strings are automatically redacted (e.g., Email → "e***@***.com")
 
 ### URL (nixe.url)
 
@@ -205,10 +205,10 @@ Which phases cover which requirements. Updated during roadmap creation.
 | JSON-01 | Phase 12 | Complete |
 | JSON-02 | Phase 12 | Complete |
 | JSON-03 | Phase 12 | Complete |
-| TIME-01 | Phase 12 | Pending |
-| TIME-02 | Phase 12 | Pending |
-| TIME-03 | Phase 12 | Pending |
-| TIME-04 | Phase 12 | Pending |
+| TIME-01 | Phase 12 | Complete |
+| TIME-02 | Phase 12 | Complete |
+| TIME-03 | Phase 12 | Complete |
+| TIME-04 | Phase 12 | Complete |
 | ENV-01 | Phase 12 | Complete |
 | ENV-02 | Phase 12 | Complete |
 | ENV-03 | Phase 12 | Complete |
@@ -221,8 +221,8 @@ Which phases cover which requirements. Updated during roadmap creation.
 | RAND-02 | Phase 12 | Complete |
 | RAND-03 | Phase 12 | Complete |
 | RAND-04 | Phase 12 | Complete |
-| LOG-01 | Phase 12 | Pending |
-| LOG-02 | Phase 12 | Pending |
+| LOG-01 | Phase 12 | Complete |
+| LOG-02 | Phase 12 | Complete |
 | URL-01 | Phase 12 | Complete |
 | URL-02 | Phase 12 | Complete |
 | PROC-01 | Phase 13 | Pending |
