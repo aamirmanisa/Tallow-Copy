@@ -2,16 +2,16 @@
 gsd_state_version: 1.0
 milestone: v0.3
 milestone_name: Package Ecosystem + Stdlib Runtime
-status: completed
-stopped_at: Completed 13-03-PLAN.md (compress + HTTP stdlib)
-last_updated: "2026-03-05T17:13:50.290Z"
-last_activity: 2026-03-05 — Completed 13-03 compress + HTTP stdlib
+status: in-progress
+stopped_at: Completed 14-01-PLAN.md (manifest + resolver)
+last_updated: "2026-03-05T17:51:51Z"
+last_activity: 2026-03-05 — Completed 14-01 manifest parsing + PubGrub resolver
 progress:
   total_phases: 7
   completed_phases: 3
-  total_plans: 10
-  completed_plans: 10
-  percent: 100
+  total_plans: 13
+  completed_plans: 11
+  percent: 84
 ---
 
 # Project State
@@ -21,17 +21,17 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-04)
 
 **Core value:** Privacy, legal compliance, and AI safety enforced at compile time -- not bolted on after.
-**Current focus:** Phase 13 complete — next: Phase 14 Package Manager Core
+**Current focus:** Phase 14 Package Manager Core — manifest + resolver done, lockfile + cache next
 
 ## Current Position
 
 Milestone: v0.3 Package Ecosystem + Stdlib Runtime
-Phase: 13 of 17 (Extended Stdlib Modules)
-Plan: 3 of 3 in current phase
-Status: Phase Complete
-Last activity: 2026-03-05 — Completed 13-03 compress + HTTP stdlib
+Phase: 14 of 17 (Package Manager Core)
+Plan: 1 of 3 in current phase
+Status: In Progress
+Last activity: 2026-03-05 — Completed 14-01 manifest parsing + PubGrub resolver
 
-Progress: [██████████] 100% (10/10 plans in Phases 11-13)
+Progress: [████████░░] 84% (11/13 plans in Phases 11-14)
 
 ## Performance Metrics
 
@@ -57,6 +57,7 @@ Progress: [██████████] 100% (10/10 plans in Phases 11-13)
 | Phase 13 P01 | 15min | 2 tasks | 6 files |
 | Phase 13 P02 | 19min | 2 tasks | 4 files |
 | Phase 13 P03 | 18min | 2 tasks | 5 files |
+| Phase 14 P01 | 5min | 2 tasks | 8 files |
 
 ## Accumulated Context
 
@@ -89,6 +90,10 @@ v0.3 research decisions:
 - [Phase 13-03]: HTTP server uses http.listen(port) + .accept()/.respond() pattern (not callbacks)
 - [Phase 13-03]: TcpListener/TcpStream in global LazyLock<Mutex<HashMap>> keyed by port/stream_id
 - [Phase 13-03]: stdlib::dispatch_method wired into call_method before built-in match (enables all stdlib struct methods)
+- [Phase 14-01]: Module named semver_req.rs (not semver.rs) to avoid crate name collision
+- [Phase 14-01]: PackageRegistry trait + InMemoryRegistry for test isolation; NixeProvider wraps trait for PubGrub
+- [Phase 14-01]: DefaultStringReporter for PubGrub conflict error formatting
+- [Phase 14-01]: Bare version strings treated as caret (Cargo/npm convention)
 
 ### Pending Todos
 
@@ -98,10 +103,10 @@ None.
 
 - LLVM 18 must be available on build machine for codegen
 - Privacy boundary design for stdlib I/O resolved in 11-02 (is_module_io_sink + is_module_logging)
-- PubGrub 0.3.0 API may need verification during Phase 14 planning
+- PubGrub 0.3.0 API verified working in Phase 14-01 (DependencyProvider trait, DefaultStringReporter)
 
 ## Session Continuity
 
-Last session: 2026-03-05T17:06:47Z
-Stopped at: Completed 13-03-PLAN.md (compress + HTTP stdlib)
+Last session: 2026-03-05T17:51:51Z
+Stopped at: Completed 14-01-PLAN.md (manifest + resolver)
 Resume file: None
