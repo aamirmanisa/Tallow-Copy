@@ -148,7 +148,7 @@ Plans:
 | 10. Agent Production | v0.2 | 3/3 | Complete | 2026-03-04 |
 | 11. Stdlib Dispatch Infrastructure | v0.3 | 2/2 | Complete | 2026-03-05 |
 | 12. Core Stdlib Modules | 5/5 | Complete    | 2026-03-05 | - |
-| 13. Extended Stdlib Modules | v0.3 | 3/3 | Complete | 2026-03-05 |
+| 13. Extended Stdlib Modules | v0.3 | Complete    | 2026-03-05 | 2026-03-05 |
 | 14. Package Manager Core | v0.3 | 0/? | Not started | - |
 | 15. Package Manager CLI | v0.3 | 0/? | Not started | - |
 | 16. Codegen Stdlib | v0.3 | 0/? | Not started | - |
