@@ -387,6 +387,18 @@ impl<'a> CodeGen<'a> {
         ir.push_str("declare i64 @time(ptr)\n");
         ir.push('\n');
 
+        // C stdio declarations (for fs module)
+        ir.push_str("; C stdio for fs module\n");
+        ir.push_str("declare ptr @fopen(ptr, ptr)\n");
+        ir.push_str("declare i64 @fread(ptr, i64, i64, ptr)\n");
+        ir.push_str("declare i64 @fwrite(ptr, i64, i64, ptr)\n");
+        ir.push_str("declare i32 @fclose(ptr)\n");
+        ir.push_str("declare i32 @fseek(ptr, i64, i32)\n");
+        ir.push_str("declare i64 @ftell(ptr)\n");
+        ir.push_str("declare i32 @_access(ptr, i32)\n");
+        ir.push_str("declare i32 @remove(ptr)\n");
+        ir.push('\n');
+
         // Runtime FFI declarations (browser + fetch)
         ir.push_str("; Nixe runtime FFI\n");
         ir.push_str("declare ptr @nixe_fetch(ptr)\n");
@@ -5028,6 +5040,7 @@ impl<'a> CodeGen<'a> {
             "math" => self.emit_stdlib_math(method, args),
             "env" => self.emit_stdlib_env(method, args),
             "time" => self.emit_stdlib_time(method, args),
+            "fs" => self.emit_stdlib_fs(method, args),
             _ => Ok(None),
         }
     }
@@ -5178,6 +5191,150 @@ impl<'a> CodeGen<'a> {
             }
             _ => Ok(None),
         }
+    }
+
+    // ── FS module codegen ──────────────────────────────────────────────────
+
+    fn emit_stdlib_fs(
+        &mut self,
+        method: &str,
+        args: &[CallArg],
+    ) -> Result<Option<LLValue>, String> {
+        match method {
+            "read_file" => Ok(Some(self.emit_fs_read_file(args)?)),
+            "write_file" => Ok(Some(self.emit_fs_write_file(args)?)),
+            "exists" => Ok(Some(self.emit_fs_exists(args)?)),
+            "remove" => Ok(Some(self.emit_fs_remove(args)?)),
+            _ => Ok(None),
+        }
+    }
+
+    fn emit_fs_read_file(&mut self, args: &[CallArg]) -> Result<LLValue, String> {
+        // fs.read_file(path) -> open file, read contents, return string
+        let path_val = self.emit_expr(&args[0].value)?;
+        let path_str = self.coerce_to_string(&path_val)?;
+
+        // Intern "rb" mode string
+        let rb_str = self.intern_string("rb");
+
+        // Open file
+        let file = self.fresh_reg();
+        self.emit_line(&format!("{file} = call ptr @fopen(ptr {path_str}, ptr {rb_str})"));
+
+        // Check for null (file not found)
+        let is_null = self.fresh_reg();
+        self.emit_line(&format!("{is_null} = icmp eq ptr {file}, null"));
+
+        let fail_label = self.fresh_label("fopen.fail");
+        let ok_label = self.fresh_label("fopen.ok");
+        let done_label = self.fresh_label("fopen.done");
+        self.emit_line(&format!("br i1 {is_null}, label %{fail_label}, label %{ok_label}"));
+
+        // Fail path: return empty string
+        let empty_str = self.intern_string("");
+        self.emit_line(&format!("{fail_label}:"));
+        self.emit_line(&format!("br label %{done_label}"));
+
+        // Ok path: seek to end, get size, seek back, read, close
+        self.emit_line(&format!("{ok_label}:"));
+
+        // fseek(file, 0, SEEK_END=2)
+        let _seek1 = self.fresh_reg();
+        self.emit_line(&format!("{_seek1} = call i32 @fseek(ptr {file}, i64 0, i32 2)"));
+
+        // ftell(file) -> size
+        let size = self.fresh_reg();
+        self.emit_line(&format!("{size} = call i64 @ftell(ptr {file})"));
+
+        // fseek(file, 0, SEEK_SET=0)
+        let _seek2 = self.fresh_reg();
+        self.emit_line(&format!("{_seek2} = call i32 @fseek(ptr {file}, i64 0, i32 0)"));
+
+        // malloc(size + 1)
+        let size_plus1 = self.fresh_reg();
+        self.emit_line(&format!("{size_plus1} = add i64 {size}, 1"));
+        let buf = self.fresh_reg();
+        self.emit_line(&format!("{buf} = call ptr @malloc(i64 {size_plus1})"));
+
+        // fread(buf, 1, size, file)
+        let _read = self.fresh_reg();
+        self.emit_line(&format!("{_read} = call i64 @fread(ptr {buf}, i64 1, i64 {size}, ptr {file})"));
+
+        // null-terminate: buf[size] = 0
+        let end_ptr = self.fresh_reg();
+        self.emit_line(&format!("{end_ptr} = getelementptr i8, ptr {buf}, i64 {size}"));
+        self.emit_line(&format!("store i8 0, ptr {end_ptr}"));
+
+        // fclose(file)
+        let _close = self.fresh_reg();
+        self.emit_line(&format!("{_close} = call i32 @fclose(ptr {file})"));
+
+        self.emit_line(&format!("br label %{done_label}"));
+
+        // Done: phi to select result
+        self.emit_line(&format!("{done_label}:"));
+        let result = self.fresh_reg();
+        self.emit_line(&format!(
+            "{result} = phi ptr [ {empty_str}, %{fail_label} ], [ {buf}, %{ok_label} ]"
+        ));
+
+        Ok(LLValue::new(result, LLType::I8Ptr))
+    }
+
+    fn emit_fs_write_file(&mut self, args: &[CallArg]) -> Result<LLValue, String> {
+        // fs.write_file(path, content) -> write content to file
+        let path_val = self.emit_expr(&args[0].value)?;
+        let path_str = self.coerce_to_string(&path_val)?;
+        let content_val = self.emit_expr(&args[1].value)?;
+        let content_str = self.coerce_to_string(&content_val)?;
+
+        // Intern "wb" mode string
+        let wb_str = self.intern_string("wb");
+
+        // Open file for writing
+        let file = self.fresh_reg();
+        self.emit_line(&format!("{file} = call ptr @fopen(ptr {path_str}, ptr {wb_str})"));
+
+        // Get content length
+        let len = self.fresh_reg();
+        self.emit_line(&format!("{len} = call i64 @strlen(ptr {content_str})"));
+
+        // Write content
+        let _written = self.fresh_reg();
+        self.emit_line(&format!("{_written} = call i64 @fwrite(ptr {content_str}, i64 1, i64 {len}, ptr {file})"));
+
+        // Close file
+        let _close = self.fresh_reg();
+        self.emit_line(&format!("{_close} = call i32 @fclose(ptr {file})"));
+
+        // Return 0 (nil)
+        Ok(LLValue::new("0".to_string(), LLType::I64))
+    }
+
+    fn emit_fs_exists(&mut self, args: &[CallArg]) -> Result<LLValue, String> {
+        // fs.exists(path) -> _access(path, 0) == 0
+        let path_val = self.emit_expr(&args[0].value)?;
+        let path_str = self.coerce_to_string(&path_val)?;
+
+        let result = self.fresh_reg();
+        self.emit_line(&format!("{result} = call i32 @_access(ptr {path_str}, i32 0)"));
+
+        let cmp = self.fresh_reg();
+        self.emit_line(&format!("{cmp} = icmp eq i32 {result}, 0"));
+
+        Ok(LLValue::new(cmp, LLType::I1))
+    }
+
+    fn emit_fs_remove(&mut self, args: &[CallArg]) -> Result<LLValue, String> {
+        // fs.remove(path) -> remove(path)
+        let path_val = self.emit_expr(&args[0].value)?;
+        let path_str = self.coerce_to_string(&path_val)?;
+
+        let _result = self.fresh_reg();
+        self.emit_line(&format!("{_result} = call i32 @remove(ptr {path_str})"));
+
+        // Return 0 (nil)
+        Ok(LLValue::new("0".to_string(), LLType::I64))
     }
 }
 
@@ -11554,5 +11711,70 @@ mod tests {
         assert!(ir.contains("declare ptr @getenv(ptr)"), "should declare getenv");
         assert!(ir.contains("declare ptr @_getcwd(ptr, i32)"), "should declare _getcwd");
         assert!(ir.contains("declare i64 @time(ptr)"), "should declare time");
+        // Verify fs declarations
+        assert!(ir.contains("declare ptr @fopen(ptr, ptr)"), "should declare fopen");
+        assert!(ir.contains("declare i64 @fread"), "should declare fread");
+        assert!(ir.contains("declare i64 @fwrite"), "should declare fwrite");
+        assert!(ir.contains("declare i32 @fclose(ptr)"), "should declare fclose");
+        assert!(ir.contains("declare i32 @fseek"), "should declare fseek");
+        assert!(ir.contains("declare i64 @ftell(ptr)"), "should declare ftell");
+        assert!(ir.contains("declare i32 @_access(ptr, i32)"), "should declare _access");
+        assert!(ir.contains("declare i32 @remove(ptr)"), "should declare remove");
+    }
+
+    #[test]
+    fn codegen_stdlib_fs_read_file() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let content = fs.read_file("test.txt")
+                print(content)
+            }
+        "#);
+        assert!(ir.contains("call ptr @fopen(ptr"), "should call fopen");
+        assert!(ir.contains("call i32 @fseek(ptr"), "should call fseek");
+        assert!(ir.contains("call i64 @ftell(ptr"), "should call ftell");
+        assert!(ir.contains("call i64 @fread(ptr"), "should call fread");
+        assert!(ir.contains("call i32 @fclose(ptr"), "should call fclose");
+        // Should have null check branching
+        assert!(ir.contains("icmp eq ptr"), "should check fopen null");
+        assert!(ir.contains("fopen.fail"), "should have fail label");
+        assert!(ir.contains("fopen.ok"), "should have ok label");
+        assert!(ir.contains("fopen.done"), "should have done label");
+        assert!(ir.contains("phi ptr"), "should have phi for result");
+    }
+
+    #[test]
+    fn codegen_stdlib_fs_write_file() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                fs.write_file("out.txt", "hello nixe")
+            }
+        "#);
+        assert!(ir.contains("call ptr @fopen(ptr"), "should call fopen for write");
+        assert!(ir.contains("call i64 @strlen(ptr"), "should call strlen for content length");
+        assert!(ir.contains("call i64 @fwrite(ptr"), "should call fwrite");
+        assert!(ir.contains("call i32 @fclose(ptr"), "should call fclose after write");
+    }
+
+    #[test]
+    fn codegen_stdlib_fs_exists() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let e = fs.exists("test.txt")
+                print(e)
+            }
+        "#);
+        assert!(ir.contains("call i32 @_access(ptr"), "should call _access");
+        assert!(ir.contains("icmp eq i32"), "should compare _access result to 0");
+    }
+
+    #[test]
+    fn codegen_stdlib_fs_remove() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                fs.remove("test.txt")
+            }
+        "#);
+        assert!(ir.contains("call i32 @remove(ptr"), "should call remove");
     }
 }
