@@ -140,7 +140,10 @@ Plans:
   2. Warm install of 50 dependencies with populated cache completes in under 100ms
   3. Script startup with stdlib imports (e.g., `import nixe.fs; import nixe.json; import nixe.time`) takes less than 1ms
   4. Release binary with all new dependencies stays under 12MB
-**Plans**: TBD
+**Plans:** 2 plans
+Plans:
+- [ ] 17-01-PLAN.md -- Binary size audit + startup time benchmark
+- [ ] 17-02-PLAN.md -- Install benchmark (cold + warm) + hot path optimization
 
 ## Progress
 
@@ -162,4 +165,4 @@ Plans:
 | 14. Package Manager Core | v0.3 | Complete    | 2026-03-05 | 2026-03-05 |
 | 15. Package Manager CLI | v0.3 | Complete    | 2026-03-05 | 2026-03-05 |
 | 16. Codegen Stdlib | v0.3 | Complete    | 2026-03-05 | 2026-03-05 |
-| 17. Performance Optimization | v0.3 | 0/? | Not started | - |
+| 17. Performance Optimization | v0.3 | 0/2 | Not started | - |
