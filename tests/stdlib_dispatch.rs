@@ -52,22 +52,21 @@ fn run_legal_pass(source: &str) -> nixe::error::Diagnostics {
 // ── 1. Dispatch routing tests ────────────────────────────────────────────────
 
 #[test]
-fn stdlib_dispatch_fs_read_file_returns_not_yet_implemented() {
-    // fs.read_file is a known stdlib function with no inline implementation.
-    // It should route through stdlib dispatch and return "not yet implemented",
-    // NOT "undefined function".
+fn stdlib_dispatch_fs_read_file_routes_through_stdlib() {
+    // fs.read_file is now implemented in stdlib/fs.rs (Phase 12-05).
+    // Reading a nonexistent file should produce fs.read_file error, NOT "undefined function".
     let result = run_interp(
         r#"
         fn main() {
-            fs.read_file("test.txt")
+            fs.read_file("__nonexistent_test_file__.txt")
         }
         "#,
     );
-    assert!(result.is_err(), "fs.read_file should error (not yet implemented)");
+    assert!(result.is_err(), "fs.read_file on missing file should error");
     let err_msg = format!("{}", result.unwrap_err());
     assert!(
-        err_msg.contains("not yet implemented"),
-        "Expected 'not yet implemented' error, got: {err_msg}"
+        err_msg.contains("fs.read_file"),
+        "Expected 'fs.read_file' error, got: {err_msg}"
     );
     assert!(
         !err_msg.contains("undefined function"),
@@ -76,20 +75,23 @@ fn stdlib_dispatch_fs_read_file_returns_not_yet_implemented() {
 }
 
 #[test]
-fn stdlib_dispatch_fs_write_file_returns_not_yet_implemented() {
+fn stdlib_dispatch_fs_write_file_works() {
+    // fs.write_file is now implemented (Phase 12-05). Writing to a valid temp path should work.
+    let tmp = std::env::temp_dir().join("nixe_dispatch_test.txt");
+    let path_str = tmp.to_string_lossy().replace('\\', "/");
     let result = run_interp(
-        r#"
-        fn main() {
-            fs.write_file("out.txt", "data")
-        }
-        "#,
+        &format!(
+            r#"
+            fn main() {{
+                fs.write_file("{path_str}", "dispatch test")
+            }}
+            "#
+        ),
     );
-    assert!(result.is_err());
-    let err_msg = format!("{}", result.unwrap_err());
-    assert!(
-        err_msg.contains("not yet implemented"),
-        "Expected 'not yet implemented', got: {err_msg}"
-    );
+    assert!(result.is_ok(), "fs.write_file should succeed: {:?}", result.err());
+    let content = std::fs::read_to_string(&tmp).expect("file should exist");
+    assert_eq!(content, "dispatch test");
+    let _ = std::fs::remove_file(&tmp);
 }
 
 #[test]
