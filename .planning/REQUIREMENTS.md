@@ -58,10 +58,10 @@ Requirements for v0.3 release. Each maps to roadmap phases.
 
 ### Random (nixe.rand)
 
-- [ ] **RAND-01**: `rand.bytes(n)` generates n cryptographically secure random bytes
-- [ ] **RAND-02**: `rand.u64()` and `rand.range(min, max)` generate random integers
-- [ ] **RAND-03**: `rand.uuid()` generates UUID v4 string
-- [ ] **RAND-04**: `rand.token(length)` generates URL-safe base64 token
+- [x] **RAND-01**: `rand.bytes(n)` generates n cryptographically secure random bytes
+- [x] **RAND-02**: `rand.u64()` and `rand.range(min, max)` generate random integers
+- [x] **RAND-03**: `rand.uuid()` generates UUID v4 string
+- [x] **RAND-04**: `rand.token(length)` generates URL-safe base64 token
 
 ### Logging (nixe.log)
 
@@ -70,8 +70,8 @@ Requirements for v0.3 release. Each maps to roadmap phases.
 
 ### URL (nixe.url)
 
-- [ ] **URL-01**: `url.parse(str)` parses URL into components (scheme, host, port, path, query, fragment)
-- [ ] **URL-02**: `url.encode(str)` / `url.decode(str)` handle percent-encoding
+- [x] **URL-01**: `url.parse(str)` parses URL into components (scheme, host, port, path, query, fragment)
+- [x] **URL-02**: `url.encode(str)` / `url.decode(str)` handle percent-encoding
 
 ### Process (nixe.process)
 
@@ -217,14 +217,14 @@ Which phases cover which requirements. Updated during roadmap creation.
 | ENV-06 | Phase 12 | Complete |
 | MATH-01 | Phase 12 | Complete |
 | MATH-02 | Phase 12 | Complete |
-| RAND-01 | Phase 12 | Pending |
-| RAND-02 | Phase 12 | Pending |
-| RAND-03 | Phase 12 | Pending |
-| RAND-04 | Phase 12 | Pending |
+| RAND-01 | Phase 12 | Complete |
+| RAND-02 | Phase 12 | Complete |
+| RAND-03 | Phase 12 | Complete |
+| RAND-04 | Phase 12 | Complete |
 | LOG-01 | Phase 12 | Pending |
 | LOG-02 | Phase 12 | Pending |
-| URL-01 | Phase 12 | Pending |
-| URL-02 | Phase 12 | Pending |
+| URL-01 | Phase 12 | Complete |
+| URL-02 | Phase 12 | Complete |
 | PROC-01 | Phase 13 | Pending |
 | PROC-02 | Phase 13 | Pending |
 | PROC-03 | Phase 13 | Pending |

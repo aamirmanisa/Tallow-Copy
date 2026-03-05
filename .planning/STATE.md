@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v0.3
 milestone_name: Package Ecosystem + Stdlib Runtime
 status: executing
-stopped_at: Completed 12-01-PLAN.md (math & env stdlib)
-last_updated: "2026-03-05T15:25:30.943Z"
-last_activity: 2026-03-05 — Completed 12-01 math & env stdlib
+stopped_at: Completed 12-02-PLAN.md (rand & url stdlib)
+last_updated: "2026-03-05T15:27:33.522Z"
+last_activity: 2026-03-05 — Completed 12-02 rand & url stdlib
 progress:
   total_phases: 7
   completed_phases: 1
   total_plans: 7
-  completed_plans: 3
+  completed_plans: 4
   percent: 43
 ---
 
@@ -27,9 +27,9 @@ See: .planning/PROJECT.md (updated 2026-03-04)
 
 Milestone: v0.3 Package Ecosystem + Stdlib Runtime
 Phase: 12 of 17 (Core Stdlib Modules)
-Plan: 1 of 5 in current phase
+Plan: 2 of 5 in current phase
 Status: In Progress
-Last activity: 2026-03-05 — Completed 12-01 math & env stdlib
+Last activity: 2026-03-05 — Completed 12-02 rand & url stdlib
 
 Progress: [████░░░░░░] 43%
 
@@ -50,6 +50,7 @@ Progress: [████░░░░░░] 43%
 | 11-01 | 1 | 2 tasks | 4min |
 | 11-02 | 1 | 2 tasks | 11min |
 | 12-01 | 1 | 2 tasks | 5min |
+| Phase 12 P02 | 7min | 2 tasks | 4 files |
 
 ## Accumulated Context
 
@@ -68,6 +69,7 @@ v0.3 research decisions:
 - extract_number() helper pattern for DRY numeric arg extraction in stdlib math
 - math.round returns Value::Int (not Float) for clean integer display
 - env.set uses unsafe set_var (safe in single-threaded interpreter)
+- [Phase 12]: UUID v4 generated manually from 16 random bytes (no uuid crate); tokens use base64 URL_SAFE_NO_PAD truncated to length
 
 ### Pending Todos
 
@@ -81,6 +83,6 @@ None.
 
 ## Session Continuity
 
-Last session: 2026-03-05T15:25:30.939Z
-Stopped at: Completed 12-01-PLAN.md (math & env stdlib)
+Last session: 2026-03-05T15:27:33.519Z
+Stopped at: Completed 12-02-PLAN.md (rand & url stdlib)
 Resume file: None
