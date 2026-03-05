@@ -31,9 +31,9 @@ Requirements for v0.3 release. Each maps to roadmap phases.
 
 ### JSON (nixe.json)
 
-- [ ] **JSON-01**: `json.parse(str)` parses JSON string into dynamic JsonValue
-- [ ] **JSON-02**: `json.to_string(value)` serializes any value to JSON string
-- [ ] **JSON-03**: JsonValue supports field access (`.key`), array indexing (`[i]`), and type coercion
+- [x] **JSON-01**: `json.parse(str)` parses JSON string into dynamic JsonValue
+- [x] **JSON-02**: `json.to_string(value)` serializes any value to JSON string
+- [x] **JSON-03**: JsonValue supports field access (`.key`), array indexing (`[i]`), and type coercion
 
 ### Time (nixe.time)
 
@@ -202,9 +202,9 @@ Which phases cover which requirements. Updated during roadmap creation.
 | FS-10 | Phase 12 | Pending |
 | FS-11 | Phase 12 | Pending |
 | FS-12 | Phase 12 | Pending |
-| JSON-01 | Phase 12 | Pending |
-| JSON-02 | Phase 12 | Pending |
-| JSON-03 | Phase 12 | Pending |
+| JSON-01 | Phase 12 | Complete |
+| JSON-02 | Phase 12 | Complete |
+| JSON-03 | Phase 12 | Complete |
 | TIME-01 | Phase 12 | Pending |
 | TIME-02 | Phase 12 | Pending |
 | TIME-03 | Phase 12 | Pending |
