@@ -49,6 +49,9 @@ bcrypt = "0.16"
 scrypt = "0.11"
 ed25519-dalek = { version = "2.2", features = ["rand_core"] }
 x25519-dalek = { version = "2.0", features = ["static_secrets"] }
+flate2 = "1.1"
+zstd = "0.13"
+brotli = "7.0"
 
 [dev-dependencies]
 insta = "1"

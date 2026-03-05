@@ -117,7 +117,6 @@ mod tests {
             // crypto.hash, encrypt now implemented (Phase 13-02)
             ("net", "connect"),
             ("net", "listen"),
-            ("compress", "zstd"),
             ("http", "server"),
             // json.to_string is now implemented (Phase 12-04)
         ];
@@ -153,7 +152,6 @@ mod tests {
             ("json", "parse"),
             ("url", "parse"),
             ("http", "get"),
-            ("compress", "gzip"),
         ];
 
         for (module, function) in &inline {

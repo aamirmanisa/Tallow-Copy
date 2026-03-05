@@ -18753,6 +18753,30 @@ world
         assert_eq!(output, vec!["hello world"]);
     }
 
+    #[test]
+    fn compress_zstd_roundtrip() {
+        let (_, output) = run(r#"
+            fn main() {
+                let encoded = compress.zstd("hello zstd world")
+                let decoded = compress.unzstd(encoded)
+                print(decoded)
+            }
+        "#);
+        assert_eq!(output, vec!["hello zstd world"]);
+    }
+
+    #[test]
+    fn compress_brotli_roundtrip() {
+        let (_, output) = run(r#"
+            fn main() {
+                let encoded = compress.brotli("hello brotli world")
+                let decoded = compress.unbrotli(encoded)
+                print(decoded)
+            }
+        "#);
+        assert_eq!(output, vec!["hello brotli world"]);
+    }
+
     // ── Process module tests ─────────────────────────────────────
 
     #[test]
