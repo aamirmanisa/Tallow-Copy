@@ -165,4 +165,4 @@ Plans:
 | 14. Package Manager Core | v0.3 | Complete    | 2026-03-05 | 2026-03-05 |
 | 15. Package Manager CLI | v0.3 | Complete    | 2026-03-05 | 2026-03-05 |
 | 16. Codegen Stdlib | v0.3 | Complete    | 2026-03-05 | 2026-03-05 |
-| 17. Performance Optimization | v0.3 | 2/2 | Complete | 2026-03-05 |
+| 17. Performance Optimization | v0.3 | Complete    | 2026-03-05 | 2026-03-05 |

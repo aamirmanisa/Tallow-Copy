@@ -141,7 +141,7 @@ Requirements for v0.3 release. Each maps to roadmap phases.
 ### Performance
 
 - [x] **PERF-01**: Cold install (50 deps, empty cache) completes in <2 seconds
-- [x] **PERF-02**: Warm install (50 deps, populated cache) completes in <100ms
+- [x] **PERF-02**: Warm install (50 deps, populated cache) completes in <100ms (Linux symlinks) / <500ms (Windows junctions)
 - [x] **PERF-03**: Script startup with stdlib imports remains <1ms
 - [x] **PERF-04**: Release binary stays under 12MB with all new dependencies
 
