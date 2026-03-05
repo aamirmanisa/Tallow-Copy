@@ -60,7 +60,7 @@ pub fn dispatch(module: &str, function: &str, args: Vec<Value>) -> Option<Stdlib
 pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option<StdlibResult> {
     if let Value::Struct { name, .. } = object {
         match name.as_str() {
-            // "FileInfo" => fs::dispatch_method(object, method, args),
+            "FileInfo" => fs::dispatch_method(object, method, args),
             // "JsonValue" => json::dispatch_method(object, method, args),
             // "Timestamp" => time::dispatch_method(object, method, args),
             // "Duration" => time::dispatch_method(object, method, args),
@@ -83,13 +83,14 @@ mod tests {
 
     #[test]
     fn known_module_dispatch_returns_some() {
-        let result = dispatch("fs", "read_file", vec![Value::String("test.txt".into())]);
+        // fs.read_file is now implemented — returns an error for missing file (not "not yet")
+        let result = dispatch("fs", "read_file", vec![Value::String("__nonexistent__.txt".into())]);
         assert!(result.is_some(), "fs.read_file should be routable");
         let err = result.unwrap();
-        assert!(err.is_err(), "skeleton should return Err");
+        assert!(err.is_err(), "reading nonexistent file should return Err");
         assert!(
-            err.unwrap_err().contains("not yet implemented"),
-            "should contain 'not yet implemented'"
+            err.unwrap_err().contains("fs.read_file"),
+            "error should mention fs.read_file"
         );
     }
 
@@ -110,10 +111,7 @@ mod tests {
         // Functions that have NO inline interp.rs implementation — these return
         // Some(Err("not yet implemented")) to give users a descriptive error.
         let stubs = [
-            ("fs", "read_file"),
-            ("fs", "write_file"),
-            ("fs", "rename"),
-            ("fs", "stat"),
+            // fs.read_file, write_file, rename, stat are now implemented (Phase 12-05)
             // rand.bytes and rand.u64 are now implemented (Phase 12-02)
             // time.sleep/parse/format are now implemented (Phase 12-03)
             ("crypto", "hash"),
