@@ -16,18 +16,18 @@ Requirements for v0.3 release. Each maps to roadmap phases.
 
 ### Filesystem (nixe.fs)
 
-- [ ] **FS-01**: `fs.read_file(path)` reads file contents and returns String
-- [ ] **FS-02**: `fs.write_file(path, content)` writes String to file, creating parent dirs
-- [ ] **FS-03**: `fs.exists(path)` returns bool for file/directory existence
-- [ ] **FS-04**: `fs.is_file(path)` and `fs.is_dir(path)` return correct type checks
-- [ ] **FS-05**: `fs.mkdir(path)` creates directory including parent directories
-- [ ] **FS-06**: `fs.list_dir(path)` returns array of entry names in directory
-- [ ] **FS-07**: `fs.copy(src, dst)` copies file from source to destination
-- [ ] **FS-08**: `fs.rename(src, dst)` moves/renames file or directory
-- [ ] **FS-09**: `fs.remove(path)` deletes file or directory (recursive)
-- [ ] **FS-10**: `fs.stat(path)` returns file metadata (size, modified_at, is_file, is_dir)
-- [ ] **FS-11**: `fs.temp_file()` creates temporary file and returns path
-- [ ] **FS-12**: All fs functions work correctly on Windows (backslash paths, case insensitivity, long paths)
+- [x] **FS-01**: `fs.read_file(path)` reads file contents and returns String
+- [x] **FS-02**: `fs.write_file(path, content)` writes String to file, creating parent dirs
+- [x] **FS-03**: `fs.exists(path)` returns bool for file/directory existence
+- [x] **FS-04**: `fs.is_file(path)` and `fs.is_dir(path)` return correct type checks
+- [x] **FS-05**: `fs.mkdir(path)` creates directory including parent directories
+- [x] **FS-06**: `fs.list_dir(path)` returns array of entry names in directory
+- [x] **FS-07**: `fs.copy(src, dst)` copies file from source to destination
+- [x] **FS-08**: `fs.rename(src, dst)` moves/renames file or directory
+- [x] **FS-09**: `fs.remove(path)` deletes file or directory (recursive)
+- [x] **FS-10**: `fs.stat(path)` returns file metadata (size, modified_at, is_file, is_dir)
+- [x] **FS-11**: `fs.temp_file()` creates temporary file and returns path
+- [x] **FS-12**: All fs functions work correctly on Windows (backslash paths, case insensitivity, long paths)
 
 ### JSON (nixe.json)
 
@@ -190,18 +190,18 @@ Which phases cover which requirements. Updated during roadmap creation.
 | INFRA-02 | Phase 11 | Complete |
 | INFRA-03 | Phase 11 | Complete |
 | INFRA-04 | Phase 11 | Complete |
-| FS-01 | Phase 12 | Pending |
-| FS-02 | Phase 12 | Pending |
-| FS-03 | Phase 12 | Pending |
-| FS-04 | Phase 12 | Pending |
-| FS-05 | Phase 12 | Pending |
-| FS-06 | Phase 12 | Pending |
-| FS-07 | Phase 12 | Pending |
-| FS-08 | Phase 12 | Pending |
-| FS-09 | Phase 12 | Pending |
-| FS-10 | Phase 12 | Pending |
-| FS-11 | Phase 12 | Pending |
-| FS-12 | Phase 12 | Pending |
+| FS-01 | Phase 12 | Complete |
+| FS-02 | Phase 12 | Complete |
+| FS-03 | Phase 12 | Complete |
+| FS-04 | Phase 12 | Complete |
+| FS-05 | Phase 12 | Complete |
+| FS-06 | Phase 12 | Complete |
+| FS-07 | Phase 12 | Complete |
+| FS-08 | Phase 12 | Complete |
+| FS-09 | Phase 12 | Complete |
+| FS-10 | Phase 12 | Complete |
+| FS-11 | Phase 12 | Complete |
+| FS-12 | Phase 12 | Complete |
 | JSON-01 | Phase 12 | Complete |
 | JSON-02 | Phase 12 | Complete |
 | JSON-03 | Phase 12 | Complete |

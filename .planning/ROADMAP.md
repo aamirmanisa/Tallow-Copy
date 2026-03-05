@@ -30,7 +30,7 @@
 **Milestone Goal:** Make Nixe a complete, self-contained toolchain with a real package manager, working stdlib runtime, and content-addressed caching -- faster than uv and pnpm.
 
 - [x] **Phase 11: Stdlib Dispatch Infrastructure** - Extract module dispatch system from interpreter monolith (completed 2026-03-04)
-- [ ] **Phase 12: Core Stdlib Modules** - 8 modules using zero new dependencies (fs, json, time, env, math, rand, log, url)
+- [x] **Phase 12: Core Stdlib Modules** - 8 modules using zero new dependencies (fs, json, time, env, math, rand, log, url) (completed 2026-03-05)
 - [ ] **Phase 13: Extended Stdlib Modules** - 5 modules requiring new crate dependencies (process, regex, crypto, compress, http)
 - [ ] **Phase 14: Package Manager Core** - Manifest, resolver, lockfile, content-addressed cache, local registry
 - [ ] **Phase 15: Package Manager CLI** - User-facing commands (add, remove, update, install) and import resolution
@@ -63,7 +63,7 @@ Plans:
   3. A Nixe program can get the current time, sleep for a duration, and format/parse ISO 8601 timestamps
   4. A Nixe program can read/set environment variables, get the working directory, home directory, and command-line arguments
   5. Math functions (sin, cos, sqrt, pow, abs, floor, ceil, round, min, max) and constants (PI, E) return correct values; rand generates cryptographically secure bytes, integers, UUIDs, and tokens; log outputs structured messages with automatic privacy redaction; URL parse/encode/decode work correctly
-**Plans:** 4/5 plans executed
+**Plans:** 5/5 plans complete
 Plans:
 - [ ] 12-01-PLAN.md -- Implement math stubs (tan, round, log2, log10, tau, infinity, nan) and env stubs (set, all)
 - [ ] 12-02-PLAN.md -- Implement rand module (bytes, u64, range, uuid, token) and verify url completeness
@@ -143,7 +143,7 @@ Plans:
 | 9. Agent Intelligence | v0.2 | 3/3 | Complete | 2026-03-04 |
 | 10. Agent Production | v0.2 | 3/3 | Complete | 2026-03-04 |
 | 11. Stdlib Dispatch Infrastructure | v0.3 | 2/2 | Complete | 2026-03-05 |
-| 12. Core Stdlib Modules | 4/5 | In Progress|  | - |
+| 12. Core Stdlib Modules | 5/5 | Complete   | 2026-03-05 | - |
 | 13. Extended Stdlib Modules | v0.3 | 0/? | Not started | - |
 | 14. Package Manager Core | v0.3 | 0/? | Not started | - |
 | 15. Package Manager CLI | v0.3 | 0/? | Not started | - |
