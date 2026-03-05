@@ -1,7 +1,6 @@
 use anyhow::{Context, Result, bail};
 use semver::Version;
 use std::fs;
-use std::io::{Read, Write};
 use std::path::Path;
 
 use crate::pkg::manifest::parse_manifest;

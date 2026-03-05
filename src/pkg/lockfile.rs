@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use semver::Version;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
