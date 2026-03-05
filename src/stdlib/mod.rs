@@ -124,7 +124,7 @@ mod tests {
             ("time", "sleep"),
             ("process", "spawn"),
             ("http", "server"),
-            ("json", "to_string"),
+            // json.to_string is now implemented (Phase 12-04)
         ];
 
         for (module, function) in &stubs {
