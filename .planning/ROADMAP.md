@@ -34,7 +34,7 @@
 - [x] **Phase 13: Extended Stdlib Modules** - 5 modules requiring new crate dependencies (process, regex, crypto, compress, http) (completed 2026-03-05)
 - [x] **Phase 14: Package Manager Core** - Manifest, resolver, lockfile, content-addressed cache, local registry (3/3 plans complete)
 - [x] **Phase 15: Package Manager CLI** - User-facing commands (add, remove, update, install) and auto-install on run (2/2 plans complete)
-- [ ] **Phase 16: Codegen Stdlib** - FFI shim layer so compiled binaries can call stdlib functions
+- [ ] **Phase 16: Codegen Stdlib** - FFI shim layer so compiled binaries can call stdlib functions (2 plans)
 - [ ] **Phase 17: Performance Optimization** - Hit performance targets, binary size audit, polish
 
 ## Phase Details
@@ -126,7 +126,10 @@ Plans:
   1. A compiled binary calling core stdlib functions (math.sin, env.get, time.now, fs.read_file, json.parse) produces the same output as running the same program through the interpreter
   2. The FFI dispatch uses a unified pattern (macro-generated or single dispatch function) -- not per-function boilerplate
   3. All supported stdlib functions in compiled binaries match interpreter output for the same inputs
-**Plans**: TBD
+**Plans:** 2 plans
+Plans:
+- [ ] 16-01-PLAN.md -- Unified stdlib codegen dispatch + math/env/time C library calls
+- [ ] 16-02-PLAN.md -- fs module codegen via C stdio + interpreter parity test
 
 ### Phase 17: Performance Optimization
 **Goal**: Nixe package manager beats uv/pnpm benchmarks and binary stays lean
@@ -158,5 +161,5 @@ Plans:
 | 13. Extended Stdlib Modules | v0.3 | Complete    | 2026-03-05 | 2026-03-05 |
 | 14. Package Manager Core | v0.3 | Complete    | 2026-03-05 | 2026-03-05 |
 | 15. Package Manager CLI | v0.3 | Complete    | 2026-03-05 | 2026-03-05 |
-| 16. Codegen Stdlib | v0.3 | 0/? | Not started | - |
+| 16. Codegen Stdlib | v0.3 | 0/2 | In progress | - |
 | 17. Performance Optimization | v0.3 | 0/? | Not started | - |
