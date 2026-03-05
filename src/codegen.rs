@@ -369,6 +369,24 @@ impl<'a> CodeGen<'a> {
         ir.push_str("declare double @llvm.sqrt.f64(double)\n");
         ir.push('\n');
 
+        // C math library declarations (for stdlib math module)
+        ir.push_str("; C math library\n");
+        ir.push_str("declare double @sin(double)\n");
+        ir.push_str("declare double @cos(double)\n");
+        ir.push_str("declare double @tan(double)\n");
+        ir.push_str("declare double @pow(double, double)\n");
+        ir.push_str("declare double @log(double)\n");
+        ir.push_str("declare double @log2(double)\n");
+        ir.push_str("declare double @log10(double)\n");
+        ir.push('\n');
+
+        // C stdlib declarations (for env/time modules)
+        ir.push_str("; C stdlib for env/time\n");
+        ir.push_str("declare ptr @getenv(ptr)\n");
+        ir.push_str("declare ptr @_getcwd(ptr, i32)\n");
+        ir.push_str("declare i64 @time(ptr)\n");
+        ir.push('\n');
+
         // Runtime FFI declarations (browser + fetch)
         ir.push_str("; Nixe runtime FFI\n");
         ir.push_str("declare ptr @nixe_fetch(ptr)\n");
@@ -2206,6 +2224,18 @@ impl<'a> CodeGen<'a> {
                 let reg = self.fresh_reg();
                 self.emit_line(&format!("{reg} = call ptr @nixe_browser_launch(i32 {headless_arg})"));
                 return Ok(LLValue::new(reg, LLType::I8Ptr));
+            }
+        }
+
+        // Stdlib module dispatch (math, env, time)
+        if let ExprKind::Ident(module_name) = &object.kind {
+            match module_name.as_str() {
+                "math" | "env" | "time" | "fs" | "json" => {
+                    if let Some(result) = self.emit_stdlib_module_call(module_name, method, args)? {
+                        return Ok(result);
+                    }
+                }
+                _ => {}
             }
         }
 
@@ -4948,6 +4978,194 @@ impl<'a> CodeGen<'a> {
                 type_expr_to_lltype(ty)
             }
             _ => type_expr_to_lltype(ty),
+        }
+    }
+
+    // ── Stdlib Module Codegen Dispatch ──────────────────────────────────────
+
+    /// Unified dispatch for stdlib module calls in compiled binaries.
+    /// Returns Ok(None) if the module.method is not supported in codegen (falls through).
+    fn emit_stdlib_module_call(
+        &mut self,
+        module: &str,
+        method: &str,
+        args: &[CallArg],
+    ) -> Result<Option<LLValue>, String> {
+        match module {
+            "math" => self.emit_stdlib_math(method, args),
+            "env" => self.emit_stdlib_env(method, args),
+            "time" => self.emit_stdlib_time(method, args),
+            _ => Ok(None),
+        }
+    }
+
+    // ── Math module codegen ────────────────────────────────────────────────
+
+    fn emit_math_unary_c(&mut self, fn_name: &str, args: &[CallArg]) -> Result<LLValue, String> {
+        let val = self.emit_expr(&args[0].value)?;
+        let f = self.coerce_to_f64(&val)?;
+        let reg = self.fresh_reg();
+        self.emit_line(&format!("{reg} = call double @{fn_name}(double {f})"));
+        Ok(LLValue::new(reg, LLType::F64))
+    }
+
+    fn emit_math_unary_intrinsic(
+        &mut self,
+        intrinsic: &str,
+        args: &[CallArg],
+    ) -> Result<LLValue, String> {
+        let val = self.emit_expr(&args[0].value)?;
+        let f = self.coerce_to_f64(&val)?;
+        let reg = self.fresh_reg();
+        self.emit_line(&format!(
+            "{reg} = call double @llvm.{intrinsic}.f64(double {f})"
+        ));
+        Ok(LLValue::new(reg, LLType::F64))
+    }
+
+    fn emit_stdlib_math(
+        &mut self,
+        method: &str,
+        args: &[CallArg],
+    ) -> Result<Option<LLValue>, String> {
+        match method {
+            // C math library calls
+            "sin" => Ok(Some(self.emit_math_unary_c("sin", args)?)),
+            "cos" => Ok(Some(self.emit_math_unary_c("cos", args)?)),
+            "tan" => Ok(Some(self.emit_math_unary_c("tan", args)?)),
+            "log" => Ok(Some(self.emit_math_unary_c("log", args)?)),
+            "log2" => Ok(Some(self.emit_math_unary_c("log2", args)?)),
+            "log10" => Ok(Some(self.emit_math_unary_c("log10", args)?)),
+
+            // LLVM intrinsics (reuse existing declarations)
+            "abs" => Ok(Some(self.emit_math_unary_intrinsic("fabs", args)?)),
+            "floor" => Ok(Some(self.emit_math_unary_intrinsic("floor", args)?)),
+            "ceil" => Ok(Some(self.emit_math_unary_intrinsic("ceil", args)?)),
+            "sqrt" => Ok(Some(self.emit_math_unary_intrinsic("sqrt", args)?)),
+
+            // round -> returns i64 (matches interpreter behavior)
+            "round" => {
+                let val = self.emit_expr(&args[0].value)?;
+                let f = self.coerce_to_f64(&val)?;
+                let r = self.fresh_reg();
+                self.emit_line(&format!("{r} = call double @llvm.round.f64(double {f})"));
+                let reg = self.fresh_reg();
+                self.emit_line(&format!("{reg} = fptosi double {r} to i64"));
+                Ok(Some(LLValue::new(reg, LLType::I64)))
+            }
+
+            // Two-arg C math
+            "pow" => {
+                let x = self.emit_expr(&args[0].value)?;
+                let xf = self.coerce_to_f64(&x)?;
+                let y = self.emit_expr(&args[1].value)?;
+                let yf = self.coerce_to_f64(&y)?;
+                let reg = self.fresh_reg();
+                self.emit_line(&format!("{reg} = call double @pow(double {xf}, double {yf})"));
+                Ok(Some(LLValue::new(reg, LLType::F64)))
+            }
+
+            // min/max via comparison + select
+            "min" => {
+                let x = self.emit_expr(&args[0].value)?;
+                let xf = self.coerce_to_f64(&x)?;
+                let y = self.emit_expr(&args[1].value)?;
+                let yf = self.coerce_to_f64(&y)?;
+                let cmp = self.fresh_reg();
+                self.emit_line(&format!("{cmp} = fcmp olt double {xf}, {yf}"));
+                let reg = self.fresh_reg();
+                self.emit_line(&format!("{reg} = select i1 {cmp}, double {xf}, double {yf}"));
+                Ok(Some(LLValue::new(reg, LLType::F64)))
+            }
+            "max" => {
+                let x = self.emit_expr(&args[0].value)?;
+                let xf = self.coerce_to_f64(&x)?;
+                let y = self.emit_expr(&args[1].value)?;
+                let yf = self.coerce_to_f64(&y)?;
+                let cmp = self.fresh_reg();
+                self.emit_line(&format!("{cmp} = fcmp ogt double {xf}, {yf}"));
+                let reg = self.fresh_reg();
+                self.emit_line(&format!("{reg} = select i1 {cmp}, double {xf}, double {yf}"));
+                Ok(Some(LLValue::new(reg, LLType::F64)))
+            }
+
+            // Constants (hex f64 literals)
+            "pi" => {
+                let reg = self.fresh_reg();
+                self.emit_line(&format!(
+                    "{reg} = fadd double 0x400921FB54442D18, 0.0"
+                ));
+                Ok(Some(LLValue::new(reg, LLType::F64)))
+            }
+            "e" => {
+                let reg = self.fresh_reg();
+                self.emit_line(&format!(
+                    "{reg} = fadd double 0x4005BF0A8B145769, 0.0"
+                ));
+                Ok(Some(LLValue::new(reg, LLType::F64)))
+            }
+            "tau" => {
+                let reg = self.fresh_reg();
+                self.emit_line(&format!(
+                    "{reg} = fadd double 0x401921FB54442D18, 0.0"
+                ));
+                Ok(Some(LLValue::new(reg, LLType::F64)))
+            }
+
+            _ => Ok(None),
+        }
+    }
+
+    // ── Env module codegen ─────────────────────────────────────────────────
+
+    fn emit_stdlib_env(
+        &mut self,
+        method: &str,
+        args: &[CallArg],
+    ) -> Result<Option<LLValue>, String> {
+        match method {
+            "get" => {
+                // env.get(name) -> getenv(name_cstr)
+                let name_val = self.emit_expr(&args[0].value)?;
+                let name_str = self.coerce_to_string(&name_val)?;
+                let reg = self.fresh_reg();
+                self.emit_line(&format!("{reg} = call ptr @getenv(ptr {name_str})"));
+                Ok(Some(LLValue::new(reg, LLType::I8Ptr)))
+            }
+            "cwd" => {
+                // env.cwd() -> _getcwd(buf, 1024)
+                let buf = self.fresh_reg();
+                self.emit_line(&format!("{buf} = call ptr @malloc(i64 1024)"));
+                let reg = self.fresh_reg();
+                self.emit_line(&format!("{reg} = call ptr @_getcwd(ptr {buf}, i32 1024)"));
+                Ok(Some(LLValue::new(reg, LLType::I8Ptr)))
+            }
+            "home" => {
+                // env.home() -> getenv("USERPROFILE")
+                let s = self.intern_string("USERPROFILE");
+                let reg = self.fresh_reg();
+                self.emit_line(&format!("{reg} = call ptr @getenv(ptr {s})"));
+                Ok(Some(LLValue::new(reg, LLType::I8Ptr)))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    // ── Time module codegen ────────────────────────────────────────────────
+
+    fn emit_stdlib_time(
+        &mut self,
+        method: &str,
+        _args: &[CallArg],
+    ) -> Result<Option<LLValue>, String> {
+        match method {
+            "now" => {
+                // time.now() -> time(NULL) → epoch seconds as i64
+                let reg = self.fresh_reg();
+                self.emit_line(&format!("{reg} = call i64 @time(ptr null)"));
+                Ok(Some(LLValue::new(reg, LLType::I64)))
+            }
+            _ => Ok(None),
         }
     }
 }
