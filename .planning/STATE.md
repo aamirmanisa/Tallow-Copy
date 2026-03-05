@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v0.3
 milestone_name: Package Ecosystem + Stdlib Runtime
 status: in-progress
-stopped_at: Completed 15-01-PLAN.md (CLI add/remove/update/install)
-last_updated: "2026-03-05T19:07:00Z"
-last_activity: "2026-03-05 — Completed Phase 15 Plan 01 (4 CLI commands + 8 integration tests)"
+stopped_at: Completed 15-02-PLAN.md (auto-install on run + offline mode)
+last_updated: "2026-03-05T19:35:00Z"
+last_activity: "2026-03-05 — Completed Phase 15 Plan 02 (auto-install + offline mode, 6 new tests)"
 progress:
   total_phases: 7
-  completed_phases: 4
+  completed_phases: 5
   total_plans: 15
-  completed_plans: 14
-  percent: 93
+  completed_plans: 15
+  percent: 100
 ---
 
 # Project State
@@ -21,17 +21,17 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-04)
 
 **Core value:** Privacy, legal compliance, and AI safety enforced at compile time -- not bolted on after.
-**Current focus:** Phase 15 Package Manager CLI — Plan 01 done, Plan 02 next (auto-install on run)
+**Current focus:** Phase 15 Package Manager CLI complete — Phase 16 (Codegen Stdlib) next
 
 ## Current Position
 
 Milestone: v0.3 Package Ecosystem + Stdlib Runtime
-Phase: 15 of 17 (Package Manager CLI)
-Plan: 1 of 2 in current phase
-Status: Plan 01 Complete
-Last activity: 2026-03-05 — Completed 15-01 (add/remove/update/install CLI commands)
+Phase: 15 of 17 (Package Manager CLI) -- COMPLETE
+Plan: 2 of 2 in current phase
+Status: Phase 15 Complete
+Last activity: 2026-03-05 — Completed 15-02 (auto-install on run + offline mode)
 
-Progress: [█████████░] 93% (14/15 plans in Phases 11-15)
+Progress: [██████████] 100% (15/15 plans in Phases 11-15)
 
 ## Performance Metrics
 
@@ -61,6 +61,7 @@ Progress: [█████████░] 93% (14/15 plans in Phases 11-15)
 | Phase 14 P02 | 10min | 2 tasks | 8 files |
 | Phase 14 P03 | 13min | 2 tasks | 6 files |
 | Phase 15 P01 | 10min | 2 tasks | 5 files |
+| Phase 15 P02 | 7min | 2 tasks | 3 files |
 
 ## Accumulated Context
 
@@ -107,6 +108,8 @@ v0.3 research decisions:
 - [Phase 15-01]: toml_edit::DocumentMut for formatting-preserving nixe.toml modification
 - [Phase 15-01]: Shared resolve_and_link helper avoids duplication across add/remove/update
 - [Phase 15-01]: metadata_path exposed as pub method on LocalRegistry for content hash lookup
+- [Phase 15-02]: auto_install_with_registry() as testable variant (avoids env var override for registry path)
+- [Phase 15-02]: Auto-install failure is a warning, not fatal -- standalone scripts still run
 
 ### Pending Todos
 
@@ -120,6 +123,6 @@ None.
 
 ## Session Continuity
 
-Last session: 2026-03-05T19:07:00Z
-Stopped at: Completed 15-01-PLAN.md (CLI add/remove/update/install)
+Last session: 2026-03-05T19:35:00Z
+Stopped at: Completed 15-02-PLAN.md (auto-install on run + offline mode)
 Resume file: None

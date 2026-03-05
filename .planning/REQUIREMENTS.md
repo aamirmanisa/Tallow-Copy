@@ -129,8 +129,8 @@ Requirements for v0.3 release. Each maps to roadmap phases.
 - [x] **DX-02**: `nixe remove <pkg>` removes dependency and prunes lockfile
 - [x] **DX-03**: `nixe update` updates all dependencies to latest compatible versions
 - [x] **DX-04**: `nixe install` installs all dependencies from lockfile (CI-friendly)
-- [ ] **DX-05**: `nixe run` auto-installs missing dependencies before execution
-- [ ] **DX-06**: `nixe install --offline` works without network if global cache is populated
+- [x] **DX-05**: `nixe run` auto-installs missing dependencies before execution
+- [x] **DX-06**: `nixe install --offline` works without network if global cache is populated
 
 ### Codegen Stdlib
 
@@ -261,8 +261,8 @@ Which phases cover which requirements. Updated during roadmap creation.
 | DX-02 | Phase 15 | Complete |
 | DX-03 | Phase 15 | Complete |
 | DX-04 | Phase 15 | Complete |
-| DX-05 | Phase 15 | Pending |
-| DX-06 | Phase 15 | Pending |
+| DX-05 | Phase 15 | Complete |
+| DX-06 | Phase 15 | Complete |
 | CODEGEN-01 | Phase 16 | Pending |
 | CODEGEN-02 | Phase 16 | Pending |
 | CODEGEN-03 | Phase 16 | Pending |
