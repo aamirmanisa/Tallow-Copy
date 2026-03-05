@@ -33,7 +33,7 @@
 - [x] **Phase 12: Core Stdlib Modules** - 8 modules using zero new dependencies (fs, json, time, env, math, rand, log, url) (completed 2026-03-05)
 - [x] **Phase 13: Extended Stdlib Modules** - 5 modules requiring new crate dependencies (process, regex, crypto, compress, http) (completed 2026-03-05)
 - [x] **Phase 14: Package Manager Core** - Manifest, resolver, lockfile, content-addressed cache, local registry (3/3 plans complete)
-- [ ] **Phase 15: Package Manager CLI** - User-facing commands (add, remove, update, install) and import resolution
+- [ ] **Phase 15: Package Manager CLI** - User-facing commands (add, remove, update, install) and auto-install on run (2 plans)
 - [ ] **Phase 16: Codegen Stdlib** - FFI shim layer so compiled binaries can call stdlib functions
 - [ ] **Phase 17: Performance Optimization** - Hit performance targets, binary size audit, polish
 
@@ -113,7 +113,10 @@ Plans:
   3. `nixe update` resolves all dependencies to their latest compatible versions and updates nixe.lock
   4. `nixe install` reproduces the exact dependency tree from nixe.lock (CI-friendly), and `nixe install --offline` works without network when the global cache is populated
   5. `nixe run` automatically installs any missing dependencies before executing the program
-**Plans**: TBD
+**Plans:** 2 plans
+Plans:
+- [ ] 15-01-PLAN.md -- Core CLI commands: add, remove, update, install with toml_edit formatting preservation
+- [ ] 15-02-PLAN.md -- Auto-install on nixe run + offline install mode validation
 
 ### Phase 16: Codegen Stdlib
 **Goal**: Compiled native binaries can call stdlib functions with identical output to the interpreter
@@ -154,6 +157,6 @@ Plans:
 | 12. Core Stdlib Modules | 5/5 | Complete    | 2026-03-05 | - |
 | 13. Extended Stdlib Modules | v0.3 | Complete    | 2026-03-05 | 2026-03-05 |
 | 14. Package Manager Core | v0.3 | Complete    | 2026-03-05 | 2026-03-05 |
-| 15. Package Manager CLI | v0.3 | 0/? | Not started | - |
+| 15. Package Manager CLI | v0.3 | 0/2 | Not started | - |
 | 16. Codegen Stdlib | v0.3 | 0/? | Not started | - |
 | 17. Performance Optimization | v0.3 | 0/? | Not started | - |
