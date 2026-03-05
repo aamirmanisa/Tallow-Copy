@@ -128,7 +128,7 @@ Plans:
   3. All supported stdlib functions in compiled binaries match interpreter output for the same inputs
 **Plans:** 2 plans
 Plans:
-- [ ] 16-01-PLAN.md -- Unified stdlib codegen dispatch + math/env/time C library calls
+- [x] 16-01-PLAN.md -- Unified stdlib codegen dispatch + math/env/time C library calls
 - [ ] 16-02-PLAN.md -- fs module codegen via C stdio + interpreter parity test
 
 ### Phase 17: Performance Optimization
@@ -161,5 +161,5 @@ Plans:
 | 13. Extended Stdlib Modules | v0.3 | Complete    | 2026-03-05 | 2026-03-05 |
 | 14. Package Manager Core | v0.3 | Complete    | 2026-03-05 | 2026-03-05 |
 | 15. Package Manager CLI | v0.3 | Complete    | 2026-03-05 | 2026-03-05 |
-| 16. Codegen Stdlib | v0.3 | 0/2 | In progress | - |
+| 16. Codegen Stdlib | v0.3 | 1/2 | In progress | - |
 | 17. Performance Optimization | v0.3 | 0/? | Not started | - |

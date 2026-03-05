@@ -2,16 +2,16 @@
 gsd_state_version: 1.0
 milestone: v0.3
 milestone_name: Package Ecosystem + Stdlib Runtime
-status: completed
-stopped_at: Completed 15-02-PLAN.md (auto-install on run + offline mode)
-last_updated: "2026-03-05T19:41:54.950Z"
-last_activity: 2026-03-05 — Completed 15-02 (auto-install on run + offline mode)
+status: in-progress
+stopped_at: Completed 16-01-PLAN.md (unified stdlib codegen dispatch + math/env/time)
+last_updated: "2026-03-05T19:59:00Z"
+last_activity: 2026-03-05 — Completed 16-01 (stdlib codegen dispatch + math/env/time)
 progress:
   total_phases: 7
   completed_phases: 5
-  total_plans: 15
-  completed_plans: 15
-  percent: 100
+  total_plans: 17
+  completed_plans: 16
+  percent: 94
 ---
 
 # Project State
@@ -21,17 +21,17 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-04)
 
 **Core value:** Privacy, legal compliance, and AI safety enforced at compile time -- not bolted on after.
-**Current focus:** Phase 15 Package Manager CLI complete — Phase 16 (Codegen Stdlib) next
+**Current focus:** Phase 16 Codegen Stdlib — plan 01 complete, plan 02 (fs codegen + parity test) next
 
 ## Current Position
 
 Milestone: v0.3 Package Ecosystem + Stdlib Runtime
-Phase: 15 of 17 (Package Manager CLI) -- COMPLETE
-Plan: 2 of 2 in current phase
-Status: Phase 15 Complete
-Last activity: 2026-03-05 — Completed 15-02 (auto-install on run + offline mode)
+Phase: 16 of 17 (Codegen Stdlib) -- IN PROGRESS
+Plan: 1 of 2 in current phase
+Status: Plan 16-01 Complete
+Last activity: 2026-03-05 — Completed 16-01 (stdlib codegen dispatch + math/env/time)
 
-Progress: [██████████] 100% (15/15 plans in Phases 11-15)
+Progress: [█████████░] 94% (16/17 plans in Phases 11-16)
 
 ## Performance Metrics
 
@@ -62,6 +62,7 @@ Progress: [██████████] 100% (15/15 plans in Phases 11-15)
 | Phase 14 P03 | 13min | 2 tasks | 6 files |
 | Phase 15 P01 | 10min | 2 tasks | 5 files |
 | Phase 15 P02 | 7min | 2 tasks | 3 files |
+| Phase 16 P01 | 7min | 2 tasks | 2 files |
 
 ## Accumulated Context
 
@@ -110,6 +111,9 @@ v0.3 research decisions:
 - [Phase 15-01]: metadata_path exposed as pub method on LocalRegistry for content hash lookup
 - [Phase 15-02]: auto_install_with_registry() as testable variant (avoids env var override for registry path)
 - [Phase 15-02]: Auto-install failure is a warning, not fatal -- standalone scripts still run
+- [Phase 16-01]: Math constants (pi/e/tau) dispatched via FieldAccess path (not MethodCall) since parser generates FieldAccess for property-style access
+- [Phase 16-01]: C math functions use direct C library calls; abs/floor/ceil/round/sqrt reuse LLVM intrinsics
+- [Phase 16-01]: Unified emit_stdlib_module_call returns Option<LLValue> for graceful fallthrough
 
 ### Pending Todos
 
@@ -123,6 +127,6 @@ None.
 
 ## Session Continuity
 
-Last session: 2026-03-05T19:35:00Z
-Stopped at: Completed 15-02-PLAN.md (auto-install on run + offline mode)
+Last session: 2026-03-05T19:59:00Z
+Stopped at: Completed 16-01-PLAN.md (unified stdlib codegen dispatch + math/env/time)
 Resume file: None

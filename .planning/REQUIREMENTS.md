@@ -134,8 +134,8 @@ Requirements for v0.3 release. Each maps to roadmap phases.
 
 ### Codegen Stdlib
 
-- [ ] **CODEGEN-01**: Core stdlib functions (math, env, time, fs, json) callable from compiled binaries via FFI shim
-- [ ] **CODEGEN-02**: Unified FFI dispatch pattern (macro-generated or single dispatch function) prevents per-function boilerplate
+- [x] **CODEGEN-01**: Core stdlib functions (math, env, time, fs, json) callable from compiled binaries via FFI shim
+- [x] **CODEGEN-02**: Unified FFI dispatch pattern (macro-generated or single dispatch function) prevents per-function boilerplate
 - [ ] **CODEGEN-03**: Compiled binaries produce identical output to interpreter for all supported stdlib calls
 
 ### Performance
@@ -263,8 +263,8 @@ Which phases cover which requirements. Updated during roadmap creation.
 | DX-04 | Phase 15 | Complete |
 | DX-05 | Phase 15 | Complete |
 | DX-06 | Phase 15 | Complete |
-| CODEGEN-01 | Phase 16 | Pending |
-| CODEGEN-02 | Phase 16 | Pending |
+| CODEGEN-01 | Phase 16 | Complete |
+| CODEGEN-02 | Phase 16 | Complete |
 | CODEGEN-03 | Phase 16 | Pending |
 | PERF-01 | Phase 17 | Pending |
 | PERF-02 | Phase 17 | Pending |
