@@ -177,13 +177,18 @@ impl LocalRegistry {
         Ok(())
     }
 
-    /// Read metadata for a specific package version.
-    fn read_metadata(&self, name: &str, version: &str) -> Result<PackageMetadata> {
-        let metadata_path = self.root
+    /// Get the path to a package version's metadata.json.
+    pub fn metadata_path(&self, name: &str, version: &str) -> PathBuf {
+        self.root
             .join("packages")
             .join(name)
             .join(version)
-            .join("metadata.json");
+            .join("metadata.json")
+    }
+
+    /// Read metadata for a specific package version.
+    fn read_metadata(&self, name: &str, version: &str) -> Result<PackageMetadata> {
+        let metadata_path = self.metadata_path(name, version);
 
         let content = fs::read_to_string(&metadata_path)
             .with_context(|| format!("failed to read metadata for {} {}", name, version))?;

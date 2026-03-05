@@ -1,0 +1,301 @@
+use anyhow::{Context, Result, bail};
+use semver::Version;
+use std::collections::HashMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use crate::pkg::cache::GlobalCache;
+use crate::pkg::lockfile::{generate_lockfile, write_lockfile, read_lockfile};
+use crate::pkg::manifest::parse_manifest;
+use crate::pkg::registry::LocalRegistry;
+use crate::pkg::resolver::{PackageRegistry, resolve_dependencies};
+
+/// Find the project root by walking up from `start` looking for nixe.toml.
+pub fn find_project_root(start: &Path) -> Result<PathBuf> {
+    let mut current = start.to_path_buf();
+    loop {
+        if current.join("nixe.toml").exists() {
+            return Ok(current);
+        }
+        if !current.pop() {
+            bail!("could not find nixe.toml in {} or any parent directory", start.display());
+        }
+    }
+}
+
+/// Return platform-appropriate default registry path.
+pub fn default_registry_path() -> PathBuf {
+    let base = if cfg!(windows) {
+        dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."))
+    } else {
+        dirs::home_dir()
+            .map(|h| h.join(".nixe"))
+            .unwrap_or_else(|| PathBuf::from(".nixe"))
+    };
+
+    if cfg!(windows) {
+        base.join("nixe").join("registry")
+    } else {
+        base.join("registry")
+    }
+}
+
+/// Build content hashes map from registry metadata for all resolved packages.
+fn get_content_hashes(
+    registry: &LocalRegistry,
+    resolved: &HashMap<String, Version>,
+) -> HashMap<String, String> {
+    let mut hashes = HashMap::new();
+    for (name, version) in resolved {
+        let version_str = version.to_string();
+        let metadata_path = registry.metadata_path(name, &version_str);
+        if let Ok(content) = fs::read_to_string(&metadata_path) {
+            if let Ok(meta) = serde_json::from_str::<crate::pkg::registry::PackageMetadata>(&content) {
+                hashes.insert(name.clone(), meta.content_hash);
+            }
+        }
+    }
+    hashes
+}
+
+/// Resolve, fetch, lock, and link all dependencies for a project.
+fn resolve_and_link(
+    project_dir: &Path,
+    registry: &LocalRegistry,
+    cache: &GlobalCache,
+) -> Result<HashMap<String, Version>> {
+    let toml_path = project_dir.join("nixe.toml");
+    let toml_content = fs::read_to_string(&toml_path)
+        .with_context(|| format!("failed to read {}", toml_path.display()))?;
+    let manifest = parse_manifest(&toml_content)
+        .context("failed to parse nixe.toml")?;
+
+    let resolved = resolve_dependencies(&manifest, registry)
+        .context("dependency resolution failed")?;
+
+    // Fetch all resolved packages into cache
+    for (name, version) in &resolved {
+        registry.fetch_package(name, version)
+            .with_context(|| format!("failed to fetch {} {}", name, version))?;
+    }
+
+    // Build content hashes and generate lockfile
+    let content_hashes = get_content_hashes(registry, &resolved);
+    let lockfile = generate_lockfile(&resolved, registry, &content_hashes);
+    write_lockfile(&lockfile, &project_dir.join("nixe.lock"))?;
+
+    // Link into nixe_modules/
+    cache.link_all(&lockfile, project_dir)?;
+
+    Ok(resolved)
+}
+
+/// Add a dependency to nixe.toml, resolve, lock, and link.
+pub fn pkg_add(
+    pkg_name: &str,
+    version_req: Option<&str>,
+    project_dir: &Path,
+    registry_path: &Path,
+) -> Result<()> {
+    let toml_path = project_dir.join("nixe.toml");
+    let toml_content = fs::read_to_string(&toml_path)
+        .with_context(|| format!("failed to read {}", toml_path.display()))?;
+
+    // Use toml_edit to preserve formatting
+    let mut doc: toml_edit::DocumentMut = toml_content.parse::<toml_edit::DocumentMut>()
+        .context("failed to parse nixe.toml")?;
+
+    // Ensure [dependencies] table exists
+    if doc.get("dependencies").is_none() {
+        doc["dependencies"] = toml_edit::Item::Table(toml_edit::Table::new());
+    }
+
+    // Determine version constraint
+    let version_str = if let Some(req) = version_req {
+        req.to_string()
+    } else {
+        // Try to find latest version in registry to use ^latest
+        let cache = GlobalCache::new(registry_path.join(".cache"));
+        let registry = LocalRegistry::open(registry_path.to_path_buf(), cache);
+        match registry.available_versions(pkg_name) {
+            Ok(versions) if !versions.is_empty() => {
+                let latest = versions.last().unwrap();
+                format!("^{}", latest)
+            }
+            _ => "*".to_string(),
+        }
+    };
+
+    // Add dependency
+    doc["dependencies"][pkg_name] = toml_edit::value(&version_str);
+
+    // Write back
+    fs::write(&toml_path, doc.to_string())
+        .context("failed to write nixe.toml")?;
+
+    // Resolve, fetch, lock, link
+    let cache = GlobalCache::new(registry_path.join(".cache"));
+    let registry = LocalRegistry::open(registry_path.to_path_buf(), cache.clone());
+    let resolved = resolve_and_link(project_dir, &registry, &cache)?;
+
+    // Print summary
+    if let Some(version) = resolved.get(pkg_name) {
+        eprintln!("added {} {}", pkg_name, version);
+    } else {
+        eprintln!("added {} (version constraint: {})", pkg_name, version_str);
+    }
+    if resolved.len() > 1 {
+        eprintln!("resolved {} total dependencies", resolved.len());
+    }
+
+    Ok(())
+}
+
+/// Remove a dependency from nixe.toml, re-resolve, and update lockfile.
+pub fn pkg_remove(
+    pkg_name: &str,
+    project_dir: &Path,
+    registry_path: &Path,
+) -> Result<()> {
+    let toml_path = project_dir.join("nixe.toml");
+    let toml_content = fs::read_to_string(&toml_path)
+        .with_context(|| format!("failed to read {}", toml_path.display()))?;
+
+    let mut doc: toml_edit::DocumentMut = toml_content.parse::<toml_edit::DocumentMut>()
+        .context("failed to parse nixe.toml")?;
+
+    // Check dependency exists
+    let deps = doc.get_mut("dependencies")
+        .and_then(|d| d.as_table_like_mut());
+    match deps {
+        Some(table) => {
+            if table.get(pkg_name).is_none() {
+                bail!("package '{}' is not in [dependencies]", pkg_name);
+            }
+            table.remove(pkg_name);
+        }
+        None => {
+            bail!("package '{}' is not in [dependencies] (no [dependencies] section)", pkg_name);
+        }
+    }
+
+    // Write back
+    fs::write(&toml_path, doc.to_string())
+        .context("failed to write nixe.toml")?;
+
+    // Re-resolve remaining deps
+    let cache = GlobalCache::new(registry_path.join(".cache"));
+    let registry = LocalRegistry::open(registry_path.to_path_buf(), cache.clone());
+    let _resolved = resolve_and_link(project_dir, &registry, &cache)?;
+
+    // Remove from nixe_modules/ if present
+    let modules_path = project_dir.join("nixe_modules").join(pkg_name);
+    if modules_path.exists() || modules_path.symlink_metadata().is_ok() {
+        #[cfg(windows)]
+        {
+            if modules_path.is_dir() {
+                let _ = fs::remove_dir(&modules_path);
+            }
+        }
+        #[cfg(unix)]
+        {
+            let _ = fs::remove_file(&modules_path);
+            let _ = fs::remove_dir(&modules_path);
+        }
+    }
+
+    eprintln!("removed {}", pkg_name);
+    Ok(())
+}
+
+/// Re-resolve all dependencies to latest compatible versions.
+pub fn pkg_update(
+    project_dir: &Path,
+    registry_path: &Path,
+) -> Result<()> {
+    let cache = GlobalCache::new(registry_path.join(".cache"));
+    let registry = LocalRegistry::open(registry_path.to_path_buf(), cache.clone());
+    let resolved = resolve_and_link(project_dir, &registry, &cache)?;
+
+    if resolved.is_empty() {
+        eprintln!("no dependencies to update");
+    } else {
+        eprintln!("updated {} dependencies:", resolved.len());
+        let mut sorted: Vec<_> = resolved.iter().collect();
+        sorted.sort_by_key(|(name, _)| (*name).clone());
+        for (name, version) in sorted {
+            eprintln!("  {} {}", name, version);
+        }
+    }
+    Ok(())
+}
+
+/// Install dependencies from nixe.lock.
+pub fn pkg_install(
+    project_dir: &Path,
+    registry_path: &Path,
+    offline: bool,
+) -> Result<()> {
+    let lock_path = project_dir.join("nixe.lock");
+    if !lock_path.exists() {
+        bail!("no nixe.lock found, run 'nixe add' first");
+    }
+
+    let lockfile = read_lockfile(&lock_path)?;
+    let cache = GlobalCache::new(registry_path.join(".cache"));
+    let registry = LocalRegistry::open(registry_path.to_path_buf(), cache.clone());
+
+    for (name, pkg) in &lockfile.packages {
+        if offline {
+            if !cache.is_cached(&pkg.content_hash) {
+                bail!(
+                    "package {} {} not in cache, cannot install offline",
+                    name, pkg.version
+                );
+            }
+        } else {
+            // Fetch into cache if not already there
+            if !cache.is_cached(&pkg.content_hash) {
+                registry.fetch_package(name, &pkg.version)
+                    .with_context(|| format!("failed to fetch {} {}", name, pkg.version))?;
+            }
+        }
+    }
+
+    // Link all into nixe_modules/
+    cache.link_all(&lockfile, project_dir)?;
+
+    let count = lockfile.packages.len();
+    eprintln!("installed {} package{}", count, if count == 1 { "" } else { "s" });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_find_project_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sub = tmp.path().join("a").join("b").join("c");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(tmp.path().join("nixe.toml"), "[package]\nname = \"test\"\nversion = \"1.0.0\"\n").unwrap();
+
+        let root = find_project_root(&sub).unwrap();
+        assert_eq!(root, tmp.path());
+    }
+
+    #[test]
+    fn test_find_project_root_not_found() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sub = tmp.path().join("empty");
+        fs::create_dir_all(&sub).unwrap();
+        assert!(find_project_root(&sub).is_err());
+    }
+
+    #[test]
+    fn test_default_registry_path() {
+        let path = default_registry_path();
+        assert!(path.to_string_lossy().contains("nixe"));
+    }
+}

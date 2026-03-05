@@ -1,5 +1,6 @@
 pub mod archive;
 pub mod cache;
+pub mod cli;
 pub mod lockfile;
 pub mod manifest;
 pub mod registry;
