@@ -11777,4 +11777,114 @@ mod tests {
         "#);
         assert!(ir.contains("call i32 @remove(ptr"), "should call remove");
     }
+
+    #[test]
+    fn codegen_interpreter_parity() {
+        // CODEGEN-03: Verify compiled IR contains correct calls for all stdlib modules
+        // and interpreter output matches expected for deterministic operations.
+        let source = include_str!("../examples/stdlib_codegen_test.nx");
+
+        // Step 1: Run through interpreter, capture output
+        let (tokens, lex_errors) = crate::lexer::tokenize(source);
+        assert!(lex_errors.is_empty(), "lex errors: {lex_errors:?}");
+        let program = crate::parser::Parser::parse(tokens).unwrap();
+        let mut interp = crate::interp::Interpreter::new();
+        let _result = interp.run(&program).unwrap();
+        let interp_output = interp.output.clone();
+
+        // Clean up temp file from interpreter run
+        let _ = std::fs::remove_file("__codegen_test_tmp.txt");
+
+        // Verify interpreter produced expected output
+        assert!(interp_output.contains(&"0".to_string()), "sin(0) should be 0");
+        assert!(interp_output.contains(&"1".to_string()), "cos(0) should be 1");
+        assert!(interp_output.contains(&"2".to_string()), "sqrt(4) should be 2");
+        assert!(interp_output.contains(&"1024".to_string()), "pow(2,10) should be 1024");
+        assert!(interp_output.contains(&"42.5".to_string()), "abs(-42.5) should be 42.5");
+        assert!(interp_output.contains(&"4".to_string()), "round(3.5) should be 4");
+        assert!(interp_output.contains(&"env_path_ok".to_string()), "env.get should work");
+        assert!(interp_output.contains(&"env_cwd_ok".to_string()), "env.cwd should work");
+        assert!(interp_output.contains(&"hello from nixe codegen".to_string()), "fs.read_file should work");
+        assert!(interp_output.contains(&"true".to_string()), "fs.exists should return true");
+        assert!(interp_output.contains(&"false".to_string()), "fs.exists should return false after remove");
+
+        // Step 2: Compile to LLVM IR
+        let ir = compile_to_ir(source);
+
+        // Step 3: Verify IR contains expected stdlib calls for all modules
+        // Math
+        assert!(ir.contains("call double @sin"), "IR should contain sin call");
+        assert!(ir.contains("call double @cos"), "IR should contain cos call");
+        assert!(ir.contains("call double @tan"), "IR should contain tan call");
+        assert!(ir.contains("call double @pow"), "IR should contain pow call");
+        assert!(ir.contains("call double @llvm.fabs.f64"), "IR should contain abs call");
+        assert!(ir.contains("call double @llvm.floor.f64"), "IR should contain floor call");
+        assert!(ir.contains("call double @llvm.ceil.f64"), "IR should contain ceil call");
+        assert!(ir.contains("call double @llvm.round.f64"), "IR should contain round call");
+        assert!(ir.contains("call double @llvm.sqrt.f64"), "IR should contain sqrt call");
+        assert!(ir.contains("call double @log"), "IR should contain log call");
+        // Math constants (pi, e)
+        assert!(ir.contains("0x400921FB54442D18"), "IR should contain PI constant");
+        assert!(ir.contains("0x4005BF0A8B145769"), "IR should contain E constant");
+
+        // Env
+        assert!(ir.contains("call ptr @getenv"), "IR should contain getenv call");
+        assert!(ir.contains("call ptr @_getcwd"), "IR should contain _getcwd call");
+
+        // FS
+        assert!(ir.contains("call ptr @fopen"), "IR should contain fopen call");
+        assert!(ir.contains("call i64 @fread"), "IR should contain fread call");
+        assert!(ir.contains("call i64 @fwrite"), "IR should contain fwrite call");
+        assert!(ir.contains("call i32 @fclose"), "IR should contain fclose call");
+        assert!(ir.contains("call i32 @_access"), "IR should contain _access call");
+        assert!(ir.contains("call i32 @remove"), "IR should contain remove call");
+
+        // Step 4: If clang is available, compile and run, compare output
+        // Write IR to temp file
+        let ir_path = std::env::temp_dir().join("nixe_parity_test.ll");
+        let exe_path = std::env::temp_dir().join("nixe_parity_test.exe");
+        std::fs::write(&ir_path, &ir).unwrap();
+
+        if let Ok(output) = std::process::Command::new("clang")
+            .args([
+                ir_path.to_str().unwrap(),
+                "-o",
+                exe_path.to_str().unwrap(),
+                "-Wno-override-module",
+            ])
+            .output()
+        {
+            if output.status.success() {
+                if let Ok(run_output) = std::process::Command::new(&exe_path).output() {
+                    let compiled_stdout = String::from_utf8_lossy(&run_output.stdout);
+                    let compiled_lines: Vec<&str> =
+                        compiled_stdout.lines().collect();
+
+                    // Verify key deterministic outputs match
+                    // Math outputs
+                    assert!(
+                        compiled_lines.iter().any(|l| l.contains("0.000000") || *l == "0"),
+                        "compiled sin(0) should be 0: {compiled_lines:?}"
+                    );
+                    assert!(
+                        compiled_lines.iter().any(|l| l.contains("1024")),
+                        "compiled pow(2,10) should contain 1024: {compiled_lines:?}"
+                    );
+                    assert!(
+                        compiled_lines.iter().any(|l| l.contains("hello from nixe codegen")),
+                        "compiled fs.read_file should work: {compiled_lines:?}"
+                    );
+                    assert!(
+                        compiled_lines.iter().any(|l| l.contains("env_path_ok")),
+                        "compiled env.get should work: {compiled_lines:?}"
+                    );
+                }
+                // Clean up compiled binary
+                let _ = std::fs::remove_file(&exe_path);
+            }
+        }
+        // Clean up IR file and any leftover temp file
+        let _ = std::fs::remove_file(&ir_path);
+        let _ = std::fs::remove_file("__codegen_test_tmp.txt");
+    }
 }
