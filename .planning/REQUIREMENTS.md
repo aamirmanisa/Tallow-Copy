@@ -75,17 +75,17 @@ Requirements for v0.3 release. Each maps to roadmap phases.
 
 ### Process (nixe.process)
 
-- [ ] **PROC-01**: `process.exec(cmd, args)` runs command synchronously, returns stdout/stderr/exit_code
-- [ ] **PROC-02**: `process.spawn(cmd, args)` starts background process, returns handle with .wait()/.kill()
-- [ ] **PROC-03**: `process.exit(code)` terminates with specified exit code
-- [ ] **PROC-04**: Agent permission checks enforce `can_execute` for process.exec/spawn calls
+- [x] **PROC-01**: `process.exec(cmd, args)` runs command synchronously, returns stdout/stderr/exit_code
+- [x] **PROC-02**: `process.spawn(cmd, args)` starts background process, returns handle with .wait()/.kill()
+- [x] **PROC-03**: `process.exit(code)` terminates with specified exit code
+- [x] **PROC-04**: Agent permission checks enforce `can_execute` for process.exec/spawn calls
 
 ### Regex (nixe.regex)
 
-- [ ] **REGEX-01**: `regex.new(pattern)` compiles regex pattern (linear-time, no ReDoS)
-- [ ] **REGEX-02**: `regex.is_match(pattern, text)` tests if pattern matches text
-- [ ] **REGEX-03**: `regex.find(pattern, text)` returns first match with position
-- [ ] **REGEX-04**: `regex.replace(pattern, text, replacement)` replaces all matches
+- [x] **REGEX-01**: `regex.new(pattern)` compiles regex pattern (linear-time, no ReDoS)
+- [x] **REGEX-02**: `regex.is_match(pattern, text)` tests if pattern matches text
+- [x] **REGEX-03**: `regex.find(pattern, text)` returns first match with position
+- [x] **REGEX-04**: `regex.replace(pattern, text, replacement)` replaces all matches
 
 ### Cryptography (nixe.crypto)
 
@@ -225,14 +225,14 @@ Which phases cover which requirements. Updated during roadmap creation.
 | LOG-02 | Phase 12 | Complete |
 | URL-01 | Phase 12 | Complete |
 | URL-02 | Phase 12 | Complete |
-| PROC-01 | Phase 13 | Pending |
-| PROC-02 | Phase 13 | Pending |
-| PROC-03 | Phase 13 | Pending |
-| PROC-04 | Phase 13 | Pending |
-| REGEX-01 | Phase 13 | Pending |
-| REGEX-02 | Phase 13 | Pending |
-| REGEX-03 | Phase 13 | Pending |
-| REGEX-04 | Phase 13 | Pending |
+| PROC-01 | Phase 13 | Complete |
+| PROC-02 | Phase 13 | Complete |
+| PROC-03 | Phase 13 | Complete |
+| PROC-04 | Phase 13 | Complete |
+| REGEX-01 | Phase 13 | Complete |
+| REGEX-02 | Phase 13 | Complete |
+| REGEX-03 | Phase 13 | Complete |
+| REGEX-04 | Phase 13 | Complete |
 | CRYPTO-01 | Phase 13 | Pending |
 | CRYPTO-02 | Phase 13 | Pending |
 | CRYPTO-03 | Phase 13 | Pending |

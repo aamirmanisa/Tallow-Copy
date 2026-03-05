@@ -2,16 +2,16 @@
 gsd_state_version: 1.0
 milestone: v0.3
 milestone_name: Package Ecosystem + Stdlib Runtime
-status: completed
-stopped_at: Completed 12-05-PLAN.md (fs stdlib)
-last_updated: "2026-03-05T15:50:52.094Z"
-last_activity: 2026-03-05 — Completed 12-05 fs stdlib
+status: in-progress
+stopped_at: Completed 13-01-PLAN.md (process + regex stdlib)
+last_updated: "2026-03-05T16:16:55Z"
+last_activity: 2026-03-05 — Completed 13-01 process+regex stdlib
 progress:
   total_phases: 7
   completed_phases: 2
-  total_plans: 7
-  completed_plans: 7
-  percent: 100
+  total_plans: 10
+  completed_plans: 8
+  percent: 80
 ---
 
 # Project State
@@ -21,17 +21,17 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-04)
 
 **Core value:** Privacy, legal compliance, and AI safety enforced at compile time -- not bolted on after.
-**Current focus:** Phase 12 — Core Stdlib Modules
+**Current focus:** Phase 13 — Extended Stdlib Modules
 
 ## Current Position
 
 Milestone: v0.3 Package Ecosystem + Stdlib Runtime
-Phase: 12 of 17 (Core Stdlib Modules)
-Plan: 5 of 5 in current phase (COMPLETE)
-Status: Phase 12 Complete
-Last activity: 2026-03-05 — Completed 12-05 fs stdlib
+Phase: 13 of 17 (Extended Stdlib Modules)
+Plan: 1 of 3 in current phase
+Status: In Progress
+Last activity: 2026-03-05 — Completed 13-01 process+regex stdlib
 
-Progress: [██████████] 100%
+Progress: [████████░░] 80%
 
 ## Performance Metrics
 
@@ -54,6 +54,7 @@ Progress: [██████████] 100%
 | Phase 12 P03 | 8min | 2 tasks | 5 files |
 | Phase 12 P04 | 6min | 2 tasks | 3 files |
 | Phase 12 P05 | 6min | 2 tasks | 4 files |
+| Phase 13 P01 | 15min | 2 tasks | 6 files |
 
 ## Accumulated Context
 
@@ -76,6 +77,9 @@ v0.3 research decisions:
 - [Phase 12-03]: time.now upgraded to millis (dispatch-before-match overrides inline seconds); manual UTC helpers (no chrono); structured log format [LEVEL] [timestamp] msg; runtime privacy auto-redact
 - [Phase 12-04]: json.to_string uses local nixe_value_to_json (not interp.rs) for stdlib module independence; Privacy/Secret types serialize as [REDACTED]
 - [Phase 12]: FileInfo field access via dispatch_method field-accessor pattern
+- [Phase 13-01]: regex.find returns RegexMatch struct {matched, start, end}; regex.replace args (pattern, text, replacement)
+- [Phase 13-01]: ChildProcess handles in global LazyLock<Mutex<HashMap<u32, Child>>> keyed by pid
+- [Phase 13-01]: E0306 check uses is_execute_method_call() verifying both method name and process object identity
 
 ### Pending Todos
 
@@ -89,6 +93,6 @@ None.
 
 ## Session Continuity
 
-Last session: 2026-03-05T15:45:29.609Z
-Stopped at: Completed 12-05-PLAN.md (fs stdlib)
+Last session: 2026-03-05T16:16:55Z
+Stopped at: Completed 13-01-PLAN.md (process + regex stdlib)
 Resume file: None

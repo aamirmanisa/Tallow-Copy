@@ -81,9 +81,9 @@ Plans:
   3. A Nixe program can hash data with BLAKE3, encrypt/decrypt with AES-256-GCM and ChaCha20-Poly1305, hash passwords with Argon2id/bcrypt/scrypt, and generate Ed25519/X25519 keypairs for signing and key exchange
   4. A Nixe program can compress and decompress data using gzip, zstd, and brotli
   5. A Nixe program can make HTTP GET/POST requests with custom headers and timeouts, and can start an HTTP server that routes GET/POST/PUT/DELETE to handler functions
-**Plans:** 3 plans
+**Plans:** 1/3 plans complete
 Plans:
-- [ ] 13-01-PLAN.md -- Implement process module (exec/spawn/exit) and regex module with real regex crate, add agent can_execute check
+- [x] 13-01-PLAN.md -- Implement process module (exec/spawn/exit) and regex module with real regex crate, add agent can_execute check
 - [ ] 13-02-PLAN.md -- Implement crypto module (BLAKE3, AES-GCM, ChaCha20, Argon2id, bcrypt, scrypt, Ed25519, X25519)
 - [ ] 13-03-PLAN.md -- Implement compress module (gzip, zstd, brotli) and HTTP client/server
 
@@ -148,7 +148,7 @@ Plans:
 | 10. Agent Production | v0.2 | 3/3 | Complete | 2026-03-04 |
 | 11. Stdlib Dispatch Infrastructure | v0.3 | 2/2 | Complete | 2026-03-05 |
 | 12. Core Stdlib Modules | 5/5 | Complete    | 2026-03-05 | - |
-| 13. Extended Stdlib Modules | v0.3 | 0/3 | Not started | - |
+| 13. Extended Stdlib Modules | v0.3 | 1/3 | In progress | - |
 | 14. Package Manager Core | v0.3 | 0/? | Not started | - |
 | 15. Package Manager CLI | v0.3 | 0/? | Not started | - |
 | 16. Codegen Stdlib | v0.3 | 0/? | Not started | - |
