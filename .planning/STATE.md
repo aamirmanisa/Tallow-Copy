@@ -2,10 +2,10 @@
 gsd_state_version: 1.0
 milestone: v0.3
 milestone_name: Package Ecosystem + Stdlib Runtime
-status: in-progress
-stopped_at: Completed 14-03-PLAN.md (local registry + import resolution)
-last_updated: "2026-03-05T18:35:16Z"
-last_activity: 2026-03-05 — Completed Phase 14 Package Manager Core (all 3 plans)
+status: completed
+stopped_at: Completed 14-03-PLAN.md (local registry + import resolution) — Phase 14 COMPLETE
+last_updated: "2026-03-05T18:44:44.396Z"
+last_activity: "2026-03-05 — Completed Phase 14 (all 3 plans: manifest+resolver, archive+lockfile+cache, registry+imports)"
 progress:
   total_phases: 7
   completed_phases: 4
