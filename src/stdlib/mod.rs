@@ -114,8 +114,7 @@ mod tests {
             // fs.read_file, write_file, rename, stat are now implemented (Phase 12-05)
             // rand.bytes and rand.u64 are now implemented (Phase 12-02)
             // time.sleep/parse/format are now implemented (Phase 12-03)
-            ("crypto", "hash"),
-            ("crypto", "encrypt"),
+            // crypto.hash, encrypt now implemented (Phase 13-02)
             ("net", "connect"),
             ("net", "listen"),
             ("compress", "zstd"),

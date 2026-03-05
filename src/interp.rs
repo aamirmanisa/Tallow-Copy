@@ -22752,4 +22752,117 @@ world
         "#);
         assert_eq!(output, vec!["ok"]);
     }
+
+    // ---- Phase 13-02: Crypto stdlib integration tests ----
+
+    #[test]
+    fn crypto_blake3_hash() {
+        let (_, output) = run(r#"
+            fn main() {
+                let h = crypto.hash("hello")
+                // BLAKE3 hash is 64 hex chars
+                print(h.len)
+                // Verify deterministic output
+                let h2 = crypto.hash("hello")
+                print(h == h2)
+            }
+        "#);
+        assert_eq!(output, vec!["64", "true"]);
+    }
+
+    #[test]
+    fn crypto_sha256_hash() {
+        let (_, output) = run(r#"
+            fn main() {
+                let h = crypto.hash("hello", "sha256")
+                print(h.len)
+            }
+        "#);
+        assert_eq!(output, vec!["64"]);
+    }
+
+    #[test]
+    fn crypto_aes_encrypt_decrypt_roundtrip() {
+        let (_, output) = run(r#"
+            fn main() {
+                let enc = crypto.encrypt("hello world")
+                let ct = enc.ciphertext
+                let key = enc.key
+                let nonce = enc.nonce
+                let plain = crypto.decrypt(ct, key, nonce)
+                print(plain)
+                print(enc.algo)
+            }
+        "#);
+        assert_eq!(output, vec!["hello world", "aes_256_gcm"]);
+    }
+
+    #[test]
+    fn crypto_chacha20_encrypt_decrypt_roundtrip() {
+        let (_, output) = run(r#"
+            fn main() {
+                let enc = crypto.encrypt("secret data", "", "chacha20_poly")
+                let plain = crypto.decrypt(enc.ciphertext, enc.key, enc.nonce, "chacha20_poly")
+                print(plain)
+                print(enc.algo)
+            }
+        "#);
+        assert_eq!(output, vec!["secret data", "chacha20_poly"]);
+    }
+
+    #[test]
+    fn crypto_argon2_hash_verify() {
+        let (_, output) = run(r#"
+            fn main() {
+                let hash = crypto.hash_password("mypassword")
+                let ok = crypto.verify_password("mypassword", hash)
+                print(ok)
+                let bad = crypto.verify_password("wrong", hash)
+                print(bad)
+            }
+        "#);
+        assert_eq!(output, vec!["true", "false"]);
+    }
+
+    #[test]
+    fn crypto_ed25519_sign_verify() {
+        let (_, output) = run(r#"
+            fn main() {
+                let kp = crypto.generate_keypair("ed25519")
+                let sig = crypto.sign("hello", kp.private_key)
+                let ok = crypto.verify("hello", sig, kp.public_key)
+                print(ok)
+                let bad = crypto.verify("tampered", sig, kp.public_key)
+                print(bad)
+            }
+        "#);
+        assert_eq!(output, vec!["true", "false"]);
+    }
+
+    #[test]
+    fn crypto_x25519_keypair() {
+        let (_, output) = run(r#"
+            fn main() {
+                let kp = crypto.generate_keypair("x25519")
+                print(kp.algorithm)
+                // Public and private keys should be 64 hex chars (32 bytes)
+                print(kp.public_key.len)
+                print(kp.private_key.len)
+            }
+        "#);
+        assert_eq!(output, vec!["x25519", "64", "64"]);
+    }
+
+    #[test]
+    fn crypto_existing_ml_kem_still_works() {
+        // Verify the existing KeyPair.generate() (ML-KEM-768) is unaffected
+        let (_, output) = run(r#"
+            fn main() {
+                let kp = KeyPair.generate()
+                print(kp.algo)
+                print(kp.public_key.len > 100)
+            }
+        "#);
+        assert_eq!(output, vec!["ml-kem-768", "true"]);
+    }
 }

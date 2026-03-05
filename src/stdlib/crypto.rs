@@ -90,7 +90,8 @@ fn crypto_encrypt(args: &[Value]) -> StdlibResult {
         _ => return Err("crypto.encrypt expects a String argument (data)".into()),
     };
 
-    let key_hex = get_string_arg(args, 1);
+    // Treat empty string as "no key" (auto-generate)
+    let key_hex = get_string_arg(args, 1).filter(|s| !s.is_empty());
     let algo = get_string_arg(args, 2).unwrap_or_else(|| "aes_256_gcm".into());
 
     match algo.as_str() {
