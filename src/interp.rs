@@ -1366,10 +1366,21 @@ impl Interpreter {
 
                 let obj = self.eval_expr(object, env)?;
 
-                // Sub-module namespace: __module_X__.field → __module_X.field__
+                // Sub-module namespace: __module_X__.field → resolve constants or __module_X.field__
                 if let Value::String(ref s) = obj {
                     if s.starts_with("__module_") && s.ends_with("__") {
                         let module = &s[9..s.len()-2];
+                        // Resolve math constants directly (parity with codegen)
+                        if module == "math" {
+                            match field.as_str() {
+                                "pi" => return Ok(Value::Float(std::f64::consts::PI)),
+                                "e" => return Ok(Value::Float(std::f64::consts::E)),
+                                "tau" => return Ok(Value::Float(std::f64::consts::TAU)),
+                                "infinity" => return Ok(Value::Float(f64::INFINITY)),
+                                "nan" => return Ok(Value::Float(f64::NAN)),
+                                _ => {}
+                            }
+                        }
                         let sub = format!("__module_{module}.{field}__");
                         return Ok(Value::String(sub));
                     }

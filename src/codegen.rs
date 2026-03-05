@@ -5041,6 +5041,44 @@ impl<'a> CodeGen<'a> {
             "env" => self.emit_stdlib_env(method, args),
             "time" => self.emit_stdlib_time(method, args),
             "fs" => self.emit_stdlib_fs(method, args),
+            "json" => self.emit_stdlib_json(method, args),
+            _ => Ok(None),
+        }
+    }
+
+    // ── JSON module codegen ────────────────────────────────────────────────
+
+    fn emit_stdlib_json(
+        &mut self,
+        method: &str,
+        args: &[CallArg],
+    ) -> Result<Option<LLValue>, String> {
+        match method {
+            "to_string" => {
+                // json.to_string(value) — for strings, wraps in quotes: "value"
+                if args.is_empty() {
+                    return Err("json.to_string requires an argument".into());
+                }
+                let val = self.emit_expr(&args[0].value)?;
+                let s = self.coerce_to_string(&val)?;
+                // Format string: "\"%s\""
+                let fmt = self.intern_string("\\22%s\\22");
+                // snprintf to get length
+                let len_reg = self.fresh_reg();
+                self.emit_line(&format!(
+                    "{len_reg} = call i32 (ptr, i64, ptr, ...) @snprintf(ptr null, i64 0, ptr {fmt}, ptr {s})"
+                ));
+                let len_plus = self.fresh_reg();
+                self.emit_line(&format!("{len_plus} = add i32 {len_reg}, 1"));
+                let len64 = self.fresh_reg();
+                self.emit_line(&format!("{len64} = zext i32 {len_plus} to i64"));
+                let buf = self.fresh_reg();
+                self.emit_line(&format!("{buf} = call ptr @malloc(i64 {len64})"));
+                self.emit_line(&format!(
+                    "call i32 (ptr, i64, ptr, ...) @snprintf(ptr {buf}, i64 {len64}, ptr {fmt}, ptr {s})"
+                ));
+                Ok(Some(LLValue::new(buf.to_string(), LLType::I8Ptr)))
+            }
             _ => Ok(None),
         }
     }
