@@ -1108,6 +1108,13 @@ impl<'a> CodeGen<'a> {
 
             // ── Field Access ────────────────────────────────────────────
             ExprKind::FieldAccess { object, field } => {
+                // 0a. Stdlib module constants (math.pi, math.e, math.tau)
+                if let ExprKind::Ident(module_name) = &object.kind {
+                    if let Some(result) = self.emit_stdlib_field_access(module_name, field)? {
+                        return Ok(result);
+                    }
+                }
+
                 // 0. Enum variant access: EnumName.Variant → discriminant
                 if let ExprKind::Ident(enum_name) = &object.kind {
                     if let Some(variants) = self.enum_variants.get(enum_name).cloned() {
@@ -4983,6 +4990,32 @@ impl<'a> CodeGen<'a> {
 
     // ── Stdlib Module Codegen Dispatch ──────────────────────────────────────
 
+    /// Handle stdlib module field accesses (constants like math.pi, math.e, math.tau).
+    fn emit_stdlib_field_access(
+        &mut self,
+        module: &str,
+        field: &str,
+    ) -> Result<Option<LLValue>, String> {
+        match (module, field) {
+            ("math", "pi") => {
+                let reg = self.fresh_reg();
+                self.emit_line(&format!("{reg} = fadd double 0x400921FB54442D18, 0.0"));
+                Ok(Some(LLValue::new(reg, LLType::F64)))
+            }
+            ("math", "e") => {
+                let reg = self.fresh_reg();
+                self.emit_line(&format!("{reg} = fadd double 0x4005BF0A8B145769, 0.0"));
+                Ok(Some(LLValue::new(reg, LLType::F64)))
+            }
+            ("math", "tau") => {
+                let reg = self.fresh_reg();
+                self.emit_line(&format!("{reg} = fadd double 0x401921FB54442D18, 0.0"));
+                Ok(Some(LLValue::new(reg, LLType::F64)))
+            }
+            _ => Ok(None),
+        }
+    }
+
     /// Unified dispatch for stdlib module calls in compiled binaries.
     /// Returns Ok(None) if the module.method is not supported in codegen (falls through).
     fn emit_stdlib_module_call(
@@ -5089,29 +5122,7 @@ impl<'a> CodeGen<'a> {
                 Ok(Some(LLValue::new(reg, LLType::F64)))
             }
 
-            // Constants (hex f64 literals)
-            "pi" => {
-                let reg = self.fresh_reg();
-                self.emit_line(&format!(
-                    "{reg} = fadd double 0x400921FB54442D18, 0.0"
-                ));
-                Ok(Some(LLValue::new(reg, LLType::F64)))
-            }
-            "e" => {
-                let reg = self.fresh_reg();
-                self.emit_line(&format!(
-                    "{reg} = fadd double 0x4005BF0A8B145769, 0.0"
-                ));
-                Ok(Some(LLValue::new(reg, LLType::F64)))
-            }
-            "tau" => {
-                let reg = self.fresh_reg();
-                self.emit_line(&format!(
-                    "{reg} = fadd double 0x401921FB54442D18, 0.0"
-                ));
-                Ok(Some(LLValue::new(reg, LLType::F64)))
-            }
-
+            // Constants (pi, e, tau) are handled via FieldAccess, not MethodCall
             _ => Ok(None),
         }
     }
@@ -11446,5 +11457,102 @@ mod tests {
         "#);
         assert!(ir.contains("call ptr @nixe_fetch(ptr"), "should call nixe_fetch");
         assert!(ir.contains("call ptr @nixe_response_url(ptr"), "should call nixe_response_url");
+    }
+
+    // ── Stdlib codegen tests ───────────────────────────────────────────────
+
+    #[test]
+    fn codegen_stdlib_math_functions() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                print(math.sin(0.0))
+                print(math.cos(0.0))
+                print(math.tan(0.0))
+                print(math.sqrt(4.0))
+                print(math.pow(2.0, 3.0))
+                print(math.abs(-5.0))
+                print(math.floor(3.7))
+                print(math.ceil(3.2))
+                print(math.round(3.5))
+                print(math.log2(8.0))
+                print(math.log10(1000.0))
+                print(math.min(3.0, 7.0))
+                print(math.max(3.0, 7.0))
+            }
+        "#);
+        assert!(ir.contains("call double @sin(double"), "should call sin");
+        assert!(ir.contains("call double @cos(double"), "should call cos");
+        assert!(ir.contains("call double @tan(double"), "should call tan");
+        assert!(ir.contains("call double @pow(double"), "should call pow");
+        assert!(ir.contains("call double @log2(double"), "should call log2");
+        assert!(ir.contains("call double @log10(double"), "should call log10");
+        assert!(ir.contains("call double @llvm.fabs.f64(double"), "should call fabs for abs");
+        assert!(ir.contains("call double @llvm.floor.f64(double"), "should call floor");
+        assert!(ir.contains("call double @llvm.ceil.f64(double"), "should call ceil");
+        assert!(ir.contains("call double @llvm.round.f64(double"), "should call round");
+        assert!(ir.contains("call double @llvm.sqrt.f64(double"), "should call sqrt");
+        assert!(ir.contains("fcmp olt double"), "should have min comparison");
+        assert!(ir.contains("fcmp ogt double"), "should have max comparison");
+    }
+
+    #[test]
+    fn codegen_stdlib_math_constants() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                print(math.pi)
+                print(math.e)
+                print(math.tau)
+            }
+        "#);
+        assert!(ir.contains("0x400921FB54442D18"), "should have PI constant");
+        assert!(ir.contains("0x4005BF0A8B145769"), "should have E constant");
+        assert!(ir.contains("0x401921FB54442D18"), "should have TAU constant");
+    }
+
+    #[test]
+    fn codegen_stdlib_env_functions() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let path = env.get("PATH")
+                let cwd = env.cwd()
+                let home = env.home()
+            }
+        "#);
+        assert!(ir.contains("call ptr @getenv(ptr"), "should call getenv for env.get");
+        assert!(ir.contains("call ptr @_getcwd(ptr"), "should call _getcwd for env.cwd");
+        // env.home calls getenv("USERPROFILE")
+        assert!(ir.contains("USERPROFILE"), "should intern USERPROFILE string");
+    }
+
+    #[test]
+    fn codegen_stdlib_time_now() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let t = time.now()
+                print(t)
+            }
+        "#);
+        assert!(ir.contains("call i64 @time(ptr null)"), "should call time(null)");
+    }
+
+    #[test]
+    fn codegen_stdlib_declarations() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                print(math.sin(1.0))
+            }
+        "#);
+        // Verify all C math library declarations are present
+        assert!(ir.contains("declare double @sin(double)"), "should declare sin");
+        assert!(ir.contains("declare double @cos(double)"), "should declare cos");
+        assert!(ir.contains("declare double @tan(double)"), "should declare tan");
+        assert!(ir.contains("declare double @pow(double, double)"), "should declare pow");
+        assert!(ir.contains("declare double @log(double)"), "should declare log");
+        assert!(ir.contains("declare double @log2(double)"), "should declare log2");
+        assert!(ir.contains("declare double @log10(double)"), "should declare log10");
+        // Verify env/time declarations
+        assert!(ir.contains("declare ptr @getenv(ptr)"), "should declare getenv");
+        assert!(ir.contains("declare ptr @_getcwd(ptr, i32)"), "should declare _getcwd");
+        assert!(ir.contains("declare i64 @time(ptr)"), "should declare time");
     }
 }
