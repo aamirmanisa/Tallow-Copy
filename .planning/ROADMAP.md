@@ -126,7 +126,7 @@ Plans:
   1. A compiled binary calling core stdlib functions (math.sin, env.get, time.now, fs.read_file, json.parse) produces the same output as running the same program through the interpreter
   2. The FFI dispatch uses a unified pattern (macro-generated or single dispatch function) -- not per-function boilerplate
   3. All supported stdlib functions in compiled binaries match interpreter output for the same inputs
-**Plans:** 2 plans
+**Plans:** 2/2 plans complete
 Plans:
 - [x] 16-01-PLAN.md -- Unified stdlib codegen dispatch + math/env/time C library calls
 - [x] 16-02-PLAN.md -- fs module codegen via C stdio + interpreter parity test
@@ -161,5 +161,5 @@ Plans:
 | 13. Extended Stdlib Modules | v0.3 | Complete    | 2026-03-05 | 2026-03-05 |
 | 14. Package Manager Core | v0.3 | Complete    | 2026-03-05 | 2026-03-05 |
 | 15. Package Manager CLI | v0.3 | Complete    | 2026-03-05 | 2026-03-05 |
-| 16. Codegen Stdlib | v0.3 | 2/2 | Complete | 2026-03-05 |
+| 16. Codegen Stdlib | v0.3 | Complete    | 2026-03-05 | 2026-03-05 |
 | 17. Performance Optimization | v0.3 | 0/? | Not started | - |
