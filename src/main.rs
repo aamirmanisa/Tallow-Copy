@@ -448,6 +448,11 @@ fn real_main() -> anyhow::Result<()> {
                         );
                         std::process::exit(1);
                     }
+                    // Auto-install missing dependencies before execution
+                    if let Err(e) = nixe::pkg::cli::auto_install_if_needed(file) {
+                        eprintln!("warning: auto-install failed: {e}");
+                        // Don't exit -- let the program try to run anyway
+                    }
                     // Set up graceful shutdown via Ctrl-C
                     let shutdown_flag = Arc::new(AtomicBool::new(false));
                     {

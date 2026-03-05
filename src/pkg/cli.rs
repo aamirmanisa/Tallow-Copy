@@ -230,6 +230,71 @@ pub fn pkg_update(
     Ok(())
 }
 
+/// Auto-install missing dependencies before running a program.
+///
+/// Checks if nixe.toml exists in the project root. If it has dependencies:
+/// 1. If nixe.lock exists, checks if nixe_modules/ has all packages. If any missing, runs pkg_install.
+/// 2. If nixe.lock does NOT exist, runs pkg_update (full resolution) then install.
+///
+/// This is a no-op if:
+/// - No nixe.toml is found (standalone script, no project)
+/// - nixe.toml has no [dependencies] section or it's empty
+/// - nixe_modules/ already exists and has all expected packages
+pub fn auto_install_if_needed(source_file: &Path) -> Result<()> {
+    auto_install_with_registry(source_file, &default_registry_path())
+}
+
+/// Testable variant of auto_install_if_needed that accepts an explicit registry path.
+pub fn auto_install_with_registry(source_file: &Path, registry_path: &Path) -> Result<()> {
+    // Find project root -- if none, this is a standalone script
+    let parent = source_file.parent().unwrap_or(Path::new("."));
+    let project_dir = match find_project_root(parent) {
+        Ok(dir) => dir,
+        Err(_) => return Ok(()), // standalone script, no project
+    };
+
+    // Check if nixe.toml has dependencies
+    let toml_path = project_dir.join("nixe.toml");
+    let manifest = match crate::pkg::manifest::parse_manifest_file(&toml_path) {
+        Ok(m) => m,
+        Err(_) => return Ok(()), // can't parse, skip silently
+    };
+
+    if manifest.dependencies.is_empty() {
+        return Ok(()); // no deps, nothing to do
+    }
+
+    let lock_path = project_dir.join("nixe.lock");
+
+    if lock_path.exists() {
+        // Fast path: check if all locked packages exist in nixe_modules/
+        let lockfile = read_lockfile(&lock_path)?;
+        let modules_dir = project_dir.join("nixe_modules");
+        let mut missing = 0usize;
+
+        for name in lockfile.packages.keys() {
+            if !modules_dir.join(name).exists() {
+                missing += 1;
+            }
+        }
+
+        if missing == 0 {
+            return Ok(()); // everything already installed
+        }
+
+        // Some packages missing -- install from lockfile
+        pkg_install(&project_dir, registry_path, false)?;
+        eprintln!("auto-installed {} dependenc{}", missing, if missing == 1 { "y" } else { "ies" });
+    } else {
+        // No lockfile -- do full resolution
+        pkg_update(&project_dir, registry_path)?;
+        let dep_count = manifest.dependencies.len();
+        eprintln!("auto-installed {} dependenc{}", dep_count, if dep_count == 1 { "y" } else { "ies" });
+    }
+
+    Ok(())
+}
+
 /// Install dependencies from nixe.lock.
 pub fn pkg_install(
     project_dir: &Path,
