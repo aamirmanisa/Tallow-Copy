@@ -3068,4 +3068,198 @@ OriginAS:       AS15169
             }
         }
     }
+
+    // ══════════════════════════════════════════════════════════════════
+    // STIX 2.1 export tests (Phase 22, Plan 01, Task 2)
+    // ══════════════════════════════════════════════════════════════════
+
+    #[test]
+    fn test_stix_export_bundle_format() {
+        let graph = dispatch("IntelGraph.new", vec![]).unwrap().unwrap();
+        let graph = dispatch_method(
+            &graph,
+            "add_node",
+            vec![
+                Value::String("indicator".into()),
+                Value::String("evil.com".into()),
+                Value::String("B".into()),
+                Value::Int(2),
+                Value::Map(vec![]),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+
+        let result = dispatch_method(&graph, "export_stix", vec![]);
+        assert!(result.is_some(), "export_stix should be routable");
+        let json_str = result.unwrap().unwrap();
+        if let Value::String(json) = &json_str {
+            let parsed: serde_json::Value = serde_json::from_str(json).expect("valid JSON");
+            assert_eq!(parsed["type"], "bundle");
+            let id = parsed["id"].as_str().unwrap();
+            assert!(id.starts_with("bundle--"), "bundle ID format: {id}");
+        } else {
+            panic!("expected Value::String from export_stix");
+        }
+    }
+
+    #[test]
+    fn test_stix_export_sdo_fields() {
+        let graph = dispatch("IntelGraph.new", vec![]).unwrap().unwrap();
+        let graph = dispatch_method(
+            &graph,
+            "add_node",
+            vec![
+                Value::String("indicator".into()),
+                Value::String("evil.com".into()),
+                Value::String("A".into()),
+                Value::Int(1),
+                Value::Map(vec![]),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+
+        let json_str = dispatch_method(&graph, "export_stix", vec![]).unwrap().unwrap();
+        if let Value::String(json) = &json_str {
+            let parsed: serde_json::Value = serde_json::from_str(json).unwrap();
+            let objects = parsed["objects"].as_array().unwrap();
+            assert_eq!(objects.len(), 1);
+            let sdo = &objects[0];
+            assert_eq!(sdo["type"], "indicator");
+            assert_eq!(sdo["spec_version"], "2.1");
+            assert_eq!(sdo["name"], "evil.com");
+            assert!(sdo["created"].as_str().is_some());
+            assert!(sdo["modified"].as_str().is_some());
+            assert!(sdo["id"].as_str().unwrap().starts_with("indicator--"));
+        }
+    }
+
+    #[test]
+    fn test_stix_export_sro_relationship() {
+        let graph = dispatch("IntelGraph.new", vec![]).unwrap().unwrap();
+        let graph = dispatch_method(
+            &graph,
+            "add_node",
+            vec![
+                Value::String("indicator".into()),
+                Value::String("evil.com".into()),
+                Value::String("B".into()),
+                Value::Int(2),
+                Value::Map(vec![]),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        let graph = dispatch_method(
+            &graph,
+            "add_node",
+            vec![
+                Value::String("threat-actor".into()),
+                Value::String("APT28".into()),
+                Value::String("C".into()),
+                Value::Int(3),
+                Value::Map(vec![]),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+
+        // Get node IDs
+        let nodes_val = dispatch_method(&graph, "nodes", vec![]).unwrap().unwrap();
+        let node_ids: Vec<String> = if let Value::Array(nodes) = &nodes_val {
+            nodes
+                .iter()
+                .filter_map(|n| {
+                    if let Value::Struct { fields, .. } = n {
+                        fields.iter().find(|(k, _)| k == "id")
+                            .and_then(|(_, v)| if let Value::String(s) = v { Some(s.clone()) } else { None })
+                    } else { None }
+                })
+                .collect()
+        } else { panic!("expected array") };
+
+        let graph = dispatch_method(
+            &graph,
+            "add_edge",
+            vec![
+                Value::String(node_ids[0].clone()),
+                Value::String(node_ids[1].clone()),
+                Value::String("indicates".into()),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+
+        let json_str = dispatch_method(&graph, "export_stix", vec![]).unwrap().unwrap();
+        if let Value::String(json) = &json_str {
+            let parsed: serde_json::Value = serde_json::from_str(json).unwrap();
+            let objects = parsed["objects"].as_array().unwrap();
+            assert_eq!(objects.len(), 3, "2 SDOs + 1 SRO");
+            let sro = &objects[2];
+            assert_eq!(sro["type"], "relationship");
+            assert_eq!(sro["spec_version"], "2.1");
+            assert_eq!(sro["relationship_type"], "indicates");
+            assert_eq!(sro["source_ref"], node_ids[0]);
+            assert_eq!(sro["target_ref"], node_ids[1]);
+        }
+    }
+
+    #[test]
+    fn test_stix_export_admiralty_confidence_mapping() {
+        // A1 = 100*1.0 = 100
+        assert_eq!(admiralty_to_confidence("A", 1), 100);
+        // B2 = 80*0.8 = 64
+        assert_eq!(admiralty_to_confidence("B", 2), 64);
+        // C3 = 60*0.6 = 36
+        assert_eq!(admiralty_to_confidence("C", 3), 36);
+        // D4 = 40*0.4 = 16
+        assert_eq!(admiralty_to_confidence("D", 4), 16);
+        // E5 = 20*0.2 = 4
+        assert_eq!(admiralty_to_confidence("E", 5), 4);
+        // F6 = 0*0.0 = 0
+        assert_eq!(admiralty_to_confidence("F", 6), 0);
+        // A6 = 100*0.0 = 0
+        assert_eq!(admiralty_to_confidence("A", 6), 0);
+        // F1 = 0*1.0 = 0
+        assert_eq!(admiralty_to_confidence("F", 1), 0);
+    }
+
+    #[test]
+    fn test_stix_export_empty_graph() {
+        let graph = dispatch("IntelGraph.new", vec![]).unwrap().unwrap();
+        let json_str = dispatch_method(&graph, "export_stix", vec![]).unwrap().unwrap();
+        if let Value::String(json) = &json_str {
+            let parsed: serde_json::Value = serde_json::from_str(json).unwrap();
+            assert_eq!(parsed["type"], "bundle");
+            let objects = parsed["objects"].as_array().unwrap();
+            assert!(objects.is_empty(), "empty graph should have empty objects");
+        }
+    }
+
+    #[test]
+    fn test_stix_export_confidence_in_sdo() {
+        let graph = dispatch("IntelGraph.new", vec![]).unwrap().unwrap();
+        let graph = dispatch_method(
+            &graph,
+            "add_node",
+            vec![
+                Value::String("indicator".into()),
+                Value::String("test.com".into()),
+                Value::String("B".into()),
+                Value::Int(2),
+                Value::Map(vec![]),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+
+        let json_str = dispatch_method(&graph, "export_stix", vec![]).unwrap().unwrap();
+        if let Value::String(json) = &json_str {
+            let parsed: serde_json::Value = serde_json::from_str(json).unwrap();
+            let sdo = &parsed["objects"][0];
+            // B2 = 80*0.8 = 64
+            assert_eq!(sdo["confidence"], 64);
+        }
+    }
 }
