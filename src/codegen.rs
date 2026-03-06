@@ -230,6 +230,12 @@ impl<'a> CodeGen<'a> {
         let mut cmd = std::process::Command::new(&clang);
         cmd.args([&ll_str, "-o", &output_str, "-O2"]);
 
+        // Binary hardening: Intel CET (Control-flow Enforcement Technology)
+        cmd.arg("-fcf-protection=full");
+        if cfg!(target_os = "windows") {
+            cmd.arg("-Wl,/CETCOMPAT");
+        }
+
         // Link the Nixe runtime static library if available
         if let Some(lib_path) = find_runtime_lib() {
             cmd.arg(&lib_path);
@@ -463,7 +469,7 @@ impl<'a> CodeGen<'a> {
         // Helper: nixe_replace_all — replace all occurrences of `from` with `to`
         if self.needs_replace_all_helper {
             ir.push_str("; Helper: replace all occurrences\n");
-            ir.push_str("define ptr @nixe_replace_all(ptr %src, ptr %from, ptr %to) {\n");
+            ir.push_str("define ptr @nixe_replace_all(ptr %src, ptr %from, ptr %to) #0 {\n");
             ir.push_str("entry:\n");
             ir.push_str("  %from_len = call i64 @strlen(ptr %from)\n");
             ir.push_str("  %to_len = call i64 @strlen(ptr %to)\n");
@@ -521,19 +527,27 @@ impl<'a> CodeGen<'a> {
         // Main entry point wrapper (calls Nixe's main())
         if self.functions.contains_key("main") {
             ir.push_str("; Entry point\n");
-            ir.push_str("define i32 @__nixe_entry() {\n");
+            ir.push_str("define i32 @__nixe_entry() #0 {\n");
             ir.push_str("entry:\n");
             ir.push_str("  call void @nixe.main()\n");
             ir.push_str("  ret i32 0\n");
             ir.push_str("}\n\n");
 
             // The actual C main
-            ir.push_str("define i32 @main(i32 %argc, ptr %argv) {\n");
+            ir.push_str("define i32 @main(i32 %argc, ptr %argv) #0 {\n");
             ir.push_str("entry:\n");
             ir.push_str("  %ret = call i32 @__nixe_entry()\n");
             ir.push_str("  ret i32 %ret\n");
             ir.push_str("}\n");
         }
+
+        // Hardening attributes
+        ir.push_str("\n; Hardening attributes\n");
+        ir.push_str("attributes #0 = { sspstrong uwtable \"target-cpu\"=\"x86-64\" }\n");
+        ir.push_str("\n!llvm.module.flags = !{!0, !1, !2}\n");
+        ir.push_str("!0 = !{i32 8, !\"cf-protection-return\", i32 1}\n");
+        ir.push_str("!1 = !{i32 8, !\"cf-protection-branch\", i32 1}\n");
+        ir.push_str("!2 = !{i32 7, !\"uwtable\", i32 2}\n");
 
         Ok(ir)
     }
@@ -653,12 +667,12 @@ impl<'a> CodeGen<'a> {
 
         if sig.ret == LLType::Void {
             self.body.push_str(&format!(
-                "define void @{mangled}({}) {{\n",
+                "define void @{mangled}({}) #0 {{\n",
                 params_ir.join(", ")
             ));
         } else {
             self.body.push_str(&format!(
-                "define {ret_ir} @{mangled}({}) {{\n",
+                "define {ret_ir} @{mangled}({}) #0 {{\n",
                 params_ir.join(", ")
             ));
         }
@@ -1535,7 +1549,7 @@ impl<'a> CodeGen<'a> {
 
                 // Emit closure function body
                 self.body.push_str(&format!(
-                    "define i64 @\"{fn_name}\"({}) {{\n",
+                    "define i64 @\"{fn_name}\"({}) #0 {{\n",
                     all_params_ir.join(", ")
                 ));
                 self.body.push_str("entry:\n");
