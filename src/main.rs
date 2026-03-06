@@ -138,6 +138,24 @@ enum Command {
         #[arg(long, default_value = "text")]
         format: String,
     },
+    /// Sign a package archive with Ed25519 + SLSA provenance
+    Sign {
+        /// Path to .tar.zst package archive
+        #[arg()]
+        archive: PathBuf,
+        /// Path to Ed25519 private key file (32 bytes raw or 64 bytes hex)
+        #[arg(long)]
+        key: PathBuf,
+    },
+    /// Verify a package archive signature and SLSA provenance
+    Verify {
+        /// Path to .tar.zst package archive
+        #[arg()]
+        archive: PathBuf,
+        /// Path to Ed25519 public key file (32 bytes raw or 64 bytes hex)
+        #[arg(long)]
+        key: PathBuf,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -226,6 +244,12 @@ fn real_main() -> anyhow::Result<()> {
             let registry_path = nixe::pkg::cli::default_registry_path();
             nixe::pkg::cli::pkg_install(&project_dir, &registry_path, offline)?;
             return Ok(());
+        }
+        Command::Sign { ref archive, ref key } => {
+            return run_sign(archive, key);
+        }
+        Command::Verify { ref archive, ref key } => {
+            return run_verify(archive, key);
         }
         Command::Browser { ref action } => {
             match action {
@@ -673,6 +697,128 @@ fn resolve_imports_recursive(
                     break;
                 }
             }
+        }
+    }
+}
+
+// ── Package Signing ──────────────────────────────────────────────────────────
+
+fn read_ed25519_key_bytes(path: &std::path::Path) -> anyhow::Result<[u8; 32]> {
+    let data = std::fs::read(path)
+        .map_err(|e| anyhow::anyhow!("cannot read key file '{}': {e}", path.display()))?;
+
+    // Try raw 32 bytes first
+    if data.len() == 32 {
+        let mut buf = [0u8; 32];
+        buf.copy_from_slice(&data);
+        return Ok(buf);
+    }
+
+    // Try hex-encoded (64 chars = 32 bytes)
+    let text = String::from_utf8_lossy(&data);
+    let trimmed = text.trim();
+    if trimmed.len() == 64 && trimmed.chars().all(|c| c.is_ascii_hexdigit()) {
+        let mut buf = [0u8; 32];
+        for i in 0..32 {
+            buf[i] = u8::from_str_radix(&trimmed[i * 2..i * 2 + 2], 16)
+                .map_err(|_| anyhow::anyhow!("invalid hex in key file"))?;
+        }
+        return Ok(buf);
+    }
+
+    Err(anyhow::anyhow!(
+        "key file must be 32 bytes raw or 64 hex chars, got {} bytes",
+        data.len()
+    ))
+}
+
+fn run_sign(archive_path: &std::path::Path, key_path: &std::path::Path) -> anyhow::Result<()> {
+    use nixe::signing;
+
+    let archive_data = std::fs::read(archive_path)
+        .map_err(|e| anyhow::anyhow!("cannot read archive '{}': {e}", archive_path.display()))?;
+
+    let key_bytes = read_ed25519_key_bytes(key_path)?;
+    let signing_key = ed25519_dalek::SigningKey::from_bytes(&key_bytes);
+
+    let archive_name = archive_path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "unknown".to_string());
+
+    let nixe_version = env!("CARGO_PKG_VERSION");
+    let pkg_sig = signing::sign_package(&archive_data, &archive_name, nixe_version, &signing_key);
+
+    // Write .sig file (raw signature bytes)
+    let sig_path = archive_path.with_extension("sig");
+    std::fs::write(&sig_path, &pkg_sig.signature_bytes)
+        .map_err(|e| anyhow::anyhow!("cannot write signature: {e}"))?;
+
+    // Write .provenance.json
+    let prov_path = archive_path.with_extension("provenance.json");
+    let prov_json = serde_json::to_string_pretty(&pkg_sig.provenance)
+        .map_err(|e| anyhow::anyhow!("cannot serialize provenance: {e}"))?;
+    std::fs::write(&prov_path, prov_json.as_bytes())
+        .map_err(|e| anyhow::anyhow!("cannot write provenance: {e}"))?;
+
+    println!("signed: {}", archive_path.display());
+    println!("  signature:  {}", sig_path.display());
+    println!("  provenance: {}", prov_path.display());
+    println!("  sha256:     {}", pkg_sig.artifact_sha256);
+
+    Ok(())
+}
+
+fn run_verify(archive_path: &std::path::Path, key_path: &std::path::Path) -> anyhow::Result<()> {
+    use nixe::signing;
+
+    let archive_data = std::fs::read(archive_path)
+        .map_err(|e| anyhow::anyhow!("cannot read archive '{}': {e}", archive_path.display()))?;
+
+    let key_bytes = read_ed25519_key_bytes(key_path)?;
+    let verifying_key = ed25519_dalek::VerifyingKey::from_bytes(&key_bytes)
+        .map_err(|e| anyhow::anyhow!("invalid public key: {e}"))?;
+
+    // Read .sig file
+    let sig_path = archive_path.with_extension("sig");
+    let sig_bytes = std::fs::read(&sig_path)
+        .map_err(|e| anyhow::anyhow!("cannot read signature '{}': {e}", sig_path.display()))?;
+
+    // Read .provenance.json
+    let prov_path = archive_path.with_extension("provenance.json");
+    let prov_data = std::fs::read_to_string(&prov_path)
+        .map_err(|e| anyhow::anyhow!("cannot read provenance '{}': {e}", prov_path.display()))?;
+    let provenance: serde_json::Value = serde_json::from_str(&prov_data)
+        .map_err(|e| anyhow::anyhow!("invalid provenance JSON: {e}"))?;
+
+    // Compute artifact hash for display
+    use sha2::{Sha256, Digest};
+    let mut hasher = Sha256::new();
+    hasher.update(&archive_data);
+    let hash_bytes = hasher.finalize();
+    let sha256_hex: String = hash_bytes.iter().map(|b| format!("{b:02x}")).collect();
+
+    let pkg_sig = signing::PackageSignature {
+        artifact_sha256: sha256_hex.clone(),
+        signature_bytes: sig_bytes,
+        provenance,
+    };
+
+    match signing::verify_package(&archive_data, &pkg_sig, &verifying_key) {
+        Ok(true) => {
+            println!("verified: {}", archive_path.display());
+            println!("  sha256: {sha256_hex}");
+            println!("  signature: VALID");
+            println!("  provenance: VALID");
+            Ok(())
+        }
+        Ok(false) => {
+            eprintln!("verification failed: {}", archive_path.display());
+            std::process::exit(1);
+        }
+        Err(e) => {
+            eprintln!("verification failed: {e}");
+            std::process::exit(1);
         }
     }
 }
