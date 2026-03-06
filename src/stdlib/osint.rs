@@ -56,6 +56,7 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "ioc.enrich" | "IOCEnrichment.enrich" => Some(enrich_ioc(args)),
         "ScanScope.authorize" => Some(scan_scope_authorize(args)),
         "Scanner.scan" => Some(scanner_scan(args)),
+        "IntelReport.build" => Some(intel_report_build(args)),
         "ScanDB.query" => Some(scan_db_query(args)),
         "WebArchive.snapshots" => Some(web_archive_snapshots(args)),
         "WebArchive.diff" => Some(web_archive_diff(args)),
@@ -86,7 +87,12 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
                 "export_stix" => Some(intel_graph_export_stix(object)),
                 _ => None,
             },
-            "IntelEntity" => None,
+            "IntelEntity" | "Finding" => None,
+            "IntelReport" => match method {
+                "export" => Some(intel_report_export(object, args)),
+                "add_finding" => Some(intel_report_add_finding(object, args)),
+                _ => None,
+            },
             "EnrichmentResult" | "ScanRecord" | "Snapshot"
             | "ScanScope" | "ScanResult" => {
                 // Read-only struct types from Plans 03-04
@@ -2299,6 +2305,460 @@ fn scanner_scan(args: Vec<Value>) -> StdlibResult {
     }
 
     Ok(Value::Array(results))
+}
+
+// ══════════════════════════════════════════════════════════════════
+// IntelReport (OSINT-13, Phase 22, Plan 04)
+// ══════════════════════════════════════════════════════════════════
+
+/// `IntelReport.build(title, graph, findings)` -- create a typed intelligence report.
+fn intel_report_build(args: Vec<Value>) -> StdlibResult {
+    let title = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("IntelReport.build: first arg must be title string".to_string()),
+    };
+    let graph = match args.get(1) {
+        Some(v @ Value::Struct { name, .. }) if name == "IntelGraph" => v.clone(),
+        _ => return Err("IntelReport.build: second arg must be IntelGraph struct".to_string()),
+    };
+    let findings_input = match args.get(2) {
+        Some(Value::Array(arr)) => arr.clone(),
+        _ => return Err("IntelReport.build: third arg must be array of findings".to_string()),
+    };
+
+    // Convert string findings to Finding structs
+    let findings: Vec<Value> = findings_input
+        .iter()
+        .map(|v| {
+            if let Value::String(text) = v {
+                Value::Struct {
+                    name: "Finding".to_string(),
+                    fields: vec![
+                        ("text".to_string(), Value::String(text.clone())),
+                        ("confidence".to_string(), Value::Int(50)), // default confidence
+                    ],
+                }
+            } else {
+                v.clone()
+            }
+        })
+        .collect();
+
+    // Compute overall confidence from graph entity Admiralty scores
+    let overall_confidence = compute_graph_confidence(&graph);
+
+    let created = chrono::Utc::now().to_rfc3339();
+
+    Ok(Value::Struct {
+        name: "IntelReport".to_string(),
+        fields: vec![
+            ("title".to_string(), Value::String(title)),
+            ("graph".to_string(), graph),
+            ("findings".to_string(), Value::Array(findings)),
+            ("created".to_string(), Value::String(created)),
+            (
+                "overall_confidence".to_string(),
+                Value::Int(overall_confidence),
+            ),
+        ],
+    })
+}
+
+/// Compute average Admiralty confidence across all graph nodes.
+fn compute_graph_confidence(graph: &Value) -> i128 {
+    let Value::Struct { fields, .. } = graph else {
+        return 0;
+    };
+    let nodes = get_graph_field(fields, "nodes");
+    if nodes.is_empty() {
+        return 0;
+    }
+    let mut total: i64 = 0;
+    let mut count: i64 = 0;
+    for node in nodes {
+        if let Value::Struct { fields: nf, .. } = node {
+            let reliability = nf
+                .iter()
+                .find(|(k, _)| k == "reliability")
+                .and_then(|(_, v)| {
+                    if let Value::String(s) = v {
+                        Some(s.as_str())
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or("F");
+            let credibility = nf
+                .iter()
+                .find(|(k, _)| k == "credibility")
+                .and_then(|(_, v)| if let Value::Int(n) = v { Some(*n) } else { None })
+                .unwrap_or(6);
+            total += admiralty_to_confidence(reliability, credibility);
+            count += 1;
+        }
+    }
+    if count == 0 {
+        0
+    } else {
+        (total / count) as i128
+    }
+}
+
+/// `report.add_finding(text, reliability, credibility)` -- append a finding.
+fn intel_report_add_finding(object: &Value, args: Vec<Value>) -> StdlibResult {
+    let Value::Struct { fields, .. } = object else {
+        return Err("add_finding: expected IntelReport struct".to_string());
+    };
+
+    let text = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("add_finding: first arg must be text string".to_string()),
+    };
+    let reliability = match args.get(1) {
+        Some(Value::String(s)) => s.clone(),
+        _ => "C".to_string(), // default
+    };
+    let credibility = match args.get(2) {
+        Some(Value::Int(n)) => *n,
+        _ => 3, // default
+    };
+
+    let confidence = admiralty_to_confidence(&reliability, credibility);
+
+    let finding = Value::Struct {
+        name: "Finding".to_string(),
+        fields: vec![
+            ("text".to_string(), Value::String(text)),
+            ("confidence".to_string(), Value::Int(confidence as i128)),
+        ],
+    };
+
+    // Clone fields, update findings array
+    let mut new_fields = fields.clone();
+    for (k, v) in &mut new_fields {
+        if k == "findings" {
+            if let Value::Array(arr) = v {
+                arr.push(finding.clone());
+            }
+        }
+    }
+
+    Ok(Value::Struct {
+        name: "IntelReport".to_string(),
+        fields: new_fields,
+    })
+}
+
+/// `report.export(format)` -- export report to STIX, markdown, or HTML.
+fn intel_report_export(object: &Value, args: Vec<Value>) -> StdlibResult {
+    let Value::Struct { fields, .. } = object else {
+        return Err("export: expected IntelReport struct".to_string());
+    };
+
+    let format = match args.first() {
+        Some(Value::String(s)) => s.as_str().to_lowercase(),
+        _ => return Err("export: first arg must be format string (stix, markdown, html)".to_string()),
+    };
+
+    let title = fields
+        .iter()
+        .find(|(k, _)| k == "title")
+        .and_then(|(_, v)| if let Value::String(s) = v { Some(s.as_str()) } else { None })
+        .unwrap_or("Untitled Report");
+    let created = fields
+        .iter()
+        .find(|(k, _)| k == "created")
+        .and_then(|(_, v)| if let Value::String(s) = v { Some(s.as_str()) } else { None })
+        .unwrap_or("unknown");
+    let overall_confidence = fields
+        .iter()
+        .find(|(k, _)| k == "overall_confidence")
+        .and_then(|(_, v)| if let Value::Int(n) = v { Some(*n) } else { None })
+        .unwrap_or(0);
+    let graph = fields.iter().find(|(k, _)| k == "graph").map(|(_, v)| v);
+    let findings = fields
+        .iter()
+        .find(|(k, _)| k == "findings")
+        .and_then(|(_, v)| if let Value::Array(arr) = v { Some(arr) } else { None });
+
+    match format.as_str() {
+        "stix" => intel_report_export_stix_format(title, created, overall_confidence, graph, findings),
+        "markdown" => intel_report_export_markdown(title, created, overall_confidence, graph, findings),
+        "html" => intel_report_export_html(title, created, overall_confidence, graph, findings),
+        _ => Err(format!("export: unsupported format '{format}' (use stix, markdown, or html)")),
+    }
+}
+
+/// Export report as STIX 2.1 bundle with report SDO wrapping graph objects.
+fn intel_report_export_stix_format(
+    title: &str,
+    created: &str,
+    confidence: i128,
+    graph: Option<&Value>,
+    findings: Option<&Vec<Value>>,
+) -> StdlibResult {
+    // Get the graph's STIX export first
+    let graph_stix_json = if let Some(g) = graph {
+        match intel_graph_export_stix(g)? {
+            Value::String(s) => s,
+            _ => "{}".to_string(),
+        }
+    } else {
+        "{}".to_string()
+    };
+
+    let graph_bundle: serde_json::Value =
+        serde_json::from_str(&graph_stix_json).unwrap_or(serde_json::json!({}));
+
+    let mut all_objects: Vec<serde_json::Value> = graph_bundle["objects"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+
+    // Collect all object IDs for report's object_refs
+    let object_refs: Vec<String> = all_objects
+        .iter()
+        .filter_map(|o| o["id"].as_str().map(|s| s.to_string()))
+        .collect();
+
+    // Build description from findings
+    let description = if let Some(finds) = findings {
+        finds
+            .iter()
+            .filter_map(|f| {
+                if let Value::Struct { fields, .. } = f {
+                    fields.iter().find(|(k, _)| k == "text").and_then(|(_, v)| {
+                        if let Value::String(s) = v {
+                            Some(s.clone())
+                        } else {
+                            None
+                        }
+                    })
+                } else if let Value::String(s) = f {
+                    Some(s.clone())
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<String>>()
+            .join("\n")
+    } else {
+        String::new()
+    };
+
+    // Create report SDO
+    let report_sdo = serde_json::json!({
+        "type": "report",
+        "spec_version": "2.1",
+        "id": stix_id("report"),
+        "created": created,
+        "modified": created,
+        "name": title,
+        "description": description,
+        "confidence": confidence,
+        "object_refs": object_refs,
+        "published": created,
+    });
+    all_objects.push(report_sdo);
+
+    let bundle = serde_json::json!({
+        "type": "bundle",
+        "id": stix_id("bundle"),
+        "objects": all_objects,
+    });
+
+    match serde_json::to_string_pretty(&bundle) {
+        Ok(json) => Ok(Value::String(json)),
+        Err(e) => Err(format!("export stix: JSON serialization failed: {e}")),
+    }
+}
+
+/// Export report as Markdown.
+fn intel_report_export_markdown(
+    title: &str,
+    created: &str,
+    confidence: i128,
+    graph: Option<&Value>,
+    findings: Option<&Vec<Value>>,
+) -> StdlibResult {
+    let mut md = String::new();
+    md.push_str(&format!("# {title}\n\n"));
+    md.push_str(&format!("**Generated:** {created}\n"));
+    md.push_str(&format!("**Overall Confidence:** {confidence}/100\n\n"));
+
+    // Findings section
+    md.push_str("## Findings\n\n");
+    if let Some(finds) = findings {
+        if finds.is_empty() {
+            md.push_str("_No findings recorded._\n\n");
+        } else {
+            for f in finds {
+                let text = extract_finding_text(f);
+                md.push_str(&format!("- {text}\n"));
+            }
+            md.push('\n');
+        }
+    }
+
+    // Entities section
+    if let Some(g) = graph {
+        if let Value::Struct { fields, .. } = g {
+            let nodes = get_graph_field(fields, "nodes");
+            let edges = get_graph_field(fields, "edges");
+
+            md.push_str("## Entities\n\n");
+            md.push_str("| Type | Name | Reliability | Credibility |\n");
+            md.push_str("|------|------|-------------|-------------|\n");
+            for node in nodes {
+                if let Value::Struct { fields: nf, .. } = node {
+                    let ntype = nf.iter().find(|(k, _)| k == "type")
+                        .and_then(|(_, v)| if let Value::String(s) = v { Some(s.as_str()) } else { None })
+                        .unwrap_or("-");
+                    let name = nf.iter().find(|(k, _)| k == "name")
+                        .and_then(|(_, v)| if let Value::String(s) = v { Some(s.as_str()) } else { None })
+                        .unwrap_or("-");
+                    let rel = nf.iter().find(|(k, _)| k == "reliability")
+                        .and_then(|(_, v)| if let Value::String(s) = v { Some(s.as_str()) } else { None })
+                        .unwrap_or("-");
+                    let cred = nf.iter().find(|(k, _)| k == "credibility")
+                        .and_then(|(_, v)| if let Value::Int(n) = v { Some(n.to_string()) } else { None })
+                        .unwrap_or_else(|| "-".to_string());
+                    md.push_str(&format!("| {ntype} | {name} | {rel} | {cred} |\n"));
+                }
+            }
+            md.push('\n');
+
+            if !edges.is_empty() {
+                md.push_str("## Relationships\n\n");
+                md.push_str("| Source | Type | Target |\n");
+                md.push_str("|--------|------|--------|\n");
+                for edge in edges {
+                    if let Value::Struct { fields: ef, .. } = edge {
+                        let src = ef.iter().find(|(k, _)| k == "source_ref")
+                            .and_then(|(_, v)| if let Value::String(s) = v { Some(s.as_str()) } else { None })
+                            .unwrap_or("-");
+                        let rel_type = ef.iter().find(|(k, _)| k == "relationship_type")
+                            .and_then(|(_, v)| if let Value::String(s) = v { Some(s.as_str()) } else { None })
+                            .unwrap_or("-");
+                        let tgt = ef.iter().find(|(k, _)| k == "target_ref")
+                            .and_then(|(_, v)| if let Value::String(s) = v { Some(s.as_str()) } else { None })
+                            .unwrap_or("-");
+                        md.push_str(&format!("| {src} | {rel_type} | {tgt} |\n"));
+                    }
+                }
+                md.push('\n');
+            }
+        }
+    }
+
+    Ok(Value::String(md))
+}
+
+/// Export report as HTML.
+fn intel_report_export_html(
+    title: &str,
+    created: &str,
+    confidence: i128,
+    graph: Option<&Value>,
+    findings: Option<&Vec<Value>>,
+) -> StdlibResult {
+    // Generate markdown first, then wrap in HTML
+    let md_val = intel_report_export_markdown(title, created, confidence, graph, findings)?;
+    let md = if let Value::String(s) = &md_val {
+        s.clone()
+    } else {
+        String::new()
+    };
+
+    // Convert markdown to simple HTML
+    let body = md_to_simple_html(&md);
+
+    let html = format!(
+        r#"<html>
+<head>
+<title>{title}</title>
+<style>
+body {{ font-family: sans-serif; max-width: 900px; margin: 0 auto; padding: 20px; }}
+table {{ border-collapse: collapse; width: 100%; margin: 10px 0; }}
+th, td {{ border: 1px solid #ddd; padding: 8px; text-align: left; }}
+th {{ background: #f5f5f5; }}
+h1 {{ color: #333; }}
+h2 {{ color: #555; border-bottom: 1px solid #ddd; padding-bottom: 5px; }}
+</style>
+</head>
+<body>
+{body}
+</body>
+</html>"#
+    );
+
+    Ok(Value::String(html))
+}
+
+/// Simple markdown to HTML conversion for report export.
+fn md_to_simple_html(md: &str) -> String {
+    let mut html = String::new();
+    let mut in_table = false;
+    let mut in_list = false;
+    let mut header_row = true;
+
+    for line in md.lines() {
+        if line.starts_with("# ") {
+            if in_list { html.push_str("</ul>\n"); in_list = false; }
+            if in_table { html.push_str("</table>\n"); in_table = false; }
+            html.push_str(&format!("<h1>{}</h1>\n", &line[2..]));
+        } else if line.starts_with("## ") {
+            if in_list { html.push_str("</ul>\n"); in_list = false; }
+            if in_table { html.push_str("</table>\n"); in_table = false; }
+            html.push_str(&format!("<h2>{}</h2>\n", &line[3..]));
+        } else if line.starts_with("**") && line.contains(":**") {
+            html.push_str(&format!("<p>{}</p>\n", line));
+        } else if line.starts_with("- ") {
+            if !in_list { html.push_str("<ul>\n"); in_list = true; }
+            html.push_str(&format!("<li>{}</li>\n", &line[2..]));
+        } else if line.starts_with('|') && !line.contains("---") {
+            if !in_table {
+                html.push_str("<table>\n");
+                in_table = true;
+                header_row = true;
+            }
+            let cells: Vec<&str> = line.split('|')
+                .filter(|c| !c.trim().is_empty())
+                .map(|c| c.trim())
+                .collect();
+            let tag = if header_row { "th" } else { "td" };
+            html.push_str("<tr>");
+            for cell in &cells {
+                html.push_str(&format!("<{tag}>{cell}</{tag}>"));
+            }
+            html.push_str("</tr>\n");
+            if header_row { header_row = false; }
+        } else if line.contains("---") && in_table {
+            // Skip separator rows in tables
+        } else if line.starts_with('_') {
+            html.push_str(&format!("<p><em>{}</em></p>\n", line.trim_matches('_')));
+        } else if !line.trim().is_empty() {
+            if in_list { html.push_str("</ul>\n"); in_list = false; }
+            if in_table { html.push_str("</table>\n"); in_table = false; }
+            html.push_str(&format!("<p>{}</p>\n", line));
+        }
+    }
+    if in_list { html.push_str("</ul>\n"); }
+    if in_table { html.push_str("</table>\n"); }
+    html
+}
+
+/// Extract text from a Finding struct or string value.
+fn extract_finding_text(finding: &Value) -> String {
+    match finding {
+        Value::Struct { fields, .. } => fields
+            .iter()
+            .find(|(k, _)| k == "text")
+            .and_then(|(_, v)| if let Value::String(s) = v { Some(s.clone()) } else { None })
+            .unwrap_or_else(|| "unknown finding".to_string()),
+        Value::String(s) => s.clone(),
+        _ => "unknown finding".to_string(),
+    }
 }
 
 // ══════════════════════════════════════════════════════════════════
