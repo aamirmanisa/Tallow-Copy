@@ -86,11 +86,11 @@
   2. Shadow stack protection is emitted for all functions, protecting return addresses from ROP attacks
   3. Stack canaries are present on all non-leaf functions (`-fstack-protector-strong` equivalent in emitted IR)
   4. No memory page in the emitted binary is simultaneously writable and executable (W^X verified via PE/ELF analysis)
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
-- [ ] 18-01: CFI metadata and shadow stack IR emission
-- [ ] 18-02: Stack canaries and W^X enforcement
+- [ ] 18-01-PLAN.md — IR hardening attributes, CET module flags, clang flags (HARDEN-01/02/03)
+- [ ] 18-02-PLAN.md — Binary-level W^X verification integration tests (HARDEN-04)
 
 ### Phase 19: Core Networking
 **Goal**: Users can make QUIC/HTTP3 connections, encrypt DNS, control TLS fingerprints, use WebSockets, and route through Tor -- all as first-class language types
@@ -102,7 +102,7 @@ Plans:
   3. `@fingerprint(.chrome_120)` produces a TLS ClientHello matching Chrome 120's JA3/JA4 hash
   4. `WebSocket.connect(url)` sends and receives typed messages with automatic reconnection
   5. `TorPool` routes traffic through Tor with circuit management and `OnionAddr` for hidden services
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
 - [ ] 19-01: QUIC/HTTP3 and WebSocket primitives
@@ -119,7 +119,7 @@ Plans:
   3. `TechStack.detect(url)` identifies web technologies (frameworks, servers, CMS) with typed result structs
   4. `DomainIntel.whois()` and `ASNIntel.lookup()` return typed domain/IP/ASN intelligence data
   5. `bytes.parse_document().metadata` extracts PDF/Office/EXIF metadata with private type enforcement on PII fields
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
 - [ ] 20-01: Target type hierarchy and provenance tracking
@@ -136,7 +136,7 @@ Plans:
   3. `Consent<T>` wrapper type prevents data access without valid consent chain; consent withdrawal propagates to all derived values
   4. `@jurisdiction(.eu)` on types causes cross-border data transfer to be a compile error without adequacy decision
   5. `@erasable` type qualifier tracks all copies, and `purge(user_id)` guarantees deletion across all storage locations
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
 - [ ] 21-01: Differential privacy epsilon tracking and noise mechanisms
@@ -153,7 +153,7 @@ Plans:
   3. `Scanner.syn_scan(range, ports)` performs port scanning with `ScanScope` compile-time enforcement -- scanning outside authorized CIDR is a compile error
   4. `@opsec(profile: "alpha")` prevents cross-profile resource sharing at compile time
   5. `IntelReport.build {}` produces typed intelligence reports with confidence scoring and multi-format export (STIX/PDF/HTML)
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
 - [ ] 22-01: IntelGraph with typed entities and STIX 2.1 export
@@ -170,7 +170,7 @@ Plans:
   3. `PacketCapture.start(interface)` captures network packets as typed Nixe values with protocol dissection
   4. `@identity` annotation attaches SPIFFE identity to connections for mTLS/zero-trust verification
   5. `Transport.obfs4()` / `.meek()` / `.snowflake()` pluggable transports work for censorship resistance
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
 - [ ] 23-01: Proxy chaining and WireGuard tunnels
@@ -187,7 +187,7 @@ Plans:
   3. Published packages carry Sigstore/cosign signatures with SLSA provenance attestation
   4. `@sandbox` annotation restricts a function's available syscalls via seccomp-bpf at runtime (Linux)
   5. Audit logs use hash-chained Merkle tree structure, and every data value carries a provenance chain tracking origin, transformations, and handlers
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
 - [ ] 24-01: SBOM generation and reproducible builds
@@ -204,7 +204,7 @@ Plans:
   3. `@property fn(x: i32) { assert(...) }` runs property-based tests via `nixe test` with random input generation
   4. `data.anonymize(k: 5)` generalizes/suppresses data until k-anonymous; `Dataset.synthesize(schema, n: 1000)` generates synthetic data with zero PII
   5. `@ai_risk_level(.high)` annotation classifies AI systems per EU AI Act requirements
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
 - [ ] 25-01: Constant-time verification pass
@@ -221,7 +221,7 @@ Plans:
   3. `@legal` requirements compose through transitive dependencies -- importing a package with `@legal(basis: .consent)` propagates that requirement to the consumer
   4. `fs.watch(path)` delivers filesystem change notifications; `html.parse(str).select(".class")` returns typed DOM nodes
   5. `net.listen()` creates raw TCP/UDP socket servers; ML-DSA post-quantum signatures work for generation and verification
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
 - [ ] 26-01: Workspace support and hosted registry server
@@ -238,7 +238,7 @@ Plans:
   3. Trait definitions with `impl Trait for Type` enable polymorphism with compile-time dispatch
   4. `nixe test` discovers and runs `.nx` test files with assertions, setup/teardown, and coverage reporting
   5. `nixe build --target arm64-linux` cross-compiles, `nixe build --target wasm` emits WebAssembly, `nixe build` works on macOS, and the Nixe compiler can compile itself
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
 - [ ] 27-01: Async runtime with io_uring/IOCP backend
@@ -257,7 +257,7 @@ Plans:
   3. ARM MTE integration detects use-after-free at hardware level; CHERI capability pointers enforce spatial/temporal memory safety
   4. `encrypted<T>` type enables computation on ciphertext without decryption; `@mpc` annotation enables secret sharing across N parties
   5. `MeshNode` type provides peer-to-peer overlay networking with gossip protocol and DHT
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
 - [ ] 28-01: Zero-knowledge proof circuit compilation
@@ -275,7 +275,7 @@ Plans:
   3. AES-GCM-SIV, AEGIS-128L/256, and XChaCha20-Poly1305 encrypt/decrypt with test vectors, and AEGIS achieves >2x throughput vs AES-GCM on AES-NI hardware
   4. HKDF, AES-KW, KMAC, TupleHash, ParallelHash, SipHash, and Poly1305 all produce correct output per their respective RFCs/NIST specs
   5. `Hsm.connect(slot)` interfaces with PKCS#11 hardware; `Cert.generate()` creates X.509 certificates; `Paseto.v4_local()` produces valid PASETO tokens
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
 - [ ] 29-01: PQC extended algorithms (SLH-DSA, FALCON, FrodoKEM, Classic McEliece, hybrid KE)
@@ -292,7 +292,7 @@ Plans:
   3. BLS signature aggregation combines N signatures into 1 that verifies against all N public keys; MuSig2 produces standard Schnorr signatures from multi-party signing
   4. `NoiseSession.handshake(.XX)` completes Noise protocol handshake and establishes encrypted channel; Signal Protocol Double Ratchet maintains forward secrecy across message chains
   5. OPAQUE registration/login never exposes password to server (verified by protocol trace); SRP and SPAKE2/CPace complete zero-knowledge password authentication
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
 - [ ] 30-01: Threshold signatures (FROST with DKG) and multi-signatures (MuSig2)
@@ -309,7 +309,7 @@ Plans:
   3. Searchable encryption enables keyword search over encrypted data; FPE FF1/FF3-1 encrypts credit card numbers to other valid credit card numbers
   4. Anonymous credentials allow selective attribute disclosure (prove age > 18 without revealing DOB); oblivious transfer delivers exactly 1-of-N messages without sender learning which
   5. PSI computes set intersection without revealing non-intersecting elements; OPRF evaluates PRF on client input without server learning input; Shamir splits secrets into t-of-n shares; DKG generates shared keys without trusted dealer
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
 - [ ] 31-01: VRF and Bulletproofs range proofs
@@ -326,7 +326,7 @@ Plans:
   3. `DiskImage.mount(path)` reads E01/raw/VHD formats with filesystem timeline reconstruction and deleted file recovery
   4. `Timeline.build(sources)` merges multiple evidence sources into a unified forensic timeline with Plaso-compatible output
   5. `ForensicReport.generate(case)` produces court-ready reports with evidence inventory, chain-of-custody, and findings
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
 - [ ] 32-01: EvidenceChain type and chain-of-custody primitives
@@ -344,7 +344,7 @@ Plans:
   3. `StixBundle.ingest(feed)` / `.export()` handles STIX 2.1 bundles with TAXII server integration
   4. `YaraRule.compile(source).scan(target)` and `SigmaRule.compile(yaml).search(logs)` work as language primitives
   5. `MitreMapping.classify(technique_id)` provides full ATT&CK framework integration with detection coverage analysis
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
 - [ ] 33-01: Compiled SOAR playbooks and alert triage
@@ -362,7 +362,7 @@ Plans:
   3. `Decompiler.lift(binary, arch)` produces readable pseudocode with type recovery and variable naming
   4. `Sandbox.detonate(sample, timeout, config)` executes malware in isolation with behavioral report generation including MITRE ATT&CK mapping
   5. `DiffEngine.compare(a, b)` performs binary diffing with function matching and `ProtocolReverse.infer_schema()` reconstructs protocol state machines from traffic
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
 - [ ] 34-01: Binary format parsers (PE, ELF, Mach-O) and string extraction
@@ -380,7 +380,7 @@ Plans:
   3. `AnomalyDetector.baseline(data).detect(new_data)` identifies statistical anomalies using z-score/IQR methods
   4. `AttackSimulator.emulate(technique, target)` safely emulates ATT&CK techniques for detection validation
   5. `DetectionRule.generate(behavior)` produces Sigma/YARA/Snort rules from observed malicious behavior
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
 - [ ] 35-01: Hunt hypotheses, log queries, and anomaly detection
@@ -397,7 +397,7 @@ Plans:
   3. `nixe sast` produces SARIF-format reports compatible with GitHub/GitLab security dashboards
   4. `SecretDetector.scan(source)` flags hardcoded API keys, passwords, and tokens at compile time via pattern + entropy analysis
   5. Interprocedural taint analysis tracks data flow across function boundaries with `@trusted_boundary` reset points
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
 - [ ] 36-01: Source/Sink type system and sanitizer annotations
@@ -415,7 +415,7 @@ Plans:
   3. `IacScanner.check(path, .terraform)` detects misconfigurations in Terraform/CloudFormation with remediation suggestions
   4. `IdentityAudit.analyze(provider)` maps IAM privilege escalation paths and identifies unused permissions
   5. `KubeAudit.scan(cluster)` produces comprehensive Kubernetes security audit covering RBAC, pod security, and network policies
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
 - [ ] 37-01: Container image scanning and Dockerfile linting
@@ -433,7 +433,7 @@ Plans:
   3. `ReleaseVerify.attest(binary, checks)` produces cryptographic attestation that all security checks passed
   4. `ApiSchema.validate(spec)` verifies auth on all endpoints, rate limiting, and input validation in OpenAPI/GraphQL specs
   5. `ApiFuzzer.test(spec, endpoint)` performs schema-aware fuzzing with BOLA/IDOR detection and authentication bypass testing
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
 - [ ] 38-01: Security pipeline definition and gates
@@ -451,7 +451,7 @@ Plans:
   3. `SLI.define(metric, threshold)` and `SLO.track(sli, target)` calculate error budgets and fire burn-rate alerts
   4. `AnomalyDetect.monitor(metric, model)` detects anomalies using statistical models with automatic alert generation
   5. `CorrelationEngine.link(traces, metrics, logs)` automatically correlates signals by shared trace context
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
 - [ ] 39-01: OpenTelemetry spans, metrics, and structured logging
@@ -468,7 +468,7 @@ Plans:
   3. `BiasDetector.audit(model, dataset, protected_attrs)` produces disparate impact analysis across protected attributes
   4. `PromptGuard.filter(input, policy)` detects jailbreak attempts and redacts PII before model input
   5. `InferenceAudit.log()` captures every prediction with input, output, latency, and cost for audit trail
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
 - [ ] 40-01: UntrustedPrompt type and prompt sanitization
@@ -486,7 +486,7 @@ Plans:
   3. `Tee.enclave(code_block)` marks code for SGX/TDX/SEV-SNP execution with remote attestation support
   4. `SecureBoot.verify(chain)` validates the full boot chain from firmware to OS with certificate verification
   5. `HardwareRng.read(bytes)` accesses RDRAND/RDSEED with health monitoring and entropy assessment
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
 - [ ] 41-01: TPM 2.0 attestation and sealed storage
@@ -504,7 +504,7 @@ Plans:
   3. `StateMachine.define(states, transitions)` verifies exhaustive transitions with deadlock/livelock detection at compile time
   4. `FirmwareSigner.sign(image, key)` and `FirmwareVerify.check(image, cert)` handle secure firmware lifecycle with anti-rollback
   5. `SecureOta.update(device, image)` delivers delta updates with integrity verification and automatic rollback on failure
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
 - [ ] 42-01: SIL/ASIL safety types and redundancy voting
@@ -522,7 +522,7 @@ Plans:
   3. `PqcMigration.audit(codebase)` identifies all classical crypto usage with replacement recommendations and effort estimation
   4. `HybridCert.generate(classical, pqc)` creates X.509 certificates with both classical and PQC keys for transition compatibility
   5. `CryptoPolicy.enforce(project, standard)` enforces project-wide algorithm requirements with minimum key sizes and deprecation dates
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
 - [ ] 43-01: Crypto agility framework and migration tooling
@@ -539,7 +539,7 @@ Plans:
   3. `Soc2Control.monitor(control_id, evidence)` provides continuous SOC 2 Type II monitoring with auditor-ready evidence
   4. `Nis2Incident.report()` and `DoraIct.report()` enforce statutory reporting deadlines (24h/72h) with automatic escalation
   5. `ComplianceReport.generate(standard, scope)` produces gap analysis and remediation recommendations for any supported standard
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
 - [ ] 44-01: HIPAA PHI/ePHI types and BAA enforcement
@@ -557,7 +557,7 @@ Plans:
   3. `@legal_hold(case_id)` prevents deletion of annotated data until hold is released, propagating to all copies and derived data
   4. `AuditLog.append(event)` produces Merkle-tree verified immutable logs with `IntegrityVerify.check()` proving inclusion/exclusion
   5. `EvidenceExport.package(items)` creates court-admissible evidence packages with hash manifests and chain-of-custody documentation
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
 - [ ] 45-01: Data lineage, classification levels, and retention enforcement
@@ -575,7 +575,7 @@ Plans:
   3. `@ai_ethics(principles)` annotation with `HumanInLoop.require()` enforces human review for high-stakes AI decisions
   4. `RightToExplanation.provide(decision, subject)` generates GDPR Article 22 compliant decision explanations
   5. `EthicsReview.gate(system, board)` blocks deployment of high-risk AI systems without designated ethics board approval
-**Plans**: TBD
+**Plans**: 2 plans
 
 Plans:
 - [ ] 46-01: Contract parsing, SLA monitoring, and eDiscovery
