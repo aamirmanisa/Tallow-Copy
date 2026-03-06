@@ -11,6 +11,7 @@ use nixe::constitution_pass::ConstitutionPass;
 use nixe::dp_pass::DPBudgetPass;
 use nixe::erasure_pass::ErasurePass;
 use nixe::interp::Interpreter;
+use nixe::opsec_pass::OpsecPass;
 use nixe::legal_pass::LegalPass;
 use nixe::privacy_pass::PrivacyPass;
 use nixe::stealth_pass::StealthPass;
@@ -376,6 +377,9 @@ fn real_main() -> anyhow::Result<()> {
             // ── Phase 10: Erasure Pass ───────────────────────────────
             let erasure_diags = ErasurePass::new(&program, &env).check();
 
+            // ── Phase 11: Opsec Pass ────────────────────────────────
+            let opsec_diags = OpsecPass::new(&program, &env).check();
+
             // ── Collect all diagnostics ──────────────────────────────
             let mut all_diags = nixe::error::Diagnostics::new();
             for d in typeck_diags.items {
@@ -406,6 +410,9 @@ fn real_main() -> anyhow::Result<()> {
                 all_diags.push(d);
             }
             for d in erasure_diags.items {
+                all_diags.push(d);
+            }
+            for d in opsec_diags.items {
                 all_diags.push(d);
             }
 
@@ -2768,5 +2775,39 @@ fn process(x: String) -> String { x }
         assert!(report.jurisdictions.is_empty());
         assert!(report.erasable_types.is_empty());
         assert!(report.recommendations.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod opsec_integration_tests {
+    fn run_check(source: &str) -> nixe::error::Diagnostics {
+        let (tokens, _) = nixe::lexer::tokenize(source);
+        let program = nixe::parser::Parser::parse(tokens).unwrap();
+        let (env, _) = nixe::typeck::TypeChecker::new(&program).check();
+        nixe::opsec_pass::OpsecPass::new(&program, &env).check()
+    }
+
+    #[test]
+    fn opsec_valid_fixture_no_errors() {
+        let source = std::fs::read_to_string("tests/fixtures/opsec_valid.nx")
+            .expect("opsec_valid.nx fixture missing");
+        let diags = run_check(&source);
+        assert!(
+            !diags.has_errors(),
+            "opsec_valid.nx should produce no errors, got: {:?}",
+            diags.items
+        );
+    }
+
+    #[test]
+    fn opsec_invalid_fixture_emits_e0900() {
+        let source = std::fs::read_to_string("tests/fixtures/opsec_invalid.nx")
+            .expect("opsec_invalid.nx fixture missing");
+        let diags = run_check(&source);
+        assert!(diags.has_errors(), "opsec_invalid.nx should emit errors");
+        assert!(
+            diags.items.iter().any(|d| d.code == "E0900"),
+            "expected E0900 cross-profile error"
+        );
     }
 }
