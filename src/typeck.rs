@@ -2376,4 +2376,43 @@ mod tests {
         let sig = env.functions.get("fetch_raw").unwrap();
         assert!(sig.return_type.is_unverified());
     }
+
+    // ── Scanner.scan ScanScope enforcement (E0950) ──────────────────
+
+    #[test]
+    fn scan_scope_typeck_scanner_scan_without_scope_emits_e0950() {
+        // Scanner.scan called with a plain string -- should emit E0950
+        let (_, diags) = check(r#"
+            fn do_scan() {
+                let result = Scanner.scan("not_a_scope", [80], 1000)
+            }
+        "#);
+        let has_e0950 = diags.items.iter().any(|e| e.code == "E0950");
+        assert!(has_e0950, "Scanner.scan without ScanScope arg should emit E0950, got: {:?}", diags.items);
+    }
+
+    #[test]
+    fn scan_scope_typeck_scanner_scan_with_scope_passes() {
+        // Scanner.scan called with ScanScope-typed variable -- should NOT emit E0950
+        let (_, diags) = check(r#"
+            fn do_scan() {
+                let scope: ScanScope = ScanScope.authorize("10.0.0.0/24")
+                let result = Scanner.scan(scope, [80], 1000)
+            }
+        "#);
+        let has_e0950 = diags.items.iter().any(|e| e.code == "E0950");
+        assert!(!has_e0950, "Scanner.scan with ScanScope arg should not emit E0950, got: {:?}", diags.items);
+    }
+
+    #[test]
+    fn scan_scope_typeck_scanner_scan_no_args_emits_e0950() {
+        // Scanner.scan called with zero arguments
+        let (_, diags) = check(r#"
+            fn do_scan() {
+                let result = Scanner.scan()
+            }
+        "#);
+        let has_e0950 = diags.items.iter().any(|e| e.code == "E0950");
+        assert!(has_e0950, "Scanner.scan with no args should emit E0950, got: {:?}", diags.items);
+    }
 }

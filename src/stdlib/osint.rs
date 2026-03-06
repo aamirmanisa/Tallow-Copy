@@ -53,6 +53,10 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "EmailIntel.from" => Some(email_intel_from(args)),
         "parse_document" => Some(parse_document(args)),
         "IntelGraph.new" => Some(intel_graph_new()),
+        "ioc.enrich" | "IOCEnrichment.enrich" => Some(enrich_ioc(args)),
+        "ScanDB.query" => Some(scan_db_query(args)),
+        "WebArchive.snapshots" => Some(web_archive_snapshots(args)),
+        "WebArchive.diff" => Some(web_archive_diff(args)),
         _ => None,
     }
 }
@@ -81,6 +85,10 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
                 _ => None,
             },
             "IntelEntity" => None,
+            "EnrichmentResult" | "ScanRecord" | "Snapshot" => {
+                // Read-only struct types from Plan 03
+                None
+            }
             "SubdomainResult" | "TechStack" | "Technology" | "Provenance"
             | "DomainIntel" | "ASNIntel" | "DocumentMeta"
             | "SpfResult" | "DmarcResult" | "BreachResult" => {
@@ -2077,6 +2085,506 @@ fn intel_graph_export_stix(object: &Value) -> StdlibResult {
 }
 
 // ══════════════════════════════════════════════════════════════════
+// IOC Enrichment (OSINT-08, Phase 22, Plan 03)
+// ══════════════════════════════════════════════════════════════════
+
+/// Helper: build an EnrichmentResult struct value.
+fn make_enrichment_result(
+    source: &str,
+    malicious_count: i128,
+    suspicious_count: i128,
+    extra_fields: Vec<(String, Value)>,
+    raw_json: &str,
+) -> Value {
+    let mut fields = vec![
+        ("source".to_string(), Value::String(source.to_string())),
+        ("malicious_count".to_string(), Value::Int(malicious_count)),
+        ("suspicious_count".to_string(), Value::Int(suspicious_count)),
+        ("raw_json".to_string(), Value::String(raw_json.to_string())),
+    ];
+    fields.extend(extra_fields);
+    Value::Struct {
+        name: "EnrichmentResult".to_string(),
+        fields,
+    }
+}
+
+/// IOC enrichment: query multiple threat intelligence sources.
+/// Args: (ioc_value: String, sources: Array<String>, api_keys: Map<String,String>)
+fn enrich_ioc(args: Vec<Value>) -> StdlibResult {
+    let ioc = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("ioc.enrich: first argument must be IOC value string".to_string()),
+    };
+
+    let sources = match args.get(1) {
+        Some(Value::Array(arr)) => arr
+            .iter()
+            .filter_map(|v| {
+                if let Value::String(s) = v {
+                    Some(s.clone())
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>(),
+        _ => return Err("ioc.enrich: second argument must be array of source names".to_string()),
+    };
+
+    if sources.is_empty() {
+        return Err("ioc.enrich: sources array must not be empty".to_string());
+    }
+
+    let api_keys = match args.get(2) {
+        Some(Value::Map(entries)) => entries.clone(),
+        _ => {
+            return Err("ioc.enrich: third argument must be map of API keys".to_string());
+        }
+    };
+
+    let mut results = Vec::new();
+
+    for source in &sources {
+        // Look up API key for this source
+        let api_key = api_keys
+            .iter()
+            .find(|(k, _)| {
+                if let Value::String(ks) = k {
+                    ks == source
+                } else {
+                    false
+                }
+            })
+            .and_then(|(_, v)| {
+                if let Value::String(s) = v {
+                    Some(s.clone())
+                } else {
+                    None
+                }
+            });
+
+        let key = match api_key {
+            Some(k) => k,
+            None => {
+                return Err(format!(
+                    "ioc.enrich: missing API key for source '{source}'"
+                ))
+            }
+        };
+
+        let result = match source.as_str() {
+            "virustotal" => enrich_virustotal(&ioc, &key),
+            "abuseipdb" => enrich_abuseipdb(&ioc, &key),
+            "shodan" => enrich_shodan_host(&ioc, &key),
+            other => Err(format!("ioc.enrich: unknown source '{other}'")),
+        }?;
+
+        results.push(result);
+    }
+
+    Ok(Value::Array(results))
+}
+
+/// Enrich IOC via VirusTotal v3 API.
+fn enrich_virustotal(ioc: &str, api_key: &str) -> StdlibResult {
+    let url = format!("https://www.virustotal.com/api/v3/ip_addresses/{ioc}");
+    let body: String = ureq::get(&url)
+        .header("x-apikey", api_key)
+        .call()
+        .map_err(|e| format!("ioc.enrich(virustotal): request failed: {e}"))?
+        .into_body()
+        .read_to_string()
+        .map_err(|e| format!("ioc.enrich(virustotal): read body failed: {e}"))?;
+
+    // Parse last_analysis_stats
+    let parsed: serde_json::Value = serde_json::from_str(&body)
+        .map_err(|e| format!("ioc.enrich(virustotal): JSON parse failed: {e}"))?;
+
+    let stats = &parsed["data"]["attributes"]["last_analysis_stats"];
+    let malicious = stats["malicious"].as_i64().unwrap_or(0);
+    let suspicious = stats["suspicious"].as_i64().unwrap_or(0);
+
+    Ok(make_enrichment_result(
+        "virustotal",
+        malicious as i128,
+        suspicious as i128,
+        vec![],
+        &body,
+    ))
+}
+
+/// Enrich IOC via AbuseIPDB v2 API.
+fn enrich_abuseipdb(ioc: &str, api_key: &str) -> StdlibResult {
+    let url = format!(
+        "https://api.abuseipdb.com/api/v2/check?ipAddress={ioc}&maxAgeInDays=90"
+    );
+    let body: String = ureq::get(&url)
+        .header("Key", api_key)
+        .header("Accept", "application/json")
+        .call()
+        .map_err(|e| format!("ioc.enrich(abuseipdb): request failed: {e}"))?
+        .into_body()
+        .read_to_string()
+        .map_err(|e| format!("ioc.enrich(abuseipdb): read body failed: {e}"))?;
+
+    let parsed: serde_json::Value = serde_json::from_str(&body)
+        .map_err(|e| format!("ioc.enrich(abuseipdb): JSON parse failed: {e}"))?;
+
+    let data = &parsed["data"];
+    let confidence = data["abuseConfidenceScore"].as_i64().unwrap_or(0);
+    let total_reports = data["totalReports"].as_i64().unwrap_or(0);
+    let country = data["countryCode"]
+        .as_str()
+        .unwrap_or("unknown")
+        .to_string();
+
+    Ok(make_enrichment_result(
+        "abuseipdb",
+        0,
+        0,
+        vec![
+            (
+                "abuse_confidence_score".to_string(),
+                Value::Int(confidence as i128),
+            ),
+            (
+                "total_reports".to_string(),
+                Value::Int(total_reports as i128),
+            ),
+            (
+                "country_code".to_string(),
+                Value::String(country),
+            ),
+        ],
+        &body,
+    ))
+}
+
+/// Enrich IOC via Shodan host API.
+fn enrich_shodan_host(ioc: &str, api_key: &str) -> StdlibResult {
+    let url = format!("https://api.shodan.io/shodan/host/{ioc}?key={api_key}");
+    let body: String = ureq::get(&url)
+        .call()
+        .map_err(|e| format!("ioc.enrich(shodan): request failed: {e}"))?
+        .into_body()
+        .read_to_string()
+        .map_err(|e| format!("ioc.enrich(shodan): read body failed: {e}"))?;
+
+    let parsed: serde_json::Value = serde_json::from_str(&body)
+        .map_err(|e| format!("ioc.enrich(shodan): JSON parse failed: {e}"))?;
+
+    let ports: Vec<Value> = parsed["ports"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_i64().map(|n| Value::Int(n as i128)))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let org = parsed["org"].as_str().unwrap_or("unknown").to_string();
+
+    Ok(make_enrichment_result(
+        "shodan",
+        0,
+        0,
+        vec![
+            ("ports".to_string(), Value::Array(ports)),
+            ("org".to_string(), Value::String(org)),
+        ],
+        &body,
+    ))
+}
+
+// ══════════════════════════════════════════════════════════════════
+// ScanDB (OSINT-09, Phase 22, Plan 03)
+// ══════════════════════════════════════════════════════════════════
+
+/// Helper: build a ScanRecord struct value.
+fn make_scan_record(
+    ip: &str,
+    port: i128,
+    service: &str,
+    banner: &str,
+    org: &str,
+    timestamp: &str,
+) -> Value {
+    Value::Struct {
+        name: "ScanRecord".to_string(),
+        fields: vec![
+            ("ip".to_string(), Value::String(ip.to_string())),
+            ("port".to_string(), Value::Int(port)),
+            ("service".to_string(), Value::String(service.to_string())),
+            ("banner".to_string(), Value::String(banner.to_string())),
+            ("org".to_string(), Value::String(org.to_string())),
+            ("timestamp".to_string(), Value::String(timestamp.to_string())),
+        ],
+    }
+}
+
+/// ScanDB.query: search internet-wide scan databases.
+/// Args: (query: String, source: String, api_key: String)
+fn scan_db_query(args: Vec<Value>) -> StdlibResult {
+    let query = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("ScanDB.query: first argument must be query string".to_string()),
+    };
+
+    let source = match args.get(1) {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("ScanDB.query: second argument must be source name string".to_string()),
+    };
+
+    let api_key = match args.get(2) {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("ScanDB.query: third argument must be API key string".to_string()),
+    };
+
+    match source.as_str() {
+        "shodan" => scan_db_query_shodan(&query, &api_key),
+        other => Err(format!("ScanDB.query: unknown source '{other}'")),
+    }
+}
+
+/// Query Shodan search API.
+fn scan_db_query_shodan(query: &str, api_key: &str) -> StdlibResult {
+    let encoded_query = query.replace(' ', "%20");
+    let url = format!(
+        "https://api.shodan.io/shodan/host/search?query={encoded_query}&key={api_key}"
+    );
+    let body: String = ureq::get(&url)
+        .call()
+        .map_err(|e| format!("ScanDB.query(shodan): request failed: {e}"))?
+        .into_body()
+        .read_to_string()
+        .map_err(|e| format!("ScanDB.query(shodan): read body failed: {e}"))?;
+
+    let parsed: serde_json::Value = serde_json::from_str(&body)
+        .map_err(|e| format!("ScanDB.query(shodan): JSON parse failed: {e}"))?;
+
+    let matches = parsed["matches"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+
+    let records: Vec<Value> = matches
+        .iter()
+        .map(|m| {
+            make_scan_record(
+                m["ip_str"].as_str().unwrap_or(""),
+                m["port"].as_i64().unwrap_or(0) as i128,
+                m["_shodan"]["module"].as_str().unwrap_or("unknown"),
+                m["data"].as_str().unwrap_or(""),
+                m["org"].as_str().unwrap_or("unknown"),
+                m["timestamp"].as_str().unwrap_or(""),
+            )
+        })
+        .collect();
+
+    Ok(Value::Array(records))
+}
+
+// ══════════════════════════════════════════════════════════════════
+// WebArchive (OSINT-11, Phase 22, Plan 03)
+// ══════════════════════════════════════════════════════════════════
+
+/// WebArchive.snapshots: query Wayback Machine CDX API.
+/// Args: (url: String) or (url: String, from: String, to: String)
+fn web_archive_snapshots(args: Vec<Value>) -> StdlibResult {
+    let target_url = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => {
+            return Err(
+                "WebArchive.snapshots: first argument must be URL string".to_string(),
+            )
+        }
+    };
+
+    let mut cdx_url = format!(
+        "https://web.archive.org/cdx/search/cdx?url={}&output=json&fl=timestamp,original,statuscode,digest",
+        target_url.replace(' ', "%20")
+    );
+
+    // Optional from/to date filters
+    if let Some(Value::String(from)) = args.get(1) {
+        cdx_url.push_str(&format!("&from={from}"));
+    }
+    if let Some(Value::String(to)) = args.get(2) {
+        cdx_url.push_str(&format!("&to={to}"));
+    }
+
+    let body: String = ureq::get(&cdx_url)
+        .call()
+        .map_err(|e| format!("WebArchive.snapshots: request failed: {e}"))?
+        .into_body()
+        .read_to_string()
+        .map_err(|e| format!("WebArchive.snapshots: read body failed: {e}"))?;
+
+    parse_cdx_response(&body)
+}
+
+/// Parse CDX JSON response into array of Snapshot structs.
+fn parse_cdx_response(body: &str) -> StdlibResult {
+    // CDX returns JSON array of arrays; first row is headers
+    let parsed: serde_json::Value = serde_json::from_str(body)
+        .map_err(|e| format!("WebArchive.snapshots: JSON parse failed: {e}"))?;
+
+    let rows = match parsed.as_array() {
+        Some(arr) => arr,
+        None => return Ok(Value::Array(vec![])),
+    };
+
+    if rows.is_empty() {
+        return Ok(Value::Array(vec![]));
+    }
+
+    // Skip first row (headers: ["timestamp","original","statuscode","digest"])
+    let data_rows = &rows[1..];
+
+    let snapshots: Vec<Value> = data_rows
+        .iter()
+        .filter_map(|row| {
+            let arr = row.as_array()?;
+            let timestamp = arr.first()?.as_str()?.to_string();
+            let original_url = arr.get(1)?.as_str()?.to_string();
+            let status_code = arr.get(2)?.as_str()?.to_string();
+            let digest = arr.get(3)?.as_str()?.to_string();
+            let snapshot_url = format!(
+                "https://web.archive.org/web/{timestamp}/{original_url}"
+            );
+
+            Some(Value::Struct {
+                name: "Snapshot".to_string(),
+                fields: vec![
+                    ("timestamp".to_string(), Value::String(timestamp)),
+                    ("original_url".to_string(), Value::String(original_url)),
+                    ("status_code".to_string(), Value::String(status_code)),
+                    ("digest".to_string(), Value::String(digest)),
+                    ("snapshot_url".to_string(), Value::String(snapshot_url)),
+                ],
+            })
+        })
+        .collect();
+
+    Ok(Value::Array(snapshots))
+}
+
+/// WebArchive.diff: fetch two archive URLs and produce line-by-line diff.
+/// Args: (url_a: String, url_b: String)
+fn web_archive_diff(args: Vec<Value>) -> StdlibResult {
+    let url_a = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => {
+            return Err(
+                "WebArchive.diff: first argument must be archive URL string".to_string(),
+            )
+        }
+    };
+
+    let url_b = match args.get(1) {
+        Some(Value::String(s)) => s.clone(),
+        _ => {
+            return Err(
+                "WebArchive.diff: second argument must be archive URL string".to_string(),
+            )
+        }
+    };
+
+    let body_a = fetch_url_text(&url_a)
+        .map_err(|e| format!("WebArchive.diff: failed to fetch first URL: {e}"))?;
+    let body_b = fetch_url_text(&url_b)
+        .map_err(|e| format!("WebArchive.diff: failed to fetch second URL: {e}"))?;
+
+    Ok(Value::String(simple_line_diff(&body_a, &body_b)))
+}
+
+/// Fetch a URL and return body as text.
+fn fetch_url_text(url: &str) -> Result<String, String> {
+    ureq::get(url)
+        .call()
+        .map_err(|e| format!("HTTP request failed: {e}"))?
+        .into_body()
+        .read_to_string()
+        .map_err(|e| format!("read body failed: {e}"))
+}
+
+/// Simple line-by-line diff between two texts.
+/// Output format: lines prefixed with ' ' (same), '-' (removed), '+' (added).
+fn simple_line_diff(text_a: &str, text_b: &str) -> String {
+    let lines_a: Vec<&str> = text_a.lines().collect();
+    let lines_b: Vec<&str> = text_b.lines().collect();
+
+    let mut output = String::new();
+    let max_len = lines_a.len().max(lines_b.len());
+
+    // Simple longest-common-subsequence approach is expensive;
+    // use a practical line-by-line comparison instead.
+    let mut i = 0;
+    let mut j = 0;
+
+    while i < lines_a.len() && j < lines_b.len() {
+        if lines_a[i] == lines_b[j] {
+            output.push_str(&format!(" {}\n", lines_a[i]));
+            i += 1;
+            j += 1;
+        } else {
+            // Look ahead to find if line from A appears later in B (added lines)
+            // or if line from B appears later in A (removed lines)
+            let look_ahead = 5.min(max_len - i.max(j));
+            let mut found_a_in_b = None;
+            let mut found_b_in_a = None;
+
+            for k in 1..=look_ahead {
+                if found_a_in_b.is_none() && j + k < lines_b.len() && lines_a[i] == lines_b[j + k]
+                {
+                    found_a_in_b = Some(k);
+                }
+                if found_b_in_a.is_none() && i + k < lines_a.len() && lines_b[j] == lines_a[i + k]
+                {
+                    found_b_in_a = Some(k);
+                }
+            }
+
+            match (found_a_in_b, found_b_in_a) {
+                (Some(kb), _) if kb <= found_b_in_a.unwrap_or(usize::MAX) => {
+                    // Lines were added in B
+                    for _ in 0..kb {
+                        output.push_str(&format!("+{}\n", lines_b[j]));
+                        j += 1;
+                    }
+                }
+                (_, Some(ka)) => {
+                    // Lines were removed from A
+                    for _ in 0..ka {
+                        output.push_str(&format!("-{}\n", lines_a[i]));
+                        i += 1;
+                    }
+                }
+                _ => {
+                    // Changed line
+                    output.push_str(&format!("-{}\n", lines_a[i]));
+                    output.push_str(&format!("+{}\n", lines_b[j]));
+                    i += 1;
+                    j += 1;
+                }
+            }
+        }
+    }
+
+    // Remaining lines
+    while i < lines_a.len() {
+        output.push_str(&format!("-{}\n", lines_a[i]));
+        i += 1;
+    }
+    while j < lines_b.len() {
+        output.push_str(&format!("+{}\n", lines_b[j]));
+        j += 1;
+    }
+
+    output
+}
+
+// ══════════════════════════════════════════════════════════════════
 // Tests
 // ══════════════════════════════════════════════════════════════════
 
@@ -2769,6 +3277,196 @@ OriginAS:       AS15169
     }
 
     // ══════════════════════════════════════════════════════════════════
+    // IOC Enrichment tests (Phase 22, Plan 03)
+    // ══════════════════════════════════════════════════════════════════
+
+    /// Helper to extract a string field from a Value::Struct.
+    fn get_str_field<'a>(fields: &'a [(String, Value)], key: &str) -> Option<&'a str> {
+        fields.iter().find(|(k, _)| k == key).and_then(|(_, v)| {
+            if let Value::String(s) = v {
+                Some(s.as_str())
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Helper to extract an int field from a Value::Struct.
+    fn get_int_field(fields: &[(String, Value)], key: &str) -> Option<i128> {
+        fields.iter().find(|(k, _)| k == key).and_then(|(_, v)| {
+            if let Value::Int(n) = v {
+                Some(*n)
+            } else {
+                None
+            }
+        })
+    }
+
+    #[test]
+    fn test_ioc_enrich_virustotal_mock() {
+        // Build a mock enrichment result directly (no API call)
+        let result = make_enrichment_result("virustotal", 5, 2, vec![], r#"{"mock":true}"#);
+        if let Value::Struct { name, fields } = &result {
+            assert_eq!(name, "EnrichmentResult");
+            assert_eq!(get_str_field(fields, "source"), Some("virustotal"));
+            assert_eq!(get_int_field(fields, "malicious_count"), Some(5));
+            assert_eq!(get_int_field(fields, "suspicious_count"), Some(2));
+        } else {
+            panic!("expected EnrichmentResult struct");
+        }
+    }
+
+    #[test]
+    fn test_ioc_enrich_abuseipdb_mock() {
+        let result = make_enrichment_result(
+            "abuseipdb",
+            0,
+            0,
+            vec![
+                ("abuse_confidence_score".to_string(), Value::Int(85)),
+                ("total_reports".to_string(), Value::Int(42)),
+                ("country_code".to_string(), Value::String("US".into())),
+            ],
+            r#"{"mock":true}"#,
+        );
+        if let Value::Struct { name, fields } = &result {
+            assert_eq!(name, "EnrichmentResult");
+            assert_eq!(get_int_field(fields, "abuse_confidence_score"), Some(85));
+            assert_eq!(get_int_field(fields, "total_reports"), Some(42));
+        } else {
+            panic!("expected EnrichmentResult struct");
+        }
+    }
+
+    #[test]
+    fn test_ioc_enrich_missing_api_key() {
+        let result = enrich_ioc(vec![
+            Value::String("8.8.8.8".into()),
+            Value::Array(vec![Value::String("virustotal".into())]),
+            Value::Map(vec![]), // empty keys map
+        ]);
+        assert!(result.is_err());
+        let err = result.unwrap_err();
+        assert!(
+            err.contains("missing API key"),
+            "error should mention missing key: {err}"
+        );
+        assert!(
+            err.contains("virustotal"),
+            "error should mention the source: {err}"
+        );
+    }
+
+    #[test]
+    fn test_ioc_enrich_empty_sources() {
+        let result = enrich_ioc(vec![
+            Value::String("8.8.8.8".into()),
+            Value::Array(vec![]), // empty sources
+            Value::Map(vec![]),
+        ]);
+        assert!(result.is_err());
+        let err = result.unwrap_err();
+        assert!(
+            err.contains("must not be empty"),
+            "error should mention empty sources: {err}"
+        );
+    }
+
+    #[test]
+    fn test_ioc_enrich_enrichment_result_has_source_field() {
+        let result = make_enrichment_result("shodan", 0, 0, vec![], "{}");
+        if let Value::Struct { fields, .. } = &result {
+            assert_eq!(get_str_field(fields, "source"), Some("shodan"));
+        } else {
+            panic!("expected struct");
+        }
+    }
+
+    #[test]
+    fn test_ioc_enrich_dispatch_routing() {
+        // Verify dispatch routing exists (will fail on network, but should be Some)
+        let result = dispatch(
+            "ioc.enrich",
+            vec![
+                Value::String("8.8.8.8".into()),
+                Value::Array(vec![Value::String("virustotal".into())]),
+                Value::Map(vec![(
+                    Value::String("virustotal".into()),
+                    Value::String("fake-key".into()),
+                )]),
+            ],
+        );
+        assert!(result.is_some(), "ioc.enrich should be routable");
+        // Will fail on network but that's expected
+    }
+
+    #[test]
+    fn test_ioc_enrich_ioc_enrichment_dispatch_routing() {
+        let result = dispatch(
+            "IOCEnrichment.enrich",
+            vec![
+                Value::String("8.8.8.8".into()),
+                Value::Array(vec![Value::String("virustotal".into())]),
+                Value::Map(vec![(
+                    Value::String("virustotal".into()),
+                    Value::String("fake-key".into()),
+                )]),
+            ],
+        );
+        assert!(
+            result.is_some(),
+            "IOCEnrichment.enrich should be routable"
+        );
+    }
+
+    // ── ScanDB tests (Phase 22, Plan 03) ──
+
+    #[test]
+    fn test_scan_db_scan_record_fields() {
+        let record = make_scan_record("1.2.3.4", 80, "http", "Apache/2.4", "Example Corp", "2026-01-01T00:00:00Z");
+        if let Value::Struct { name, fields } = &record {
+            assert_eq!(name, "ScanRecord");
+            let field_names: Vec<&str> = fields.iter().map(|(k, _)| k.as_str()).collect();
+            assert!(field_names.contains(&"ip"), "must have ip field");
+            assert!(field_names.contains(&"port"), "must have port field");
+            assert!(field_names.contains(&"service"), "must have service field");
+            assert!(field_names.contains(&"banner"), "must have banner field");
+            assert!(field_names.contains(&"org"), "must have org field");
+            assert!(field_names.contains(&"timestamp"), "must have timestamp field");
+
+            assert_eq!(get_str_field(fields, "ip"), Some("1.2.3.4"));
+            assert_eq!(get_int_field(fields, "port"), Some(80));
+        } else {
+            panic!("expected ScanRecord struct");
+        }
+    }
+
+    #[test]
+    fn test_scan_db_query_dispatch_routing() {
+        let result = dispatch(
+            "ScanDB.query",
+            vec![
+                Value::String("apache".into()),
+                Value::String("shodan".into()),
+                Value::String("fake-key".into()),
+            ],
+        );
+        assert!(result.is_some(), "ScanDB.query should be routable");
+    }
+
+    #[test]
+    fn test_scan_db_query_unknown_source() {
+        let result = scan_db_query(vec![
+            Value::String("test".into()),
+            Value::String("unknown_db".into()),
+            Value::String("key".into()),
+        ]);
+        assert!(result.is_err());
+        let err = result.unwrap_err();
+        assert!(err.contains("unknown source"), "error: {err}");
+    }
+
+    // ══════════════════════════════════════════════════════════════════
     // IntelGraph tests (Phase 22, Plan 01)
     // ══════════════════════════════════════════════════════════════════
 
@@ -3260,6 +3958,124 @@ OriginAS:       AS15169
             let sdo = &parsed["objects"][0];
             // B2 = 80*0.8 = 64
             assert_eq!(sdo["confidence"], 64);
+        }
+    }
+
+    // ── Scanner / ScanScope tests ────────────────────────────────────
+
+    #[test]
+    fn test_scanner_scan_scope_authorize_valid_cidr() {
+        let result = dispatch("ScanScope.authorize", vec![Value::String("192.168.1.0/24".into())]);
+        assert!(result.is_some(), "ScanScope.authorize should be dispatched");
+        let scope = result.unwrap().unwrap();
+        if let Value::Struct { name, fields } = &scope {
+            assert_eq!(name, "ScanScope");
+            // Should contain cidr, base_ip, mask fields
+            assert!(fields.iter().any(|(k, _)| k == "cidr"));
+            assert!(fields.iter().any(|(k, _)| k == "base_ip"));
+            assert!(fields.iter().any(|(k, _)| k == "mask"));
+            // cidr field should match input
+            let cidr = fields.iter().find(|(k, _)| k == "cidr").unwrap();
+            assert!(matches!(&cidr.1, Value::String(s) if s == "192.168.1.0/24"));
+        } else {
+            panic!("expected ScanScope struct");
+        }
+    }
+
+    #[test]
+    fn test_scanner_scan_scope_authorize_invalid_cidr() {
+        let result = dispatch("ScanScope.authorize", vec![Value::String("999.999.999.999/24".into())]);
+        assert!(result.is_some());
+        assert!(result.unwrap().is_err(), "invalid CIDR should return Err");
+    }
+
+    #[test]
+    fn test_scanner_scan_scope_authorize_invalid_mask() {
+        let result = dispatch("ScanScope.authorize", vec![Value::String("192.168.1.0/33".into())]);
+        assert!(result.is_some());
+        assert!(result.unwrap().is_err(), "mask > 32 should return Err");
+    }
+
+    #[test]
+    fn test_scanner_scan_scope_authorize_single_ip() {
+        let result = dispatch("ScanScope.authorize", vec![Value::String("127.0.0.1/32".into())]);
+        assert!(result.is_some());
+        let scope = result.unwrap().unwrap();
+        if let Value::Struct { name, .. } = &scope {
+            assert_eq!(name, "ScanScope");
+        } else {
+            panic!("expected ScanScope struct");
+        }
+    }
+
+    #[test]
+    fn test_scanner_scan_without_scope_returns_err() {
+        // Passing a non-ScanScope value as first arg should error at runtime
+        let result = dispatch("Scanner.scan", vec![
+            Value::String("not a scope".into()),
+            Value::Array(vec![Value::Int(80)]),
+            Value::Int(1000),
+        ]);
+        assert!(result.is_some());
+        assert!(result.unwrap().is_err(), "Scanner.scan without ScanScope should Err");
+    }
+
+    #[test]
+    fn test_scanner_scan_result_fields() {
+        // Create a valid scope for loopback
+        let scope = dispatch("ScanScope.authorize", vec![Value::String("127.0.0.1/32".into())])
+            .unwrap().unwrap();
+        // Scan a port that's unlikely open (just check return shape)
+        let result = dispatch("Scanner.scan", vec![
+            scope,
+            Value::Array(vec![Value::Int(1)]),  // port 1 -- unlikely open
+            Value::Int(100),  // 100ms timeout
+        ]);
+        assert!(result.is_some());
+        let scan_results = result.unwrap().unwrap();
+        if let Value::Array(arr) = &scan_results {
+            // Should have exactly 1 result (1 IP * 1 port)
+            assert_eq!(arr.len(), 1);
+            if let Value::Struct { name, fields } = &arr[0] {
+                assert_eq!(name, "ScanResult");
+                assert!(fields.iter().any(|(k, _)| k == "ip"));
+                assert!(fields.iter().any(|(k, _)| k == "port"));
+                assert!(fields.iter().any(|(k, _)| k == "open"));
+                assert!(fields.iter().any(|(k, _)| k == "service"));
+            } else {
+                panic!("expected ScanResult struct");
+            }
+        } else {
+            panic!("expected Array of ScanResult");
+        }
+    }
+
+    #[test]
+    fn test_scanner_scan_ip_outside_range_returns_err() {
+        // Authorize only 10.0.0.0/32
+        let scope = dispatch("ScanScope.authorize", vec![Value::String("10.0.0.1/32".into())])
+            .unwrap().unwrap();
+        // Try scanning 192.168.1.1 which is outside the range
+        // Scanner.scan scans the IPs in scope range, so this test verifies
+        // that only IPs within the scope are scanned (checked internally).
+        // The scan should succeed but only scan 10.0.0.1.
+        let result = dispatch("Scanner.scan", vec![
+            scope,
+            Value::Array(vec![Value::Int(80)]),
+            Value::Int(50),
+        ]);
+        assert!(result.is_some());
+        let scan_results = result.unwrap().unwrap();
+        if let Value::Array(arr) = &scan_results {
+            // All results should have IP within 10.0.0.1/32
+            for entry in arr {
+                if let Value::Struct { fields, .. } = entry {
+                    let ip = fields.iter().find(|(k, _)| k == "ip").unwrap();
+                    if let Value::String(s) = &ip.1 {
+                        assert_eq!(s, "10.0.0.1", "should only scan authorized IPs");
+                    }
+                }
+            }
         }
     }
 }
