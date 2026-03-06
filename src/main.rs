@@ -9,6 +9,7 @@ use nixe::codegen::CodeGen;
 use nixe::consent_pass::ConsentPass;
 use nixe::constitution_pass::ConstitutionPass;
 use nixe::dp_pass::DPBudgetPass;
+use nixe::erasure_pass::ErasurePass;
 use nixe::interp::Interpreter;
 use nixe::legal_pass::LegalPass;
 use nixe::privacy_pass::PrivacyPass;
@@ -363,6 +364,9 @@ fn real_main() -> anyhow::Result<()> {
             // ── Phase 9: Consent Pass ────────────────────────────────
             let consent_diags = ConsentPass::new(&program, &env).check();
 
+            // ── Phase 10: Erasure Pass ───────────────────────────────
+            let erasure_diags = ErasurePass::new(&program, &env).check();
+
             // ── Collect all diagnostics ──────────────────────────────
             let mut all_diags = nixe::error::Diagnostics::new();
             for d in typeck_diags.items {
@@ -390,6 +394,9 @@ fn real_main() -> anyhow::Result<()> {
                 all_diags.push(d);
             }
             for d in consent_diags.items {
+                all_diags.push(d);
+            }
+            for d in erasure_diags.items {
                 all_diags.push(d);
             }
 

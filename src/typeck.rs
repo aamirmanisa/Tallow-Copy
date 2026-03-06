@@ -46,6 +46,9 @@ pub enum Type {
     // Consent wrapper (GDPR consent chain)
     Consent(Box<Type>),      // Data accessible only via .with_consent {} block
 
+    // Erasable wrapper (GDPR right-to-erasure)
+    Erasable(Box<Type>),     // Data tracked for complete deletion via purge()
+
     // Trust wrappers (agent data provenance)
     Trusted(Box<Type>),      // Data verified via explicit .verify() call
     Unverified(Box<Type>),   // Data from untrusted source, requires verification
@@ -85,6 +88,11 @@ impl Type {
     /// Is this type a Consent wrapper?
     pub fn is_consent(&self) -> bool {
         matches!(self, Type::Consent(_))
+    }
+
+    /// Is this type an Erasable wrapper?
+    pub fn is_erasable(&self) -> bool {
+        matches!(self, Type::Erasable(_))
     }
 
     /// Unwrap consent wrapper, returning the inner type.
@@ -272,6 +280,12 @@ impl<'a> TypeChecker<'a> {
                         Some(TypeQualifier::Private) => Type::Private(Box::new(inner)),
                         Some(TypeQualifier::Secret) => Type::Secret(Box::new(inner)),
                         None => inner,
+                    };
+                    // Wrap in Erasable if @erasable annotation present
+                    let ty = if ta.annotations.iter().any(|a| a.name == "erasable") {
+                        Type::Erasable(Box::new(ty))
+                    } else {
+                        ty
                     };
                     self.env.type_aliases.insert(ta.name.clone(), ty);
                 }

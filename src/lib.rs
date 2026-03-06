@@ -11,6 +11,7 @@ pub mod codegen;
 pub mod consent_pass;
 pub mod constitution_pass;
 pub mod dp_pass;
+pub mod erasure_pass;
 pub mod error;
 pub mod fmt;
 pub mod interp;

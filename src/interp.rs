@@ -126,6 +126,12 @@ pub enum Value {
         withdrawn: bool,
     },
 
+    // Erasable-wrapped value (GDPR right-to-erasure tracking)
+    Erasable {
+        inner: Box<Value>,
+        erasure_id: String,
+    },
+
     // Raw bytes
     Bytes(Vec<u8>),
 
@@ -176,6 +182,7 @@ impl Value {
             Value::Private(v) => v.as_string(), // unwrap for internal use
             Value::Secret(_) => "[SECRET]".to_string(),
             Value::Consent { consent_id, .. } => format!("Consent<{consent_id}>"),
+            Value::Erasable { inner, erasure_id } => format!("Erasable<{erasure_id}>({})", inner.as_string()),
             Value::Map(pairs) => {
                 let inner: Vec<String> = pairs
                     .iter()
@@ -7337,6 +7344,7 @@ fn type_name(val: &Value) -> &'static str {
         },
         Value::Brain(_) => "Brain",
         Value::Consent { .. } => "Consent",
+        Value::Erasable { .. } => "Erasable",
     }
 }
 
