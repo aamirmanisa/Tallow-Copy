@@ -12261,4 +12261,92 @@ mod tests {
             // the function doesn't need protection.
         }
     }
+
+    // ── Reproducible build tests ─────────────────────────────────────────
+
+    #[test]
+    fn reproducible_clang_args_contain_wdate_time() {
+        // The compile() method should include -Wdate-time in clang args
+        // We test this by checking the build_clang_args helper
+        let args = build_deterministic_clang_args();
+        assert!(
+            args.contains(&"-Wdate-time".to_string()),
+            "clang args should include -Wdate-time for reproducible builds"
+        );
+    }
+
+    #[test]
+    fn reproducible_clang_args_contain_fno_ident() {
+        let args = build_deterministic_clang_args();
+        assert!(
+            args.contains(&"-fno-ident".to_string()),
+            "clang args should include -fno-ident for reproducible builds"
+        );
+    }
+
+    #[test]
+    fn reproducible_clang_args_windows_brepro() {
+        let args = build_deterministic_clang_args();
+        if cfg!(target_os = "windows") {
+            assert!(
+                args.iter().any(|a: &String| a.contains("Brepro")),
+                "Windows builds should include /Brepro for PE timestamp zeroing"
+            );
+        }
+    }
+
+    #[test]
+    fn reproducible_struct_emission_deterministic() {
+        // Two structs defined — emission order should be sorted by name
+        let source = r#"
+struct Beta { x: i32 }
+struct Alpha { y: i32 }
+fn main() {
+    let a = Alpha { y: 1 }
+    let b = Beta { x: 2 }
+}
+"#;
+        let ir = compile_to_ir(source);
+        // Alpha should appear before Beta in the IR (sorted)
+        let alpha_pos = ir.find("%struct.Alpha").expect("Alpha struct not in IR");
+        let beta_pos = ir.find("%struct.Beta").expect("Beta struct not in IR");
+        assert!(
+            alpha_pos < beta_pos,
+            "Struct types should be emitted in sorted order (Alpha before Beta)"
+        );
+    }
+
+    #[test]
+    fn reproducible_fn_signatures_deterministic() {
+        // Multiple functions — their forward declarations should be deterministic
+        let source = r#"
+fn zebra() -> i32 { 1 }
+fn alpha() -> i32 { 2 }
+fn main() {
+    let a = alpha()
+    let z = zebra()
+}
+"#;
+        // Compile twice and compare — should produce identical IR
+        let ir1 = compile_to_ir(source);
+        let ir2 = compile_to_ir(source);
+        assert_eq!(ir1, ir2, "Two compilations of the same source should produce identical IR");
+    }
+
+    #[test]
+    fn reproducible_string_constants_deterministic() {
+        let source = r#"
+fn main() {
+    let a = "hello"
+    let b = "world"
+    let c = "alpha"
+    print(a)
+    print(b)
+    print(c)
+}
+"#;
+        let ir1 = compile_to_ir(source);
+        let ir2 = compile_to_ir(source);
+        assert_eq!(ir1, ir2, "String constants should be emitted in deterministic order");
+    }
 }
