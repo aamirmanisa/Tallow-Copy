@@ -1,0 +1,42 @@
+// nixe.osint -- OSINT Intelligence Types and Operations
+//
+// Provides intelligence seed types with provenance tracking,
+// subdomain enumeration, and technology fingerprinting.
+
+// ── Target ──────────────────────────────────────────────────────
+// Intelligence seed type. Creates typed targets with automatic
+// provenance tracking for audit trails.
+//
+// Constructors:
+//   Target.domain("example.com") -> Target { kind: "domain", value, provenance }
+//   Target.ip("192.168.1.1")     -> Target { kind: "ip", value, provenance }
+//   Target.email("user@ex.com")  -> Target { kind: "email", value: Private, provenance }
+//   Target.org("Acme Corp")      -> Target { kind: "org", value, provenance }
+//
+// Methods:
+//   target.enumerate_subdomains() -> []SubdomainResult
+//     Enumerates subdomains via CT logs (crt.sh) and DNS brute-force.
+//     Returns array of SubdomainResult structs with source provenance.
+
+// ── SubdomainResult ─────────────────────────────────────────────
+// Result from subdomain enumeration.
+//   Fields: subdomain (String), source ("ct_logs" | "dns_brute"), provenance ([]Provenance)
+
+// ── TechStack ───────────────────────────────────────────────────
+// Technology fingerprinting via HTTP headers and HTML analysis.
+//
+// Static methods:
+//   TechStack.detect("https://example.com") -> TechStack
+//     Fetches URL, matches against ~50 technology signatures.
+//     Returns detected technologies with confidence levels.
+//
+// Result fields:
+//   url (String), technologies ([]Technology), provenance ([]Provenance)
+
+// ── Technology ──────────────────────────────────────────────────
+// Individual detected technology.
+//   Fields: name (String), category (String), version (String), confidence ("high"|"medium"|"low")
+
+// ── Provenance ──────────────────────────────────────────────────
+// Audit trail entry tracking data origin and transformations.
+//   Fields: source (String), operation (String), timestamp (String RFC3339)

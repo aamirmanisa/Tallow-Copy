@@ -1129,6 +1129,8 @@ impl Interpreter {
                     "IPPool" => Ok(Value::String("__module_IPPool__".to_string())),
                     "TLSConn" => Ok(Value::String("__module_TLSConn__".to_string())),
                     "Browser" => Ok(Value::String("__module_Browser__".to_string())),
+                    "Target" => Ok(Value::String("__module_Target__".to_string())),
+                    "TechStack" => Ok(Value::String("__module_TechStack__".to_string())),
                     _ => {
                         // Check local env first (before module namespaces, since
                         // lowercase names like "url", "log" can be user variables)
@@ -1168,6 +1170,7 @@ impl Interpreter {
                                 "rand" => Ok(Value::String("__module_rand__".to_string())),
                                 "net" => Ok(Value::String("__module_net__".to_string())),
                                 "crypto" => Ok(Value::String("__module_crypto__".to_string())),
+                                "osint" => Ok(Value::String("__module_osint__".to_string())),
                                 _ => Err(RuntimeError::UndefinedVar(name.clone())),
                             }
                         }

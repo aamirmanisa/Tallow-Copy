@@ -17,6 +17,7 @@ pub mod json;
 pub mod log;
 pub mod math;
 pub mod net;
+pub mod osint;
 pub mod process;
 pub mod rand;
 pub mod regex;
@@ -39,6 +40,7 @@ pub fn dispatch(module: &str, function: &str, args: Vec<Value>) -> Option<Stdlib
         "log" => log::dispatch(function, args),
         "math" => math::dispatch(function, args),
         "net" => net::dispatch(function, args),
+        "osint" => osint::dispatch(function, args),
         "process" => process::dispatch(function, args),
         "rand" => rand::dispatch(function, args),
         "regex" => regex::dispatch(function, args),
@@ -68,6 +70,9 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
             "Regex" => regex::dispatch_method(object, method, args),
             "HttpListener" => http::dispatch_method(object, method, args),
             "ChildProcess" => process::dispatch_method(object, method, args),
+            "Target" | "SubdomainResult" | "TechStack" | "Technology" | "Provenance" => {
+                osint::dispatch_method(object, method, args)
+            }
             "QuicStream" => net::dispatch_method(object, method, args),
             "WebSocket" => net::dispatch_method(object, method, args),
             "PacketCapture" => net::dispatch_method(object, method, args),
