@@ -620,6 +620,8 @@ impl<'a> TypeChecker<'a> {
                 } else {
                     self.infer_expr_type(value, locals)
                 };
+                // Also walk the value expression for compile-time checks (e.g. E0950)
+                self.check_expr(value, locals);
                 locals.insert(name.clone(), resolved);
             }
             StmtKind::LetDestructure { names, value } => {
@@ -684,11 +686,31 @@ impl<'a> TypeChecker<'a> {
                 }
             }
             ExprKind::MethodCall {
-                object, args, ..
+                object, method, args, ..
             } => {
                 self.check_expr(object, locals);
                 for arg in args {
                     self.check_expr(&arg.value, locals);
+                }
+                // E0950: Scanner.scan requires ScanScope as first argument
+                if method == "scan" {
+                    if let ExprKind::Ident(obj_name) = &object.kind {
+                        if obj_name == "Scanner" {
+                            let has_scan_scope = if let Some(first_arg) = args.first() {
+                                let arg_type = self.infer_expr_type(&first_arg.value, locals);
+                                matches!(arg_type, Type::Named(ref n) if n == "ScanScope")
+                            } else {
+                                false
+                            };
+                            if !has_scan_scope {
+                                self.diags.error(
+                                    "E0950",
+                                    "Scanner.scan requires ScanScope as first argument -- use ScanScope.authorize(cidr) to create one",
+                                    expr.span,
+                                );
+                            }
+                        }
+                    }
                 }
             }
             ExprKind::Binary { left, right, .. } => {

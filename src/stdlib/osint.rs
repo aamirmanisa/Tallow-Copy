@@ -3684,6 +3684,172 @@ OriginAS:       AS15169
     }
 
     // ══════════════════════════════════════════════════════════════════
+    // WebArchive tests (Phase 22, Plan 03)
+    // ══════════════════════════════════════════════════════════════════
+
+    #[test]
+    fn test_web_archive_snapshots_parse_cdx_response() {
+        // Mock CDX API JSON response (first row is headers)
+        let cdx_json = r#"[
+            ["timestamp","original","statuscode","digest"],
+            ["20230101120000","http://example.com","200","ABC123"],
+            ["20230615080000","http://example.com","200","DEF456"]
+        ]"#;
+
+        let result = parse_cdx_response(cdx_json);
+        assert!(result.is_ok(), "parse should succeed: {:?}", result);
+
+        if let Ok(Value::Array(snapshots)) = &result {
+            assert_eq!(snapshots.len(), 2, "should have 2 data rows");
+
+            // Check first snapshot
+            if let Value::Struct { name, fields } = &snapshots[0] {
+                assert_eq!(name, "Snapshot");
+                assert_eq!(get_str_field(fields, "timestamp"), Some("20230101120000"));
+                assert_eq!(get_str_field(fields, "original_url"), Some("http://example.com"));
+                assert_eq!(get_str_field(fields, "status_code"), Some("200"));
+                assert_eq!(get_str_field(fields, "digest"), Some("ABC123"));
+                assert_eq!(
+                    get_str_field(fields, "snapshot_url"),
+                    Some("https://web.archive.org/web/20230101120000/http://example.com")
+                );
+            } else {
+                panic!("expected Snapshot struct");
+            }
+
+            // Check second snapshot
+            if let Value::Struct { name, fields } = &snapshots[1] {
+                assert_eq!(name, "Snapshot");
+                assert_eq!(get_str_field(fields, "timestamp"), Some("20230615080000"));
+                assert_eq!(get_str_field(fields, "digest"), Some("DEF456"));
+            } else {
+                panic!("expected Snapshot struct");
+            }
+        } else {
+            panic!("expected Value::Array");
+        }
+    }
+
+    #[test]
+    fn test_web_archive_snapshots_empty_cdx_response() {
+        // Empty response (just headers)
+        let cdx_json = r#"[["timestamp","original","statuscode","digest"]]"#;
+        let result = parse_cdx_response(cdx_json);
+        assert!(result.is_ok());
+        if let Ok(Value::Array(snapshots)) = &result {
+            assert!(snapshots.is_empty(), "empty CDX should return empty array");
+        } else {
+            panic!("expected array");
+        }
+    }
+
+    #[test]
+    fn test_web_archive_snapshots_completely_empty_response() {
+        let cdx_json = "[]";
+        let result = parse_cdx_response(cdx_json);
+        assert!(result.is_ok());
+        if let Ok(Value::Array(snapshots)) = &result {
+            assert!(snapshots.is_empty());
+        }
+    }
+
+    #[test]
+    fn test_web_archive_snapshot_url_format() {
+        let cdx_json = r#"[
+            ["timestamp","original","statuscode","digest"],
+            ["20240315143022","https://nixe-lang.org/docs","200","XYZ789"]
+        ]"#;
+        let result = parse_cdx_response(cdx_json).unwrap();
+        if let Value::Array(snapshots) = &result {
+            if let Value::Struct { fields, .. } = &snapshots[0] {
+                let url = get_str_field(fields, "snapshot_url").unwrap();
+                assert!(
+                    url.starts_with("https://web.archive.org/web/"),
+                    "snapshot_url must start with web.archive.org/web/"
+                );
+                assert!(
+                    url.contains("20240315143022"),
+                    "snapshot_url must contain timestamp"
+                );
+                assert!(
+                    url.ends_with("https://nixe-lang.org/docs"),
+                    "snapshot_url must end with original URL"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_web_archive_snapshots_dispatch_routing() {
+        let result = dispatch(
+            "WebArchive.snapshots",
+            vec![Value::String("http://example.com".into())],
+        );
+        assert!(result.is_some(), "WebArchive.snapshots should be routable");
+        // Will fail on network but should be Some (routable)
+    }
+
+    #[test]
+    fn test_web_archive_diff_simple() {
+        let text_a = "line 1\nline 2\nline 3\n";
+        let text_b = "line 1\nline modified\nline 3\n";
+        let diff = simple_line_diff(text_a, text_b);
+        assert!(diff.contains(" line 1"), "should have unchanged line 1");
+        assert!(diff.contains("-line 2"), "should show removed line 2");
+        assert!(diff.contains("+line modified"), "should show added line");
+        assert!(diff.contains(" line 3"), "should have unchanged line 3");
+    }
+
+    #[test]
+    fn test_web_archive_diff_added_lines() {
+        let text_a = "line 1\nline 3\n";
+        let text_b = "line 1\nline 2\nline 3\n";
+        let diff = simple_line_diff(text_a, text_b);
+        assert!(diff.contains("+line 2"), "should show added line 2");
+        assert!(diff.contains(" line 1"), "line 1 unchanged");
+        assert!(diff.contains(" line 3"), "line 3 unchanged");
+    }
+
+    #[test]
+    fn test_web_archive_diff_removed_lines() {
+        let text_a = "line 1\nline 2\nline 3\n";
+        let text_b = "line 1\nline 3\n";
+        let diff = simple_line_diff(text_a, text_b);
+        assert!(diff.contains("-line 2"), "should show removed line 2");
+    }
+
+    #[test]
+    fn test_web_archive_diff_dispatch_routing() {
+        let result = dispatch(
+            "WebArchive.diff",
+            vec![
+                Value::String("https://web.archive.org/web/20230101/http://example.com".into()),
+                Value::String("https://web.archive.org/web/20230601/http://example.com".into()),
+            ],
+        );
+        assert!(result.is_some(), "WebArchive.diff should be routable");
+    }
+
+    #[test]
+    fn test_web_archive_snapshots_date_range_filter() {
+        // Test that from/to args are accepted (function won't error on arg parsing)
+        // Actual CDX call will fail on network, but we test arg handling
+        let result = web_archive_snapshots(vec![
+            Value::String("http://example.com".into()),
+            Value::String("20230101".into()),
+            Value::String("20231231".into()),
+        ]);
+        // Will fail on network, but args should be parsed correctly
+        // The function should attempt the request, not error on args
+        assert!(result.is_err(), "network call should fail in test env");
+        let err = result.unwrap_err();
+        assert!(
+            err.contains("request failed") || err.contains("WebArchive"),
+            "should be a network error, not arg error: {err}"
+        );
+    }
+
+    // ══════════════════════════════════════════════════════════════════
     // IntelGraph tests (Phase 22, Plan 01)
     // ══════════════════════════════════════════════════════════════════
 
