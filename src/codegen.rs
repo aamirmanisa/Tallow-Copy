@@ -11925,4 +11925,48 @@ mod tests {
         let _ = std::fs::remove_file(&ir_path);
         let _ = std::fs::remove_file("__codegen_test_tmp.txt");
     }
+
+    // ── Binary Hardening Tests ──────────────────────────────────────────────
+
+    #[test]
+    fn codegen_hardening_sspstrong_attribute() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                print("hello")
+            }
+        "#);
+        assert!(ir.contains("attributes #0 = {"), "should emit attribute group #0");
+        assert!(ir.contains("sspstrong"), "attribute group should contain sspstrong");
+        assert!(ir.contains("uwtable"), "attribute group should contain uwtable");
+    }
+
+    #[test]
+    fn codegen_hardening_cet_module_flags() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                print("hello")
+            }
+        "#);
+        assert!(ir.contains("!llvm.module.flags"), "should emit module flags metadata");
+        assert!(ir.contains("cf-protection-return"), "should emit CET return protection flag");
+        assert!(ir.contains("cf-protection-branch"), "should emit CET branch protection flag");
+    }
+
+    #[test]
+    fn codegen_hardening_define_has_attr_ref() {
+        let ir = compile_to_ir(r#"
+            fn greet() {
+                print("hi")
+            }
+            fn main() {
+                greet()
+            }
+        "#);
+        // Every define line should have #0 attribute reference
+        for line in ir.lines() {
+            if line.starts_with("define ") {
+                assert!(line.contains("#0"), "define line missing #0: {line}");
+            }
+        }
+    }
 }
