@@ -76,9 +76,9 @@ Requirements for v0.4 release. 325 features across 37 domains. Each maps to road
 - [x] **OSINT-01**: `Target.domain()` / `.ip()` / `.email()` / `.org()` -- typed intelligence seed with provenance tracking
 - [x] **OSINT-02**: `target.enumerate_subdomains(sources: [.ct_logs, .dns_brute])` -- multi-source subdomain enumeration
 - [x] **OSINT-03**: `TechStack.detect(url)` -- Wappalyzer-equivalent technology fingerprinting with typed results
-- [ ] **OSINT-04**: `DomainIntel.whois()`, `.dns_history()`, `ASNIntel.lookup()` -- typed domain/IP/ASN intelligence
-- [ ] **OSINT-05**: `EmailIntel.breach_check()`, `.check_spf()`, `.check_dmarc()` -- email intelligence with privacy-safe breach checking (count only, no passwords)
-- [ ] **OSINT-06**: `bytes.parse_document().metadata` -- PDF/Office metadata extraction and image EXIF/GPS extraction with private type enforcement
+- [x] **OSINT-04**: `DomainIntel.whois()`, `.dns_history()`, `ASNIntel.lookup()` -- typed domain/IP/ASN intelligence
+- [x] **OSINT-05**: `EmailIntel.breach_check()`, `.check_spf()`, `.check_dmarc()` -- email intelligence with privacy-safe breach checking (count only, no passwords)
+- [x] **OSINT-06**: `bytes.parse_document().metadata` -- PDF/Office metadata extraction and image EXIF/GPS extraction with private type enforcement
 - [ ] **OSINT-07**: `IntelGraph` -- first-class typed entity graph with Admiralty confidence codes, typed nodes/edges, STIX 2.1 export
 - [ ] **OSINT-08**: `ioc.enrich(sources: [.virustotal, .abuseipdb, .shodan])` -- unified IOC enrichment across threat intelligence APIs
 - [ ] **OSINT-09**: `WebArchive.snapshots(url)` / `.diff()` -- Wayback Machine integration for temporal web intelligence

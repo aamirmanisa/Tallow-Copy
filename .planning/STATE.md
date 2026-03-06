@@ -2,16 +2,16 @@
 gsd_state_version: 1.0
 milestone: v0.4
 milestone_name: Security Intelligence Platform
-status: completed
-stopped_at: Completed 20-01-PLAN.md
-last_updated: "2026-03-06T14:12:36.074Z"
-last_activity: 2026-03-06 -- Phase 19 plan 02 complete (DNS-over-HTTPS, JA3/JA4 fingerprint profiles, annotation contexts)
+status: in-progress
+stopped_at: Completed 20-02-PLAN.md
+last_updated: "2026-03-06T15:26:34.553Z"
+last_activity: 2026-03-06 -- Phase 20 plan 02 complete (DomainIntel, ASNIntel, EmailIntel, document metadata)
 progress:
   total_phases: 29
-  completed_phases: 2
-  total_plans: 4
-  completed_plans: 5
-  percent: 4
+  completed_phases: 3
+  total_plans: 7
+  completed_plans: 7
+  percent: 7
 ---
 
 # Project State
@@ -21,17 +21,17 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-05)
 
 **Core value:** Privacy, legal compliance, and AI safety enforced at compile time -- not bolted on after.
-**Current focus:** Phase 20 OSINT Type System (v0.4)
+**Current focus:** Phase 20 OSINT Type System COMPLETE, ready for Phase 21 (v0.4)
 
 ## Current Position
 
 Milestone: v0.4 Security Intelligence Platform
-Phase: 20 of 46 (OSINT Type System)
-Plan: 1 of 2 complete
-Status: in-progress
-Last activity: 2026-03-06 -- Phase 20 plan 01 complete (OSINT target types, subdomain enum, tech fingerprinting)
+Phase: 20 of 46 (OSINT Type System) -- COMPLETE
+Plan: 2 of 2 complete
+Status: completed
+Last activity: 2026-03-06 -- Phase 20 plan 02 complete (DomainIntel, ASNIntel, EmailIntel, document metadata)
 
-Progress: [█░░░░░░░░░] 4%
+Progress: [█░░░░░░░░░] 7%
 
 ## Performance Metrics
 
@@ -80,6 +80,8 @@ Phase 20 decisions:
 - CT log enumeration uses crt.sh JSON API; failure is non-fatal (falls back to DNS brute)
 - DNS brute-force uses ~200 embedded wordlist with std::net::ToSocketAddrs (no extra deps)
 - TechStack fingerprinting uses multi-signal confidence scoring (headers + HTML + meta)
+- [Phase 20]: Replaced whois-rust with raw TCP WHOIS (simpler, no servers.json)
+- [Phase 20]: DNS TXT via Cloudflare DoH JSON API, HIBP k-anonymity count-only, document PII auto-Private wrapping
 
 ### Pending Todos
 
@@ -95,6 +97,6 @@ None.
 
 ## Session Continuity
 
-Last session: 2026-03-06T14:54:00Z
-Stopped at: Completed 20-01-PLAN.md
+Last session: 2026-03-06T15:26:34.549Z
+Stopped at: Completed 20-02-PLAN.md
 Resume file: None

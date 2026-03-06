@@ -47,7 +47,7 @@
 
 - [x] **Phase 18: Binary Hardening** - LLVM-level CFI, shadow stacks, canaries, W^X for attack-resistant binaries (completed 2026-03-06)
 - [x] **Phase 19: Core Networking** - QUIC/HTTP3, DNS-over-HTTPS, JA3 fingerprint control, WebSocket, PacketCapture (completed 2026-03-06)
-- [ ] **Phase 20: OSINT Type System** - Target types, subdomain enumeration, tech fingerprinting, domain/email intel, document metadata
+- [x] **Phase 20: OSINT Type System** - Target types, subdomain enumeration, tech fingerprinting, domain/email intel, document metadata (completed 2026-03-06)
 - [ ] **Phase 21: Privacy & Consent** - Differential privacy with epsilon tracking, consent types, jurisdiction enforcement, erasability, PIA generation
 - [ ] **Phase 22: Intelligence Platform** - IntelGraph entity graph, IOC enrichment, WebArchive, port scanning, ScanDB, OPSEC profiles, intelligence reporting
 - [ ] **Phase 23: Stealth & Advanced Networking** - Proxy chaining, WireGuard, packet capture, gRPC, mTLS identity, traffic shaping, censorship resistance
@@ -591,7 +591,7 @@ Phases execute in numeric order: 18 -> 19 -> 20 -> ... -> 46
 | 11-17 | v0.3 | 19/19 | Complete | 2026-03-05 |
 | 18. Binary Hardening | 2/2 | Complete    | 2026-03-06 | - |
 | 19. Core Networking | 2/2 | Complete    | 2026-03-06 | - |
-| 20. OSINT Type System | v0.4 | 0/3 | Not started | - |
+| 20. OSINT Type System | 2/2 | Complete   | 2026-03-06 | - |
 | 21. Privacy & Consent | v0.4 | 0/3 | Not started | - |
 | 22. Intelligence Platform | v0.4 | 0/3 | Not started | - |
 | 23. Stealth & Advanced Networking | v0.4 | 0/3 | Not started | - |
