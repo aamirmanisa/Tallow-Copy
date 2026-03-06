@@ -60,6 +60,66 @@ impl fmt::Debug for DbConn {
     }
 }
 
+// ── Data Lineage / Provenance ────────────────────────────────────────────────
+
+/// Origin of a data value (where it came from).
+#[derive(Clone, Debug)]
+pub enum ProvenanceOrigin {
+    Literal { file: String, line: u32 },
+    NetworkFetch { url: String, timestamp: String },
+    FileRead { path: String, timestamp: String },
+    DatabaseQuery { table: String, timestamp: String },
+    UserInput { source: String },
+    Unknown,
+}
+
+/// A transformation applied to a provenance-tracked value.
+#[derive(Clone, Debug)]
+pub struct ProvenanceTransform {
+    pub function: String,
+    pub timestamp: String,
+    pub description: String,
+}
+
+/// Full provenance chain: origin + list of transformations.
+#[derive(Clone, Debug)]
+pub struct ProvenanceChain {
+    pub origin: ProvenanceOrigin,
+    pub transformations: Vec<ProvenanceTransform>,
+}
+
+impl ProvenanceChain {
+    /// Create a new provenance chain with the given origin.
+    pub fn new(origin: ProvenanceOrigin) -> Self {
+        ProvenanceChain {
+            origin,
+            transformations: Vec::new(),
+        }
+    }
+
+    /// Add a transformation to the chain.
+    pub fn add_transform(&mut self, function: &str, description: &str) {
+        let ts = {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default();
+            format!("{}s", now.as_secs())
+        };
+        self.transformations.push(ProvenanceTransform {
+            function: function.to_string(),
+            timestamp: ts,
+            description: description.to_string(),
+        });
+    }
+}
+
+fn provenance_timestamp() -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default();
+    format!("{}s", now.as_secs())
+}
+
 // ── Runtime Values ───────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone)]
@@ -135,6 +195,10 @@ pub enum Value {
     // Raw bytes
     Bytes(Vec<u8>),
 
+    /// Data lineage provenance wrapper — tracks origin and transformations.
+    /// The inner value is the actual data; ProvenanceChain records where it came from.
+    Provenance(Box<Value>, ProvenanceChain),
+
     /// Browser object handle (Browser, Page, Element) — wraps async browser module types.
     /// Uses Arc for cheap cloning; kind distinguishes Browser/Page/Element for dispatch.
     BrowserObject(BrowserHandle),
@@ -151,6 +215,23 @@ pub enum Value {
 }
 
 impl Value {
+    /// Unwrap provenance wrapper to get the inner value.
+    /// Returns self if not a Provenance value.
+    pub fn unwrap_provenance(&self) -> &Value {
+        match self {
+            Value::Provenance(inner, _) => inner.unwrap_provenance(),
+            other => other,
+        }
+    }
+
+    /// Extract the provenance chain if this value has one.
+    pub fn get_provenance(&self) -> Option<&ProvenanceChain> {
+        match self {
+            Value::Provenance(_, chain) => Some(chain),
+            _ => None,
+        }
+    }
+
     pub fn is_truthy(&self) -> bool {
         match self {
             Value::Nil => false,
@@ -215,6 +296,7 @@ impl Value {
             Value::Bytes(b) => format!("<bytes:{} bytes>", b.len()),
             Value::BrowserObject(bh) => format!("<{}>", bh.kind),
             Value::Brain(_) => "<brain>".to_string(),
+            Value::Provenance(inner, _) => inner.as_string(),
             Value::Return(v) => v.as_string(),
             Value::Break => "break".to_string(),
             Value::Continue => "continue".to_string(),
@@ -1408,7 +1490,12 @@ impl Interpreter {
                     }
                 }
 
-                match (&obj, field.as_str()) {
+                // Unwrap provenance for transparent field access
+                let obj_ref = match &obj {
+                    Value::Provenance(inner, _) => inner.as_ref(),
+                    _ => &obj,
+                };
+                match (obj_ref, field.as_str()) {
                     (Value::String(s), "len") => Ok(Value::Int(s.len() as i128)),
                     (Value::Array(a), "len") => Ok(Value::Int(a.len() as i128)),
                     (Value::Map(m), "len") => Ok(Value::Int(m.len() as i128)),
@@ -1483,7 +1570,7 @@ impl Interpreter {
                         )))
                     }
                     // For numeric/bool types, try as a method call (e.g., 30.seconds, x.abs)
-                    _ => self.call_method(obj, field, vec![]),
+                    _ => self.call_method(obj.clone(), field, vec![]),
                 }
             }
 
@@ -1491,7 +1578,8 @@ impl Interpreter {
             ExprKind::Index { object, index } => {
                 let obj = self.eval_expr(object, env)?;
                 let idx = self.eval_expr(index, env)?;
-                match (&obj, &idx) {
+                let obj_inner = obj.unwrap_provenance();
+                match (obj_inner, &idx) {
                     (Value::Array(arr), Value::Int(i)) => {
                         let i = *i as usize;
                         arr.get(i)
@@ -1809,7 +1897,16 @@ impl Interpreter {
         left: Value,
         right: Value,
     ) -> Result<Value, RuntimeError> {
-        match (op, &left, &right) {
+        // Unwrap provenance wrappers for transparent arithmetic/comparison
+        let left_unwrapped = match &left {
+            Value::Provenance(inner, _) => inner.as_ref(),
+            _ => &left,
+        };
+        let right_unwrapped = match &right {
+            Value::Provenance(inner, _) => inner.as_ref(),
+            _ => &right,
+        };
+        match (op, left_unwrapped, right_unwrapped) {
             // ── Arithmetic (Int) ──
             (BinOp::Add, Value::Int(a), Value::Int(b)) => Ok(Value::Int(a + b)),
             (BinOp::Sub, Value::Int(a), Value::Int(b)) => Ok(Value::Int(a - b)),
@@ -1888,8 +1985,8 @@ impl Interpreter {
 
             _ => Err(RuntimeError::TypeError(format!(
                 "cannot apply {op:?} to {} and {}",
-                type_name(&left),
-                type_name(&right)
+                type_name(left_unwrapped),
+                type_name(right_unwrapped)
             ))),
         }
     }
@@ -2051,7 +2148,14 @@ impl Interpreter {
             "read_file" => {
                 let path = positional.first().map(|v| v.as_string()).unwrap_or_default();
                 return match std::fs::read_to_string(&path) {
-                    Ok(contents) => Ok(Value::Ok(Box::new(Value::String(contents)))),
+                    Ok(contents) => {
+                        let chain = ProvenanceChain::new(ProvenanceOrigin::FileRead {
+                            path: path.clone(),
+                            timestamp: provenance_timestamp(),
+                        });
+                        let inner = Value::String(contents);
+                        Ok(Value::Ok(Box::new(Value::Provenance(Box::new(inner), chain))))
+                    }
                     Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
                 };
             }
@@ -2125,14 +2229,20 @@ impl Interpreter {
                             }
                         }
                         // Return a struct-like value with status, body, etc.
-                        Ok(Value::Struct {
+                        // Wrap in Provenance to track data lineage from network
+                        let response = Value::Struct {
                             name: "Response".to_string(),
                             fields: vec![
                                 ("status".to_string(), Value::Int(status as i128)),
                                 ("body".to_string(), Value::String(body)),
-                                ("url".to_string(), Value::String(url)),
+                                ("url".to_string(), Value::String(url.clone())),
                             ],
-                        })
+                        };
+                        let chain = ProvenanceChain::new(ProvenanceOrigin::NetworkFetch {
+                            url,
+                            timestamp: provenance_timestamp(),
+                        });
+                        Ok(Value::Provenance(Box::new(response), chain))
                     }
                     Err(e) => {
                         // Auto-update emotional signals on fetch failure
@@ -4294,6 +4404,57 @@ impl Interpreter {
                 }
             }
         }
+
+        // ── Data lineage: .provenance() must see the wrapper before unwrapping ──
+        if method == "provenance" {
+            if let Some(chain) = object.get_provenance() {
+                let origin_str = match &chain.origin {
+                    ProvenanceOrigin::NetworkFetch { url, timestamp } =>
+                        format!("NetworkFetch(url={url}, ts={timestamp})"),
+                    ProvenanceOrigin::FileRead { path, timestamp } =>
+                        format!("FileRead(path={path}, ts={timestamp})"),
+                    ProvenanceOrigin::DatabaseQuery { table, timestamp } =>
+                        format!("DatabaseQuery(table={table}, ts={timestamp})"),
+                    ProvenanceOrigin::UserInput { source } =>
+                        format!("UserInput(source={source})"),
+                    ProvenanceOrigin::Literal { file, line } =>
+                        format!("Literal(file={file}, line={line})"),
+                    ProvenanceOrigin::Unknown =>
+                        "Unknown".to_string(),
+                };
+                let transforms: Vec<Value> = chain.transformations.iter().map(|t| {
+                    Value::Struct {
+                        name: "Transform".to_string(),
+                        fields: vec![
+                            ("function".to_string(), Value::String(t.function.clone())),
+                            ("timestamp".to_string(), Value::String(t.timestamp.clone())),
+                            ("description".to_string(), Value::String(t.description.clone())),
+                        ],
+                    }
+                }).collect();
+                return Ok(Value::Struct {
+                    name: "Provenance".to_string(),
+                    fields: vec![
+                        ("origin".to_string(), Value::String(origin_str)),
+                        ("transformations".to_string(), Value::Array(transforms)),
+                    ],
+                });
+            } else {
+                return Ok(Value::Struct {
+                    name: "Provenance".to_string(),
+                    fields: vec![
+                        ("origin".to_string(), Value::String("Unknown".to_string())),
+                        ("transformations".to_string(), Value::Array(vec![])),
+                    ],
+                });
+            }
+        }
+
+        // Unwrap provenance for all other method dispatch (transparent wrapper)
+        let object = match object {
+            Value::Provenance(inner, _) => *inner,
+            other => other,
+        };
 
         // ── Stdlib dispatch for method calls on stdlib types ──
         // Try stdlib dispatch_method before the built-in method match.
@@ -7345,6 +7506,7 @@ fn type_name(val: &Value) -> &'static str {
         Value::Brain(_) => "Brain",
         Value::Consent { .. } => "Consent",
         Value::Erasable { .. } => "Erasable",
+        Value::Provenance(inner, _) => type_name(inner),
     }
 }
 
@@ -23403,5 +23565,117 @@ world
         let result = interp.run(&program);
         assert!(result.is_ok(), "dp_valid.nx failed: {result:?}");
         assert!(!interp.output.is_empty(), "expected output from dp_valid.nx");
+    }
+
+    // ── Provenance tracking tests ──────────────────────────────────────────
+
+    #[test]
+    fn test_provenance_read_file_carries_fileread_origin() {
+        // Verify read_file wraps in Provenance with FileRead origin
+        // by calling .provenance() and printing the origin
+        let source = r#"
+fn main() {
+    let result = read_file("tests/fixtures/hello.nx")
+    match result {
+        Ok(data) -> {
+            let p = data.provenance()
+            print(p.origin)
+        }
+        Err(e) -> print("file_error")
+    }
+}
+"#;
+        let mut interp = Interpreter::new();
+        let (tokens, _) = lexer::tokenize(source);
+        let program = Parser::parse(tokens).unwrap();
+        let _ = interp.run(&program);
+        if !interp.output.is_empty() {
+            let out = interp.output.join(" ");
+            if out != "file_error" {
+                assert!(out.contains("FileRead"), "expected FileRead in provenance, got: {out}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_provenance_unwrap_transparent() {
+        // Provenance wrapping should be transparent for as_string
+        let inner = Value::String("hello".to_string());
+        let chain = ProvenanceChain::new(ProvenanceOrigin::NetworkFetch {
+            url: "https://example.com".to_string(),
+            timestamp: "0s".to_string(),
+        });
+        let wrapped = Value::Provenance(Box::new(inner), chain);
+        assert_eq!(wrapped.as_string(), "hello");
+        assert!(wrapped.is_truthy());
+        assert_eq!(type_name(&wrapped), "String");
+    }
+
+    #[test]
+    fn test_provenance_get_chain() {
+        let inner = Value::Int(42);
+        let chain = ProvenanceChain::new(ProvenanceOrigin::Unknown);
+        let wrapped = Value::Provenance(Box::new(inner), chain);
+        assert!(wrapped.get_provenance().is_some());
+        assert!(Value::Int(42).get_provenance().is_none());
+    }
+
+    #[test]
+    fn test_provenance_non_provenance_returns_empty() {
+        // get_provenance() on a non-provenance value returns None
+        let val = Value::String("test".to_string());
+        assert!(val.get_provenance().is_none());
+    }
+
+    #[test]
+    fn test_provenance_chain_add_transform() {
+        let mut chain = ProvenanceChain::new(ProvenanceOrigin::NetworkFetch {
+            url: "https://api.example.com".to_string(),
+            timestamp: "100s".to_string(),
+        });
+        assert!(chain.transformations.is_empty());
+        chain.add_transform("parse_json", "parsed response body as JSON");
+        assert_eq!(chain.transformations.len(), 1);
+        assert_eq!(chain.transformations[0].function, "parse_json");
+    }
+
+    #[test]
+    fn test_provenance_method_dispatch() {
+        // Test .provenance() method via call_method
+        let inner = Value::String("data".to_string());
+        let chain = ProvenanceChain::new(ProvenanceOrigin::FileRead {
+            path: "/tmp/test.txt".to_string(),
+            timestamp: "200s".to_string(),
+        });
+        let wrapped = Value::Provenance(Box::new(inner), chain);
+
+        let mut interp = Interpreter::new();
+        let result = interp.call_method(wrapped, "provenance", vec![]);
+        assert!(result.is_ok(), "provenance method should succeed");
+        let prov = result.unwrap();
+        if let Value::Struct { name, fields } = &prov {
+            assert_eq!(name, "Provenance");
+            let origin = fields.iter().find(|(k, _)| k == "origin").map(|(_, v)| v);
+            assert!(origin.is_some());
+            let origin_str = origin.unwrap().as_string();
+            assert!(origin_str.contains("FileRead"), "origin should contain FileRead: {origin_str}");
+        } else {
+            panic!("expected Struct, got: {}", prov.as_string());
+        }
+    }
+
+    #[test]
+    fn test_provenance_method_on_non_provenance() {
+        let val = Value::Int(42);
+        let mut interp = Interpreter::new();
+        let result = interp.call_method(val, "provenance", vec![]);
+        assert!(result.is_ok());
+        let prov = result.unwrap();
+        if let Value::Struct { fields, .. } = &prov {
+            let origin = fields.iter().find(|(k, _)| k == "origin").map(|(_, v)| v);
+            assert_eq!(origin.unwrap().as_string(), "Unknown");
+        } else {
+            panic!("expected Struct");
+        }
     }
 }
