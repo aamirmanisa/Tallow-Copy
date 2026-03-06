@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v0.4
 milestone_name: Security Intelligence Platform
 status: completed
-stopped_at: Completed 19-02-PLAN.md
+stopped_at: Completed 20-01-PLAN.md
 last_updated: "2026-03-06T14:12:36.074Z"
 last_activity: 2026-03-06 -- Phase 19 plan 02 complete (DNS-over-HTTPS, JA3/JA4 fingerprint profiles, annotation contexts)
 progress:
   total_phases: 29
   completed_phases: 2
   total_plans: 4
-  completed_plans: 4
-  percent: 3
+  completed_plans: 5
+  percent: 4
 ---
 
 # Project State
@@ -21,17 +21,17 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-05)
 
 **Core value:** Privacy, legal compliance, and AI safety enforced at compile time -- not bolted on after.
-**Current focus:** Phase 19 Core Networking (v0.4)
+**Current focus:** Phase 20 OSINT Type System (v0.4)
 
 ## Current Position
 
 Milestone: v0.4 Security Intelligence Platform
-Phase: 19 of 46 (Core Networking)
-Plan: 2 of 2 complete
-Status: Phase 19 complete
-Last activity: 2026-03-06 -- Phase 19 plan 02 complete (DNS-over-HTTPS, JA3/JA4 fingerprint profiles, annotation contexts)
+Phase: 20 of 46 (OSINT Type System)
+Plan: 1 of 2 complete
+Status: in-progress
+Last activity: 2026-03-06 -- Phase 20 plan 01 complete (OSINT target types, subdomain enum, tech fingerprinting)
 
-Progress: [█░░░░░░░░░] 3%
+Progress: [█░░░░░░░░░] 4%
 
 ## Performance Metrics
 
@@ -74,6 +74,13 @@ Phase 19 decisions:
 - DoH uses Cloudflare endpoint via hickory-resolver AsyncResolver
 - Fingerprint profiles are data-driven match table for easy extension
 
+Phase 20 decisions:
+- OSINT Target types use Value::Struct with provenance arrays for audit trails
+- Email targets auto-wrapped in Value::Private (PII protection at type level)
+- CT log enumeration uses crt.sh JSON API; failure is non-fatal (falls back to DNS brute)
+- DNS brute-force uses ~200 embedded wordlist with std::net::ToSocketAddrs (no extra deps)
+- TechStack fingerprinting uses multi-signal confidence scoring (headers + HTML + meta)
+
 ### Pending Todos
 
 None.
@@ -88,6 +95,6 @@ None.
 
 ## Session Continuity
 
-Last session: 2026-03-06T14:09:47.522Z
-Stopped at: Completed 19-02-PLAN.md
+Last session: 2026-03-06T14:54:00Z
+Stopped at: Completed 20-01-PLAN.md
 Resume file: None

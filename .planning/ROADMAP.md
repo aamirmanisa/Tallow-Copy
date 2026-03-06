@@ -120,7 +120,7 @@ Plans:
 **Plans**: 2 plans
 
 Plans:
-- [ ] 20-01-PLAN.md — Target types + provenance, subdomain enumeration, tech fingerprinting (OSINT-01, OSINT-02, OSINT-03)
+- [x] 20-01-PLAN.md — Target types + provenance, subdomain enumeration, tech fingerprinting (OSINT-01, OSINT-02, OSINT-03) (completed 2026-03-06)
 - [ ] 20-02-PLAN.md — Domain/email intel, document metadata extraction with privacy enforcement (OSINT-04, OSINT-05, OSINT-06)
 
 ### Phase 21: Privacy & Consent
