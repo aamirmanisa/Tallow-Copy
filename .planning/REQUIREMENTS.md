@@ -82,10 +82,10 @@ Requirements for v0.4 release. 325 features across 37 domains. Each maps to road
 - [x] **OSINT-07**: `IntelGraph` -- first-class typed entity graph with Admiralty confidence codes, typed nodes/edges, STIX 2.1 export
 - [ ] **OSINT-08**: `ioc.enrich(sources: [.virustotal, .abuseipdb, .shodan])` -- unified IOC enrichment across threat intelligence APIs
 - [ ] **OSINT-09**: `WebArchive.snapshots(url)` / `.diff()` -- Wayback Machine integration for temporal web intelligence
-- [ ] **OSINT-10**: `Scanner.syn_scan(range, ports)` with `ScanScope` compile-time enforcement -- cannot scan outside authorized range
+- [x] **OSINT-10**: `Scanner.syn_scan(range, ports)` with `ScanScope` compile-time enforcement -- cannot scan outside authorized range
 - [ ] **OSINT-11**: `ScanDB.query(filter)` -- unified Shodan/Censys/FOFA interface with typed `ScanRecord` results
 - [x] **OSINT-12**: `@opsec(profile: name)` -- compiler-enforced identity compartmentalization preventing cross-profile resource sharing
-- [ ] **OSINT-13**: `IntelReport.build {}` -- typed intelligence reports with Admiralty codes, confidence scoring, multi-format export (STIX/PDF/HTML)
+- [x] **OSINT-13**: `IntelReport.build {}` -- typed intelligence reports with Admiralty codes, confidence scoring, multi-format export (STIX/PDF/HTML)
 
 ### Package Manager Extended (PKGX)
 

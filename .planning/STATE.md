@@ -3,7 +3,7 @@ gsd_state_version: 1.0
 milestone: v0.4
 milestone_name: Security Intelligence Platform
 status: in-progress
-stopped_at: Completed 21-03-PLAN.md
+stopped_at: Completed 22-04-PLAN.md
 last_updated: "2026-03-06T17:14:55.227Z"
 last_activity: 2026-03-06 -- Phase 21 Plan 03 complete (ErasurePass, @erasable, nixe pia)
 progress:
@@ -27,9 +27,9 @@ See: .planning/PROJECT.md (updated 2026-03-05)
 
 Milestone: v0.4 Security Intelligence Platform
 Phase: 22 of 46 (Intelligence Platform)
-Plan: 2 of 4 complete
-Status: in-progress
-Last activity: 2026-03-06 -- Phase 22 Plan 02 complete (OpsecPass @opsec identity compartmentalization)
+Plan: 4 of 4 complete
+Status: phase-complete
+Last activity: 2026-03-06 -- Phase 22 Plan 04 complete (Scanner/ScanScope E0950 + IntelReport STIX/MD/HTML)
 
 Progress: [█░░░░░░░░░] 10%
 
@@ -102,6 +102,10 @@ Phase 22 decisions:
 - uuid crate added for STIX-compliant type--UUID ID generation
 - OpsecPass follows two-phase collect+validate pattern; unrestricted callers exempt from checks
 - E09xx error code range for opsec violations (E0900=cross-profile call)
+- E0950 for Scanner.scan without ScanScope: requires check_expr on let/var values in typeck
+- IntelReport confidence = average of all graph node Admiralty scores
+- PDF export deferred; Markdown implemented as practical substitute
+- CIDR host enumeration capped at /16 to prevent runaway scans
 
 ### Pending Todos
 
@@ -118,5 +122,5 @@ None.
 ## Session Continuity
 
 Last session: 2026-03-06T18:12:29Z
-Stopped at: Completed 22-02-PLAN.md
+Stopped at: Completed 22-04-PLAN.md
 Resume file: None
