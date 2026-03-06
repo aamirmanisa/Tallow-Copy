@@ -2,16 +2,16 @@
 gsd_state_version: 1.0
 milestone: v0.4
 milestone_name: Security Intelligence Platform
-status: completed
-stopped_at: Completed 18-02-PLAN.md (binary hardening verification tests) -- Phase 18 complete
-last_updated: "2026-03-06T08:17:47.882Z"
-last_activity: 2026-03-06 -- Binary hardening plan 02 complete (W^X, NX_COMPAT, ENDBR64, canary verification tests)
+status: in_progress
+stopped_at: Completed 19-01-PLAN.md (QUIC/WebSocket/PacketCapture networking types)
+last_updated: "2026-03-06T13:47:00.000Z"
+last_activity: 2026-03-06 -- Phase 19 plan 01 complete (QUIC/HTTP3, WebSocket, PacketCapture first-class types)
 progress:
   total_phases: 29
   completed_phases: 1
-  total_plans: 2
-  completed_plans: 2
-  percent: 1
+  total_plans: 3
+  completed_plans: 3
+  percent: 3
 ---
 
 # Project State
@@ -21,17 +21,17 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-05)
 
 **Core value:** Privacy, legal compliance, and AI safety enforced at compile time -- not bolted on after.
-**Current focus:** Phase 18 Binary Hardening (v0.4)
+**Current focus:** Phase 19 Core Networking (v0.4)
 
 ## Current Position
 
 Milestone: v0.4 Security Intelligence Platform
-Phase: 18 of 46 (Binary Hardening) -- first v0.4 phase
-Plan: 2 of 2 complete
-Status: Phase 18 complete
-Last activity: 2026-03-06 -- Binary hardening plan 02 complete (W^X, NX_COMPAT, ENDBR64, canary verification tests)
+Phase: 19 of 46 (Core Networking)
+Plan: 1 of 2 complete
+Status: In progress
+Last activity: 2026-03-06 -- Phase 19 plan 01 complete (QUIC/HTTP3, WebSocket, PacketCapture first-class types)
 
-Progress: [█░░░░░░░░░] 1%
+Progress: [█░░░░░░░░░] 3%
 
 ## Performance Metrics
 
@@ -65,6 +65,12 @@ Phase 18 decisions:
 - Binary-level tests use llvm-readobj/llvm-objdump for PE header and disassembly inspection
 - Tests gracefully skip if LLVM tools unavailable, and log notes when optimizer elides protections
 
+Phase 19 decisions:
+- packet-capture feature defaults to OFF (Npcap SDK required on Windows for linking)
+- block_on_async uses thread::spawn for Send + 'static safety
+- WebSocket methods use take-and-return pattern to avoid MutexGuard across await
+- http crate renamed to http_types to avoid collision with stdlib::http module
+
 ### Pending Todos
 
 None.
@@ -80,5 +86,5 @@ None.
 ## Session Continuity
 
 Last session: 2026-03-06
-Stopped at: Completed 18-02-PLAN.md (binary hardening verification tests) -- Phase 18 complete
+Stopped at: Completed 19-01-PLAN.md (QUIC/WebSocket/PacketCapture networking types)
 Resume file: None
