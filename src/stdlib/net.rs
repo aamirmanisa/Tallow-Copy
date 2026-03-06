@@ -218,6 +218,8 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "onion_addr" => Some(onion_addr_create(args)),
         "proxy_chain_create" => Some(proxy_chain_create(args)),
         "tunnel_wireguard" => Some(tunnel_wireguard_create(args)),
+        "grpc_server_create" => Some(grpc_server_create(args)),
+        "grpc_client_connect" => Some(grpc_client_connect(args)),
         "connect" => Some(not_yet("net.connect")),
         "listen" => Some(not_yet("net.listen")),
         _ => None,
@@ -235,6 +237,8 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
             "ProxyChain" => Some(proxy_chain_method(object, method, args)),
             "Tunnel" => Some(tunnel_method(object, method, args)),
             "OnionAddr" => Some(onion_addr_method(object, method)),
+            "GrpcServer" => Some(grpc_server_method(object, method, args)),
+            "GrpcClient" => Some(grpc_client_method(object, method, args)),
             _ => None,
         }
     } else {
@@ -1369,6 +1373,233 @@ fn tunnel_method(object: &Value, method: &str, args: Vec<Value>) -> StdlibResult
 }
 
 // ══════════════════════════════════════════════════════════════════
+// gRPC Server / Client (NET-07, NET-10)
+// ══════════════════════════════════════════════════════════════════
+
+/// Server-side gRPC state.
+struct GrpcServerState {
+    port: u16,
+    routes: HashMap<String, String>, // path -> handler name
+    running: bool,
+}
+
+static GRPC_SERVERS: LazyLock<Mutex<HashMap<u64, GrpcServerState>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Create a GrpcServer struct value.
+fn grpc_server_create(args: Vec<Value>) -> StdlibResult {
+    let port = args
+        .first()
+        .and_then(|v| match v {
+            Value::Int(n) => Some(*n as u16),
+            _ => None,
+        })
+        .ok_or_else(|| "grpc_server_create requires a port (integer) argument".to_string())?;
+
+    let id = next_net_id();
+    GRPC_SERVERS.lock().unwrap().insert(
+        id,
+        GrpcServerState {
+            port,
+            routes: HashMap::new(),
+            running: false,
+        },
+    );
+
+    Ok(Value::Struct {
+        name: "GrpcServer".to_string(),
+        fields: vec![
+            ("_server_id".to_string(), Value::Int(id as i128)),
+            ("port".to_string(), Value::Int(port as i128)),
+            ("route_count".to_string(), Value::Int(0)),
+            ("running".to_string(), Value::Bool(false)),
+        ],
+    })
+}
+
+/// Register a route on a GrpcServer.
+fn grpc_server_route(server_id: u64, args: Vec<Value>) -> StdlibResult {
+    let path = args
+        .first()
+        .and_then(|v| match v {
+            Value::String(s) => Some(s.clone()),
+            _ => None,
+        })
+        .ok_or_else(|| "GrpcServer.route requires a path (string) argument".to_string())?;
+
+    let handler = args
+        .get(1)
+        .and_then(|v| match v {
+            Value::String(s) => Some(s.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| "default_handler".to_string());
+
+    let mut servers = GRPC_SERVERS.lock().unwrap();
+    let state = servers
+        .get_mut(&server_id)
+        .ok_or_else(|| format!("GrpcServer {} not found", server_id))?;
+
+    state.routes.insert(path.clone(), handler);
+    let count = state.routes.len() as i128;
+
+    Ok(Value::Int(count))
+}
+
+/// Start a GrpcServer (simulated -- sets running=true).
+fn grpc_server_start(server_id: u64) -> StdlibResult {
+    let mut servers = GRPC_SERVERS.lock().unwrap();
+    let state = servers
+        .get_mut(&server_id)
+        .ok_or_else(|| format!("GrpcServer {} not found", server_id))?;
+    state.running = true;
+    Ok(Value::Bool(true))
+}
+
+/// Stop a GrpcServer.
+fn grpc_server_stop(server_id: u64) -> StdlibResult {
+    let mut servers = GRPC_SERVERS.lock().unwrap();
+    if let Some(state) = servers.get_mut(&server_id) {
+        state.running = false;
+    }
+    servers.remove(&server_id);
+    Ok(Value::Nil)
+}
+
+fn grpc_server_method(object: &Value, method: &str, args: Vec<Value>) -> StdlibResult {
+    let server_id = extract_field_int(object, "_server_id")? as u64;
+    match method {
+        "route" => grpc_server_route(server_id, args),
+        "start" => grpc_server_start(server_id),
+        "stop" => grpc_server_stop(server_id),
+        _ => Err(format!("GrpcServer has no method '{method}'")),
+    }
+}
+
+/// Client-side gRPC state.
+struct GrpcClientState {
+    endpoint: String,
+    connected: bool,
+}
+
+static GRPC_CLIENTS: LazyLock<Mutex<HashMap<u64, GrpcClientState>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Create a GrpcClient by connecting to an endpoint.
+fn grpc_client_connect(args: Vec<Value>) -> StdlibResult {
+    let endpoint = args
+        .first()
+        .and_then(|v| match v {
+            Value::String(s) => Some(s.clone()),
+            _ => None,
+        })
+        .ok_or_else(|| "grpc_client_connect requires an endpoint (string) argument".to_string())?;
+
+    let id = next_net_id();
+    GRPC_CLIENTS.lock().unwrap().insert(
+        id,
+        GrpcClientState {
+            endpoint: endpoint.clone(),
+            connected: true,
+        },
+    );
+
+    Ok(Value::Struct {
+        name: "GrpcClient".to_string(),
+        fields: vec![
+            ("_client_id".to_string(), Value::Int(id as i128)),
+            ("endpoint".to_string(), Value::String(endpoint)),
+            ("connected".to_string(), Value::Bool(true)),
+        ],
+    })
+}
+
+/// Invoke an RPC call on a GrpcClient.
+/// Args: service name, method name, data value.
+/// In interpreter mode this simulates gRPC by attempting an HTTP POST.
+fn grpc_client_call(client_id: u64, args: Vec<Value>) -> StdlibResult {
+    let clients = GRPC_CLIENTS.lock().unwrap();
+    let state = clients
+        .get(&client_id)
+        .ok_or_else(|| format!("GrpcClient {} not found", client_id))?;
+
+    if !state.connected {
+        return Err(format!("GrpcClient {} is disconnected", client_id));
+    }
+
+    let service = args
+        .first()
+        .and_then(|v| match v {
+            Value::String(s) => Some(s.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| "default".to_string());
+
+    let method = args
+        .get(1)
+        .and_then(|v| match v {
+            Value::String(s) => Some(s.clone()),
+            _ => None,
+        })
+        .unwrap_or_else(|| "call".to_string());
+
+    let data = args.get(2).cloned().unwrap_or(Value::Nil);
+
+    // Simulate gRPC call: attempt HTTP POST to endpoint/service/method
+    let url = format!("{}/{}/{}", state.endpoint, service, method);
+    let body = match &data {
+        Value::String(s) => s.clone(),
+        Value::Nil => "{}".to_string(),
+        other => format!("{:?}", other),
+    };
+
+    // Drop the lock before making network call
+    drop(clients);
+
+    // Attempt the HTTP POST (simulating gRPC over HTTP/2)
+    let result = ureq::post(&url)
+        .header("Content-Type", "application/grpc+json")
+        .header("TE", "trailers")
+        .send(body.as_bytes());
+
+    match result {
+        Ok(resp) => {
+            let status = resp.status().as_u16();
+            let text = resp.into_body().read_to_string().unwrap_or_default();
+            Ok(Value::Struct {
+                name: "GrpcResponse".to_string(),
+                fields: vec![
+                    ("status".to_string(), Value::Int(status as i128)),
+                    ("body".to_string(), Value::String(text)),
+                    ("service".to_string(), Value::String(service)),
+                    ("method".to_string(), Value::String(method)),
+                ],
+            })
+        }
+        Err(e) => Err(format!("gRPC call to {} failed: {}", url, e)),
+    }
+}
+
+/// Close a GrpcClient connection.
+fn grpc_client_close(client_id: u64) -> StdlibResult {
+    let mut clients = GRPC_CLIENTS.lock().unwrap();
+    if let Some(state) = clients.get_mut(&client_id) {
+        state.connected = false;
+    }
+    clients.remove(&client_id);
+    Ok(Value::Nil)
+}
+
+fn grpc_client_method(object: &Value, method: &str, args: Vec<Value>) -> StdlibResult {
+    let client_id = extract_field_int(object, "_client_id")? as u64;
+    match method {
+        "call" => grpc_client_call(client_id, args),
+        "close" => grpc_client_close(client_id),
+        _ => Err(format!("GrpcClient has no method '{method}'")),
+    }
+}
+
+// ══════════════════════════════════════════════════════════════════
 // Helpers
 // ══════════════════════════════════════════════════════════════════
 
@@ -1826,6 +2057,116 @@ mod tests {
         };
         let result = dispatch_method(&chain_struct, "rotate", vec![]);
         assert!(result.is_some(), "ProxyChain.rotate should be routable");
+    }
+
+    // ── gRPC tests ──
+
+    #[test]
+    fn grpc_server_create_has_expected_fields() {
+        let result = grpc_server_create(vec![Value::Int(50051)]);
+        assert!(result.is_ok(), "grpc_server_create should succeed");
+        let server = result.unwrap();
+        if let Value::Struct { name, fields } = &server {
+            assert_eq!(name, "GrpcServer");
+            assert!(fields.iter().any(|(n, _)| n == "_server_id"));
+            assert!(fields.iter().any(|(n, v)| n == "port" && matches!(v, Value::Int(50051))));
+            assert!(fields.iter().any(|(n, v)| n == "route_count" && matches!(v, Value::Int(0))));
+            assert!(fields.iter().any(|(n, v)| n == "running" && matches!(v, Value::Bool(false))));
+        } else {
+            panic!("expected Value::Struct for GrpcServer");
+        }
+    }
+
+    #[test]
+    fn grpc_server_route_registration() {
+        let server = grpc_server_create(vec![Value::Int(50052)]).unwrap();
+        let server_id = extract_field_int(&server, "_server_id").unwrap() as u64;
+
+        let count = grpc_server_route(
+            server_id,
+            vec![
+                Value::String("/myapp.Greeter/SayHello".into()),
+                Value::String("say_hello_handler".into()),
+            ],
+        )
+        .unwrap();
+        assert!(matches!(count, Value::Int(1)), "expected route count 1");
+
+        let count2 = grpc_server_route(
+            server_id,
+            vec![
+                Value::String("/myapp.Greeter/SayGoodbye".into()),
+                Value::String("say_goodbye_handler".into()),
+            ],
+        )
+        .unwrap();
+        assert!(matches!(count2, Value::Int(2)), "expected route count 2");
+
+        // Start and verify
+        let started = grpc_server_start(server_id).unwrap();
+        assert!(matches!(started, Value::Bool(true)));
+
+        // Stop and cleanup
+        grpc_server_stop(server_id).unwrap();
+    }
+
+    #[test]
+    fn grpc_client_connect_has_expected_fields() {
+        let result = grpc_client_connect(vec![Value::String("http://localhost:50051".into())]);
+        assert!(result.is_ok(), "grpc_client_connect should succeed");
+        let client = result.unwrap();
+        if let Value::Struct { name, fields } = &client {
+            assert_eq!(name, "GrpcClient");
+            assert!(fields.iter().any(|(n, _)| n == "_client_id"));
+            assert!(fields
+                .iter()
+                .any(|(n, v)| n == "endpoint"
+                    && matches!(v, Value::String(s) if s == "http://localhost:50051")));
+            assert!(fields.iter().any(|(n, v)| n == "connected" && matches!(v, Value::Bool(true))));
+        } else {
+            panic!("expected Value::Struct for GrpcClient");
+        }
+    }
+
+    #[test]
+    fn grpc_client_call_no_server_returns_error() {
+        let client =
+            grpc_client_connect(vec![Value::String("http://127.0.0.1:1".into())]).unwrap();
+        let client_id = extract_field_int(&client, "_client_id").unwrap() as u64;
+
+        let result = grpc_client_call(
+            client_id,
+            vec![
+                Value::String("greeter".into()),
+                Value::String("SayHello".into()),
+                Value::String("{}".into()),
+            ],
+        );
+        // Call to non-existent server should fail
+        assert!(result.is_err(), "call to unreachable endpoint should error");
+
+        // Cleanup
+        grpc_client_close(client_id).unwrap();
+    }
+
+    #[test]
+    fn grpc_server_method_dispatch_routes() {
+        let server = grpc_server_create(vec![Value::Int(50053)]).unwrap();
+        let result = dispatch_method(
+            &server,
+            "route",
+            vec![Value::String("/svc/Method".into())],
+        );
+        assert!(result.is_some(), "GrpcServer.route should be routable");
+    }
+
+    #[test]
+    fn grpc_client_method_dispatch_routes() {
+        let client =
+            grpc_client_connect(vec![Value::String("http://127.0.0.1:1".into())]).unwrap();
+        let result = dispatch_method(&client, "close", vec![]);
+        assert!(result.is_some(), "GrpcClient.close should be routable");
+        assert!(result.unwrap().is_ok());
     }
 
     #[test]

@@ -239,3 +239,66 @@ impl Tunnel {
         // Closes the tunnel
     }
 }
+
+// ── @identity -- SPIFFE mTLS zero-trust ──
+
+// Usage: @identity("spiffe://trust-domain/service-path")
+// Annotated functions carry cryptographic identity on all outbound connections.
+// The SPIFFE ID is validated at compile time (E1000, E1001, E1002).
+// At runtime, a thread-local SPIFFE_IDENTITY context is set for network calls.
+
+// ── gRPC -- Typed RPC communication ──
+
+struct GrpcServer {
+    _server_id:  i64,
+    port:        i32,
+    route_count: i32,
+    running:     bool,
+}
+
+// Create a gRPC server bound to the given port.
+fn grpc_server_create(port: i32) -> GrpcServer {
+    // Returns GrpcServer struct with running=false
+}
+
+impl GrpcServer {
+    fn route(self, path: String, handler: String) -> i32 {
+        // Registers a service route, returns new route count
+    }
+
+    fn start(self) -> bool {
+        // Starts the gRPC server
+    }
+
+    fn stop(self) -> Result<()> {
+        // Stops the gRPC server and releases resources
+    }
+}
+
+struct GrpcClient {
+    _client_id: i64,
+    endpoint:   String,
+    connected:  bool,
+}
+
+// Connect to a gRPC endpoint.
+fn grpc_client_connect(endpoint: String) -> GrpcClient {
+    // Returns GrpcClient struct with connected=true
+}
+
+impl GrpcClient {
+    fn call(self, service: String, method: String, data: String) -> Result<GrpcResponse> {
+        // Invokes a remote procedure call
+    }
+
+    fn close(self) -> Result<()> {
+        // Closes the gRPC client connection
+    }
+}
+
+struct GrpcResponse {
+    status:  i32,
+    body:    String,
+    service: String,
+    method:  String,
+}
