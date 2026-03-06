@@ -133,12 +133,12 @@ Plans:
   3. `Consent<T>` wrapper type prevents data access without valid consent chain; consent withdrawal propagates to all derived values
   4. `@jurisdiction(.eu)` on types causes cross-border data transfer to be a compile error without adequacy decision
   5. `@erasable` type qualifier tracks all copies, and `purge(user_id)` guarantees deletion across all storage locations
-**Plans**: 2 plans
+**Plans**: 3 plans
 
 Plans:
-- [ ] 21-01: Differential privacy epsilon tracking and noise mechanisms
-- [ ] 21-02: Consent types and privacy budget accounting
-- [ ] 21-03: Jurisdiction enforcement, erasability tracking, and PIA generation
+- [ ] 21-01-PLAN.md — DP epsilon tracking, @purpose enforcement, add_noise primitives (PRIV-01, PRIV-02, PRIV-03, PRIV-04)
+- [ ] 21-02-PLAN.md — Consent<T> wrapper type, @jurisdiction enforcement (PRIV-05, PRIVX-01)
+- [ ] 21-03-PLAN.md — @erasable copy tracking, purge verification, nixe pia CLI (PRIVX-02, PRIVX-05)
 
 ### Phase 22: Intelligence Platform
 **Goal**: Analysts can build typed intelligence graphs, enrich IOCs, query web archives, scan authorized networks, and produce structured intelligence reports -- all with compile-time scope enforcement
