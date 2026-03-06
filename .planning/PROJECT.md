@@ -42,19 +42,28 @@ If browser automation works but leaks data, we failed. If agents are powerful bu
 - ✓ OTel observability, event sourcing, checkpoint/crash recovery — v0.2
 - ✓ Idempotency keys, graceful shutdown with state persistence — v0.2
 - ✓ 2,945 tests passing, 80,336 LOC Rust — v0.2
+- ✓ 14 real stdlib modules (fs, json, time, env, math, rand, log, url, process, regex, crypto, compress, http, net) — v0.3
+- ✓ Full crypto suite (BLAKE3, AES-256-GCM, ChaCha20, Argon2id, bcrypt, scrypt, Ed25519, X25519) — v0.3
+- ✓ Package manager with PubGrub resolver, BLAKE3 cache, deterministic lockfile — v0.3
+- ✓ Package CLI (add/remove/update/install) with auto-install on run — v0.3
+- ✓ Codegen stdlib (compiled binaries call math/env/time/fs/json via C FFI) — v0.3
+- ✓ 3,182 tests passing, 11.6MB release binary — v0.3
 
 ### Active
 
-## Current Milestone: v0.3 Package Ecosystem + Stdlib Runtime
+## Current Milestone: v0.4 Security Intelligence Platform
 
-**Goal:** Make Nixe a complete, self-contained toolchain that's faster than uv and pnpm — with a real package manager, working stdlib runtime, and content-addressed caching.
+**Goal:** Make Nixe the definitive language for security research, intelligence gathering, and privacy-preserving computation — with every operation compiler-enforced for legality and privacy.
 
 **Target features:**
-- Package manager: registry, content-addressed global cache, parallel resolution, lockfiles, workspaces
-- Stdlib runtime: fs, http, crypto, json, time, env, process, net — actually executing, not stubs
-- File operations: fs.sync(), content-aware diff, io_uring/NtWriteFile backends
-- Developer experience: `nixe add/remove/update`, `nixe run` with auto-dependency fetch
-- Performance: beat uv cold install (<2s), beat pnpm warm install (<0.1s), <1ms script startup
+- Binary hardening: CFI, shadow stacks, stack canaries, W^X enforcement
+- OSINT type system: Target, IntelGraph, DomainIntel, IOC enrichment, intelligence reporting
+- Advanced networking: QUIC/HTTP3, DNS-over-HTTPS, JA3 fingerprint control, Tor integration, WebSocket
+- Privacy enhancement: differential privacy with epsilon tracking, consent types, data sovereignty, data minimization
+- Supply chain security: SBOM generation, reproducible builds, dependency signing
+- Security compiler passes: constant-time verification, contract programming (pre/post conditions)
+- Network stealth: proxy chaining, censorship resistance, OPSEC profile compartmentalization
+- Audit infrastructure: tamper-evident logging, data lineage tracking, privacy impact assessment
 
 ### Out of Scope
 
@@ -66,7 +75,7 @@ If browser automation works but leaks data, we failed. If agents are powerful bu
 - Mobile compilation targets — Phase 3 per original roadmap
 - Browser runtime — Phase 3 per original roadmap
 - Self-hosted compiler (Nixe in Nixe) — Phase 2 per original roadmap
-- Package registry server (self-hosted) — v0.3 ships client + local registry, hosted registry is v0.4
+- Package registry server (self-hosted) — deferred to v0.5
 - DPDK kernel bypass for IPPool — Phase 2, needs dedicated hardware testing
 - Embedded local LLM inference (llama.cpp bundled) — deferred to codegen phase (Ollama HTTP is current approach)
 
@@ -117,4 +126,4 @@ If browser automation works but leaks data, we failed. If agents are powerful bu
 | ctrlc crate for graceful shutdown | Only new dep in Phase 10, minimal footprint | ✓ Good — ordered shutdown |
 
 ---
-*Last updated: 2026-03-04 after v0.3 milestone started*
+*Last updated: 2026-03-05 after v0.4 milestone started*

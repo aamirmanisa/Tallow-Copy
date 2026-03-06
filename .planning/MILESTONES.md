@@ -18,3 +18,21 @@
 
 ---
 
+## v0.3 Package Ecosystem + Stdlib Runtime (Shipped: 2026-03-05)
+
+**Phases:** 7 (11-17) | **Plans:** 19 | **Tasks:** 38 | **Tests:** 3,182 | **Binary:** 11.6MB
+**Timeline:** 1 day (2026-03-05) | **Requirements:** 84/84 complete
+
+**Key accomplishments:**
+1. **Stdlib dispatch infrastructure** — Module router (`src/stdlib/mod.rs`), 14 module files, privacy pass for module-qualified calls, backward-compatible with existing builtins
+2. **14 real stdlib modules** — fs, json, time, env, math, rand, log, url, process, regex, crypto, compress, http, net — all with working runtime implementations
+3. **Full crypto suite** — BLAKE3, AES-256-GCM, ChaCha20-Poly1305, Argon2id, bcrypt, scrypt, Ed25519, X25519 — all real cryptographic operations
+4. **Package manager** — PubGrub SAT resolver, deterministic lockfile with BLAKE3 hashes, content-addressed global cache, .tar.zst archive format, file-based local registry
+5. **Package CLI** — `nixe add/remove/update/install` with toml_edit formatting preservation, auto-install on `nixe run`
+6. **Codegen stdlib** — Compiled binaries call math/env/time/fs/json via C library FFI, interpreter-codegen parity verified
+7. **Performance** — Cold install <2s, warm install <500ms (Windows junctions), startup <1ms, binary 11.6MB
+
+**Archive:** `.planning/milestones/v0.3-ROADMAP.md`, `.planning/milestones/v0.3-REQUIREMENTS.md`
+
+---
+
