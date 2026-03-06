@@ -25,7 +25,7 @@
 //! Native binary (x86-64 / ARM64)
 //! ```
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use crate::ast::*;
@@ -136,8 +136,8 @@ pub struct CodeGen<'a> {
     // Loop context stack: (continue_label, break_label)
     loop_stack: Vec<(String, String)>,
 
-    // Struct layouts: name → layout
-    struct_layouts: HashMap<String, StructLayout>,
+    // Struct layouts: name → layout (BTreeMap for deterministic IR emission order)
+    struct_layouts: BTreeMap<String, StructLayout>,
 
     // Constants: name → (value_reg_or_literal, type)
     constants: HashMap<String, (String, LLType)>,
@@ -185,7 +185,7 @@ impl<'a> CodeGen<'a> {
             variables: HashMap::new(),
             functions: HashMap::new(),
             loop_stack: Vec::new(),
-            struct_layouts: HashMap::new(),
+            struct_layouts: BTreeMap::new(),
             constants: HashMap::new(),
             enum_variants: HashMap::new(),
             variable_struct_types: HashMap::new(),
@@ -234,6 +234,11 @@ impl<'a> CodeGen<'a> {
         cmd.arg("-fcf-protection=full");
         if cfg!(target_os = "windows") {
             cmd.arg("-Wl,/CETCOMPAT");
+        }
+
+        // Reproducible build flags: deterministic output from same source
+        for flag in build_deterministic_clang_args() {
+            cmd.arg(flag);
         }
 
         // Link the Nixe runtime static library if available
@@ -5444,6 +5449,28 @@ fn escape_llvm_string(s: &str) -> String {
         }
     }
     out
+}
+
+/// Build the list of clang flags for reproducible/deterministic builds.
+///
+/// These flags ensure that the same source produces byte-identical output:
+/// - `-Wdate-time`: Warns on `__DATE__`/`__TIME__` usage (non-deterministic)
+/// - `-fno-ident`: Suppresses compiler version comment in output object
+/// - Windows: `-Wl,/Brepro` zeros the PE timestamp field
+/// - Linux: `-Wl,--build-id=sha1` for deterministic build ID
+fn build_deterministic_clang_args() -> Vec<String> {
+    let mut args = vec![
+        "-Wdate-time".to_string(),
+        "-fno-ident".to_string(),
+    ];
+
+    if cfg!(target_os = "windows") {
+        args.push("-Wl,/Brepro".to_string());
+    } else {
+        args.push("-Wl,--build-id=sha1".to_string());
+    }
+
+    args
 }
 
 fn find_clang() -> Option<String> {
