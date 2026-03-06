@@ -32,6 +32,22 @@ pub fn get_dns_policy() -> Option<DnsPolicy> {
     DNS_POLICY.with(|p| p.borrow().clone())
 }
 
+// ── SPIFFE Identity Context ──
+
+thread_local! {
+    pub static SPIFFE_IDENTITY: RefCell<Option<String>> = RefCell::new(None);
+}
+
+/// Set SPIFFE identity for current thread (called from interp.rs on function entry).
+pub fn set_spiffe_identity(id: Option<String>) {
+    SPIFFE_IDENTITY.with(|p| *p.borrow_mut() = id);
+}
+
+/// Get current SPIFFE identity.
+pub fn get_spiffe_identity() -> Option<String> {
+    SPIFFE_IDENTITY.with(|p| p.borrow().clone())
+}
+
 // ── TLS Fingerprint Profile ──
 
 #[derive(Clone, Debug)]

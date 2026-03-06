@@ -12,6 +12,7 @@ use nixe::dp_pass::DPBudgetPass;
 use nixe::erasure_pass::ErasurePass;
 use nixe::interp::Interpreter;
 use nixe::opsec_pass::OpsecPass;
+use nixe::identity_pass::IdentityPass;
 use nixe::legal_pass::LegalPass;
 use nixe::privacy_pass::PrivacyPass;
 use nixe::stealth_pass::StealthPass;
@@ -380,6 +381,9 @@ fn real_main() -> anyhow::Result<()> {
             // ── Phase 11: Opsec Pass ────────────────────────────────
             let opsec_diags = OpsecPass::new(&program, &env).check();
 
+            // ── Phase 12: Identity Pass ───────────────────────────────
+            let identity_diags = IdentityPass::new(&program, &env).check();
+
             // ── Collect all diagnostics ──────────────────────────────
             let mut all_diags = nixe::error::Diagnostics::new();
             for d in typeck_diags.items {
@@ -413,6 +417,9 @@ fn real_main() -> anyhow::Result<()> {
                 all_diags.push(d);
             }
             for d in opsec_diags.items {
+                all_diags.push(d);
+            }
+            for d in identity_diags.items {
                 all_diags.push(d);
             }
 
