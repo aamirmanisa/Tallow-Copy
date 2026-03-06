@@ -1,184 +1,134 @@
-# Requirements: Nixe v0.3 — Package Ecosystem + Stdlib Runtime
+# Requirements: Nixe v0.4 — Security Intelligence Platform
 
-**Defined:** 2026-03-04
+**Defined:** 2026-03-05
 **Core Value:** Privacy, legal compliance, and AI safety enforced at compile time — not bolted on after.
 
-## v0.3 Requirements
+## v0.4 Requirements
 
-Requirements for v0.3 release. Each maps to roadmap phases.
+Requirements for v0.4 release. 73 features across 8 domains. Each maps to roadmap phases.
 
-### Infrastructure
+### Binary Hardening (HARDEN)
 
-- [x] **INFRA-01**: Stdlib dispatch system routes module-qualified calls (e.g., `fs.read_file`) to per-module Rust implementations without adding match arms to interp.rs
-- [x] **INFRA-02**: Each stdlib module lives in a separate Rust file under `src/stdlib/` with independent compilation
-- [x] **INFRA-03**: Existing flat-namespace builtins (db.*, fetch, KeyPair.*, browser.*) continue working through backwards-compatible dispatch
-- [x] **INFRA-04**: Privacy pass validates stdlib I/O functions respect privacy type qualifiers (private/secret types cannot leak through fs/http calls)
+- [ ] **HARDEN-01**: Compiled binaries emit LLVM CFI metadata (`!type` + `llvm.type.test`) for forward-edge control flow integrity on all indirect calls
+- [ ] **HARDEN-02**: Shadow stack support via LLVM `-fsanitize=shadow-call-stack` or Intel CET for backward-edge CFI (return address protection)
+- [ ] **HARDEN-03**: Stack canaries enabled via `-fstack-protector-strong` LLVM attribute on all functions
+- [ ] **HARDEN-04**: W^X enforcement — emitted code never marks memory pages as both writable and executable
+- [ ] **HARDEN-05**: `nixe sbom` generates CycloneDX or SPDX bill of materials listing all Rust crate dependencies and Nixe package dependencies
+- [ ] **HARDEN-06**: Reproducible builds — same source + same nixe version produces byte-identical binary output
+- [ ] **HARDEN-07**: Package signatures via Sigstore/cosign with SLSA provenance attestation on published packages
 
-### Filesystem (nixe.fs)
+### Supply Chain & Audit (AUDIT)
 
-- [x] **FS-01**: `fs.read_file(path)` reads file contents and returns String
-- [x] **FS-02**: `fs.write_file(path, content)` writes String to file, creating parent dirs
-- [x] **FS-03**: `fs.exists(path)` returns bool for file/directory existence
-- [x] **FS-04**: `fs.is_file(path)` and `fs.is_dir(path)` return correct type checks
-- [x] **FS-05**: `fs.mkdir(path)` creates directory including parent directories
-- [x] **FS-06**: `fs.list_dir(path)` returns array of entry names in directory
-- [x] **FS-07**: `fs.copy(src, dst)` copies file from source to destination
-- [x] **FS-08**: `fs.rename(src, dst)` moves/renames file or directory
-- [x] **FS-09**: `fs.remove(path)` deletes file or directory (recursive)
-- [x] **FS-10**: `fs.stat(path)` returns file metadata (size, modified_at, is_file, is_dir)
-- [x] **FS-11**: `fs.temp_file()` creates temporary file and returns path
-- [x] **FS-12**: All fs functions work correctly on Windows (backslash paths, case insensitivity, long paths)
+- [ ] **AUDIT-01**: seccomp-bpf sandboxing via `@sandbox` annotation limiting syscalls per function (Linux only)
+- [ ] **AUDIT-02**: Tamper-evident logging — hash-chained (Merkle tree) append-only audit logs with cryptographic integrity verification
+- [ ] **AUDIT-03**: Data lineage tracking — every value carries provenance chain (origin, transformations, handlers)
 
-### JSON (nixe.json)
+### Security Compiler Passes (SECPASS)
 
-- [x] **JSON-01**: `json.parse(str)` parses JSON string into dynamic JsonValue
-- [x] **JSON-02**: `json.to_string(value)` serializes any value to JSON string
-- [x] **JSON-03**: JsonValue supports field access (`.key`), array indexing (`[i]`), and type coercion
+- [ ] **SECPASS-01**: Constant-time compiler pass verifies cryptographic code has no secret-dependent branches or memory access patterns
+- [ ] **SECPASS-02**: Contract programming — `@requires` / `@ensures` / `@invariant` pre/post conditions checked at compile time
+- [ ] **SECPASS-03**: Property-based testing — `@property fn(x: i32) { assert(...) }` integrated into `nixe test`
 
-### Time (nixe.time)
+### Advanced Security (ADVSEC)
 
-- [x] **TIME-01**: `time.now()` returns current UTC timestamp as integer (epoch millis)
-- [x] **TIME-02**: `time.sleep(duration)` pauses execution for specified duration
-- [x] **TIME-03**: `time.parse(str)` parses ISO 8601 datetime string
-- [x] **TIME-04**: `time.format(timestamp, pattern)` formats timestamp to string
+- [ ] **ADVSEC-01**: Zero-knowledge proof circuit compilation from annotated Nixe functions (ZK-SNARK/STARK)
+- [ ] **ADVSEC-02**: `@enclave` annotation for SGX/TDX trusted execution environment awareness
+- [ ] **ADVSEC-03**: ARM MTE (Memory Tagging Extension) integration for hardware use-after-free detection
+- [ ] **ADVSEC-04**: CHERI capability hardware pointer support for spatial/temporal memory safety
 
-### Environment (nixe.env)
+### Differential Privacy (PRIV)
 
-- [x] **ENV-01**: `env.get(name)` reads environment variable, returns nil if not set
-- [x] **ENV-02**: `env.set(name, value)` sets environment variable for current process
-- [x] **ENV-03**: `env.all()` returns all environment variables as Map<String, String>
-- [x] **ENV-04**: `env.cwd()` returns current working directory path
-- [x] **ENV-05**: `env.home()` returns user home directory path
-- [x] **ENV-06**: `env.args()` returns command-line arguments as array of strings
+- [ ] **PRIV-01**: `@epsilon(value)` annotation tracks differential privacy budget per function
+- [ ] **PRIV-02**: Laplace and Gaussian noise mechanisms as built-in primitives (`data.add_noise(epsilon: 0.1)`)
+- [ ] **PRIV-03**: Privacy budget accounting across function composition tracked at compile time — compiler warns when budget approaches limit
+- [ ] **PRIV-04**: Data minimization enforcement — `@purpose("analytics")` annotation blocks using data beyond declared purpose
+- [ ] **PRIV-05**: `Consent<T>` wrapper type — data is unusable without valid consent chain, consent withdrawal propagation
 
-### Math (nixe.math)
+### Privacy Enhancement (PRIVX)
 
-- [x] **MATH-01**: Math functions available: sin, cos, tan, sqrt, pow, abs, floor, ceil, round, min, max, log, log2, log10
-- [x] **MATH-02**: Math constants available: PI, E, TAU, INFINITY, NAN
+- [ ] **PRIVX-01**: `@jurisdiction(.eu)` on types — cross-border data transfer is a compile error without adequacy decision
+- [ ] **PRIVX-02**: `@erasable` type qualifier — compiler tracks all copies, `purge(user_id)` guarantees deletion across all storage
+- [ ] **PRIVX-03**: k-anonymity primitives — `data.anonymize(k: 5)` generalizes/suppresses until k-anonymous
+- [ ] **PRIVX-04**: Synthetic data generation — `Dataset.synthesize(schema, n: 1000)` produces statistically similar data with zero PII
+- [ ] **PRIVX-05**: `nixe pia` auto-generates Privacy Impact Assessment from code analysis
+- [ ] **PRIVX-06**: `@ai_risk_level(.high)` annotation for EU AI Act system classification and compliance
+- [ ] **PRIVX-07**: Homomorphic encryption — `encrypted<T>` type for computation on ciphertext without decryption
+- [ ] **PRIVX-08**: Secure multi-party computation — `@mpc` annotation for secret sharing across N parties
 
-### Random (nixe.rand)
+### Networking (NET)
 
-- [x] **RAND-01**: `rand.bytes(n)` generates n cryptographically secure random bytes
-- [x] **RAND-02**: `rand.u64()` and `rand.range(min, max)` generate random integers
-- [x] **RAND-03**: `rand.uuid()` generates UUID v4 string
-- [x] **RAND-04**: `rand.token(length)` generates URL-safe base64 token
+- [ ] **NET-01**: `QuicStream` first-class type with QUIC/HTTP3 support and 0-RTT connection establishment
+- [ ] **NET-02**: `@dns_policy(.doh)` annotation — all DNS queries encrypted via DNS-over-HTTPS by default
+- [ ] **NET-03**: `@fingerprint(.chrome_120)` — JA3/JA4 TLS client hello fingerprint mimicry controlled by annotation
+- [ ] **NET-04**: `WebSocket.connect(url)` with typed message sending/receiving as a language primitive
+- [ ] **NET-05**: `TorPool` type (like IPPool but onion-routed) with circuit management and `OnionAddr` type for hidden services
+- [ ] **NET-06**: `ProxyChain([socks5, http, tor])` — multi-hop proxy chaining with per-hop rotation
+- [ ] **NET-07**: `@identity` annotation for mTLS/zero-trust — every connection has SPIFFE identity
+- [ ] **NET-08**: `Tunnel.wireguard(endpoint, key)` as first-class type for WireGuard VPN tunnels
+- [ ] **NET-09**: `PacketCapture.start(interface)` — pcap network capture as a language primitive
+- [ ] **NET-10**: gRPC client/server support with protobuf code generation
+- [ ] **NET-11**: `TrafficShape` type — padding, constant-rate transmission, cover traffic for traffic analysis resistance
+- [ ] **NET-12**: `Transport.obfs4()` / `.meek()` / `.snowflake()` — pluggable transports for censorship resistance
+- [ ] **NET-13**: `MeshNode` type — peer-to-peer overlay networking with gossip protocol and DHT
 
-### Logging (nixe.log)
+### OSINT Primitives (OSINT)
 
-- [x] **LOG-01**: `log.info(msg)`, `log.warn(msg)`, `log.error(msg)`, `log.debug(msg)` output structured log messages with timestamps
-- [x] **LOG-02**: Private types in log format strings are automatically redacted (e.g., Email → "e***@***.com")
+- [ ] **OSINT-01**: `Target.domain()` / `.ip()` / `.email()` / `.org()` — typed intelligence seed with provenance tracking
+- [ ] **OSINT-02**: `target.enumerate_subdomains(sources: [.ct_logs, .dns_brute])` — multi-source subdomain enumeration
+- [ ] **OSINT-03**: `TechStack.detect(url)` — Wappalyzer-equivalent technology fingerprinting with typed results
+- [ ] **OSINT-04**: `DomainIntel.whois()`, `.dns_history()`, `ASNIntel.lookup()` — typed domain/IP/ASN intelligence
+- [ ] **OSINT-05**: `EmailIntel.breach_check()`, `.check_spf()`, `.check_dmarc()` — email intelligence with privacy-safe breach checking (count only, no passwords)
+- [ ] **OSINT-06**: `bytes.parse_document().metadata` — PDF/Office metadata extraction and image EXIF/GPS extraction with private type enforcement
+- [ ] **OSINT-07**: `IntelGraph` — first-class typed entity graph with Admiralty confidence codes, typed nodes/edges, STIX 2.1 export
+- [ ] **OSINT-08**: `ioc.enrich(sources: [.virustotal, .abuseipdb, .shodan])` — unified IOC enrichment across threat intelligence APIs
+- [ ] **OSINT-09**: `WebArchive.snapshots(url)` / `.diff()` — Wayback Machine integration for temporal web intelligence
+- [ ] **OSINT-10**: `Scanner.syn_scan(range, ports)` with `ScanScope` compile-time enforcement — cannot scan outside authorized range
+- [ ] **OSINT-11**: `ScanDB.query(filter)` — unified Shodan/Censys/FOFA interface with typed `ScanRecord` results
+- [ ] **OSINT-12**: `@opsec(profile: name)` — compiler-enforced identity compartmentalization preventing cross-profile resource sharing
+- [ ] **OSINT-13**: `IntelReport.build {}` — typed intelligence reports with Admiralty codes, confidence scoring, multi-format export (STIX/PDF/HTML)
 
-### URL (nixe.url)
+### Package Manager Extended (PKGX)
 
-- [x] **URL-01**: `url.parse(str)` parses URL into components (scheme, host, port, path, query, fragment)
-- [x] **URL-02**: `url.encode(str)` / `url.decode(str)` handle percent-encoding
+- [ ] **PKGX-01**: Workspace support with shared lockfile and inter-package dependencies in monorepo layout
+- [ ] **PKGX-02**: Hosted package registry server (`pkg.nixe-lang.org`) with package publishing, search, and download
+- [ ] **PKGX-03**: `@legal` propagation through transitive dependency tree — legal basis requirements compose across packages
+- [ ] **PKGX-04**: Package interface files (`.nxi`) for cross-package type checking without source code
+- [ ] **PKGX-05**: Script runner with inline dependency declarations (`nixe run --script`)
 
-### Process (nixe.process)
+### Stdlib Extended (STDX)
 
-- [x] **PROC-01**: `process.exec(cmd, args)` runs command synchronously, returns stdout/stderr/exit_code
-- [x] **PROC-02**: `process.spawn(cmd, args)` starts background process, returns handle with .wait()/.kill()
-- [x] **PROC-03**: `process.exit(code)` terminates with specified exit code
-- [x] **PROC-04**: Agent permission checks enforce `can_execute` for process.exec/spawn calls
+- [ ] **STDX-01**: `fs.watch(path)` for filesystem change notifications with callback
+- [ ] **STDX-02**: io_uring backend for async filesystem I/O (Linux only)
+- [ ] **STDX-03**: `html.parse(str)` with CSS selector queries returning typed DOM nodes
+- [ ] **STDX-04**: ML-DSA post-quantum digital signature generation and verification
+- [ ] **STDX-05**: `net.listen()` raw TCP/UDP socket server with connection handling
 
-### Regex (nixe.regex)
+### Language Evolution (LANG)
 
-- [x] **REGEX-01**: `regex.new(pattern)` compiles regex pattern (linear-time, no ReDoS)
-- [x] **REGEX-02**: `regex.is_match(pattern, text)` tests if pattern matches text
-- [x] **REGEX-03**: `regex.find(pattern, text)` returns first match with position
-- [x] **REGEX-04**: `regex.replace(pattern, text, replacement)` replaces all matches
+- [ ] **LANG-01**: Self-hosting — Nixe compiler written in Nixe (bootstrap from Rust compiler)
+- [ ] **LANG-02**: Cross-compilation — `nixe build --target arm64-linux` from any host platform
+- [ ] **LANG-03**: WebAssembly target — `nixe build --target wasm` for browser and WASI environments
+- [ ] **LANG-04**: macOS support — native ARM64 (Apple Silicon) and x86-64 binary generation
+- [ ] **LANG-05**: Async runtime — `async/await` with io_uring (Linux) or IOCP (Windows) backend
+- [ ] **LANG-06**: Generics in codegen — LLVM monomorphization for generic function/struct compilation
+- [ ] **LANG-07**: Trait system — interfaces/protocols for polymorphism with compile-time dispatch
+- [ ] **LANG-08**: Testing framework — `nixe test` runs `.nx` test files with assertions, setup/teardown, and coverage
 
-### Cryptography (nixe.crypto)
+## v0.5 Requirements (Deferred)
 
-- [x] **CRYPTO-01**: `data.hash(algo: .blake3)` available as fast data integrity hash (default for `data.hash()`)
-- [x] **CRYPTO-02**: `data.encrypt(algo: .aes_256_gcm)` / `.decrypt()` for AES-256-GCM symmetric encryption
-- [x] **CRYPTO-03**: `data.encrypt(algo: .chacha20_poly)` / `.decrypt()` for ChaCha20-Poly1305 symmetric encryption
-- [x] **CRYPTO-04**: `password.hash()` defaults to Argon2id; `password.verify(hash)` verifies constant-time
-- [x] **CRYPTO-05**: `password.hash(algo: .bcrypt)` and `.hash(algo: .scrypt)` alternatives available
-- [x] **CRYPTO-06**: `KeyPair.generate(algo: .ed25519)` generates Ed25519 signing keypair
-- [x] **CRYPTO-07**: `keypair.sign(data)` / `keypair.verify(data, sig)` for digital signatures
-- [x] **CRYPTO-08**: `KeyPair.generate(algo: .x25519)` for X25519 key exchange
-
-### Compression (nixe.compress)
-
-- [x] **COMP-01**: `compress.gzip(data)` / `compress.gunzip(data)` for gzip compression/decompression
-- [x] **COMP-02**: `compress.zstd(data)` / `compress.unzstd(data)` for Zstandard compression/decompression
-- [x] **COMP-03**: `compress.brotli(data)` / `compress.unbrotli(data)` for Brotli compression/decompression
-
-### HTTP (nixe.http)
-
-- [x] **HTTP-01**: `http.get(url)` / `http.post(url, body)` make HTTP requests returning response with status, body, headers
-- [x] **HTTP-02**: HTTP client supports custom headers, timeout, and connection pooling
-- [x] **HTTP-03**: `http.Server` can bind port, define route handlers, and serve HTTP responses
-- [x] **HTTP-04**: HTTP server supports GET/POST/PUT/DELETE method routing
-
-### Package Manager Core
-
-- [x] **PKG-01**: `nixe.toml` manifest supports `[dependencies]` with semver constraints (caret ^, tilde ~, exact =, wildcard *)
-- [x] **PKG-02**: PubGrub-based dependency resolver produces conflict-free version sets
-- [x] **PKG-03**: `nixe.lock` lockfile has deterministic output, integrity hashes (BLAKE3), and lockfile-version field
-- [x] **PKG-04**: Content-addressed global cache stores each unique package version exactly once by content hash
-- [x] **PKG-05**: Cache uses symlinks (Unix) or junctions (Windows) to link packages into project `nixe_modules/`
-- [x] **PKG-06**: File-based local registry supports package publishing, discovery, and download
-- [x] **PKG-07**: Resolution failure produces human-readable conflict chain explaining why versions are incompatible
-- [x] **PKG-08**: Import resolution extended: stdlib (highest) → local src/ → nixe_modules/ (lowest priority)
-- [x] **PKG-09**: Package .tar.zst archive format with metadata (name, version, nixe.toml, source files)
-
-### Developer Experience
-
-- [x] **DX-01**: `nixe add <pkg>` adds dependency to nixe.toml [dependencies] and resolves
-- [x] **DX-02**: `nixe remove <pkg>` removes dependency and prunes lockfile
-- [x] **DX-03**: `nixe update` updates all dependencies to latest compatible versions
-- [x] **DX-04**: `nixe install` installs all dependencies from lockfile (CI-friendly)
-- [x] **DX-05**: `nixe run` auto-installs missing dependencies before execution
-- [x] **DX-06**: `nixe install --offline` works without network if global cache is populated
-
-### Codegen Stdlib
-
-- [x] **CODEGEN-01**: Core stdlib functions (math, env, time, fs, json) callable from compiled binaries via FFI shim
-- [x] **CODEGEN-02**: Unified FFI dispatch pattern (macro-generated or single dispatch function) prevents per-function boilerplate
-- [x] **CODEGEN-03**: Compiled binaries produce identical output to interpreter for all supported stdlib calls
-
-### Performance
-
-- [x] **PERF-01**: Cold install (50 deps, empty cache) completes in <2 seconds
-- [x] **PERF-02**: Warm install (50 deps, populated cache) completes in <100ms (Linux symlinks) / <500ms (Windows junctions)
-- [x] **PERF-03**: Script startup with stdlib imports remains <1ms
-- [x] **PERF-04**: Release binary stays under 12MB with all new dependencies
-
-## v0.4 Requirements (Deferred)
-
-### Package Manager Extended
-
-- **PKG-EXT-01**: Workspace support with shared lockfile and inter-package dependencies
-- **PKG-EXT-02**: Hosted package registry server (pkg.nixe-lang.org)
-- **PKG-EXT-03**: `@legal` propagation through transitive dependency tree
-- **PKG-EXT-04**: Package interface files (.nxi) for cross-package type checking
-- **PKG-EXT-05**: Script runner with inline dependency declarations (`nixe run --script`)
-
-### Stdlib Extended
-
-- **STDLIB-EXT-01**: `fs.watch(path)` for filesystem change notification
-- **STDLIB-EXT-02**: io_uring backend for async filesystem I/O (Linux)
-- **STDLIB-EXT-03**: `html.parse(str)` with CSS selector queries
-- **STDLIB-EXT-04**: ML-DSA post-quantum signature generation/verification
-- **STDLIB-EXT-05**: `net.listen()` raw TCP/UDP socket server
+None — all features included in v0.4.
 
 ## Out of Scope
 
 | Feature | Reason |
 |---------|--------|
-| io_uring/DPDK I/O backends | Linux-only; Windows 11 is primary dev platform. std::fs sufficient for v0.3 |
-| Hosted registry server | Ship file-based local registry first; hosted registry is v0.4 infrastructure |
-| Workspace support | Requires mature resolver; design nixe.toml format for it but don't implement |
-| reqwest HTTP client | Duplicates existing ureq; would add ~20 transitive dependencies |
-| axum/actix web framework | Nixe IS the framework; raw hyper gives needed control |
-| simd-json/sonic-rs | Platform-restrictive (AVX2); serde_json performance is sufficient |
-| Global package installs | Anti-pattern; project-local only |
-| Postinstall scripts | Security risk; packages cannot execute arbitrary code on install |
-| node_modules-style flat install | Anti-pattern; content-addressed cache is superior |
-| Self-hosted compiler | Phase 2 of original roadmap (2028+) |
-| GPU/TPU stdlib | Phase 3 of original roadmap (years 2-5) |
-| Mobile compilation targets | Phase 3 of original roadmap |
+| GPU/TPU offload stdlib | Phase 3 of original roadmap (years 2-5) |
+| Mobile compilation (iOS/Android) | Phase 3 per original roadmap |
+| Formal verification (Lean 4) | Phase 2 (2028-2032), research-phase item |
+| Mechanistic interpretability | Phase 3 (2032-2038), too speculative |
+| Browser runtime (Nixe in browser) | Phase 3 per original roadmap |
+| DPDK kernel bypass | Needs dedicated hardware testing, deferred |
+| Embedded LLM inference (llama.cpp) | Ollama HTTP is current approach |
 
 ## Traceability
 
@@ -186,96 +136,13 @@ Which phases cover which requirements. Updated during roadmap creation.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| INFRA-01 | Phase 11 | Complete |
-| INFRA-02 | Phase 11 | Complete |
-| INFRA-03 | Phase 11 | Complete |
-| INFRA-04 | Phase 11 | Complete |
-| FS-01 | Phase 12 | Complete |
-| FS-02 | Phase 12 | Complete |
-| FS-03 | Phase 12 | Complete |
-| FS-04 | Phase 12 | Complete |
-| FS-05 | Phase 12 | Complete |
-| FS-06 | Phase 12 | Complete |
-| FS-07 | Phase 12 | Complete |
-| FS-08 | Phase 12 | Complete |
-| FS-09 | Phase 12 | Complete |
-| FS-10 | Phase 12 | Complete |
-| FS-11 | Phase 12 | Complete |
-| FS-12 | Phase 12 | Complete |
-| JSON-01 | Phase 12 | Complete |
-| JSON-02 | Phase 12 | Complete |
-| JSON-03 | Phase 12 | Complete |
-| TIME-01 | Phase 12 | Complete |
-| TIME-02 | Phase 12 | Complete |
-| TIME-03 | Phase 12 | Complete |
-| TIME-04 | Phase 12 | Complete |
-| ENV-01 | Phase 12 | Complete |
-| ENV-02 | Phase 12 | Complete |
-| ENV-03 | Phase 12 | Complete |
-| ENV-04 | Phase 12 | Complete |
-| ENV-05 | Phase 12 | Complete |
-| ENV-06 | Phase 12 | Complete |
-| MATH-01 | Phase 12 | Complete |
-| MATH-02 | Phase 12 | Complete |
-| RAND-01 | Phase 12 | Complete |
-| RAND-02 | Phase 12 | Complete |
-| RAND-03 | Phase 12 | Complete |
-| RAND-04 | Phase 12 | Complete |
-| LOG-01 | Phase 12 | Complete |
-| LOG-02 | Phase 12 | Complete |
-| URL-01 | Phase 12 | Complete |
-| URL-02 | Phase 12 | Complete |
-| PROC-01 | Phase 13 | Complete |
-| PROC-02 | Phase 13 | Complete |
-| PROC-03 | Phase 13 | Complete |
-| PROC-04 | Phase 13 | Complete |
-| REGEX-01 | Phase 13 | Complete |
-| REGEX-02 | Phase 13 | Complete |
-| REGEX-03 | Phase 13 | Complete |
-| REGEX-04 | Phase 13 | Complete |
-| CRYPTO-01 | Phase 13 | Complete |
-| CRYPTO-02 | Phase 13 | Complete |
-| CRYPTO-03 | Phase 13 | Complete |
-| CRYPTO-04 | Phase 13 | Complete |
-| CRYPTO-05 | Phase 13 | Complete |
-| CRYPTO-06 | Phase 13 | Complete |
-| CRYPTO-07 | Phase 13 | Complete |
-| CRYPTO-08 | Phase 13 | Complete |
-| COMP-01 | Phase 13 | Complete |
-| COMP-02 | Phase 13 | Complete |
-| COMP-03 | Phase 13 | Complete |
-| HTTP-01 | Phase 13 | Complete |
-| HTTP-02 | Phase 13 | Complete |
-| HTTP-03 | Phase 13 | Complete |
-| HTTP-04 | Phase 13 | Complete |
-| PKG-01 | Phase 14 | Complete |
-| PKG-02 | Phase 14 | Complete |
-| PKG-03 | Phase 14 | Complete |
-| PKG-04 | Phase 14 | Complete |
-| PKG-05 | Phase 14 | Complete |
-| PKG-06 | Phase 14 | Complete |
-| PKG-07 | Phase 14 | Complete |
-| PKG-08 | Phase 14 | Complete |
-| PKG-09 | Phase 14 | Complete |
-| DX-01 | Phase 15 | Complete |
-| DX-02 | Phase 15 | Complete |
-| DX-03 | Phase 15 | Complete |
-| DX-04 | Phase 15 | Complete |
-| DX-05 | Phase 15 | Complete |
-| DX-06 | Phase 15 | Complete |
-| CODEGEN-01 | Phase 16 | Complete |
-| CODEGEN-02 | Phase 16 | Complete |
-| CODEGEN-03 | Phase 16 | Complete |
-| PERF-01 | Phase 17 | Complete |
-| PERF-02 | Phase 17 | Complete |
-| PERF-03 | Phase 17 | Complete |
-| PERF-04 | Phase 17 | Complete |
+| (populated by roadmapper) | | |
 
 **Coverage:**
-- v0.3 requirements: 84 total
-- Mapped to phases: 84
-- Unmapped: 0
+- v0.4 requirements: 73 total
+- Mapped to phases: 0
+- Unmapped: 73
 
 ---
-*Requirements defined: 2026-03-04*
-*Last updated: 2026-03-04 — traceability complete, all 84 requirements mapped*
+*Requirements defined: 2026-03-05*
+*Last updated: 2026-03-05 — initial definition*
