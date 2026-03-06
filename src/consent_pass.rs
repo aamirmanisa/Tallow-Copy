@@ -737,6 +737,76 @@ fn caller(data: USData) -> String {
         );
     }
 
+    #[test]
+    fn jurisdiction_eu_to_jp_adequate() {
+        let diags = run_consent_pass(
+            r#"
+@jurisdiction(.eu)
+type EUData = private String
+
+@jurisdiction(.jp)
+fn process_jp(data: EUData) -> String { "ok" }
+
+@jurisdiction(.eu)
+fn caller(data: EUData) -> String {
+    process_jp(data)
+}
+"#,
+        );
+        assert!(
+            !diags.has_errors(),
+            "expected no errors for EU-to-JP (adequate), got: {:?}",
+            diags.items
+        );
+    }
+
+    #[test]
+    fn jurisdiction_eu_to_ru_blocked() {
+        let diags = run_consent_pass(
+            r#"
+@jurisdiction(.eu)
+type EUData = private String
+
+@jurisdiction(.ru)
+fn process_ru(data: EUData) -> String { "ok" }
+
+@jurisdiction(.eu)
+fn caller(data: EUData) -> String {
+    process_ru(data)
+}
+"#,
+        );
+        assert!(diags.has_errors());
+        assert!(
+            diags.items.iter().any(|d| d.code == "E0504"),
+            "expected E0504 for EU-to-RU, got: {:?}",
+            diags.items
+        );
+    }
+
+    #[test]
+    fn jurisdiction_eu_to_ch_adequate() {
+        let diags = run_consent_pass(
+            r#"
+@jurisdiction(.eu)
+type EUData = private String
+
+@jurisdiction(.ch)
+fn process_ch(data: EUData) -> String { "ok" }
+
+@jurisdiction(.eu)
+fn caller(data: EUData) -> String {
+    process_ch(data)
+}
+"#,
+        );
+        assert!(
+            !diags.has_errors(),
+            "expected no errors for EU-to-CH (adequate), got: {:?}",
+            diags.items
+        );
+    }
+
     // ── Adequacy Table Tests ──
 
     #[test]
