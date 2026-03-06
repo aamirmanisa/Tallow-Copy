@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v0.4
 milestone_name: Security Intelligence Platform
 status: in-progress
-stopped_at: Completed 21-02-PLAN.md
-last_updated: "2026-03-06T16:49:18Z"
-last_activity: 2026-03-06 -- Phase 21 complete (ConsentPass, Consent<T>, @jurisdiction, EU adequacy)
+stopped_at: Completed 21-03-PLAN.md
+last_updated: "2026-03-06T17:07:22Z"
+last_activity: 2026-03-06 -- Phase 21 Plan 03 complete (ErasurePass, @erasable, nixe pia)
 progress:
   total_phases: 29
   completed_phases: 3
   total_plans: 7
-  completed_plans: 9
-  percent: 9
+  completed_plans: 10
+  percent: 10
 ---
 
 # Project State
@@ -27,11 +27,11 @@ See: .planning/PROJECT.md (updated 2026-03-05)
 
 Milestone: v0.4 Security Intelligence Platform
 Phase: 21 of 46 (Privacy & Consent)
-Plan: 2 of 2 complete
+Plan: 3 of 3 complete
 Status: in-progress
-Last activity: 2026-03-06 -- Phase 21 complete (ConsentPass, Consent<T>, @jurisdiction, EU adequacy)
+Last activity: 2026-03-06 -- Phase 21 Plan 03 complete (ErasurePass, @erasable, nixe pia)
 
-Progress: [█░░░░░░░░░] 9%
+Progress: [█░░░░░░░░░] 10%
 
 ## Performance Metrics
 
@@ -92,6 +92,9 @@ Phase 21 decisions:
 - TypeAlias annotations field added to AST for @jurisdiction support
 - EU adequacy table: 17 countries + US conditional (Data Privacy Framework)
 - Consent method dispatch priority: before stdlib dispatch in interpreter
+- @erasable uses TypeAlias annotation mechanism (consistent with @jurisdiction)
+- ErasurePass uses pattern-based detection for IO sinks and purge handlers
+- PIA report is testable struct separate from output formatting
 
 ### Pending Todos
 
@@ -107,6 +110,6 @@ None.
 
 ## Session Continuity
 
-Last session: 2026-03-06T16:49:18Z
-Stopped at: Completed 21-02-PLAN.md
+Last session: 2026-03-06T17:07:22Z
+Stopped at: Completed 21-03-PLAN.md
 Resume file: None
