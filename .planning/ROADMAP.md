@@ -46,7 +46,7 @@
 **Milestone Goal:** Make Nixe the definitive language for security research, intelligence gathering, and privacy-preserving computation -- with every operation compiler-enforced for legality and privacy.
 
 - [x] **Phase 18: Binary Hardening** - LLVM-level CFI, shadow stacks, canaries, W^X for attack-resistant binaries (completed 2026-03-06)
-- [ ] **Phase 19: Core Networking** - QUIC/HTTP3, DNS-over-HTTPS, JA3 fingerprint control, WebSocket, Tor integration
+- [ ] **Phase 19: Core Networking** - QUIC/HTTP3, DNS-over-HTTPS, JA3 fingerprint control, WebSocket, PacketCapture
 - [ ] **Phase 20: OSINT Type System** - Target types, subdomain enumeration, tech fingerprinting, domain/email intel, document metadata
 - [ ] **Phase 21: Privacy & Consent** - Differential privacy with epsilon tracking, consent types, jurisdiction enforcement, erasability, PIA generation
 - [ ] **Phase 22: Intelligence Platform** - IntelGraph entity graph, IOC enrichment, WebArchive, port scanning, ScanDB, OPSEC profiles, intelligence reporting
@@ -93,7 +93,7 @@ Plans:
 - [ ] 18-02-PLAN.md — Binary-level W^X verification integration tests (HARDEN-04)
 
 ### Phase 19: Core Networking
-**Goal**: Users can make QUIC/HTTP3 connections, encrypt DNS, control TLS fingerprints, use WebSockets, and route through Tor -- all as first-class language types
+**Goal**: Users can make QUIC/HTTP3 connections, encrypt DNS, control TLS fingerprints, use WebSockets, and capture packets -- all as first-class language types
 **Depends on**: Phase 18 (hardened binary foundation)
 **Requirements**: NET-01, NET-02, NET-03, NET-04, NET-09
 **Success Criteria** (what must be TRUE):
@@ -101,13 +101,11 @@ Plans:
   2. `@dns_policy(.doh)` annotation causes all DNS lookups in annotated functions to go through DNS-over-HTTPS
   3. `@fingerprint(.chrome_120)` produces a TLS ClientHello matching Chrome 120's JA3/JA4 hash
   4. `WebSocket.connect(url)` sends and receives typed messages with automatic reconnection
-  5. `TorPool` routes traffic through Tor with circuit management and `OnionAddr` for hidden services
 **Plans**: 2 plans
 
 Plans:
-- [ ] 19-01: QUIC/HTTP3 and WebSocket primitives
-- [ ] 19-02: DNS-over-HTTPS and JA3/JA4 fingerprint control
-- [ ] 19-03: Tor integration and TorPool type
+- [ ] 19-01-PLAN.md — QUIC/HTTP3, WebSocket, and PacketCapture struct types (NET-01, NET-04, NET-09)
+- [ ] 19-02-PLAN.md — DNS-over-HTTPS and JA3/JA4 fingerprint annotations (NET-02, NET-03)
 
 ### Phase 20: OSINT Type System
 **Goal**: Security researchers have typed intelligence primitives for targets, domains, emails, and documents -- with provenance tracking and privacy enforcement
