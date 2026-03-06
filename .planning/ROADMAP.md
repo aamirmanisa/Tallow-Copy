@@ -168,12 +168,12 @@ Plans:
   3. `PacketCapture.start(interface)` captures network packets as typed Nixe values with protocol dissection
   4. `@identity` annotation attaches SPIFFE identity to connections for mTLS/zero-trust verification
   5. `Transport.obfs4()` / `.meek()` / `.snowflake()` pluggable transports work for censorship resistance
-**Plans**: 2 plans
+**Plans**: 3 plans
 
 Plans:
-- [ ] 23-01: Proxy chaining and WireGuard tunnels
-- [ ] 23-02: Packet capture and gRPC support
-- [ ] 23-03: Traffic shaping, mTLS identity, and censorship resistance transports
+- [ ] 23-01-PLAN.md -- TorPool, ProxyChain, WireGuard tunnel types (NET-05, NET-06, NET-08)
+- [ ] 23-02-PLAN.md -- @identity compiler pass + gRPC client/server (NET-07, NET-10)
+- [ ] 23-03-PLAN.md -- TrafficShape + pluggable transports (NET-11, NET-12)
 
 ### Phase 24: Supply Chain & Audit
 **Goal**: Nixe projects produce verifiable software supply chain artifacts, with tamper-evident audit trails and data lineage tracking
