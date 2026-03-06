@@ -5860,9 +5860,9 @@ mod tests {
             }
         "#);
         // Should have both the nixe.main and the C main wrapper
-        assert!(ir.contains("define void @nixe.main()"));
-        assert!(ir.contains("define i32 @main(i32 %argc, ptr %argv)"));
-        assert!(ir.contains("define i32 @__nixe_entry()"));
+        assert!(ir.contains("define void @nixe.main() #0"));
+        assert!(ir.contains("define i32 @main(i32 %argc, ptr %argv) #0"));
+        assert!(ir.contains("define i32 @__nixe_entry() #0"));
     }
 
     #[test]
@@ -5927,7 +5927,7 @@ mod tests {
                 greet("Nixe")
             }
         "#);
-        assert!(ir.contains("define void @nixe.greet(ptr %param.name)"));
+        assert!(ir.contains("define void @nixe.greet(ptr %param.name) #0"));
         assert!(ir.contains("call void @nixe.greet"));
     }
 
@@ -7367,9 +7367,9 @@ mod tests {
                 print("hello")
             }
         "#);
-        assert!(ir.contains("define i32 @__nixe_entry()"));
+        assert!(ir.contains("define i32 @__nixe_entry() #0"));
         assert!(ir.contains("call void @nixe.main()"));
-        assert!(ir.contains("define i32 @main("));
+        assert!(ir.contains("define i32 @main(i32 %argc, ptr %argv) #0"));
     }
 
     #[test]
@@ -7382,7 +7382,7 @@ mod tests {
                 greet()
             }
         "#);
-        assert!(ir.contains("define void @nixe.greet()"));
+        assert!(ir.contains("define void @nixe.greet() #0"));
         assert!(ir.contains("call void @nixe.greet()"));
     }
 
@@ -7656,7 +7656,7 @@ mod tests {
                 noop()
             }
         "#);
-        assert!(ir.contains("define void @nixe.noop()"));
+        assert!(ir.contains("define void @nixe.noop() #0"));
         assert!(ir.contains("call void @nixe.noop()"));
     }
 
@@ -8035,7 +8035,7 @@ mod tests {
                 greet()
             }
         "#);
-        assert!(ir.contains("define void @nixe.greet()"));
+        assert!(ir.contains("define void @nixe.greet() #0"));
         assert!(ir.contains("ret void"));
     }
 
@@ -8326,7 +8326,7 @@ mod tests {
         let ir = compile_to_ir(r#"
             fn main() { }
         "#);
-        assert!(ir.contains("define i32 @main("));
+        assert!(ir.contains("define i32 @main(i32 %argc, ptr %argv) #0"));
         assert!(ir.contains("ret i32 0"));
     }
 
@@ -8427,7 +8427,7 @@ mod tests {
                 print(r)
             }
         "#);
-        assert!(ir.contains("define i64 @nixe.quad(i64 %param.a, i64 %param.b, i64 %param.c, i64 %param.d)"));
+        assert!(ir.contains("define i64 @nixe.quad(i64 %param.a, i64 %param.b, i64 %param.c, i64 %param.d) #0"));
     }
 
     #[test]
@@ -8901,7 +8901,7 @@ mod tests {
             }
         "#);
         // The self param should be ptr type in the function definition
-        assert!(ir.contains("define i64 @\"nixe.Point::magnitude\"(ptr %param.self)"));
+        assert!(ir.contains("define i64 @\"nixe.Point::magnitude\"(ptr %param.self) #0"));
     }
 
     #[test]
@@ -9741,7 +9741,7 @@ mod tests {
             }
         "#);
         // Method should have self param as ptr
-        assert!(ir.contains("define i64 @\"nixe.Point::get_x\"(ptr %param.self)"));
+        assert!(ir.contains("define i64 @\"nixe.Point::get_x\"(ptr %param.self) #0"));
         // Should GEP into struct to access field x (index 0)
         assert!(ir.contains("getelementptr inbounds %struct.Point"));
         // Should load the field
@@ -9762,7 +9762,7 @@ mod tests {
                 print(v)
             }
         "#);
-        assert!(ir.contains("define i64 @\"nixe.Pair::get_b\"(ptr %param.self)"));
+        assert!(ir.contains("define i64 @\"nixe.Pair::get_b\"(ptr %param.self) #0"));
         // GEP with i32 1 to access second field
         assert!(ir.contains("i32 0, i32 1"));
     }
@@ -9781,7 +9781,7 @@ mod tests {
                 print(total)
             }
         "#);
-        assert!(ir.contains("define i64 @\"nixe.Vec2::sum\"(ptr %param.self)"));
+        assert!(ir.contains("define i64 @\"nixe.Vec2::sum\"(ptr %param.self) #0"));
         // Should have GEP for both x and y, then add
         assert!(ir.contains("add i64"));
     }
@@ -9930,7 +9930,7 @@ mod tests {
                 print(r)
             }
         "#);
-        assert!(ir.contains("define i64 @nixe.clamp(i64 %param.val, i64 %param.lo, i64 %param.hi)"));
+        assert!(ir.contains("define i64 @nixe.clamp(i64 %param.val, i64 %param.lo, i64 %param.hi) #0"));
         assert!(ir.contains("call i64 @nixe.clamp(i64 150, i64 0, i64 100)"));
     }
 
@@ -9981,7 +9981,7 @@ mod tests {
                 do_nothing()
             }
         "#);
-        assert!(ir.contains("define void @nixe.do_nothing()"));
+        assert!(ir.contains("define void @nixe.do_nothing() #0"));
         assert!(ir.contains("call void @nixe.do_nothing()"));
     }
 
@@ -9997,7 +9997,7 @@ mod tests {
                 print(r)
             }
         "#);
-        assert!(ir.contains("define i64 @nixe.factorial(i64 %param.n)"));
+        assert!(ir.contains("define i64 @nixe.factorial(i64 %param.n) #0"));
         assert!(ir.contains("call i64 @nixe.factorial("));
     }
 
@@ -10012,7 +10012,7 @@ mod tests {
                 print(g)
             }
         "#);
-        assert!(ir.contains("define ptr @nixe.greeting(ptr %param.name)"));
+        assert!(ir.contains("define ptr @nixe.greeting(ptr %param.name) #0"));
     }
 
     #[test]
@@ -10026,7 +10026,7 @@ mod tests {
                 print(r)
             }
         "#);
-        assert!(ir.contains("define i64 @nixe.check(i1 %param.flag)"));
+        assert!(ir.contains("define i64 @nixe.check(i1 %param.flag) #0"));
     }
 
     #[test]
@@ -10040,7 +10040,7 @@ mod tests {
                 print(r)
             }
         "#);
-        assert!(ir.contains("define double @nixe.square(double %param.x)"));
+        assert!(ir.contains("define double @nixe.square(double %param.x) #0"));
         assert!(ir.contains("fmul double"));
     }
 
@@ -10527,7 +10527,7 @@ mod tests {
             fn sum(a: i64, b: i64) -> i64 { a + b }
             fn main() { print(sum(10, 20)) }
         "#);
-        assert!(ir.contains("define i64 @nixe.sum(i64 %param.a, i64 %param.b)"));
+        assert!(ir.contains("define i64 @nixe.sum(i64 %param.a, i64 %param.b) #0"));
         assert!(ir.contains("add i64"));
     }
 
@@ -10817,7 +10817,7 @@ mod tests {
             fn greet() { print(42) }
             fn main() { greet() }
         "#);
-        assert!(ir.contains("define void @nixe.greet()") || ir.contains("define i64 @nixe.greet()"));
+        assert!(ir.contains("define void @nixe.greet() #0") || ir.contains("define i64 @nixe.greet() #0"));
         assert!(ir.contains("call") && ir.contains("@nixe.greet"));
     }
 
