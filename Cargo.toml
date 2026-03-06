@@ -69,6 +69,7 @@ pcap = { version = "2.2", optional = true }
 bytes = "1"
 lopdf = "0.34"
 kamadak-exif = "0.5"
+uuid = { version = "1", features = ["v4"] }
 
 [features]
 default = []

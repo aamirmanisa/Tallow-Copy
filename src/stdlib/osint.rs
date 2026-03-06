@@ -2423,4 +2423,305 @@ OriginAS:       AS15169
             println!("Breach count: {:?}", count.unwrap().1);
         }
     }
+
+    // ══════════════════════════════════════════════════════════════════
+    // IntelGraph tests (Phase 22, Plan 01)
+    // ══════════════════════════════════════════════════════════════════
+
+    #[test]
+    fn test_intel_graph_new() {
+        let result = dispatch("IntelGraph.new", vec![]);
+        assert!(result.is_some(), "IntelGraph.new should be routable");
+        let graph = result.unwrap().unwrap();
+        if let Value::Struct { name, fields } = &graph {
+            assert_eq!(name, "IntelGraph");
+            let nodes = fields.iter().find(|(k, _)| k == "nodes");
+            assert!(nodes.is_some(), "should have nodes field");
+            if let Some((_, Value::Array(n))) = nodes {
+                assert!(n.is_empty(), "nodes should be empty initially");
+            } else {
+                panic!("nodes should be an Array");
+            }
+            let edges = fields.iter().find(|(k, _)| k == "edges");
+            assert!(edges.is_some(), "should have edges field");
+            if let Some((_, Value::Array(e))) = edges {
+                assert!(e.is_empty(), "edges should be empty initially");
+            } else {
+                panic!("edges should be an Array");
+            }
+        } else {
+            panic!("expected IntelGraph struct");
+        }
+    }
+
+    #[test]
+    fn test_intel_graph_add_node_valid() {
+        let graph = dispatch("IntelGraph.new", vec![]).unwrap().unwrap();
+        let result = dispatch_method(
+            &graph,
+            "add_node",
+            vec![
+                Value::String("indicator".into()),
+                Value::String("evil.com".into()),
+                Value::String("B".into()),
+                Value::Int(2),
+                Value::Map(vec![]),
+            ],
+        );
+        assert!(result.is_some(), "add_node should be routable");
+        let updated = result.unwrap().unwrap();
+        if let Value::Struct { name, fields } = &updated {
+            assert_eq!(name, "IntelGraph");
+            let nodes = fields.iter().find(|(k, _)| k == "nodes");
+            if let Some((_, Value::Array(n))) = nodes {
+                assert_eq!(n.len(), 1, "should have one node");
+                if let Value::Struct {
+                    name: en,
+                    fields: ef,
+                } = &n[0]
+                {
+                    assert_eq!(en, "IntelEntity");
+                    let id_field = ef.iter().find(|(k, _)| k == "id");
+                    assert!(id_field.is_some());
+                    if let Some((_, Value::String(id))) = id_field {
+                        assert!(
+                            id.starts_with("indicator--"),
+                            "STIX ID should start with type--: {id}"
+                        );
+                    }
+                    let rel = ef.iter().find(|(k, _)| k == "reliability");
+                    assert!(matches!(rel, Some((_, Value::String(s))) if s == "B"));
+                    let cred = ef.iter().find(|(k, _)| k == "credibility");
+                    assert!(matches!(cred, Some((_, Value::Int(2)))));
+                }
+            } else {
+                panic!("expected nodes array");
+            }
+        }
+    }
+
+    #[test]
+    fn test_intel_graph_add_node_invalid_reliability() {
+        let graph = dispatch("IntelGraph.new", vec![]).unwrap().unwrap();
+        let result = dispatch_method(
+            &graph,
+            "add_node",
+            vec![
+                Value::String("indicator".into()),
+                Value::String("evil.com".into()),
+                Value::String("G".into()), // invalid
+                Value::Int(2),
+                Value::Map(vec![]),
+            ],
+        );
+        assert!(result.is_some());
+        assert!(result.unwrap().is_err(), "invalid reliability 'G' should return Err");
+    }
+
+    #[test]
+    fn test_intel_graph_add_node_invalid_credibility() {
+        let graph = dispatch("IntelGraph.new", vec![]).unwrap().unwrap();
+        let result = dispatch_method(
+            &graph,
+            "add_node",
+            vec![
+                Value::String("indicator".into()),
+                Value::String("evil.com".into()),
+                Value::String("A".into()),
+                Value::Int(7), // invalid
+                Value::Map(vec![]),
+            ],
+        );
+        assert!(result.is_some());
+        assert!(result.unwrap().is_err(), "invalid credibility 7 should return Err");
+    }
+
+    #[test]
+    fn test_intel_graph_add_edge() {
+        let graph = dispatch("IntelGraph.new", vec![]).unwrap().unwrap();
+        // Add two nodes first
+        let graph = dispatch_method(
+            &graph,
+            "add_node",
+            vec![
+                Value::String("indicator".into()),
+                Value::String("evil.com".into()),
+                Value::String("B".into()),
+                Value::Int(2),
+                Value::Map(vec![]),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        let graph = dispatch_method(
+            &graph,
+            "add_node",
+            vec![
+                Value::String("threat-actor".into()),
+                Value::String("APT28".into()),
+                Value::String("C".into()),
+                Value::Int(3),
+                Value::Map(vec![]),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+
+        // Get node IDs
+        let nodes_val = dispatch_method(&graph, "nodes", vec![]).unwrap().unwrap();
+        let node_ids: Vec<String> = if let Value::Array(nodes) = &nodes_val {
+            nodes
+                .iter()
+                .filter_map(|n| {
+                    if let Value::Struct { fields, .. } = n {
+                        fields
+                            .iter()
+                            .find(|(k, _)| k == "id")
+                            .and_then(|(_, v)| if let Value::String(s) = v { Some(s.clone()) } else { None })
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        } else {
+            panic!("expected array");
+        };
+
+        let result = dispatch_method(
+            &graph,
+            "add_edge",
+            vec![
+                Value::String(node_ids[0].clone()),
+                Value::String(node_ids[1].clone()),
+                Value::String("indicates".into()),
+            ],
+        );
+        assert!(result.is_some());
+        let updated = result.unwrap().unwrap();
+        if let Value::Struct { fields, .. } = &updated {
+            let edges = fields.iter().find(|(k, _)| k == "edges");
+            if let Some((_, Value::Array(e))) = edges {
+                assert_eq!(e.len(), 1, "should have one edge");
+            }
+        }
+    }
+
+    #[test]
+    fn test_intel_graph_neighbors() {
+        let graph = dispatch("IntelGraph.new", vec![]).unwrap().unwrap();
+        let graph = dispatch_method(
+            &graph,
+            "add_node",
+            vec![
+                Value::String("indicator".into()),
+                Value::String("evil.com".into()),
+                Value::String("A".into()),
+                Value::Int(1),
+                Value::Map(vec![]),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        let graph = dispatch_method(
+            &graph,
+            "add_node",
+            vec![
+                Value::String("threat-actor".into()),
+                Value::String("APT28".into()),
+                Value::String("B".into()),
+                Value::Int(2),
+                Value::Map(vec![]),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+
+        // Get IDs
+        let nodes_val = dispatch_method(&graph, "nodes", vec![]).unwrap().unwrap();
+        let node_ids: Vec<String> = if let Value::Array(nodes) = &nodes_val {
+            nodes
+                .iter()
+                .filter_map(|n| {
+                    if let Value::Struct { fields, .. } = n {
+                        fields
+                            .iter()
+                            .find(|(k, _)| k == "id")
+                            .and_then(|(_, v)| if let Value::String(s) = v { Some(s.clone()) } else { None })
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        } else {
+            panic!("expected array");
+        };
+
+        let graph = dispatch_method(
+            &graph,
+            "add_edge",
+            vec![
+                Value::String(node_ids[0].clone()),
+                Value::String(node_ids[1].clone()),
+                Value::String("indicates".into()),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+
+        // neighbors of first node should include second
+        let neighbors = dispatch_method(
+            &graph,
+            "neighbors",
+            vec![Value::String(node_ids[0].clone())],
+        )
+        .unwrap()
+        .unwrap();
+        if let Value::Array(n) = &neighbors {
+            assert!(!n.is_empty(), "should have at least one neighbor");
+            // Should contain the second node's ID
+            let has_second = n.iter().any(|v| matches!(v, Value::String(s) if s == &node_ids[1]));
+            assert!(has_second, "neighbors should contain the connected node");
+        } else {
+            panic!("expected array from neighbors()");
+        }
+    }
+
+    #[test]
+    fn test_intel_graph_nodes_edges() {
+        let graph = dispatch("IntelGraph.new", vec![]).unwrap().unwrap();
+        let nodes = dispatch_method(&graph, "nodes", vec![]).unwrap().unwrap();
+        assert!(matches!(nodes, Value::Array(ref a) if a.is_empty()));
+        let edges = dispatch_method(&graph, "edges", vec![]).unwrap().unwrap();
+        assert!(matches!(edges, Value::Array(ref a) if a.is_empty()));
+    }
+
+    #[test]
+    fn test_intel_graph_stix_id_format() {
+        let graph = dispatch("IntelGraph.new", vec![]).unwrap().unwrap();
+        let graph = dispatch_method(
+            &graph,
+            "add_node",
+            vec![
+                Value::String("indicator".into()),
+                Value::String("test.com".into()),
+                Value::String("A".into()),
+                Value::Int(1),
+                Value::Map(vec![]),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        let nodes_val = dispatch_method(&graph, "nodes", vec![]).unwrap().unwrap();
+        if let Value::Array(nodes) = &nodes_val {
+            if let Value::Struct { fields, .. } = &nodes[0] {
+                let id = fields.iter().find(|(k, _)| k == "id").unwrap();
+                if let Value::String(s) = &id.1 {
+                    assert!(s.starts_with("indicator--"), "STIX ID format: {s}");
+                    let parts: Vec<&str> = s.splitn(2, "--").collect();
+                    assert_eq!(parts.len(), 2);
+                    assert!(!parts[1].is_empty(), "UUID part should not be empty");
+                }
+            }
+        }
+    }
 }
