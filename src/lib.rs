@@ -26,6 +26,7 @@ pub mod stdlib;
 pub mod typeck;
 pub mod opsec_pass;
 pub mod identity_pass;
+pub mod lineage_pass;
 pub mod merkle_audit;
 pub mod pkg;
 pub mod sbom;
