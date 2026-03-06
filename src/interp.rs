@@ -4249,6 +4249,73 @@ impl Interpreter {
             "hash" => Ok(object.hash_value()),
             "mask" => Ok(object.mask()),
 
+            // Differential privacy noise primitives
+            "add_noise" => {
+                // Extract args: epsilon (required), sensitivity (default 1.0), mechanism (default "laplace")
+                // Named args are flattened to positional, so detect by type:
+                // - first numeric = epsilon, second numeric = sensitivity, string = mechanism
+                let mut epsilon: Option<f64> = None;
+                let mut sensitivity: f64 = 1.0;
+                let mut mechanism = "laplace".to_string();
+
+                for arg in &args {
+                    match arg {
+                        Value::Float(f) => {
+                            if epsilon.is_none() {
+                                epsilon = Some(*f);
+                            } else {
+                                sensitivity = *f;
+                            }
+                        }
+                        Value::Int(n) => {
+                            if epsilon.is_none() {
+                                epsilon = Some(*n as f64);
+                            } else {
+                                sensitivity = *n as f64;
+                            }
+                        }
+                        Value::String(s) => {
+                            mechanism = s.clone();
+                        }
+                        _ => {}
+                    }
+                }
+
+                let eps = epsilon.unwrap_or(1.0);
+                if eps <= 0.0 {
+                    return Err(RuntimeError::Error("add_noise: epsilon must be positive".to_string()));
+                }
+
+                let val = match &object {
+                    Value::Float(f) => *f,
+                    Value::Int(i) => *i as f64,
+                    Value::Private(inner) => match &**inner {
+                        Value::Float(f) => *f,
+                        Value::Int(i) => *i as f64,
+                        _ => return Err(RuntimeError::TypeError("add_noise requires numeric value".to_string())),
+                    },
+                    _ => return Err(RuntimeError::TypeError("add_noise requires numeric value".to_string())),
+                };
+
+                let noise = match mechanism.as_str() {
+                    "laplace" => {
+                        let scale = sensitivity / eps;
+                        let u: f64 = rand::random::<f64>() - 0.5;
+                        -scale * u.signum() * (1.0 - 2.0 * u.abs()).ln()
+                    }
+                    "gaussian" => {
+                        let delta: f64 = 1e-6;
+                        let sigma = sensitivity * (2.0 * (1.25_f64 / delta).ln()).sqrt() / eps;
+                        let u1: f64 = rand::random::<f64>().max(1e-10); // avoid ln(0)
+                        let u2: f64 = rand::random::<f64>();
+                        sigma * (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos()
+                    }
+                    _ => return Err(RuntimeError::Error(format!("unknown noise mechanism: {mechanism}"))),
+                };
+
+                Ok(Value::Float(val + noise))
+            }
+
             // Crypto methods
             "encrypt" => {
                 use base64::Engine;
@@ -23199,5 +23266,81 @@ world
             }
         "#);
         assert_eq!(output, vec!["ml-kem-768", "true"]);
+    }
+
+    // ── Differential Privacy add_noise tests ──────────────────────────────
+
+    #[test]
+    fn test_add_noise_float_laplace() {
+        // add_noise on float with epsilon should return a float (not exactly 10.0)
+        let (val, _) = run(r#"
+            fn main() {
+                let x = 10.0
+                x.add_noise(epsilon: 1.0)
+            }
+        "#);
+        match val {
+            Value::Float(f) => {
+                // Should be a float, noise makes it unlikely to be exactly 10.0
+                assert!(f.is_finite(), "expected finite float, got {f}");
+            }
+            other => panic!("expected Float, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_add_noise_int_with_sensitivity() {
+        let (val, _) = run(r#"
+            fn main() {
+                let x = 100
+                x.add_noise(epsilon: 0.5, sensitivity: 50.0)
+            }
+        "#);
+        match val {
+            Value::Float(f) => {
+                assert!(f.is_finite(), "expected finite float, got {f}");
+            }
+            other => panic!("expected Float, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_add_noise_gaussian() {
+        let (val, _) = run(r#"
+            fn main() {
+                let x = 10.0
+                x.add_noise(epsilon: 1.0, mechanism: "gaussian")
+            }
+        "#);
+        match val {
+            Value::Float(f) => {
+                assert!(f.is_finite(), "expected finite float, got {f}");
+            }
+            other => panic!("expected Float, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_add_noise_on_string_fails() {
+        let result = run_result(r#"
+            fn main() {
+                let s = "hello"
+                s.add_noise(epsilon: 1.0)
+            }
+        "#);
+        assert!(result.is_err(), "expected error for add_noise on string");
+    }
+
+    #[test]
+    fn test_add_noise_dp_valid_fixture() {
+        // Run the dp_valid.nx fixture through interpreter
+        let source = include_str!("../tests/fixtures/dp_valid.nx");
+        let (tokens, lex_errors) = lexer::tokenize(source);
+        assert!(lex_errors.is_empty(), "lex errors: {lex_errors:?}");
+        let program = Parser::parse(tokens).unwrap();
+        let mut interp = Interpreter::new();
+        let result = interp.run(&program);
+        assert!(result.is_ok(), "dp_valid.nx failed: {result:?}");
+        assert!(!interp.output.is_empty(), "expected output from dp_valid.nx");
     }
 }
