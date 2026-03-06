@@ -3832,21 +3832,33 @@ OriginAS:       AS15169
 
     #[test]
     fn test_web_archive_snapshots_date_range_filter() {
-        // Test that from/to args are accepted (function won't error on arg parsing)
-        // Actual CDX call will fail on network, but we test arg handling
+        // Test that from/to args are accepted without arg parsing errors.
+        // CDX API is public so this may succeed or fail depending on network.
         let result = web_archive_snapshots(vec![
             Value::String("http://example.com".into()),
             Value::String("20230101".into()),
             Value::String("20231231".into()),
         ]);
-        // Will fail on network, but args should be parsed correctly
-        // The function should attempt the request, not error on args
-        assert!(result.is_err(), "network call should fail in test env");
-        let err = result.unwrap_err();
-        assert!(
-            err.contains("request failed") || err.contains("WebArchive"),
-            "should be a network error, not arg error: {err}"
-        );
+        match &result {
+            Ok(Value::Array(snapshots)) => {
+                // Network succeeded -- verify results are Snapshot structs
+                for snap in snapshots {
+                    if let Value::Struct { name, .. } = snap {
+                        assert_eq!(name, "Snapshot");
+                    } else {
+                        panic!("expected Snapshot struct in array");
+                    }
+                }
+            }
+            Err(e) => {
+                // Network failed -- should be a network error, not arg error
+                assert!(
+                    e.contains("request failed") || e.contains("WebArchive"),
+                    "should be network error, not arg error: {e}"
+                );
+            }
+            _ => panic!("expected Array or Err"),
+        }
     }
 
     // ══════════════════════════════════════════════════════════════════
@@ -4458,6 +4470,242 @@ OriginAS:       AS15169
                         assert_eq!(s, "10.0.0.1", "should only scan authorized IPs");
                     }
                 }
+            }
+        }
+    }
+
+    // ── IntelReport tests ────────────────────────────────────────────
+
+    /// Helper: build a small graph with 2 nodes and 1 edge for testing.
+    fn make_test_graph() -> Value {
+        let graph = dispatch("IntelGraph.new", vec![]).unwrap().unwrap();
+        let graph = dispatch_method(
+            &graph,
+            "add_node",
+            vec![
+                Value::String("indicator".into()),
+                Value::String("malware.com".into()),
+                Value::String("A".into()),
+                Value::Int(1),
+                Value::Map(vec![]),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        let graph = dispatch_method(
+            &graph,
+            "add_node",
+            vec![
+                Value::String("threat-actor".into()),
+                Value::String("APT-42".into()),
+                Value::String("B".into()),
+                Value::Int(2),
+                Value::Map(vec![]),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+
+        // Get node IDs for edge
+        let nodes_val = dispatch_method(&graph, "nodes", vec![]).unwrap().unwrap();
+        let node_ids: Vec<String> = if let Value::Array(nodes) = &nodes_val {
+            nodes
+                .iter()
+                .filter_map(|n| {
+                    if let Value::Struct { fields, .. } = n {
+                        fields.iter().find(|(k, _)| k == "id").and_then(|(_, v)| {
+                            if let Value::String(s) = v { Some(s.clone()) } else { None }
+                        })
+                    } else {
+                        None
+                    }
+                })
+                .collect()
+        } else {
+            vec![]
+        };
+
+        dispatch_method(
+            &graph,
+            "add_edge",
+            vec![
+                Value::String(node_ids[0].clone()),
+                Value::String(node_ids[1].clone()),
+                Value::String("indicates".into()),
+                Value::Map(vec![]),
+            ],
+        )
+        .unwrap()
+        .unwrap()
+    }
+
+    #[test]
+    fn test_intel_report_build_creates_struct() {
+        let graph = make_test_graph();
+        let result = dispatch(
+            "IntelReport.build",
+            vec![
+                Value::String("Test Report".into()),
+                graph,
+                Value::Array(vec![Value::String("Finding 1".into())]),
+            ],
+        );
+        assert!(result.is_some(), "IntelReport.build should be dispatched");
+        let report = result.unwrap().unwrap();
+        if let Value::Struct { name, fields } = &report {
+            assert_eq!(name, "IntelReport");
+            assert!(fields.iter().any(|(k, _)| k == "title"));
+            assert!(fields.iter().any(|(k, _)| k == "graph"));
+            assert!(fields.iter().any(|(k, _)| k == "findings"));
+            assert!(fields.iter().any(|(k, _)| k == "created"));
+            assert!(fields.iter().any(|(k, _)| k == "overall_confidence"));
+        } else {
+            panic!("expected IntelReport struct");
+        }
+    }
+
+    #[test]
+    fn test_intel_report_overall_confidence() {
+        let graph = make_test_graph();
+        let report = dispatch(
+            "IntelReport.build",
+            vec![
+                Value::String("Confidence Test".into()),
+                graph,
+                Value::Array(vec![]),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        if let Value::Struct { fields, .. } = &report {
+            let confidence = fields
+                .iter()
+                .find(|(k, _)| k == "overall_confidence")
+                .and_then(|(_, v)| if let Value::Int(n) = v { Some(*n) } else { None })
+                .unwrap();
+            // Node 1: A1 = 100, Node 2: B2 = 64, average = 82
+            assert_eq!(confidence, 82, "average of A1(100) and B2(64) should be 82");
+        }
+    }
+
+    #[test]
+    fn test_intel_report_export_stix() {
+        let graph = make_test_graph();
+        let report = dispatch(
+            "IntelReport.build",
+            vec![
+                Value::String("STIX Report".into()),
+                graph,
+                Value::Array(vec![Value::String("Critical finding".into())]),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        let stix = dispatch_method(&report, "export", vec![Value::String("stix".into())])
+            .unwrap()
+            .unwrap();
+        if let Value::String(json) = &stix {
+            let parsed: serde_json::Value = serde_json::from_str(json).unwrap();
+            assert_eq!(parsed["type"], "bundle");
+            let objects = parsed["objects"].as_array().unwrap();
+            // Should have: 2 nodes + 1 edge + 1 report SDO = 4 objects
+            assert!(objects.len() >= 3, "STIX bundle should have at least 3 objects (2 nodes + 1 edge), got {}", objects.len());
+            // Check that a report SDO exists
+            let has_report = objects.iter().any(|o| o["type"] == "report");
+            assert!(has_report, "STIX bundle should contain a report SDO");
+        } else {
+            panic!("expected String from export stix");
+        }
+    }
+
+    #[test]
+    fn test_intel_report_export_markdown() {
+        let graph = make_test_graph();
+        let report = dispatch(
+            "IntelReport.build",
+            vec![
+                Value::String("MD Report".into()),
+                graph,
+                Value::Array(vec![Value::String("Finding A".into()), Value::String("Finding B".into())]),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        let md = dispatch_method(&report, "export", vec![Value::String("markdown".into())])
+            .unwrap()
+            .unwrap();
+        if let Value::String(text) = &md {
+            assert!(text.contains("# MD Report"), "should contain title heading");
+            assert!(text.contains("Finding A"), "should contain finding");
+            assert!(text.contains("Finding B"), "should contain finding");
+            assert!(text.contains("Entities"), "should have entities section");
+            assert!(text.contains("malware.com"), "should list entity names");
+        } else {
+            panic!("expected String from export markdown");
+        }
+    }
+
+    #[test]
+    fn test_intel_report_export_html() {
+        let graph = make_test_graph();
+        let report = dispatch(
+            "IntelReport.build",
+            vec![
+                Value::String("HTML Report".into()),
+                graph,
+                Value::Array(vec![Value::String("Finding X".into())]),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        let html = dispatch_method(&report, "export", vec![Value::String("html".into())])
+            .unwrap()
+            .unwrap();
+        if let Value::String(text) = &html {
+            assert!(text.contains("<html>"), "should contain html tag");
+            assert!(text.contains("</html>"), "should close html tag");
+            assert!(text.contains("HTML Report"), "should contain title");
+            assert!(text.contains("Finding X"), "should contain finding");
+        } else {
+            panic!("expected String from export html");
+        }
+    }
+
+    #[test]
+    fn test_intel_report_add_finding() {
+        let graph = make_test_graph();
+        let report = dispatch(
+            "IntelReport.build",
+            vec![
+                Value::String("Add Finding Test".into()),
+                graph,
+                Value::Array(vec![]),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        let updated = dispatch_method(
+            &report,
+            "add_finding",
+            vec![
+                Value::String("New critical finding".into()),
+                Value::String("A".into()),
+                Value::Int(1),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        if let Value::Struct { fields, .. } = &updated {
+            let findings = fields.iter().find(|(k, _)| k == "findings").unwrap();
+            if let Value::Array(arr) = &findings.1 {
+                assert_eq!(arr.len(), 1, "should have 1 finding after add_finding");
+                if let Value::Struct { name, fields: ff } = &arr[0] {
+                    assert_eq!(name, "Finding");
+                    assert!(ff.iter().any(|(k, _)| k == "text"));
+                    assert!(ff.iter().any(|(k, _)| k == "confidence"));
+                }
+            } else {
+                panic!("findings should be an array");
             }
         }
     }
