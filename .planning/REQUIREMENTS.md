@@ -5,7 +5,7 @@
 
 ## v0.4 Requirements
 
-Requirements for v0.4 release. 111 features across 17 domains. Each maps to roadmap phases.
+Requirements for v0.4 release. 325 features across 37 domains. Each maps to roadmap phases.
 
 ### Binary Hardening (HARDEN)
 
@@ -116,61 +116,338 @@ Requirements for v0.4 release. 111 features across 17 domains. Each maps to road
 
 ### Post-Quantum Cryptography Extended (PQC)
 
-- [ ] **PQC-01**: SLH-DSA (SPHINCS+) stateless hash-based digital signatures -- NIST FIPS 205, zero state management, conservative security assumption (hash functions only)
-- [ ] **PQC-02**: FALCON lattice-based signatures -- compact signatures (666 bytes at NIST Level 1), NTRU lattice hardness, ideal for bandwidth-constrained environments
-- [ ] **PQC-03**: FrodoKEM conservative lattice KEM -- plain LWE (no ring/module structure), highest confidence post-quantum KEM for paranoid security profiles
-- [ ] **PQC-04**: Classic McEliece code-based KEM -- 40+ years of cryptanalysis, largest keys (~1MB) but highest PQC confidence, NIST Round 4 finalist
-- [ ] **PQC-05**: Hybrid PQC+classical key exchange modes -- `KeyExchange.hybrid(.ml_kem_768, .x25519)` combining PQC and classical in a single handshake for defense-in-depth
+- [ ] **PQC-01**: SLH-DSA (SPHINCS+) stateless hash-based digital signatures -- NIST FIPS 205
+- [ ] **PQC-02**: FALCON lattice-based signatures -- compact signatures (666 bytes at NIST Level 1)
+- [ ] **PQC-03**: FrodoKEM conservative lattice KEM -- plain LWE, highest confidence PQC KEM
+- [ ] **PQC-04**: Classic McEliece code-based KEM -- 40+ years of cryptanalysis, NIST Round 4 finalist
+- [ ] **PQC-05**: Hybrid PQC+classical key exchange modes -- `KeyExchange.hybrid(.ml_kem_768, .x25519)`
 
 ### Threshold & Group Signatures (TSIG)
 
-- [ ] **TSIG-01**: FROST threshold Schnorr signatures -- t-of-n distributed signing where no single party holds the full key, DKG (distributed key generation) included
-- [ ] **TSIG-02**: Blind signatures -- signer signs a message without seeing its content, essential for anonymous credentials and e-voting
-- [ ] **TSIG-03**: Ring signatures -- sign on behalf of an ad-hoc group without revealing which member signed, Monero-style anonymity
-- [ ] **TSIG-04**: Group signatures with revocation -- sign as a group member with group manager able to reveal signer identity if needed, corporate/institutional use
-- [ ] **TSIG-05**: BLS signatures with pairing-based cryptography infrastructure -- aggregatable signatures (N signatures → 1), threshold-friendly, used in Ethereum 2.0
-- [ ] **TSIG-06**: Multi-signatures (MuSig2) -- aggregated Schnorr multi-party signatures producing a single standard signature, Bitcoin Taproot compatible
+- [ ] **TSIG-01**: FROST threshold Schnorr signatures -- t-of-n distributed signing with DKG
+- [ ] **TSIG-02**: Blind signatures -- signer signs without seeing content
+- [ ] **TSIG-03**: Ring signatures -- sign on behalf of ad-hoc group without revealing which member
+- [ ] **TSIG-04**: Group signatures with revocation -- group manager can reveal signer identity
+- [ ] **TSIG-05**: BLS signatures with pairing-based cryptography -- aggregatable (N -> 1)
+- [ ] **TSIG-06**: Multi-signatures (MuSig2) -- aggregated Schnorr multi-party signatures
 
 ### Cryptographic Protocols (CPROT)
 
-- [ ] **CPROT-01**: Noise Framework protocol suite -- `NoiseSession.handshake(.XX)` / `.IK` / `.NK` for authenticated key exchange, used by WireGuard, Lightning, WhatsApp
-- [ ] **CPROT-02**: Signal Protocol -- Double Ratchet algorithm + X3DH key agreement for forward-secret, future-secret end-to-end encrypted messaging
-- [ ] **CPROT-03**: OPAQUE asymmetric PAKE -- password-authenticated key exchange where server never sees the password (not even during registration), strongest PAKE
-- [ ] **CPROT-04**: SRP-6a (Secure Remote Password) -- zero-knowledge password proof, server stores verifier not password, RFC 5054 TLS integration
-- [ ] **CPROT-05**: SPAKE2 / CPace balanced PAKE -- symmetric password-authenticated key exchange for peer-to-peer authentication without PKI
+- [ ] **CPROT-01**: Noise Framework protocol suite -- `.XX` / `.IK` / `.NK` authenticated key exchange
+- [ ] **CPROT-02**: Signal Protocol -- Double Ratchet + X3DH for E2E encrypted messaging
+- [ ] **CPROT-03**: OPAQUE asymmetric PAKE -- server never sees password
+- [ ] **CPROT-04**: SRP-6a -- zero-knowledge password proof, RFC 5054
+- [ ] **CPROT-05**: SPAKE2 / CPace balanced PAKE -- peer-to-peer password auth without PKI
 
 ### Advanced Cryptographic Primitives (APRIM)
 
-- [ ] **APRIM-01**: VRF (Verifiable Random Function) -- `vrf.prove(secret_key, input)` produces verifiable pseudorandom output, used in blockchain consensus and DNS privacy
-- [ ] **APRIM-02**: Bulletproofs range proofs -- zero-knowledge range proofs without trusted setup, prove a value lies in [0, 2^n) without revealing it, used in Monero/Mimblewimble
-- [ ] **APRIM-03**: Searchable symmetric encryption (SSE) -- `encrypted_index.search(token)` queries encrypted data without decryption, privacy-preserving database queries
-- [ ] **APRIM-04**: Format-preserving encryption (FPE FF1/FF3-1) -- `"4111-1111-1111-1111".encrypt_fpe(key)` produces ciphertext in same format (still looks like a credit card number)
-- [ ] **APRIM-05**: Anonymous credentials (Idemix/U-Prove style) -- prove attributes about yourself (age > 18, is_employee) without revealing identity, selective disclosure
-- [ ] **APRIM-06**: Oblivious transfer (1-of-N OT) -- sender has N messages, receiver gets exactly one without sender learning which, foundational MPC primitive
+- [ ] **APRIM-01**: VRF (Verifiable Random Function) -- verifiable pseudorandom output
+- [ ] **APRIM-02**: Bulletproofs range proofs -- ZK range proofs without trusted setup
+- [ ] **APRIM-03**: Searchable symmetric encryption (SSE) -- query encrypted data without decryption
+- [ ] **APRIM-04**: Format-preserving encryption (FPE FF1/FF3-1) -- ciphertext preserves format
+- [ ] **APRIM-05**: Anonymous credentials (Idemix/U-Prove) -- selective attribute disclosure
+- [ ] **APRIM-06**: Oblivious transfer (1-of-N OT) -- foundational MPC primitive
 
 ### Key Infrastructure (KINF)
 
-- [ ] **KINF-01**: HSM integration via PKCS#11 -- `Hsm.connect(slot)` for hardware security module operations, key generation/signing/encryption never leaves hardware
-- [ ] **KINF-02**: Key wrapping (AES-KW / AES-KWP) -- `master_key.wrap(data_key)` for secure key-encryption-key hierarchy, NIST SP 800-38F compliant
-- [ ] **KINF-03**: HKDF key derivation -- `Hkdf.derive(ikm, salt, info, length)` extract-and-expand key derivation, RFC 5869, foundation for all protocol key schedules
-- [ ] **KINF-04**: X.509 certificate operations -- `Cert.generate(subject, issuer_key)`, `.verify_chain(trust_anchors)`, `.check_revocation(.ocsp)` for full PKI lifecycle
-- [ ] **KINF-05**: PASETO (Platform-Agnostic Security Tokens) -- `Paseto.v4_local(key, payload)` / `.v4_public(key, payload)` as secure JWT alternative with versioned protocols
+- [ ] **KINF-01**: HSM integration via PKCS#11 -- key operations never leave hardware
+- [ ] **KINF-02**: Key wrapping (AES-KW / AES-KWP) -- NIST SP 800-38F compliant
+- [ ] **KINF-03**: HKDF key derivation -- RFC 5869 extract-and-expand
+- [ ] **KINF-04**: X.509 certificate operations -- generate, verify chain, check revocation
+- [ ] **KINF-05**: PASETO v4 tokens -- secure JWT alternative with versioned protocols
 
 ### Privacy-Enhancing Cryptography (PCRYP)
 
-- [ ] **PCRYP-01**: Private Set Intersection (PSI) -- two parties compute intersection of their sets without revealing non-intersecting elements, contact discovery use case
-- [ ] **PCRYP-02**: OPRF (Oblivious Pseudo-Random Function) -- `oprf.evaluate(server_key, client_input)` where server learns nothing about input, client learns nothing about key
-- [ ] **PCRYP-03**: Shamir secret sharing -- `Secret.split(threshold: 3, shares: 5)` splits secret into N shares where any T can reconstruct, information-theoretically secure
-- [ ] **PCRYP-04**: Distributed key generation (DKG) -- `Dkg.run(participants, threshold)` generates shared public key where no single party knows the private key
+- [ ] **PCRYP-01**: Private Set Intersection (PSI) -- compute intersection without revealing non-intersecting elements
+- [ ] **PCRYP-02**: OPRF -- server learns nothing about input, client learns nothing about key
+- [ ] **PCRYP-03**: Shamir secret sharing -- t-of-n threshold reconstruction
+- [ ] **PCRYP-04**: Distributed key generation (DKG) -- no single party knows private key
 
 ### Symmetric Cryptography Extended (SYM)
 
-- [ ] **SYM-01**: AES-GCM-SIV nonce-misuse resistant AEAD -- `data.encrypt(algo: .aes_gcm_siv)` safe even if nonce is accidentally reused, RFC 8452
-- [ ] **SYM-02**: AEGIS-128L / AEGIS-256 hardware-accelerated AEAD -- AES-NI native, 2-4x faster than AES-GCM, IETF draft standard, ideal for high-throughput encryption
-- [ ] **SYM-03**: XChaCha20-Poly1305 extended nonce AEAD -- 192-bit nonce (safe for random generation), `data.encrypt(algo: .xchacha20)` for large-scale encryption without nonce management
-- [ ] **SYM-04**: SHA-3 derived constructions -- KMAC (keyed MAC), TupleHash (structured data hashing), ParallelHash (parallelizable hashing), all from NIST SP 800-185
-- [ ] **SYM-05**: SipHash for hash table protection -- `data.hash(algo: .siphash)` short-input PRF resistant to hash-flooding DoS attacks, used in Rust's HashMap
-- [ ] **SYM-06**: Poly1305 standalone MAC and GMAC -- `data.mac(key, algo: .poly1305)` one-time authenticator, Carter-Wegman universal hashing
+- [ ] **SYM-01**: AES-GCM-SIV nonce-misuse resistant AEAD -- RFC 8452
+- [ ] **SYM-02**: AEGIS-128L / AEGIS-256 hardware-accelerated AEAD -- 2-4x faster than AES-GCM
+- [ ] **SYM-03**: XChaCha20-Poly1305 extended nonce AEAD -- 192-bit nonce
+- [ ] **SYM-04**: SHA-3 derived constructions -- KMAC, TupleHash, ParallelHash (NIST SP 800-185)
+- [ ] **SYM-05**: SipHash for hash table protection -- hash-flooding DoS resistant
+- [ ] **SYM-06**: Poly1305 standalone MAC and GMAC -- Carter-Wegman universal hashing
+
+### Digital Forensics (FORS)
+
+- [ ] **FORS-01**: `EvidenceChain<T>` type -- cryptographically linked chain of custody with hash-chained evidence records, timestamps, and handler identity
+- [ ] **FORS-02**: `MemoryDump.parse(bytes)` -- process memory forensics with string extraction, heap analysis, PE/ELF header detection, and entropy-based encrypted region identification
+- [ ] **FORS-03**: `DiskImage.mount(path)` -- forensic disk image mounting (E01/raw/VHD) with filesystem timeline reconstruction and deleted file recovery
+- [ ] **FORS-04**: `FileCarver.scan(image, signatures)` -- signature-based file carving from disk images with JPEG, PDF, ZIP, Office, and custom magic byte patterns
+- [ ] **FORS-05**: `NetworkCapture.reconstruct(pcap)` -- PCAP session reconstruction with TCP stream reassembly, protocol dissection (HTTP/DNS/TLS), and artifact extraction
+- [ ] **FORS-06**: `VolatileData.collect()` -- live system volatile data collection (processes, connections, files, modules) with forensic soundness guarantees
+- [ ] **FORS-07**: `Timeline.build(sources: [])` -- unified forensic timeline from multiple evidence sources with Plaso-compatible output
+- [ ] **FORS-08**: `Registry.parse(hive_path)` -- Windows registry hive parsing with key/value extraction, deleted key recovery, and timestamp analysis
+- [ ] **FORS-09**: `BrowserForensics.extract(profile_path)` -- browser artifact extraction (history, cookies, downloads, cache, passwords, bookmarks) across Chrome/Firefox/Edge
+- [ ] **FORS-10**: `HashSet.match(evidence, known_db)` -- NSRL/custom hash set matching for known file identification and forensic triage
+- [ ] **FORS-11**: `ArtifactParser.parse(path, type: .evtx)` -- parsers for Windows Event Logs, prefetch files, jump lists, shellbags, and OS artifacts
+- [ ] **FORS-12**: `ForensicReport.generate(case)` -- automated forensic report with evidence inventory, timeline visualization, findings, and chain-of-custody documentation
+
+### Incident Response (IR)
+
+- [ ] **IR-01**: `Playbook.compile(steps)` -- SOAR-style playbooks that compile to verified executables with typed inputs/outputs and rollback
+- [ ] **IR-02**: `Alert.triage(source, rules)` -- automated alert triage with severity scoring, deduplication, correlation, and false positive suppression
+- [ ] **IR-03**: `IOCScanner.scan(host, indicators)` -- host-based IOC scanning across filesystem, registry, network connections, and scheduled tasks
+- [ ] **IR-04**: `ContainmentAction.isolate(target, scope)` -- typed containment (network isolation, account disable, process kill) with approval workflows and audit logging
+- [ ] **IR-05**: `IncidentTimeline.build(events)` -- incident timeline from heterogeneous log sources with MITRE ATT&CK technique mapping
+- [ ] **IR-06**: `ThreatHunt.query(hypothesis, data_sources)` -- hypothesis-driven threat hunting with structured query execution across SIEM data
+- [ ] **IR-07**: `MalwareQuarantine.contain(sample, sandbox)` -- safe malware handling with automatic sandbox detonation and behavioral report generation
+- [ ] **IR-08**: `RecoveryPlan.execute(steps)` -- typed recovery with verification gates, rollback checkpoints, and service health monitoring
+- [ ] **IR-09**: `LessonsLearned.compile(incident)` -- post-incident review with root cause analysis, timeline, impact assessment, and remediation tracking
+- [ ] **IR-10**: `StixBundle.ingest(feed_url)` / `.export()` -- STIX 2.1 bundle import/export with TAXII server integration
+- [ ] **IR-11**: `MitreMapping.classify(technique_id)` -- MITRE ATT&CK mapping with tactic/technique/sub-technique classification and detection coverage
+- [ ] **IR-12**: `EscalationPolicy.define(severity_matrix)` -- typed escalation with notification chains, SLA tracking, and automatic timeout escalation
+- [ ] **IR-13**: `ForensicImage.acquire(target, method: .live)` -- remote forensic acquisition (live/dead) with hash verification and bandwidth-aware transfer
+- [ ] **IR-14**: `YaraRule.compile(source)` / `.scan(target)` -- YARA rule compilation and scanning as language primitives with typed match results
+- [ ] **IR-15**: `SigmaRule.compile(yaml)` / `.search(logs)` -- Sigma detection rule compilation with backend-agnostic query generation
+
+### Malware Analysis (MALW)
+
+- [ ] **MALW-01**: `PEFile.parse(bytes)` / `ELFFile.parse(bytes)` / `MachO.parse(bytes)` -- binary format parsing with section/header/import/export extraction as typed structs
+- [ ] **MALW-02**: `Disassembler.linear(bytes, arch)` / `.recursive(bytes, entry)` -- disassembly for x86/x64/ARM with instruction-level typed results
+- [ ] **MALW-03**: `ControlFlowGraph.build(instructions)` -- CFG construction with basic block identification, dominance tree, and loop detection
+- [ ] **MALW-04**: `SyscallTrace.monitor(process)` -- system call tracing with argument capture, return value logging, and behavioral pattern detection
+- [ ] **MALW-05**: `StringExtractor.scan(bytes, min_len: 4)` -- multi-encoding string extraction (ASCII/UTF-8/UTF-16/Base64) with entropy scoring and IOC matching
+- [ ] **MALW-06**: `UnpackEngine.detect_packer(sample)` / `.unpack(sample)` -- packer detection (UPX, Themida, VMProtect) and automated unpacking with OEP recovery
+- [ ] **MALW-07**: `BehaviorReport.generate(trace)` -- behavioral analysis from syscall/API traces with MITRE ATT&CK mapping
+- [ ] **MALW-08**: `Sandbox.detonate(sample, timeout, config)` -- isolated malware detonation with configurable environment and comprehensive behavior capture
+- [ ] **MALW-09**: `Entropy.calculate(bytes, block_size)` -- block-level entropy for detecting encrypted/compressed/packed regions
+- [ ] **MALW-10**: `ImportHasher.imphash(pe)` / `.ssdeep(bytes)` -- similarity hashing (imphash, ssdeep, tlsh) for malware family clustering
+
+### Reverse Engineering (RENG)
+
+- [ ] **RENG-01**: `Decompiler.lift(binary, arch)` -- binary-to-pseudocode with type recovery, variable naming, and control flow reconstruction
+- [ ] **RENG-02**: `SymbolResolver.resolve(binary, sources)` -- symbol resolution from DWARF/PDB, export tables, and FLIRT-style signature matching
+- [ ] **RENG-03**: `PatchEngine.patch(binary, address, bytes)` / `.hook(binary, target, detour)` -- binary patching and function hooking
+- [ ] **RENG-04**: `TypeRecovery.analyze(binary)` -- struct layout, vtable identification, and calling convention detection from binary analysis
+- [ ] **RENG-05**: `CrossReference.build(binary)` -- xref database for functions, data, strings with forward/backward reference tracking
+- [ ] **RENG-06**: `Emulator.run(binary, arch, hooks)` -- lightweight binary emulation with instruction hooks, memory mapping, and register inspection
+- [ ] **RENG-07**: `DiffEngine.compare(binary_a, binary_b)` -- binary diffing with function matching and semantic similarity scoring
+- [ ] **RENG-08**: `ProtocolReverse.capture(traffic)` / `.infer_schema()` -- protocol RE from traffic with field boundary detection and state machine inference
+
+### Threat Hunting (THUNT)
+
+- [ ] **THUNT-01**: `HuntHypothesis.define(description, techniques, data_sources)` -- structured hypothesis with testable conditions and required data sources
+- [ ] **THUNT-02**: `LogQuery.search(source, filter, timerange)` -- unified log search across heterogeneous sources with normalized output
+- [ ] **THUNT-03**: `AnomalyDetector.baseline(data)` / `.detect(new_data)` -- statistical anomaly detection using z-score/IQR methods
+- [ ] **THUNT-04**: `BehaviorChain.detect(events, pattern)` -- multi-event behavior chain detection with temporal ordering constraints
+- [ ] **THUNT-05**: `ThreatModel.stride(system)` / `.attack_tree(goal)` -- STRIDE threat modeling and attack tree generation
+- [ ] **THUNT-06**: `HuntNotebook.create(hypothesis)` -- interactive hunt notebook with embedded queries, visualizations, and evidence linking
+- [ ] **THUNT-07**: `AttackSimulator.emulate(technique, target)` -- ATT&CK technique emulation for detection validation with safety constraints
+- [ ] **THUNT-08**: `DetectionRule.generate(behavior)` -- automated detection rule generation (Sigma/YARA/Snort) from malicious behavior
+- [ ] **THUNT-09**: `ThreatFeed.aggregate(sources)` -- multi-source threat intel aggregation with deduplication, confidence scoring, and staleness tracking
+- [ ] **THUNT-10**: `HuntReport.compile(findings)` -- structured hunt report with hypothesis, methodology, findings, and recommended detections
+
+### SAST & Taint Analysis (SAST)
+
+- [ ] **SAST-01**: `Source<T>` / `Sink<T>` type qualifiers -- compiler tracks untrusted data flow to sensitive sinks, flags unvalidated paths as compile errors
+- [ ] **SAST-02**: `@sanitizer` annotation marks functions as taint-breaking sanitization points converting `Source<T>` to safe `T`
+- [ ] **SAST-03**: `TaintTracker.analyze(function)` -- interprocedural taint analysis with call graph construction and context sensitivity
+- [ ] **SAST-04**: `SqlInjection.check(query)` -- compile-time SQL injection detection; string concatenation into SQL is a type error
+- [ ] **SAST-05**: `XssCheck.validate(output)` -- compile-time XSS prevention; `Source<String>` cannot enter HTML without `@sanitizer`
+- [ ] **SAST-06**: `CmdInjection.check(command)` -- compile-time command injection detection; `Source<String>` cannot reach `process.exec()`
+- [ ] **SAST-07**: `PathTraversal.check(path)` -- compile-time path traversal detection; `Source<String>` cannot be used as filesystem path
+- [ ] **SAST-08**: `DeserializationCheck.validate(input)` -- unsafe deserialization detection; untrusted bytes require schema validation
+- [ ] **SAST-09**: `nixe sast` CLI command -- full SAST suite with SARIF output for CI/CD integration
+- [ ] **SAST-10**: `@trusted_boundary` annotation marks taint analysis reset points with security contract documentation
+- [ ] **SAST-11**: `SecretDetector.scan(source)` -- compile-time hardcoded secret detection via pattern matching and entropy analysis
+- [ ] **SAST-12**: `DependencyAudit.check(lockfile)` -- transitive dependency vulnerability scanning against CVE/NVD with exploitability scoring
+
+### Container Security (CNTR)
+
+- [ ] **CNTR-01**: `ContainerImage.scan(reference)` -- image vulnerability scanning with layer-by-layer analysis and CVE matching
+- [ ] **CNTR-02**: `Dockerfile.lint(path)` -- Dockerfile security linting (no root, minimal base, no secrets in build args)
+- [ ] **CNTR-03**: `OciPolicy.enforce(image, policy)` -- container admission policies that compile to binary validators for K8s webhooks
+- [ ] **CNTR-04**: `RuntimeMonitor.watch(container_id)` -- runtime behavior monitoring with syscall filtering and network auditing
+- [ ] **CNTR-05**: `SeccompProfile.generate(binary)` -- automatic seccomp profile from binary analysis
+- [ ] **CNTR-06**: `ImageSbom.generate(reference)` -- container SBOM with OS packages, app deps, and base image lineage
+- [ ] **CNTR-07**: `SupplyChainVerify.check(image, policy)` -- Sigstore/cosign verification and SLSA attestation for images
+- [ ] **CNTR-08**: `NetworkPolicy.generate(pod_spec)` -- K8s NetworkPolicy generation with least-privilege rules
+- [ ] **CNTR-09**: `SecretManager.inject(container, secrets)` -- secure secret injection with rotation support
+- [ ] **CNTR-10**: `RegistryScanner.audit(registry_url)` -- registry security audit (access, signing, vuln status, stale images)
+
+### Cloud-Native Security (CLOUD)
+
+- [ ] **CLOUD-01**: `IacScanner.check(path, framework)` -- IaC scanning for Terraform/CloudFormation/Pulumi misconfigurations
+- [ ] **CLOUD-02**: `CloudPolicy.enforce(provider, rules)` -- cloud policy enforcement across AWS/Azure/GCP with drift detection
+- [ ] **CLOUD-03**: `IdentityAudit.analyze(provider)` -- IAM audit with privilege escalation path detection and least-privilege recommendations
+- [ ] **CLOUD-04**: `StorageScan.check(bucket)` -- cloud storage audit (public access, encryption, versioning, logging)
+- [ ] **CLOUD-05**: `ServiceMesh.verify(config)` -- service mesh security validation (mTLS, authz policies, traffic encryption)
+- [ ] **CLOUD-06**: `CloudTrail.analyze(logs)` -- cloud audit log analysis with anomaly detection and compliance reporting
+- [ ] **CLOUD-07**: `KubeAudit.scan(cluster)` -- K8s cluster security audit (RBAC, pod security, network policies, secrets)
+- [ ] **CLOUD-08**: `ServerlessGuard.check(function)` -- serverless security (IAM, event injection, cold start timing, deps)
+- [ ] **CLOUD-09**: `MultiCloudPolicy.unify(providers)` -- unified multi-cloud policy with normalized compliance reporting
+- [ ] **CLOUD-10**: `CostSecurity.analyze(usage)` -- cost anomaly detection for cryptomining or resource abuse
+
+### DevSecOps Pipeline (DEVSEC)
+
+- [ ] **DEVSEC-01**: `Pipeline.define(stages)` -- security pipeline with typed stages and dependency resolution
+- [ ] **DEVSEC-02**: `SecurityGate.enforce(criteria)` -- deployment gates blocking on vulnerability/compliance thresholds
+- [ ] **DEVSEC-03**: `SbomGenerator.create(project)` -- CycloneDX/SPDX SBOM covering source deps, build tools, and runtime
+- [ ] **DEVSEC-04**: `SecretScanner.precommit(diff)` -- pre-commit secret detection with patterns and allowlists
+- [ ] **DEVSEC-05**: `VulnTracker.correlate(scan_results)` -- vulnerability correlation with deduplication, prioritization, and SLA tracking
+- [ ] **DEVSEC-06**: `ComplianceCheck.continuous(standard, codebase)` -- continuous compliance monitoring (CIS, NIST 800-53, OWASP)
+- [ ] **DEVSEC-07**: `PolicyAsCode.compile(rules)` -- security policies to binary validators with sub-ms evaluation
+- [ ] **DEVSEC-08**: `ThreatModelSync.update(architecture, code_changes)` -- automated threat model updates from code changes
+- [ ] **DEVSEC-09**: `SecurityMetrics.dashboard(project)` -- MTTR, vulnerability density, scan coverage, SLA compliance metrics
+- [ ] **DEVSEC-10**: `ReleaseVerify.attest(binary, checks)` -- cryptographic release attestation
+- [ ] **DEVSEC-11**: `InfraTest.security(environment)` -- automated infrastructure penetration testing
+- [ ] **DEVSEC-12**: `ChangeRisk.score(diff)` -- code change risk scoring by file sensitivity and test coverage
+
+### API Security (APISEC)
+
+- [ ] **APISEC-01**: `ApiSchema.validate(spec)` -- OpenAPI/GraphQL security validation (auth, rate limits, input validation)
+- [ ] **APISEC-02**: `RateLimit.enforce(endpoint, policy)` -- typed rate limiting (fixed/sliding/token bucket) per-client and per-endpoint
+- [ ] **APISEC-03**: `InputValidator.schema(type)` -- compile-time input validation schema from Nixe structs
+- [ ] **APISEC-04**: `AuthzPolicy.enforce(endpoint, rules)` -- RBAC/ABAC/ReBAC authorization with policy caching
+- [ ] **APISEC-05**: `ApiFuzzer.test(spec, endpoint)` -- schema-aware API fuzzing with BOLA/IDOR detection
+- [ ] **APISEC-06**: `GraphqlGuard.check(query, policy)` -- GraphQL depth/complexity limiting and field-level authz
+- [ ] **APISEC-07**: `ApiInventory.discover(codebase)` -- automatic API discovery with shadow API detection
+- [ ] **APISEC-08**: `JwtValidator.verify(token, policy)` -- JWT validation with algorithm confusion prevention
+
+### Observability & Telemetry (OTEL)
+
+- [ ] **OTEL-01**: `Span.start(name, attributes)` / `.end()` -- OpenTelemetry distributed tracing with automatic context propagation
+- [ ] **OTEL-02**: `Metric.counter(name)` / `.histogram(name)` / `.gauge(name)` -- typed metric instruments with cardinality management
+- [ ] **OTEL-03**: `Log.structured(level, message, fields)` -- structured logging with trace context injection and privacy-aware redaction
+- [ ] **OTEL-04**: `Exporter.otlp(endpoint)` / `.prometheus()` / `.jaeger()` -- telemetry export with batching and retry
+- [ ] **OTEL-05**: `AlertRule.define(metric, condition, action)` -- typed alert rules with suppression, grouping, and routing
+- [ ] **OTEL-06**: `SLI.define(metric, threshold)` / `SLO.track(sli, target)` -- SLI/SLO with error budget and burn rate alerting
+- [ ] **OTEL-07**: `AnomalyDetect.monitor(metric, model)` -- real-time anomaly detection (z-score, MAD, Holt-Winters)
+- [ ] **OTEL-08**: `TraceSampler.configure(strategy)` -- intelligent trace sampling (head/tail, priority, rate-limiting)
+- [ ] **OTEL-09**: `CorrelationEngine.link(traces, metrics, logs)` -- automatic signal correlation by shared context
+- [ ] **OTEL-10**: `HealthCheck.define(service, checks)` -- typed health checks with dependency mapping and circuit breaking
+
+### AI/ML Security (AIML)
+
+- [ ] **AIML-01**: `UntrustedPrompt<T>` type -- prompt injection is a type error; requires `@prompt_sanitizer` processing
+- [ ] **AIML-02**: `ModelProvenance.track(model, training_data, pipeline)` -- cryptographic model lineage from training to deployment
+- [ ] **AIML-03**: `BiasDetector.audit(model, dataset, protected_attrs)` -- disparate impact analysis across protected attributes
+- [ ] **AIML-04**: `FairnessConstraint<T>` -- compile-time fairness enforcement (demographic parity, equalized odds)
+- [ ] **AIML-05**: `ModelCard.generate(model, evaluations)` -- automated model cards with use, limitations, and ethics
+- [ ] **AIML-06**: `AdversarialTest.fuzz(model, inputs)` -- adversarial input generation with perturbation bounds
+- [ ] **AIML-07**: `ExplainabilityReport.generate(model, prediction)` -- SHAP/LIME-style feature attribution and counterfactuals
+- [ ] **AIML-08**: `DataPoisonDetect.scan(dataset)` -- training data poisoning detection with outlier and backdoor analysis
+- [ ] **AIML-09**: `ModelEncrypt.protect(model, key)` -- model IP protection with encrypted inference and watermarking
+- [ ] **AIML-10**: `PromptGuard.filter(input, policy)` -- jailbreak detection, content policy, and PII redaction
+- [ ] **AIML-11**: `InferenceAudit.log(model, input, output)` -- auditable inference logging with latency and cost tracking
+- [ ] **AIML-12**: `ModelRegistry.publish(model, metadata)` -- model registry with versioning, A/B testing, and rollback
+
+### Hardware Security (HWSEC)
+
+- [ ] **HWSEC-01**: `Tpm.quote(pcr_selection)` / `.seal(data, policy)` / `.unseal(sealed)` -- TPM 2.0 attestation and sealed storage
+- [ ] **HWSEC-02**: `Fido2.register(origin, user)` / `.authenticate(origin, challenge)` -- FIDO2/WebAuthn passwordless auth
+- [ ] **HWSEC-03**: `Hsm.generate_key(algo, attrs)` / `.sign(key_handle, data)` -- HSM via PKCS#11, keys never leave hardware
+- [ ] **HWSEC-04**: `Tee.enclave(code_block)` -- SGX/TDX/SEV-SNP trusted execution with attestation
+- [ ] **HWSEC-05**: `SecureBoot.verify(chain)` -- firmware-to-OS boot chain verification
+- [ ] **HWSEC-06**: `SideChannel.mitigate(function, level)` -- cache timing, power analysis, EM emanation mitigation
+- [ ] **HWSEC-07**: `PhysicalToken.bind(device)` -- hardware token binding with anti-cloning verification
+- [ ] **HWSEC-08**: `MemoryEncrypt.enable(region)` -- AMD SME/SEV, Intel TME/MKTME memory encryption
+- [ ] **HWSEC-09**: `FirmwareUpdate.verify(image, signature)` -- secure firmware update with rollback protection
+- [ ] **HWSEC-10**: `HardwareRng.read(bytes)` -- RDRAND/RDSEED access with health monitoring and entropy assessment
+
+### Safety-Critical Systems (SAFETY)
+
+- [ ] **SAFETY-01**: `SIL<N>` type (N=1..4) -- IEC 61508 safety integrity level; higher SIL cannot depend on lower without explicit downgrade
+- [ ] **SAFETY-02**: `ASIL<Level>` type (A/B/C/D) -- ISO 26262 automotive safety with decomposition rules
+- [ ] **SAFETY-03**: `Redundancy.vote(channels, strategy: .tmr)` -- N-modular redundancy (TMR, 2oo3, weighted) as language primitives
+- [ ] **SAFETY-04**: `Watchdog.configure(timeout, action)` -- watchdog timer with deadlock detection
+- [ ] **SAFETY-05**: `StateMachine.define(states, transitions)` -- verified state machines with exhaustive transitions and deadlock/livelock detection
+- [ ] **SAFETY-06**: `FailSafe.define(condition, safe_state)` -- automatic safe state transitions on error
+- [ ] **SAFETY-07**: `SafetyCase.generate(system)` -- automated safety case generation (GSN notation)
+- [ ] **SAFETY-08**: `WCET.analyze(function)` -- worst-case execution time analysis for real-time constraints
+
+### Embedded/IoT Security (IOT)
+
+- [ ] **IOT-01**: `FirmwareSigner.sign(image, key)` / `FirmwareVerify.check(image, cert)` -- firmware signing with anti-rollback
+- [ ] **IOT-02**: `SecureOta.update(device, image)` -- secure OTA with delta updates, integrity verification, and auto-rollback
+- [ ] **IOT-03**: `DeviceIdentity.provision(device, cert)` -- X.509 device identity with automated renewal and revocation
+- [ ] **IOT-04**: `LightweightCrypto.encrypt(data, algo: .ascon)` -- ASCON/PHOTON/GIFT for resource-constrained devices
+- [ ] **IOT-05**: `ProtocolFuzzer.test(target, protocol: .mqtt)` -- MQTT/CoAP/Zigbee/BLE fuzzing with crash detection
+- [ ] **IOT-06**: `DeviceAttestation.verify(device, evidence)` -- remote attestation with software measurement and trust scoring
+- [ ] **IOT-07**: `EdgeCompute.secure(function, constraints)` -- secure edge computation with resource budgeting and result attestation
+
+### Quantum-Safe Infrastructure (QSAFE)
+
+- [ ] **QSAFE-01**: `CryptoAgility.migrate(old, new)` -- crypto agility with compile-time deprecation and automated migration
+- [ ] **QSAFE-02**: `HarvestGuard.protect(data, shelf_life)` -- harvest-now-decrypt-later protection with quantum-safe re-encryption
+- [ ] **QSAFE-03**: `QuantumKeyDistribution.session(endpoint)` -- QKD integration with classical fallback
+- [ ] **QSAFE-04**: `PqcMigration.audit(codebase)` -- classical crypto audit with replacement recommendations
+- [ ] **QSAFE-05**: `HybridCert.generate(classical, pqc)` -- dual-key X.509 certificates for transition compatibility
+- [ ] **QSAFE-06**: `CryptoInventory.scan(project)` -- algorithm inventory with NIST deprecation timeline mapping
+- [ ] **QSAFE-07**: `QuantumRandom.generate(bytes)` -- QRNG hardware/cloud integration with CSPRNG fallback
+- [ ] **QSAFE-08**: `PqcBenchmark.compare(algorithms, workload)` -- PQC benchmarking (key size, sig size, throughput)
+- [ ] **QSAFE-09**: `CryptoPolicy.enforce(project, standard)` -- project-wide algorithm policy with min key sizes and deprecation dates
+- [ ] **QSAFE-10**: `QuantumThreatModel.assess(system)` -- quantum vulnerability timeline assessment
+
+### Regulatory Compliance (REG)
+
+- [ ] **REG-01**: `PHI<T>` type -- HIPAA Protected Health Information; cannot log, transmit unencrypted, or store without BAA
+- [ ] **REG-02**: `ePHI<T>` type -- electronic PHI with encryption at rest, access logging, integrity verification, and audit trail
+- [ ] **REG-03**: `@baa_required` annotation -- BAA enforcement on PHI/ePHI across organizational boundaries
+- [ ] **REG-04**: `PciScope.isolate(function)` -- PCI-DSS cardholder data environment isolation at compile time
+- [ ] **REG-05**: `@pci_dss(level: 1)` -- PCI compliance enforcement with SAQ determination and controls verification
+- [ ] **REG-06**: `Soc2Control.monitor(control_id, evidence)` -- SOC 2 Type II continuous monitoring with auditor-ready evidence
+- [ ] **REG-07**: `Nis2Incident.report(severity, details, deadline)` -- NIS2 24h/72h statutory deadline enforcement
+- [ ] **REG-08**: `DoraIct.report(incident, timeline)` -- DORA ICT incident classification and regulatory notification
+- [ ] **REG-09**: `Iso27001Control.map(control_id, implementation)` -- ISO 27001 Annex A control mapping as annotations
+- [ ] **REG-10**: `ComplianceReport.generate(standard, scope)` -- automated compliance reports with gap analysis
+- [ ] **REG-11**: `RegulatoryChange.monitor(jurisdictions)` -- regulatory change monitoring with codebase impact analysis
+- [ ] **REG-12**: `CrossBorderTransfer.validate(data, source, dest)` -- Schrems II validation with SCCs, BCRs, and adequacy decisions
+
+### Data Governance (DGOV)
+
+- [ ] **DGOV-01**: `DataLineage.track(value)` -- automatic lineage tracking through all transformations
+- [ ] **DGOV-02**: `Classification<Level, T>` type -- `Public`/`Internal`/`Confidential`/`Restricted` with flow enforcement
+- [ ] **DGOV-03**: `@retention(duration)` -- compile-time retention enforcement with copy tracking
+- [ ] **DGOV-04**: `CrossBorderFlow.validate(data, regions)` -- data residency enforcement preventing cross-border leaks
+- [ ] **DGOV-05**: `DataMinimization.verify(collection, purpose)` -- compile-time proportionality verification
+- [ ] **DGOV-06**: `DataCatalog.register(dataset, metadata)` -- automated catalog with schema detection and ownership tracking
+- [ ] **DGOV-07**: `AccessControl.rbac(resource, role)` / `.abac(resource, attrs)` -- typed access control with compile-time validation
+- [ ] **DGOV-08**: `DataQuality.validate(dataset, rules)` -- completeness, accuracy, consistency, and timeliness checks
+- [ ] **DGOV-09**: `PurposeLimitation.enforce(data, purposes)` -- prevents repurposing data without consent
+- [ ] **DGOV-10**: `AnonymizationVerify.check(dataset, technique)` -- re-identification risk assessment and compliance scoring
+
+### Audit & Evidence (EVID)
+
+- [ ] **EVID-01**: `AuditLog.append(event, metadata)` -- immutable Merkle tree audit log with tamper detection
+- [ ] **EVID-02**: `ChainOfCustody.record(evidence, handler, action)` -- cryptographically linked custody transfers
+- [ ] **EVID-03**: `@legal_hold(case_id)` -- legal hold preventing deletion, propagating to all copies
+- [ ] **EVID-04**: `EvidenceExport.package(items, format)` -- court-admissible evidence packaging with hash manifests
+- [ ] **EVID-05**: `ComplianceEvidence.collect(control, artifacts)` -- automated evidence collection with timestamp verification
+- [ ] **EVID-06**: `AuditTrail.query(filter, timerange)` -- audit querying with cryptographic integrity verification
+- [ ] **EVID-07**: `RetentionEnforce.purge(policy)` -- cryptographic proof of deletion with audit trail
+- [ ] **EVID-08**: `WitnessSign.attest(evidence, signer)` -- multi-party digital witness attestation
+- [ ] **EVID-09**: `IntegrityVerify.check(log, root_hash)` -- Merkle proof of inclusion/exclusion
+- [ ] **EVID-10**: `DisputeResolution.evidence(claim, data)` -- structured evidence for dispute resolution
+
+### Legal Tech (LTECH)
+
+- [ ] **LTECH-01**: `Contract.parse(document)` / `.extract_obligations()` -- obligation extraction with deadlines and parties
+- [ ] **LTECH-02**: `SlaMonitor.track(agreement, metrics)` -- SLA breach detection with penalty calculation
+- [ ] **LTECH-03**: `EDiscovery.collect(scope, custodians)` -- eDiscovery with privilege filtering and EDRM support
+- [ ] **LTECH-04**: `PrivilegeFilter.apply(documents, attorney_list)` -- attorney-client privilege analysis
+- [ ] **LTECH-05**: `RegulatoryFiling.prepare(authority, data)` -- regulatory filing with format validation and deadline tracking
+- [ ] **LTECH-06**: `IpProtection.watermark(content, key)` -- invisible watermarking and distribution detection
+- [ ] **LTECH-07**: `ComplianceCalendar.schedule(obligations)` -- deadline tracking with reminders and escalation
+- [ ] **LTECH-08**: `DataSubjectRequest.handle(type, subject)` -- automated DSAR (access/rectify/erase/port) with SLA tracking
+
+### Ethics & Responsible AI (ETHICS)
+
+- [ ] **ETHICS-01**: `@ai_ethics(principles)` -- ethical AI declaration with compile-time verification
+- [ ] **ETHICS-02**: `TransparencyReport.generate(system)` -- AI transparency report with data sources, architecture, and limitations
+- [ ] **ETHICS-03**: `ConsentManager.request(subject, purpose, scope)` -- granular consent with withdrawal propagation
+- [ ] **ETHICS-04**: `HumanInLoop.require(decision_type, confidence_threshold)` -- human review for high-stakes decisions
+- [ ] **ETHICS-05**: `ImpactAssessment.algorithmic(system, affected_groups)` -- algorithmic impact with risk scoring
+- [ ] **ETHICS-06**: `AccountabilityChain.record(decision, actors, rationale)` -- decision accountability tracking
+- [ ] **ETHICS-07**: `RightToExplanation.provide(decision, subject)` -- GDPR Article 22 decision explanation
+- [ ] **ETHICS-08**: `EthicsReview.gate(system, board)` -- ethics board approval gate for high-risk AI deployment
+- [ ] **ETHICS-09**: `ContentModeration.classify(content, policy)` -- policy-based content classification with appeals
+- [ ] **ETHICS-10**: `ChildSafety.enforce(system, age_verification)` -- COPPA/Age Appropriate Design Code compliance
 
 ## v0.5 Requirements (Deferred)
 
@@ -192,123 +469,59 @@ None -- all features included in v0.4.
 
 | Requirement | Phase | Status |
 |-------------|-------|--------|
-| HARDEN-01 | Phase 18 | Pending |
-| HARDEN-02 | Phase 18 | Pending |
-| HARDEN-03 | Phase 18 | Pending |
-| HARDEN-04 | Phase 18 | Pending |
-| HARDEN-05 | Phase 24 | Pending |
-| HARDEN-06 | Phase 24 | Pending |
-| HARDEN-07 | Phase 24 | Pending |
-| AUDIT-01 | Phase 24 | Pending |
-| AUDIT-02 | Phase 24 | Pending |
-| AUDIT-03 | Phase 24 | Pending |
-| SECPASS-01 | Phase 25 | Pending |
-| SECPASS-02 | Phase 25 | Pending |
-| SECPASS-03 | Phase 25 | Pending |
-| ADVSEC-01 | Phase 28 | Pending |
-| ADVSEC-02 | Phase 28 | Pending |
-| ADVSEC-03 | Phase 28 | Pending |
-| ADVSEC-04 | Phase 28 | Pending |
-| PRIV-01 | Phase 21 | Pending |
-| PRIV-02 | Phase 21 | Pending |
-| PRIV-03 | Phase 21 | Pending |
-| PRIV-04 | Phase 21 | Pending |
-| PRIV-05 | Phase 21 | Pending |
-| PRIVX-01 | Phase 21 | Pending |
-| PRIVX-02 | Phase 21 | Pending |
-| PRIVX-03 | Phase 25 | Pending |
-| PRIVX-04 | Phase 25 | Pending |
+| HARDEN-01..04 | Phase 18 | Pending |
+| HARDEN-05..07 | Phase 24 | Pending |
+| AUDIT-01..03 | Phase 24 | Pending |
+| SECPASS-01..03 | Phase 25 | Pending |
+| ADVSEC-01..04 | Phase 28 | Pending |
+| PRIV-01..05 | Phase 21 | Pending |
+| PRIVX-01..02 | Phase 21 | Pending |
+| PRIVX-03..04 | Phase 25 | Pending |
 | PRIVX-05 | Phase 21 | Pending |
 | PRIVX-06 | Phase 25 | Pending |
-| PRIVX-07 | Phase 28 | Pending |
-| PRIVX-08 | Phase 28 | Pending |
-| NET-01 | Phase 19 | Pending |
-| NET-02 | Phase 19 | Pending |
-| NET-03 | Phase 19 | Pending |
-| NET-04 | Phase 19 | Pending |
-| NET-05 | Phase 23 | Pending |
-| NET-06 | Phase 23 | Pending |
-| NET-07 | Phase 23 | Pending |
-| NET-08 | Phase 23 | Pending |
-| NET-09 | Phase 19 | Pending |
-| NET-10 | Phase 23 | Pending |
-| NET-11 | Phase 23 | Pending |
-| NET-12 | Phase 23 | Pending |
+| PRIVX-07..08 | Phase 28 | Pending |
+| NET-01..04, NET-09 | Phase 19 | Pending |
+| NET-05..08, NET-10..12 | Phase 23 | Pending |
 | NET-13 | Phase 28 | Pending |
-| OSINT-01 | Phase 20 | Pending |
-| OSINT-02 | Phase 20 | Pending |
-| OSINT-03 | Phase 20 | Pending |
-| OSINT-04 | Phase 20 | Pending |
-| OSINT-05 | Phase 20 | Pending |
-| OSINT-06 | Phase 20 | Pending |
-| OSINT-07 | Phase 22 | Pending |
-| OSINT-08 | Phase 22 | Pending |
-| OSINT-09 | Phase 22 | Pending |
-| OSINT-10 | Phase 22 | Pending |
-| OSINT-11 | Phase 22 | Pending |
-| OSINT-12 | Phase 22 | Pending |
-| OSINT-13 | Phase 22 | Pending |
-| PKGX-01 | Phase 26 | Pending |
-| PKGX-02 | Phase 26 | Pending |
-| PKGX-03 | Phase 26 | Pending |
-| PKGX-04 | Phase 26 | Pending |
-| PKGX-05 | Phase 26 | Pending |
-| STDX-01 | Phase 26 | Pending |
-| STDX-02 | Phase 26 | Pending |
-| STDX-03 | Phase 26 | Pending |
-| STDX-04 | Phase 26 | Pending |
-| STDX-05 | Phase 26 | Pending |
-| LANG-01 | Phase 27 | Pending |
-| LANG-02 | Phase 27 | Pending |
-| LANG-03 | Phase 27 | Pending |
-| LANG-04 | Phase 27 | Pending |
-| LANG-05 | Phase 27 | Pending |
-| LANG-06 | Phase 27 | Pending |
-| LANG-07 | Phase 27 | Pending |
-| LANG-08 | Phase 27 | Pending |
-| PQC-01 | Phase 29 | Pending |
-| PQC-02 | Phase 29 | Pending |
-| PQC-03 | Phase 29 | Pending |
-| PQC-04 | Phase 29 | Pending |
-| PQC-05 | Phase 29 | Pending |
-| TSIG-01 | Phase 30 | Pending |
-| TSIG-02 | Phase 30 | Pending |
-| TSIG-03 | Phase 30 | Pending |
-| TSIG-04 | Phase 30 | Pending |
-| TSIG-05 | Phase 30 | Pending |
-| TSIG-06 | Phase 30 | Pending |
-| CPROT-01 | Phase 30 | Pending |
-| CPROT-02 | Phase 30 | Pending |
-| CPROT-03 | Phase 30 | Pending |
-| CPROT-04 | Phase 30 | Pending |
-| CPROT-05 | Phase 30 | Pending |
-| APRIM-01 | Phase 31 | Pending |
-| APRIM-02 | Phase 31 | Pending |
-| APRIM-03 | Phase 31 | Pending |
-| APRIM-04 | Phase 31 | Pending |
-| APRIM-05 | Phase 31 | Pending |
-| APRIM-06 | Phase 31 | Pending |
-| KINF-01 | Phase 29 | Pending |
-| KINF-02 | Phase 29 | Pending |
-| KINF-03 | Phase 29 | Pending |
-| KINF-04 | Phase 29 | Pending |
-| KINF-05 | Phase 29 | Pending |
-| PCRYP-01 | Phase 31 | Pending |
-| PCRYP-02 | Phase 31 | Pending |
-| PCRYP-03 | Phase 31 | Pending |
-| PCRYP-04 | Phase 31 | Pending |
-| SYM-01 | Phase 29 | Pending |
-| SYM-02 | Phase 29 | Pending |
-| SYM-03 | Phase 29 | Pending |
-| SYM-04 | Phase 29 | Pending |
-| SYM-05 | Phase 29 | Pending |
-| SYM-06 | Phase 29 | Pending |
+| OSINT-01..06 | Phase 20 | Pending |
+| OSINT-07..13 | Phase 22 | Pending |
+| PKGX-01..05 | Phase 26 | Pending |
+| STDX-01..05 | Phase 26 | Pending |
+| LANG-01..08 | Phase 27 | Pending |
+| PQC-01..05 | Phase 29 | Pending |
+| KINF-01..05 | Phase 29 | Pending |
+| SYM-01..06 | Phase 29 | Pending |
+| TSIG-01..06 | Phase 30 | Pending |
+| CPROT-01..05 | Phase 30 | Pending |
+| APRIM-01..06 | Phase 31 | Pending |
+| PCRYP-01..04 | Phase 31 | Pending |
+| FORS-01..12 | Phase 32 | Pending |
+| IR-01..15 | Phase 33 | Pending |
+| MALW-01..10 | Phase 34 | Pending |
+| RENG-01..08 | Phase 34 | Pending |
+| THUNT-01..10 | Phase 35 | Pending |
+| SAST-01..12 | Phase 36 | Pending |
+| CNTR-01..10 | Phase 37 | Pending |
+| CLOUD-01..10 | Phase 37 | Pending |
+| DEVSEC-01..12 | Phase 38 | Pending |
+| APISEC-01..08 | Phase 38 | Pending |
+| OTEL-01..10 | Phase 39 | Pending |
+| AIML-01..12 | Phase 40 | Pending |
+| HWSEC-01..10 | Phase 41 | Pending |
+| SAFETY-01..08 | Phase 42 | Pending |
+| IOT-01..07 | Phase 42 | Pending |
+| QSAFE-01..10 | Phase 43 | Pending |
+| REG-01..12 | Phase 44 | Pending |
+| DGOV-01..10 | Phase 45 | Pending |
+| EVID-01..10 | Phase 45 | Pending |
+| LTECH-01..08 | Phase 46 | Pending |
+| ETHICS-01..10 | Phase 46 | Pending |
 
 **Coverage:**
-- v0.4 requirements: 111 total
-- Mapped to phases: 111
+- v0.4 requirements: 325 total
+- Mapped to phases: 325
 - Unmapped: 0
 
 ---
 *Requirements defined: 2026-03-05*
-*Last updated: 2026-03-05 -- cryptography requirements added (37 new, 111 total)*
+*Last updated: 2026-03-05 -- full security intelligence platform (214 new, 325 total across 37 domains)*

@@ -5,11 +5,11 @@ milestone_name: Security Intelligence Platform
 status: ready_to_plan
 stopped_at: null
 last_updated: "2026-03-05"
-last_activity: 2026-03-05 — Crypto requirements added (14 phases, 111 requirements mapped)
+last_activity: 2026-03-05 — Full security intelligence platform (29 phases, 325 requirements, 37 domains)
 progress:
-  total_phases: 14
+  total_phases: 29
   completed_phases: 0
-  total_plans: 44
+  total_plans: 101
   completed_plans: 0
   percent: 0
 ---
@@ -26,10 +26,10 @@ See: .planning/PROJECT.md (updated 2026-03-05)
 ## Current Position
 
 Milestone: v0.4 Security Intelligence Platform
-Phase: 18 of 31 (Binary Hardening) -- first v0.4 phase
+Phase: 18 of 46 (Binary Hardening) -- first v0.4 phase
 Plan: --
 Status: Ready to plan
-Last activity: 2026-03-05 -- Crypto requirements added (14 phases, 111 requirements)
+Last activity: 2026-03-05 -- Full security intelligence platform (29 phases, 325 requirements, 37 domains)
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -49,11 +49,15 @@ Progress: [░░░░░░░░░░] 0%
 v0.3 decisions archived in MILESTONES.md.
 
 v0.4 roadmap decisions:
-- 14 phases (18-31), 111 requirements, 44 estimated plans
+- 29 phases (18-46), 325 requirements across 37 domains, 101 plans
 - Wave 1 (18-21): Hardening, networking, OSINT types, privacy -- foundational
 - Wave 2 (22-25): Intelligence, stealth, supply chain, security passes -- builds on Wave 1
 - Wave 3 (26-28): Stdlib/pkg evolution, language features, research security -- advanced
-- Research features (ZK, SGX, MTE, CHERI, HE, MPC, mesh) grouped in Phase 28
+- Wave 4 (29-31): Full cryptographic suite (PQC, signatures, protocols, privacy crypto)
+- Wave 5 (32-35): Forensics, incident response, malware analysis, threat hunting
+- Wave 6 (36-39): SAST/taint, container/cloud, DevSecOps, observability
+- Wave 7 (40-43): AI/ML security, hardware security, safety-critical, quantum-safe
+- Wave 8 (44-46): Regulatory compliance, data governance, legal tech, AI ethics
 
 ### Pending Todos
 

@@ -4,7 +4,7 @@
 
 - **v0.2 Browser Automation + AI Cognitive Architecture** -- Phases 1-10 (shipped 2026-03-04)
 - **v0.3 Package Ecosystem + Stdlib Runtime** -- Phases 11-17 (shipped 2026-03-05)
-- **v0.4 Security Intelligence Platform** -- Phases 18-31 (in progress)
+- **v0.4 Security Intelligence Platform** -- Phases 18-46 (in progress)
 
 ## Phases
 
@@ -59,6 +59,21 @@
 - [ ] **Phase 29: Core Cryptography Suite** - PQC extended (SLH-DSA, FALCON, FrodoKEM, Classic McEliece), symmetric extensions (AEGIS, AES-GCM-SIV, XChaCha20), key infrastructure (HSM, HKDF, X.509, PASETO)
 - [ ] **Phase 30: Advanced Signatures & Protocols** - Threshold signatures (FROST), blind/ring/group/BLS/multi-signatures, Noise Framework, Signal Protocol, OPAQUE/SRP/SPAKE2
 - [ ] **Phase 31: Privacy Cryptography & Advanced Primitives** - VRF, Bulletproofs, searchable encryption, FPE, anonymous credentials, oblivious transfer, PSI, OPRF, Shamir secret sharing, DKG
+- [ ] **Phase 32: Digital Forensics** - Evidence chain types, memory/disk forensics, file carving, PCAP reconstruction, timeline building, registry/browser parsing
+- [ ] **Phase 33: Incident Response** - Compiled SOAR playbooks, alert triage, IOC scanning, containment actions, STIX/TAXII, MITRE ATT&CK mapping, YARA/Sigma rules
+- [ ] **Phase 34: Malware Analysis & Reverse Engineering** - PE/ELF/Mach-O parsing, disassembly, CFG construction, syscall tracing, decompilation, binary patching, emulation
+- [ ] **Phase 35: Threat Hunting** - Hunt hypotheses, log queries, anomaly detection, behavior chains, STRIDE threat modeling, attack simulation, detection rule generation
+- [ ] **Phase 36: SAST & Taint Analysis** - Source/Sink type tracking, SQL/XSS/command injection as type errors, interprocedural taint analysis, secret detection, SARIF output
+- [ ] **Phase 37: Container & Cloud Security** - Image scanning, Dockerfile linting, OCI policies, runtime monitoring, IaC scanning, IAM audit, service mesh verification
+- [ ] **Phase 38: DevSecOps & API Security** - Security pipelines, gates, SBOM, secret scanning, policy-as-code, API schema validation, rate limiting, JWT, GraphQL guard
+- [ ] **Phase 39: Observability & Telemetry** - OpenTelemetry native tracing/metrics/logs, OTLP/Prometheus/Jaeger export, SLI/SLO tracking, anomaly detection, correlation
+- [ ] **Phase 40: AI/ML Security** - UntrustedPrompt type, model provenance, bias detection, fairness constraints, adversarial testing, prompt guard, inference audit
+- [ ] **Phase 41: Hardware Security** - TPM 2.0 attestation, FIDO2/WebAuthn, HSM/PKCS#11, TEE enclaves, secure boot, side-channel mitigation, hardware RNG
+- [ ] **Phase 42: Safety-Critical & IoT** - SIL/ASIL safety types, N-modular redundancy, watchdog timers, verified state machines, firmware signing, secure OTA, device attestation
+- [ ] **Phase 43: Quantum-Safe Infrastructure** - Crypto agility framework, harvest-now-decrypt-later protection, PQC migration audit, hybrid certificates, crypto inventory
+- [ ] **Phase 44: Regulatory Compliance** - PHI/ePHI types, PCI-DSS scope isolation, SOC 2 monitoring, NIS2/DORA reporting, ISO 27001 mapping, cross-border validation
+- [ ] **Phase 45: Data Governance & Evidence** - Data lineage, classification levels, retention enforcement, legal holds, immutable audit logs, chain of custody, evidence packaging
+- [ ] **Phase 46: Legal Tech & AI Ethics** - Contract parsing, SLA monitoring, eDiscovery, ethics annotations, human-in-loop, transparency reports, right to explanation
 
 ## Phase Details
 
@@ -301,10 +316,277 @@ Plans:
 - [ ] 31-02: Searchable encryption, FPE, anonymous credentials, and oblivious transfer
 - [ ] 31-03: PSI, OPRF, Shamir secret sharing, and distributed key generation
 
+### Phase 32: Digital Forensics
+**Goal**: Provide first-class forensic primitives with cryptographic chain-of-custody guarantees -- evidence collection, analysis, and reporting as typed operations
+**Depends on**: Phase 24 (tamper-evident logging), Phase 18 (binary hardening)
+**Requirements**: FORS-01, FORS-02, FORS-03, FORS-04, FORS-05, FORS-06, FORS-07, FORS-08, FORS-09, FORS-10, FORS-11, FORS-12
+**Success Criteria** (what must be TRUE):
+  1. `EvidenceChain<T>` produces cryptographically linked records for every evidence operation with hash verification
+  2. `MemoryDump.parse(bytes)` extracts strings, detects PE/ELF headers, and identifies encrypted regions by entropy analysis
+  3. `DiskImage.mount(path)` reads E01/raw/VHD formats with filesystem timeline reconstruction and deleted file recovery
+  4. `Timeline.build(sources)` merges multiple evidence sources into a unified forensic timeline with Plaso-compatible output
+  5. `ForensicReport.generate(case)` produces court-ready reports with evidence inventory, chain-of-custody, and findings
+**Plans**: TBD
+
+Plans:
+- [ ] 32-01: EvidenceChain type and chain-of-custody primitives
+- [ ] 32-02: Memory and disk forensics (dump parsing, image mounting, file carving)
+- [ ] 32-03: Evidence parsers (EVTX, registry, browser, PCAP) and timeline building
+- [ ] 32-04: Forensic reporting and hash set matching
+
+### Phase 33: Incident Response
+**Goal**: Security teams can write compiled SOAR playbooks, automate alert triage, scan for IOCs, execute containment, and share threat intelligence -- all with audit logging and typed safety
+**Depends on**: Phase 32 (forensic evidence types), Phase 22 (intelligence platform)
+**Requirements**: IR-01, IR-02, IR-03, IR-04, IR-05, IR-06, IR-07, IR-08, IR-09, IR-10, IR-11, IR-12, IR-13, IR-14, IR-15
+**Success Criteria** (what must be TRUE):
+  1. `Playbook.compile(steps)` produces verified executables from SOAR-style playbooks with rollback capability
+  2. `IOCScanner.scan(host, indicators)` scans filesystem, registry, and network connections for compromise indicators
+  3. `StixBundle.ingest(feed)` / `.export()` handles STIX 2.1 bundles with TAXII server integration
+  4. `YaraRule.compile(source).scan(target)` and `SigmaRule.compile(yaml).search(logs)` work as language primitives
+  5. `MitreMapping.classify(technique_id)` provides full ATT&CK framework integration with detection coverage analysis
+**Plans**: TBD
+
+Plans:
+- [ ] 33-01: Compiled SOAR playbooks and alert triage
+- [ ] 33-02: IOC scanning, containment actions, and recovery plans
+- [ ] 33-03: STIX/TAXII, YARA, Sigma, and MITRE ATT&CK integration
+- [ ] 33-04: Escalation policies, forensic acquisition, and lessons learned
+
+### Phase 34: Malware Analysis & Reverse Engineering
+**Goal**: Analysts can parse binary formats, disassemble code, trace syscalls, decompile binaries, and reverse-engineer protocols -- all as typed Nixe operations
+**Depends on**: Phase 32 (forensic primitives for evidence handling)
+**Requirements**: MALW-01, MALW-02, MALW-03, MALW-04, MALW-05, MALW-06, MALW-07, MALW-08, MALW-09, MALW-10, RENG-01, RENG-02, RENG-03, RENG-04, RENG-05, RENG-06, RENG-07, RENG-08
+**Success Criteria** (what must be TRUE):
+  1. `PEFile.parse(bytes)` / `ELFFile.parse(bytes)` / `MachO.parse(bytes)` extract all headers, sections, imports, and exports as typed structs
+  2. `Disassembler.recursive(bytes, entry)` produces typed instruction sequences with `ControlFlowGraph.build()` generating basic blocks and dominance trees
+  3. `Decompiler.lift(binary, arch)` produces readable pseudocode with type recovery and variable naming
+  4. `Sandbox.detonate(sample, timeout, config)` executes malware in isolation with behavioral report generation including MITRE ATT&CK mapping
+  5. `DiffEngine.compare(a, b)` performs binary diffing with function matching and `ProtocolReverse.infer_schema()` reconstructs protocol state machines from traffic
+**Plans**: TBD
+
+Plans:
+- [ ] 34-01: Binary format parsers (PE, ELF, Mach-O) and string extraction
+- [ ] 34-02: Disassembly, CFG construction, and decompilation
+- [ ] 34-03: Syscall tracing, sandbox detonation, and behavioral analysis
+- [ ] 34-04: Reverse engineering (symbol resolution, patching, emulation, binary diff, protocol RE)
+
+### Phase 35: Threat Hunting
+**Goal**: Threat hunters can define hypotheses, query logs, detect anomalies, trace behavior chains, model threats, simulate attacks, and generate detection rules -- all in a structured, typed workflow
+**Depends on**: Phase 33 (incident response for ATT&CK integration), Phase 39 (observability for log sources)
+**Requirements**: THUNT-01, THUNT-02, THUNT-03, THUNT-04, THUNT-05, THUNT-06, THUNT-07, THUNT-08, THUNT-09, THUNT-10
+**Success Criteria** (what must be TRUE):
+  1. `HuntHypothesis.define()` creates structured hypotheses with testable conditions linked to MITRE techniques
+  2. `LogQuery.search(source, filter, timerange)` queries heterogeneous log sources with normalized output
+  3. `AnomalyDetector.baseline(data).detect(new_data)` identifies statistical anomalies using z-score/IQR methods
+  4. `AttackSimulator.emulate(technique, target)` safely emulates ATT&CK techniques for detection validation
+  5. `DetectionRule.generate(behavior)` produces Sigma/YARA/Snort rules from observed malicious behavior
+**Plans**: TBD
+
+Plans:
+- [ ] 35-01: Hunt hypotheses, log queries, and anomaly detection
+- [ ] 35-02: Behavior chains, threat modeling, and attack simulation
+- [ ] 35-03: Detection rule generation, threat feeds, and hunt reporting
+
+### Phase 36: SAST & Taint Analysis
+**Goal**: The Nixe compiler performs static application security testing as a compiler pass -- SQL injection, XSS, command injection, and path traversal are all type errors, not runtime discoveries
+**Depends on**: Phase 25 (security compiler passes infrastructure)
+**Requirements**: SAST-01, SAST-02, SAST-03, SAST-04, SAST-05, SAST-06, SAST-07, SAST-08, SAST-09, SAST-10, SAST-11, SAST-12
+**Success Criteria** (what must be TRUE):
+  1. `Source<T>` values from user input/network cannot reach `Sink<T>` (SQL, exec, HTML) without passing through an `@sanitizer` function -- violations are compile errors
+  2. String concatenation into SQL queries is a type error; parameterized queries are enforced at compile time
+  3. `nixe sast` produces SARIF-format reports compatible with GitHub/GitLab security dashboards
+  4. `SecretDetector.scan(source)` flags hardcoded API keys, passwords, and tokens at compile time via pattern + entropy analysis
+  5. Interprocedural taint analysis tracks data flow across function boundaries with `@trusted_boundary` reset points
+**Plans**: TBD
+
+Plans:
+- [ ] 36-01: Source/Sink type system and sanitizer annotations
+- [ ] 36-02: SQL/XSS/command/path injection detection passes
+- [ ] 36-03: Interprocedural taint analysis and SARIF reporting
+- [ ] 36-04: Secret detection and dependency vulnerability audit
+
+### Phase 37: Container & Cloud Security
+**Goal**: Security teams can scan container images, lint Dockerfiles, enforce OCI policies, audit cloud infrastructure, and verify service mesh configurations -- all from Nixe code
+**Depends on**: Phase 24 (SBOM/supply chain), Phase 38 (DevSecOps for CI/CD integration)
+**Requirements**: CNTR-01, CNTR-02, CNTR-03, CNTR-04, CNTR-05, CNTR-06, CNTR-07, CNTR-08, CNTR-09, CNTR-10, CLOUD-01, CLOUD-02, CLOUD-03, CLOUD-04, CLOUD-05, CLOUD-06, CLOUD-07, CLOUD-08, CLOUD-09, CLOUD-10
+**Success Criteria** (what must be TRUE):
+  1. `ContainerImage.scan(ref)` detects CVEs with layer-by-layer analysis and produces severity-ranked vulnerability reports
+  2. `OciPolicy.enforce(image, policy)` compiles to binary admission webhooks for Kubernetes with sub-millisecond evaluation
+  3. `IacScanner.check(path, .terraform)` detects misconfigurations in Terraform/CloudFormation with remediation suggestions
+  4. `IdentityAudit.analyze(provider)` maps IAM privilege escalation paths and identifies unused permissions
+  5. `KubeAudit.scan(cluster)` produces comprehensive Kubernetes security audit covering RBAC, pod security, and network policies
+**Plans**: TBD
+
+Plans:
+- [ ] 37-01: Container image scanning and Dockerfile linting
+- [ ] 37-02: OCI policies, runtime monitoring, and seccomp profile generation
+- [ ] 37-03: IaC scanning, cloud policy enforcement, and IAM audit
+- [ ] 37-04: Kubernetes audit, service mesh, serverless, and multi-cloud
+
+### Phase 38: DevSecOps & API Security
+**Goal**: Security integrates into every stage of the development pipeline -- from pre-commit hooks through deployment gates -- with API endpoints secured by typed policies
+**Depends on**: Phase 36 (SAST for scanning), Phase 24 (supply chain for SBOM)
+**Requirements**: DEVSEC-01, DEVSEC-02, DEVSEC-03, DEVSEC-04, DEVSEC-05, DEVSEC-06, DEVSEC-07, DEVSEC-08, DEVSEC-09, DEVSEC-10, DEVSEC-11, DEVSEC-12, APISEC-01, APISEC-02, APISEC-03, APISEC-04, APISEC-05, APISEC-06, APISEC-07, APISEC-08
+**Success Criteria** (what must be TRUE):
+  1. `SecurityGate.enforce(criteria)` blocks deployment when vulnerability thresholds or compliance requirements are not met
+  2. `PolicyAsCode.compile(rules)` produces binary validators with sub-millisecond evaluation for CI/CD pipelines
+  3. `ReleaseVerify.attest(binary, checks)` produces cryptographic attestation that all security checks passed
+  4. `ApiSchema.validate(spec)` verifies auth on all endpoints, rate limiting, and input validation in OpenAPI/GraphQL specs
+  5. `ApiFuzzer.test(spec, endpoint)` performs schema-aware fuzzing with BOLA/IDOR detection and authentication bypass testing
+**Plans**: TBD
+
+Plans:
+- [ ] 38-01: Security pipeline definition and gates
+- [ ] 38-02: SBOM, secret scanning, and vulnerability tracking
+- [ ] 38-03: Policy-as-code, compliance monitoring, and release attestation
+- [ ] 38-04: API schema validation, rate limiting, fuzzing, and GraphQL guard
+
+### Phase 39: Observability & Telemetry
+**Goal**: Nixe applications emit OpenTelemetry-native traces, metrics, and logs with automatic correlation, SLI/SLO tracking, and anomaly detection -- privacy-aware by default
+**Depends on**: Phase 21 (privacy types for field redaction)
+**Requirements**: OTEL-01, OTEL-02, OTEL-03, OTEL-04, OTEL-05, OTEL-06, OTEL-07, OTEL-08, OTEL-09, OTEL-10
+**Success Criteria** (what must be TRUE):
+  1. `Span.start(name).end()` produces W3C Trace Context compatible distributed traces with automatic propagation across agent tasks
+  2. `Metric.counter/histogram/gauge` instruments emit to OTLP, Prometheus, and Jaeger backends with batching and retry
+  3. `SLI.define(metric, threshold)` and `SLO.track(sli, target)` calculate error budgets and fire burn-rate alerts
+  4. `AnomalyDetect.monitor(metric, model)` detects anomalies using statistical models with automatic alert generation
+  5. `CorrelationEngine.link(traces, metrics, logs)` automatically correlates signals by shared trace context
+**Plans**: TBD
+
+Plans:
+- [ ] 39-01: OpenTelemetry spans, metrics, and structured logging
+- [ ] 39-02: OTLP/Prometheus/Jaeger export and trace sampling
+- [ ] 39-03: SLI/SLO tracking, anomaly detection, and correlation
+
+### Phase 40: AI/ML Security
+**Goal**: AI systems built in Nixe are secure by construction -- prompt injection is a type error, model provenance is tracked, bias is detected, and all inference is auditable
+**Depends on**: Phase 36 (taint analysis for prompt tracking), Phase 21 (privacy for PII redaction)
+**Requirements**: AIML-01, AIML-02, AIML-03, AIML-04, AIML-05, AIML-06, AIML-07, AIML-08, AIML-09, AIML-10, AIML-11, AIML-12
+**Success Criteria** (what must be TRUE):
+  1. `UntrustedPrompt<T>` from external sources cannot be passed to LLM APIs without `@prompt_sanitizer` processing -- violations are compile errors
+  2. `ModelProvenance.track()` creates cryptographically attested lineage from training data through deployment
+  3. `BiasDetector.audit(model, dataset, protected_attrs)` produces disparate impact analysis across protected attributes
+  4. `PromptGuard.filter(input, policy)` detects jailbreak attempts and redacts PII before model input
+  5. `InferenceAudit.log()` captures every prediction with input, output, latency, and cost for audit trail
+**Plans**: TBD
+
+Plans:
+- [ ] 40-01: UntrustedPrompt type and prompt sanitization
+- [ ] 40-02: Model provenance, bias detection, and fairness constraints
+- [ ] 40-03: Adversarial testing, prompt guard, and inference audit
+- [ ] 40-04: Model cards, encryption, and registry
+
+### Phase 41: Hardware Security
+**Goal**: Nixe programs interact with hardware security primitives -- TPM attestation, FIDO2 authentication, HSM key management, and trusted execution environments -- as first-class typed operations
+**Depends on**: Phase 29 (crypto primitives for key operations)
+**Requirements**: HWSEC-01, HWSEC-02, HWSEC-03, HWSEC-04, HWSEC-05, HWSEC-06, HWSEC-07, HWSEC-08, HWSEC-09, HWSEC-10
+**Success Criteria** (what must be TRUE):
+  1. `Tpm.quote(pcr_selection)` retrieves PCR-based attestation quotes; `Tpm.seal(data, policy)` seals data to platform state
+  2. `Fido2.register(origin, user)` and `.authenticate(origin, challenge)` complete WebAuthn flows with attestation verification
+  3. `Tee.enclave(code_block)` marks code for SGX/TDX/SEV-SNP execution with remote attestation support
+  4. `SecureBoot.verify(chain)` validates the full boot chain from firmware to OS with certificate verification
+  5. `HardwareRng.read(bytes)` accesses RDRAND/RDSEED with health monitoring and entropy assessment
+**Plans**: TBD
+
+Plans:
+- [ ] 41-01: TPM 2.0 attestation and sealed storage
+- [ ] 41-02: FIDO2/WebAuthn and HSM/PKCS#11 integration
+- [ ] 41-03: TEE enclaves, secure boot, and side-channel mitigation
+- [ ] 41-04: Memory encryption, firmware update, and hardware RNG
+
+### Phase 42: Safety-Critical & IoT Security
+**Goal**: Nixe supports safety-critical system development with SIL/ASIL types and IoT security with firmware signing, secure OTA, and device attestation -- all verified at compile time
+**Depends on**: Phase 41 (hardware security for TPM/attestation), Phase 25 (contract programming for safety verification)
+**Requirements**: SAFETY-01, SAFETY-02, SAFETY-03, SAFETY-04, SAFETY-05, SAFETY-06, SAFETY-07, SAFETY-08, IOT-01, IOT-02, IOT-03, IOT-04, IOT-05, IOT-06, IOT-07
+**Success Criteria** (what must be TRUE):
+  1. `SIL<3>` annotated functions cannot depend on `SIL<1>` without explicit downgrade; `ASIL<D>` enforces ISO 26262 decomposition rules
+  2. `Redundancy.vote(channels, .tmr)` implements triple modular redundancy with majority voting as a language primitive
+  3. `StateMachine.define(states, transitions)` verifies exhaustive transitions with deadlock/livelock detection at compile time
+  4. `FirmwareSigner.sign(image, key)` and `FirmwareVerify.check(image, cert)` handle secure firmware lifecycle with anti-rollback
+  5. `SecureOta.update(device, image)` delivers delta updates with integrity verification and automatic rollback on failure
+**Plans**: TBD
+
+Plans:
+- [ ] 42-01: SIL/ASIL safety types and redundancy voting
+- [ ] 42-02: Watchdog timers, verified state machines, and fail-safe definitions
+- [ ] 42-03: Firmware signing, secure OTA, and device identity
+- [ ] 42-04: Lightweight crypto, protocol fuzzing, and edge security
+
+### Phase 43: Quantum-Safe Infrastructure
+**Goal**: Organizations can audit, migrate, and enforce quantum-safe cryptography across their entire codebase with automated tooling and compile-time policy enforcement
+**Depends on**: Phase 29 (core crypto), Phase 31 (privacy crypto)
+**Requirements**: QSAFE-01, QSAFE-02, QSAFE-03, QSAFE-04, QSAFE-05, QSAFE-06, QSAFE-07, QSAFE-08, QSAFE-09, QSAFE-10
+**Success Criteria** (what must be TRUE):
+  1. `CryptoAgility.migrate(old, new)` provides automated algorithm migration with compile-time deprecation enforcement
+  2. `HarvestGuard.protect(data, shelf_life)` automatically re-encrypts long-lived data with quantum-safe algorithms
+  3. `PqcMigration.audit(codebase)` identifies all classical crypto usage with replacement recommendations and effort estimation
+  4. `HybridCert.generate(classical, pqc)` creates X.509 certificates with both classical and PQC keys for transition compatibility
+  5. `CryptoPolicy.enforce(project, standard)` enforces project-wide algorithm requirements with minimum key sizes and deprecation dates
+**Plans**: TBD
+
+Plans:
+- [ ] 43-01: Crypto agility framework and migration tooling
+- [ ] 43-02: Harvest protection, hybrid certificates, and crypto inventory
+- [ ] 43-03: PQC benchmarking, policy enforcement, and quantum threat modeling
+
+### Phase 44: Regulatory Compliance
+**Goal**: HIPAA, PCI-DSS, SOC 2, NIS2, DORA, and ISO 27001 compliance is enforced at compile time -- violations are type errors, not audit findings
+**Depends on**: Phase 21 (privacy/consent types), Phase 45 (evidence/audit for compliance reporting)
+**Requirements**: REG-01, REG-02, REG-03, REG-04, REG-05, REG-06, REG-07, REG-08, REG-09, REG-10, REG-11, REG-12
+**Success Criteria** (what must be TRUE):
+  1. `PHI<T>` and `ePHI<T>` types enforce HIPAA rules -- PHI cannot be logged, transmitted unencrypted, or stored without BAA
+  2. `PciScope.isolate(function)` creates compile-time boundary preventing PCI/non-PCI resource mixing
+  3. `Soc2Control.monitor(control_id, evidence)` provides continuous SOC 2 Type II monitoring with auditor-ready evidence
+  4. `Nis2Incident.report()` and `DoraIct.report()` enforce statutory reporting deadlines (24h/72h) with automatic escalation
+  5. `ComplianceReport.generate(standard, scope)` produces gap analysis and remediation recommendations for any supported standard
+**Plans**: TBD
+
+Plans:
+- [ ] 44-01: HIPAA PHI/ePHI types and BAA enforcement
+- [ ] 44-02: PCI-DSS scope isolation and SOC 2 monitoring
+- [ ] 44-03: NIS2/DORA reporting, ISO 27001 mapping, and compliance reporting
+- [ ] 44-04: Regulatory change monitoring and cross-border validation
+
+### Phase 45: Data Governance & Evidence
+**Goal**: Data is classified, tracked, retained, and governed through its entire lifecycle -- with immutable audit trails, legal hold enforcement, and court-admissible evidence packaging
+**Depends on**: Phase 21 (privacy types), Phase 24 (tamper-evident logging)
+**Requirements**: DGOV-01, DGOV-02, DGOV-03, DGOV-04, DGOV-05, DGOV-06, DGOV-07, DGOV-08, DGOV-09, DGOV-10, EVID-01, EVID-02, EVID-03, EVID-04, EVID-05, EVID-06, EVID-07, EVID-08, EVID-09, EVID-10
+**Success Criteria** (what must be TRUE):
+  1. `Classification<.Confidential, T>` prevents data from flowing to lower-classification contexts without explicit declassification
+  2. `@retention(30.days)` ensures data is automatically purged after 30 days with compiler tracking all copies
+  3. `@legal_hold(case_id)` prevents deletion of annotated data until hold is released, propagating to all copies and derived data
+  4. `AuditLog.append(event)` produces Merkle-tree verified immutable logs with `IntegrityVerify.check()` proving inclusion/exclusion
+  5. `EvidenceExport.package(items)` creates court-admissible evidence packages with hash manifests and chain-of-custody documentation
+**Plans**: TBD
+
+Plans:
+- [ ] 45-01: Data lineage, classification levels, and retention enforcement
+- [ ] 45-02: Access control, data quality, and purpose limitation
+- [ ] 45-03: Immutable audit logs, chain of custody, and legal holds
+- [ ] 45-04: Evidence packaging, witness attestation, and dispute resolution
+
+### Phase 46: Legal Tech & AI Ethics
+**Goal**: Legal operations and AI ethics are built into the language -- contract parsing, eDiscovery, SLA enforcement, and ethical AI principles are all compile-time verified
+**Depends on**: Phase 44 (regulatory compliance), Phase 40 (AI/ML security)
+**Requirements**: LTECH-01, LTECH-02, LTECH-03, LTECH-04, LTECH-05, LTECH-06, LTECH-07, LTECH-08, ETHICS-01, ETHICS-02, ETHICS-03, ETHICS-04, ETHICS-05, ETHICS-06, ETHICS-07, ETHICS-08, ETHICS-09, ETHICS-10
+**Success Criteria** (what must be TRUE):
+  1. `Contract.parse(doc).extract_obligations()` extracts deadlines, parties, and clauses from legal documents
+  2. `SlaMonitor.track(agreement, metrics)` detects SLA breaches with penalty calculation and notification
+  3. `@ai_ethics(principles)` annotation with `HumanInLoop.require()` enforces human review for high-stakes AI decisions
+  4. `RightToExplanation.provide(decision, subject)` generates GDPR Article 22 compliant decision explanations
+  5. `EthicsReview.gate(system, board)` blocks deployment of high-risk AI systems without designated ethics board approval
+**Plans**: TBD
+
+Plans:
+- [ ] 46-01: Contract parsing, SLA monitoring, and eDiscovery
+- [ ] 46-02: IP protection, compliance calendar, and DSAR handling
+- [ ] 46-03: AI ethics annotations, transparency, and human-in-loop
+- [ ] 46-04: Accountability, right to explanation, and content moderation
+
 ## Progress
 
 **Execution Order:**
-Phases execute in numeric order: 18 -> 19 -> 20 -> ... -> 31
+Phases execute in numeric order: 18 -> 19 -> 20 -> ... -> 46
 
 | Phase | Milestone | Plans Complete | Status | Completed |
 |-------|-----------|----------------|--------|-----------|
@@ -324,3 +606,18 @@ Phases execute in numeric order: 18 -> 19 -> 20 -> ... -> 31
 | 29. Core Cryptography Suite | v0.4 | 0/3 | Not started | - |
 | 30. Advanced Signatures & Protocols | v0.4 | 0/3 | Not started | - |
 | 31. Privacy Cryptography & Advanced Primitives | v0.4 | 0/3 | Not started | - |
+| 32. Digital Forensics | v0.4 | 0/4 | Not started | - |
+| 33. Incident Response | v0.4 | 0/4 | Not started | - |
+| 34. Malware Analysis & RE | v0.4 | 0/4 | Not started | - |
+| 35. Threat Hunting | v0.4 | 0/3 | Not started | - |
+| 36. SAST & Taint Analysis | v0.4 | 0/4 | Not started | - |
+| 37. Container & Cloud Security | v0.4 | 0/4 | Not started | - |
+| 38. DevSecOps & API Security | v0.4 | 0/4 | Not started | - |
+| 39. Observability & Telemetry | v0.4 | 0/3 | Not started | - |
+| 40. AI/ML Security | v0.4 | 0/4 | Not started | - |
+| 41. Hardware Security | v0.4 | 0/4 | Not started | - |
+| 42. Safety-Critical & IoT | v0.4 | 0/4 | Not started | - |
+| 43. Quantum-Safe Infrastructure | v0.4 | 0/3 | Not started | - |
+| 44. Regulatory Compliance | v0.4 | 0/4 | Not started | - |
+| 45. Data Governance & Evidence | v0.4 | 0/4 | Not started | - |
+| 46. Legal Tech & AI Ethics | v0.4 | 0/4 | Not started | - |

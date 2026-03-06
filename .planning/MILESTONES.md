@@ -38,8 +38,8 @@
 
 ## v0.4 Security Intelligence Platform (In Progress)
 
-**Phases:** 14 (18-31) | **Plans:** ~44 estimated | **Requirements:** 111
-**Goal:** Make Nixe the definitive language for security research, intelligence gathering, and privacy-preserving computation -- with every operation compiler-enforced for legality and privacy.
+**Phases:** 29 (18-46) | **Plans:** 101 | **Requirements:** 325 across 37 domains
+**Goal:** Make Nixe the definitive security intelligence platform -- forensics, incident response, compliance, AI safety, and every security domain as compile-time enforced language primitives.
 
 **Planned capabilities:**
 1. **Binary hardening** -- CFI, shadow stacks, stack canaries, W^X enforcement via LLVM
@@ -56,6 +56,21 @@
 12. **Core cryptography suite** -- SLH-DSA, FALCON, FrodoKEM, Classic McEliece, AEGIS, AES-GCM-SIV, XChaCha20, HSM/PKCS#11, HKDF, X.509, PASETO
 13. **Advanced signatures & protocols** -- FROST threshold, blind/ring/group/BLS/multi-signatures, Noise Framework, Signal Protocol, OPAQUE, SRP, SPAKE2
 14. **Privacy cryptography** -- VRF, Bulletproofs, searchable encryption, FPE, anonymous credentials, oblivious transfer, PSI, OPRF, Shamir sharing, DKG
+15. **Digital forensics** -- EvidenceChain<T>, memory/disk forensics, file carving, PCAP reconstruction, timeline building, registry/browser parsing
+16. **Incident response** -- Compiled SOAR playbooks, alert triage, IOC scanning, containment actions, STIX/TAXII, YARA/Sigma, MITRE ATT&CK
+17. **Malware analysis & RE** -- PE/ELF/Mach-O parsing, disassembly, CFG, syscall tracing, decompilation, binary patching, emulation
+18. **Threat hunting** -- Hunt hypotheses, log queries, anomaly detection, behavior chains, STRIDE, attack simulation, detection rules
+19. **SAST & taint analysis** -- Source/Sink type tracking, SQL/XSS/cmd injection as type errors, interprocedural taint, SARIF
+20. **Container & cloud security** -- Image scanning, Dockerfile linting, OCI policies, IaC scanning, IAM audit, K8s audit
+21. **DevSecOps & API security** -- Security pipelines, gates, policy-as-code, API validation, rate limiting, JWT, GraphQL guard
+22. **Observability & telemetry** -- OpenTelemetry traces/metrics/logs, SLI/SLO, anomaly detection, correlation engine
+23. **AI/ML security** -- UntrustedPrompt<T> type, model provenance, bias detection, fairness constraints, prompt guard
+24. **Hardware security** -- TPM 2.0, FIDO2/WebAuthn, HSM, TEE enclaves, secure boot, side-channel mitigation, hardware RNG
+25. **Safety-critical & IoT** -- SIL/ASIL types, N-modular redundancy, verified state machines, firmware signing, secure OTA
+26. **Quantum-safe infrastructure** -- Crypto agility, harvest protection, PQC migration audit, hybrid certs, crypto inventory
+27. **Regulatory compliance** -- PHI/ePHI types, PCI-DSS scope isolation, SOC 2 monitoring, NIS2/DORA reporting, ISO 27001
+28. **Data governance & evidence** -- Classification levels, retention enforcement, legal holds, immutable audit logs, chain of custody
+29. **Legal tech & AI ethics** -- Contract parsing, SLA monitoring, eDiscovery, ethics annotations, human-in-loop, right to explanation
 
 **Roadmap:** `.planning/ROADMAP.md`
 **Requirements:** `.planning/REQUIREMENTS.md`
