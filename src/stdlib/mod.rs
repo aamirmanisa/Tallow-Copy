@@ -93,6 +93,8 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
             "ProxyChain" => net::dispatch_method(object, method, args),
             "Tunnel" => net::dispatch_method(object, method, args),
             "OnionAddr" => net::dispatch_method(object, method, args),
+            "TrafficShape" => net::dispatch_method(object, method, args),
+            "Transport" => net::dispatch_method(object, method, args),
             _ => None,
         }
     } else {

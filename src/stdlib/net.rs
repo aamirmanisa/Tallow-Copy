@@ -220,6 +220,10 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "tunnel_wireguard" => Some(tunnel_wireguard_create(args)),
         "grpc_server_create" => Some(grpc_server_create(args)),
         "grpc_client_connect" => Some(grpc_client_connect(args)),
+        "traffic_shape_create" => Some(traffic_shape_create(args)),
+        "transport_obfs4" => Some(transport_obfs4_create(args)),
+        "transport_meek" => Some(transport_meek_create(args)),
+        "transport_snowflake" => Some(transport_snowflake_create(args)),
         "connect" => Some(not_yet("net.connect")),
         "listen" => Some(not_yet("net.listen")),
         _ => None,
@@ -239,6 +243,8 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
             "OnionAddr" => Some(onion_addr_method(object, method)),
             "GrpcServer" => Some(grpc_server_method(object, method, args)),
             "GrpcClient" => Some(grpc_client_method(object, method, args)),
+            "TrafficShape" => Some(traffic_shape_method(object, method, args)),
+            "Transport" => Some(transport_method(object, method, args)),
             _ => None,
         }
     } else {
@@ -1600,6 +1606,277 @@ fn grpc_client_method(object: &Value, method: &str, args: Vec<Value>) -> StdlibR
 }
 
 // ══════════════════════════════════════════════════════════════════
+// TrafficShape — Traffic Analysis Resistance (NET-11)
+// ══════════════════════════════════════════════════════════════════
+
+struct TrafficShapeState {
+    padding_size: usize,
+    rate_ms: u64,
+    cover_traffic: bool,
+    active: bool,
+}
+
+static TRAFFIC_SHAPERS: LazyLock<Mutex<HashMap<u64, TrafficShapeState>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Create a TrafficShape with configurable padding, rate, and cover traffic.
+fn traffic_shape_create(args: Vec<Value>) -> StdlibResult {
+    let padding = args.first().map(|v| match v {
+        Value::Int(n) => *n as usize,
+        _ => 0,
+    }).unwrap_or(0);
+
+    let rate_ms = args.get(1).map(|v| match v {
+        Value::Int(n) => *n as u64,
+        _ => 100,
+    }).unwrap_or(100);
+
+    let cover_traffic = args.get(2).map(|v| match v {
+        Value::Bool(b) => *b,
+        _ => false,
+    }).unwrap_or(false);
+
+    let id = next_net_id();
+
+    TRAFFIC_SHAPERS.lock().unwrap().insert(id, TrafficShapeState {
+        padding_size: padding,
+        rate_ms,
+        cover_traffic,
+        active: false,
+    });
+
+    Ok(Value::Struct {
+        name: "TrafficShape".to_string(),
+        fields: vec![
+            ("_shape_id".to_string(), Value::Int(id as i128)),
+            ("padding".to_string(), Value::Int(padding as i128)),
+            ("rate_ms".to_string(), Value::Int(rate_ms as i128)),
+            ("cover_traffic".to_string(), Value::Bool(cover_traffic)),
+            ("active".to_string(), Value::Bool(false)),
+        ],
+    })
+}
+
+/// Pad data to the nearest padding_size boundary. Returns padded data as string.
+/// If padding_size is 0, returns data unchanged.
+fn traffic_shape_pad(data: &str, target_size: usize) -> String {
+    if target_size == 0 || data.len() >= target_size {
+        return data.to_string();
+    }
+    // Pad to next multiple of target_size
+    let padded_len = ((data.len() + target_size - 1) / target_size) * target_size;
+    let mut padded = data.to_string();
+    // Pad with null bytes
+    while padded.len() < padded_len {
+        padded.push('\0');
+    }
+    padded
+}
+
+/// Apply traffic shaping to data — pads to configured size.
+fn traffic_shape_apply(shape_id: u64, args: Vec<Value>) -> StdlibResult {
+    let shapers = TRAFFIC_SHAPERS.lock().unwrap();
+    let state = shapers.get(&shape_id)
+        .ok_or_else(|| format!("TrafficShape {} not found", shape_id))?;
+    let padding_size = state.padding_size;
+    drop(shapers);
+
+    let data = args.first().map(|v| v.as_string()).unwrap_or_default();
+
+    let padded = traffic_shape_pad(&data, padding_size);
+    Ok(Value::String(padded))
+}
+
+/// Start constant-rate transmission mode (marks active).
+fn traffic_shape_start(shape_id: u64) -> StdlibResult {
+    let mut shapers = TRAFFIC_SHAPERS.lock().unwrap();
+    let state = shapers.get_mut(&shape_id)
+        .ok_or_else(|| format!("TrafficShape {} not found", shape_id))?;
+    state.active = true;
+    Ok(Value::Bool(true))
+}
+
+/// Stop constant-rate transmission mode.
+fn traffic_shape_stop(shape_id: u64) -> StdlibResult {
+    let mut shapers = TRAFFIC_SHAPERS.lock().unwrap();
+    let state = shapers.get_mut(&shape_id)
+        .ok_or_else(|| format!("TrafficShape {} not found", shape_id))?;
+    state.active = false;
+    Ok(Value::Bool(false))
+}
+
+fn traffic_shape_method(object: &Value, method: &str, args: Vec<Value>) -> StdlibResult {
+    let shape_id = extract_field_int(object, "_shape_id")? as u64;
+    match method {
+        "apply" => traffic_shape_apply(shape_id, args),
+        "start" => traffic_shape_start(shape_id),
+        "stop" => traffic_shape_stop(shape_id),
+        _ => Err(format!("TrafficShape has no method '{method}'")),
+    }
+}
+
+// ══════════════════════════════════════════════════════════════════
+// Transport — Pluggable Transports for Censorship Resistance (NET-12)
+// ══════════════════════════════════════════════════════════════════
+
+struct TransportState {
+    transport_type: String,
+    endpoint: String,
+    connected: bool,
+    bytes_sent: u64,
+    bytes_received: u64,
+}
+
+static TRANSPORTS: LazyLock<Mutex<HashMap<u64, TransportState>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Create an obfs4 pluggable transport connection.
+fn transport_obfs4_create(args: Vec<Value>) -> StdlibResult {
+    let bridge = args.first()
+        .map(|v| v.as_string())
+        .ok_or_else(|| "transport_obfs4 requires a bridge address".to_string())?;
+
+    let id = next_net_id();
+
+    TRANSPORTS.lock().unwrap().insert(id, TransportState {
+        transport_type: "obfs4".to_string(),
+        endpoint: bridge.clone(),
+        connected: false,
+        bytes_sent: 0,
+        bytes_received: 0,
+    });
+
+    Ok(Value::Struct {
+        name: "Transport".to_string(),
+        fields: vec![
+            ("_transport_id".to_string(), Value::Int(id as i128)),
+            ("type".to_string(), Value::String("obfs4".to_string())),
+            ("bridge".to_string(), Value::String(bridge)),
+            ("connected".to_string(), Value::Bool(false)),
+        ],
+    })
+}
+
+/// Create a meek (domain-fronting) transport connection.
+fn transport_meek_create(args: Vec<Value>) -> StdlibResult {
+    let url = args.first()
+        .map(|v| v.as_string())
+        .ok_or_else(|| "transport_meek requires a fronting URL".to_string())?;
+
+    let id = next_net_id();
+
+    TRANSPORTS.lock().unwrap().insert(id, TransportState {
+        transport_type: "meek".to_string(),
+        endpoint: url.clone(),
+        connected: false,
+        bytes_sent: 0,
+        bytes_received: 0,
+    });
+
+    Ok(Value::Struct {
+        name: "Transport".to_string(),
+        fields: vec![
+            ("_transport_id".to_string(), Value::Int(id as i128)),
+            ("type".to_string(), Value::String("meek".to_string())),
+            ("url".to_string(), Value::String(url)),
+            ("connected".to_string(), Value::Bool(false)),
+        ],
+    })
+}
+
+/// Create a snowflake (WebRTC) transport connection.
+fn transport_snowflake_create(args: Vec<Value>) -> StdlibResult {
+    let broker = args.first()
+        .map(|v| v.as_string())
+        .unwrap_or_else(|| "https://snowflake-broker.torproject.net".to_string());
+
+    let id = next_net_id();
+
+    TRANSPORTS.lock().unwrap().insert(id, TransportState {
+        transport_type: "snowflake".to_string(),
+        endpoint: broker.clone(),
+        connected: false,
+        bytes_sent: 0,
+        bytes_received: 0,
+    });
+
+    Ok(Value::Struct {
+        name: "Transport".to_string(),
+        fields: vec![
+            ("_transport_id".to_string(), Value::Int(id as i128)),
+            ("type".to_string(), Value::String("snowflake".to_string())),
+            ("broker".to_string(), Value::String(broker)),
+            ("connected".to_string(), Value::Bool(false)),
+        ],
+    })
+}
+
+/// Attempt to connect a transport. Returns simulated success.
+fn transport_connect(transport_id: u64) -> StdlibResult {
+    let mut transports = TRANSPORTS.lock().unwrap();
+    let state = transports.get_mut(&transport_id)
+        .ok_or_else(|| format!("Transport {} not found", transport_id))?;
+
+    // Simulated connection (real implementation would use ptrs crate / WebRTC)
+    state.connected = true;
+    Ok(Value::Bool(true))
+}
+
+/// Send data through the transport. Increments bytes_sent counter.
+fn transport_send(transport_id: u64, args: Vec<Value>) -> StdlibResult {
+    let mut transports = TRANSPORTS.lock().unwrap();
+    let state = transports.get_mut(&transport_id)
+        .ok_or_else(|| format!("Transport {} not found", transport_id))?;
+
+    if !state.connected {
+        return Err(format!("Transport {} is not connected", transport_id));
+    }
+
+    let data = args.first().map(|v| v.as_string()).unwrap_or_default();
+    let len = data.len() as u64;
+    state.bytes_sent += len;
+
+    Ok(Value::Int(len as i128))
+}
+
+/// Receive data from the transport. Returns simulated empty data.
+fn transport_receive(transport_id: u64) -> StdlibResult {
+    let mut transports = TRANSPORTS.lock().unwrap();
+    let state = transports.get_mut(&transport_id)
+        .ok_or_else(|| format!("Transport {} not found", transport_id))?;
+
+    if !state.connected {
+        return Err(format!("Transport {} is not connected", transport_id));
+    }
+
+    // Simulated receive — in a real implementation, would read from the transport
+    let data = "".to_string();
+    state.bytes_received += data.len() as u64;
+    Ok(Value::String(data))
+}
+
+/// Close the transport connection and clean up.
+fn transport_close(transport_id: u64) -> StdlibResult {
+    let mut transports = TRANSPORTS.lock().unwrap();
+    if let Some(state) = transports.get_mut(&transport_id) {
+        state.connected = false;
+    }
+    transports.remove(&transport_id);
+    Ok(Value::Nil)
+}
+
+fn transport_method(object: &Value, method: &str, args: Vec<Value>) -> StdlibResult {
+    let transport_id = extract_field_int(object, "_transport_id")? as u64;
+    match method {
+        "connect" => transport_connect(transport_id),
+        "send" => transport_send(transport_id, args),
+        "receive" => transport_receive(transport_id),
+        "close" => transport_close(transport_id),
+        _ => Err(format!("Transport has no method '{method}'")),
+    }
+}
+
+// ══════════════════════════════════════════════════════════════════
 // Helpers
 // ══════════════════════════════════════════════════════════════════
 
@@ -2182,5 +2459,244 @@ mod tests {
         };
         let result = dispatch_method(&tunnel_struct, "status", vec![]);
         assert!(result.is_some(), "Tunnel.status should be routable");
+    }
+
+    // ── TrafficShape tests ──
+
+    #[test]
+    fn test_traffic_shape_create() {
+        let result = traffic_shape_create(vec![
+            Value::Int(256),
+            Value::Int(100),
+            Value::Bool(false),
+        ]);
+        assert!(result.is_ok());
+        if let Ok(Value::Struct { name, fields }) = &result {
+            assert_eq!(name, "TrafficShape");
+            assert!(fields.iter().any(|(n, _)| n == "_shape_id"));
+            assert!(fields.iter().any(|(n, v)| n == "padding" && matches!(v, Value::Int(256))));
+            assert!(fields.iter().any(|(n, v)| n == "rate_ms" && matches!(v, Value::Int(100))));
+            assert!(fields.iter().any(|(n, v)| n == "cover_traffic" && matches!(v, Value::Bool(false))));
+            assert!(fields.iter().any(|(n, v)| n == "active" && matches!(v, Value::Bool(false))));
+        } else {
+            panic!("traffic_shape_create should return a TrafficShape struct");
+        }
+    }
+
+    #[test]
+    fn test_traffic_shape_apply_padding() {
+        let shape = traffic_shape_create(vec![
+            Value::Int(32),
+            Value::Int(100),
+            Value::Bool(false),
+        ]).unwrap();
+        let shape_id = extract_field_int(&shape, "_shape_id").unwrap() as u64;
+
+        // "hello" is 5 bytes, should be padded to 32 bytes
+        let result = traffic_shape_apply(shape_id, vec![Value::String("hello".into())]);
+        assert!(result.is_ok());
+        if let Ok(Value::String(padded)) = &result {
+            assert_eq!(padded.len(), 32, "data should be padded to 32 bytes");
+            assert!(padded.starts_with("hello"), "padded data should start with original");
+        } else {
+            panic!("traffic_shape_apply should return a String");
+        }
+    }
+
+    #[test]
+    fn test_traffic_shape_apply_no_padding() {
+        // Zero padding returns data unchanged
+        let shape = traffic_shape_create(vec![
+            Value::Int(0),
+            Value::Int(100),
+            Value::Bool(false),
+        ]).unwrap();
+        let shape_id = extract_field_int(&shape, "_shape_id").unwrap() as u64;
+
+        let result = traffic_shape_apply(shape_id, vec![Value::String("hello".into())]);
+        assert!(result.is_ok());
+        if let Ok(Value::String(s)) = &result {
+            assert_eq!(s, "hello", "zero padding should return data unchanged");
+        }
+    }
+
+    #[test]
+    fn test_traffic_shape_start_stop() {
+        let shape = traffic_shape_create(vec![
+            Value::Int(64),
+            Value::Int(50),
+            Value::Bool(true),
+        ]).unwrap();
+        let shape_id = extract_field_int(&shape, "_shape_id").unwrap() as u64;
+
+        // Start
+        let result = traffic_shape_start(shape_id);
+        assert!(result.is_ok());
+        assert!(matches!(result.unwrap(), Value::Bool(true)));
+
+        // Verify active
+        let shapers = TRAFFIC_SHAPERS.lock().unwrap();
+        assert!(shapers.get(&shape_id).unwrap().active);
+        drop(shapers);
+
+        // Stop
+        let result = traffic_shape_stop(shape_id);
+        assert!(result.is_ok());
+        assert!(matches!(result.unwrap(), Value::Bool(false)));
+
+        let shapers = TRAFFIC_SHAPERS.lock().unwrap();
+        assert!(!shapers.get(&shape_id).unwrap().active);
+    }
+
+    #[test]
+    fn test_traffic_shape_method_dispatch() {
+        let shape_struct = Value::Struct {
+            name: "TrafficShape".to_string(),
+            fields: vec![
+                ("_shape_id".to_string(), Value::Int(99999)),
+                ("padding".to_string(), Value::Int(256)),
+                ("rate_ms".to_string(), Value::Int(100)),
+                ("cover_traffic".to_string(), Value::Bool(false)),
+                ("active".to_string(), Value::Bool(false)),
+            ],
+        };
+        let result = dispatch_method(&shape_struct, "start", vec![]);
+        assert!(result.is_some(), "TrafficShape.start should be routable");
+    }
+
+    // ── Transport tests ──
+
+    #[test]
+    fn test_transport_obfs4_create() {
+        let result = transport_obfs4_create(vec![Value::String("bridge.example.com:443".into())]);
+        assert!(result.is_ok());
+        if let Ok(Value::Struct { name, fields }) = &result {
+            assert_eq!(name, "Transport");
+            assert!(fields.iter().any(|(n, _)| n == "_transport_id"));
+            assert!(fields.iter().any(|(n, v)| n == "type" && matches!(v, Value::String(s) if s == "obfs4")));
+            assert!(fields.iter().any(|(n, v)| n == "bridge" && matches!(v, Value::String(s) if s == "bridge.example.com:443")));
+            assert!(fields.iter().any(|(n, v)| n == "connected" && matches!(v, Value::Bool(false))));
+        } else {
+            panic!("transport_obfs4_create should return a Transport struct");
+        }
+    }
+
+    #[test]
+    fn test_transport_meek_create() {
+        let result = transport_meek_create(vec![Value::String("https://cdn.example.com".into())]);
+        assert!(result.is_ok());
+        if let Ok(Value::Struct { name, fields }) = &result {
+            assert_eq!(name, "Transport");
+            assert!(fields.iter().any(|(n, v)| n == "type" && matches!(v, Value::String(s) if s == "meek")));
+            assert!(fields.iter().any(|(n, v)| n == "url" && matches!(v, Value::String(s) if s == "https://cdn.example.com")));
+        } else {
+            panic!("transport_meek_create should return a Transport struct");
+        }
+    }
+
+    #[test]
+    fn test_transport_snowflake_create() {
+        let result = transport_snowflake_create(vec![Value::String("https://broker.example.com".into())]);
+        assert!(result.is_ok());
+        if let Ok(Value::Struct { name, fields }) = &result {
+            assert_eq!(name, "Transport");
+            assert!(fields.iter().any(|(n, v)| n == "type" && matches!(v, Value::String(s) if s == "snowflake")));
+            assert!(fields.iter().any(|(n, v)| n == "broker" && matches!(v, Value::String(s) if s == "https://broker.example.com")));
+        } else {
+            panic!("transport_snowflake_create should return a Transport struct");
+        }
+    }
+
+    #[test]
+    fn test_transport_snowflake_default_broker() {
+        let result = transport_snowflake_create(vec![]);
+        assert!(result.is_ok());
+        if let Ok(Value::Struct { fields, .. }) = &result {
+            assert!(fields.iter().any(|(n, v)| n == "broker"
+                && matches!(v, Value::String(s) if s.contains("torproject.net"))));
+        }
+    }
+
+    #[test]
+    fn test_transport_connect_simulated() {
+        let transport = transport_obfs4_create(vec![Value::String("bridge:443".into())]).unwrap();
+        let id = extract_field_int(&transport, "_transport_id").unwrap() as u64;
+
+        // Connect (simulated)
+        let result = transport_connect(id);
+        assert!(result.is_ok());
+        assert!(matches!(result.unwrap(), Value::Bool(true)));
+
+        // Verify connected state
+        let transports = TRANSPORTS.lock().unwrap();
+        assert!(transports.get(&id).unwrap().connected);
+    }
+
+    #[test]
+    fn test_transport_send_receive_lifecycle() {
+        let transport = transport_meek_create(vec![Value::String("https://cdn.test".into())]).unwrap();
+        let id = extract_field_int(&transport, "_transport_id").unwrap() as u64;
+
+        // Send without connect should fail
+        let result = transport_send(id, vec![Value::String("data".into())]);
+        assert!(result.is_err(), "send on disconnected transport should fail");
+
+        // Connect
+        transport_connect(id).unwrap();
+
+        // Send
+        let result = transport_send(id, vec![Value::String("hello world".into())]);
+        assert!(result.is_ok());
+        assert!(matches!(result.unwrap(), Value::Int(11))); // "hello world" = 11 bytes
+
+        // Verify bytes_sent
+        let transports = TRANSPORTS.lock().unwrap();
+        assert_eq!(transports.get(&id).unwrap().bytes_sent, 11);
+        drop(transports);
+
+        // Close
+        let result = transport_close(id);
+        assert!(result.is_ok());
+
+        // Verify removed
+        let transports = TRANSPORTS.lock().unwrap();
+        assert!(transports.get(&id).is_none());
+    }
+
+    #[test]
+    fn test_transport_method_dispatch() {
+        let transport_struct = Value::Struct {
+            name: "Transport".to_string(),
+            fields: vec![
+                ("_transport_id".to_string(), Value::Int(99999)),
+                ("type".to_string(), Value::String("obfs4".into())),
+                ("bridge".to_string(), Value::String("test:443".into())),
+                ("connected".to_string(), Value::Bool(false)),
+            ],
+        };
+        let result = dispatch_method(&transport_struct, "connect", vec![]);
+        assert!(result.is_some(), "Transport.connect should be routable");
+    }
+
+    #[test]
+    fn test_traffic_shape_dispatch_routing() {
+        let result = dispatch("traffic_shape_create", vec![Value::Int(128)]);
+        assert!(result.is_some(), "traffic_shape_create should be routable");
+        assert!(result.unwrap().is_ok());
+    }
+
+    #[test]
+    fn test_transport_dispatch_routing() {
+        let result = dispatch("transport_obfs4", vec![Value::String("bridge:443".into())]);
+        assert!(result.is_some(), "transport_obfs4 should be routable");
+        assert!(result.unwrap().is_ok());
+
+        let result = dispatch("transport_meek", vec![Value::String("https://cdn.test".into())]);
+        assert!(result.is_some(), "transport_meek should be routable");
+        assert!(result.unwrap().is_ok());
+
+        let result = dispatch("transport_snowflake", vec![Value::String("https://broker.test".into())]);
+        assert!(result.is_some(), "transport_snowflake should be routable");
+        assert!(result.unwrap().is_ok());
     }
 }
