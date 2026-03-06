@@ -2699,4 +2699,33 @@ mod tests {
         assert!(result.is_some(), "transport_snowflake should be routable");
         assert!(result.unwrap().is_ok());
     }
+
+    // ── Integration test: stealth_net.nx fixture ──
+
+    #[test]
+    fn test_stealth_net_fixture() {
+        let source = std::fs::read_to_string("tests/fixtures/stealth_net.nx")
+            .expect("failed to read stealth_net.nx fixture");
+        let (tokens, lex_errors) = crate::lexer::tokenize(&source);
+        assert!(lex_errors.is_empty(), "lex errors: {lex_errors:?}");
+        let program = crate::parser::Parser::parse(tokens).expect("parse error in stealth_net.nx");
+        let mut interp = crate::interp::Interpreter::new();
+        let result = interp.run(&program);
+        assert!(result.is_ok(), "stealth_net.nx failed: {:?}", result.err());
+        let output = interp.output.join("\n");
+        assert!(
+            output.contains("All Phase 23 types constructed successfully"),
+            "stealth_net.nx should print success message, got:\n{output}"
+        );
+        // Verify individual type outputs
+        assert!(output.contains("TorPool size: 3"), "missing TorPool output");
+        assert!(output.contains("OnionAddr: example.onion"), "missing OnionAddr output");
+        assert!(output.contains("ProxyChain hops: 2"), "missing ProxyChain output");
+        assert!(output.contains("Tunnel status: initialized"), "missing Tunnel output");
+        assert!(output.contains("GrpcServer port: 50051"), "missing GrpcServer output");
+        assert!(output.contains("TrafficShape padding: 256"), "missing TrafficShape output");
+        assert!(output.contains("obfs4 connected: false"), "missing obfs4 output");
+        assert!(output.contains("meek connected: false"), "missing meek output");
+        assert!(output.contains("snowflake connected: false"), "missing snowflake output");
+    }
 }

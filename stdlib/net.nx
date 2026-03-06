@@ -1,4 +1,5 @@
 // nixe.net — Networking primitives (IPPool, sockets, DNS, TLS, QUIC, WebSocket, PacketCapture)
+// Phase 23: Stealth & Advanced Networking types
 
 struct IPPool {
     size:     u32,
@@ -123,6 +124,10 @@ struct Packet {
     len:       u32,
     timestamp: f64,
 }
+
+// ══════════════════════════════════════════════════════════════════
+// Phase 23: Stealth & Advanced Networking
+// ══════════════════════════════════════════════════════════════════
 
 // ── TorPool -- Onion-routed connection pool ──
 
@@ -301,4 +306,93 @@ struct GrpcResponse {
     body:    String,
     service: String,
     method:  String,
+}
+
+// ── TrafficShape -- Traffic analysis resistance ──
+
+struct TrafficShape {
+    _shape_id:     i64,
+    padding:       i32,
+    rate_ms:       i32,
+    cover_traffic: bool,
+    active:        bool,
+}
+
+// Create a TrafficShape for traffic analysis resistance.
+// padding: target padding size in bytes (0 = no padding)
+// rate_ms: constant-rate interval in milliseconds
+// cover_traffic: whether to generate cover traffic when idle
+fn traffic_shape_create(padding: i32, rate_ms: i32, cover_traffic: bool) -> TrafficShape {
+    // Returns TrafficShape struct with active=false
+}
+
+impl TrafficShape {
+    fn apply(self, data: String) -> String {
+        // Pads data to nearest padding boundary for traffic analysis resistance.
+        // If padding is 0, returns data unchanged.
+    }
+
+    fn start(self) -> bool {
+        // Enables constant-rate transmission mode.
+        // In constant-rate mode, data is sent at fixed intervals
+        // with cover traffic filling gaps when no real data is available.
+    }
+
+    fn stop(self) -> bool {
+        // Disables constant-rate transmission mode.
+    }
+}
+
+// ── Transport -- Pluggable transports for censorship resistance ──
+
+struct Transport {
+    _transport_id: i64,
+    type:          String,
+    connected:     bool,
+}
+
+// Create an obfs4 pluggable transport connection.
+// obfs4 makes traffic look like random noise, defeating DPI-based censorship.
+// bridge: address of the obfs4 bridge (e.g., "bridge.example.com:443")
+fn transport_obfs4(bridge: String) -> Transport {
+    // Returns Transport struct with type="obfs4", connected=false
+}
+
+// Create a meek (domain-fronting) transport connection.
+// Meek tunnels traffic through CDN-hosted HTTPS, making it look like
+// normal web browsing to a permitted domain.
+// url: the fronting URL (e.g., "https://cdn.example.com")
+fn transport_meek(url: String) -> Transport {
+    // Returns Transport struct with type="meek", connected=false
+}
+
+// Create a snowflake (WebRTC) transport connection.
+// Snowflake uses WebRTC peer connections through volunteer browser proxies,
+// making traffic indistinguishable from video calls.
+// broker: URL of the snowflake broker (default: Tor Project broker)
+fn transport_snowflake(broker: String) -> Transport {
+    // Returns Transport struct with type="snowflake", connected=false
+}
+
+impl Transport {
+    fn connect(self) -> Result<bool> {
+        // Establishes the transport connection.
+        // For obfs4: performs obfuscation handshake with bridge
+        // For meek: establishes domain-fronted HTTPS session
+        // For snowflake: negotiates WebRTC connection through broker
+    }
+
+    fn send(self, data: String) -> Result<i32> {
+        // Sends data through the transport, returns bytes sent.
+        // Data is automatically obfuscated per the transport protocol.
+    }
+
+    fn receive(self) -> Result<String> {
+        // Receives data from the transport.
+        // Automatically de-obfuscates received data.
+    }
+
+    fn close(self) -> Result<()> {
+        // Closes the transport connection and cleans up resources.
+    }
 }
