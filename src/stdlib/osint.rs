@@ -54,6 +54,8 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "parse_document" => Some(parse_document(args)),
         "IntelGraph.new" => Some(intel_graph_new()),
         "ioc.enrich" | "IOCEnrichment.enrich" => Some(enrich_ioc(args)),
+        "ScanScope.authorize" => Some(scan_scope_authorize(args)),
+        "Scanner.scan" => Some(scanner_scan(args)),
         "ScanDB.query" => Some(scan_db_query(args)),
         "WebArchive.snapshots" => Some(web_archive_snapshots(args)),
         "WebArchive.diff" => Some(web_archive_diff(args)),
@@ -85,8 +87,9 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
                 _ => None,
             },
             "IntelEntity" => None,
-            "EnrichmentResult" | "ScanRecord" | "Snapshot" => {
-                // Read-only struct types from Plan 03
+            "EnrichmentResult" | "ScanRecord" | "Snapshot"
+            | "ScanScope" | "ScanResult" => {
+                // Read-only struct types from Plans 03-04
                 None
             }
             "SubdomainResult" | "TechStack" | "Technology" | "Provenance"
@@ -2082,6 +2085,220 @@ fn intel_graph_export_stix(object: &Value) -> StdlibResult {
         Ok(json) => Ok(Value::String(json)),
         Err(e) => Err(format!("export_stix: JSON serialization failed: {e}")),
     }
+}
+
+// ══════════════════════════════════════════════════════════════════
+// Scanner & ScanScope (OSINT-10, Phase 22, Plan 04)
+// ══════════════════════════════════════════════════════════════════
+
+/// Parse a CIDR string "a.b.c.d/n" into (base_ip_u32, mask_bits).
+fn parse_cidr(cidr: &str) -> Result<(u32, u32), String> {
+    let parts: Vec<&str> = cidr.split('/').collect();
+    if parts.len() != 2 {
+        return Err(format!("invalid CIDR format: expected 'ip/mask', got '{cidr}'"));
+    }
+    let ip_str = parts[0];
+    let mask_bits: u32 = parts[1]
+        .parse()
+        .map_err(|_| format!("invalid mask in CIDR: '{}'", parts[1]))?;
+    if mask_bits > 32 {
+        return Err(format!("invalid CIDR mask: /{mask_bits} (must be 0-32)"));
+    }
+    let ip = parse_ipv4(ip_str)?;
+    Ok((ip, mask_bits))
+}
+
+/// Parse an IPv4 address string to u32.
+fn parse_ipv4(ip: &str) -> Result<u32, String> {
+    let octets: Vec<&str> = ip.split('.').collect();
+    if octets.len() != 4 {
+        return Err(format!("invalid IPv4 address: '{ip}'"));
+    }
+    let mut result: u32 = 0;
+    for (i, octet_str) in octets.iter().enumerate() {
+        let octet: u32 = octet_str
+            .parse()
+            .map_err(|_| format!("invalid octet in IP address: '{octet_str}'"))?;
+        if octet > 255 {
+            return Err(format!("octet out of range: {octet} (must be 0-255)"));
+        }
+        result |= octet << (24 - 8 * i as u32);
+    }
+    Ok(result)
+}
+
+/// Convert u32 back to IPv4 string.
+fn u32_to_ipv4(ip: u32) -> String {
+    format!(
+        "{}.{}.{}.{}",
+        (ip >> 24) & 0xFF,
+        (ip >> 16) & 0xFF,
+        (ip >> 8) & 0xFF,
+        ip & 0xFF
+    )
+}
+
+/// Compute the network mask as u32 from mask bits.
+fn cidr_mask(bits: u32) -> u32 {
+    if bits == 0 {
+        0
+    } else {
+        !0u32 << (32 - bits)
+    }
+}
+
+/// Check if an IP (u32) falls within a CIDR range.
+fn ip_in_range(ip: u32, base: u32, mask_bits: u32) -> bool {
+    let mask = cidr_mask(mask_bits);
+    (ip & mask) == (base & mask)
+}
+
+/// Generate the list of host IPs in a CIDR range.
+fn cidr_hosts(base: u32, mask_bits: u32) -> Vec<u32> {
+    if mask_bits == 32 {
+        return vec![base];
+    }
+    if mask_bits == 31 {
+        // /31 has 2 hosts (point-to-point link)
+        let net = base & cidr_mask(31);
+        return vec![net, net + 1];
+    }
+    // For /24 and smaller, skip network (.0) and broadcast (.255-equivalent)
+    let mask = cidr_mask(mask_bits);
+    let network = base & mask;
+    let host_count = (!mask) as u64; // number of addresses in range (including net+bcast)
+    if host_count > 65536 {
+        // Safety cap: don't enumerate more than /16
+        return vec![];
+    }
+    let mut hosts = Vec::new();
+    for i in 1..host_count {
+        hosts.push(network + i as u32);
+    }
+    hosts
+}
+
+/// Basic port-to-service name mapping.
+fn port_to_service(port: i128) -> &'static str {
+    match port {
+        21 => "ftp",
+        22 => "ssh",
+        23 => "telnet",
+        25 => "smtp",
+        53 => "dns",
+        80 => "http",
+        110 => "pop3",
+        143 => "imap",
+        443 => "https",
+        445 => "smb",
+        993 => "imaps",
+        995 => "pop3s",
+        1433 => "mssql",
+        3306 => "mysql",
+        3389 => "rdp",
+        5432 => "postgresql",
+        5900 => "vnc",
+        6379 => "redis",
+        8080 => "http-alt",
+        8443 => "https-alt",
+        27017 => "mongodb",
+        _ => "unknown",
+    }
+}
+
+/// `ScanScope.authorize(cidr)` -- validate CIDR and create ScanScope struct.
+fn scan_scope_authorize(args: Vec<Value>) -> StdlibResult {
+    let cidr = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("ScanScope.authorize() requires a string CIDR argument".to_string()),
+    };
+    let (base_ip, mask_bits) = parse_cidr(&cidr)?;
+    Ok(Value::Struct {
+        name: "ScanScope".to_string(),
+        fields: vec![
+            ("cidr".to_string(), Value::String(cidr)),
+            ("base_ip".to_string(), Value::Int(base_ip as i128)),
+            ("mask".to_string(), Value::Int(mask_bits as i128)),
+        ],
+    })
+}
+
+/// `Scanner.scan(scope, ports, timeout_ms)` -- TCP connect scan on authorized targets.
+fn scanner_scan(args: Vec<Value>) -> StdlibResult {
+    // Validate first arg is a ScanScope struct
+    let scope = match args.first() {
+        Some(Value::Struct { name, fields }) if name == "ScanScope" => fields,
+        _ => {
+            return Err(
+                "Scanner.scan() requires a ScanScope as first argument -- use ScanScope.authorize(cidr) to create one"
+                    .to_string(),
+            )
+        }
+    };
+
+    // Extract CIDR info from scope
+    let base_ip = scope
+        .iter()
+        .find(|(k, _)| k == "base_ip")
+        .and_then(|(_, v)| if let Value::Int(n) = v { Some(*n as u32) } else { None })
+        .ok_or("Scanner.scan: invalid ScanScope (missing base_ip)")?;
+    let mask_bits = scope
+        .iter()
+        .find(|(k, _)| k == "mask")
+        .and_then(|(_, v)| if let Value::Int(n) = v { Some(*n as u32) } else { None })
+        .ok_or("Scanner.scan: invalid ScanScope (missing mask)")?;
+
+    // Extract ports array
+    let ports: Vec<i128> = match args.get(1) {
+        Some(Value::Array(arr)) => arr
+            .iter()
+            .filter_map(|v| if let Value::Int(n) = v { Some(*n) } else { None })
+            .collect(),
+        _ => return Err("Scanner.scan() requires an array of port numbers as second argument".to_string()),
+    };
+
+    // Extract timeout_ms
+    let timeout_ms = match args.get(2) {
+        Some(Value::Int(n)) => *n as u64,
+        _ => 1000, // default 1 second
+    };
+
+    // Generate host IPs within scope
+    let hosts = cidr_hosts(base_ip, mask_bits);
+
+    let mut results = Vec::new();
+    for host_ip in &hosts {
+        if !ip_in_range(*host_ip, base_ip, mask_bits) {
+            continue; // safety check
+        }
+        let ip_str = u32_to_ipv4(*host_ip);
+        for &port in &ports {
+            let addr_str = format!("{}:{}", ip_str, port);
+            let open = if let Ok(addr) = addr_str.parse::<std::net::SocketAddr>() {
+                std::net::TcpStream::connect_timeout(
+                    &addr,
+                    std::time::Duration::from_millis(timeout_ms),
+                )
+                .is_ok()
+            } else {
+                false
+            };
+            results.push(Value::Struct {
+                name: "ScanResult".to_string(),
+                fields: vec![
+                    ("ip".to_string(), Value::String(ip_str.clone())),
+                    ("port".to_string(), Value::Int(port)),
+                    ("open".to_string(), Value::Bool(open)),
+                    (
+                        "service".to_string(),
+                        Value::String(port_to_service(port).to_string()),
+                    ),
+                ],
+            });
+        }
+    }
+
+    Ok(Value::Array(results))
 }
 
 // ══════════════════════════════════════════════════════════════════

@@ -43,7 +43,7 @@ pub fn dispatch(module: &str, function: &str, args: Vec<Value>) -> Option<Stdlib
         "osint" => osint::dispatch(function, args),
         // Capitalized OSINT type namespaces route through osint dispatch with full name
         "Target" | "TechStack" | "DomainIntel" | "ASNIntel" | "EmailIntel"
-        | "IntelGraph" => {
+        | "IntelGraph" | "Scanner" | "ScanScope" => {
             osint::dispatch(&format!("{module}.{function}"), args)
         }
         "process" => process::dispatch(function, args),
@@ -78,7 +78,8 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
             "IntelGraph" | "IntelEntity" | "IntelEdge"
             | "Target" | "SubdomainResult" | "TechStack" | "Technology" | "Provenance"
             | "DomainIntel" | "ASNIntel" | "EmailIntel" | "DocumentMeta"
-            | "SpfResult" | "DmarcResult" | "BreachResult" => {
+            | "SpfResult" | "DmarcResult" | "BreachResult"
+            | "ScanScope" | "ScanResult" => {
                 osint::dispatch_method(object, method, args)
             }
             "QuicStream" => net::dispatch_method(object, method, args),
