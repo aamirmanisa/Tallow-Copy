@@ -2,167 +2,268 @@
 
 ## Milestones
 
-- **v0.2 Browser Automation + AI Cognitive Architecture** — Phases 1-10 (shipped 2026-03-04)
-- **v0.3 Package Ecosystem + Stdlib Runtime** — Phases 11-17 (in progress)
+- **v0.2 Browser Automation + AI Cognitive Architecture** -- Phases 1-10 (shipped 2026-03-04)
+- **v0.3 Package Ecosystem + Stdlib Runtime** -- Phases 11-17 (shipped 2026-03-05)
+- **v0.4 Security Intelligence Platform** -- Phases 18-28 (in progress)
 
 ## Phases
 
 <details>
-<summary>v0.2 Browser Automation + AI Cognitive Architecture (Phases 1-10) — SHIPPED 2026-03-04</summary>
+<summary>v0.2 Browser Automation + AI Cognitive Architecture (Phases 1-10) -- SHIPPED 2026-03-04</summary>
 
-- [x] Phase 1: Browser Foundation (3/3 plans) — completed 2026-03-03
-- [x] Phase 2: Browser Core Interaction (3/3 plans) — completed 2026-03-03
-- [x] Phase 3: Browser Stealth & Network (3/3 plans) — completed 2026-03-03
-- [x] Phase 4: Browser Sessions, Pools & Advanced (5/5 plans) — completed 2026-03-03
-- [x] Phase 5: Browser Codegen & Integration (3/3 plans) — completed 2026-03-04
-- [x] Phase 6: Agent Foundation (5/5 plans) — completed 2026-03-04
-- [x] Phase 7: Agent Memory & Reasoning (3/3 plans) — completed 2026-03-04
-- [x] Phase 8: Agent Replication & Communication (2/2 plans) — completed 2026-03-04
-- [x] Phase 9: Agent Intelligence (3/3 plans) — completed 2026-03-04
-- [x] Phase 10: Agent Production (3/3 plans) — completed 2026-03-04
+- [x] Phase 1: Browser Foundation (3/3 plans) -- completed 2026-03-03
+- [x] Phase 2: Browser Core Interaction (3/3 plans) -- completed 2026-03-03
+- [x] Phase 3: Browser Stealth & Network (3/3 plans) -- completed 2026-03-03
+- [x] Phase 4: Browser Sessions, Pools & Advanced (5/5 plans) -- completed 2026-03-03
+- [x] Phase 5: Browser Codegen & Integration (3/3 plans) -- completed 2026-03-04
+- [x] Phase 6: Agent Foundation (5/5 plans) -- completed 2026-03-04
+- [x] Phase 7: Agent Memory & Reasoning (3/3 plans) -- completed 2026-03-04
+- [x] Phase 8: Agent Replication & Communication (2/2 plans) -- completed 2026-03-04
+- [x] Phase 9: Agent Intelligence (3/3 plans) -- completed 2026-03-04
+- [x] Phase 10: Agent Production (3/3 plans) -- completed 2026-03-04
 
 **Full details:** `.planning/milestones/v0.2-ROADMAP.md`
 
 </details>
 
-### v0.3 Package Ecosystem + Stdlib Runtime
+<details>
+<summary>v0.3 Package Ecosystem + Stdlib Runtime (Phases 11-17) -- SHIPPED 2026-03-05</summary>
 
-**Milestone Goal:** Make Nixe a complete, self-contained toolchain with a real package manager, working stdlib runtime, and content-addressed caching -- faster than uv and pnpm.
+- [x] Phase 11: Stdlib Dispatch Infrastructure (2/2 plans) -- completed 2026-03-05
+- [x] Phase 12: Core Stdlib Modules (5/5 plans) -- completed 2026-03-05
+- [x] Phase 13: Extended Stdlib Modules (3/3 plans) -- completed 2026-03-05
+- [x] Phase 14: Package Manager Core (3/3 plans) -- completed 2026-03-05
+- [x] Phase 15: Package Manager CLI (2/2 plans) -- completed 2026-03-05
+- [x] Phase 16: Codegen Stdlib (2/2 plans) -- completed 2026-03-05
+- [x] Phase 17: Performance Optimization (2/2 plans) -- completed 2026-03-05
 
-- [x] **Phase 11: Stdlib Dispatch Infrastructure** - Extract module dispatch system from interpreter monolith (completed 2026-03-04)
-- [x] **Phase 12: Core Stdlib Modules** - 8 modules using zero new dependencies (fs, json, time, env, math, rand, log, url) (completed 2026-03-05)
-- [x] **Phase 13: Extended Stdlib Modules** - 5 modules requiring new crate dependencies (process, regex, crypto, compress, http) (completed 2026-03-05)
-- [x] **Phase 14: Package Manager Core** - Manifest, resolver, lockfile, content-addressed cache, local registry (3/3 plans complete)
-- [x] **Phase 15: Package Manager CLI** - User-facing commands (add, remove, update, install) and auto-install on run (2/2 plans complete)
-- [x] **Phase 16: Codegen Stdlib** - FFI shim layer so compiled binaries can call stdlib functions (2/2 plans complete)
-- [x] **Phase 17: Performance Optimization** - Hit performance targets, binary size audit, polish (2/2 plans complete)
+**Full details:** `.planning/milestones/v0.3-ROADMAP.md`
+
+</details>
+
+### v0.4 Security Intelligence Platform
+
+**Milestone Goal:** Make Nixe the definitive language for security research, intelligence gathering, and privacy-preserving computation -- with every operation compiler-enforced for legality and privacy.
+
+- [ ] **Phase 18: Binary Hardening** - LLVM-level CFI, shadow stacks, canaries, W^X for attack-resistant binaries
+- [ ] **Phase 19: Core Networking** - QUIC/HTTP3, DNS-over-HTTPS, JA3 fingerprint control, WebSocket, Tor integration
+- [ ] **Phase 20: OSINT Type System** - Target types, subdomain enumeration, tech fingerprinting, domain/email intel, document metadata
+- [ ] **Phase 21: Privacy & Consent** - Differential privacy with epsilon tracking, consent types, jurisdiction enforcement, erasability, PIA generation
+- [ ] **Phase 22: Intelligence Platform** - IntelGraph entity graph, IOC enrichment, WebArchive, port scanning, ScanDB, OPSEC profiles, intelligence reporting
+- [ ] **Phase 23: Stealth & Advanced Networking** - Proxy chaining, WireGuard, packet capture, gRPC, mTLS identity, traffic shaping, censorship resistance
+- [ ] **Phase 24: Supply Chain & Audit** - SBOM generation, reproducible builds, dependency signing, seccomp sandboxing, tamper-evident logs, data lineage
+- [ ] **Phase 25: Security Compiler Passes** - Constant-time verification, contract programming, property-based testing, k-anonymity, synthetic data, AI Act compliance
+- [ ] **Phase 26: Stdlib & Package Evolution** - Workspace support, hosted registry, legal propagation, interface files, script runner, fs.watch, io_uring, HTML parsing, ML-DSA, raw sockets
+- [ ] **Phase 27: Language Evolution** - Self-hosting, async runtime, generics codegen, trait system, testing framework, cross-compilation, WebAssembly, macOS
+- [ ] **Phase 28: Research Security** - ZK proof circuits, SGX/TDX enclaves, ARM MTE, CHERI capabilities, homomorphic encryption, MPC, mesh networking
 
 ## Phase Details
 
-### Phase 11: Stdlib Dispatch Infrastructure
-**Goal**: Stdlib module calls dispatch through a clean routing layer without bloating the interpreter
-**Depends on**: Nothing (first phase of v0.3)
-**Requirements**: INFRA-01, INFRA-02, INFRA-03, INFRA-04
+### Phase 18: Binary Hardening
+**Goal**: Compiled Nixe binaries resist exploitation through hardware and compiler-enforced memory safety mechanisms
+**Depends on**: Nothing (first v0.4 phase, builds on existing LLVM codegen)
+**Requirements**: HARDEN-01, HARDEN-02, HARDEN-03, HARDEN-04
 **Success Criteria** (what must be TRUE):
-  1. A Nixe program calling `fs.read_file("test.txt")` routes through `src/stdlib/` dispatch, not a match arm in interp.rs
-  2. Each stdlib module has its own Rust file under `src/stdlib/` that compiles independently
-  3. Existing programs using flat-namespace builtins (db.open, fetch, KeyPair.generate, browser.launch) still work identically
-  4. Privacy pass catches attempts to leak private/secret types through module-qualified stdlib calls (e.g., `fs.write_file(path, secret_value)` is a compile error)
-**Plans:** 2/2 plans complete
-Plans:
-- [x] 11-01-PLAN.md -- Create stdlib dispatch router and 14 skeleton module files
-- [x] 11-02-PLAN.md -- Wire interpreter dispatch hook, extend typeck and privacy pass
+  1. `nixe build --release` produces binaries with LLVM CFI metadata on all indirect call sites, verified via `llvm-objdump`
+  2. Shadow stack protection is emitted for all functions, protecting return addresses from ROP attacks
+  3. Stack canaries are present on all non-leaf functions (`-fstack-protector-strong` equivalent in emitted IR)
+  4. No memory page in the emitted binary is simultaneously writable and executable (W^X verified via PE/ELF analysis)
+**Plans**: TBD
 
-### Phase 12: Core Stdlib Modules
-**Goal**: Users can perform filesystem, JSON, time, environment, math, random, logging, and URL operations using real runtime implementations
-**Depends on**: Phase 11
-**Requirements**: FS-01, FS-02, FS-03, FS-04, FS-05, FS-06, FS-07, FS-08, FS-09, FS-10, FS-11, FS-12, JSON-01, JSON-02, JSON-03, TIME-01, TIME-02, TIME-03, TIME-04, ENV-01, ENV-02, ENV-03, ENV-04, ENV-05, ENV-06, MATH-01, MATH-02, RAND-01, RAND-02, RAND-03, RAND-04, LOG-01, LOG-02, URL-01, URL-02
-**Success Criteria** (what must be TRUE):
-  1. A Nixe program can read a file, modify its contents, and write it back -- including creating parent directories and handling Windows backslash paths
-  2. A Nixe program can parse a JSON string, access nested fields and array elements, and serialize values back to JSON
-  3. A Nixe program can get the current time, sleep for a duration, and format/parse ISO 8601 timestamps
-  4. A Nixe program can read/set environment variables, get the working directory, home directory, and command-line arguments
-  5. Math functions (sin, cos, sqrt, pow, abs, floor, ceil, round, min, max) and constants (PI, E) return correct values; rand generates cryptographically secure bytes, integers, UUIDs, and tokens; log outputs structured messages with automatic privacy redaction; URL parse/encode/decode work correctly
-**Plans:** 5/5 plans complete
 Plans:
-- [ ] 12-01-PLAN.md -- Implement math stubs (tan, round, log2, log10, tau, infinity, nan) and env stubs (set, all)
-- [ ] 12-02-PLAN.md -- Implement rand module (bytes, u64, range, uuid, token) and verify url completeness
-- [ ] 12-03-PLAN.md -- Implement time stubs (sleep, parse, format), upgrade time.now to millis, structured log output
-- [ ] 12-04-PLAN.md -- Implement json.to_string, verify JSON typed access (field access, array indexing)
-- [ ] 12-05-PLAN.md -- Implement fs stubs (read_file, write_file, rename, stat, temp_file), Windows path handling
+- [ ] 18-01: CFI metadata and shadow stack IR emission
+- [ ] 18-02: Stack canaries and W^X enforcement
 
-### Phase 13: Extended Stdlib Modules
-**Goal**: Users can run shell commands, use regex, perform real cryptographic operations, compress/decompress data, and serve HTTP
-**Depends on**: Phase 12
-**Requirements**: PROC-01, PROC-02, PROC-03, PROC-04, REGEX-01, REGEX-02, REGEX-03, REGEX-04, CRYPTO-01, CRYPTO-02, CRYPTO-03, CRYPTO-04, CRYPTO-05, CRYPTO-06, CRYPTO-07, CRYPTO-08, COMP-01, COMP-02, COMP-03, HTTP-01, HTTP-02, HTTP-03, HTTP-04
+### Phase 19: Core Networking
+**Goal**: Users can make QUIC/HTTP3 connections, encrypt DNS, control TLS fingerprints, use WebSockets, and route through Tor -- all as first-class language types
+**Depends on**: Phase 18 (hardened binary foundation)
+**Requirements**: NET-01, NET-02, NET-03, NET-04, NET-09
 **Success Criteria** (what must be TRUE):
-  1. A Nixe program can run a shell command synchronously (getting stdout/stderr/exit_code) and spawn a background process (with .wait()/.kill()), and agent_task functions without `can_execute` permission are blocked at compile time
-  2. A Nixe program can compile a regex, test matches, find first match with position, and replace all matches -- with linear-time guarantees (no ReDoS)
-  3. A Nixe program can hash data with BLAKE3, encrypt/decrypt with AES-256-GCM and ChaCha20-Poly1305, hash passwords with Argon2id/bcrypt/scrypt, and generate Ed25519/X25519 keypairs for signing and key exchange
-  4. A Nixe program can compress and decompress data using gzip, zstd, and brotli
-  5. A Nixe program can make HTTP GET/POST requests with custom headers and timeouts, and can start an HTTP server that routes GET/POST/PUT/DELETE to handler functions
-**Plans:** 3/3 plans complete
-Plans:
-- [x] 13-01-PLAN.md -- Implement process module (exec/spawn/exit) and regex module with real regex crate, add agent can_execute check
-- [x] 13-02-PLAN.md -- Implement crypto module (BLAKE3, AES-GCM, ChaCha20, Argon2id, bcrypt, scrypt, Ed25519, X25519)
-- [x] 13-03-PLAN.md -- Implement compress module (gzip, zstd, brotli) and HTTP client/server
+  1. `QuicStream.connect(url)` establishes QUIC/HTTP3 connections with 0-RTT support, returning typed responses
+  2. `@dns_policy(.doh)` annotation causes all DNS lookups in annotated functions to go through DNS-over-HTTPS
+  3. `@fingerprint(.chrome_120)` produces a TLS ClientHello matching Chrome 120's JA3/JA4 hash
+  4. `WebSocket.connect(url)` sends and receives typed messages with automatic reconnection
+  5. `TorPool` routes traffic through Tor with circuit management and `OnionAddr` for hidden services
+**Plans**: TBD
 
-### Phase 14: Package Manager Core
-**Goal**: Nixe has a working dependency resolver, content-addressed cache, and lockfile system
-**Depends on**: Phase 13 (needs fs, json, crypto/blake3, compress/zstd)
-**Requirements**: PKG-01, PKG-02, PKG-03, PKG-04, PKG-05, PKG-06, PKG-07, PKG-08, PKG-09
-**Success Criteria** (what must be TRUE):
-  1. A `nixe.toml` with `[dependencies]` using semver constraints (^1.2, ~1.2, =1.2.3, *) is parsed correctly and fed to the resolver
-  2. The PubGrub-based resolver produces a conflict-free version set, and when versions are incompatible it prints a human-readable conflict chain explaining why
-  3. `nixe.lock` is deterministic (same input = byte-identical output), contains BLAKE3 integrity hashes, and has a lockfile-version field
-  4. Each unique package version is stored exactly once in the global cache by content hash, and linked into the project via symlinks (Unix) or junctions (Windows)
-  5. Import resolution follows the priority chain: stdlib (highest) -> local src/ -> nixe_modules/ (lowest)
-**Plans:** 3/3 plans complete
 Plans:
-- [x] 14-01-PLAN.md -- Manifest parsing, semver constraints, PubGrub resolver with conflict errors
-- [x] 14-02-PLAN.md -- Archive format (.tar.zst), deterministic lockfile, content-addressed cache
-- [x] 14-03-PLAN.md -- File-based local registry, import resolution (stdlib > src/ > nixe_modules/)
+- [ ] 19-01: QUIC/HTTP3 and WebSocket primitives
+- [ ] 19-02: DNS-over-HTTPS and JA3/JA4 fingerprint control
+- [ ] 19-03: Tor integration and TorPool type
 
-### Phase 15: Package Manager CLI
-**Goal**: Users can manage dependencies through familiar CLI commands and `nixe run` auto-fetches missing deps
-**Depends on**: Phase 14
-**Requirements**: DX-01, DX-02, DX-03, DX-04, DX-05, DX-06
+### Phase 20: OSINT Type System
+**Goal**: Security researchers have typed intelligence primitives for targets, domains, emails, and documents -- with provenance tracking and privacy enforcement
+**Depends on**: Phase 19 (networking primitives for DNS/HTTP operations)
+**Requirements**: OSINT-01, OSINT-02, OSINT-03, OSINT-04, OSINT-05, OSINT-06
 **Success Criteria** (what must be TRUE):
-  1. `nixe add <pkg>` adds a dependency to nixe.toml, resolves the full dependency graph, and updates nixe.lock
-  2. `nixe remove <pkg>` removes the dependency from nixe.toml and prunes the lockfile
-  3. `nixe update` resolves all dependencies to their latest compatible versions and updates nixe.lock
-  4. `nixe install` reproduces the exact dependency tree from nixe.lock (CI-friendly), and `nixe install --offline` works without network when the global cache is populated
-  5. `nixe run` automatically installs any missing dependencies before executing the program
-**Plans:** 2/2 plans complete
-Plans:
-- [x] 15-01-PLAN.md -- Core CLI commands: add, remove, update, install with toml_edit formatting preservation
-- [x] 15-02-PLAN.md -- Auto-install on nixe run + offline install mode validation
+  1. `Target.domain("example.com")` creates a typed intelligence seed that tracks provenance through all derived operations
+  2. `target.enumerate_subdomains(sources: [.ct_logs, .dns_brute])` returns typed subdomain results from multiple sources
+  3. `TechStack.detect(url)` identifies web technologies (frameworks, servers, CMS) with typed result structs
+  4. `DomainIntel.whois()` and `ASNIntel.lookup()` return typed domain/IP/ASN intelligence data
+  5. `bytes.parse_document().metadata` extracts PDF/Office/EXIF metadata with private type enforcement on PII fields
+**Plans**: TBD
 
-### Phase 16: Codegen Stdlib
-**Goal**: Compiled native binaries can call stdlib functions with identical output to the interpreter
-**Depends on**: Phase 13 (stdlib API must be stable before designing FFI)
-**Requirements**: CODEGEN-01, CODEGEN-02, CODEGEN-03
-**Success Criteria** (what must be TRUE):
-  1. A compiled binary calling core stdlib functions (math.sin, env.get, time.now, fs.read_file, json.parse) produces the same output as running the same program through the interpreter
-  2. The FFI dispatch uses a unified pattern (macro-generated or single dispatch function) -- not per-function boilerplate
-  3. All supported stdlib functions in compiled binaries match interpreter output for the same inputs
-**Plans:** 2/2 plans complete
 Plans:
-- [x] 16-01-PLAN.md -- Unified stdlib codegen dispatch + math/env/time C library calls
-- [x] 16-02-PLAN.md -- fs module codegen via C stdio + interpreter parity test
+- [ ] 20-01: Target type hierarchy and provenance tracking
+- [ ] 20-02: Subdomain enumeration and tech fingerprinting
+- [ ] 20-03: Domain/email intelligence and document metadata extraction
 
-### Phase 17: Performance Optimization
-**Goal**: Nixe package manager beats uv/pnpm benchmarks and binary stays lean
-**Depends on**: Phase 15, Phase 16
-**Requirements**: PERF-01, PERF-02, PERF-03, PERF-04
+### Phase 21: Privacy & Consent
+**Goal**: Users can enforce differential privacy budgets, consent chains, jurisdiction rules, and erasability at compile time -- making GDPR/CCPA violations impossible
+**Depends on**: Phase 18 (binary hardening for secure data handling)
+**Requirements**: PRIV-01, PRIV-02, PRIV-03, PRIV-04, PRIV-05, PRIVX-01, PRIVX-02, PRIVX-05
 **Success Criteria** (what must be TRUE):
-  1. Cold install of 50 dependencies with empty cache completes in under 2 seconds
-  2. Warm install of 50 dependencies with populated cache completes in under 100ms
-  3. Script startup with stdlib imports (e.g., `import nixe.fs; import nixe.json; import nixe.time`) takes less than 1ms
-  4. Release binary with all new dependencies stays under 12MB
-**Plans:** 2/2 plans complete
+  1. `@epsilon(0.1)` annotation tracks differential privacy budget per function, and compiler warns when cumulative budget approaches a configurable limit
+  2. `data.add_noise(epsilon: 0.1)` applies Laplace or Gaussian noise as built-in primitives
+  3. `Consent<T>` wrapper type prevents data access without valid consent chain; consent withdrawal propagates to all derived values
+  4. `@jurisdiction(.eu)` on types causes cross-border data transfer to be a compile error without adequacy decision
+  5. `@erasable` type qualifier tracks all copies, and `purge(user_id)` guarantees deletion across all storage locations
+**Plans**: TBD
+
 Plans:
-- [x] 17-01-PLAN.md -- Binary size audit + startup time benchmark
-- [x] 17-02-PLAN.md -- Install benchmark (cold + warm) + hot path optimization
+- [ ] 21-01: Differential privacy epsilon tracking and noise mechanisms
+- [ ] 21-02: Consent types and privacy budget accounting
+- [ ] 21-03: Jurisdiction enforcement, erasability tracking, and PIA generation
+
+### Phase 22: Intelligence Platform
+**Goal**: Analysts can build typed intelligence graphs, enrich IOCs, query web archives, scan authorized networks, and produce structured intelligence reports -- all with compile-time scope enforcement
+**Depends on**: Phase 20 (OSINT type system provides base types)
+**Requirements**: OSINT-07, OSINT-08, OSINT-09, OSINT-10, OSINT-11, OSINT-12, OSINT-13
+**Success Criteria** (what must be TRUE):
+  1. `IntelGraph` stores typed entities with Admiralty confidence codes, supports graph traversal, and exports to STIX 2.1 format
+  2. `ioc.enrich(sources: [.virustotal, .abuseipdb])` returns unified threat intelligence from multiple API sources
+  3. `Scanner.syn_scan(range, ports)` performs port scanning with `ScanScope` compile-time enforcement -- scanning outside authorized CIDR is a compile error
+  4. `@opsec(profile: "alpha")` prevents cross-profile resource sharing at compile time
+  5. `IntelReport.build {}` produces typed intelligence reports with confidence scoring and multi-format export (STIX/PDF/HTML)
+**Plans**: TBD
+
+Plans:
+- [ ] 22-01: IntelGraph with typed entities and STIX 2.1 export
+- [ ] 22-02: IOC enrichment and web archive integration
+- [ ] 22-03: Port scanning with ScanScope, ScanDB, OPSEC profiles, and reporting
+
+### Phase 23: Stealth & Advanced Networking
+**Goal**: Users can chain proxies, tunnel through WireGuard, capture packets, serve gRPC, shape traffic, and resist censorship -- with identity compartmentalization
+**Depends on**: Phase 19 (core networking types)
+**Requirements**: NET-05, NET-06, NET-07, NET-08, NET-10, NET-11, NET-12
+**Success Criteria** (what must be TRUE):
+  1. `ProxyChain([socks5, http, tor])` routes traffic through multi-hop chains with per-hop rotation
+  2. `Tunnel.wireguard(endpoint, key)` creates first-class WireGuard VPN tunnel connections
+  3. `PacketCapture.start(interface)` captures network packets as typed Nixe values with protocol dissection
+  4. `@identity` annotation attaches SPIFFE identity to connections for mTLS/zero-trust verification
+  5. `Transport.obfs4()` / `.meek()` / `.snowflake()` pluggable transports work for censorship resistance
+**Plans**: TBD
+
+Plans:
+- [ ] 23-01: Proxy chaining and WireGuard tunnels
+- [ ] 23-02: Packet capture and gRPC support
+- [ ] 23-03: Traffic shaping, mTLS identity, and censorship resistance transports
+
+### Phase 24: Supply Chain & Audit
+**Goal**: Nixe projects produce verifiable software supply chain artifacts, with tamper-evident audit trails and data lineage tracking
+**Depends on**: Phase 18 (binary hardening), Phase 21 (privacy tracking for lineage)
+**Requirements**: HARDEN-05, HARDEN-06, HARDEN-07, AUDIT-01, AUDIT-02, AUDIT-03
+**Success Criteria** (what must be TRUE):
+  1. `nixe sbom` generates CycloneDX or SPDX bill of materials listing all Rust crate and Nixe package dependencies
+  2. Building the same source with the same nixe version produces byte-identical binary output
+  3. Published packages carry Sigstore/cosign signatures with SLSA provenance attestation
+  4. `@sandbox` annotation restricts a function's available syscalls via seccomp-bpf at runtime (Linux)
+  5. Audit logs use hash-chained Merkle tree structure, and every data value carries a provenance chain tracking origin, transformations, and handlers
+**Plans**: TBD
+
+Plans:
+- [ ] 24-01: SBOM generation and reproducible builds
+- [ ] 24-02: Dependency signing and seccomp sandboxing
+- [ ] 24-03: Tamper-evident logging and data lineage tracking
+
+### Phase 25: Security Compiler Passes
+**Goal**: The compiler verifies constant-time cryptographic code, enforces function contracts, supports property-based testing, and provides anonymization and regulatory compliance primitives
+**Depends on**: Phase 21 (privacy types), Phase 24 (audit infrastructure)
+**Requirements**: SECPASS-01, SECPASS-02, SECPASS-03, PRIVX-03, PRIVX-04, PRIVX-06
+**Success Criteria** (what must be TRUE):
+  1. Constant-time compiler pass rejects cryptographic functions with secret-dependent branches or variable-time memory access patterns
+  2. `@requires` / `@ensures` / `@invariant` annotations cause compile-time verification of function pre/post conditions
+  3. `@property fn(x: i32) { assert(...) }` runs property-based tests via `nixe test` with random input generation
+  4. `data.anonymize(k: 5)` generalizes/suppresses data until k-anonymous; `Dataset.synthesize(schema, n: 1000)` generates synthetic data with zero PII
+  5. `@ai_risk_level(.high)` annotation classifies AI systems per EU AI Act requirements
+**Plans**: TBD
+
+Plans:
+- [ ] 25-01: Constant-time verification pass
+- [ ] 25-02: Contract programming and property-based testing
+- [ ] 25-03: k-anonymity, synthetic data, and AI Act compliance
+
+### Phase 26: Stdlib & Package Evolution
+**Goal**: The standard library and package manager support workspaces, a hosted registry, filesystem watching, HTML parsing, ML-DSA signatures, raw sockets, and cross-package legal propagation
+**Depends on**: Phase 24 (supply chain for package signing), Phase 19 (networking for registry)
+**Requirements**: PKGX-01, PKGX-02, PKGX-03, PKGX-04, PKGX-05, STDX-01, STDX-02, STDX-03, STDX-04, STDX-05
+**Success Criteria** (what must be TRUE):
+  1. Workspace `nixe.toml` manages multiple packages with shared lockfile and inter-package dependencies
+  2. `pkg.nixe-lang.org` serves packages for `nixe add`, `nixe publish`, and `nixe search`
+  3. `@legal` requirements compose through transitive dependencies -- importing a package with `@legal(basis: .consent)` propagates that requirement to the consumer
+  4. `fs.watch(path)` delivers filesystem change notifications; `html.parse(str).select(".class")` returns typed DOM nodes
+  5. `net.listen()` creates raw TCP/UDP socket servers; ML-DSA post-quantum signatures work for generation and verification
+**Plans**: TBD
+
+Plans:
+- [ ] 26-01: Workspace support and hosted registry server
+- [ ] 26-02: Legal propagation and package interface files
+- [ ] 26-03: Script runner and stdlib extensions (fs.watch, io_uring, HTML, ML-DSA, raw sockets)
+
+### Phase 27: Language Evolution
+**Goal**: The Nixe language gains async/await, generics in compiled code, a trait system, a real testing framework, cross-compilation, WebAssembly output, macOS support, and self-hosting
+**Depends on**: Phase 18 (codegen hardening), Phase 26 (stdlib foundation)
+**Requirements**: LANG-01, LANG-02, LANG-03, LANG-04, LANG-05, LANG-06, LANG-07, LANG-08
+**Success Criteria** (what must be TRUE):
+  1. `async fn` and `await` work with io_uring (Linux) or IOCP (Windows) backend for concurrent I/O
+  2. Generic functions and structs compile to native code via LLVM monomorphization
+  3. Trait definitions with `impl Trait for Type` enable polymorphism with compile-time dispatch
+  4. `nixe test` discovers and runs `.nx` test files with assertions, setup/teardown, and coverage reporting
+  5. `nixe build --target arm64-linux` cross-compiles, `nixe build --target wasm` emits WebAssembly, `nixe build` works on macOS, and the Nixe compiler can compile itself
+**Plans**: TBD
+
+Plans:
+- [ ] 27-01: Async runtime with io_uring/IOCP backend
+- [ ] 27-02: Generics codegen (LLVM monomorphization) and trait system
+- [ ] 27-03: Testing framework with assertions, setup/teardown, and coverage
+- [ ] 27-04: Cross-compilation, WebAssembly target, and macOS support
+- [ ] 27-05: Self-hosting bootstrap (Nixe compiler in Nixe)
+
+### Phase 28: Research Security
+**Goal**: Nixe supports cutting-edge security primitives -- zero-knowledge proofs, trusted execution, hardware memory safety, homomorphic encryption, multi-party computation, and mesh networking
+**Depends on**: Phase 25 (security compiler passes), Phase 23 (advanced networking)
+**Requirements**: ADVSEC-01, ADVSEC-02, ADVSEC-03, ADVSEC-04, PRIVX-07, PRIVX-08, NET-13
+**Success Criteria** (what must be TRUE):
+  1. Annotated Nixe functions compile to ZK-SNARK/STARK circuits for zero-knowledge proof generation and verification
+  2. `@enclave` annotation marks code for SGX/TDX trusted execution environments with attestation support
+  3. ARM MTE integration detects use-after-free at hardware level; CHERI capability pointers enforce spatial/temporal memory safety
+  4. `encrypted<T>` type enables computation on ciphertext without decryption; `@mpc` annotation enables secret sharing across N parties
+  5. `MeshNode` type provides peer-to-peer overlay networking with gossip protocol and DHT
+**Plans**: TBD
+
+Plans:
+- [ ] 28-01: Zero-knowledge proof circuit compilation
+- [ ] 28-02: SGX/TDX enclaves and ARM MTE/CHERI capabilities
+- [ ] 28-03: Homomorphic encryption and secure multi-party computation
+- [ ] 28-04: Mesh networking with gossip and DHT
 
 ## Progress
 
+**Execution Order:**
+Phases execute in numeric order: 18 -> 19 -> 20 -> ... -> 28
+
 | Phase | Milestone | Plans Complete | Status | Completed |
 |-------|-----------|----------------|--------|-----------|
-| 1. Browser Foundation | v0.2 | 3/3 | Complete | 2026-03-03 |
-| 2. Browser Core Interaction | v0.2 | 3/3 | Complete | 2026-03-03 |
-| 3. Browser Stealth & Network | v0.2 | 3/3 | Complete | 2026-03-03 |
-| 4. Browser Sessions, Pools & Advanced | v0.2 | 5/5 | Complete | 2026-03-03 |
-| 5. Browser Codegen & Integration | v0.2 | 3/3 | Complete | 2026-03-04 |
-| 6. Agent Foundation | v0.2 | 5/5 | Complete | 2026-03-04 |
-| 7. Agent Memory & Reasoning | v0.2 | 3/3 | Complete | 2026-03-04 |
-| 8. Agent Replication & Communication | v0.2 | 2/2 | Complete | 2026-03-04 |
-| 9. Agent Intelligence | v0.2 | 3/3 | Complete | 2026-03-04 |
-| 10. Agent Production | v0.2 | 3/3 | Complete | 2026-03-04 |
-| 11. Stdlib Dispatch Infrastructure | v0.3 | 2/2 | Complete | 2026-03-05 |
-| 12. Core Stdlib Modules | 5/5 | Complete    | 2026-03-05 | - |
-| 13. Extended Stdlib Modules | v0.3 | Complete    | 2026-03-05 | 2026-03-05 |
-| 14. Package Manager Core | v0.3 | Complete    | 2026-03-05 | 2026-03-05 |
-| 15. Package Manager CLI | v0.3 | Complete    | 2026-03-05 | 2026-03-05 |
-| 16. Codegen Stdlib | v0.3 | Complete    | 2026-03-05 | 2026-03-05 |
-| 17. Performance Optimization | v0.3 | Complete    | 2026-03-05 | 2026-03-05 |
+| 1-10 | v0.2 | 33/33 | Complete | 2026-03-04 |
+| 11-17 | v0.3 | 19/19 | Complete | 2026-03-05 |
+| 18. Binary Hardening | v0.4 | 0/2 | Not started | - |
+| 19. Core Networking | v0.4 | 0/3 | Not started | - |
+| 20. OSINT Type System | v0.4 | 0/3 | Not started | - |
+| 21. Privacy & Consent | v0.4 | 0/3 | Not started | - |
+| 22. Intelligence Platform | v0.4 | 0/3 | Not started | - |
+| 23. Stealth & Advanced Networking | v0.4 | 0/3 | Not started | - |
+| 24. Supply Chain & Audit | v0.4 | 0/3 | Not started | - |
+| 25. Security Compiler Passes | v0.4 | 0/3 | Not started | - |
+| 26. Stdlib & Package Evolution | v0.4 | 0/3 | Not started | - |
+| 27. Language Evolution | v0.4 | 0/5 | Not started | - |
+| 28. Research Security | v0.4 | 0/4 | Not started | - |

@@ -2,14 +2,14 @@
 gsd_state_version: 1.0
 milestone: v0.4
 milestone_name: Security Intelligence Platform
-status: defining_requirements
+status: ready_to_plan
 stopped_at: null
 last_updated: "2026-03-05"
-last_activity: 2026-03-05 — Milestone v0.4 started
+last_activity: 2026-03-05 — Roadmap created (11 phases, 74 requirements mapped)
 progress:
-  total_phases: 0
+  total_phases: 11
   completed_phases: 0
-  total_plans: 0
+  total_plans: 35
   completed_plans: 0
   percent: 0
 ---
@@ -21,15 +21,15 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-05)
 
 **Core value:** Privacy, legal compliance, and AI safety enforced at compile time -- not bolted on after.
-**Current focus:** Defining requirements for v0.4 Security Intelligence Platform
+**Current focus:** Phase 18 Binary Hardening (v0.4)
 
 ## Current Position
 
 Milestone: v0.4 Security Intelligence Platform
-Phase: Not started (defining requirements)
+Phase: 18 of 28 (Binary Hardening) -- first v0.4 phase
 Plan: --
-Status: Defining requirements
-Last activity: 2026-03-05 — Milestone v0.4 started
+Status: Ready to plan
+Last activity: 2026-03-05 -- Roadmap created (11 phases, 74 requirements)
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -46,12 +46,14 @@ Progress: [░░░░░░░░░░] 0%
 
 ### Decisions
 
-v0.3 decisions archived in PROJECT.md Key Decisions table and MILESTONES.md.
+v0.3 decisions archived in MILESTONES.md.
 
-v0.4 research decisions:
-- 42 features scoped across 4 domains (security, privacy, networking, OSINT)
-- 13 features deferred to v0.5+ (ZK proofs, SGX, MTE, CHERI, HE, MPC, mesh networking)
-- Research document: .planning/research/v0.4-security-privacy-network-osint-RESEARCH.md
+v0.4 roadmap decisions:
+- 11 phases (18-28), 74 requirements, 35 estimated plans
+- Wave 1 (18-21): Hardening, networking, OSINT types, privacy -- foundational
+- Wave 2 (22-25): Intelligence, stealth, supply chain, security passes -- builds on Wave 1
+- Wave 3 (26-28): Stdlib/pkg evolution, language features, research security -- advanced
+- Research features (ZK, SGX, MTE, CHERI, HE, MPC, mesh) grouped in Phase 28
 
 ### Pending Todos
 
@@ -62,10 +64,11 @@ None.
 - LLVM 18 must be available on build machine for codegen
 - Raw socket access (port scanning) may require elevated privileges on Windows
 - Tor integration depends on Arti crate maturity
-- Some OSINT API integrations require paid API keys (Shodan, VirusTotal, SecurityTrails)
+- Some OSINT API integrations require paid API keys (Shodan, VirusTotal)
+- Self-hosting (LANG-01) is the most complex single feature in v0.4
 
 ## Session Continuity
 
 Last session: 2026-03-05
-Stopped at: Defining v0.4 requirements
+Stopped at: Roadmap created, ready to plan Phase 18
 Resume file: None
