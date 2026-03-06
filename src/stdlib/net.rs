@@ -3,8 +3,114 @@
 use super::StdlibResult;
 use crate::interp::Value;
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
+
+// ══════════════════════════════════════════════════════════════════
+// Thread-local annotation contexts (DNS policy, TLS fingerprint)
+// ══════════════════════════════════════════════════════════════════
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum DnsPolicy {
+    Doh,   // DNS-over-HTTPS
+    Dot,   // DNS-over-TLS (future)
+    Plain, // Standard system DNS (default)
+}
+
+thread_local! {
+    pub static DNS_POLICY: RefCell<Option<DnsPolicy>> = RefCell::new(None);
+}
+
+/// Set DNS policy for current thread (called from interp.rs on function entry).
+pub fn set_dns_policy(policy: Option<DnsPolicy>) {
+    DNS_POLICY.with(|p| *p.borrow_mut() = policy);
+}
+
+/// Get current DNS policy.
+pub fn get_dns_policy() -> Option<DnsPolicy> {
+    DNS_POLICY.with(|p| p.borrow().clone())
+}
+
+// ── TLS Fingerprint Profile ──
+
+#[derive(Clone, Debug)]
+pub struct FingerprintProfile {
+    pub name: String,
+    pub ja3_hash: String,
+    pub ja4_hash: String,
+    pub tls_version: u16,
+    pub cipher_suites: Vec<u16>,
+    pub extensions: Vec<u16>,
+    pub groups: Vec<u16>,
+    pub alpn: Vec<String>,
+}
+
+thread_local! {
+    pub static FINGERPRINT_PROFILE: RefCell<Option<FingerprintProfile>> = RefCell::new(None);
+}
+
+/// Set TLS fingerprint profile for current thread (called from interp.rs on function entry).
+pub fn set_fingerprint(profile: Option<FingerprintProfile>) {
+    FINGERPRINT_PROFILE.with(|p| *p.borrow_mut() = profile);
+}
+
+/// Get current TLS fingerprint profile.
+pub fn get_fingerprint() -> Option<FingerprintProfile> {
+    FINGERPRINT_PROFILE.with(|p| p.borrow().clone())
+}
+
+/// Look up a known browser fingerprint profile by name.
+pub fn get_known_profile(name: &str) -> Option<FingerprintProfile> {
+    match name {
+        "chrome_120" => Some(FingerprintProfile {
+            name: "chrome_120".to_string(),
+            ja3_hash: "cd08e31494b9531f9d5576ab1264e483".to_string(),
+            ja4_hash: "t13d1516h2_8daaf6152771_b0da82dd1658".to_string(),
+            tls_version: 0x0304,
+            cipher_suites: vec![
+                0x1301, 0x1302, 0x1303, // TLS 1.3 suites
+                0xc02b, 0xc02f, 0xc02c, 0xc030, // ECDHE suites
+                0xcca9, 0xcca8, // ChaCha20 suites
+                0xc013, 0xc014, 0x009c, 0x009d, 0x002f, 0x0035,
+            ],
+            extensions: vec![0, 23, 65281, 10, 11, 35, 16, 5, 13, 18, 51, 45, 43, 27, 17513, 21],
+            groups: vec![0x001d, 0x0017, 0x0018], // x25519, secp256r1, secp384r1
+            alpn: vec!["h2".to_string(), "http/1.1".to_string()],
+        }),
+        "firefox_121" => Some(FingerprintProfile {
+            name: "firefox_121".to_string(),
+            ja3_hash: "579ccef312d18482fc42e2b822ca2430".to_string(),
+            ja4_hash: "t13d1517h2_8daaf6152771_02713d6af862".to_string(),
+            tls_version: 0x0304,
+            cipher_suites: vec![
+                0x1301, 0x1303, 0x1302,
+                0xc02b, 0xc02f, 0xcca9, 0xcca8,
+                0xc02c, 0xc030, 0xc013, 0xc014,
+                0x009c, 0x009d, 0x002f, 0x0035,
+            ],
+            extensions: vec![0, 23, 65281, 10, 11, 35, 16, 5, 34, 51, 43, 13, 45, 28, 21],
+            groups: vec![0x001d, 0x0017, 0x0018, 0x0100],
+            alpn: vec!["h2".to_string(), "http/1.1".to_string()],
+        }),
+        "safari_17" => Some(FingerprintProfile {
+            name: "safari_17".to_string(),
+            ja3_hash: "773906b0efdefa24a7f2b8eb6985bf37".to_string(),
+            ja4_hash: "t13d1516h2_8daaf6152771_6f42bb4a2476".to_string(),
+            tls_version: 0x0304,
+            cipher_suites: vec![
+                0x1301, 0x1302, 0x1303,
+                0xc02c, 0xc02b, 0xcca9, 0xcca8,
+                0xc030, 0xc02f, 0xc024, 0xc023,
+                0xc00a, 0xc009, 0x009d, 0x009c,
+            ],
+            extensions: vec![0, 23, 65281, 10, 11, 16, 5, 13, 18, 51, 45, 43, 27, 21],
+            groups: vec![0x001d, 0x0017, 0x0018],
+            alpn: vec!["h2".to_string(), "http/1.1".to_string()],
+        }),
+        _ => None,
+    }
+}
 
 // ── Global resource registries ──
 
@@ -89,7 +195,7 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "quic_connect" => Some(quic_connect(args)),
         "ws_connect" => Some(ws_connect(args)),
         "capture_start" => Some(capture_start(args)),
-        "dns_resolve" => Some(not_yet("net.dns_resolve")),
+        "dns_resolve" => Some(dns_resolve(args)),
         "connect" => Some(not_yet("net.connect")),
         "listen" => Some(not_yet("net.listen")),
         _ => None,
@@ -639,6 +745,72 @@ fn capture_method(object: &Value, method: &str, _args: Vec<Value>) -> StdlibResu
 }
 
 // ══════════════════════════════════════════════════════════════════
+// DNS Resolution (NET-02)
+// ══════════════════════════════════════════════════════════════════
+
+fn dns_resolve(args: Vec<Value>) -> StdlibResult {
+    let hostname = args
+        .first()
+        .map(|v| v.as_string())
+        .ok_or_else(|| "dns_resolve requires a hostname".to_string())?;
+
+    let policy = get_dns_policy().unwrap_or(DnsPolicy::Plain);
+
+    match policy {
+        DnsPolicy::Doh => resolve_doh(&hostname),
+        DnsPolicy::Dot => Err("DNS-over-TLS not yet implemented".to_string()),
+        DnsPolicy::Plain => resolve_system(&hostname),
+    }
+}
+
+/// Resolve a hostname using DNS-over-HTTPS via hickory-resolver (Cloudflare).
+fn resolve_doh(hostname: &str) -> StdlibResult {
+    let host = hostname.to_string();
+    // Collect as strings (Send-safe) then convert to Value outside async
+    let result: Result<Vec<String>, String> = block_on_async(async move {
+        use hickory_resolver::config::{ResolverConfig, ResolverOpts};
+        use hickory_resolver::AsyncResolver;
+
+        let resolver = AsyncResolver::tokio(ResolverConfig::cloudflare_https(), ResolverOpts::default());
+
+        let response = resolver
+            .lookup_ip(&host)
+            .await
+            .map_err(|e| format!("DoH resolve failed: {e}"))?;
+
+        let ips: Vec<String> = response.iter().map(|ip| ip.to_string()).collect();
+        Ok(ips)
+    });
+
+    match result {
+        Ok(ips) => Ok(Value::Array(ips.into_iter().map(Value::String).collect())),
+        Err(e) => Err(e),
+    }
+}
+
+/// Resolve a hostname using system DNS.
+fn resolve_system(hostname: &str) -> StdlibResult {
+    use std::net::ToSocketAddrs;
+
+    // ToSocketAddrs requires host:port format
+    let addr_str = if hostname.contains(':') {
+        hostname.to_string()
+    } else {
+        format!("{hostname}:0")
+    };
+
+    match addr_str.to_socket_addrs() {
+        Ok(addrs) => {
+            let ips: Vec<Value> = addrs
+                .map(|a| Value::String(a.ip().to_string()))
+                .collect();
+            Ok(Value::Array(ips))
+        }
+        Err(e) => Err(format!("DNS resolve failed: {e}")),
+    }
+}
+
+// ══════════════════════════════════════════════════════════════════
 // Helpers
 // ══════════════════════════════════════════════════════════════════
 
@@ -804,5 +976,34 @@ mod tests {
             fields: vec![],
         };
         assert!(dispatch_method(&val, "method", vec![]).is_none());
+    }
+
+    // ── DNS Policy tests ──
+
+    #[test]
+    fn dns_policy_thread_local() {
+        set_dns_policy(Some(DnsPolicy::Doh));
+        assert_eq!(get_dns_policy(), Some(DnsPolicy::Doh));
+        set_dns_policy(None);
+        assert_eq!(get_dns_policy(), None);
+    }
+
+    #[test]
+    fn dns_resolve_plain() {
+        // Ensure plain mode is active
+        set_dns_policy(Some(DnsPolicy::Plain));
+        let result = dns_resolve(vec![Value::String("localhost".into())]);
+        set_dns_policy(None);
+        // localhost should resolve to 127.0.0.1 or ::1
+        assert!(result.is_ok(), "dns_resolve(localhost) should succeed: {:?}", result);
+        if let Ok(Value::Array(ips)) = &result {
+            assert!(!ips.is_empty(), "localhost should resolve to at least one IP");
+        }
+    }
+
+    #[test]
+    fn dns_resolve_dispatch() {
+        let result = dispatch("dns_resolve", vec![Value::String("localhost".into())]);
+        assert!(result.is_some(), "dns_resolve should be routable");
     }
 }

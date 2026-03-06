@@ -3635,7 +3635,52 @@ impl Interpreter {
                 None
             };
 
+            // ── Apply @dns_policy / @fingerprint annotation contexts ──
+            let mut dns_policy_set = false;
+            let mut fingerprint_set = false;
+            for ann in &func.annotations {
+                if ann.name == "dns_policy" {
+                    if let Some(arg) = ann.args.first() {
+                        if let crate::ast::ExprKind::DotIdent(variant) = &arg.value.kind {
+                            match variant.as_str() {
+                                "doh" => {
+                                    crate::stdlib::net::set_dns_policy(Some(crate::stdlib::net::DnsPolicy::Doh));
+                                    dns_policy_set = true;
+                                }
+                                "dot" => {
+                                    crate::stdlib::net::set_dns_policy(Some(crate::stdlib::net::DnsPolicy::Dot));
+                                    dns_policy_set = true;
+                                }
+                                "plain" => {
+                                    crate::stdlib::net::set_dns_policy(Some(crate::stdlib::net::DnsPolicy::Plain));
+                                    dns_policy_set = true;
+                                }
+                                _ => {}
+                            }
+                        }
+                    }
+                }
+                if ann.name == "fingerprint" {
+                    if let Some(arg) = ann.args.first() {
+                        if let crate::ast::ExprKind::DotIdent(variant) = &arg.value.kind {
+                            if let Some(profile) = crate::stdlib::net::get_known_profile(variant) {
+                                crate::stdlib::net::set_fingerprint(Some(profile));
+                                fingerprint_set = true;
+                            }
+                        }
+                    }
+                }
+            }
+
             let result = self.exec_block(&func.body, &mut call_env);
+
+            // Clear annotation contexts on function exit
+            if dns_policy_set {
+                crate::stdlib::net::set_dns_policy(None);
+            }
+            if fingerprint_set {
+                crate::stdlib::net::set_fingerprint(None);
+            }
 
             // Restore previous runtime (or clear if top-level agent)
             if is_agent_task {

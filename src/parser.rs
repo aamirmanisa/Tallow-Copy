@@ -143,8 +143,32 @@ impl Parser {
 
     fn parse_annotation_arg(&mut self) -> Result<AnnotationArg, ParseError> {
         let start = self.span();
+
+        // Positional arg: starts with `.` (e.g., @dns_policy(.doh))
+        if self.check(TokenKind::Dot) {
+            let value = self.parse_annotation_value()?;
+            return Ok(AnnotationArg {
+                name: String::new(),
+                value,
+                span: Span::new(start.start, self.prev_span().end),
+            });
+        }
+
         let name = self.expect_ident()?;
-        self.expect(TokenKind::Colon)?;
+
+        // If no colon follows, treat as positional ident value
+        if !self.eat(TokenKind::Colon) {
+            let value = Expr::new(
+                ExprKind::Ident(name.clone()),
+                Span::new(start.start, self.prev_span().end),
+            );
+            return Ok(AnnotationArg {
+                name: String::new(),
+                value,
+                span: Span::new(start.start, self.prev_span().end),
+            });
+        }
+
         let value = self.parse_annotation_value()?;
         Ok(AnnotationArg {
             name,
