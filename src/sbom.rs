@@ -20,26 +20,215 @@ pub struct SbomComponent {
     pub component_type: String,
 }
 
-/// Parse a Cargo.lock file and extract components.
+/// Parse a Cargo.lock file (TOML format) and extract components.
+///
+/// Each `[[package]]` entry becomes an `SbomComponent` with:
+/// - PURL: `pkg:cargo/{name}@{version}`
+/// - SHA-256 hash from the `checksum` field
+/// - Component type: "library" for external deps, "application" for root package (no source)
 pub fn parse_cargo_lock(content: &str) -> Vec<SbomComponent> {
-    let _ = content;
-    Vec::new()
+    // Cargo.lock is TOML with [[package]] arrays
+    let parsed: toml::Value = match toml::from_str(content) {
+        Ok(v) => v,
+        Err(_) => return Vec::new(),
+    };
+
+    let packages = match parsed.get("package").and_then(|p| p.as_array()) {
+        Some(arr) => arr,
+        None => return Vec::new(),
+    };
+
+    let mut components = Vec::new();
+
+    for pkg in packages {
+        let name = match pkg.get("name").and_then(|v| v.as_str()) {
+            Some(n) => n.to_string(),
+            None => continue,
+        };
+        let version = match pkg.get("version").and_then(|v| v.as_str()) {
+            Some(v) => v.to_string(),
+            None => continue,
+        };
+
+        let checksum = pkg
+            .get("checksum")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+
+        // Packages without a "source" field are the root project
+        let has_source = pkg.get("source").is_some();
+        let component_type = if has_source { "library" } else { "application" };
+
+        let purl = format!("pkg:cargo/{name}@{version}");
+
+        components.push(SbomComponent {
+            name,
+            version,
+            purl,
+            hash_sha256: checksum,
+            component_type: component_type.to_string(),
+        });
+    }
+
+    components
 }
 
 /// Parse a nixe.lock file and extract components.
+///
+/// The nixe.lock format uses `[[package]]` blocks with `name`, `version`,
+/// `integrity` (blake3:hash), and `dependencies` fields.
 pub fn parse_nixe_lock(content: &str) -> Vec<SbomComponent> {
-    let _ = content;
-    Vec::new()
+    // nixe.lock is a custom text format, not pure TOML
+    // We reuse the existing lockfile parser logic
+    let mut components = Vec::new();
+    let mut current_name: Option<String> = None;
+    let mut current_version: Option<String> = None;
+    let mut current_hash: Option<String> = None;
+
+    for line in content.lines() {
+        let trimmed = line.trim();
+
+        if trimmed == "[[package]]" {
+            // Flush previous package
+            if let (Some(name), Some(version)) = (current_name.take(), current_version.take()) {
+                let hash = current_hash.take().unwrap_or_default();
+                let purl = format!("pkg:nixe/{name}@{version}");
+                components.push(SbomComponent {
+                    name,
+                    version,
+                    purl,
+                    hash_sha256: hash,
+                    component_type: "library".to_string(),
+                });
+            }
+            current_name = None;
+            current_version = None;
+            current_hash = None;
+            continue;
+        }
+
+        if trimmed.starts_with('#') || trimmed.is_empty() || trimmed.starts_with("lockfile-version") {
+            continue;
+        }
+
+        // Parse key = "value"
+        if let Some((key, value)) = trimmed.split_once('=') {
+            let key = key.trim();
+            let value = value.trim().trim_matches('"');
+
+            match key {
+                "name" => current_name = Some(value.to_string()),
+                "version" => current_version = Some(value.to_string()),
+                "integrity" => {
+                    let hash = value.strip_prefix("blake3:").unwrap_or(value);
+                    current_hash = Some(hash.to_string());
+                }
+                _ => {}
+            }
+        }
+    }
+
+    // Flush last package
+    if let (Some(name), Some(version)) = (current_name, current_version) {
+        let hash = current_hash.unwrap_or_default();
+        let purl = format!("pkg:nixe/{name}@{version}");
+        components.push(SbomComponent {
+            name,
+            version,
+            purl,
+            hash_sha256: hash,
+            component_type: "library".to_string(),
+        });
+    }
+
+    components
 }
 
 /// Generate a CycloneDX 1.6 JSON SBOM from components.
+///
+/// Produces a valid CycloneDX 1.6 BOM with:
+/// - `bomFormat`: "CycloneDX"
+/// - `specVersion`: "1.6"
+/// - `version`: 1
+/// - `metadata.tools`: nixe tool info
+/// - `metadata.component`: root project info
+/// - `components`: array of dependency components
 pub fn generate_cyclonedx(
     components: &[SbomComponent],
     project_name: &str,
     project_version: &str,
 ) -> Value {
-    let _ = (components, project_name, project_version);
-    json!({})
+    let nixe_version = env!("CARGO_PKG_VERSION");
+
+    let comp_array: Vec<Value> = components
+        .iter()
+        .map(|c| {
+            let mut comp = json!({
+                "type": c.component_type,
+                "name": c.name,
+                "version": c.version,
+                "purl": c.purl,
+            });
+            if !c.hash_sha256.is_empty() {
+                comp["hashes"] = json!([{
+                    "alg": "SHA-256",
+                    "content": c.hash_sha256,
+                }]);
+            }
+            comp
+        })
+        .collect();
+
+    json!({
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.6",
+        "version": 1,
+        "metadata": {
+            "tools": [{
+                "vendor": "nixe-lang",
+                "name": "nixe",
+                "version": nixe_version,
+            }],
+            "component": {
+                "type": "application",
+                "name": project_name,
+                "version": project_version,
+            },
+        },
+        "components": comp_array,
+    })
+}
+
+/// Generate a full SBOM by reading Cargo.lock and optionally nixe.lock from a directory.
+pub fn generate_sbom(
+    project_dir: &std::path::Path,
+    project_name: &str,
+    project_version: &str,
+) -> Result<Value, String> {
+    let mut all_components = Vec::new();
+
+    // Read Cargo.lock
+    let cargo_lock_path = project_dir.join("Cargo.lock");
+    if cargo_lock_path.exists() {
+        let content = std::fs::read_to_string(&cargo_lock_path)
+            .map_err(|e| format!("failed to read Cargo.lock: {e}"))?;
+        all_components.extend(parse_cargo_lock(&content));
+    }
+
+    // Read nixe.lock if present
+    let nixe_lock_path = project_dir.join("nixe.lock");
+    if nixe_lock_path.exists() {
+        let content = std::fs::read_to_string(&nixe_lock_path)
+            .map_err(|e| format!("failed to read nixe.lock: {e}"))?;
+        all_components.extend(parse_nixe_lock(&content));
+    }
+
+    if all_components.is_empty() {
+        return Err("no Cargo.lock or nixe.lock found".to_string());
+    }
+
+    Ok(generate_cyclonedx(&all_components, project_name, project_version))
 }
 
 #[cfg(test)]

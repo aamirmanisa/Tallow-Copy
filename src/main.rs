@@ -13,6 +13,8 @@ use nixe::erasure_pass::ErasurePass;
 use nixe::interp::Interpreter;
 use nixe::opsec_pass::OpsecPass;
 use nixe::identity_pass::IdentityPass;
+use nixe::lineage_pass::LineagePass;
+use nixe::sandbox_pass::SandboxPass;
 use nixe::legal_pass::LegalPass;
 use nixe::privacy_pass::PrivacyPass;
 use nixe::stealth_pass::StealthPass;
@@ -138,6 +140,15 @@ enum Command {
         #[arg(long, default_value = "text")]
         format: String,
     },
+    /// Generate Software Bill of Materials (CycloneDX 1.6 JSON)
+    Sbom {
+        /// Output format (default: cyclonedx)
+        #[arg(long, default_value = "cyclonedx")]
+        format: String,
+        /// Output file path (default: stdout)
+        #[arg(long)]
+        output: Option<PathBuf>,
+    },
     /// Sign a package archive with Ed25519 + SLSA provenance
     Sign {
         /// Path to .tar.zst package archive
@@ -244,6 +255,9 @@ fn real_main() -> anyhow::Result<()> {
             let registry_path = nixe::pkg::cli::default_registry_path();
             nixe::pkg::cli::pkg_install(&project_dir, &registry_path, offline)?;
             return Ok(());
+        }
+        Command::Sbom { ref format, ref output } => {
+            return run_sbom(format, output.as_deref());
         }
         Command::Sign { ref archive, ref key } => {
             return run_sign(archive, key);
@@ -408,6 +422,12 @@ fn real_main() -> anyhow::Result<()> {
             // ── Phase 12: Identity Pass ───────────────────────────────
             let identity_diags = IdentityPass::new(&program, &env).check();
 
+            // ── Phase 13: Sandbox Pass ───────────────────────────────
+            let sandbox_diags = SandboxPass::new(&program).check();
+
+            // ── Phase 14: Lineage Pass ──────────────────────────────
+            let lineage_diags = LineagePass::new(&program, &env).check();
+
             // ── Collect all diagnostics ──────────────────────────────
             let mut all_diags = nixe::error::Diagnostics::new();
             for d in typeck_diags.items {
@@ -444,6 +464,12 @@ fn real_main() -> anyhow::Result<()> {
                 all_diags.push(d);
             }
             for d in identity_diags.items {
+                all_diags.push(d);
+            }
+            for d in sandbox_diags.items {
+                all_diags.push(d);
+            }
+            for d in lineage_diags.items {
                 all_diags.push(d);
             }
 
@@ -821,6 +847,79 @@ fn run_verify(archive_path: &std::path::Path, key_path: &std::path::Path) -> any
             std::process::exit(1);
         }
     }
+}
+
+// ── SBOM ─────────────────────────────────────────────────────────────────────
+
+fn run_sbom(format: &str, output: Option<&std::path::Path>) -> anyhow::Result<()> {
+    if format != "cyclonedx" {
+        anyhow::bail!("unsupported SBOM format: {format}. Only 'cyclonedx' is supported.");
+    }
+
+    let project_dir = std::env::current_dir()?;
+
+    // Try to get project name/version from Cargo.toml (for the Nixe compiler itself)
+    let (project_name, project_version) = {
+        let cargo_toml_path = project_dir.join("Cargo.toml");
+        if cargo_toml_path.exists() {
+            let content = std::fs::read_to_string(&cargo_toml_path)?;
+            let parsed: toml::Value = toml::from_str(&content)
+                .unwrap_or_else(|_| toml::Value::Table(toml::map::Map::new()));
+            let name = parsed
+                .get("package")
+                .and_then(|p| p.get("name"))
+                .and_then(|n| n.as_str())
+                .unwrap_or("unknown")
+                .to_string();
+            let version = parsed
+                .get("package")
+                .and_then(|p| p.get("version"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("0.0.0")
+                .to_string();
+            (name, version)
+        } else {
+            // Try nixe.toml
+            let nixe_toml_path = project_dir.join("nixe.toml");
+            if nixe_toml_path.exists() {
+                let content = std::fs::read_to_string(&nixe_toml_path)?;
+                let parsed: toml::Value = toml::from_str(&content)
+                    .unwrap_or_else(|_| toml::Value::Table(toml::map::Map::new()));
+                let name = parsed
+                    .get("package")
+                    .and_then(|p| p.get("name"))
+                    .and_then(|n| n.as_str())
+                    .unwrap_or("unknown")
+                    .to_string();
+                let version = parsed
+                    .get("package")
+                    .and_then(|p| p.get("version"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("0.0.0")
+                    .to_string();
+                (name, version)
+            } else {
+                ("unknown".to_string(), "0.0.0".to_string())
+            }
+        }
+    };
+
+    let bom = nixe::sbom::generate_sbom(&project_dir, &project_name, &project_version)
+        .map_err(|e| anyhow::anyhow!("{e}"))?;
+
+    let json_str = serde_json::to_string_pretty(&bom)?;
+
+    match output {
+        Some(path) => {
+            std::fs::write(path, &json_str)?;
+            eprintln!("SBOM written to {}", path.display());
+        }
+        None => {
+            println!("{json_str}");
+        }
+    }
+
+    Ok(())
 }
 
 // ── REPL ──────────────────────────────────────────────────────────────────────
