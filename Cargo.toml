@@ -74,6 +74,8 @@ uuid = { version = "1", features = ["v4"] }
 [features]
 default = []
 packet-capture = ["dep:pcap"]
+tor = []
+wireguard = []
 
 [dev-dependencies]
 insta = "1"

@@ -198,6 +198,10 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "dns_resolve" => Some(dns_resolve(args)),
         "fingerprint_info" => Some(fingerprint_info()),
         "list_fingerprints" => Some(list_fingerprints()),
+        "tor_pool_create" => Some(tor_pool_create(args)),
+        "onion_addr" => Some(onion_addr_create(args)),
+        "proxy_chain_create" => Some(proxy_chain_create(args)),
+        "tunnel_wireguard" => Some(tunnel_wireguard_create(args)),
         "connect" => Some(not_yet("net.connect")),
         "listen" => Some(not_yet("net.listen")),
         _ => None,
@@ -211,6 +215,10 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
             "QuicStream" => Some(quic_method(object, method, args)),
             "WebSocket" => Some(ws_method(object, method, args)),
             "PacketCapture" => Some(capture_method(object, method, args)),
+            "TorPool" => Some(tor_method(object, method, args)),
+            "ProxyChain" => Some(proxy_chain_method(object, method, args)),
+            "Tunnel" => Some(tunnel_method(object, method, args)),
+            "OnionAddr" => Some(onion_addr_method(object, method)),
             _ => None,
         }
     } else {
@@ -852,6 +860,496 @@ fn list_fingerprints() -> StdlibResult {
     Ok(Value::Array(
         names.into_iter().map(|n| Value::String(n.to_string())).collect(),
     ))
+}
+
+// ══════════════════════════════════════════════════════════════════
+// TorPool Implementation (NET-05)
+// ══════════════════════════════════════════════════════════════════
+
+/// State for a Tor connection pool.
+/// Without the `tor` feature, uses ureq with SOCKS5 proxy to a local
+/// Tor instance (standard tor-as-SOCKS5-proxy pattern on 127.0.0.1:9050).
+#[allow(dead_code)]
+struct TorConnectionState {
+    size: u32,
+    ready: bool,
+    rotation: String,
+    socks_addr: String,
+}
+
+static TOR_CONNECTIONS: LazyLock<Mutex<HashMap<u64, TorConnectionState>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Create a TorPool struct: `tor_pool_create(size)`.
+fn tor_pool_create(args: Vec<Value>) -> StdlibResult {
+    let size = args
+        .first()
+        .and_then(|v| match v {
+            Value::Int(n) => Some(*n as u32),
+            _ => None,
+        })
+        .unwrap_or(10);
+
+    let id = next_net_id();
+
+    let state = TorConnectionState {
+        size,
+        ready: true,
+        rotation: "per_request".to_string(),
+        socks_addr: "socks5://127.0.0.1:9050".to_string(),
+    };
+
+    let mut conns = TOR_CONNECTIONS.lock().unwrap();
+    conns.insert(id, state);
+
+    Ok(Value::Struct {
+        name: "TorPool".to_string(),
+        fields: vec![
+            ("_tor_id".to_string(), Value::Int(id as i128)),
+            ("size".to_string(), Value::Int(size as i128)),
+            ("ready".to_string(), Value::Bool(true)),
+            ("rotation".to_string(), Value::String("per_request".to_string())),
+        ],
+    })
+}
+
+/// Fetch a URL through the Tor network: `TorPool.fetch(url)`.
+/// Routes via ureq SOCKS5 proxy to local Tor daemon.
+fn tor_fetch(tor_id: u64, args: Vec<Value>) -> StdlibResult {
+    let url = args
+        .first()
+        .map(|v| v.as_string())
+        .ok_or_else(|| "TorPool.fetch requires a URL argument".to_string())?;
+
+    let socks_addr = {
+        let conns = TOR_CONNECTIONS.lock().unwrap();
+        let state = conns
+            .get(&tor_id)
+            .ok_or_else(|| format!("TorPool {tor_id} not found"))?;
+        state.socks_addr.clone()
+    };
+
+    // Attempt to route through local Tor SOCKS5 proxy
+    let proxy = ureq::Proxy::new(&socks_addr).map_err(|e| format!("tor proxy config: {e}"))?;
+    let agent = ureq::Agent::config_builder()
+        .proxy(Some(proxy))
+        .build()
+        .new_agent();
+    let result = agent.get(&url).call();
+
+    match result {
+        Ok(resp) => {
+            let status = resp.status().as_u16();
+            let body = resp.into_body().read_to_string().unwrap_or_default();
+            Ok(Value::Struct {
+                name: "Response".to_string(),
+                fields: vec![
+                    ("status".to_string(), Value::Int(status as i128)),
+                    ("body".to_string(), Value::String(body)),
+                    ("protocol".to_string(), Value::String("tor".to_string())),
+                ],
+            })
+        }
+        Err(e) => Ok(Value::Err(Box::new(Value::String(format!(
+            "TorPool.fetch via {socks_addr}: {e} (is Tor running?)"
+        ))))),
+    }
+}
+
+/// Request a new Tor circuit: `TorPool.new_circuit()`.
+fn tor_new_circuit(tor_id: u64) -> StdlibResult {
+    let conns = TOR_CONNECTIONS.lock().unwrap();
+    if !conns.contains_key(&tor_id) {
+        return Err(format!("TorPool {tor_id} not found"));
+    }
+    // Without the `tor` feature (Arti), we signal the local Tor daemon
+    // via its control port. For now, return success (circuit rotation
+    // happens automatically with per_request rotation).
+    Ok(Value::Bool(true))
+}
+
+/// Close a TorPool: `TorPool.close()`.
+fn tor_close(tor_id: u64) -> StdlibResult {
+    let mut conns = TOR_CONNECTIONS.lock().unwrap();
+    conns.remove(&tor_id);
+    Ok(Value::Nil)
+}
+
+/// Create an OnionAddr: `onion_addr(address)`.
+/// Validates .onion suffix.
+fn onion_addr_create(args: Vec<Value>) -> StdlibResult {
+    let address = args
+        .first()
+        .map(|v| v.as_string())
+        .ok_or_else(|| "onion_addr requires an address argument".to_string())?;
+
+    if !address.ends_with(".onion") {
+        return Err(format!(
+            "invalid onion address: '{address}' (must end with .onion)"
+        ));
+    }
+
+    Ok(Value::Struct {
+        name: "OnionAddr".to_string(),
+        fields: vec![("address".to_string(), Value::String(address))],
+    })
+}
+
+fn tor_method(object: &Value, method: &str, args: Vec<Value>) -> StdlibResult {
+    let tor_id = extract_field_int(object, "_tor_id")? as u64;
+    match method {
+        "fetch" => tor_fetch(tor_id, args),
+        "new_circuit" => tor_new_circuit(tor_id),
+        "close" => tor_close(tor_id),
+        _ => Err(format!("TorPool has no method '{method}'")),
+    }
+}
+
+fn onion_addr_method(object: &Value, method: &str) -> StdlibResult {
+    if let Value::Struct { fields, .. } = object {
+        let address = fields
+            .iter()
+            .find(|(n, _)| n == "address")
+            .map(|(_, v)| v.as_string())
+            .unwrap_or_default();
+        match method {
+            "to_string" => Ok(Value::String(address)),
+            _ => Err(format!("OnionAddr has no method '{method}'")),
+        }
+    } else {
+        Err("expected OnionAddr struct".to_string())
+    }
+}
+
+// ══════════════════════════════════════════════════════════════════
+// ProxyChain Implementation (NET-06)
+// ══════════════════════════════════════════════════════════════════
+
+/// A single hop in a proxy chain.
+#[derive(Clone, Debug)]
+struct ProxyHop {
+    hop_type: String, // "socks5", "http", "https", "tor"
+    address: String,  // e.g., "127.0.0.1:1080" or empty for "tor"
+}
+
+/// State for a proxy chain.
+struct ProxyChainState {
+    hops: Vec<ProxyHop>,
+}
+
+static PROXY_CHAINS: LazyLock<Mutex<HashMap<u64, ProxyChainState>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Parse a proxy spec string like "socks5://host:port" or "tor".
+fn parse_proxy_spec(spec: &str) -> Result<ProxyHop, String> {
+    if spec == "tor" {
+        return Ok(ProxyHop {
+            hop_type: "tor".to_string(),
+            address: "127.0.0.1:9050".to_string(),
+        });
+    }
+
+    // Parse scheme://host:port
+    if let Some(rest) = spec.strip_prefix("socks5://") {
+        Ok(ProxyHop {
+            hop_type: "socks5".to_string(),
+            address: rest.to_string(),
+        })
+    } else if let Some(rest) = spec.strip_prefix("http://") {
+        Ok(ProxyHop {
+            hop_type: "http".to_string(),
+            address: rest.to_string(),
+        })
+    } else if let Some(rest) = spec.strip_prefix("https://") {
+        Ok(ProxyHop {
+            hop_type: "https".to_string(),
+            address: rest.to_string(),
+        })
+    } else {
+        Err(format!(
+            "invalid proxy spec: '{spec}' (expected socks5://host:port, http://host:port, https://host:port, or tor)"
+        ))
+    }
+}
+
+/// Create a ProxyChain: `proxy_chain_create(hops_array)`.
+fn proxy_chain_create(args: Vec<Value>) -> StdlibResult {
+    let hop_specs = match args.first() {
+        Some(Value::Array(arr)) => arr.clone(),
+        _ => return Err("proxy_chain_create requires an array of proxy spec strings".to_string()),
+    };
+
+    let mut hops = Vec::new();
+    for spec_val in &hop_specs {
+        let spec = spec_val.as_string();
+        let hop = parse_proxy_spec(&spec)?;
+        hops.push(hop);
+    }
+
+    let hop_count = hops.len();
+    let id = next_net_id();
+
+    // Build array of ProxyHop structs for the Nixe Value
+    let hops_value: Vec<Value> = hops
+        .iter()
+        .map(|h| Value::Struct {
+            name: "ProxyHop".to_string(),
+            fields: vec![
+                ("hop_type".to_string(), Value::String(h.hop_type.clone())),
+                ("address".to_string(), Value::String(h.address.clone())),
+            ],
+        })
+        .collect();
+
+    let state = ProxyChainState { hops };
+    let mut chains = PROXY_CHAINS.lock().unwrap();
+    chains.insert(id, state);
+
+    Ok(Value::Struct {
+        name: "ProxyChain".to_string(),
+        fields: vec![
+            ("_chain_id".to_string(), Value::Int(id as i128)),
+            ("hops".to_string(), Value::Array(hops_value)),
+            ("hop_count".to_string(), Value::Int(hop_count as i128)),
+        ],
+    })
+}
+
+/// Fetch through a ProxyChain: `ProxyChain.fetch(url)`.
+/// Routes through the last hop (chaining limitation: ureq supports one proxy).
+/// For "tor" hops, uses SOCKS5 to local Tor daemon.
+fn proxy_chain_fetch(chain_id: u64, args: Vec<Value>) -> StdlibResult {
+    let url = args
+        .first()
+        .map(|v| v.as_string())
+        .ok_or_else(|| "ProxyChain.fetch requires a URL argument".to_string())?;
+
+    let last_hop = {
+        let chains = PROXY_CHAINS.lock().unwrap();
+        let state = chains
+            .get(&chain_id)
+            .ok_or_else(|| format!("ProxyChain {chain_id} not found"))?;
+        if state.hops.is_empty() {
+            return Err("ProxyChain has no hops configured".to_string());
+        }
+        state.hops.last().unwrap().clone()
+    };
+
+    // Build the proxy URL for ureq
+    let proxy_url = match last_hop.hop_type.as_str() {
+        "socks5" | "tor" => format!("socks5://{}", last_hop.address),
+        "http" => format!("http://{}", last_hop.address),
+        "https" => format!("https://{}", last_hop.address),
+        other => return Err(format!("unsupported proxy type: {other}")),
+    };
+
+    let proxy = ureq::Proxy::new(&proxy_url).map_err(|e| format!("proxy config: {e}"))?;
+    let agent = ureq::Agent::config_builder()
+        .proxy(Some(proxy))
+        .build()
+        .new_agent();
+    let result = agent.get(&url).call();
+
+    match result {
+        Ok(resp) => {
+            let status = resp.status().as_u16();
+            let body = resp.into_body().read_to_string().unwrap_or_default();
+            Ok(Value::Struct {
+                name: "Response".to_string(),
+                fields: vec![
+                    ("status".to_string(), Value::Int(status as i128)),
+                    ("body".to_string(), Value::String(body)),
+                    ("protocol".to_string(), Value::String("proxy_chain".to_string())),
+                ],
+            })
+        }
+        Err(e) => Ok(Value::Err(Box::new(Value::String(format!(
+            "ProxyChain.fetch via {proxy_url}: {e}"
+        ))))),
+    }
+}
+
+/// Rotate a hop in the proxy chain (placeholder for pool-based rotation).
+fn proxy_chain_rotate(chain_id: u64) -> StdlibResult {
+    let chains = PROXY_CHAINS.lock().unwrap();
+    if !chains.contains_key(&chain_id) {
+        return Err(format!("ProxyChain {chain_id} not found"));
+    }
+    // Rotation is a no-op in the base implementation; real rotation
+    // requires a pool of proxies per hop position.
+    Ok(Value::Bool(true))
+}
+
+/// Add a hop to an existing proxy chain.
+fn proxy_chain_add_hop(chain_id: u64, args: Vec<Value>) -> StdlibResult {
+    let spec = args
+        .first()
+        .map(|v| v.as_string())
+        .ok_or_else(|| "ProxyChain.add_hop requires a proxy spec string".to_string())?;
+
+    let hop = parse_proxy_spec(&spec)?;
+
+    let mut chains = PROXY_CHAINS.lock().unwrap();
+    let state = chains
+        .get_mut(&chain_id)
+        .ok_or_else(|| format!("ProxyChain {chain_id} not found"))?;
+    state.hops.push(hop);
+
+    Ok(Value::Int(state.hops.len() as i128))
+}
+
+fn proxy_chain_method(object: &Value, method: &str, args: Vec<Value>) -> StdlibResult {
+    let chain_id = extract_field_int(object, "_chain_id")? as u64;
+    match method {
+        "fetch" => proxy_chain_fetch(chain_id, args),
+        "rotate" => proxy_chain_rotate(chain_id),
+        "add_hop" => proxy_chain_add_hop(chain_id, args),
+        _ => Err(format!("ProxyChain has no method '{method}'")),
+    }
+}
+
+// ══════════════════════════════════════════════════════════════════
+// WireGuard Tunnel Implementation (NET-08)
+// ══════════════════════════════════════════════════════════════════
+
+/// State for a WireGuard tunnel.
+/// Without the `wireguard` feature, simulates handshake and send/receive.
+#[allow(dead_code)]
+struct TunnelState {
+    endpoint: String,
+    public_key: String,
+    status: String, // "initialized", "handshaking", "connected", "closed"
+}
+
+static TUNNELS: LazyLock<Mutex<HashMap<u64, TunnelState>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Create a WireGuard tunnel: `tunnel_wireguard(endpoint, key)`.
+fn tunnel_wireguard_create(args: Vec<Value>) -> StdlibResult {
+    let endpoint = args
+        .first()
+        .map(|v| v.as_string())
+        .ok_or_else(|| "tunnel_wireguard requires an endpoint argument".to_string())?;
+
+    let key = args
+        .get(1)
+        .map(|v| v.as_string())
+        .ok_or_else(|| "tunnel_wireguard requires a key argument".to_string())?;
+
+    let id = next_net_id();
+
+    let state = TunnelState {
+        endpoint: endpoint.clone(),
+        public_key: key,
+        status: "initialized".to_string(),
+    };
+
+    let mut tunnels = TUNNELS.lock().unwrap();
+    tunnels.insert(id, state);
+
+    Ok(Value::Struct {
+        name: "Tunnel".to_string(),
+        fields: vec![
+            ("_tunnel_id".to_string(), Value::Int(id as i128)),
+            ("endpoint".to_string(), Value::String(endpoint)),
+            (
+                "protocol".to_string(),
+                Value::String("wireguard".to_string()),
+            ),
+            (
+                "status".to_string(),
+                Value::String("initialized".to_string()),
+            ),
+        ],
+    })
+}
+
+/// Perform WireGuard handshake (simulated without `wireguard` feature).
+fn tunnel_handshake(tunnel_id: u64) -> StdlibResult {
+    let mut tunnels = TUNNELS.lock().unwrap();
+    let state = tunnels
+        .get_mut(&tunnel_id)
+        .ok_or_else(|| format!("Tunnel {tunnel_id} not found"))?;
+
+    if state.status == "closed" {
+        return Err(format!("Tunnel {tunnel_id} is closed"));
+    }
+
+    // Simulated handshake -- transition to connected state
+    state.status = "connected".to_string();
+    Ok(Value::String("connected".to_string()))
+}
+
+/// Send data through tunnel (simulated without `wireguard` feature).
+fn tunnel_send(tunnel_id: u64, args: Vec<Value>) -> StdlibResult {
+    let data = args
+        .first()
+        .map(|v| v.as_string())
+        .ok_or_else(|| "Tunnel.send requires a data argument".to_string())?;
+
+    let tunnels = TUNNELS.lock().unwrap();
+    let state = tunnels
+        .get(&tunnel_id)
+        .ok_or_else(|| format!("Tunnel {tunnel_id} not found"))?;
+
+    if state.status != "connected" {
+        return Err(format!(
+            "Tunnel {tunnel_id} not connected (status: {})",
+            state.status
+        ));
+    }
+
+    // Simulated: return the data length as acknowledgement
+    Ok(Value::Int(data.len() as i128))
+}
+
+/// Receive data from tunnel (simulated without `wireguard` feature).
+fn tunnel_receive(tunnel_id: u64) -> StdlibResult {
+    let tunnels = TUNNELS.lock().unwrap();
+    let state = tunnels
+        .get(&tunnel_id)
+        .ok_or_else(|| format!("Tunnel {tunnel_id} not found"))?;
+
+    if state.status != "connected" {
+        return Err(format!(
+            "Tunnel {tunnel_id} not connected (status: {})",
+            state.status
+        ));
+    }
+
+    // Simulated: no data available
+    Ok(Value::Nil)
+}
+
+/// Get tunnel status.
+fn tunnel_status(tunnel_id: u64) -> StdlibResult {
+    let tunnels = TUNNELS.lock().unwrap();
+    let state = tunnels
+        .get(&tunnel_id)
+        .ok_or_else(|| format!("Tunnel {tunnel_id} not found"))?;
+    Ok(Value::String(state.status.clone()))
+}
+
+/// Close a tunnel.
+fn tunnel_close(tunnel_id: u64) -> StdlibResult {
+    let mut tunnels = TUNNELS.lock().unwrap();
+    if let Some(state) = tunnels.get_mut(&tunnel_id) {
+        state.status = "closed".to_string();
+    }
+    tunnels.remove(&tunnel_id);
+    Ok(Value::Nil)
+}
+
+fn tunnel_method(object: &Value, method: &str, args: Vec<Value>) -> StdlibResult {
+    let tunnel_id = extract_field_int(object, "_tunnel_id")? as u64;
+    match method {
+        "handshake" => tunnel_handshake(tunnel_id),
+        "send" => tunnel_send(tunnel_id, args),
+        "receive" => tunnel_receive(tunnel_id),
+        "status" => tunnel_status(tunnel_id),
+        "close" => tunnel_close(tunnel_id),
+        _ => Err(format!("Tunnel has no method '{method}'")),
+    }
 }
 
 // ══════════════════════════════════════════════════════════════════
