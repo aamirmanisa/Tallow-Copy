@@ -196,6 +196,8 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "ws_connect" => Some(ws_connect(args)),
         "capture_start" => Some(capture_start(args)),
         "dns_resolve" => Some(dns_resolve(args)),
+        "fingerprint_info" => Some(fingerprint_info()),
+        "list_fingerprints" => Some(list_fingerprints()),
         "connect" => Some(not_yet("net.connect")),
         "listen" => Some(not_yet("net.listen")),
         _ => None,
@@ -811,6 +813,48 @@ fn resolve_system(hostname: &str) -> StdlibResult {
 }
 
 // ══════════════════════════════════════════════════════════════════
+// TLS Fingerprint Functions (NET-03)
+// ══════════════════════════════════════════════════════════════════
+
+/// Return info about the currently active fingerprint profile (or Nil if none).
+fn fingerprint_info() -> StdlibResult {
+    match get_fingerprint() {
+        Some(profile) => Ok(Value::Struct {
+            name: "FingerprintProfile".to_string(),
+            fields: vec![
+                ("name".to_string(), Value::String(profile.name)),
+                ("ja3_hash".to_string(), Value::String(profile.ja3_hash)),
+                ("ja4_hash".to_string(), Value::String(profile.ja4_hash)),
+                ("tls_version".to_string(), Value::Int(profile.tls_version as i128)),
+                (
+                    "cipher_suites".to_string(),
+                    Value::Array(
+                        profile
+                            .cipher_suites
+                            .iter()
+                            .map(|&c| Value::Int(c as i128))
+                            .collect(),
+                    ),
+                ),
+                (
+                    "alpn".to_string(),
+                    Value::Array(profile.alpn.into_iter().map(Value::String).collect()),
+                ),
+            ],
+        }),
+        None => Ok(Value::Nil),
+    }
+}
+
+/// Return array of available fingerprint profile names.
+fn list_fingerprints() -> StdlibResult {
+    let names = vec!["chrome_120", "firefox_121", "safari_17"];
+    Ok(Value::Array(
+        names.into_iter().map(|n| Value::String(n.to_string())).collect(),
+    ))
+}
+
+// ══════════════════════════════════════════════════════════════════
 // Helpers
 // ══════════════════════════════════════════════════════════════════
 
@@ -1005,5 +1049,82 @@ mod tests {
     fn dns_resolve_dispatch() {
         let result = dispatch("dns_resolve", vec![Value::String("localhost".into())]);
         assert!(result.is_some(), "dns_resolve should be routable");
+    }
+
+    // ── Fingerprint Profile tests ──
+
+    #[test]
+    fn fingerprint_profile_lookup() {
+        let profile = get_known_profile("chrome_120");
+        assert!(profile.is_some(), "chrome_120 should be a known profile");
+        let p = profile.unwrap();
+        assert_eq!(p.ja3_hash, "cd08e31494b9531f9d5576ab1264e483");
+        assert_eq!(p.name, "chrome_120");
+    }
+
+    #[test]
+    fn fingerprint_profile_unknown() {
+        assert!(get_known_profile("unknown_browser").is_none());
+    }
+
+    #[test]
+    fn fingerprint_thread_local() {
+        let profile = get_known_profile("chrome_120").unwrap();
+        set_fingerprint(Some(profile));
+        let got = get_fingerprint();
+        assert!(got.is_some());
+        assert_eq!(got.unwrap().name, "chrome_120");
+        set_fingerprint(None);
+        assert!(get_fingerprint().is_none());
+    }
+
+    #[test]
+    fn fingerprint_chrome_cipher_suites() {
+        let profile = get_known_profile("chrome_120").unwrap();
+        assert_eq!(profile.tls_version, 0x0304); // TLS 1.3
+        // TLS 1.3 cipher suites should be present (0x1301, 0x1302, 0x1303)
+        assert!(profile.cipher_suites.contains(&0x1301));
+        assert!(profile.cipher_suites.contains(&0x1302));
+        assert!(profile.cipher_suites.contains(&0x1303));
+        assert!(profile.cipher_suites.len() >= 10, "chrome_120 should have many cipher suites");
+    }
+
+    #[test]
+    fn list_fingerprints_dispatch() {
+        let result = dispatch("list_fingerprints", vec![]);
+        assert!(result.is_some(), "list_fingerprints should be routable");
+        let inner = result.unwrap().unwrap();
+        if let Value::Array(names) = &inner {
+            let name_strings: Vec<String> = names.iter().map(|v| v.as_string()).collect();
+            assert!(name_strings.contains(&"chrome_120".to_string()));
+            assert!(name_strings.contains(&"firefox_121".to_string()));
+            assert!(name_strings.contains(&"safari_17".to_string()));
+        } else {
+            panic!("list_fingerprints should return an array");
+        }
+    }
+
+    #[test]
+    fn fingerprint_info_dispatch() {
+        // Without active profile, should return Nil
+        set_fingerprint(None);
+        let result = dispatch("fingerprint_info", vec![]);
+        assert!(result.is_some());
+        let inner = result.unwrap().unwrap();
+        assert!(matches!(inner, Value::Nil));
+
+        // With active profile, should return struct
+        set_fingerprint(Some(get_known_profile("firefox_121").unwrap()));
+        let result = dispatch("fingerprint_info", vec![]);
+        assert!(result.is_some());
+        let inner = result.unwrap().unwrap();
+        if let Value::Struct { name, fields } = &inner {
+            assert_eq!(name, "FingerprintProfile");
+            let name_field = fields.iter().find(|(n, _)| n == "name").unwrap();
+            assert_eq!(name_field.1.as_string(), "firefox_121");
+        } else {
+            panic!("fingerprint_info should return a struct when profile is active");
+        }
+        set_fingerprint(None);
     }
 }
