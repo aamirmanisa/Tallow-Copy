@@ -5,7 +5,7 @@
 
 ## v0.4 Requirements
 
-Requirements for v0.4 release. 74 features across 10 domains. Each maps to roadmap phases.
+Requirements for v0.4 release. 111 features across 17 domains. Each maps to roadmap phases.
 
 ### Binary Hardening (HARDEN)
 
@@ -114,6 +114,64 @@ Requirements for v0.4 release. 74 features across 10 domains. Each maps to roadm
 - [ ] **LANG-07**: Trait system -- interfaces/protocols for polymorphism with compile-time dispatch
 - [ ] **LANG-08**: Testing framework -- `nixe test` runs `.nx` test files with assertions, setup/teardown, and coverage
 
+### Post-Quantum Cryptography Extended (PQC)
+
+- [ ] **PQC-01**: SLH-DSA (SPHINCS+) stateless hash-based digital signatures -- NIST FIPS 205, zero state management, conservative security assumption (hash functions only)
+- [ ] **PQC-02**: FALCON lattice-based signatures -- compact signatures (666 bytes at NIST Level 1), NTRU lattice hardness, ideal for bandwidth-constrained environments
+- [ ] **PQC-03**: FrodoKEM conservative lattice KEM -- plain LWE (no ring/module structure), highest confidence post-quantum KEM for paranoid security profiles
+- [ ] **PQC-04**: Classic McEliece code-based KEM -- 40+ years of cryptanalysis, largest keys (~1MB) but highest PQC confidence, NIST Round 4 finalist
+- [ ] **PQC-05**: Hybrid PQC+classical key exchange modes -- `KeyExchange.hybrid(.ml_kem_768, .x25519)` combining PQC and classical in a single handshake for defense-in-depth
+
+### Threshold & Group Signatures (TSIG)
+
+- [ ] **TSIG-01**: FROST threshold Schnorr signatures -- t-of-n distributed signing where no single party holds the full key, DKG (distributed key generation) included
+- [ ] **TSIG-02**: Blind signatures -- signer signs a message without seeing its content, essential for anonymous credentials and e-voting
+- [ ] **TSIG-03**: Ring signatures -- sign on behalf of an ad-hoc group without revealing which member signed, Monero-style anonymity
+- [ ] **TSIG-04**: Group signatures with revocation -- sign as a group member with group manager able to reveal signer identity if needed, corporate/institutional use
+- [ ] **TSIG-05**: BLS signatures with pairing-based cryptography infrastructure -- aggregatable signatures (N signatures → 1), threshold-friendly, used in Ethereum 2.0
+- [ ] **TSIG-06**: Multi-signatures (MuSig2) -- aggregated Schnorr multi-party signatures producing a single standard signature, Bitcoin Taproot compatible
+
+### Cryptographic Protocols (CPROT)
+
+- [ ] **CPROT-01**: Noise Framework protocol suite -- `NoiseSession.handshake(.XX)` / `.IK` / `.NK` for authenticated key exchange, used by WireGuard, Lightning, WhatsApp
+- [ ] **CPROT-02**: Signal Protocol -- Double Ratchet algorithm + X3DH key agreement for forward-secret, future-secret end-to-end encrypted messaging
+- [ ] **CPROT-03**: OPAQUE asymmetric PAKE -- password-authenticated key exchange where server never sees the password (not even during registration), strongest PAKE
+- [ ] **CPROT-04**: SRP-6a (Secure Remote Password) -- zero-knowledge password proof, server stores verifier not password, RFC 5054 TLS integration
+- [ ] **CPROT-05**: SPAKE2 / CPace balanced PAKE -- symmetric password-authenticated key exchange for peer-to-peer authentication without PKI
+
+### Advanced Cryptographic Primitives (APRIM)
+
+- [ ] **APRIM-01**: VRF (Verifiable Random Function) -- `vrf.prove(secret_key, input)` produces verifiable pseudorandom output, used in blockchain consensus and DNS privacy
+- [ ] **APRIM-02**: Bulletproofs range proofs -- zero-knowledge range proofs without trusted setup, prove a value lies in [0, 2^n) without revealing it, used in Monero/Mimblewimble
+- [ ] **APRIM-03**: Searchable symmetric encryption (SSE) -- `encrypted_index.search(token)` queries encrypted data without decryption, privacy-preserving database queries
+- [ ] **APRIM-04**: Format-preserving encryption (FPE FF1/FF3-1) -- `"4111-1111-1111-1111".encrypt_fpe(key)` produces ciphertext in same format (still looks like a credit card number)
+- [ ] **APRIM-05**: Anonymous credentials (Idemix/U-Prove style) -- prove attributes about yourself (age > 18, is_employee) without revealing identity, selective disclosure
+- [ ] **APRIM-06**: Oblivious transfer (1-of-N OT) -- sender has N messages, receiver gets exactly one without sender learning which, foundational MPC primitive
+
+### Key Infrastructure (KINF)
+
+- [ ] **KINF-01**: HSM integration via PKCS#11 -- `Hsm.connect(slot)` for hardware security module operations, key generation/signing/encryption never leaves hardware
+- [ ] **KINF-02**: Key wrapping (AES-KW / AES-KWP) -- `master_key.wrap(data_key)` for secure key-encryption-key hierarchy, NIST SP 800-38F compliant
+- [ ] **KINF-03**: HKDF key derivation -- `Hkdf.derive(ikm, salt, info, length)` extract-and-expand key derivation, RFC 5869, foundation for all protocol key schedules
+- [ ] **KINF-04**: X.509 certificate operations -- `Cert.generate(subject, issuer_key)`, `.verify_chain(trust_anchors)`, `.check_revocation(.ocsp)` for full PKI lifecycle
+- [ ] **KINF-05**: PASETO (Platform-Agnostic Security Tokens) -- `Paseto.v4_local(key, payload)` / `.v4_public(key, payload)` as secure JWT alternative with versioned protocols
+
+### Privacy-Enhancing Cryptography (PCRYP)
+
+- [ ] **PCRYP-01**: Private Set Intersection (PSI) -- two parties compute intersection of their sets without revealing non-intersecting elements, contact discovery use case
+- [ ] **PCRYP-02**: OPRF (Oblivious Pseudo-Random Function) -- `oprf.evaluate(server_key, client_input)` where server learns nothing about input, client learns nothing about key
+- [ ] **PCRYP-03**: Shamir secret sharing -- `Secret.split(threshold: 3, shares: 5)` splits secret into N shares where any T can reconstruct, information-theoretically secure
+- [ ] **PCRYP-04**: Distributed key generation (DKG) -- `Dkg.run(participants, threshold)` generates shared public key where no single party knows the private key
+
+### Symmetric Cryptography Extended (SYM)
+
+- [ ] **SYM-01**: AES-GCM-SIV nonce-misuse resistant AEAD -- `data.encrypt(algo: .aes_gcm_siv)` safe even if nonce is accidentally reused, RFC 8452
+- [ ] **SYM-02**: AEGIS-128L / AEGIS-256 hardware-accelerated AEAD -- AES-NI native, 2-4x faster than AES-GCM, IETF draft standard, ideal for high-throughput encryption
+- [ ] **SYM-03**: XChaCha20-Poly1305 extended nonce AEAD -- 192-bit nonce (safe for random generation), `data.encrypt(algo: .xchacha20)` for large-scale encryption without nonce management
+- [ ] **SYM-04**: SHA-3 derived constructions -- KMAC (keyed MAC), TupleHash (structured data hashing), ParallelHash (parallelizable hashing), all from NIST SP 800-185
+- [ ] **SYM-05**: SipHash for hash table protection -- `data.hash(algo: .siphash)` short-input PRF resistant to hash-flooding DoS attacks, used in Rust's HashMap
+- [ ] **SYM-06**: Poly1305 standalone MAC and GMAC -- `data.mac(key, algo: .poly1305)` one-time authenticator, Carter-Wegman universal hashing
+
 ## v0.5 Requirements (Deferred)
 
 None -- all features included in v0.4.
@@ -208,12 +266,49 @@ None -- all features included in v0.4.
 | LANG-06 | Phase 27 | Pending |
 | LANG-07 | Phase 27 | Pending |
 | LANG-08 | Phase 27 | Pending |
+| PQC-01 | Phase 29 | Pending |
+| PQC-02 | Phase 29 | Pending |
+| PQC-03 | Phase 29 | Pending |
+| PQC-04 | Phase 29 | Pending |
+| PQC-05 | Phase 29 | Pending |
+| TSIG-01 | Phase 30 | Pending |
+| TSIG-02 | Phase 30 | Pending |
+| TSIG-03 | Phase 30 | Pending |
+| TSIG-04 | Phase 30 | Pending |
+| TSIG-05 | Phase 30 | Pending |
+| TSIG-06 | Phase 30 | Pending |
+| CPROT-01 | Phase 30 | Pending |
+| CPROT-02 | Phase 30 | Pending |
+| CPROT-03 | Phase 30 | Pending |
+| CPROT-04 | Phase 30 | Pending |
+| CPROT-05 | Phase 30 | Pending |
+| APRIM-01 | Phase 31 | Pending |
+| APRIM-02 | Phase 31 | Pending |
+| APRIM-03 | Phase 31 | Pending |
+| APRIM-04 | Phase 31 | Pending |
+| APRIM-05 | Phase 31 | Pending |
+| APRIM-06 | Phase 31 | Pending |
+| KINF-01 | Phase 29 | Pending |
+| KINF-02 | Phase 29 | Pending |
+| KINF-03 | Phase 29 | Pending |
+| KINF-04 | Phase 29 | Pending |
+| KINF-05 | Phase 29 | Pending |
+| PCRYP-01 | Phase 31 | Pending |
+| PCRYP-02 | Phase 31 | Pending |
+| PCRYP-03 | Phase 31 | Pending |
+| PCRYP-04 | Phase 31 | Pending |
+| SYM-01 | Phase 29 | Pending |
+| SYM-02 | Phase 29 | Pending |
+| SYM-03 | Phase 29 | Pending |
+| SYM-04 | Phase 29 | Pending |
+| SYM-05 | Phase 29 | Pending |
+| SYM-06 | Phase 29 | Pending |
 
 **Coverage:**
-- v0.4 requirements: 74 total
-- Mapped to phases: 74
+- v0.4 requirements: 111 total
+- Mapped to phases: 111
 - Unmapped: 0
 
 ---
 *Requirements defined: 2026-03-05*
-*Last updated: 2026-03-05 -- roadmap traceability complete*
+*Last updated: 2026-03-05 -- cryptography requirements added (37 new, 111 total)*

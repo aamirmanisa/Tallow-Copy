@@ -5,11 +5,11 @@ milestone_name: Security Intelligence Platform
 status: ready_to_plan
 stopped_at: null
 last_updated: "2026-03-05"
-last_activity: 2026-03-05 — Roadmap created (11 phases, 74 requirements mapped)
+last_activity: 2026-03-05 — Crypto requirements added (14 phases, 111 requirements mapped)
 progress:
-  total_phases: 11
+  total_phases: 14
   completed_phases: 0
-  total_plans: 35
+  total_plans: 44
   completed_plans: 0
   percent: 0
 ---
@@ -26,10 +26,10 @@ See: .planning/PROJECT.md (updated 2026-03-05)
 ## Current Position
 
 Milestone: v0.4 Security Intelligence Platform
-Phase: 18 of 28 (Binary Hardening) -- first v0.4 phase
+Phase: 18 of 31 (Binary Hardening) -- first v0.4 phase
 Plan: --
 Status: Ready to plan
-Last activity: 2026-03-05 -- Roadmap created (11 phases, 74 requirements)
+Last activity: 2026-03-05 -- Crypto requirements added (14 phases, 111 requirements)
 
 Progress: [░░░░░░░░░░] 0%
 
@@ -49,7 +49,7 @@ Progress: [░░░░░░░░░░] 0%
 v0.3 decisions archived in MILESTONES.md.
 
 v0.4 roadmap decisions:
-- 11 phases (18-28), 74 requirements, 35 estimated plans
+- 14 phases (18-31), 111 requirements, 44 estimated plans
 - Wave 1 (18-21): Hardening, networking, OSINT types, privacy -- foundational
 - Wave 2 (22-25): Intelligence, stealth, supply chain, security passes -- builds on Wave 1
 - Wave 3 (26-28): Stdlib/pkg evolution, language features, research security -- advanced

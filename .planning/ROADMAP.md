@@ -4,7 +4,7 @@
 
 - **v0.2 Browser Automation + AI Cognitive Architecture** -- Phases 1-10 (shipped 2026-03-04)
 - **v0.3 Package Ecosystem + Stdlib Runtime** -- Phases 11-17 (shipped 2026-03-05)
-- **v0.4 Security Intelligence Platform** -- Phases 18-28 (in progress)
+- **v0.4 Security Intelligence Platform** -- Phases 18-31 (in progress)
 
 ## Phases
 
@@ -56,6 +56,9 @@
 - [ ] **Phase 26: Stdlib & Package Evolution** - Workspace support, hosted registry, legal propagation, interface files, script runner, fs.watch, io_uring, HTML parsing, ML-DSA, raw sockets
 - [ ] **Phase 27: Language Evolution** - Self-hosting, async runtime, generics codegen, trait system, testing framework, cross-compilation, WebAssembly, macOS
 - [ ] **Phase 28: Research Security** - ZK proof circuits, SGX/TDX enclaves, ARM MTE, CHERI capabilities, homomorphic encryption, MPC, mesh networking
+- [ ] **Phase 29: Core Cryptography Suite** - PQC extended (SLH-DSA, FALCON, FrodoKEM, Classic McEliece), symmetric extensions (AEGIS, AES-GCM-SIV, XChaCha20), key infrastructure (HSM, HKDF, X.509, PASETO)
+- [ ] **Phase 30: Advanced Signatures & Protocols** - Threshold signatures (FROST), blind/ring/group/BLS/multi-signatures, Noise Framework, Signal Protocol, OPAQUE/SRP/SPAKE2
+- [ ] **Phase 31: Privacy Cryptography & Advanced Primitives** - VRF, Bulletproofs, searchable encryption, FPE, anonymous credentials, oblivious transfer, PSI, OPRF, Shamir secret sharing, DKG
 
 ## Phase Details
 
@@ -247,10 +250,61 @@ Plans:
 - [ ] 28-03: Homomorphic encryption and secure multi-party computation
 - [ ] 28-04: Mesh networking with gossip and DHT
 
+### Phase 29: Core Cryptography Suite
+**Goal**: Nixe ships the most comprehensive cryptographic primitive library of any systems language -- every NIST-standardized PQC algorithm, nonce-misuse-resistant AEAD, hardware-accelerated ciphers, and full key infrastructure
+**Depends on**: Phase 18 (binary hardening), Phase 26 (stdlib for crypto module hosting)
+**Requirements**: PQC-01, PQC-02, PQC-03, PQC-04, PQC-05, KINF-01, KINF-02, KINF-03, KINF-04, KINF-05, SYM-01, SYM-02, SYM-03, SYM-04, SYM-05, SYM-06
+**Success Criteria** (what must be TRUE):
+  1. SLH-DSA, FALCON, FrodoKEM, and Classic McEliece all generate keys, sign/encapsulate, and verify/decapsulate with NIST KAT vectors passing
+  2. `KeyExchange.hybrid(.ml_kem_768, .x25519)` produces a shared secret combining both PQC and classical algorithms
+  3. AES-GCM-SIV, AEGIS-128L/256, and XChaCha20-Poly1305 encrypt/decrypt with test vectors, and AEGIS achieves >2x throughput vs AES-GCM on AES-NI hardware
+  4. HKDF, AES-KW, KMAC, TupleHash, ParallelHash, SipHash, and Poly1305 all produce correct output per their respective RFCs/NIST specs
+  5. `Hsm.connect(slot)` interfaces with PKCS#11 hardware; `Cert.generate()` creates X.509 certificates; `Paseto.v4_local()` produces valid PASETO tokens
+**Plans**: TBD
+
+Plans:
+- [ ] 29-01: PQC extended algorithms (SLH-DSA, FALCON, FrodoKEM, Classic McEliece, hybrid KE)
+- [ ] 29-02: Symmetric extensions (AES-GCM-SIV, AEGIS, XChaCha20, SHA-3 derived, SipHash, Poly1305)
+- [ ] 29-03: Key infrastructure (HSM/PKCS#11, key wrapping, HKDF, X.509, PASETO)
+
+### Phase 30: Advanced Signatures & Protocols
+**Goal**: Nixe supports every major signature scheme (threshold, blind, ring, group, BLS, multi) and every critical key exchange protocol (Noise, Signal, OPAQUE, SRP, SPAKE2) as first-class primitives
+**Depends on**: Phase 29 (core crypto primitives for underlying operations)
+**Requirements**: TSIG-01, TSIG-02, TSIG-03, TSIG-04, TSIG-05, TSIG-06, CPROT-01, CPROT-02, CPROT-03, CPROT-04, CPROT-05
+**Success Criteria** (what must be TRUE):
+  1. FROST t-of-n threshold signing produces valid Schnorr signatures with DKG, and no single party can sign alone
+  2. Blind signatures, ring signatures, and group signatures each produce valid signatures with their respective anonymity properties verified
+  3. BLS signature aggregation combines N signatures into 1 that verifies against all N public keys; MuSig2 produces standard Schnorr signatures from multi-party signing
+  4. `NoiseSession.handshake(.XX)` completes Noise protocol handshake and establishes encrypted channel; Signal Protocol Double Ratchet maintains forward secrecy across message chains
+  5. OPAQUE registration/login never exposes password to server (verified by protocol trace); SRP and SPAKE2/CPace complete zero-knowledge password authentication
+**Plans**: TBD
+
+Plans:
+- [ ] 30-01: Threshold signatures (FROST with DKG) and multi-signatures (MuSig2)
+- [ ] 30-02: Blind, ring, group, and BLS signatures with pairing infrastructure
+- [ ] 30-03: Noise Framework, Signal Protocol, and PAKE family (OPAQUE, SRP, SPAKE2/CPace)
+
+### Phase 31: Privacy Cryptography & Advanced Primitives
+**Goal**: Nixe provides cutting-edge privacy-preserving cryptographic primitives -- verifiable randomness, zero-knowledge range proofs, encrypted search, format-preserving encryption, anonymous credentials, and foundational MPC building blocks
+**Depends on**: Phase 29 (core crypto), Phase 30 (protocol building blocks for OT/OPRF)
+**Requirements**: APRIM-01, APRIM-02, APRIM-03, APRIM-04, APRIM-05, APRIM-06, PCRYP-01, PCRYP-02, PCRYP-03, PCRYP-04
+**Success Criteria** (what must be TRUE):
+  1. `vrf.prove(sk, input)` produces verifiable pseudorandom output; `vrf.verify(pk, input, proof)` confirms correctness without revealing the secret key
+  2. Bulletproofs prove a committed value lies in [0, 2^64) without revealing it, with no trusted setup; proof size is logarithmic in range
+  3. Searchable encryption enables keyword search over encrypted data; FPE FF1/FF3-1 encrypts credit card numbers to other valid credit card numbers
+  4. Anonymous credentials allow selective attribute disclosure (prove age > 18 without revealing DOB); oblivious transfer delivers exactly 1-of-N messages without sender learning which
+  5. PSI computes set intersection without revealing non-intersecting elements; OPRF evaluates PRF on client input without server learning input; Shamir splits secrets into t-of-n shares; DKG generates shared keys without trusted dealer
+**Plans**: TBD
+
+Plans:
+- [ ] 31-01: VRF and Bulletproofs range proofs
+- [ ] 31-02: Searchable encryption, FPE, anonymous credentials, and oblivious transfer
+- [ ] 31-03: PSI, OPRF, Shamir secret sharing, and distributed key generation
+
 ## Progress
 
 **Execution Order:**
-Phases execute in numeric order: 18 -> 19 -> 20 -> ... -> 28
+Phases execute in numeric order: 18 -> 19 -> 20 -> ... -> 31
 
 | Phase | Milestone | Plans Complete | Status | Completed |
 |-------|-----------|----------------|--------|-----------|
@@ -267,3 +321,6 @@ Phases execute in numeric order: 18 -> 19 -> 20 -> ... -> 28
 | 26. Stdlib & Package Evolution | v0.4 | 0/3 | Not started | - |
 | 27. Language Evolution | v0.4 | 0/5 | Not started | - |
 | 28. Research Security | v0.4 | 0/4 | Not started | - |
+| 29. Core Cryptography Suite | v0.4 | 0/3 | Not started | - |
+| 30. Advanced Signatures & Protocols | v0.4 | 0/3 | Not started | - |
+| 31. Privacy Cryptography & Advanced Primitives | v0.4 | 0/3 | Not started | - |

@@ -38,7 +38,7 @@
 
 ## v0.4 Security Intelligence Platform (In Progress)
 
-**Phases:** 11 (18-28) | **Plans:** ~35 estimated | **Requirements:** 74
+**Phases:** 14 (18-31) | **Plans:** ~44 estimated | **Requirements:** 111
 **Goal:** Make Nixe the definitive language for security research, intelligence gathering, and privacy-preserving computation -- with every operation compiler-enforced for legality and privacy.
 
 **Planned capabilities:**
@@ -53,6 +53,9 @@
 9. **Stdlib & package evolution** -- Workspaces, hosted registry, legal propagation, HTML parsing, ML-DSA, raw sockets
 10. **Language evolution** -- Async/await, generics codegen, traits, testing framework, cross-compilation, WASM, macOS, self-hosting
 11. **Research security** -- ZK proofs, SGX/TDX, ARM MTE, CHERI, homomorphic encryption, MPC, mesh networking
+12. **Core cryptography suite** -- SLH-DSA, FALCON, FrodoKEM, Classic McEliece, AEGIS, AES-GCM-SIV, XChaCha20, HSM/PKCS#11, HKDF, X.509, PASETO
+13. **Advanced signatures & protocols** -- FROST threshold, blind/ring/group/BLS/multi-signatures, Noise Framework, Signal Protocol, OPAQUE, SRP, SPAKE2
+14. **Privacy cryptography** -- VRF, Bulletproofs, searchable encryption, FPE, anonymous credentials, oblivious transfer, PSI, OPRF, Shamir sharing, DKG
 
 **Roadmap:** `.planning/ROADMAP.md`
 **Requirements:** `.planning/REQUIREMENTS.md`
