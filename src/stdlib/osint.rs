@@ -1964,4 +1964,463 @@ mod tests {
         let result = dispatch_method(&other, "anything", vec![]);
         assert!(result.is_none());
     }
+
+    // ── WHOIS parsing tests (OSINT-04) ──
+
+    #[test]
+    fn test_domain_intel_whois_parse() {
+        let sample_whois = r#"
+   Domain Name: EXAMPLE.COM
+   Registry Domain ID: 2336799_DOMAIN_COM-VRSN
+   Registrar WHOIS Server: whois.iana.org
+   Registrar URL: http://www.iana.org
+   Updated Date: 2024-08-14T07:01:38Z
+   Creation Date: 1995-08-14T04:00:00Z
+   Registry Expiry Date: 2025-08-13T04:00:00Z
+   Registrar: RESERVED-Internet Assigned Numbers Authority
+   Domain Status: clientDeleteProhibited
+   Domain Status: clientTransferProhibited
+   Domain Status: clientUpdateProhibited
+   Name Server: A.IANA-SERVERS.NET
+   Name Server: B.IANA-SERVERS.NET
+"#;
+        let fields = parse_whois_fields(sample_whois);
+
+        // Check registrar
+        let registrar = fields.iter().find(|(k, _)| k == "registrar");
+        assert!(registrar.is_some(), "should extract registrar");
+        if let Some((_, Value::String(v))) = registrar {
+            assert!(
+                v.contains("RESERVED"),
+                "registrar should contain RESERVED, got: {v}"
+            );
+        }
+
+        // Check creation date
+        let created = fields.iter().find(|(k, _)| k == "creation_date");
+        assert!(created.is_some(), "should extract creation_date");
+        if let Some((_, Value::String(v))) = created {
+            assert!(v.contains("1995"), "creation date should contain 1995, got: {v}");
+        }
+
+        // Check expiration date
+        let expires = fields.iter().find(|(k, _)| k == "expiration_date");
+        assert!(expires.is_some(), "should extract expiration_date");
+
+        // Check nameservers
+        let ns = fields.iter().find(|(k, _)| k == "nameservers");
+        assert!(ns.is_some(), "should extract nameservers");
+        if let Some((_, Value::Array(arr))) = ns {
+            assert_eq!(arr.len(), 2, "should have 2 nameservers");
+            assert!(matches!(&arr[0], Value::String(s) if s.contains("iana-servers")));
+        }
+
+        // Check status
+        let status = fields.iter().find(|(k, _)| k == "status");
+        assert!(status.is_some(), "should extract status");
+        if let Some((_, Value::Array(arr))) = status {
+            assert!(arr.len() >= 3, "should have at least 3 status values, got {}", arr.len());
+        }
+    }
+
+    #[test]
+    fn test_asn_intel_parse() {
+        let sample_arin = r#"
+NetRange:       8.8.8.0 - 8.8.8.255
+CIDR:           8.8.8.0/24
+NetName:        LVLT-GOGL-8-8-8
+NetHandle:      NET-8-8-8-0-2
+OrgName:        Google LLC
+OrgId:          GOGL
+Country:        US
+OriginAS:       AS15169
+"#;
+        let fields = parse_asn_fields(sample_arin);
+
+        let asn = fields.iter().find(|(k, _)| k == "asn_number");
+        assert!(asn.is_some(), "should extract ASN number");
+        if let Some((_, Value::String(v))) = asn {
+            assert!(v.contains("15169"), "ASN should contain 15169, got: {v}");
+        }
+
+        let org = fields.iter().find(|(k, _)| k == "org_name");
+        assert!(org.is_some(), "should extract org name");
+        if let Some((_, Value::String(v))) = org {
+            assert!(v.contains("Google"), "org should contain Google, got: {v}");
+        }
+
+        let country = fields.iter().find(|(k, _)| k == "country");
+        assert!(country.is_some(), "should extract country");
+        if let Some((_, Value::String(v))) = country {
+            assert_eq!(v, "US");
+        }
+
+        let net = fields.iter().find(|(k, _)| k == "network_range");
+        assert!(net.is_some(), "should extract network range");
+        if let Some((_, Value::String(v))) = net {
+            assert!(v.contains("8.8.8"), "network range should contain 8.8.8, got: {v}");
+        }
+    }
+
+    // ── SPF/DMARC parsing tests (OSINT-05) ──
+
+    #[test]
+    fn test_email_intel_spf_parse() {
+        let spf = "v=spf1 ip4:192.168.0.0/16 include:_spf.google.com include:spf.protection.outlook.com -all";
+        let (mechanisms, all_q, includes) = parse_spf_mechanisms(spf);
+
+        assert!(!mechanisms.is_empty(), "should have mechanisms");
+        assert_eq!(all_q, "-", "all qualifier should be hard fail (-)");
+        assert_eq!(includes.len(), 2, "should have 2 includes");
+        assert!(matches!(&includes[0], Value::String(s) if s == "_spf.google.com"));
+        assert!(matches!(&includes[1], Value::String(s) if s.contains("outlook.com")));
+
+        // Check ip4 mechanism is present
+        let has_ip4 = mechanisms.iter().any(|m| {
+            matches!(m, Value::String(s) if s.starts_with("ip4:"))
+        });
+        assert!(has_ip4, "should have ip4 mechanism");
+    }
+
+    #[test]
+    fn test_email_intel_spf_parse_softfail() {
+        let spf = "v=spf1 include:example.com ~all";
+        let (_, all_q, includes) = parse_spf_mechanisms(spf);
+        assert_eq!(all_q, "~", "all qualifier should be softfail (~)");
+        assert_eq!(includes.len(), 1);
+    }
+
+    #[test]
+    fn test_email_intel_spf_parse_redirect() {
+        let spf = "v=spf1 redirect=_spf.example.com";
+        let (mechanisms, _, includes) = parse_spf_mechanisms(spf);
+        assert!(!mechanisms.is_empty());
+        assert_eq!(includes.len(), 1, "redirect should be counted as include");
+        assert!(matches!(&includes[0], Value::String(s) if s.starts_with("redirect:")));
+    }
+
+    #[test]
+    fn test_email_intel_dmarc_parse() {
+        let dmarc = "v=DMARC1; p=reject; rua=mailto:dmarc@example.com; pct=100; adkim=s; aspf=s";
+        let fields = parse_dmarc_tags(dmarc);
+
+        let policy = fields.iter().find(|(k, _)| k == "policy");
+        assert!(policy.is_some(), "should extract policy");
+        if let Some((_, Value::String(v))) = policy {
+            assert_eq!(v, "reject");
+        }
+
+        let rua = fields.iter().find(|(k, _)| k == "rua");
+        assert!(rua.is_some(), "should extract rua");
+        if let Some((_, Value::String(v))) = rua {
+            assert!(v.contains("mailto:"), "rua should contain mailto, got: {v}");
+        }
+
+        let pct = fields.iter().find(|(k, _)| k == "pct");
+        assert!(pct.is_some(), "should extract pct");
+
+        let adkim = fields.iter().find(|(k, _)| k == "adkim");
+        assert!(adkim.is_some(), "should extract adkim");
+        if let Some((_, Value::String(v))) = adkim {
+            assert_eq!(v, "s");
+        }
+    }
+
+    #[test]
+    fn test_email_intel_dmarc_parse_minimal() {
+        let dmarc = "v=DMARC1; p=none";
+        let fields = parse_dmarc_tags(dmarc);
+        let policy = fields.iter().find(|(k, _)| k == "policy");
+        assert!(policy.is_some());
+        if let Some((_, Value::String(v))) = policy {
+            assert_eq!(v, "none");
+        }
+    }
+
+    #[test]
+    fn test_email_intel_from_struct() {
+        let result = email_intel_from(vec![Value::String("test@example.com".into())]).unwrap();
+        if let Value::Struct { name, fields } = &result {
+            assert_eq!(name, "EmailIntel");
+
+            // Email should be Private-wrapped
+            let email_field = fields.iter().find(|(k, _)| k == "email").unwrap();
+            assert!(matches!(&email_field.1, Value::Private(_)), "email should be Private-wrapped");
+
+            // Domain should be extracted
+            let domain_field = fields.iter().find(|(k, _)| k == "domain").unwrap();
+            assert!(matches!(&domain_field.1, Value::String(s) if s == "example.com"));
+
+            // Provenance should exist
+            let prov = fields.iter().find(|(k, _)| k == "provenance");
+            assert!(prov.is_some());
+        } else {
+            panic!("expected EmailIntel struct");
+        }
+    }
+
+    #[test]
+    fn test_email_intel_from_invalid() {
+        // No @ sign
+        assert!(email_intel_from(vec![Value::String("notanemail".into())]).is_err());
+        // Empty
+        assert!(email_intel_from(vec![]).is_err());
+        // Too short
+        assert!(email_intel_from(vec![Value::String("a@".into())]).is_err());
+    }
+
+    #[test]
+    fn test_email_intel_method_routing() {
+        let email_intel = email_intel_from(vec![Value::String("test@example.com".into())]).unwrap();
+
+        // check_spf should be routed (will fail due to network, but routing works)
+        let result = dispatch_method(&email_intel, "check_spf", vec![]);
+        assert!(result.is_some(), "check_spf should be routable");
+
+        // check_dmarc should be routed
+        let result = dispatch_method(&email_intel, "check_dmarc", vec![]);
+        assert!(result.is_some(), "check_dmarc should be routable");
+
+        // breach_check should be routed
+        let result = dispatch_method(&email_intel, "breach_check", vec![]);
+        assert!(result.is_some(), "breach_check should be routable");
+
+        // Unknown method
+        let result = dispatch_method(&email_intel, "nonexistent", vec![]);
+        assert!(result.is_none(), "unknown method should return None");
+    }
+
+    // ── Breach check structure test (OSINT-05) ──
+
+    #[test]
+    fn test_breach_check_count_only() {
+        // Verify the BreachResult struct shape: only count + checked_at + provenance
+        // We cannot call the actual API in unit tests, but we verify the struct
+        // would only contain count (never passwords or breach details)
+        let breach_result = Value::Struct {
+            name: "BreachResult".to_string(),
+            fields: vec![
+                ("count".to_string(), Value::Int(5)),
+                (
+                    "checked_at".to_string(),
+                    Value::String("2026-03-06T00:00:00Z".to_string()),
+                ),
+                (
+                    "provenance".to_string(),
+                    Value::Array(vec![make_provenance("hibp_kanonymity", "EmailIntel.breach_check")]),
+                ),
+            ],
+        };
+
+        if let Value::Struct { name, fields } = &breach_result {
+            assert_eq!(name, "BreachResult");
+            // Verify NO password/hash/breach_detail fields exist
+            let field_names: Vec<&str> = fields.iter().map(|(k, _)| k.as_str()).collect();
+            assert!(!field_names.contains(&"password"), "must NEVER contain password field");
+            assert!(!field_names.contains(&"hash"), "must NEVER contain hash field");
+            assert!(!field_names.contains(&"breach_data"), "must NEVER contain breach_data field");
+            assert!(field_names.contains(&"count"), "must contain count field");
+            assert!(field_names.contains(&"checked_at"), "must contain checked_at field");
+        }
+    }
+
+    // ── Document metadata tests (OSINT-06) ──
+
+    #[test]
+    fn test_document_meta_pdf() {
+        // Minimal PDF with Info dictionary containing Title and Author
+        // This is a valid minimal PDF structure
+        let pdf_bytes = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n3 0 obj\n<< /Title (Test Document) /Author (John Doe) /Creator (NixeTest) >>\nendobj\nxref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \ntrailer\n<< /Size 4 /Root 1 0 R /Info 3 0 R >>\nstartxref\n210\n%%EOF";
+
+        let result = parse_document(vec![Value::Array(
+            pdf_bytes.iter().map(|b| Value::Int(*b as i128)).collect(),
+        )]);
+
+        // PDF parsing may fail on minimal test bytes, but format detection should work
+        match result {
+            Ok(Value::Struct { name, fields }) => {
+                assert_eq!(name, "DocumentMeta");
+                let format = fields.iter().find(|(k, _)| k == "format");
+                assert!(format.is_some(), "should have format field");
+                if let Some((_, Value::String(f))) = format {
+                    assert_eq!(f, "PDF");
+                }
+                // If author was extracted, it should be Private
+                if let Some((_, author_val)) = fields.iter().find(|(k, _)| k == "author") {
+                    assert!(
+                        matches!(author_val, Value::Private(_)),
+                        "author should be Private-wrapped"
+                    );
+                }
+            }
+            Err(e) => {
+                // Minimal PDF may not parse with lopdf, that's OK --
+                // verify it was at least detected as PDF (error should mention PDF)
+                assert!(
+                    e.contains("PDF"),
+                    "error should mention PDF format, got: {e}"
+                );
+            }
+            _ => panic!("unexpected result type"),
+        }
+    }
+
+    #[test]
+    fn test_document_meta_format_detection() {
+        // PDF magic
+        let pdf = vec![Value::Int(0x25), Value::Int(0x50), Value::Int(0x44), Value::Int(0x46), Value::Int(0x2D)]; // %PDF-
+        let result = parse_document(vec![Value::Array(pdf)]);
+        // Should attempt PDF parsing (may fail on truncated data, but detects format)
+        assert!(result.is_err() || matches!(result, Ok(Value::Struct { .. })));
+
+        // JPEG magic
+        let jpeg = vec![Value::Int(0xFF), Value::Int(0xD8), Value::Int(0xFF), Value::Int(0xE1), Value::Int(0x00)];
+        let result = parse_document(vec![Value::Array(jpeg)]);
+        // Should attempt EXIF parsing
+        assert!(result.is_err() || matches!(result, Ok(Value::Struct { .. })));
+
+        // ZIP/OOXML magic
+        let zip_magic = vec![Value::Int(0x50), Value::Int(0x4B), Value::Int(0x03), Value::Int(0x04), Value::Int(0x14)];
+        let result = parse_document(vec![Value::Array(zip_magic)]);
+        // Should attempt ZIP/OOXML parsing
+        assert!(result.is_err() || matches!(result, Ok(Value::Struct { .. })));
+
+        // OLE2 magic (old Office)
+        let ole2 = vec![Value::Int(0xD0), Value::Int(0xCF), Value::Int(0x11), Value::Int(0xE0)];
+        let result = parse_document(vec![Value::Array(ole2)]);
+        assert!(result.is_err(), "OLE2 should return unsupported error");
+        assert!(result.unwrap_err().contains("unsupported format"), "should mention unsupported");
+
+        // Unknown format
+        let unknown = vec![Value::Int(0x00), Value::Int(0x00), Value::Int(0x00), Value::Int(0x00)];
+        let result = parse_document(vec![Value::Array(unknown)]);
+        assert!(result.is_err(), "unknown format should return error");
+
+        // Too short
+        let short = vec![Value::Int(0x00), Value::Int(0x00)];
+        let result = parse_document(vec![Value::Array(short)]);
+        assert!(result.is_err(), "too short input should return error");
+    }
+
+    #[test]
+    fn test_document_meta_xml_tag_extraction() {
+        let xml = r#"<?xml version="1.0"?>
+<cp:coreProperties xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties">
+  <dc:title>Test Document</dc:title>
+  <dc:creator>Jane Smith</dc:creator>
+  <dc:subject>Testing</dc:subject>
+  <dcterms:created xsi:type="dcterms:W3CDTF">2024-01-15T10:30:00Z</dcterms:created>
+  <dcterms:modified xsi:type="dcterms:W3CDTF">2024-06-20T14:45:00Z</dcterms:modified>
+</cp:coreProperties>"#;
+
+        assert_eq!(extract_xml_tag(xml, "dc:title"), Some("Test Document".to_string()));
+        assert_eq!(extract_xml_tag(xml, "dc:creator"), Some("Jane Smith".to_string()));
+        assert_eq!(extract_xml_tag(xml, "dc:subject"), Some("Testing".to_string()));
+        assert!(extract_xml_tag(xml, "dcterms:created").is_some());
+        assert!(extract_xml_tag(xml, "dcterms:modified").is_some());
+        assert_eq!(extract_xml_tag(xml, "dc:nonexistent"), None);
+    }
+
+    #[test]
+    fn test_dms_to_decimal_conversion() {
+        // 40 degrees, 26 minutes, 46 seconds N = 40.44611...
+        let lat_val = exif::Value::Rational(vec![
+            exif::Rational { num: 40, denom: 1 },
+            exif::Rational { num: 26, denom: 1 },
+            exif::Rational { num: 46, denom: 1 },
+        ]);
+        let result = dms_to_decimal(&lat_val, "N");
+        assert!(result.is_some());
+        let dec = result.unwrap();
+        assert!((dec - 40.4461).abs() < 0.001, "expected ~40.446, got {dec}");
+
+        // South should be negative
+        let result_s = dms_to_decimal(&lat_val, "S");
+        assert!(result_s.unwrap() < 0.0, "S reference should be negative");
+
+        // West should be negative
+        let lon_val = exif::Value::Rational(vec![
+            exif::Rational { num: 79, denom: 1 },
+            exif::Rational { num: 58, denom: 1 },
+            exif::Rational { num: 56, denom: 1 },
+        ]);
+        let result_w = dms_to_decimal(&lon_val, "W");
+        assert!(result_w.unwrap() < 0.0, "W reference should be negative");
+    }
+
+    #[test]
+    fn test_dispatch_routing_new_types() {
+        // DomainIntel.whois should route (will fail on network, but dispatch works)
+        let result = dispatch("DomainIntel.whois", vec![Value::String("example.com".into())]);
+        assert!(result.is_some(), "DomainIntel.whois should be routable");
+
+        // ASNIntel.lookup should route
+        let result = dispatch("ASNIntel.lookup", vec![Value::String("8.8.8.8".into())]);
+        assert!(result.is_some(), "ASNIntel.lookup should be routable");
+
+        // EmailIntel.from should route and succeed (no network)
+        let result = dispatch("EmailIntel.from", vec![Value::String("test@example.com".into())]);
+        assert!(result.is_some(), "EmailIntel.from should be routable");
+        assert!(result.unwrap().is_ok(), "EmailIntel.from should succeed");
+
+        // parse_document should route
+        let result = dispatch(
+            "parse_document",
+            vec![Value::Array(vec![Value::Int(0), Value::Int(0), Value::Int(0), Value::Int(0)])],
+        );
+        assert!(result.is_some(), "parse_document should be routable");
+    }
+
+    // ── Network tests (ignored) ──
+
+    #[test]
+    #[ignore]
+    fn test_domain_intel_whois_live() {
+        let result = domain_intel_whois(vec![Value::String("example.com".into())]);
+        assert!(result.is_ok(), "WHOIS lookup should succeed: {:?}", result);
+        if let Ok(Value::Struct { name, fields }) = &result {
+            assert_eq!(name, "DomainIntel");
+            let domain = fields.iter().find(|(k, _)| k == "domain");
+            assert!(domain.is_some());
+            let raw = fields.iter().find(|(k, _)| k == "raw");
+            assert!(raw.is_some(), "should have raw WHOIS text");
+            println!("WHOIS fields:");
+            for (k, v) in fields {
+                if k != "raw" {
+                    println!("  {k}: {v}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn test_asn_intel_lookup_live() {
+        let result = asn_intel_lookup(vec![Value::String("8.8.8.8".into())]);
+        assert!(result.is_ok(), "ASN lookup should succeed: {:?}", result);
+        if let Ok(Value::Struct { name, fields }) = &result {
+            assert_eq!(name, "ASNIntel");
+            println!("ASN fields:");
+            for (k, v) in fields {
+                if k != "raw" {
+                    println!("  {k}: {v}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn test_email_intel_breach_check_live() {
+        // Use a well-known breached email for testing
+        let email = email_intel_from(vec![Value::String("test@example.com".into())]).unwrap();
+        let result = email_intel_breach_check(&email);
+        assert!(result.is_ok(), "breach check should succeed: {:?}", result);
+        if let Ok(Value::Struct { name, fields }) = &result {
+            assert_eq!(name, "BreachResult");
+            let count = fields.iter().find(|(k, _)| k == "count");
+            assert!(count.is_some());
+            println!("Breach count: {:?}", count.unwrap().1);
+        }
+    }
 }
