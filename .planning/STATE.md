@@ -27,9 +27,9 @@ See: .planning/PROJECT.md (updated 2026-03-05)
 
 Milestone: v0.4 Security Intelligence Platform
 Phase: 22 of 46 (Intelligence Platform)
-Plan: 1 of 4 complete
+Plan: 2 of 4 complete
 Status: in-progress
-Last activity: 2026-03-06 -- Phase 22 Plan 01 complete (IntelGraph with Admiralty codes and STIX 2.1 export)
+Last activity: 2026-03-06 -- Phase 22 Plan 02 complete (OpsecPass @opsec identity compartmentalization)
 
 Progress: [█░░░░░░░░░] 10%
 
@@ -100,6 +100,8 @@ Phase 22 decisions:
 - Admiralty-to-STIX confidence uses NATO formula: base(A=100..F=0) * multiplier(1=1.0..6=0.0)
 - IntelGraph uses immutable update pattern (returns new graph on each mutation)
 - uuid crate added for STIX-compliant type--UUID ID generation
+- OpsecPass follows two-phase collect+validate pattern; unrestricted callers exempt from checks
+- E09xx error code range for opsec violations (E0900=cross-profile call)
 
 ### Pending Todos
 
@@ -115,6 +117,6 @@ None.
 
 ## Session Continuity
 
-Last session: 2026-03-06T17:55:41Z
-Stopped at: Completed 22-01-PLAN.md
+Last session: 2026-03-06T18:12:29Z
+Stopped at: Completed 22-02-PLAN.md
 Resume file: None
