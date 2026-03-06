@@ -185,12 +185,12 @@ Plans:
   3. Published packages carry Sigstore/cosign signatures with SLSA provenance attestation
   4. `@sandbox` annotation restricts a function's available syscalls via seccomp-bpf at runtime (Linux)
   5. Audit logs use hash-chained Merkle tree structure, and every data value carries a provenance chain tracking origin, transformations, and handlers
-**Plans**: 2 plans
+**Plans**: 3 plans
 
 Plans:
-- [ ] 24-01: SBOM generation and reproducible builds
-- [ ] 24-02: Dependency signing and seccomp sandboxing
-- [ ] 24-03: Tamper-evident logging and data lineage tracking
+- [ ] 24-01-PLAN.md -- SBOM generation and reproducible builds (HARDEN-05, HARDEN-06)
+- [ ] 24-02-PLAN.md -- Package signing, SLSA provenance, and @sandbox pass (HARDEN-07, AUDIT-01)
+- [ ] 24-03-PLAN.md -- Merkle audit logs and data lineage provenance (AUDIT-02, AUDIT-03)
 
 ### Phase 25: Security Compiler Passes
 **Goal**: The compiler verifies constant-time cryptographic code, enforces function contracts, supports property-based testing, and provides anonymization and regulatory compliance primitives
