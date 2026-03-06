@@ -595,7 +595,7 @@ Phases execute in numeric order: 18 -> 19 -> 20 -> ... -> 46
 | 20. OSINT Type System | 2/2 | Complete   | 2026-03-06 | - |
 | 21. Privacy & Consent | 3/3 | Complete    | 2026-03-06 | - |
 | 22. Intelligence Platform | 4/4 | Complete    | 2026-03-06 | - |
-| 23. Stealth & Advanced Networking | v0.4 | 0/3 | Not started | - |
+| 23. Stealth & Advanced Networking | 1/3 | In Progress|  | - |
 | 24. Supply Chain & Audit | v0.4 | 0/3 | Not started | - |
 | 25. Security Compiler Passes | v0.4 | 0/3 | Not started | - |
 | 26. Stdlib & Package Evolution | v0.4 | 0/3 | Not started | - |

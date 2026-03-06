@@ -61,10 +61,10 @@ Requirements for v0.4 release. 325 features across 37 domains. Each maps to road
 - [x] **NET-02**: `@dns_policy(.doh)` annotation -- all DNS queries encrypted via DNS-over-HTTPS by default
 - [x] **NET-03**: `@fingerprint(.chrome_120)` -- JA3/JA4 TLS client hello fingerprint mimicry controlled by annotation
 - [x] **NET-04**: `WebSocket.connect(url)` with typed message sending/receiving as a language primitive
-- [ ] **NET-05**: `TorPool` type (like IPPool but onion-routed) with circuit management and `OnionAddr` type for hidden services
-- [ ] **NET-06**: `ProxyChain([socks5, http, tor])` -- multi-hop proxy chaining with per-hop rotation
+- [x] **NET-05**: `TorPool` type (like IPPool but onion-routed) with circuit management and `OnionAddr` type for hidden services
+- [x] **NET-06**: `ProxyChain([socks5, http, tor])` -- multi-hop proxy chaining with per-hop rotation
 - [ ] **NET-07**: `@identity` annotation for mTLS/zero-trust -- every connection has SPIFFE identity
-- [ ] **NET-08**: `Tunnel.wireguard(endpoint, key)` as first-class type for WireGuard VPN tunnels
+- [x] **NET-08**: `Tunnel.wireguard(endpoint, key)` as first-class type for WireGuard VPN tunnels
 - [x] **NET-09**: `PacketCapture.start(interface)` -- pcap network capture as a language primitive
 - [ ] **NET-10**: gRPC client/server support with protobuf code generation
 - [ ] **NET-11**: `TrafficShape` type -- padding, constant-rate transmission, cover traffic for traffic analysis resistance

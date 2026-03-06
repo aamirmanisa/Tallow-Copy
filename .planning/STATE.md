@@ -2,15 +2,15 @@
 gsd_state_version: 1.0
 milestone: v0.4
 milestone_name: Security Intelligence Platform
-status: completed
-stopped_at: Completed 22-03-PLAN.md
+status: in-progress
+stopped_at: Completed 23-01-PLAN.md
 last_updated: "2026-03-06T19:23:14.216Z"
 last_activity: 2026-03-06 -- Phase 22 Plan 03 complete (IOC enrichment, WebArchive CDX, ScanDB query)
 progress:
   total_phases: 29
   completed_phases: 5
   total_plans: 13
-  completed_plans: 13
+  completed_plans: 14
   percent: 10
 ---
 
@@ -21,15 +21,15 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-05)
 
 **Core value:** Privacy, legal compliance, and AI safety enforced at compile time -- not bolted on after.
-**Current focus:** Phase 22 Intelligence Platform -- all 4 plans complete
+**Current focus:** Phase 23 Stealth Advanced Networking -- TorPool, ProxyChain, Tunnel types
 
 ## Current Position
 
 Milestone: v0.4 Security Intelligence Platform
-Phase: 22 of 46 (Intelligence Platform)
-Plan: 4 of 4 complete
-Status: phase-complete
-Last activity: 2026-03-06 -- Phase 22 Plan 03 complete (IOC enrichment, WebArchive CDX, ScanDB query)
+Phase: 23 of 46 (Stealth Advanced Networking)
+Plan: 1 of 3 complete
+Status: in-progress
+Last activity: 2026-03-06 -- Phase 23 Plan 01 complete (TorPool, ProxyChain, WireGuard Tunnel types)
 
 Progress: [█░░░░░░░░░] 10%
 
@@ -108,6 +108,11 @@ Phase 22 decisions:
 - CIDR host enumeration capped at /16 to prevent runaway scans
 - [Phase 22]: Mock-based API testing pattern: construct Value::Struct results directly, no live API calls in CI
 
+Phase 23 decisions:
+- Simulated approach for Tor/WireGuard: avoids arti-client/boringtun dependency trees; ureq SOCKS5 proxy for Tor, state-machine simulation for WireGuard
+- ProxyChain routes through last hop only (ureq single-proxy limitation)
+- Feature flags tor/wireguard added as empty features, ready for real deps
+
 ### Pending Todos
 
 None.
@@ -123,5 +128,5 @@ None.
 ## Session Continuity
 
 Last session: 2026-03-06T18:55:18.793Z
-Stopped at: Completed 22-03-PLAN.md
+Stopped at: Completed 23-01-PLAN.md
 Resume file: None
