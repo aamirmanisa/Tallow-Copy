@@ -29,4 +29,5 @@ pub mod identity_pass;
 pub mod merkle_audit;
 pub mod pkg;
 pub mod sbom;
+pub mod sandbox_pass;
 pub mod signing;
