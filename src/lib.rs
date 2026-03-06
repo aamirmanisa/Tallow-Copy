@@ -9,6 +9,7 @@ pub mod browser;
 pub mod ast;
 pub mod codegen;
 pub mod constitution_pass;
+pub mod dp_pass;
 pub mod error;
 pub mod fmt;
 pub mod interp;

@@ -154,6 +154,20 @@ impl Parser {
             });
         }
 
+        // Positional numeric/string/bool/array args (e.g., @epsilon(0.1), @purpose("analytics"))
+        match self.peek_kind().clone() {
+            TokenKind::IntLit(_) | TokenKind::FloatLit(_) | TokenKind::StringLit(_)
+            | TokenKind::True | TokenKind::False | TokenKind::LBracket | TokenKind::Minus => {
+                let value = self.parse_annotation_value()?;
+                return Ok(AnnotationArg {
+                    name: String::new(),
+                    value,
+                    span: Span::new(start.start, self.prev_span().end),
+                });
+            }
+            _ => {}
+        }
+
         let name = self.expect_ident()?;
 
         // If no colon follows, treat as positional ident value
@@ -214,6 +228,28 @@ impl Parser {
         if self.check(TokenKind::False) {
             self.advance();
             return Ok(Expr::new(ExprKind::BoolLit(false), Span::new(start.start, self.prev_span().end)));
+        }
+
+        // Negative number: -0.5, -1
+        if self.check(TokenKind::Minus) {
+            self.advance();
+            if let TokenKind::FloatLit(n) = self.peek_kind().clone() {
+                self.advance();
+                let inner = Expr::new(ExprKind::FloatLit(n), Span::new(start.start, self.prev_span().end));
+                return Ok(Expr::new(
+                    ExprKind::Unary { op: UnOp::Neg, operand: Box::new(inner) },
+                    Span::new(start.start, self.prev_span().end),
+                ));
+            }
+            if let TokenKind::IntLit(n) = self.peek_kind().clone() {
+                self.advance();
+                let inner = Expr::new(ExprKind::IntLit(n), Span::new(start.start, self.prev_span().end));
+                return Ok(Expr::new(
+                    ExprKind::Unary { op: UnOp::Neg, operand: Box::new(inner) },
+                    Span::new(start.start, self.prev_span().end),
+                ));
+            }
+            return Err(self.error("expected number after '-' in annotation"));
         }
 
         // Number — might be followed by .ident (method call like 7.days)
