@@ -2,15 +2,15 @@
 gsd_state_version: 1.0
 milestone: v0.4
 milestone_name: Security Intelligence Platform
-status: in-progress
-stopped_at: Completed 22-04-PLAN.md
-last_updated: "2026-03-06T17:14:55.227Z"
-last_activity: 2026-03-06 -- Phase 21 Plan 03 complete (ErasurePass, @erasable, nixe pia)
+status: completed
+stopped_at: Completed 22-03-PLAN.md
+last_updated: "2026-03-06T18:55:18.823Z"
+last_activity: 2026-03-06 -- Phase 22 Plan 03 complete (IOC enrichment, WebArchive CDX, ScanDB query)
 progress:
   total_phases: 29
-  completed_phases: 4
-  total_plans: 9
-  completed_plans: 10
+  completed_phases: 5
+  total_plans: 13
+  completed_plans: 13
   percent: 10
 ---
 
@@ -21,7 +21,7 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-05)
 
 **Core value:** Privacy, legal compliance, and AI safety enforced at compile time -- not bolted on after.
-**Current focus:** Phase 22 Intelligence Platform -- IntelGraph complete, 3 plans remaining
+**Current focus:** Phase 22 Intelligence Platform -- all 4 plans complete
 
 ## Current Position
 
@@ -29,7 +29,7 @@ Milestone: v0.4 Security Intelligence Platform
 Phase: 22 of 46 (Intelligence Platform)
 Plan: 4 of 4 complete
 Status: phase-complete
-Last activity: 2026-03-06 -- Phase 22 Plan 04 complete (Scanner/ScanScope E0950 + IntelReport STIX/MD/HTML)
+Last activity: 2026-03-06 -- Phase 22 Plan 03 complete (IOC enrichment, WebArchive CDX, ScanDB query)
 
 Progress: [█░░░░░░░░░] 10%
 
@@ -106,6 +106,7 @@ Phase 22 decisions:
 - IntelReport confidence = average of all graph node Admiralty scores
 - PDF export deferred; Markdown implemented as practical substitute
 - CIDR host enumeration capped at /16 to prevent runaway scans
+- [Phase 22]: Mock-based API testing pattern: construct Value::Struct results directly, no live API calls in CI
 
 ### Pending Todos
 
@@ -121,6 +122,6 @@ None.
 
 ## Session Continuity
 
-Last session: 2026-03-06T18:12:29Z
-Stopped at: Completed 22-04-PLAN.md
+Last session: 2026-03-06T18:55:18.793Z
+Stopped at: Completed 22-03-PLAN.md
 Resume file: None
