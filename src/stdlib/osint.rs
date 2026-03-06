@@ -46,6 +46,11 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "Target.email" => Some(target_email(args)),
         "Target.org" => Some(target_org(args)),
         "TechStack.detect" => Some(techstack_detect(args)),
+        "DomainIntel.whois" => Some(domain_intel_whois(args)),
+        "DomainIntel.dns_history" => Some(domain_intel_dns_history(args)),
+        "ASNIntel.lookup" => Some(asn_intel_lookup(args)),
+        "EmailIntel.from" => Some(email_intel_from(args)),
+        "parse_document" => Some(parse_document(args)),
         _ => None,
     }
 }
@@ -58,8 +63,16 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
                 "enumerate_subdomains" => Some(enumerate_subdomains(object, args)),
                 _ => None,
             },
-            "SubdomainResult" | "TechStack" | "Technology" | "Provenance" => {
-                // Future methods; for now no instance methods on these
+            "EmailIntel" => match method {
+                "check_spf" => Some(email_intel_check_spf(object)),
+                "check_dmarc" => Some(email_intel_check_dmarc(object)),
+                "breach_check" => Some(email_intel_breach_check(object)),
+                _ => None,
+            },
+            "SubdomainResult" | "TechStack" | "Technology" | "Provenance"
+            | "DomainIntel" | "ASNIntel" | "DocumentMeta"
+            | "SpfResult" | "DmarcResult" | "BreachResult" => {
+                // Read-only struct types; no instance methods
                 None
             }
             _ => None,
@@ -856,6 +869,867 @@ pub fn match_signatures(
     }
 
     detected
+}
+
+// ══════════════════════════════════════════════════════════════════
+// Domain intelligence (OSINT-04)
+// ══════════════════════════════════════════════════════════════════
+
+/// Parse common WHOIS fields from raw WHOIS text response.
+fn parse_whois_fields(raw: &str) -> Vec<(String, Value)> {
+    let mut fields: Vec<(String, Value)> = Vec::new();
+
+    // Helper: extract first match for a WHOIS key pattern
+    let extract = |patterns: &[&str]| -> Option<String> {
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            for pat in patterns {
+                if trimmed.to_lowercase().starts_with(&pat.to_lowercase()) {
+                    let val = trimmed[pat.len()..].trim().trim_start_matches(':').trim();
+                    if !val.is_empty() {
+                        return Some(val.to_string());
+                    }
+                }
+            }
+        }
+        None
+    };
+
+    // Extract all values for a pattern (nameservers, status)
+    let extract_all = |patterns: &[&str]| -> Vec<String> {
+        let mut results = Vec::new();
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            for pat in patterns {
+                if trimmed.to_lowercase().starts_with(&pat.to_lowercase()) {
+                    let val = trimmed[pat.len()..].trim().trim_start_matches(':').trim();
+                    if !val.is_empty() {
+                        results.push(val.to_string());
+                    }
+                }
+            }
+        }
+        results
+    };
+
+    if let Some(v) = extract(&["Registrar:", "registrar:"]) {
+        fields.push(("registrar".to_string(), Value::String(v)));
+    }
+    if let Some(v) = extract(&["Creation Date:", "created:", "Created Date:"]) {
+        fields.push(("creation_date".to_string(), Value::String(v)));
+    }
+    if let Some(v) = extract(&[
+        "Registry Expiry Date:",
+        "Expiration Date:",
+        "expires:",
+        "Expiry Date:",
+    ]) {
+        fields.push(("expiration_date".to_string(), Value::String(v)));
+    }
+    if let Some(v) = extract(&["Updated Date:", "Last Updated:", "changed:"]) {
+        fields.push(("updated_date".to_string(), Value::String(v)));
+    }
+
+    let nameservers = extract_all(&["Name Server:", "nserver:", "Nameserver:"]);
+    if !nameservers.is_empty() {
+        fields.push((
+            "nameservers".to_string(),
+            Value::Array(
+                nameservers
+                    .into_iter()
+                    .map(|s| Value::String(s.to_lowercase()))
+                    .collect(),
+            ),
+        ));
+    }
+
+    let statuses = extract_all(&["Domain Status:", "Status:"]);
+    if !statuses.is_empty() {
+        fields.push((
+            "status".to_string(),
+            Value::Array(statuses.into_iter().map(Value::String).collect()),
+        ));
+    }
+
+    fields
+}
+
+/// Perform a raw WHOIS query via TCP to a WHOIS server on port 43.
+fn whois_query(server: &str, query: &str) -> Result<String, String> {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+    use std::time::Duration;
+
+    let addr = format!("{server}:43");
+    let mut stream = TcpStream::connect_timeout(
+        &addr
+            .parse()
+            .map_err(|e| format!("invalid WHOIS server address '{addr}': {e}"))?,
+        Duration::from_secs(10),
+    )
+    .map_err(|e| format!("WHOIS connect to {server} failed: {e}"))?;
+
+    stream
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .ok();
+    stream
+        .write_all(format!("{query}\r\n").as_bytes())
+        .map_err(|e| format!("WHOIS write failed: {e}"))?;
+
+    let mut response = String::new();
+    stream
+        .read_to_string(&mut response)
+        .map_err(|e| format!("WHOIS read failed: {e}"))?;
+
+    Ok(response)
+}
+
+/// Determine the appropriate WHOIS server for a TLD by querying IANA.
+fn get_whois_server_for_domain(domain: &str) -> Result<String, String> {
+    let tld = domain
+        .rsplit('.')
+        .next()
+        .ok_or_else(|| format!("invalid domain: '{domain}'"))?;
+
+    let iana_response = whois_query("whois.iana.org", tld)?;
+
+    // Parse "refer:" or "whois:" line from IANA response
+    for line in iana_response.lines() {
+        let trimmed = line.trim().to_lowercase();
+        if trimmed.starts_with("refer:") || trimmed.starts_with("whois:") {
+            let server = line
+                .split(':')
+                .nth(1)
+                .map(|s| s.trim())
+                .unwrap_or("");
+            if !server.is_empty() {
+                return Ok(server.to_string());
+            }
+        }
+    }
+
+    // Fallback: common TLD servers
+    match tld {
+        "com" | "net" => Ok("whois.verisign-grs.com".to_string()),
+        "org" => Ok("whois.pir.org".to_string()),
+        "io" => Ok("whois.nic.io".to_string()),
+        _ => Err(format!("no WHOIS server found for TLD '.{tld}'")),
+    }
+}
+
+fn domain_intel_whois(args: Vec<Value>) -> StdlibResult {
+    let domain = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("DomainIntel.whois() requires a domain string argument".to_string()),
+    };
+
+    let server = get_whois_server_for_domain(&domain)?;
+    let raw = whois_query(&server, &domain)?;
+
+    let mut fields = vec![("domain".to_string(), Value::String(domain.clone()))];
+    fields.push(("raw".to_string(), Value::String(raw.clone())));
+    fields.extend(parse_whois_fields(&raw));
+    fields.push((
+        "provenance".to_string(),
+        Value::Array(vec![make_provenance("whois", "DomainIntel.whois")]),
+    ));
+
+    Ok(Value::Struct {
+        name: "DomainIntel".to_string(),
+        fields,
+    })
+}
+
+fn domain_intel_dns_history(args: Vec<Value>) -> StdlibResult {
+    let domain = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => {
+            return Err(
+                "DomainIntel.dns_history() requires a domain string argument".to_string(),
+            )
+        }
+    };
+
+    // Resolve multiple record types using std::net for A records
+    // and manual DNS TXT/MX queries are complex -- use basic A/AAAA resolution
+    let mut records: Vec<Value> = Vec::new();
+
+    // A records via std::net
+    if let Ok(addrs) = std::net::ToSocketAddrs::to_socket_addrs(&format!("{domain}:80").as_str()) {
+        for addr in addrs {
+            let rtype = if addr.is_ipv4() { "A" } else { "AAAA" };
+            records.push(Value::Struct {
+                name: "DnsRecord".to_string(),
+                fields: vec![
+                    ("type".to_string(), Value::String(rtype.to_string())),
+                    (
+                        "value".to_string(),
+                        Value::String(addr.ip().to_string()),
+                    ),
+                ],
+            });
+        }
+    }
+
+    Ok(Value::Struct {
+        name: "DomainIntel".to_string(),
+        fields: vec![
+            ("domain".to_string(), Value::String(domain)),
+            ("records".to_string(), Value::Array(records)),
+            (
+                "provenance".to_string(),
+                Value::Array(vec![make_provenance(
+                    "dns_resolution",
+                    "DomainIntel.dns_history",
+                )]),
+            ),
+        ],
+    })
+}
+
+// ══════════════════════════════════════════════════════════════════
+// ASN intelligence (OSINT-04)
+// ══════════════════════════════════════════════════════════════════
+
+/// Parse ASN-related fields from a WHOIS response for an IP address.
+fn parse_asn_fields(raw: &str) -> Vec<(String, Value)> {
+    let mut fields: Vec<(String, Value)> = Vec::new();
+
+    let extract = |patterns: &[&str]| -> Option<String> {
+        for line in raw.lines() {
+            let trimmed = line.trim();
+            for pat in patterns {
+                if trimmed.to_lowercase().starts_with(&pat.to_lowercase()) {
+                    let val = trimmed[pat.len()..].trim().trim_start_matches(':').trim();
+                    if !val.is_empty() {
+                        return Some(val.to_string());
+                    }
+                }
+            }
+        }
+        None
+    };
+
+    if let Some(v) = extract(&["OriginAS:", "origin:"]) {
+        fields.push(("asn_number".to_string(), Value::String(v)));
+    }
+    if let Some(v) = extract(&["OrgName:", "org-name:", "descr:"]) {
+        fields.push(("org_name".to_string(), Value::String(v)));
+    }
+    if let Some(v) = extract(&["Country:", "country:"]) {
+        fields.push(("country".to_string(), Value::String(v)));
+    }
+    if let Some(v) = extract(&["NetRange:", "inetnum:", "route:"]) {
+        fields.push(("network_range".to_string(), Value::String(v)));
+    }
+
+    fields
+}
+
+fn asn_intel_lookup(args: Vec<Value>) -> StdlibResult {
+    let ip = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("ASNIntel.lookup() requires an IP string argument".to_string()),
+    };
+
+    // Query ARIN WHOIS for IP information (covers most global IPs via referrals)
+    let raw = whois_query("whois.arin.net", &format!("n {ip}"))?;
+
+    let mut fields = vec![("ip".to_string(), Value::String(ip))];
+    fields.push(("raw".to_string(), Value::String(raw.clone())));
+    fields.extend(parse_asn_fields(&raw));
+    fields.push((
+        "provenance".to_string(),
+        Value::Array(vec![make_provenance("whois", "ASNIntel.lookup")]),
+    ));
+
+    Ok(Value::Struct {
+        name: "ASNIntel".to_string(),
+        fields,
+    })
+}
+
+// ══════════════════════════════════════════════════════════════════
+// Email intelligence (OSINT-05)
+// ══════════════════════════════════════════════════════════════════
+
+fn email_intel_from(args: Vec<Value>) -> StdlibResult {
+    let email = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("EmailIntel.from() requires an email string argument".to_string()),
+    };
+
+    // Validate basic email format
+    if !email.contains('@') || email.len() < 3 {
+        return Err(format!("invalid email address: '{email}'"));
+    }
+
+    Ok(Value::Struct {
+        name: "EmailIntel".to_string(),
+        fields: vec![
+            (
+                "email".to_string(),
+                Value::Private(Box::new(Value::String(email.clone()))),
+            ),
+            (
+                "domain".to_string(),
+                Value::String(
+                    email
+                        .split('@')
+                        .nth(1)
+                        .unwrap_or("")
+                        .to_string(),
+                ),
+            ),
+            (
+                "provenance".to_string(),
+                Value::Array(vec![make_provenance("user_input", "EmailIntel.from")]),
+            ),
+        ],
+    })
+}
+
+/// Extract the domain from an EmailIntel struct.
+fn extract_email_domain(object: &Value) -> Result<String, String> {
+    if let Value::Struct { name, fields } = object {
+        if name != "EmailIntel" {
+            return Err(format!("expected EmailIntel struct, got '{name}'"));
+        }
+        if let Some((_, Value::String(domain))) = fields.iter().find(|(k, _)| k == "domain") {
+            Ok(domain.clone())
+        } else {
+            Err("EmailIntel missing domain field".to_string())
+        }
+    } else {
+        Err("expected EmailIntel struct".to_string())
+    }
+}
+
+/// Extract the email string from an EmailIntel struct (unwrapping Private).
+fn extract_email_address(object: &Value) -> Result<String, String> {
+    if let Value::Struct { name, fields } = object {
+        if name != "EmailIntel" {
+            return Err(format!("expected EmailIntel struct, got '{name}'"));
+        }
+        if let Some((_, email_val)) = fields.iter().find(|(k, _)| k == "email") {
+            match email_val {
+                Value::Private(inner) => Ok(inner.as_string()),
+                other => Ok(other.as_string()),
+            }
+        } else {
+            Err("EmailIntel missing email field".to_string())
+        }
+    } else {
+        Err("expected EmailIntel struct".to_string())
+    }
+}
+
+/// Parse SPF record mechanisms from a raw SPF TXT record string.
+pub fn parse_spf_mechanisms(spf_record: &str) -> (Vec<Value>, String, Vec<Value>) {
+    let mut mechanisms: Vec<Value> = Vec::new();
+    let mut all_qualifier = "?".to_string(); // default: neutral
+    let mut includes: Vec<Value> = Vec::new();
+
+    for token in spf_record.split_whitespace() {
+        if token.starts_with("v=spf") {
+            continue; // skip version tag
+        }
+
+        if token.ends_with("all") {
+            // Extract qualifier: +all, -all, ~all, ?all
+            all_qualifier = if token.starts_with('+') || token == "all" {
+                "+".to_string()
+            } else if token.starts_with('-') {
+                "-".to_string()
+            } else if token.starts_with('~') {
+                "~".to_string()
+            } else if token.starts_with('?') {
+                "?".to_string()
+            } else {
+                "+".to_string() // bare "all" defaults to pass
+            };
+            mechanisms.push(Value::String(token.to_string()));
+            continue;
+        }
+
+        if token.starts_with("include:") {
+            let domain = &token[8..];
+            includes.push(Value::String(domain.to_string()));
+        }
+
+        if token.starts_with("redirect=") {
+            let domain = &token[9..];
+            includes.push(Value::String(format!("redirect:{domain}")));
+        }
+
+        mechanisms.push(Value::String(token.to_string()));
+    }
+
+    (mechanisms, all_qualifier, includes)
+}
+
+/// Parse DMARC record tags from a raw DMARC TXT record string.
+pub fn parse_dmarc_tags(dmarc_record: &str) -> Vec<(String, Value)> {
+    let mut fields: Vec<(String, Value)> = Vec::new();
+
+    for part in dmarc_record.split(';') {
+        let part = part.trim();
+        if let Some(eq_pos) = part.find('=') {
+            let key = part[..eq_pos].trim();
+            let val = part[eq_pos + 1..].trim();
+            match key {
+                "v" => fields.push(("version".to_string(), Value::String(val.to_string()))),
+                "p" => fields.push(("policy".to_string(), Value::String(val.to_string()))),
+                "rua" => fields.push(("rua".to_string(), Value::String(val.to_string()))),
+                "ruf" => fields.push(("ruf".to_string(), Value::String(val.to_string()))),
+                "pct" => fields.push(("pct".to_string(), Value::String(val.to_string()))),
+                "adkim" => fields.push(("adkim".to_string(), Value::String(val.to_string()))),
+                "aspf" => fields.push(("aspf".to_string(), Value::String(val.to_string()))),
+                "sp" => fields.push(("sp".to_string(), Value::String(val.to_string()))),
+                "fo" => fields.push(("fo".to_string(), Value::String(val.to_string()))),
+                _ => {} // ignore unknown tags
+            }
+        }
+    }
+
+    fields
+}
+
+fn email_intel_check_spf(object: &Value) -> StdlibResult {
+    let domain = extract_email_domain(object)?;
+
+    // DNS TXT lookup for SPF record
+    let spf_record = dns_txt_lookup(&domain)?
+        .into_iter()
+        .find(|r| r.starts_with("v=spf1"))
+        .ok_or_else(|| format!("no SPF record found for domain '{domain}'"))?;
+
+    let (mechanisms, all_qualifier, includes) = parse_spf_mechanisms(&spf_record);
+
+    Ok(Value::Struct {
+        name: "SpfResult".to_string(),
+        fields: vec![
+            ("raw".to_string(), Value::String(spf_record)),
+            ("mechanisms".to_string(), Value::Array(mechanisms)),
+            (
+                "all_qualifier".to_string(),
+                Value::String(all_qualifier),
+            ),
+            ("includes".to_string(), Value::Array(includes)),
+            (
+                "provenance".to_string(),
+                Value::Array(vec![make_provenance(
+                    "dns_txt",
+                    "EmailIntel.check_spf",
+                )]),
+            ),
+        ],
+    })
+}
+
+fn email_intel_check_dmarc(object: &Value) -> StdlibResult {
+    let domain = extract_email_domain(object)?;
+
+    // DNS TXT lookup for _dmarc.domain
+    let dmarc_domain = format!("_dmarc.{domain}");
+    let dmarc_record = dns_txt_lookup(&dmarc_domain)?
+        .into_iter()
+        .find(|r| r.starts_with("v=DMARC1"))
+        .ok_or_else(|| format!("no DMARC record found for domain '{domain}'"))?;
+
+    let mut fields = vec![("raw".to_string(), Value::String(dmarc_record.clone()))];
+    fields.extend(parse_dmarc_tags(&dmarc_record));
+    fields.push((
+        "provenance".to_string(),
+        Value::Array(vec![make_provenance(
+            "dns_txt",
+            "EmailIntel.check_dmarc",
+        )]),
+    ));
+
+    Ok(Value::Struct {
+        name: "DmarcResult".to_string(),
+        fields,
+    })
+}
+
+fn email_intel_breach_check(object: &Value) -> StdlibResult {
+    let email = extract_email_address(object)?;
+
+    // HIBP k-anonymity: SHA1 hash the email, take first 5 chars, query API
+    use sha1::Digest;
+    let mut hasher = sha1::Sha1::new();
+    hasher.update(email.to_lowercase().as_bytes());
+    let hash_hex = format!("{:X}", hasher.finalize());
+    let prefix = &hash_hex[..5];
+    let suffix = &hash_hex[5..];
+
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(10)))
+        .build()
+        .new_agent();
+    let url = format!("https://api.pwnedpasswords.com/range/{prefix}");
+    let resp = agent
+        .get(&url)
+        .call()
+        .map_err(|e| format!("HIBP API request failed: {e}"))?;
+
+    let body = resp
+        .into_body()
+        .read_to_string()
+        .map_err(|e| format!("HIBP response read failed: {e}"))?;
+
+    // Count matches -- each line is "SUFFIX:COUNT"
+    let mut count: i128 = 0;
+    for line in body.lines() {
+        if let Some((line_suffix, line_count)) = line.split_once(':') {
+            if line_suffix.trim().eq_ignore_ascii_case(suffix) {
+                count = line_count.trim().parse::<i128>().unwrap_or(0);
+                break;
+            }
+        }
+    }
+
+    Ok(Value::Struct {
+        name: "BreachResult".to_string(),
+        fields: vec![
+            ("count".to_string(), Value::Int(count)),
+            (
+                "checked_at".to_string(),
+                Value::String(chrono::Utc::now().to_rfc3339()),
+            ),
+            (
+                "provenance".to_string(),
+                Value::Array(vec![make_provenance(
+                    "hibp_kanonymity",
+                    "EmailIntel.breach_check",
+                )]),
+            ),
+        ],
+    })
+}
+
+/// Perform DNS TXT record lookup for a domain using std::net DNS resolution
+/// and ureq to query a DNS-over-HTTPS endpoint (Cloudflare).
+fn dns_txt_lookup(domain: &str) -> Result<Vec<String>, String> {
+    // Use Cloudflare DNS-over-HTTPS JSON API for TXT record lookups
+    let url = format!(
+        "https://cloudflare-dns.com/dns-query?name={}&type=TXT",
+        domain
+    );
+    let agent = ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(10)))
+        .build()
+        .new_agent();
+    let resp = agent
+        .get(&url)
+        .header("Accept", "application/dns-json")
+        .call()
+        .map_err(|e| format!("DNS TXT lookup failed for '{domain}': {e}"))?;
+
+    let body = resp
+        .into_body()
+        .read_to_string()
+        .map_err(|e| format!("DNS TXT response read failed: {e}"))?;
+
+    let json: serde_json::Value =
+        serde_json::from_str(&body).map_err(|e| format!("DNS TXT JSON parse failed: {e}"))?;
+
+    let mut records = Vec::new();
+    if let Some(answers) = json.get("Answer").and_then(|a| a.as_array()) {
+        for answer in answers {
+            // TXT records have type 16
+            if answer.get("type").and_then(|t| t.as_u64()) == Some(16) {
+                if let Some(data) = answer.get("data").and_then(|d| d.as_str()) {
+                    // Remove surrounding quotes that DNS-over-HTTPS may include
+                    let cleaned = data.trim_matches('"').to_string();
+                    records.push(cleaned);
+                }
+            }
+        }
+    }
+
+    Ok(records)
+}
+
+// ══════════════════════════════════════════════════════════════════
+// Document metadata extraction (OSINT-06)
+// ══════════════════════════════════════════════════════════════════
+
+/// Detect document format from magic bytes and extract metadata.
+pub fn parse_document(args: Vec<Value>) -> StdlibResult {
+    let bytes_data = match args.first() {
+        Some(Value::String(s)) => s.as_bytes().to_vec(),
+        Some(Value::Array(arr)) => {
+            // Array of ints (byte values)
+            arr.iter()
+                .map(|v| match v {
+                    Value::Int(n) => *n as u8,
+                    _ => 0u8,
+                })
+                .collect()
+        }
+        _ => {
+            return Err(
+                "parse_document() requires a string or byte array argument".to_string(),
+            )
+        }
+    };
+
+    if bytes_data.len() < 4 {
+        return Err("input too short to detect document format".to_string());
+    }
+
+    // Magic byte detection
+    if bytes_data.starts_with(b"%PDF") {
+        extract_pdf_metadata(&bytes_data)
+    } else if bytes_data.starts_with(&[0xFF, 0xD8]) {
+        // JPEG
+        extract_exif_metadata(&bytes_data)
+    } else if bytes_data.starts_with(&[0x49, 0x49]) || bytes_data.starts_with(&[0x4D, 0x4D]) {
+        // TIFF (little-endian II or big-endian MM)
+        extract_exif_metadata(&bytes_data)
+    } else if bytes_data.starts_with(&[0x50, 0x4B, 0x03, 0x04]) {
+        // PK ZIP — could be OOXML
+        extract_office_metadata(&bytes_data)
+    } else if bytes_data.starts_with(&[0xD0, 0xCF, 0x11, 0xE0]) {
+        // OLE2 compound document (old .doc, .xls, .ppt)
+        Err("unsupported format: OLE2 (.doc/.xls/.ppt) — use OOXML (.docx/.xlsx/.pptx) instead"
+            .to_string())
+    } else {
+        Err("unsupported document format: unrecognized magic bytes".to_string())
+    }
+}
+
+fn extract_pdf_metadata(bytes: &[u8]) -> StdlibResult {
+    let doc = lopdf::Document::load_mem(bytes)
+        .map_err(|e| format!("PDF parse failed: {e}"))?;
+
+    let mut fields: Vec<(String, Value)> = vec![(
+        "format".to_string(),
+        Value::String("PDF".to_string()),
+    )];
+
+    // Try to get the Info dictionary from the trailer
+    if let Ok(info_ref) = doc.trailer.get(b"Info") {
+        if let Ok(obj_ref) = info_ref.as_reference() {
+            if let Ok(info_obj) = doc.get_object(obj_ref) {
+                if let lopdf::Object::Dictionary(dict) = info_obj {
+                    // Extract common Info fields
+                    for (key, label, is_pii) in &[
+                        (b"Title".as_slice(), "title", false),
+                        (b"Author".as_slice(), "author", true),
+                        (b"Subject".as_slice(), "subject", false),
+                        (b"Creator".as_slice(), "creator", false),
+                        (b"Producer".as_slice(), "producer", false),
+                        (b"CreationDate".as_slice(), "creation_date", false),
+                        (b"ModDate".as_slice(), "mod_date", false),
+                    ] {
+                        if let Ok(val) = dict.get(*key) {
+                            let text = pdf_object_to_string(val);
+                            if !text.is_empty() {
+                                let value = if *is_pii {
+                                    Value::Private(Box::new(Value::String(text)))
+                                } else {
+                                    Value::String(text)
+                                };
+                                fields.push((label.to_string(), value));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fields.push((
+        "provenance".to_string(),
+        Value::Array(vec![make_provenance(
+            "pdf_metadata",
+            "parse_document",
+        )]),
+    ));
+
+    Ok(Value::Struct {
+        name: "DocumentMeta".to_string(),
+        fields,
+    })
+}
+
+/// Convert a lopdf Object to a string value.
+fn pdf_object_to_string(obj: &lopdf::Object) -> String {
+    match obj {
+        lopdf::Object::String(bytes, _) => {
+            // Try UTF-8 first, fallback to lossy
+            String::from_utf8(bytes.clone()).unwrap_or_else(|_| {
+                String::from_utf8_lossy(bytes).to_string()
+            })
+        }
+        lopdf::Object::Name(name) => {
+            String::from_utf8(name.clone()).unwrap_or_default()
+        }
+        _ => format!("{:?}", obj),
+    }
+}
+
+fn extract_exif_metadata(bytes: &[u8]) -> StdlibResult {
+    let exif_data = exif::Reader::new()
+        .read_raw(bytes.to_vec())
+        .map_err(|e| format!("EXIF parse failed: {e}"))?;
+
+    let mut fields: Vec<(String, Value)> = vec![(
+        "format".to_string(),
+        Value::String("EXIF".to_string()),
+    )];
+
+    // Extract common EXIF fields
+    for (tag, label, is_pii) in &[
+        (exif::Tag::Make, "make", false),
+        (exif::Tag::Model, "model", false),
+        (exif::Tag::DateTime, "datetime", false),
+        (exif::Tag::Software, "software", false),
+        (exif::Tag::Artist, "artist", true),
+        (exif::Tag::Copyright, "copyright", false),
+        (exif::Tag::ImageDescription, "description", false),
+    ] {
+        if let Some(field) = exif_data.get_field(*tag, exif::In::PRIMARY) {
+            let text = field.display_value().to_string().trim_matches('"').to_string();
+            if !text.is_empty() {
+                let value = if *is_pii {
+                    Value::Private(Box::new(Value::String(text)))
+                } else {
+                    Value::String(text)
+                };
+                fields.push((label.to_string(), value));
+            }
+        }
+    }
+
+    // Extract GPS coordinates
+    if let (Some(lat), Some(lat_ref), Some(lon), Some(lon_ref)) = (
+        exif_data.get_field(exif::Tag::GPSLatitude, exif::In::PRIMARY),
+        exif_data.get_field(exif::Tag::GPSLatitudeRef, exif::In::PRIMARY),
+        exif_data.get_field(exif::Tag::GPSLongitude, exif::In::PRIMARY),
+        exif_data.get_field(exif::Tag::GPSLongitudeRef, exif::In::PRIMARY),
+    ) {
+        if let (Some(lat_dec), Some(lon_dec)) = (
+            dms_to_decimal(&lat.value, &lat_ref.display_value().to_string()),
+            dms_to_decimal(&lon.value, &lon_ref.display_value().to_string()),
+        ) {
+            // GPS is PII — wrap in Private
+            fields.push((
+                "gps_latitude".to_string(),
+                Value::Private(Box::new(Value::Float(lat_dec))),
+            ));
+            fields.push((
+                "gps_longitude".to_string(),
+                Value::Private(Box::new(Value::Float(lon_dec))),
+            ));
+        }
+    }
+
+    fields.push((
+        "provenance".to_string(),
+        Value::Array(vec![make_provenance(
+            "exif_metadata",
+            "parse_document",
+        )]),
+    ));
+
+    Ok(Value::Struct {
+        name: "DocumentMeta".to_string(),
+        fields,
+    })
+}
+
+/// Convert EXIF DMS (degrees/minutes/seconds) rational values to decimal degrees.
+fn dms_to_decimal(value: &exif::Value, reference: &str) -> Option<f64> {
+    if let exif::Value::Rational(rationals) = value {
+        if rationals.len() >= 3 {
+            let degrees = rationals[0].num as f64 / rationals[0].denom as f64;
+            let minutes = rationals[1].num as f64 / rationals[1].denom as f64;
+            let seconds = rationals[2].num as f64 / rationals[2].denom as f64;
+            let mut decimal = degrees + minutes / 60.0 + seconds / 3600.0;
+            let ref_clean = reference.trim().trim_matches('"');
+            if ref_clean == "S" || ref_clean == "W" {
+                decimal = -decimal;
+            }
+            return Some(decimal);
+        }
+    }
+    None
+}
+
+fn extract_office_metadata(bytes: &[u8]) -> StdlibResult {
+    let cursor = std::io::Cursor::new(bytes);
+    let mut archive =
+        zip::ZipArchive::new(cursor).map_err(|e| format!("ZIP/OOXML parse failed: {e}"))?;
+
+    let mut fields: Vec<(String, Value)> = vec![(
+        "format".to_string(),
+        Value::String("OOXML".to_string()),
+    )];
+
+    // Try to read docProps/core.xml
+    if let Ok(mut file) = archive.by_name("docProps/core.xml") {
+        let mut xml = String::new();
+        std::io::Read::read_to_string(&mut file, &mut xml)
+            .map_err(|e| format!("OOXML core.xml read failed: {e}"))?;
+
+        // Parse simple XML tags (no full XML parser dependency)
+        for (tag, label, is_pii) in &[
+            ("dc:title", "title", false),
+            ("dc:creator", "creator", true),
+            ("dc:subject", "subject", false),
+            ("dc:description", "description", false),
+            ("dcterms:created", "created", false),
+            ("dcterms:modified", "modified", false),
+            ("cp:lastModifiedBy", "last_modified_by", true),
+            ("cp:revision", "revision", false),
+        ] {
+            if let Some(value) = extract_xml_tag(&xml, tag) {
+                let val = if *is_pii {
+                    Value::Private(Box::new(Value::String(value)))
+                } else {
+                    Value::String(value)
+                };
+                fields.push((label.to_string(), val));
+            }
+        }
+    }
+
+    fields.push((
+        "provenance".to_string(),
+        Value::Array(vec![make_provenance(
+            "ooxml_metadata",
+            "parse_document",
+        )]),
+    ));
+
+    Ok(Value::Struct {
+        name: "DocumentMeta".to_string(),
+        fields,
+    })
+}
+
+/// Simple XML tag value extraction (no full XML parser needed).
+fn extract_xml_tag(xml: &str, tag: &str) -> Option<String> {
+    let open = format!("<{}", tag);
+    let close = format!("</{}>", tag);
+    if let Some(start_pos) = xml.find(&open) {
+        // Find the end of the opening tag (handle attributes)
+        let after_open = &xml[start_pos + open.len()..];
+        if let Some(gt_pos) = after_open.find('>') {
+            let content_start = start_pos + open.len() + gt_pos + 1;
+            if let Some(end_pos) = xml[content_start..].find(&close) {
+                let content = xml[content_start..content_start + end_pos].trim();
+                if !content.is_empty() {
+                    return Some(content.to_string());
+                }
+            }
+        }
+    }
+    None
 }
 
 // ══════════════════════════════════════════════════════════════════

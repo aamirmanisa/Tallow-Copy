@@ -1131,6 +1131,9 @@ impl Interpreter {
                     "Browser" => Ok(Value::String("__module_Browser__".to_string())),
                     "Target" => Ok(Value::String("__module_Target__".to_string())),
                     "TechStack" => Ok(Value::String("__module_TechStack__".to_string())),
+                    "DomainIntel" => Ok(Value::String("__module_DomainIntel__".to_string())),
+                    "ASNIntel" => Ok(Value::String("__module_ASNIntel__".to_string())),
+                    "EmailIntel" => Ok(Value::String("__module_EmailIntel__".to_string())),
                     _ => {
                         // Check local env first (before module namespaces, since
                         // lowercase names like "url", "log" can be user variables)
