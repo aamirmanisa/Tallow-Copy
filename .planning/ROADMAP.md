@@ -592,7 +592,7 @@ Phases execute in numeric order: 18 -> 19 -> 20 -> ... -> 46
 |-------|-----------|----------------|--------|-----------|
 | 1-10 | v0.2 | 33/33 | Complete | 2026-03-04 |
 | 11-17 | v0.3 | 19/19 | Complete | 2026-03-05 |
-| 18. Binary Hardening | v0.4 | 0/2 | Not started | - |
+| 18. Binary Hardening | 1/2 | In Progress|  | - |
 | 19. Core Networking | v0.4 | 0/3 | Not started | - |
 | 20. OSINT Type System | v0.4 | 0/3 | Not started | - |
 | 21. Privacy & Consent | v0.4 | 0/3 | Not started | - |
