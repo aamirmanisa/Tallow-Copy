@@ -58,8 +58,8 @@ Requirements for v0.4 release. 325 features across 37 domains. Each maps to road
 ### Networking (NET)
 
 - [x] **NET-01**: `QuicStream` first-class type with QUIC/HTTP3 support and 0-RTT connection establishment
-- [ ] **NET-02**: `@dns_policy(.doh)` annotation -- all DNS queries encrypted via DNS-over-HTTPS by default
-- [ ] **NET-03**: `@fingerprint(.chrome_120)` -- JA3/JA4 TLS client hello fingerprint mimicry controlled by annotation
+- [x] **NET-02**: `@dns_policy(.doh)` annotation -- all DNS queries encrypted via DNS-over-HTTPS by default
+- [x] **NET-03**: `@fingerprint(.chrome_120)` -- JA3/JA4 TLS client hello fingerprint mimicry controlled by annotation
 - [x] **NET-04**: `WebSocket.connect(url)` with typed message sending/receiving as a language primitive
 - [ ] **NET-05**: `TorPool` type (like IPPool but onion-routed) with circuit management and `OnionAddr` type for hidden services
 - [ ] **NET-06**: `ProxyChain([socks5, http, tor])` -- multi-hop proxy chaining with per-hop rotation

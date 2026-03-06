@@ -2,15 +2,15 @@
 gsd_state_version: 1.0
 milestone: v0.4
 milestone_name: Security Intelligence Platform
-status: in_progress
-stopped_at: Completed 19-01-PLAN.md (QUIC/WebSocket/PacketCapture networking types)
-last_updated: "2026-03-06T13:47:00.000Z"
-last_activity: 2026-03-06 -- Phase 19 plan 01 complete (QUIC/HTTP3, WebSocket, PacketCapture first-class types)
+status: completed
+stopped_at: Completed 19-02-PLAN.md
+last_updated: "2026-03-06T14:09:47.528Z"
+last_activity: 2026-03-06 -- Phase 19 plan 02 complete (DNS-over-HTTPS, JA3/JA4 fingerprint profiles, annotation contexts)
 progress:
   total_phases: 29
-  completed_phases: 1
-  total_plans: 3
-  completed_plans: 3
+  completed_phases: 2
+  total_plans: 4
+  completed_plans: 4
   percent: 3
 ---
 
@@ -27,9 +27,9 @@ See: .planning/PROJECT.md (updated 2026-03-05)
 
 Milestone: v0.4 Security Intelligence Platform
 Phase: 19 of 46 (Core Networking)
-Plan: 1 of 2 complete
-Status: In progress
-Last activity: 2026-03-06 -- Phase 19 plan 01 complete (QUIC/HTTP3, WebSocket, PacketCapture first-class types)
+Plan: 2 of 2 complete
+Status: Phase 19 complete
+Last activity: 2026-03-06 -- Phase 19 plan 02 complete (DNS-over-HTTPS, JA3/JA4 fingerprint profiles, annotation contexts)
 
 Progress: [█░░░░░░░░░] 3%
 
@@ -70,6 +70,9 @@ Phase 19 decisions:
 - block_on_async uses thread::spawn for Send + 'static safety
 - WebSocket methods use take-and-return pattern to avoid MutexGuard across await
 - http crate renamed to http_types to avoid collision with stdlib::http module
+- Parser extended to support positional annotation args (@dns_policy(.doh) syntax)
+- DoH uses Cloudflare endpoint via hickory-resolver AsyncResolver
+- Fingerprint profiles are data-driven match table for easy extension
 
 ### Pending Todos
 
@@ -85,6 +88,6 @@ None.
 
 ## Session Continuity
 
-Last session: 2026-03-06
-Stopped at: Completed 19-01-PLAN.md (QUIC/WebSocket/PacketCapture networking types)
+Last session: 2026-03-06T14:09:47.522Z
+Stopped at: Completed 19-02-PLAN.md
 Resume file: None
