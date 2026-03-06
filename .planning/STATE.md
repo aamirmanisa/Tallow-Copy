@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v0.4
 milestone_name: Security Intelligence Platform
 status: in-progress
-stopped_at: Completed 20-02-PLAN.md
-last_updated: "2026-03-06T15:26:34.553Z"
-last_activity: 2026-03-06 -- Phase 20 plan 02 complete (DomainIntel, ASNIntel, EmailIntel, document metadata)
+stopped_at: Completed 21-01-PLAN.md
+last_updated: "2026-03-06T16:19:39Z"
+last_activity: 2026-03-06 -- Phase 21 plan 01 complete (DPBudgetPass, add_noise, @epsilon/@purpose)
 progress:
   total_phases: 29
   completed_phases: 3
   total_plans: 7
-  completed_plans: 7
-  percent: 7
+  completed_plans: 8
+  percent: 8
 ---
 
 # Project State
@@ -21,17 +21,17 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-05)
 
 **Core value:** Privacy, legal compliance, and AI safety enforced at compile time -- not bolted on after.
-**Current focus:** Phase 20 OSINT Type System COMPLETE, ready for Phase 21 (v0.4)
+**Current focus:** Phase 21 Privacy & Consent -- Plan 01 (DP Budget) complete, Plan 02 next
 
 ## Current Position
 
 Milestone: v0.4 Security Intelligence Platform
-Phase: 20 of 46 (OSINT Type System) -- COMPLETE
-Plan: 2 of 2 complete
-Status: completed
-Last activity: 2026-03-06 -- Phase 20 plan 02 complete (DomainIntel, ASNIntel, EmailIntel, document metadata)
+Phase: 21 of 46 (Privacy & Consent)
+Plan: 1 of 2 complete
+Status: in-progress
+Last activity: 2026-03-06 -- Phase 21 plan 01 complete (DPBudgetPass, add_noise, @epsilon/@purpose)
 
-Progress: [█░░░░░░░░░] 7%
+Progress: [█░░░░░░░░░] 8%
 
 ## Performance Metrics
 
@@ -39,7 +39,7 @@ Progress: [█░░░░░░░░░] 7%
 - Total plans completed: 19
 - Total tasks: 38
 - Timeline: 1 day (2026-03-05)
-- Tests: 3,182 passing
+- Tests: 3,237 passing
 - Binary: 11.6MB release
 
 ## Accumulated Context
@@ -83,6 +83,12 @@ Phase 20 decisions:
 - [Phase 20]: Replaced whois-rust with raw TCP WHOIS (simpler, no servers.json)
 - [Phase 20]: DNS TXT via Cloudflare DoH JSON API, HIBP k-anonymity count-only, document PII auto-Private wrapping
 
+Phase 21 decisions:
+- Parser extended with positional numeric/string/bool annotation arg support (non-breaking)
+- DPBudgetPass uses two-phase approach: collect annotations then validate call graph
+- Noise primitives use type-based arg detection since interpreter loses named arg info
+- Gaussian noise uses Box-Muller with delta=1e-6 for (epsilon,delta)-DP
+
 ### Pending Todos
 
 None.
@@ -97,6 +103,6 @@ None.
 
 ## Session Continuity
 
-Last session: 2026-03-06T15:26:34.549Z
-Stopped at: Completed 20-02-PLAN.md
+Last session: 2026-03-06T16:19:39Z
+Stopped at: Completed 21-01-PLAN.md
 Resume file: None

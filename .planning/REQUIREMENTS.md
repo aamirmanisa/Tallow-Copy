@@ -38,10 +38,10 @@ Requirements for v0.4 release. 325 features across 37 domains. Each maps to road
 
 ### Differential Privacy (PRIV)
 
-- [ ] **PRIV-01**: `@epsilon(value)` annotation tracks differential privacy budget per function
-- [ ] **PRIV-02**: Laplace and Gaussian noise mechanisms as built-in primitives (`data.add_noise(epsilon: 0.1)`)
-- [ ] **PRIV-03**: Privacy budget accounting across function composition tracked at compile time -- compiler warns when budget approaches limit
-- [ ] **PRIV-04**: Data minimization enforcement -- `@purpose("analytics")` annotation blocks using data beyond declared purpose
+- [x] **PRIV-01**: `@epsilon(value)` annotation tracks differential privacy budget per function
+- [x] **PRIV-02**: Laplace and Gaussian noise mechanisms as built-in primitives (`data.add_noise(epsilon: 0.1)`)
+- [x] **PRIV-03**: Privacy budget accounting across function composition tracked at compile time -- compiler warns when budget approaches limit
+- [x] **PRIV-04**: Data minimization enforcement -- `@purpose("analytics")` annotation blocks using data beyond declared purpose
 - [ ] **PRIV-05**: `Consent<T>` wrapper type -- data is unusable without valid consent chain, consent withdrawal propagation
 
 ### Privacy Enhancement (PRIVX)
