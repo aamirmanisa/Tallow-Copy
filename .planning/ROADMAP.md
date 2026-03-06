@@ -45,7 +45,7 @@
 
 **Milestone Goal:** Make Nixe the definitive language for security research, intelligence gathering, and privacy-preserving computation -- with every operation compiler-enforced for legality and privacy.
 
-- [ ] **Phase 18: Binary Hardening** - LLVM-level CFI, shadow stacks, canaries, W^X for attack-resistant binaries
+- [x] **Phase 18: Binary Hardening** - LLVM-level CFI, shadow stacks, canaries, W^X for attack-resistant binaries (completed 2026-03-06)
 - [ ] **Phase 19: Core Networking** - QUIC/HTTP3, DNS-over-HTTPS, JA3 fingerprint control, WebSocket, Tor integration
 - [ ] **Phase 20: OSINT Type System** - Target types, subdomain enumeration, tech fingerprinting, domain/email intel, document metadata
 - [ ] **Phase 21: Privacy & Consent** - Differential privacy with epsilon tracking, consent types, jurisdiction enforcement, erasability, PIA generation
@@ -592,7 +592,7 @@ Phases execute in numeric order: 18 -> 19 -> 20 -> ... -> 46
 |-------|-----------|----------------|--------|-----------|
 | 1-10 | v0.2 | 33/33 | Complete | 2026-03-04 |
 | 11-17 | v0.3 | 19/19 | Complete | 2026-03-05 |
-| 18. Binary Hardening | 1/2 | In Progress|  | - |
+| 18. Binary Hardening | 2/2 | Complete   | 2026-03-06 | - |
 | 19. Core Networking | v0.4 | 0/3 | Not started | - |
 | 20. OSINT Type System | v0.4 | 0/3 | Not started | - |
 | 21. Privacy & Consent | v0.4 | 0/3 | Not started | - |

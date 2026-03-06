@@ -10,8 +10,8 @@ progress:
   total_phases: 29
   completed_phases: 0
   total_plans: 101
-  completed_plans: 1
-  percent: 1
+  completed_plans: 2
+  percent: 2
 ---
 
 # Project State
@@ -27,9 +27,9 @@ See: .planning/PROJECT.md (updated 2026-03-05)
 
 Milestone: v0.4 Security Intelligence Platform
 Phase: 18 of 46 (Binary Hardening) -- first v0.4 phase
-Plan: 1 of 2 complete
-Status: Executing
-Last activity: 2026-03-06 -- Binary hardening plan 01 complete (sspstrong, CET, uwtable)
+Plan: 2 of 2 complete
+Status: Phase 18 complete
+Last activity: 2026-03-06 -- Binary hardening plan 02 complete (W^X, NX_COMPAT, ENDBR64, canary verification tests)
 
 Progress: [█░░░░░░░░░] 1%
 
@@ -62,6 +62,8 @@ v0.4 roadmap decisions:
 Phase 18 decisions:
 - Hardening is unconditional: all compiled Nixe binaries get stack canaries and CET
 - LLVM attribute group #0 pattern extensible for future hardening attributes
+- Binary-level tests use llvm-readobj/llvm-objdump for PE header and disassembly inspection
+- Tests gracefully skip if LLVM tools unavailable, and log notes when optimizer elides protections
 
 ### Pending Todos
 
@@ -78,5 +80,5 @@ None.
 ## Session Continuity
 
 Last session: 2026-03-06
-Stopped at: Completed 18-01-PLAN.md (binary hardening)
+Stopped at: Completed 18-02-PLAN.md (binary hardening verification tests) -- Phase 18 complete
 Resume file: None
