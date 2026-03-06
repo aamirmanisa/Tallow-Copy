@@ -115,6 +115,7 @@ pub struct ConstDecl {
 #[derive(Debug, Clone)]
 pub struct TypeAlias {
     pub name: String,
+    pub annotations: Vec<Annotation>,
     pub qualifier: Option<TypeQualifier>,
     pub ty: TypeExpr,
     pub span: Span,

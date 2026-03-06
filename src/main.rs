@@ -6,6 +6,7 @@ use std::sync::Arc;
 use nixe::agent_pass::AgentPass;
 use nixe::agent_safety_pass::AgentSafetyPass;
 use nixe::codegen::CodeGen;
+use nixe::consent_pass::ConsentPass;
 use nixe::constitution_pass::ConstitutionPass;
 use nixe::dp_pass::DPBudgetPass;
 use nixe::interp::Interpreter;
@@ -359,6 +360,9 @@ fn real_main() -> anyhow::Result<()> {
             // ── Phase 8: DP Budget Pass ──────────────────────────────
             let dp_diags = DPBudgetPass::new(&program, &env).check();
 
+            // ── Phase 9: Consent Pass ────────────────────────────────
+            let consent_diags = ConsentPass::new(&program, &env).check();
+
             // ── Collect all diagnostics ──────────────────────────────
             let mut all_diags = nixe::error::Diagnostics::new();
             for d in typeck_diags.items {
@@ -383,6 +387,9 @@ fn real_main() -> anyhow::Result<()> {
                 all_diags.push(d);
             }
             for d in dp_diags.items {
+                all_diags.push(d);
+            }
+            for d in consent_diags.items {
                 all_diags.push(d);
             }
 

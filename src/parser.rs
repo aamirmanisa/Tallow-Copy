@@ -89,10 +89,9 @@ impl Parser {
                 Ok(Item::Const(self.parse_const_decl()?))
             }
             TokenKind::Type => {
-                if !annotations.is_empty() {
-                    return Err(self.error("annotations not allowed on type aliases"));
-                }
-                Ok(Item::TypeAlias(self.parse_type_alias()?))
+                let mut ta = self.parse_type_alias()?;
+                ta.annotations = annotations;
+                Ok(Item::TypeAlias(ta))
             }
             TokenKind::Import => {
                 if !annotations.is_empty() {
@@ -552,6 +551,7 @@ impl Parser {
 
         Ok(TypeAlias {
             name,
+            annotations: vec![],
             qualifier,
             ty,
             span: Span::new(start.start, self.prev_span().end),

@@ -118,6 +118,14 @@ pub enum Value {
         algo: String,
     },
 
+    // Consent-wrapped value (GDPR consent chain)
+    Consent {
+        inner: Box<Value>,
+        consent_id: String,
+        purposes: Vec<String>,
+        withdrawn: bool,
+    },
+
     // Raw bytes
     Bytes(Vec<u8>),
 
@@ -167,6 +175,7 @@ impl Value {
             Value::Err(v) => format!("Err({})", v.display()),
             Value::Private(v) => v.as_string(), // unwrap for internal use
             Value::Secret(_) => "[SECRET]".to_string(),
+            Value::Consent { consent_id, .. } => format!("Consent<{consent_id}>"),
             Value::Map(pairs) => {
                 let inner: Vec<String> = pairs
                     .iter()
@@ -4236,6 +4245,49 @@ impl Interpreter {
             }
         }
 
+        // ── Consent value method dispatch ──
+        if let Value::Consent { ref inner, ref consent_id, ref purposes, withdrawn } = object {
+            match method {
+                "with_consent" => {
+                    if withdrawn {
+                        return Err(RuntimeError::Error(
+                            format!("consent withdrawn: {consent_id}")
+                        ));
+                    }
+                    // The first arg should be a closure; call it with the inner value
+                    if let Some(Value::Function { params, body, captures, .. }) = args.first() {
+                        let mut fn_env = Env::new();
+                        for (k, v) in captures {
+                            fn_env.define(k.clone(), v.clone());
+                        }
+                        if let Some(param_name) = params.first() {
+                            fn_env.define(param_name.clone(), *inner.clone());
+                        }
+                        return self.exec_block(&body, &mut fn_env);
+                    }
+                    // No closure: just return inner value
+                    return Ok(*inner.clone());
+                }
+                "withdraw" => {
+                    // Return a new Consent value with withdrawn = true
+                    return Ok(Value::Consent {
+                        inner: inner.clone(),
+                        consent_id: consent_id.clone(),
+                        purposes: purposes.clone(),
+                        withdrawn: true,
+                    });
+                }
+                "consent_id" => {
+                    return Ok(Value::String(consent_id.clone()));
+                }
+                _ => {
+                    return Err(RuntimeError::Error(
+                        format!("Consent values can only be accessed via .with_consent {{}}, got .{method}()")
+                    ));
+                }
+            }
+        }
+
         // ── Stdlib dispatch for method calls on stdlib types ──
         // Try stdlib dispatch_method before the built-in method match.
         // This allows stdlib modules (HttpListener, etc.) to handle their own methods.
@@ -7284,6 +7336,7 @@ fn type_name(val: &Value) -> &'static str {
             _ => "BrowserObject",
         },
         Value::Brain(_) => "Brain",
+        Value::Consent { .. } => "Consent",
     }
 }
 

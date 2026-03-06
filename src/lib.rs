@@ -8,6 +8,7 @@ pub mod agent_safety_pass;
 pub mod browser;
 pub mod ast;
 pub mod codegen;
+pub mod consent_pass;
 pub mod constitution_pass;
 pub mod dp_pass;
 pub mod error;

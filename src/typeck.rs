@@ -43,6 +43,9 @@ pub enum Type {
         return_type: Box<Type>,
     },
 
+    // Consent wrapper (GDPR consent chain)
+    Consent(Box<Type>),      // Data accessible only via .with_consent {} block
+
     // Trust wrappers (agent data provenance)
     Trusted(Box<Type>),      // Data verified via explicit .verify() call
     Unverified(Box<Type>),   // Data from untrusted source, requires verification
@@ -79,6 +82,19 @@ impl Type {
         }
     }
 
+    /// Is this type a Consent wrapper?
+    pub fn is_consent(&self) -> bool {
+        matches!(self, Type::Consent(_))
+    }
+
+    /// Unwrap consent wrapper, returning the inner type.
+    pub fn unwrap_consent(&self) -> &Type {
+        match self {
+            Type::Consent(inner) => inner,
+            other => other,
+        }
+    }
+
     /// Is this type a Trusted wrapper?
     pub fn is_trusted(&self) -> bool {
         matches!(self, Type::Trusted(_))
@@ -111,6 +127,7 @@ impl Type {
             | Type::Unverified(inner)
             | Type::Private(inner)
             | Type::Secret(inner)
+            | Type::Consent(inner)
             | Type::Optional(inner)
             | Type::Result(inner)
             | Type::Array(inner)
@@ -335,6 +352,13 @@ impl<'a> TypeChecker<'a> {
                             .map(|a| self.resolve_type_expr(a))
                             .unwrap_or(Type::Unknown);
                         Type::Chan(Box::new(inner))
+                    }
+                    "Consent" => {
+                        let inner = args
+                            .first()
+                            .map(|a| self.resolve_type_expr(a))
+                            .unwrap_or(Type::Unknown);
+                        Type::Consent(Box::new(inner))
                     }
                     "Trusted" => {
                         let inner = args
