@@ -67,8 +67,8 @@ Requirements for v0.4 release. 325 features across 37 domains. Each maps to road
 - [x] **NET-08**: `Tunnel.wireguard(endpoint, key)` as first-class type for WireGuard VPN tunnels
 - [x] **NET-09**: `PacketCapture.start(interface)` -- pcap network capture as a language primitive
 - [x] **NET-10**: gRPC client/server support with protobuf code generation
-- [ ] **NET-11**: `TrafficShape` type -- padding, constant-rate transmission, cover traffic for traffic analysis resistance
-- [ ] **NET-12**: `Transport.obfs4()` / `.meek()` / `.snowflake()` -- pluggable transports for censorship resistance
+- [x] **NET-11**: `TrafficShape` type -- padding, constant-rate transmission, cover traffic for traffic analysis resistance
+- [x] **NET-12**: `Transport.obfs4()` / `.meek()` / `.snowflake()` -- pluggable transports for censorship resistance
 - [ ] **NET-13**: `MeshNode` type -- peer-to-peer overlay networking with gossip protocol and DHT
 
 ### OSINT Primitives (OSINT)
