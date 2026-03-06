@@ -1,12 +1,95 @@
-//! Standard library: `nixe.net` -- Networking (sockets, DNS, TLS).
+//! Standard library: `nixe.net` -- Networking (QUIC, WebSocket, PacketCapture, sockets, DNS, TLS).
 
 use super::StdlibResult;
 use crate::interp::Value;
 
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
+
+// ── Global resource registries ──
+
+/// Monotonically increasing ID counter for all net resources.
+static NET_ID_COUNTER: LazyLock<Mutex<u64>> = LazyLock::new(|| Mutex::new(0));
+
+fn next_net_id() -> u64 {
+    let mut counter = NET_ID_COUNTER.lock().unwrap();
+    *counter += 1;
+    *counter
+}
+
+/// Extract an integer field from a Value::Struct.
+fn extract_field_int(object: &Value, field: &str) -> Result<i128, String> {
+    if let Value::Struct { fields, .. } = object {
+        fields
+            .iter()
+            .find(|(n, _)| n == field)
+            .and_then(|(_, v)| match v {
+                Value::Int(n) => Some(*n),
+                _ => None,
+            })
+            .ok_or_else(|| format!("missing or non-integer field '{field}'"))
+    } else {
+        Err("expected struct value".to_string())
+    }
+}
+
+/// Run a future with tokio, using existing runtime if available or creating one.
+/// Run a future by creating a new tokio runtime in a separate thread.
+/// This avoids "Cannot block from within a runtime" panics (e.g., inside LSP).
+fn block_on_async<F, T>(fut: F) -> T
+where
+    F: std::future::Future<Output = T> + Send + 'static,
+    T: Send + 'static,
+{
+    // Spawn a thread so we never block an existing tokio runtime.
+    let handle = std::thread::spawn(|| {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        rt.block_on(fut)
+    });
+    handle.join().unwrap()
+}
+
+// ── QUIC Connection Registry ──
+
+/// Store QUIC connections as (endpoint, connection) pairs.
+/// We keep the endpoint alive so the connection doesn't drop.
+struct QuicConn {
+    connection: quinn::Connection,
+    _endpoint: quinn::Endpoint,
+}
+
+static QUIC_CONNECTIONS: LazyLock<Mutex<HashMap<u64, QuicConn>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+// ── WebSocket Connection Registry ──
+
+/// WebSocket connections stored as the underlying stream.
+/// We use tokio-tungstenite's MaybeTlsStream wrapped in a WebSocketStream.
+/// For thread-safe split sink/stream, we store the full stream and use a Mutex.
+type WsStream = tokio_tungstenite::WebSocketStream<
+    tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+>;
+
+static WS_CONNECTIONS: LazyLock<Mutex<HashMap<u64, WsStream>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+// ── PacketCapture Registry ──
+
+#[cfg(feature = "packet-capture")]
+static CAPTURES: LazyLock<Mutex<HashMap<u64, pcap::Capture<pcap::Active>>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+// ══════════════════════════════════════════════════════════════════
+// Public dispatch entry points
+// ══════════════════════════════════════════════════════════════════
+
 /// Dispatch a `nixe.net.*` function call.
 pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
-    let _ = args;
     match function {
+        "quic_connect" => Some(quic_connect(args)),
+        "ws_connect" => Some(ws_connect(args)),
+        "capture_start" => Some(capture_start(args)),
+        "dns_resolve" => Some(not_yet("net.dns_resolve")),
         "connect" => Some(not_yet("net.connect")),
         "listen" => Some(not_yet("net.listen")),
         _ => None,
@@ -14,10 +97,712 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
 }
 
 /// Dispatch a method call on a `nixe.net` object.
-pub fn dispatch_method(_object: &Value, _method: &str, _args: Vec<Value>) -> Option<StdlibResult> {
-    None
+pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option<StdlibResult> {
+    if let Value::Struct { name, .. } = object {
+        match name.as_str() {
+            "QuicStream" => Some(quic_method(object, method, args)),
+            "WebSocket" => Some(ws_method(object, method, args)),
+            "PacketCapture" => Some(capture_method(object, method, args)),
+            _ => None,
+        }
+    } else {
+        None
+    }
 }
 
 fn not_yet(name: &str) -> StdlibResult {
     Err(format!("{name} is not yet implemented"))
+}
+
+// ══════════════════════════════════════════════════════════════════
+// QUIC / HTTP3 Implementation (NET-01)
+// ══════════════════════════════════════════════════════════════════
+
+fn quic_connect(args: Vec<Value>) -> StdlibResult {
+    let url_str = args
+        .first()
+        .map(|v| v.as_string())
+        .ok_or_else(|| "net.quic_connect requires a URL argument".to_string())?;
+
+    // Parse host:port from the URL
+    let (host, port) = parse_host_port(&url_str)?;
+
+    let id = next_net_id();
+
+    // Do the async QUIC connection
+    let result = block_on_async(async move {
+        quic_connect_async(&host, port).await
+    });
+
+    match result {
+        Ok((endpoint, connection)) => {
+            let mut conns = QUIC_CONNECTIONS.lock().unwrap();
+            conns.insert(id, QuicConn {
+                connection,
+                _endpoint: endpoint,
+            });
+
+            Ok(Value::Struct {
+                name: "QuicStream".to_string(),
+                fields: vec![
+                    ("url".to_string(), Value::String(url_str)),
+                    ("_conn_id".to_string(), Value::Int(id as i128)),
+                    ("protocol".to_string(), Value::String("QUIC".to_string())),
+                    ("zero_rtt".to_string(), Value::Bool(false)),
+                ],
+            })
+        }
+        Err(e) => Ok(Value::Err(Box::new(Value::String(format!(
+            "net.quic_connect: {e}"
+        ))))),
+    }
+}
+
+async fn quic_connect_async(
+    host: &str,
+    port: u16,
+) -> Result<(quinn::Endpoint, quinn::Connection), String> {
+    use std::sync::Arc;
+
+    // Ensure a CryptoProvider is installed (ring via feature flag)
+    let _ = rustls::crypto::ring::default_provider().install_default();
+
+    // Build rustls client config with webpki root certs
+    let mut root_store = rustls::RootCertStore::empty();
+    root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+
+    let crypto = rustls::ClientConfig::builder()
+        .with_root_certificates(root_store)
+        .with_no_client_auth();
+
+    let client_config = quinn::ClientConfig::new(Arc::new(
+        quinn::crypto::rustls::QuicClientConfig::try_from(crypto)
+            .map_err(|e| format!("rustls config: {e}"))?,
+    ));
+
+    let mut endpoint = quinn::Endpoint::client("0.0.0.0:0".parse().unwrap())
+        .map_err(|e| format!("endpoint: {e}"))?;
+    endpoint.set_default_client_config(client_config);
+
+    // Resolve the server address
+    let addr = tokio::net::lookup_host(format!("{host}:{port}"))
+        .await
+        .map_err(|e| format!("DNS resolve: {e}"))?
+        .next()
+        .ok_or_else(|| format!("could not resolve {host}:{port}"))?;
+
+    let connection = endpoint
+        .connect(addr, host)
+        .map_err(|e| format!("connect: {e}"))?
+        .await
+        .map_err(|e| format!("connection: {e}"))?;
+
+    Ok((endpoint, connection))
+}
+
+fn quic_method(object: &Value, method: &str, args: Vec<Value>) -> StdlibResult {
+    let conn_id = extract_field_int(object, "_conn_id")? as u64;
+
+    match method {
+        "send" => {
+            let data = args
+                .first()
+                .map(|v| v.as_string())
+                .ok_or_else(|| "QuicStream.send requires a data argument".to_string())?;
+
+            // Clone the connection handle (cheap) before dropping the lock
+            let connection = {
+                let conns = QUIC_CONNECTIONS.lock().unwrap();
+                let qc = conns
+                    .get(&conn_id)
+                    .ok_or_else(|| format!("QuicStream {conn_id} not found"))?;
+                qc.connection.clone()
+            };
+
+            let result = block_on_async(async move {
+                let mut send = connection
+                    .open_uni()
+                    .await
+                    .map_err(|e| format!("open_uni: {e}"))?;
+                send.write_all(data.as_bytes())
+                    .await
+                    .map_err(|e| format!("write: {e}"))?;
+                send.finish()
+                    .map_err(|e| format!("finish: {e}"))?;
+                Ok::<(), String>(())
+            });
+
+            match result {
+                Ok(()) => Ok(Value::Nil),
+                Err(e) => Ok(Value::Err(Box::new(Value::String(format!(
+                    "QuicStream.send: {e}"
+                ))))),
+            }
+        }
+        "recv" => {
+            // Clone the connection handle (cheap) before dropping the lock
+            let connection = {
+                let conns = QUIC_CONNECTIONS.lock().unwrap();
+                let qc = conns
+                    .get(&conn_id)
+                    .ok_or_else(|| format!("QuicStream {conn_id} not found"))?;
+                qc.connection.clone()
+            };
+
+            let result = block_on_async(async move {
+                let mut recv = connection
+                    .accept_uni()
+                    .await
+                    .map_err(|e| format!("accept_uni: {e}"))?;
+                let data = recv
+                    .read_to_end(1024 * 1024) // 1MB limit
+                    .await
+                    .map_err(|e| format!("read: {e}"))?;
+                Ok::<String, String>(String::from_utf8_lossy(&data).to_string())
+            });
+
+            match result {
+                Ok(data) => Ok(Value::String(data)),
+                Err(e) => Ok(Value::Err(Box::new(Value::String(format!(
+                    "QuicStream.recv: {e}"
+                ))))),
+            }
+        }
+        "request" => {
+            // HTTP/3 request: args[0] = method, args[1] = path, args[2] = optional headers
+            let http_method = args
+                .first()
+                .map(|v| v.as_string())
+                .unwrap_or_else(|| "GET".to_string());
+            let path = args
+                .get(1)
+                .map(|v| v.as_string())
+                .unwrap_or_else(|| "/".to_string());
+
+            match quic_h3_request_sync(conn_id, &http_method, &path) {
+                Ok(resp) => Ok(resp),
+                Err(e) => Ok(Value::Err(Box::new(Value::String(format!(
+                    "QuicStream.request: {e}"
+                ))))),
+            }
+        }
+        "close" => {
+            let mut conns = QUIC_CONNECTIONS.lock().unwrap();
+            if let Some(qc) = conns.remove(&conn_id) {
+                qc.connection.close(0u32.into(), b"done");
+            }
+            Ok(Value::Nil)
+        }
+        _ => Err(format!("QuicStream has no method '{method}'")),
+    }
+}
+
+fn quic_h3_request_sync(
+    conn_id: u64,
+    method: &str,
+    path: &str,
+) -> Result<Value, String> {
+    // Get the QUIC connection clone (cheap) before entering async
+    let (connection, url) = {
+        let conns = QUIC_CONNECTIONS.lock().unwrap();
+        let qc = conns
+            .get(&conn_id)
+            .ok_or_else(|| format!("QuicStream {conn_id} not found"))?;
+        (qc.connection.clone(), qc.connection.remote_address().to_string())
+    };
+
+    let method = method.to_string();
+    let path = path.to_string();
+
+    // Run async and return (status, body_str) -- not Value (which isn't Send)
+    let result: Result<(u16, String), String> = block_on_async(async move {
+        quic_h3_request_async(connection, &url, &method, &path).await
+    });
+
+    let (status, body_str) = result?;
+    Ok(Value::Struct {
+        name: "Response".to_string(),
+        fields: vec![
+            ("status".to_string(), Value::Int(status as i128)),
+            ("body".to_string(), Value::String(body_str)),
+            ("protocol".to_string(), Value::String("h3".to_string())),
+        ],
+    })
+}
+
+async fn quic_h3_request_async(
+    connection: quinn::Connection,
+    url: &str,
+    method: &str,
+    path: &str,
+) -> Result<(u16, String), String> {
+    // Create h3 connection over the cloned quinn connection
+    let h3_conn = h3_quinn::Connection::new(connection);
+    let (mut driver, mut send_request) = h3::client::new(h3_conn)
+        .await
+        .map_err(|e| format!("h3 client: {e}"))?;
+
+    // Drive the connection in background
+    let drive_handle = tokio::spawn(async move {
+        let _ = std::future::poll_fn(|cx| driver.poll_close(cx)).await;
+    });
+
+    // Build request -- use renamed crate to avoid conflict with crate::stdlib::http
+    let req = http_types::Request::builder()
+        .method(method)
+        .uri(path)
+        .header("host", url.split(':').next().unwrap_or("localhost"))
+        .body(())
+        .map_err(|e| format!("build request: {e}"))?;
+
+    let mut stream = send_request
+        .send_request(req)
+        .await
+        .map_err(|e| format!("send request: {e}"))?;
+    stream.finish()
+        .await
+        .map_err(|e| format!("finish request: {e}"))?;
+
+    let resp = stream
+        .recv_response()
+        .await
+        .map_err(|e| format!("recv response: {e}"))?;
+
+    let status = resp.status().as_u16();
+
+    // Read body
+    let mut body = Vec::new();
+    while let Some(mut chunk) = stream
+        .recv_data()
+        .await
+        .map_err(|e| format!("recv data: {e}"))?
+    {
+        use bytes::Buf;
+        while chunk.has_remaining() {
+            let bytes = chunk.chunk();
+            body.extend_from_slice(bytes);
+            let len = bytes.len();
+            chunk.advance(len);
+        }
+    }
+
+    drive_handle.abort();
+
+    let body_str = String::from_utf8_lossy(&body).to_string();
+    Ok((status, body_str))
+}
+
+// ══════════════════════════════════════════════════════════════════
+// WebSocket Implementation (NET-04)
+// ══════════════════════════════════════════════════════════════════
+
+fn ws_connect(args: Vec<Value>) -> StdlibResult {
+    let url_str = args
+        .first()
+        .map(|v| v.as_string())
+        .ok_or_else(|| "net.ws_connect requires a URL argument".to_string())?;
+
+    let id = next_net_id();
+
+    let url_for_async = url_str.clone();
+    let result = block_on_async(async move {
+        let (ws_stream, _response) = tokio_tungstenite::connect_async(&url_for_async)
+            .await
+            .map_err(|e| format!("ws connect: {e}"))?;
+        Ok::<WsStream, String>(ws_stream)
+    });
+
+    match result {
+        Ok(ws_stream) => {
+            let mut conns = WS_CONNECTIONS.lock().unwrap();
+            conns.insert(id, ws_stream);
+
+            Ok(Value::Struct {
+                name: "WebSocket".to_string(),
+                fields: vec![
+                    ("url".to_string(), Value::String(url_str)),
+                    ("_ws_id".to_string(), Value::Int(id as i128)),
+                    ("connected".to_string(), Value::Bool(true)),
+                ],
+            })
+        }
+        Err(e) => Ok(Value::Err(Box::new(Value::String(format!(
+            "net.ws_connect: {e}"
+        ))))),
+    }
+}
+
+fn ws_method(object: &Value, method: &str, args: Vec<Value>) -> StdlibResult {
+    let ws_id = extract_field_int(object, "_ws_id")? as u64;
+
+    match method {
+        "send" => {
+            let msg = args
+                .first()
+                .map(|v| v.as_string())
+                .ok_or_else(|| "WebSocket.send requires a message argument".to_string())?;
+
+            // Take ownership of the WS stream temporarily to avoid holding mutex across await
+            let mut ws = {
+                let mut conns = WS_CONNECTIONS.lock().unwrap();
+                conns
+                    .remove(&ws_id)
+                    .ok_or_else(|| format!("WebSocket {ws_id} not found"))?
+            };
+
+            let result = block_on_async(async move {
+                use futures_util::SinkExt;
+                use tokio_tungstenite::tungstenite::Message;
+
+                ws.send(Message::Text(msg.into()))
+                    .await
+                    .map_err(|e| format!("ws send: {e}"))?;
+                Ok::<WsStream, String>(ws)
+            });
+
+            match result {
+                Ok(ws) => {
+                    let mut conns = WS_CONNECTIONS.lock().unwrap();
+                    conns.insert(ws_id, ws);
+                    Ok(Value::Nil)
+                }
+                Err(e) => Ok(Value::Err(Box::new(Value::String(format!(
+                    "WebSocket.send: {e}"
+                ))))),
+            }
+        }
+        "recv" => {
+            // Take ownership temporarily
+            let mut ws = {
+                let mut conns = WS_CONNECTIONS.lock().unwrap();
+                conns
+                    .remove(&ws_id)
+                    .ok_or_else(|| format!("WebSocket {ws_id} not found"))?
+            };
+
+            let result = block_on_async(async move {
+                use futures_util::StreamExt;
+
+                let msg = ws
+                    .next()
+                    .await
+                    .ok_or_else(|| "WebSocket stream closed".to_string())?
+                    .map_err(|e| format!("ws recv: {e}"))?;
+                Ok::<(String, WsStream), String>((msg.to_string(), ws))
+            });
+
+            match result {
+                Ok((data, ws)) => {
+                    let mut conns = WS_CONNECTIONS.lock().unwrap();
+                    conns.insert(ws_id, ws);
+                    Ok(Value::String(data))
+                }
+                Err(e) => Ok(Value::Err(Box::new(Value::String(format!(
+                    "WebSocket.recv: {e}"
+                ))))),
+            }
+        }
+        "close" => {
+            // Take ownership -- don't put it back
+            let ws = {
+                let mut conns = WS_CONNECTIONS.lock().unwrap();
+                conns.remove(&ws_id)
+            };
+
+            if let Some(mut ws) = ws {
+                let _ = block_on_async(async move {
+                    use futures_util::SinkExt;
+                    use tokio_tungstenite::tungstenite::Message;
+                    let _ = ws.send(Message::Close(None)).await;
+                });
+            }
+            Ok(Value::Nil)
+        }
+        _ => Err(format!("WebSocket has no method '{method}'")),
+    }
+}
+
+// ══════════════════════════════════════════════════════════════════
+// PacketCapture Implementation (NET-09)
+// ══════════════════════════════════════════════════════════════════
+
+#[cfg(feature = "packet-capture")]
+fn capture_start(args: Vec<Value>) -> StdlibResult {
+    let iface = args
+        .first()
+        .map(|v| v.as_string())
+        .ok_or_else(|| "net.capture_start requires an interface name argument".to_string())?;
+
+    let id = next_net_id();
+
+    // Find the device by name
+    let device = pcap::Device::list()
+        .map_err(|e| format!("pcap device list: {e}"))?
+        .into_iter()
+        .find(|d| d.name == iface)
+        .ok_or_else(|| format!("interface '{iface}' not found (available: {})",
+            pcap::Device::list()
+                .map(|devs| devs.iter().map(|d| d.name.clone()).collect::<Vec<_>>().join(", "))
+                .unwrap_or_else(|_| "none".to_string())
+        ))?;
+
+    let cap = pcap::Capture::from_device(device)
+        .map_err(|e| format!("pcap open: {e}"))?
+        .promisc(true)
+        .snaplen(65535)
+        .timeout(1000)
+        .open()
+        .map_err(|e| format!("pcap activate: {e}"))?;
+
+    let mut captures = CAPTURES.lock().unwrap();
+    captures.insert(id, cap);
+
+    Ok(Value::Struct {
+        name: "PacketCapture".to_string(),
+        fields: vec![
+            ("interface".to_string(), Value::String(iface)),
+            ("_cap_id".to_string(), Value::Int(id as i128)),
+            ("active".to_string(), Value::Bool(true)),
+        ],
+    })
+}
+
+#[cfg(not(feature = "packet-capture"))]
+fn capture_start(_args: Vec<Value>) -> StdlibResult {
+    Ok(Value::Err(Box::new(Value::String(
+        "PacketCapture requires the 'packet-capture' feature (and Npcap on Windows)".to_string(),
+    ))))
+}
+
+fn capture_method(object: &Value, method: &str, _args: Vec<Value>) -> StdlibResult {
+    let _cap_id = extract_field_int(object, "_cap_id")? as u64;
+
+    #[cfg(feature = "packet-capture")]
+    {
+        let cap_id = _cap_id;
+        match method {
+            "filter" => {
+                let bpf = _args
+                    .first()
+                    .map(|v| v.as_string())
+                    .ok_or_else(|| "PacketCapture.filter requires a BPF string argument".to_string())?;
+
+                let mut captures = CAPTURES.lock().unwrap();
+                let cap = captures
+                    .get_mut(&cap_id)
+                    .ok_or_else(|| format!("PacketCapture {cap_id} not found"))?;
+                cap.filter(&bpf, true)
+                    .map_err(|e| format!("pcap filter: {e}"))?;
+                Ok(Value::Nil)
+            }
+            "next" => {
+                let mut captures = CAPTURES.lock().unwrap();
+                let cap = captures
+                    .get_mut(&cap_id)
+                    .ok_or_else(|| format!("PacketCapture {cap_id} not found"))?;
+
+                match cap.next_packet() {
+                    Ok(packet) => {
+                        let data: Vec<Value> = packet.data.iter().map(|b| Value::Int(*b as i128)).collect();
+                        let ts_secs = packet.header.ts.tv_sec as f64
+                            + packet.header.ts.tv_usec as f64 / 1_000_000.0;
+                        Ok(Value::Struct {
+                            name: "Packet".to_string(),
+                            fields: vec![
+                                ("data".to_string(), Value::Array(data)),
+                                ("len".to_string(), Value::Int(packet.header.len as i128)),
+                                ("timestamp".to_string(), Value::Float(ts_secs)),
+                            ],
+                        })
+                    }
+                    Err(e) => Ok(Value::Err(Box::new(Value::String(format!(
+                        "pcap next: {e}"
+                    ))))),
+                }
+            }
+            "stop" => {
+                let mut captures = CAPTURES.lock().unwrap();
+                captures.remove(&cap_id);
+                Ok(Value::Nil)
+            }
+            _ => Err(format!("PacketCapture has no method '{method}'")),
+        }
+    }
+
+    #[cfg(not(feature = "packet-capture"))]
+    {
+        let _ = method;
+        Ok(Value::Err(Box::new(Value::String(
+            "PacketCapture requires the 'packet-capture' feature (and Npcap on Windows)".to_string(),
+        ))))
+    }
+}
+
+// ══════════════════════════════════════════════════════════════════
+// Helpers
+// ══════════════════════════════════════════════════════════════════
+
+/// Parse host and port from a URL string. Accepts:
+/// - `host:port`
+/// - `https://host:port/path`
+/// - `quic://host:port`
+fn parse_host_port(url: &str) -> Result<(String, u16), String> {
+    // If it looks like a URL with a scheme (contains ://), parse as URL
+    if url.contains("://") {
+        if let Ok(parsed) = url::Url::parse(url) {
+            let host = parsed
+                .host_str()
+                .ok_or_else(|| format!("no host in URL: {url}"))?
+                .to_string();
+            let port = parsed.port().unwrap_or_else(|| {
+                match parsed.scheme() {
+                    "https" | "wss" | "quic" => 443,
+                    "http" | "ws" => 80,
+                    _ => 443,
+                }
+            });
+            return Ok((host, port));
+        }
+    }
+
+    // Fallback: host:port format
+    if let Some((host, port_str)) = url.rsplit_once(':') {
+        if let Ok(port) = port_str.parse::<u16>() {
+            return Ok((host.to_string(), port));
+        }
+    }
+
+    Err(format!("cannot parse host:port from '{url}'"))
+}
+
+// ══════════════════════════════════════════════════════════════════
+// Tests
+// ══════════════════════════════════════════════════════════════════
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quic_stream_type_dispatch_routes() {
+        // quic_connect with an unreachable URL should return Err, but dispatch should route
+        let result = dispatch("quic_connect", vec![Value::String("quic://127.0.0.1:1".into())]);
+        assert!(result.is_some(), "quic_connect should be routable");
+        // The result will be Ok(Value::Err(...)) because connection will fail
+        let inner = result.unwrap().unwrap();
+        match &inner {
+            Value::Err(_) => {} // expected -- cannot connect to port 1
+            other => panic!("expected Err value, got: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn ws_connect_type_dispatch_routes() {
+        // ws_connect with an unreachable URL should return Err, but dispatch should route
+        let result = dispatch("ws_connect", vec![Value::String("ws://127.0.0.1:1/ws".into())]);
+        assert!(result.is_some(), "ws_connect should be routable");
+        let inner = result.unwrap().unwrap();
+        match &inner {
+            Value::Err(_) => {} // expected -- cannot connect
+            other => panic!("expected Err value, got: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn capture_type_dispatch_routes() {
+        // capture_start should be routable regardless of whether Npcap is installed
+        let result = dispatch("capture_start", vec![Value::String("eth0".into())]);
+        assert!(result.is_some(), "capture_start should be routable");
+        // Will either succeed (Npcap present) or return Err (no Npcap / no such interface)
+    }
+
+    #[test]
+    fn ws_method_dispatch_routes() {
+        let ws_struct = Value::Struct {
+            name: "WebSocket".to_string(),
+            fields: vec![
+                ("url".to_string(), Value::String("ws://test".into())),
+                ("_ws_id".to_string(), Value::Int(99999)),
+                ("connected".to_string(), Value::Bool(true)),
+            ],
+        };
+        let result = dispatch_method(&ws_struct, "send", vec![Value::String("hello".into())]);
+        assert!(result.is_some(), "WebSocket.send should be routable");
+        // Will fail because ws_id 99999 doesn't exist, but routing works
+    }
+
+    #[test]
+    fn quic_method_dispatch_routes() {
+        let quic_struct = Value::Struct {
+            name: "QuicStream".to_string(),
+            fields: vec![
+                ("url".to_string(), Value::String("quic://test".into())),
+                ("_conn_id".to_string(), Value::Int(99999)),
+                ("protocol".to_string(), Value::String("QUIC".into())),
+                ("zero_rtt".to_string(), Value::Bool(false)),
+            ],
+        };
+        let result = dispatch_method(&quic_struct, "close", vec![]);
+        assert!(result.is_some(), "QuicStream.close should be routable");
+        // close on non-existent ID is a no-op
+        assert!(result.unwrap().is_ok());
+    }
+
+    #[test]
+    fn capture_method_dispatch_routes() {
+        let cap_struct = Value::Struct {
+            name: "PacketCapture".to_string(),
+            fields: vec![
+                ("interface".to_string(), Value::String("eth0".into())),
+                ("_cap_id".to_string(), Value::Int(99999)),
+                ("active".to_string(), Value::Bool(true)),
+            ],
+        };
+        let result = dispatch_method(&cap_struct, "stop", vec![]);
+        assert!(result.is_some(), "PacketCapture.stop should be routable");
+    }
+
+    #[test]
+    fn net_dispatch_connect_still_works() {
+        let result = dispatch("connect", vec![]);
+        assert!(result.is_some());
+        let inner = result.unwrap();
+        assert!(inner.is_err());
+        assert!(inner.unwrap_err().contains("not yet implemented"));
+
+        let result = dispatch("listen", vec![]);
+        assert!(result.is_some());
+        let inner = result.unwrap();
+        assert!(inner.is_err());
+        assert!(inner.unwrap_err().contains("not yet implemented"));
+    }
+
+    #[test]
+    fn parse_host_port_works() {
+        let (host, port) = parse_host_port("quic://example.com:4433").unwrap();
+        assert_eq!(host, "example.com");
+        assert_eq!(port, 4433);
+
+        let (host, port) = parse_host_port("https://example.com").unwrap();
+        assert_eq!(host, "example.com");
+        assert_eq!(port, 443);
+
+        let (host, port) = parse_host_port("example.com:8080").unwrap();
+        assert_eq!(host, "example.com");
+        assert_eq!(port, 8080);
+    }
+
+    #[test]
+    fn dispatch_unknown_returns_none() {
+        assert!(dispatch("nonexistent", vec![]).is_none());
+    }
+
+    #[test]
+    fn dispatch_method_unknown_struct_returns_none() {
+        let val = Value::Struct {
+            name: "Unknown".to_string(),
+            fields: vec![],
+        };
+        assert!(dispatch_method(&val, "method", vec![]).is_none());
+    }
 }

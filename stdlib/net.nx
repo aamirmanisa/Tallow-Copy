@@ -1,0 +1,125 @@
+// nixe.net — Networking primitives (IPPool, sockets, DNS, TLS, QUIC, WebSocket, PacketCapture)
+
+struct IPPool {
+    size:     u32,
+    rotation: String,
+    protocol: String,
+    backend:  String,
+}
+
+impl IPPool {
+    fn from_file(path: String) -> IPPool {
+        IPPool { size: 10000, rotation: "per_request", protocol: "socks5", backend: "epoll" }
+    }
+
+    fn from_list(urls: []String) -> IPPool {
+        IPPool { size: urls.len(), rotation: "per_request", protocol: "socks5", backend: "epoll" }
+    }
+}
+
+struct TLSConn {
+    host: String,
+    port: u16,
+}
+
+impl TLSConn {
+    fn connect(addr: String) -> Result<TLSConn> {
+        Ok(TLSConn { host: addr, port: 443 })
+    }
+}
+
+struct DNS {}
+
+impl DNS {
+    fn resolve(hostname: String) -> Result<[]String> {
+        Ok(["127.0.0.1"])
+    }
+}
+
+// ── QUIC / HTTP3 ──
+
+struct QuicStream {
+    url:      String,
+    protocol: String,
+    zero_rtt: bool,
+}
+
+impl QuicStream {
+    fn connect(url: String) -> Result<QuicStream> {
+        // Establishes QUIC connection to the given URL
+        // Returns QuicStream with active connection
+    }
+
+    fn send(self, data: Bytes) -> Result<()> {
+        // Opens a unidirectional stream and sends data
+    }
+
+    fn recv(self) -> Result<Bytes> {
+        // Accepts a unidirectional stream and reads data
+    }
+
+    fn request(self, method: String, path: String) -> Result<Response> {
+        // Sends an HTTP/3 request over the QUIC connection
+    }
+
+    fn close(self) -> Result<()> {
+        // Closes the QUIC connection gracefully
+    }
+}
+
+// ── WebSocket ──
+
+struct WebSocket {
+    url:       String,
+    connected: bool,
+}
+
+impl WebSocket {
+    fn connect(url: String) -> Result<WebSocket> {
+        // Establishes WebSocket connection (ws:// or wss://)
+    }
+
+    fn send(self, msg: String) -> Result<()> {
+        // Sends a text message over the WebSocket
+    }
+
+    fn recv(self) -> Result<String> {
+        // Receives the next message from the WebSocket
+    }
+
+    fn close(self) -> Result<()> {
+        // Sends a close frame and disconnects
+    }
+}
+
+// ── PacketCapture ──
+
+struct PacketCapture {
+    interface: String,
+    active:    bool,
+}
+
+impl PacketCapture {
+    fn start(interface: String) -> Result<PacketCapture> {
+        // Opens a packet capture on the given network interface
+        // Requires the 'packet-capture' feature and Npcap on Windows
+    }
+
+    fn filter(self, bpf: String) -> Result<()> {
+        // Applies a BPF filter to the capture (e.g., "tcp port 80")
+    }
+
+    fn next(self) -> Result<Packet> {
+        // Captures the next packet, returns { data, len, timestamp }
+    }
+
+    fn stop(self) -> Result<()> {
+        // Stops the capture and releases the interface
+    }
+}
+
+struct Packet {
+    data:      Bytes,
+    len:       u32,
+    timestamp: f64,
+}

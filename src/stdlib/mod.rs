@@ -68,6 +68,9 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
             "Regex" => regex::dispatch_method(object, method, args),
             "HttpListener" => http::dispatch_method(object, method, args),
             "ChildProcess" => process::dispatch_method(object, method, args),
+            "QuicStream" => net::dispatch_method(object, method, args),
+            "WebSocket" => net::dispatch_method(object, method, args),
+            "PacketCapture" => net::dispatch_method(object, method, args),
             _ => None,
         }
     } else {
