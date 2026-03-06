@@ -150,12 +150,13 @@ Plans:
   3. `Scanner.syn_scan(range, ports)` performs port scanning with `ScanScope` compile-time enforcement -- scanning outside authorized CIDR is a compile error
   4. `@opsec(profile: "alpha")` prevents cross-profile resource sharing at compile time
   5. `IntelReport.build {}` produces typed intelligence reports with confidence scoring and multi-format export (STIX/PDF/HTML)
-**Plans**: 2 plans
+**Plans**: 4 plans
 
 Plans:
-- [ ] 22-01: IntelGraph with typed entities and STIX 2.1 export
-- [ ] 22-02: IOC enrichment and web archive integration
-- [ ] 22-03: Port scanning with ScanScope, ScanDB, OPSEC profiles, and reporting
+- [ ] 22-01-PLAN.md -- IntelGraph with Admiralty codes and STIX 2.1 export
+- [ ] 22-02-PLAN.md -- @opsec compiler pass for identity compartmentalization
+- [ ] 22-03-PLAN.md -- IOC enrichment, WebArchive, and ScanDB integration
+- [ ] 22-04-PLAN.md -- Scanner with ScanScope and IntelReport builder
 
 ### Phase 23: Stealth & Advanced Networking
 **Goal**: Users can chain proxies, tunnel through WireGuard, capture packets, serve gRPC, shape traffic, and resist censorship -- with identity compartmentalization
