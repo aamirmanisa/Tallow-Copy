@@ -42,11 +42,11 @@ Requirements for v0.4 release. 325 features across 37 domains. Each maps to road
 - [x] **PRIV-02**: Laplace and Gaussian noise mechanisms as built-in primitives (`data.add_noise(epsilon: 0.1)`)
 - [x] **PRIV-03**: Privacy budget accounting across function composition tracked at compile time -- compiler warns when budget approaches limit
 - [x] **PRIV-04**: Data minimization enforcement -- `@purpose("analytics")` annotation blocks using data beyond declared purpose
-- [ ] **PRIV-05**: `Consent<T>` wrapper type -- data is unusable without valid consent chain, consent withdrawal propagation
+- [x] **PRIV-05**: `Consent<T>` wrapper type -- data is unusable without valid consent chain, consent withdrawal propagation
 
 ### Privacy Enhancement (PRIVX)
 
-- [ ] **PRIVX-01**: `@jurisdiction(.eu)` on types -- cross-border data transfer is a compile error without adequacy decision
+- [x] **PRIVX-01**: `@jurisdiction(.eu)` on types -- cross-border data transfer is a compile error without adequacy decision
 - [ ] **PRIVX-02**: `@erasable` type qualifier -- compiler tracks all copies, `purge(user_id)` guarantees deletion across all storage
 - [ ] **PRIVX-03**: k-anonymity primitives -- `data.anonymize(k: 5)` generalizes/suppresses until k-anonymous
 - [ ] **PRIVX-04**: Synthetic data generation -- `Dataset.synthesize(schema, n: 1000)` produces statistically similar data with zero PII
@@ -474,8 +474,8 @@ None -- all features included in v0.4.
 | AUDIT-01..03 | Phase 24 | Pending |
 | SECPASS-01..03 | Phase 25 | Pending |
 | ADVSEC-01..04 | Phase 28 | Pending |
-| PRIV-01..05 | Phase 21 | Pending |
-| PRIVX-01..02 | Phase 21 | Pending |
+| PRIV-01..05 | Phase 21 | Complete |
+| PRIVX-01..02 | Phase 21 | Partial (PRIVX-01 done) |
 | PRIVX-03..04 | Phase 25 | Pending |
 | PRIVX-05 | Phase 21 | Pending |
 | PRIVX-06 | Phase 25 | Pending |

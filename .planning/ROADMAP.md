@@ -136,8 +136,8 @@ Plans:
 **Plans**: 3 plans
 
 Plans:
-- [ ] 21-01-PLAN.md — DP epsilon tracking, @purpose enforcement, add_noise primitives (PRIV-01, PRIV-02, PRIV-03, PRIV-04)
-- [ ] 21-02-PLAN.md — Consent<T> wrapper type, @jurisdiction enforcement (PRIV-05, PRIVX-01)
+- [x] 21-01-PLAN.md — DP epsilon tracking, @purpose enforcement, add_noise primitives (PRIV-01, PRIV-02, PRIV-03, PRIV-04)
+- [x] 21-02-PLAN.md — Consent<T> wrapper type, @jurisdiction enforcement (PRIV-05, PRIVX-01)
 - [ ] 21-03-PLAN.md — @erasable copy tracking, purge verification, nixe pia CLI (PRIVX-02, PRIVX-05)
 
 ### Phase 22: Intelligence Platform
@@ -592,7 +592,7 @@ Phases execute in numeric order: 18 -> 19 -> 20 -> ... -> 46
 | 18. Binary Hardening | 2/2 | Complete    | 2026-03-06 | - |
 | 19. Core Networking | 2/2 | Complete    | 2026-03-06 | - |
 | 20. OSINT Type System | 2/2 | Complete   | 2026-03-06 | - |
-| 21. Privacy & Consent | 1/3 | In Progress|  | - |
+| 21. Privacy & Consent | 2/3 | In Progress|  | - |
 | 22. Intelligence Platform | v0.4 | 0/3 | Not started | - |
 | 23. Stealth & Advanced Networking | v0.4 | 0/3 | Not started | - |
 | 24. Supply Chain & Audit | v0.4 | 0/3 | Not started | - |

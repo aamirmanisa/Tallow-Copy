@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v0.4
 milestone_name: Security Intelligence Platform
 status: in-progress
-stopped_at: Completed 21-01-PLAN.md
-last_updated: "2026-03-06T16:19:39Z"
-last_activity: 2026-03-06 -- Phase 21 plan 01 complete (DPBudgetPass, add_noise, @epsilon/@purpose)
+stopped_at: Completed 21-02-PLAN.md
+last_updated: "2026-03-06T16:49:18Z"
+last_activity: 2026-03-06 -- Phase 21 complete (ConsentPass, Consent<T>, @jurisdiction, EU adequacy)
 progress:
   total_phases: 29
   completed_phases: 3
   total_plans: 7
-  completed_plans: 8
-  percent: 8
+  completed_plans: 9
+  percent: 9
 ---
 
 # Project State
@@ -21,17 +21,17 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-05)
 
 **Core value:** Privacy, legal compliance, and AI safety enforced at compile time -- not bolted on after.
-**Current focus:** Phase 21 Privacy & Consent -- Plan 01 (DP Budget) complete, Plan 02 next
+**Current focus:** Phase 21 Privacy & Consent complete -- both plans done (DP Budget + Consent/Jurisdiction)
 
 ## Current Position
 
 Milestone: v0.4 Security Intelligence Platform
 Phase: 21 of 46 (Privacy & Consent)
-Plan: 1 of 2 complete
+Plan: 2 of 2 complete
 Status: in-progress
-Last activity: 2026-03-06 -- Phase 21 plan 01 complete (DPBudgetPass, add_noise, @epsilon/@purpose)
+Last activity: 2026-03-06 -- Phase 21 complete (ConsentPass, Consent<T>, @jurisdiction, EU adequacy)
 
-Progress: [█░░░░░░░░░] 8%
+Progress: [█░░░░░░░░░] 9%
 
 ## Performance Metrics
 
@@ -88,6 +88,10 @@ Phase 21 decisions:
 - DPBudgetPass uses two-phase approach: collect annotations then validate call graph
 - Noise primitives use type-based arg detection since interpreter loses named arg info
 - Gaussian noise uses Box-Muller with delta=1e-6 for (epsilon,delta)-DP
+- Consent and jurisdiction enforcement combined in single ConsentPass
+- TypeAlias annotations field added to AST for @jurisdiction support
+- EU adequacy table: 17 countries + US conditional (Data Privacy Framework)
+- Consent method dispatch priority: before stdlib dispatch in interpreter
 
 ### Pending Todos
 
@@ -103,6 +107,6 @@ None.
 
 ## Session Continuity
 
-Last session: 2026-03-06T16:19:39Z
-Stopped at: Completed 21-01-PLAN.md
+Last session: 2026-03-06T16:49:18Z
+Stopped at: Completed 21-02-PLAN.md
 Resume file: None
