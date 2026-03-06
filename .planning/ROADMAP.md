@@ -120,9 +120,8 @@ Plans:
 **Plans**: 2 plans
 
 Plans:
-- [ ] 20-01: Target type hierarchy and provenance tracking
-- [ ] 20-02: Subdomain enumeration and tech fingerprinting
-- [ ] 20-03: Domain/email intelligence and document metadata extraction
+- [ ] 20-01-PLAN.md — Target types + provenance, subdomain enumeration, tech fingerprinting (OSINT-01, OSINT-02, OSINT-03)
+- [ ] 20-02-PLAN.md — Domain/email intel, document metadata extraction with privacy enforcement (OSINT-04, OSINT-05, OSINT-06)
 
 ### Phase 21: Privacy & Consent
 **Goal**: Users can enforce differential privacy budgets, consent chains, jurisdiction rules, and erasability at compile time -- making GDPR/CCPA violations impossible
