@@ -87,6 +87,10 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
             "QuicStream" => net::dispatch_method(object, method, args),
             "WebSocket" => net::dispatch_method(object, method, args),
             "PacketCapture" => net::dispatch_method(object, method, args),
+            "TorPool" => net::dispatch_method(object, method, args),
+            "ProxyChain" => net::dispatch_method(object, method, args),
+            "Tunnel" => net::dispatch_method(object, method, args),
+            "OnionAddr" => net::dispatch_method(object, method, args),
             _ => None,
         }
     } else {

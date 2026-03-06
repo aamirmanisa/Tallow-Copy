@@ -1625,4 +1625,205 @@ mod tests {
         }
         set_fingerprint(None);
     }
+
+    // ── TorPool tests ──
+
+    #[test]
+    fn test_tor_pool_create() {
+        let result = tor_pool_create(vec![Value::Int(5)]);
+        assert!(result.is_ok());
+        if let Ok(Value::Struct { name, fields }) = &result {
+            assert_eq!(name, "TorPool");
+            let tor_id = fields.iter().find(|(n, _)| n == "_tor_id");
+            assert!(tor_id.is_some(), "TorPool should have _tor_id field");
+            let size = fields.iter().find(|(n, _)| n == "size");
+            assert!(size.is_some(), "TorPool should have size field");
+            if let Some((_, Value::Int(s))) = size {
+                assert_eq!(*s, 5);
+            }
+            let ready = fields.iter().find(|(n, _)| n == "ready");
+            assert!(matches!(ready, Some((_, Value::Bool(true)))));
+        } else {
+            panic!("tor_pool_create should return a TorPool struct");
+        }
+    }
+
+    #[test]
+    fn test_tor_pool_dispatch() {
+        let result = dispatch("tor_pool_create", vec![Value::Int(3)]);
+        assert!(result.is_some(), "tor_pool_create should be routable");
+        assert!(result.unwrap().is_ok());
+    }
+
+    // ── OnionAddr tests ──
+
+    #[test]
+    fn test_onion_addr_valid() {
+        let result = onion_addr_create(vec![Value::String(
+            "duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion".into(),
+        )]);
+        assert!(result.is_ok());
+        if let Ok(Value::Struct { name, fields }) = &result {
+            assert_eq!(name, "OnionAddr");
+            let addr = fields.iter().find(|(n, _)| n == "address");
+            assert!(addr.is_some());
+        } else {
+            panic!("onion_addr should return an OnionAddr struct");
+        }
+    }
+
+    #[test]
+    fn test_onion_addr_invalid() {
+        let result = onion_addr_create(vec![Value::String("example.com".into())]);
+        assert!(result.is_err(), "non-.onion address should be rejected");
+        let err = result.unwrap_err();
+        assert!(err.contains(".onion"), "error should mention .onion requirement");
+    }
+
+    // ── ProxyChain tests ──
+
+    #[test]
+    fn test_proxy_chain_create() {
+        let hops = vec![
+            Value::String("socks5://127.0.0.1:1080".into()),
+            Value::String("http://proxy.example.com:8080".into()),
+            Value::String("tor".into()),
+        ];
+        let result = proxy_chain_create(vec![Value::Array(hops)]);
+        assert!(result.is_ok());
+        if let Ok(Value::Struct { name, fields }) = &result {
+            assert_eq!(name, "ProxyChain");
+            let hop_count = fields.iter().find(|(n, _)| n == "hop_count");
+            assert!(matches!(hop_count, Some((_, Value::Int(3)))));
+            let hops = fields.iter().find(|(n, _)| n == "hops");
+            if let Some((_, Value::Array(arr))) = hops {
+                assert_eq!(arr.len(), 3);
+            } else {
+                panic!("ProxyChain should have hops array");
+            }
+        } else {
+            panic!("proxy_chain_create should return a ProxyChain struct");
+        }
+    }
+
+    #[test]
+    fn test_proxy_chain_empty() {
+        let result = proxy_chain_create(vec![Value::Array(vec![])]);
+        assert!(result.is_ok(), "empty chain should be created (but fetch will fail)");
+        if let Ok(Value::Struct { fields, .. }) = &result {
+            let hop_count = fields.iter().find(|(n, _)| n == "hop_count");
+            assert!(matches!(hop_count, Some((_, Value::Int(0)))));
+        }
+    }
+
+    #[test]
+    fn test_proxy_chain_invalid_spec() {
+        let result = proxy_chain_create(vec![Value::Array(vec![
+            Value::String("invalid-spec".into()),
+        ])]);
+        assert!(result.is_err(), "invalid proxy spec should be rejected");
+    }
+
+    // ── Tunnel tests ──
+
+    #[test]
+    fn test_tunnel_wireguard_create() {
+        let result = tunnel_wireguard_create(vec![
+            Value::String("10.0.0.1:51820".into()),
+            Value::String("base64pubkey==".into()),
+        ]);
+        assert!(result.is_ok());
+        if let Ok(Value::Struct { name, fields }) = &result {
+            assert_eq!(name, "Tunnel");
+            let endpoint = fields.iter().find(|(n, _)| n == "endpoint");
+            assert!(matches!(endpoint, Some((_, Value::String(s))) if s == "10.0.0.1:51820"));
+            let protocol = fields.iter().find(|(n, _)| n == "protocol");
+            assert!(matches!(protocol, Some((_, Value::String(s))) if s == "wireguard"));
+            let status = fields.iter().find(|(n, _)| n == "status");
+            assert!(matches!(status, Some((_, Value::String(s))) if s == "initialized"));
+        } else {
+            panic!("tunnel_wireguard should return a Tunnel struct");
+        }
+    }
+
+    #[test]
+    fn test_tunnel_status() {
+        let result = tunnel_wireguard_create(vec![
+            Value::String("10.0.0.1:51820".into()),
+            Value::String("key==".into()),
+        ]);
+        let tunnel = result.unwrap();
+        let id = extract_field_int(&tunnel, "_tunnel_id").unwrap() as u64;
+        let status = tunnel_status(id).unwrap();
+        assert!(matches!(status, Value::String(s) if s == "initialized"));
+    }
+
+    #[test]
+    fn test_tunnel_handshake_and_send() {
+        let result = tunnel_wireguard_create(vec![
+            Value::String("10.0.0.1:51820".into()),
+            Value::String("key==".into()),
+        ]);
+        let tunnel = result.unwrap();
+        let id = extract_field_int(&tunnel, "_tunnel_id").unwrap() as u64;
+
+        // Handshake
+        let hs = tunnel_handshake(id).unwrap();
+        assert!(matches!(hs, Value::String(s) if s == "connected"));
+
+        // Send
+        let sent = tunnel_send(id, vec![Value::String("hello".into())]).unwrap();
+        assert!(matches!(sent, Value::Int(5))); // "hello" is 5 bytes
+
+        // Status should be connected
+        let status = tunnel_status(id).unwrap();
+        assert!(matches!(status, Value::String(s) if s == "connected"));
+    }
+
+    // ── Method dispatch routing tests ──
+
+    #[test]
+    fn test_tor_pool_method_dispatch() {
+        let tor_struct = Value::Struct {
+            name: "TorPool".to_string(),
+            fields: vec![
+                ("_tor_id".to_string(), Value::Int(99999)),
+                ("size".to_string(), Value::Int(5)),
+                ("ready".to_string(), Value::Bool(true)),
+                ("rotation".to_string(), Value::String("per_request".into())),
+            ],
+        };
+        // new_circuit on non-existent ID should error
+        let result = dispatch_method(&tor_struct, "new_circuit", vec![]);
+        assert!(result.is_some(), "TorPool.new_circuit should be routable");
+    }
+
+    #[test]
+    fn test_proxy_chain_method_dispatch() {
+        let chain_struct = Value::Struct {
+            name: "ProxyChain".to_string(),
+            fields: vec![
+                ("_chain_id".to_string(), Value::Int(99999)),
+                ("hops".to_string(), Value::Array(vec![])),
+                ("hop_count".to_string(), Value::Int(0)),
+            ],
+        };
+        let result = dispatch_method(&chain_struct, "rotate", vec![]);
+        assert!(result.is_some(), "ProxyChain.rotate should be routable");
+    }
+
+    #[test]
+    fn test_tunnel_method_dispatch() {
+        let tunnel_struct = Value::Struct {
+            name: "Tunnel".to_string(),
+            fields: vec![
+                ("_tunnel_id".to_string(), Value::Int(99999)),
+                ("endpoint".to_string(), Value::String("10.0.0.1:51820".into())),
+                ("protocol".to_string(), Value::String("wireguard".into())),
+                ("status".to_string(), Value::String("initialized".into())),
+            ],
+        };
+        let result = dispatch_method(&tunnel_struct, "status", vec![]);
+        assert!(result.is_some(), "Tunnel.status should be routable");
+    }
 }

@@ -123,3 +123,119 @@ struct Packet {
     len:       u32,
     timestamp: f64,
 }
+
+// ── TorPool -- Onion-routed connection pool ──
+
+struct TorPool {
+    _tor_id:  i64,
+    size:     i32,
+    ready:    bool,
+    rotation: String,
+}
+
+// Create a Tor connection pool with the given number of circuits.
+// Routes traffic through local Tor SOCKS5 proxy (127.0.0.1:9050).
+fn tor_pool_create(size: i32) -> TorPool {
+    // Returns TorPool struct with ready=true
+}
+
+impl TorPool {
+    fn fetch(self, url: String) -> Result<Response> {
+        // Fetches URL through Tor network (onion-routed)
+    }
+
+    fn new_circuit(self) -> Result<bool> {
+        // Requests a new Tor circuit (new identity)
+    }
+
+    fn close(self) -> Result<()> {
+        // Closes the Tor pool and releases resources
+    }
+}
+
+// ── OnionAddr -- Hidden service address ──
+
+struct OnionAddr {
+    address: String,
+}
+
+// Create a typed .onion hidden service address.
+// Validates that the address ends with ".onion".
+fn onion_addr(address: String) -> OnionAddr {
+    // Returns OnionAddr struct
+}
+
+impl OnionAddr {
+    fn to_string(self) -> String {
+        // Returns the .onion address as a string
+    }
+}
+
+// ── ProxyChain -- Multi-hop proxy chaining ──
+
+struct ProxyHop {
+    hop_type: String,
+    address:  String,
+}
+
+struct ProxyChain {
+    _chain_id: i64,
+    hops:      []ProxyHop,
+    hop_count: i32,
+}
+
+// Create an ordered multi-hop proxy chain.
+// Accepts array of proxy specs: "socks5://host:port", "http://host:port", "tor"
+fn proxy_chain_create(hops: []String) -> ProxyChain {
+    // Returns ProxyChain struct with ordered hops
+}
+
+impl ProxyChain {
+    fn fetch(self, url: String) -> Result<Response> {
+        // Routes fetch through proxy hops sequentially
+    }
+
+    fn rotate(self) -> Result<bool> {
+        // Rotates to next available proxy in pool
+    }
+
+    fn add_hop(self, spec: String) -> Result<i32> {
+        // Adds a hop to the chain, returns new hop count
+    }
+}
+
+// ── Tunnel -- WireGuard VPN tunnel ──
+
+struct Tunnel {
+    _tunnel_id: i64,
+    endpoint:   String,
+    protocol:   String,
+    status:     String,
+}
+
+// Create a WireGuard tunnel to the given endpoint with the provided public key.
+fn tunnel_wireguard(endpoint: String, key: String) -> Tunnel {
+    // Returns Tunnel struct with status="initialized"
+}
+
+impl Tunnel {
+    fn handshake(self) -> Result<String> {
+        // Performs WireGuard handshake, returns status ("connected")
+    }
+
+    fn send(self, data: String) -> Result<i32> {
+        // Sends data through tunnel, returns bytes sent
+    }
+
+    fn receive(self) -> Result<String> {
+        // Receives data from tunnel
+    }
+
+    fn status(self) -> String {
+        // Returns current tunnel status
+    }
+
+    fn close(self) -> Result<()> {
+        // Closes the tunnel
+    }
+}
