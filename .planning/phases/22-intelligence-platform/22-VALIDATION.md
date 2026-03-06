@@ -40,24 +40,34 @@ created: 2026-03-06
 |---------|------|------|-------------|-----------|-------------------|-------------|--------|
 | 22-01-01 | 01 | 1 | OSINT-07 | unit | `cargo test intel_graph` | No W0 | pending |
 | 22-01-02 | 01 | 1 | OSINT-07 | unit | `cargo test stix_export` | No W0 | pending |
-| 22-02-01 | 02 | 1 | OSINT-08 | unit | `cargo test ioc_enrich` | No W0 | pending |
-| 22-02-02 | 02 | 1 | OSINT-09 | unit | `cargo test web_archive` | No W0 | pending |
-| 22-03-01 | 03 | 2 | OSINT-10 | unit | `cargo test scanner` | No W0 | pending |
-| 22-03-02 | 03 | 2 | OSINT-11 | unit | `cargo test scan_db` | No W0 | pending |
-| 22-03-03 | 03 | 2 | OSINT-12 | unit | `cargo test opsec_pass` | No W0 | pending |
-| 22-03-04 | 03 | 2 | OSINT-13 | unit | `cargo test intel_report` | No W0 | pending |
+| 22-02-01 | 02 | 1 | OSINT-12 | unit | `cargo test opsec_pass` | No W0 | pending |
+| 22-02-02 | 02 | 1 | OSINT-12 | integration | `cargo test opsec` | No W0 | pending |
+| 22-03-01 | 03 | 2 | OSINT-08, OSINT-11 | unit | `cargo test ioc_enrich` | No W0 | pending |
+| 22-03-02 | 03 | 2 | OSINT-09 | unit | `cargo test web_archive` | No W0 | pending |
+| 22-04-01 | 04 | 2 | OSINT-10 | unit + typeck | `cargo test scanner && cargo test scan_scope_typeck` | No W0 | pending |
+| 22-04-02 | 04 | 2 | OSINT-13 | unit | `cargo test intel_report` | No W0 | pending |
 
 *Status: pending / green / red / flaky*
+
+### Plan-to-Requirement Mapping
+
+| Plan | Requirements | Description |
+|------|-------------|-------------|
+| 01 | OSINT-07 | IntelGraph with Admiralty codes and STIX 2.1 export |
+| 02 | OSINT-12 | @opsec compiler pass for identity compartmentalization |
+| 03 | OSINT-08, OSINT-09, OSINT-11 | IOC enrichment, WebArchive, ScanDB integration |
+| 04 | OSINT-10, OSINT-13 | Scanner with compile-time ScanScope enforcement, IntelReport builder |
 
 ---
 
 ## Wave 0 Requirements
 
-- [ ] `src/stdlib/intel.rs` — new intelligence module
+- [ ] `src/stdlib/osint.rs` — existing OSINT module (extended with IntelGraph, Scanner, etc.)
 - [ ] `src/opsec_pass.rs` — new compiler pass for OPSEC profiles
+- [ ] `src/typeck.rs` — extended with Scanner.scan ScanScope enforcement (E0950)
 - [ ] Tests in respective modules
 
-*Existing test infrastructure covers framework needs. Only module creation needed.*
+*Existing test infrastructure covers framework needs. Only module creation/extension needed.*
 
 ---
 
