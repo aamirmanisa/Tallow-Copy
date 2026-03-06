@@ -7,6 +7,7 @@ use super::StdlibResult;
 use crate::interp::Value;
 
 use std::collections::HashSet;
+use uuid::Uuid;
 
 // ══════════════════════════════════════════════════════════════════
 // Provenance helpers
@@ -51,6 +52,7 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "ASNIntel.lookup" => Some(asn_intel_lookup(args)),
         "EmailIntel.from" => Some(email_intel_from(args)),
         "parse_document" => Some(parse_document(args)),
+        "IntelGraph.new" => Some(intel_graph_new()),
         _ => None,
     }
 }
@@ -69,6 +71,16 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
                 "breach_check" => Some(email_intel_breach_check(object)),
                 _ => None,
             },
+            "IntelGraph" => match method {
+                "add_node" => Some(intel_graph_add_node(object, args)),
+                "add_edge" => Some(intel_graph_add_edge(object, args)),
+                "neighbors" => Some(intel_graph_neighbors(object, args)),
+                "nodes" => Some(intel_graph_nodes(object)),
+                "edges" => Some(intel_graph_edges(object)),
+                "export_stix" => Some(intel_graph_export_stix(object)),
+                _ => None,
+            },
+            "IntelEntity" => None,
             "SubdomainResult" | "TechStack" | "Technology" | "Provenance"
             | "DomainIntel" | "ASNIntel" | "DocumentMeta"
             | "SpfResult" | "DmarcResult" | "BreachResult" => {
@@ -1730,6 +1742,338 @@ fn extract_xml_tag(xml: &str, tag: &str) -> Option<String> {
         }
     }
     None
+}
+
+// ══════════════════════════════════════════════════════════════════
+// IntelGraph — Intelligence Entity Graph (OSINT-07)
+// ══════════════════════════════════════════════════════════════════
+
+/// Generate a STIX 2.1 ID: "type--uuid"
+fn stix_id(sdo_type: &str) -> String {
+    format!("{sdo_type}--{}", Uuid::new_v4())
+}
+
+/// Validate Admiralty reliability code (A-F).
+fn validate_reliability(code: &str) -> Result<(), String> {
+    match code {
+        "A" | "B" | "C" | "D" | "E" | "F" => Ok(()),
+        _ => Err(format!(
+            "Invalid Admiralty reliability code '{code}': must be A-F"
+        )),
+    }
+}
+
+/// Validate Admiralty credibility code (1-6).
+fn validate_credibility(code: i128) -> Result<(), String> {
+    if (1..=6).contains(&code) {
+        Ok(())
+    } else {
+        Err(format!(
+            "Invalid Admiralty credibility code {code}: must be 1-6"
+        ))
+    }
+}
+
+/// Create a new empty IntelGraph.
+fn intel_graph_new() -> StdlibResult {
+    Ok(Value::Struct {
+        name: "IntelGraph".to_string(),
+        fields: vec![
+            ("nodes".to_string(), Value::Array(vec![])),
+            ("edges".to_string(), Value::Array(vec![])),
+        ],
+    })
+}
+
+/// Helper: extract nodes array from IntelGraph struct.
+fn get_graph_field<'a>(fields: &'a [(String, Value)], key: &str) -> &'a [Value] {
+    for (k, v) in fields {
+        if k == key {
+            if let Value::Array(arr) = v {
+                return arr;
+            }
+        }
+    }
+    &[]
+}
+
+/// Add a typed node to the graph with Admiralty confidence codes.
+fn intel_graph_add_node(object: &Value, args: Vec<Value>) -> StdlibResult {
+    let Value::Struct { fields, .. } = object else {
+        return Err("add_node: expected IntelGraph struct".to_string());
+    };
+
+    // Parse args: (type_str, name, reliability, credibility, properties)
+    let type_str = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("add_node: first arg must be type string".to_string()),
+    };
+    let name = match args.get(1) {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("add_node: second arg must be name string".to_string()),
+    };
+    let reliability = match args.get(2) {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("add_node: third arg must be reliability string (A-F)".to_string()),
+    };
+    let credibility = match args.get(3) {
+        Some(Value::Int(n)) => *n,
+        _ => return Err("add_node: fourth arg must be credibility int (1-6)".to_string()),
+    };
+    let properties = match args.get(4) {
+        Some(v @ Value::Map(_)) => v.clone(),
+        _ => Value::Map(vec![]),
+    };
+
+    // Validate Admiralty codes
+    validate_reliability(&reliability)?;
+    validate_credibility(credibility)?;
+
+    let entity = Value::Struct {
+        name: "IntelEntity".to_string(),
+        fields: vec![
+            ("id".to_string(), Value::String(stix_id(&type_str))),
+            ("type".to_string(), Value::String(type_str)),
+            ("name".to_string(), Value::String(name)),
+            (
+                "reliability".to_string(),
+                Value::String(reliability),
+            ),
+            ("credibility".to_string(), Value::Int(credibility)),
+            ("properties".to_string(), properties),
+            (
+                "provenance".to_string(),
+                Value::Array(vec![make_provenance("IntelGraph", "add_node")]),
+            ),
+        ],
+    };
+
+    let mut new_nodes: Vec<Value> = get_graph_field(fields, "nodes").to_vec();
+    new_nodes.push(entity);
+
+    let edges = get_graph_field(fields, "edges").to_vec();
+
+    Ok(Value::Struct {
+        name: "IntelGraph".to_string(),
+        fields: vec![
+            ("nodes".to_string(), Value::Array(new_nodes)),
+            ("edges".to_string(), Value::Array(edges)),
+        ],
+    })
+}
+
+/// Add a typed edge between two nodes.
+fn intel_graph_add_edge(object: &Value, args: Vec<Value>) -> StdlibResult {
+    let Value::Struct { fields, .. } = object else {
+        return Err("add_edge: expected IntelGraph struct".to_string());
+    };
+
+    let source_id = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("add_edge: first arg must be source_id string".to_string()),
+    };
+    let target_id = match args.get(1) {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("add_edge: second arg must be target_id string".to_string()),
+    };
+    let rel_type = match args.get(2) {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("add_edge: third arg must be relationship_type string".to_string()),
+    };
+
+    let edge = Value::Struct {
+        name: "IntelEdge".to_string(),
+        fields: vec![
+            (
+                "id".to_string(),
+                Value::String(stix_id("relationship")),
+            ),
+            (
+                "relationship_type".to_string(),
+                Value::String(rel_type),
+            ),
+            ("source_ref".to_string(), Value::String(source_id)),
+            ("target_ref".to_string(), Value::String(target_id)),
+        ],
+    };
+
+    let nodes = get_graph_field(fields, "nodes").to_vec();
+    let mut new_edges = get_graph_field(fields, "edges").to_vec();
+    new_edges.push(edge);
+
+    Ok(Value::Struct {
+        name: "IntelGraph".to_string(),
+        fields: vec![
+            ("nodes".to_string(), Value::Array(nodes)),
+            ("edges".to_string(), Value::Array(new_edges)),
+        ],
+    })
+}
+
+/// Return IDs of nodes connected to the given node_id via any edge.
+fn intel_graph_neighbors(object: &Value, args: Vec<Value>) -> StdlibResult {
+    let Value::Struct { fields, .. } = object else {
+        return Err("neighbors: expected IntelGraph struct".to_string());
+    };
+
+    let node_id = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("neighbors: first arg must be node_id string".to_string()),
+    };
+
+    let edges = get_graph_field(fields, "edges");
+    let mut neighbor_ids = Vec::new();
+
+    for edge in edges {
+        if let Value::Struct { fields: ef, .. } = edge {
+            let source = ef
+                .iter()
+                .find(|(k, _)| k == "source_ref")
+                .and_then(|(_, v)| if let Value::String(s) = v { Some(s.as_str()) } else { None });
+            let target = ef
+                .iter()
+                .find(|(k, _)| k == "target_ref")
+                .and_then(|(_, v)| if let Value::String(s) = v { Some(s.as_str()) } else { None });
+
+            if let (Some(src), Some(tgt)) = (source, target) {
+                if src == node_id {
+                    neighbor_ids.push(Value::String(tgt.to_string()));
+                } else if tgt == node_id {
+                    neighbor_ids.push(Value::String(src.to_string()));
+                }
+            }
+        }
+    }
+
+    Ok(Value::Array(neighbor_ids))
+}
+
+/// Return all nodes in the graph.
+fn intel_graph_nodes(object: &Value) -> StdlibResult {
+    let Value::Struct { fields, .. } = object else {
+        return Err("nodes: expected IntelGraph struct".to_string());
+    };
+    Ok(Value::Array(get_graph_field(fields, "nodes").to_vec()))
+}
+
+/// Return all edges in the graph.
+fn intel_graph_edges(object: &Value) -> StdlibResult {
+    let Value::Struct { fields, .. } = object else {
+        return Err("edges: expected IntelGraph struct".to_string());
+    };
+    Ok(Value::Array(get_graph_field(fields, "edges").to_vec()))
+}
+
+/// Convert Admiralty codes to STIX confidence (0-100).
+/// Reliability: A=100, B=80, C=60, D=40, E=20, F=0
+/// Credibility: 1=1.0, 2=0.8, 3=0.6, 4=0.4, 5=0.2, 6=0.0
+fn admiralty_to_confidence(reliability: &str, credibility: i128) -> i64 {
+    let base = match reliability {
+        "A" => 100.0,
+        "B" => 80.0,
+        "C" => 60.0,
+        "D" => 40.0,
+        "E" => 20.0,
+        _ => 0.0, // F or unknown
+    };
+    let multiplier = match credibility {
+        1 => 1.0,
+        2 => 0.8,
+        3 => 0.6,
+        4 => 0.4,
+        5 => 0.2,
+        _ => 0.0, // 6 or unknown
+    };
+    let raw = (base * multiplier) as i64;
+    raw.clamp(0, 100)
+}
+
+/// Export graph as STIX 2.1 JSON bundle.
+fn intel_graph_export_stix(object: &Value) -> StdlibResult {
+    let Value::Struct { fields, .. } = object else {
+        return Err("export_stix: expected IntelGraph struct".to_string());
+    };
+
+    let nodes = get_graph_field(fields, "nodes");
+    let edges = get_graph_field(fields, "edges");
+    let now = chrono::Utc::now().to_rfc3339();
+
+    let mut objects = Vec::new();
+
+    // Convert nodes to STIX SDOs
+    for node in nodes {
+        if let Value::Struct { fields: nf, .. } = node {
+            let id = nf.iter().find(|(k, _)| k == "id")
+                .and_then(|(_, v)| if let Value::String(s) = v { Some(s.as_str()) } else { None })
+                .unwrap_or("unknown--unknown");
+            let sdo_type = nf.iter().find(|(k, _)| k == "type")
+                .and_then(|(_, v)| if let Value::String(s) = v { Some(s.as_str()) } else { None })
+                .unwrap_or("unknown");
+            let name = nf.iter().find(|(k, _)| k == "name")
+                .and_then(|(_, v)| if let Value::String(s) = v { Some(s.as_str()) } else { None })
+                .unwrap_or("");
+            let reliability = nf.iter().find(|(k, _)| k == "reliability")
+                .and_then(|(_, v)| if let Value::String(s) = v { Some(s.as_str()) } else { None })
+                .unwrap_or("F");
+            let credibility = nf.iter().find(|(k, _)| k == "credibility")
+                .and_then(|(_, v)| if let Value::Int(n) = v { Some(*n) } else { None })
+                .unwrap_or(6);
+
+            let confidence = admiralty_to_confidence(reliability, credibility);
+
+            let sdo = serde_json::json!({
+                "type": sdo_type,
+                "spec_version": "2.1",
+                "id": id,
+                "created": now,
+                "modified": now,
+                "name": name,
+                "confidence": confidence,
+            });
+            objects.push(sdo);
+        }
+    }
+
+    // Convert edges to STIX SROs
+    for edge in edges {
+        if let Value::Struct { fields: ef, .. } = edge {
+            let id = ef.iter().find(|(k, _)| k == "id")
+                .and_then(|(_, v)| if let Value::String(s) = v { Some(s.as_str()) } else { None })
+                .unwrap_or("relationship--unknown");
+            let rel_type = ef.iter().find(|(k, _)| k == "relationship_type")
+                .and_then(|(_, v)| if let Value::String(s) = v { Some(s.as_str()) } else { None })
+                .unwrap_or("related-to");
+            let source_ref = ef.iter().find(|(k, _)| k == "source_ref")
+                .and_then(|(_, v)| if let Value::String(s) = v { Some(s.as_str()) } else { None })
+                .unwrap_or("");
+            let target_ref = ef.iter().find(|(k, _)| k == "target_ref")
+                .and_then(|(_, v)| if let Value::String(s) = v { Some(s.as_str()) } else { None })
+                .unwrap_or("");
+
+            let sro = serde_json::json!({
+                "type": "relationship",
+                "spec_version": "2.1",
+                "id": id,
+                "created": now,
+                "modified": now,
+                "relationship_type": rel_type,
+                "source_ref": source_ref,
+                "target_ref": target_ref,
+            });
+            objects.push(sro);
+        }
+    }
+
+    let bundle = serde_json::json!({
+        "type": "bundle",
+        "id": stix_id("bundle"),
+        "objects": objects,
+    });
+
+    match serde_json::to_string_pretty(&bundle) {
+        Ok(json) => Ok(Value::String(json)),
+        Err(e) => Err(format!("export_stix: JSON serialization failed: {e}")),
+    }
 }
 
 // ══════════════════════════════════════════════════════════════════
