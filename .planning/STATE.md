@@ -10,7 +10,7 @@ progress:
   total_phases: 29
   completed_phases: 4
   total_plans: 9
-  completed_plans: 9
+  completed_plans: 10
   percent: 10
 ---
 
@@ -21,15 +21,15 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-05)
 
 **Core value:** Privacy, legal compliance, and AI safety enforced at compile time -- not bolted on after.
-**Current focus:** Phase 21 Privacy & Consent complete -- both plans done (DP Budget + Consent/Jurisdiction)
+**Current focus:** Phase 22 Intelligence Platform -- IntelGraph complete, 3 plans remaining
 
 ## Current Position
 
 Milestone: v0.4 Security Intelligence Platform
-Phase: 21 of 46 (Privacy & Consent)
-Plan: 3 of 3 complete
+Phase: 22 of 46 (Intelligence Platform)
+Plan: 1 of 4 complete
 Status: in-progress
-Last activity: 2026-03-06 -- Phase 21 Plan 03 complete (ErasurePass, @erasable, nixe pia)
+Last activity: 2026-03-06 -- Phase 22 Plan 01 complete (IntelGraph with Admiralty codes and STIX 2.1 export)
 
 Progress: [█░░░░░░░░░] 10%
 
@@ -96,6 +96,11 @@ Phase 21 decisions:
 - ErasurePass uses pattern-based detection for IO sinks and purge handlers
 - PIA report is testable struct separate from output formatting
 
+Phase 22 decisions:
+- Admiralty-to-STIX confidence uses NATO formula: base(A=100..F=0) * multiplier(1=1.0..6=0.0)
+- IntelGraph uses immutable update pattern (returns new graph on each mutation)
+- uuid crate added for STIX-compliant type--UUID ID generation
+
 ### Pending Todos
 
 None.
@@ -110,6 +115,6 @@ None.
 
 ## Session Continuity
 
-Last session: 2026-03-06T17:07:22Z
-Stopped at: Completed 21-03-PLAN.md
+Last session: 2026-03-06T17:55:41Z
+Stopped at: Completed 22-01-PLAN.md
 Resume file: None
