@@ -475,8 +475,8 @@ Close the interpreter-codegen gap from 32% to 90%+.
 | CGEN-02 | String method codegen | MUST | 30+ string methods (split, contains, trim, replace, starts_with, ends_with, to_upper, to_lower, substring, etc.) work in compiled binaries via C stdlib FFI |
 | CGEN-03 | Array/Map collection method codegen | MUST | 40+ array methods (map, filter, fold, each, sort, zip, flatten, etc.) and 15+ map methods compile via closure dispatch or inline expansion |
 | CGEN-04 | Enum data variants + range types | MUST | Enums with data fields compile to tagged unions; Range types compile to {start, end, step} structs with iteration support |
-| CGEN-05 | Import system in codegen | MUST | `import module` resolves .nx files, compiles them, and links object files; multi-file programs produce single binary |
-| CGEN-06 | Stdlib codegen tier 1 (regex, process, rand, log, url, compress) | MUST | 6 stdlib modules compile via FFI to C/Rust static libraries; compiled programs can use regex matching, spawn processes, generate random numbers |
+| CGEN-05 | Import system in codegen | MUST | DONE -- `import module` resolves .nx files, merges ASTs into single compilation unit; multi-file programs produce single binary |
+| CGEN-06 | Stdlib codegen tier 1 (regex, process, rand, log, url, compress) | MUST | DONE (4/6) -- rand, log, process, url compile via C FFI; regex and compress deferred to tier 2 |
 | CGEN-07 | Stdlib codegen tier 2 (crypto, http, net, db) | SHOULD | 4 complex stdlib modules compile via FFI; PQC crypto, HTTP client, TCP/UDP sockets, SQLite queries work in compiled binaries |
 | CGEN-08 | Result/Option method codegen | MUST | Result methods (map, unwrap_or, and_then, is_ok/is_err) and Option methods compile; ? operator chain works in compiled code |
 

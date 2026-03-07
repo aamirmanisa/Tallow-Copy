@@ -637,7 +637,7 @@ Phases execute in numeric order: 18 -> 19 -> 20 -> ... -> 46
 **Plans**: 4 plans
 
 Plans:
-- [ ] 47-01-PLAN.md — Core method codegen: 12 string + 4 Result + 20 array methods
-- [ ] 47-02-PLAN.md — Enum data variants (tagged unions) + map methods (10+)
-- [ ] 47-03-PLAN.md — Import system (single-unit compilation) + stdlib tier 1 (rand, log, process, url)
+- [x] 47-01-PLAN.md — Core method codegen: 12 string + 4 Result + 20 array methods
+- [x] 47-02-PLAN.md — Enum data variants (tagged unions) + map methods (10+)
+- [x] 47-03-PLAN.md — Import system (single-unit compilation) + stdlib tier 1 (rand, log, process, url)
 - [ ] 47-04-PLAN.md — Stdlib tier 2 stubs (crypto, http, net, db, compress, regex) + parity test
