@@ -25,7 +25,7 @@
 //! Native binary (x86-64 / ARM64)
 //! ```
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
 use crate::ast::*;
@@ -107,11 +107,132 @@ struct StructLayout {
     llvm_name: String,
 }
 
+// ── Target Configuration ────────────────────────────────────────────────────
+
+/// Runtime target configuration for cross-compilation.
+/// Replaces compile-time cfg!(target_os) with runtime target selection.
+#[derive(Debug, Clone)]
+pub struct TargetConfig {
+    pub triple: String,
+    pub data_layout: String,
+    pub pointer_width: u32,
+    pub is_wasm: bool,
+    pub is_windows: bool,
+    pub is_macos: bool,
+    pub clang_extra_args: Vec<String>,
+}
+
+impl TargetConfig {
+    /// Parse a user-friendly target string into a full TargetConfig.
+    pub fn from_target_str(target: &str) -> Result<Self, String> {
+        match target {
+            "x86_64-linux" | "x86-64-linux" => Ok(Self {
+                triple: "x86_64-unknown-linux-gnu".into(),
+                data_layout: "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128".into(),
+                pointer_width: 64,
+                is_wasm: false,
+                is_windows: false,
+                is_macos: false,
+                clang_extra_args: vec!["--target=x86_64-unknown-linux-gnu".into()],
+            }),
+            "arm64-linux" | "aarch64-linux" => Ok(Self {
+                triple: "aarch64-unknown-linux-gnu".into(),
+                data_layout: "e-m:e-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128".into(),
+                pointer_width: 64,
+                is_wasm: false,
+                is_windows: false,
+                is_macos: false,
+                clang_extra_args: vec!["--target=aarch64-unknown-linux-gnu".into()],
+            }),
+            "x86_64-macos" => Ok(Self {
+                triple: "x86_64-apple-macosx14.0.0".into(),
+                data_layout: "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128".into(),
+                pointer_width: 64,
+                is_wasm: false,
+                is_windows: false,
+                is_macos: true,
+                clang_extra_args: vec!["--target=x86_64-apple-macosx14.0.0".into()],
+            }),
+            "arm64-macos" | "macos" => Ok(Self {
+                triple: "arm64-apple-macosx14.0.0".into(),
+                data_layout: "e-m:o-i64:64-i128:128-n32:64-S128".into(),
+                pointer_width: 64,
+                is_wasm: false,
+                is_windows: false,
+                is_macos: true,
+                clang_extra_args: vec!["--target=arm64-apple-macosx14.0.0".into()],
+            }),
+            "wasm" | "wasm32-wasi" => Ok(Self {
+                triple: "wasm32-wasi".into(),
+                data_layout: "e-m:e-p:32:32-p10:8:8-p20:8:8-i64:64-n32:64-S128-ni:1:10:20".into(),
+                pointer_width: 32,
+                is_wasm: true,
+                is_windows: false,
+                is_macos: false,
+                clang_extra_args: vec!["--target=wasm32-wasi".into()],
+            }),
+            "x86_64-windows" | "windows" => Ok(Self {
+                triple: "x86_64-pc-windows-msvc".into(),
+                data_layout: "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128".into(),
+                pointer_width: 64,
+                is_wasm: false,
+                is_windows: true,
+                is_macos: false,
+                clang_extra_args: vec!["--target=x86_64-pc-windows-msvc".into()],
+            }),
+            other => Err(format!(
+                "Unknown target: '{other}'. Supported targets:\n  \
+                 x86_64-linux     x86_64-unknown-linux-gnu\n  \
+                 arm64-linux      aarch64-unknown-linux-gnu\n  \
+                 x86_64-macos     x86_64-apple-macosx14.0.0\n  \
+                 arm64-macos      arm64-apple-macosx14.0.0 (alias: macos)\n  \
+                 wasm             wasm32-wasi (alias: wasm32-wasi)\n  \
+                 x86_64-windows   x86_64-pc-windows-msvc (alias: windows)"
+            )),
+        }
+    }
+
+    /// Return the TargetConfig for the current host platform.
+    pub fn host() -> Self {
+        if cfg!(target_os = "windows") {
+            Self::from_target_str("x86_64-windows").unwrap()
+        } else if cfg!(target_os = "macos") {
+            if cfg!(target_arch = "aarch64") {
+                Self::from_target_str("arm64-macos").unwrap()
+            } else {
+                Self::from_target_str("x86_64-macos").unwrap()
+            }
+        } else {
+            // Linux default
+            if cfg!(target_arch = "aarch64") {
+                Self::from_target_str("arm64-linux").unwrap()
+            } else {
+                Self::from_target_str("x86_64-linux").unwrap()
+            }
+        }
+    }
+
+    /// List all supported targets for display.
+    pub fn list_targets() -> String {
+        "Supported targets:\n  \
+         x86_64-linux     x86_64-unknown-linux-gnu\n  \
+         arm64-linux      aarch64-unknown-linux-gnu\n  \
+         x86_64-macos     x86_64-apple-macosx14.0.0\n  \
+         arm64-macos      arm64-apple-macosx14.0.0 (default on macOS)\n  \
+         wasm             wasm32-wasi\n  \
+         x86_64-windows   x86_64-pc-windows-msvc (default on Windows)"
+            .to_string()
+    }
+}
+
 // ── Code Generator ──────────────────────────────────────────────────────────
 
 pub struct CodeGen<'a> {
     program: &'a Program,
     _env: &'a TypeEnv,
+
+    /// Target platform configuration (runtime-selected, not compile-time)
+    target: TargetConfig,
 
     // Output IR buffer
     globals: String,
@@ -169,13 +290,26 @@ pub struct CodeGen<'a> {
     // Browser handle tracking: variable name → browser kind ("Browser", "Page", "Element", "Response")
     // Used to dispatch method calls on browser objects to the correct FFI functions
     browser_variables: HashMap<String, String>,
+
+    // Whether the program contains any async functions (triggers FFI declarations + runtime init/shutdown)
+    has_async: bool,
+
+    // Set of async function names (for spawn wrapper generation)
+    async_functions: HashSet<String>,
 }
 
 impl<'a> CodeGen<'a> {
+    /// Create a new CodeGen targeting the host platform (backward compatible).
     pub fn new(program: &'a Program, env: &'a TypeEnv) -> Self {
+        Self::new_with_target(program, env, TargetConfig::host())
+    }
+
+    /// Create a new CodeGen with a specific target configuration.
+    pub fn new_with_target(program: &'a Program, env: &'a TypeEnv, target: TargetConfig) -> Self {
         Self {
             program,
             _env: env,
+            target,
             globals: String::new(),
             body: String::new(),
             strings: Vec::new(),
@@ -196,6 +330,8 @@ impl<'a> CodeGen<'a> {
             closure_env_globals: Vec::new(),
             needs_replace_all_helper: false,
             browser_variables: HashMap::new(),
+            has_async: false,
+            async_functions: HashSet::new(),
         }
     }
 
@@ -205,12 +341,23 @@ impl<'a> CodeGen<'a> {
     ///
     /// 1. Emits LLVM IR to `<output_path>.ll`
     /// 2. Invokes `clang` to compile to native binary
+    /// Compile with host target (backward compatible).
     pub fn compile(
         program: &Program,
         env: &TypeEnv,
         output_path: &Path,
     ) -> Result<(), String> {
-        let mut cg = CodeGen::new(program, env);
+        Self::compile_with_target(program, env, output_path, TargetConfig::host())
+    }
+
+    /// Compile a Nixe program to a native binary with a specific target.
+    pub fn compile_with_target(
+        program: &Program,
+        env: &TypeEnv,
+        output_path: &Path,
+        target: TargetConfig,
+    ) -> Result<(), String> {
+        let mut cg = CodeGen::new_with_target(program, env, target);
         let ir = cg.emit_module()?;
 
         // Write .ll file
@@ -230,23 +377,47 @@ impl<'a> CodeGen<'a> {
         let mut cmd = std::process::Command::new(&clang);
         cmd.args([&ll_str, "-o", &output_str, "-O2"]);
 
+        // Cross-compilation: pass target triple to clang
+        for arg in &cg.target.clang_extra_args {
+            cmd.arg(arg);
+        }
+
+        // WASM target: add sysroot if available, output .wasm
+        if cg.target.is_wasm {
+            // Check standard wasi-sdk sysroot locations
+            let sysroot_paths = [
+                "/opt/wasi-sdk/share/wasi-sysroot",
+                "/usr/share/wasi-sysroot",
+                "C:/wasi-sdk/share/wasi-sysroot",
+            ];
+            for path in &sysroot_paths {
+                if Path::new(path).exists() {
+                    cmd.arg(format!("--sysroot={path}"));
+                    break;
+                }
+            }
+        }
+
         // Binary hardening: Intel CET (Control-flow Enforcement Technology)
-        cmd.arg("-fcf-protection=full");
-        if cfg!(target_os = "windows") {
-            cmd.arg("-Wl,/CETCOMPAT");
+        // Only applies to x86 targets, not WASM or ARM
+        if !cg.target.is_wasm {
+            cmd.arg("-fcf-protection=full");
+            if cg.target.is_windows {
+                cmd.arg("-Wl,/CETCOMPAT");
+            }
         }
 
         // Reproducible build flags: deterministic output from same source
-        for flag in build_deterministic_clang_args() {
+        for flag in build_deterministic_clang_args_for_target(&cg.target) {
             cmd.arg(flag);
         }
 
         // Link the Nixe runtime static library if available
-        if let Some(lib_path) = find_runtime_lib() {
+        if let Some(lib_path) = find_runtime_lib_for_target(&cg.target) {
             cmd.arg(&lib_path);
 
             // System libraries required by tokio, tungstenite, native-tls, etc.
-            if cfg!(target_os = "windows") {
+            if cg.target.is_windows {
                 cmd.args([
                     "-lws2_32", "-lbcrypt", "-luserenv", "-lntdll",
                     "-ladvapi32", "-lcrypt32", "-lsecur32", "-lkernel32",
@@ -255,11 +426,11 @@ impl<'a> CodeGen<'a> {
                     // MSVC CRT
                     "-lmsvcrt", "-lvcruntime", "-lucrt",
                 ]);
-            } else {
+            } else if !cg.target.is_wasm {
                 cmd.args(["-lpthread", "-ldl", "-lm", "-lssl", "-lcrypto"]);
             }
-        } else if !cfg!(target_os = "windows") {
-            // No runtime lib — just link math on non-Windows
+        } else if !cg.target.is_windows && !cg.target.is_wasm {
+            // No runtime lib — just link math on non-Windows/non-WASM
             cmd.arg("-lm");
         }
 
@@ -289,6 +460,9 @@ impl<'a> CodeGen<'a> {
         // Phase 1: Collect function signatures (including impl methods)
         self.collect_functions();
 
+        // Phase 1.5: Scan for async functions
+        self.scan_async_functions();
+
         // Phase 2: Emit all functions (including impl methods)
         for item in &self.program.items.clone() {
             match item {
@@ -312,17 +486,9 @@ impl<'a> CodeGen<'a> {
         // Module header
         ir.push_str("; ModuleID = 'nixe'\n");
         ir.push_str("source_filename = \"nixe\"\n");
-        // Platform-specific target
-        if cfg!(target_os = "windows") {
-            ir.push_str("target datalayout = \"e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\n");
-            ir.push_str("target triple = \"x86_64-pc-windows-msvc\"\n\n");
-        } else if cfg!(target_os = "macos") {
-            ir.push_str("target datalayout = \"e-m:o-i64:64-i128:128-n32:64-S128\"\n");
-            ir.push_str("target triple = \"arm64-apple-macosx14.0.0\"\n\n");
-        } else {
-            ir.push_str("target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\n");
-            ir.push_str("target triple = \"x86_64-unknown-linux-gnu\"\n\n");
-        }
+        // Platform-specific target (runtime-selected via TargetConfig)
+        ir.push_str(&format!("target datalayout = \"{}\"\n", self.target.data_layout));
+        ir.push_str(&format!("target triple = \"{}\"\n\n", self.target.triple));
 
         // Built-in type definitions
         ir.push_str("; Built-in types\n");
@@ -439,6 +605,16 @@ impl<'a> CodeGen<'a> {
         ir.push_str("declare void @nixe_free_string(ptr)\n");
         ir.push('\n');
 
+        // Async runtime FFI declarations (only if program uses async)
+        if self.has_async {
+            ir.push_str("; Async runtime FFI\n");
+            ir.push_str("declare ptr @nixe_async_spawn(ptr, ptr)\n");
+            ir.push_str("declare ptr @nixe_async_await(ptr)\n");
+            ir.push_str("declare void @nixe_async_runtime_init()\n");
+            ir.push_str("declare void @nixe_async_runtime_shutdown()\n");
+            ir.push('\n');
+        }
+
         // Global helper strings
         ir.push_str("; Format strings\n");
         ir.push_str("@.fmt.int = private unnamed_addr constant [5 x i8] c\"%lld\\00\"\n");
@@ -534,7 +710,13 @@ impl<'a> CodeGen<'a> {
             ir.push_str("; Entry point\n");
             ir.push_str("define i32 @__nixe_entry() #0 {\n");
             ir.push_str("entry:\n");
+            if self.has_async {
+                ir.push_str("  call void @nixe_async_runtime_init()\n");
+            }
             ir.push_str("  call void @nixe.main()\n");
+            if self.has_async {
+                ir.push_str("  call void @nixe_async_runtime_shutdown()\n");
+            }
             ir.push_str("  ret i32 0\n");
             ir.push_str("}\n\n");
 
@@ -647,9 +829,213 @@ impl<'a> CodeGen<'a> {
         self.functions.insert(name.to_string(), FnSig { params, ret });
     }
 
+    // ── Phase 1.5: Scan for Async Functions ─────────────────────────────────
+
+    fn scan_async_functions(&mut self) {
+        for item in &self.program.items {
+            match item {
+                Item::Fn(func) if func.is_async => {
+                    self.has_async = true;
+                    self.async_functions.insert(func.name.clone());
+                    // Register the body function signature (same as original but produces the actual return type)
+                    let body_name = format!("{}.body", func.name);
+                    self.register_function_sig(&body_name, &func.params, &func.return_type);
+                    // Override the wrapper's return type to i8* (future handle)
+                    if let Some(sig) = self.functions.get_mut(&func.name) {
+                        sig.ret = LLType::I8Ptr;
+                    }
+                }
+                Item::Impl(impl_block) => {
+                    for method in &impl_block.methods {
+                        if method.is_async {
+                            self.has_async = true;
+                            let mangled = format!("{}::{}", impl_block.target, method.name);
+                            self.async_functions.insert(mangled.clone());
+                            let body_name = format!("{}.body", mangled);
+                            self.register_function_sig(&body_name, &method.params, &method.return_type);
+                            if let Some(sig) = self.functions.get_mut(&mangled) {
+                                sig.ret = LLType::I8Ptr;
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     // ── Phase 2: Emit Functions ─────────────────────────────────────────────
 
     fn emit_function(&mut self, func: &FnDecl) -> Result<(), String> {
+        let is_async_fn = self.async_functions.contains(&func.name);
+
+        if is_async_fn {
+            // Async function: emit body as <name>.body, then a wrapper that spawns it
+            self.emit_async_body(func)?;
+            self.emit_async_wrapper(func)?;
+        } else {
+            self.emit_sync_function(func)?;
+        }
+        Ok(())
+    }
+
+    /// Emit the body of an async function as `@nixe.<name>.body`
+    fn emit_async_body(&mut self, func: &FnDecl) -> Result<(), String> {
+        self.next_reg = 0;
+        self.next_label = 0;
+        self.variables.clear();
+        self.variable_struct_types.clear();
+        self.variable_is_array.clear();
+        self.variable_array_element_type.clear();
+
+        let body_name = format!("{}.body", func.name);
+        let body_sig = self.functions.get(&body_name).cloned().unwrap();
+        let body_mangled = mangle_name(&body_name);
+
+        let params_ir: Vec<String> = body_sig
+            .params
+            .iter()
+            .map(|(name, ty)| format!("{} %param.{name}", ty.to_ir()))
+            .collect();
+
+        let body_ret_ir = body_sig.ret.to_ir();
+        if body_sig.ret == LLType::Void {
+            self.body.push_str(&format!(
+                "define void @{body_mangled}({}) #0 {{\n",
+                params_ir.join(", ")
+            ));
+        } else {
+            self.body.push_str(&format!(
+                "define {body_ret_ir} @{body_mangled}({}) #0 {{\n",
+                params_ir.join(", ")
+            ));
+        }
+        self.body.push_str("entry:\n");
+
+        // Impl method self tracking
+        if let Some(struct_name) = func.name.split("::").next() {
+            if func.name.contains("::") && self.struct_layouts.contains_key(struct_name) {
+                self.variable_struct_types.insert("self".to_string(), struct_name.to_string());
+            }
+        }
+
+        // Allocate parameter variables
+        for (name, ty) in &body_sig.params {
+            let alloca = self.fresh_reg();
+            self.emit_line(&format!("{alloca} = alloca {}", ty.to_ir()));
+            self.emit_line(&format!("store {} %param.{name}, ptr {alloca}", ty.to_ir()));
+            self.variables.insert(name.clone(), (alloca, ty.clone()));
+        }
+
+        // Track array/struct types from params
+        for param in &func.params {
+            if let TypeExprKind::Slice(inner) = &param.ty.kind {
+                self.variable_is_array.insert(param.name.clone(), true);
+                if let TypeExprKind::Named(elem_name) = &inner.kind {
+                    if self.struct_layouts.contains_key(elem_name.as_str()) {
+                        self.variable_array_element_type.insert(param.name.clone(), elem_name.clone());
+                    }
+                }
+            } else if let TypeExprKind::Named(type_name) = &param.ty.kind {
+                if self.struct_layouts.contains_key(type_name.as_str()) {
+                    self.variable_struct_types.insert(param.name.clone(), type_name.clone());
+                }
+            }
+        }
+
+        // Emit function body
+        let result = self.emit_block(&func.body)?;
+
+        // Ensure terminator
+        if body_sig.ret == LLType::Void {
+            self.emit_line("ret void");
+        } else if let Some(val) = result {
+            self.emit_line(&format!("ret {} {}", val.ty.to_ir(), val.reg));
+        } else {
+            self.emit_line(&format!("ret {} {}", body_sig.ret.to_ir(), body_sig.ret.default_value()));
+        }
+
+        self.body.push_str("}\n\n");
+        Ok(())
+    }
+
+    /// Emit the async wrapper: calls nixe_async_spawn with body fn pointer
+    fn emit_async_wrapper(&mut self, func: &FnDecl) -> Result<(), String> {
+        self.next_reg = 0;
+        self.next_label = 0;
+        self.variables.clear();
+
+        let sig = self.functions.get(&func.name).cloned().unwrap();
+        let mangled = mangle_name(&func.name);
+        let body_mangled = mangle_name(&format!("{}.body", func.name));
+
+        let params_ir: Vec<String> = sig
+            .params
+            .iter()
+            .map(|(name, ty)| format!("{} %param.{name}", ty.to_ir()))
+            .collect();
+
+        // Wrapper always returns ptr (future handle)
+        self.body.push_str(&format!(
+            "define ptr @{mangled}({}) #0 {{\n",
+            params_ir.join(", ")
+        ));
+        self.body.push_str("entry:\n");
+
+        if sig.params.is_empty() {
+            // No args — pass null
+            let handle = self.fresh_reg();
+            self.emit_line(&format!(
+                "{handle} = call ptr @nixe_async_spawn(ptr @{body_mangled}, ptr null)"
+            ));
+            self.emit_line(&format!("ret ptr {handle}"));
+        } else {
+            // Package args into a heap-allocated buffer
+            let n_params = sig.params.len();
+            let size = n_params * 8;
+            let args_buf = self.fresh_reg();
+            self.emit_line(&format!("{args_buf} = call ptr @malloc(i64 {size})"));
+
+            for (i, (name, ty)) in sig.params.iter().enumerate() {
+                let offset = i * 8;
+                let gep = self.fresh_reg();
+                self.emit_line(&format!(
+                    "{gep} = getelementptr i8, ptr {args_buf}, i64 {offset}"
+                ));
+                match ty {
+                    LLType::I64 | LLType::I8Ptr => {
+                        self.emit_line(&format!(
+                            "store {} %param.{name}, ptr {gep}", ty.to_ir()
+                        ));
+                    }
+                    LLType::F64 => {
+                        self.emit_line(&format!(
+                            "store double %param.{name}, ptr {gep}"
+                        ));
+                    }
+                    _ => {
+                        let cast = self.fresh_reg();
+                        self.emit_line(&format!(
+                            "{cast} = zext {} %param.{name} to i64", ty.to_ir()
+                        ));
+                        self.emit_line(&format!("store i64 {cast}, ptr {gep}"));
+                    }
+                }
+            }
+
+            let handle = self.fresh_reg();
+            self.emit_line(&format!(
+                "{handle} = call ptr @nixe_async_spawn(ptr @{body_mangled}, ptr {args_buf})"
+            ));
+            self.emit_line(&format!("ret ptr {handle}"));
+        }
+
+        self.body.push_str("}\n\n");
+        Ok(())
+    }
+
+    /// Emit a regular (non-async) function
+    fn emit_sync_function(&mut self, func: &FnDecl) -> Result<(), String> {
         // Reset per-function state
         self.next_reg = 0;
         self.next_label = 0;
@@ -1722,7 +2108,14 @@ impl<'a> CodeGen<'a> {
                 }
             }
             ExprKind::Await(inner) => {
-                self.emit_expr(inner)
+                // Emit the inner expression (should return a future handle ptr)
+                let future = self.emit_expr(inner)?;
+                // Call nixe_async_await to block until the future completes
+                let result = self.fresh_reg();
+                self.emit_line(&format!(
+                    "{result} = call ptr @nixe_async_await(ptr {})", future.reg
+                ));
+                Ok(LLValue::new(result, LLType::I8Ptr))
             }
 
             // ── Struct literal ──────────────────────────────────────────
@@ -5459,12 +5852,18 @@ fn escape_llvm_string(s: &str) -> String {
 /// - Windows: `-Wl,/Brepro` zeros the PE timestamp field
 /// - Linux: `-Wl,--build-id=sha1` for deterministic build ID
 fn build_deterministic_clang_args() -> Vec<String> {
+    build_deterministic_clang_args_for_target(&TargetConfig::host())
+}
+
+fn build_deterministic_clang_args_for_target(target: &TargetConfig) -> Vec<String> {
     let mut args = vec![
         "-Wdate-time".to_string(),
         "-fno-ident".to_string(),
     ];
 
-    if cfg!(target_os = "windows") {
+    if target.is_wasm {
+        // WASM doesn't support linker flags for PE/ELF
+    } else if target.is_windows {
         args.push("-Wl,/Brepro".to_string());
     } else {
         args.push("-Wl,--build-id=sha1".to_string());
@@ -5503,7 +5902,11 @@ fn find_clang() -> Option<String> {
 /// 3. `target/release/` relative to CWD (development mode)
 /// 4. `target/debug/` relative to CWD (development mode)
 fn find_runtime_lib() -> Option<String> {
-    let lib_name = if cfg!(target_os = "windows") {
+    find_runtime_lib_for_target(&TargetConfig::host())
+}
+
+fn find_runtime_lib_for_target(target: &TargetConfig) -> Option<String> {
+    let lib_name = if target.is_windows {
         "nixe.lib"
     } else {
         "libnixe.a"
@@ -12375,5 +12778,211 @@ fn main() {
         let ir1 = compile_to_ir(source);
         let ir2 = compile_to_ir(source);
         assert_eq!(ir1, ir2, "String constants should be emitted in deterministic order");
+    }
+
+    // ── Async Codegen Tests ─────────────────────────────────────────────────
+
+    #[test]
+    fn async_codegen_ffi_declarations() {
+        let ir = compile_to_ir(r#"
+            async fn fetch_data() -> i64 {
+                42
+            }
+            fn main() {
+                let x = fetch_data()
+            }
+        "#);
+        // Async FFI declarations must be present
+        assert!(ir.contains("declare ptr @nixe_async_spawn(ptr, ptr)"), "missing nixe_async_spawn decl");
+        assert!(ir.contains("declare ptr @nixe_async_await(ptr)"), "missing nixe_async_await decl");
+        assert!(ir.contains("declare void @nixe_async_runtime_init()"), "missing runtime init decl");
+        assert!(ir.contains("declare void @nixe_async_runtime_shutdown()"), "missing runtime shutdown decl");
+    }
+
+    #[test]
+    fn async_codegen_spawn_wrapper() {
+        let ir = compile_to_ir(r#"
+            async fn compute(x: i64) -> i64 {
+                x + 1
+            }
+            fn main() {
+                let h = compute(10)
+            }
+        "#);
+        // The body function should exist
+        assert!(ir.contains("@nixe.compute.body"), "missing async body function");
+        // The wrapper should call nixe_async_spawn
+        assert!(ir.contains("@nixe_async_spawn"), "wrapper should call nixe_async_spawn");
+    }
+
+    #[test]
+    fn async_codegen_await_call() {
+        let ir = compile_to_ir(r#"
+            async fn fetch_data() -> i64 {
+                42
+            }
+            async fn main() {
+                let result = fetch_data().await
+            }
+        "#);
+        // Await should compile to nixe_async_await call
+        assert!(ir.contains("call ptr @nixe_async_await("), "await should call nixe_async_await");
+    }
+
+    #[test]
+    fn async_codegen_non_async_unchanged() {
+        let ir = compile_to_ir(r#"
+            fn add(a: i64, b: i64) -> i64 {
+                a + b
+            }
+            fn main() {
+                let x = add(10, 20)
+                print(x)
+            }
+        "#);
+        // No async FFI declarations for non-async code
+        assert!(!ir.contains("nixe_async_spawn"), "non-async code should not have async FFI");
+        assert!(!ir.contains("nixe_async_await"), "non-async code should not have async FFI");
+        assert!(!ir.contains("nixe_async_runtime"), "non-async code should not have async FFI");
+    }
+
+    #[test]
+    fn async_codegen_main_runtime_init_shutdown() {
+        let ir = compile_to_ir(r#"
+            async fn work() -> i64 { 1 }
+            fn main() {
+                let x = work()
+            }
+        "#);
+        // Entry point should have runtime init and shutdown
+        assert!(ir.contains("@nixe_async_runtime_init()"), "main should init async runtime");
+        assert!(ir.contains("@nixe_async_runtime_shutdown()"), "main should shutdown async runtime");
+    }
+
+    // ── TargetConfig tests ─────────────────────────────────────────────────
+
+    #[test]
+    fn target_config_x86_64_linux() {
+        let tc = TargetConfig::from_target_str("x86_64-linux").unwrap();
+        assert_eq!(tc.triple, "x86_64-unknown-linux-gnu");
+        assert_eq!(tc.pointer_width, 64);
+        assert!(!tc.is_wasm);
+        assert!(!tc.is_windows);
+        assert!(!tc.is_macos);
+    }
+
+    #[test]
+    fn target_config_arm64_linux() {
+        let tc = TargetConfig::from_target_str("arm64-linux").unwrap();
+        assert_eq!(tc.triple, "aarch64-unknown-linux-gnu");
+        assert_eq!(tc.pointer_width, 64);
+        assert!(!tc.is_wasm);
+    }
+
+    #[test]
+    fn target_config_aarch64_linux_alias() {
+        let tc = TargetConfig::from_target_str("aarch64-linux").unwrap();
+        assert_eq!(tc.triple, "aarch64-unknown-linux-gnu");
+    }
+
+    #[test]
+    fn target_config_wasm() {
+        let tc = TargetConfig::from_target_str("wasm").unwrap();
+        assert_eq!(tc.triple, "wasm32-wasi");
+        assert!(tc.is_wasm);
+        assert_eq!(tc.pointer_width, 32);
+    }
+
+    #[test]
+    fn target_config_wasm32_wasi_alias() {
+        let tc = TargetConfig::from_target_str("wasm32-wasi").unwrap();
+        assert_eq!(tc.triple, "wasm32-wasi");
+        assert!(tc.is_wasm);
+    }
+
+    #[test]
+    fn target_config_macos_default_arm64() {
+        let tc = TargetConfig::from_target_str("macos").unwrap();
+        assert_eq!(tc.triple, "arm64-apple-macosx14.0.0");
+        assert!(tc.is_macos);
+        assert_eq!(tc.pointer_width, 64);
+    }
+
+    #[test]
+    fn target_config_x86_64_macos() {
+        let tc = TargetConfig::from_target_str("x86_64-macos").unwrap();
+        assert_eq!(tc.triple, "x86_64-apple-macosx14.0.0");
+        assert!(tc.is_macos);
+    }
+
+    #[test]
+    fn target_config_windows() {
+        let tc = TargetConfig::from_target_str("windows").unwrap();
+        assert_eq!(tc.triple, "x86_64-pc-windows-msvc");
+        assert!(tc.is_windows);
+    }
+
+    #[test]
+    fn target_config_host_returns_valid() {
+        let tc = TargetConfig::host();
+        assert!(!tc.triple.is_empty());
+        assert!(!tc.data_layout.is_empty());
+        assert!(tc.pointer_width == 32 || tc.pointer_width == 64);
+    }
+
+    #[test]
+    fn target_config_unknown_returns_error() {
+        let result = TargetConfig::from_target_str("invalid-target");
+        assert!(result.is_err());
+        let err = result.unwrap_err();
+        assert!(err.contains("Supported targets"), "Error should list supported targets: {err}");
+    }
+
+    #[test]
+    fn cross_compile_ir_uses_target_triple() {
+        let source = r#"fn main() { print("hello") }"#;
+        let (tokens, errors) = lexer::tokenize(source);
+        assert!(errors.is_empty());
+        let program = parser::Parser::parse(tokens).expect("parse error");
+        let (env, _) = TypeChecker::new(&program).check();
+        let target = TargetConfig::from_target_str("arm64-linux").unwrap();
+        let mut cg = CodeGen::new_with_target(&program, &env, target);
+        let ir = cg.emit_module().expect("codegen error");
+        assert!(ir.contains("aarch64-unknown-linux-gnu"), "IR should contain arm64 triple");
+    }
+
+    #[test]
+    fn wasm_target_ir_header() {
+        let source = r#"fn main() { print("hello") }"#;
+        let (tokens, errors) = lexer::tokenize(source);
+        assert!(errors.is_empty());
+        let program = parser::Parser::parse(tokens).expect("parse error");
+        let (env, _) = TypeChecker::new(&program).check();
+        let target = TargetConfig::from_target_str("wasm").unwrap();
+        let mut cg = CodeGen::new_with_target(&program, &env, target);
+        let ir = cg.emit_module().expect("codegen error");
+        assert!(ir.contains("wasm32-wasi"), "IR should contain wasm32-wasi triple");
+    }
+
+    #[test]
+    fn macos_target_ir_header() {
+        let source = r#"fn main() { print("hello") }"#;
+        let (tokens, errors) = lexer::tokenize(source);
+        assert!(errors.is_empty());
+        let program = parser::Parser::parse(tokens).expect("parse error");
+        let (env, _) = TypeChecker::new(&program).check();
+        let target = TargetConfig::from_target_str("macos").unwrap();
+        let mut cg = CodeGen::new_with_target(&program, &env, target);
+        let ir = cg.emit_module().expect("codegen error");
+        assert!(ir.contains("arm64-apple-macosx14.0.0"), "IR should contain macOS triple");
+    }
+
+    #[test]
+    fn default_codegen_uses_host_target() {
+        // CodeGen::new() should use host target by default (backward compat)
+        let source = r#"fn main() { print("hello") }"#;
+        let ir = compile_to_ir(source);
+        let host = TargetConfig::host();
+        assert!(ir.contains(&host.triple), "Default IR should use host triple: {}", host.triple);
     }
 }
