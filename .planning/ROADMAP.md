@@ -273,7 +273,7 @@ Plans:
   3. AES-GCM-SIV, AEGIS-128L/256, and XChaCha20-Poly1305 encrypt/decrypt with test vectors, and AEGIS achieves >2x throughput vs AES-GCM on AES-NI hardware
   4. HKDF, AES-KW, KMAC, TupleHash, ParallelHash, SipHash, and Poly1305 all produce correct output per their respective RFCs/NIST specs
   5. `Hsm.connect(slot)` interfaces with PKCS#11 hardware; `Cert.generate()` creates X.509 certificates; `Paseto.v4_local()` produces valid PASETO tokens
-**Plans**: 5 plans
+**Plans**: 3 plans
 
 Plans:
 - [ ] 29-01: PQC extended algorithms (SLH-DSA, FALCON, FrodoKEM, Classic McEliece, hybrid KE)
