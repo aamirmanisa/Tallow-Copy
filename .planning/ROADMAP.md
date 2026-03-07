@@ -599,7 +599,7 @@ Phases execute in numeric order: 18 -> 19 -> 20 -> ... -> 46
 | 24. Supply Chain & Audit | 3/3 | Complete    | 2026-03-07 | - |
 | 25. Security Compiler Passes | 3/3 | Complete    | 2026-03-07 | - |
 | 26. Stdlib & Package Evolution | 3/3 | Complete    | 2026-03-07 | - |
-| 27. Language Evolution | 1/5 | In Progress|  | - |
+| 27. Language Evolution | 2/5 | In Progress|  | - |
 | 28. Research Security | v0.4 | 0/4 | Not started | - |
 | 29. Core Cryptography Suite | v0.4 | 0/3 | Not started | - |
 | 30. Advanced Signatures & Protocols | v0.4 | 0/3 | Not started | - |

@@ -109,7 +109,7 @@ Requirements for v0.4 release. 325 features across 37 domains. Each maps to road
 - [ ] **LANG-02**: Cross-compilation -- `nixe build --target arm64-linux` from any host platform
 - [ ] **LANG-03**: WebAssembly target -- `nixe build --target wasm` for browser and WASI environments
 - [ ] **LANG-04**: macOS support -- native ARM64 (Apple Silicon) and x86-64 binary generation
-- [ ] **LANG-05**: Async runtime -- `async/await` with io_uring (Linux) or IOCP (Windows) backend
+- [x] **LANG-05**: Async runtime -- `async/await` with io_uring (Linux) or IOCP (Windows) backend
 - [ ] **LANG-06**: Generics in codegen -- LLVM monomorphization for generic function/struct compilation
 - [ ] **LANG-07**: Trait system -- interfaces/protocols for polymorphism with compile-time dispatch
 - [x] **LANG-08**: Testing framework -- `nixe test` runs `.nx` test files with assertions, setup/teardown, and coverage

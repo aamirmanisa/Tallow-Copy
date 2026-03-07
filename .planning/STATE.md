@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v0.4
 milestone_name: Security Intelligence Platform
 status: in-progress
-stopped_at: Completed 27-03-PLAN.md
-last_updated: "2026-03-07T03:41:03.954Z"
-last_activity: "2026-03-07 -- Phase 27 Plan 03 complete (test framework: lifecycle hooks, assert_ok/err, coverage)"
+stopped_at: Completed 27-01-PLAN.md
+last_updated: "2026-03-07T03:46:07.883Z"
+last_activity: 2026-03-07 -- Phase 27 Plan 01 complete (async/await codegen via FFI runtime bridge)
 progress:
   total_phases: 29
   completed_phases: 9
   total_plans: 30
-  completed_plans: 26
+  completed_plans: 27
   percent: 97
 ---
 
@@ -27,9 +27,9 @@ See: .planning/PROJECT.md (updated 2026-03-05)
 
 Milestone: v0.4 Security Intelligence Platform
 Phase: 27 of 46 (Language Evolution)
-Plan: 3 of 4 complete
+Plan: 2 of 5 complete
 Status: in-progress
-Last activity: 2026-03-07 -- Phase 27 Plan 03 complete (test framework: lifecycle hooks, assert_ok/err, coverage)
+Last activity: 2026-03-07 -- Phase 27 Plan 01 complete (async/await codegen via FFI runtime bridge)
 
 Progress: [██████████] 97%
 
@@ -141,6 +141,8 @@ Phase 26 decisions:
 - [Phase 26]: ml-dsa 0.0.4 stable (not 0.3 planned); scraper 0.22; lazy HTML re-parse pattern; io_uring sync fallback; TCP/UDP global registry pattern
 - [Phase 27]: Coverage tracking uses HashMap<String, u64> in Interpreter (function-level, not line-level)
 - [Phase 27]: Lifecycle hooks use name-convention discovery (before_all/after_all/before_each/after_each)
+- [Phase 27]: FFI runtime bridge for async instead of LLVM coroutine intrinsics
+- [Phase 27]: Stub async runtime (synchronous spawn/await) enables incremental async support
 
 ### Pending Todos
 
@@ -168,6 +170,6 @@ Phase 24 decisions:
 
 ## Session Continuity
 
-Last session: 2026-03-07T03:41:03.942Z
-Stopped at: Completed 27-03-PLAN.md
+Last session: 2026-03-07T03:45:57.253Z
+Stopped at: Completed 27-01-PLAN.md
 Resume file: None
