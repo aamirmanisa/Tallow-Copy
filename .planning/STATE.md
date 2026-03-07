@@ -29,7 +29,7 @@ Milestone: v0.4 Security Intelligence Platform
 Phase: 27 of 46 (Language Evolution)
 Plan: 4 of 5 complete
 Status: in-progress
-Last activity: 2026-03-07 -- Phase 27 Plan 04 complete (cross-compilation target support with --target CLI flag)
+Last activity: 2026-03-07 -- Phase 27 Plan 02 complete (generics monomorphization + trait system)
 
 Progress: [██████████] 97%
 
@@ -144,6 +144,9 @@ Phase 26 decisions:
 - [Phase 27]: FFI runtime bridge for async instead of LLVM coroutine intrinsics
 - [Phase 27]: Stub async runtime (synchronous spawn/await) enables incremental async support
 - [Phase 27]: TargetConfig::host() preserves backward compat, 7 target triples with aliases, WASM disables CET hardening
+- [Phase 27]: Monomorphization infers concrete types from call-site arguments; dot-separated name mangling (identity.i64)
+- [Phase 27]: E04xx error codes for trait validation: E0400=unknown trait, E0401=missing method, E0402=param mismatch
+- [Phase 27]: Trait dispatch: inherent methods prioritized over trait methods (Rust-like resolution)
 
 ### Pending Todos
 
@@ -171,6 +174,6 @@ Phase 24 decisions:
 
 ## Session Continuity
 
-Last session: 2026-03-07T03:52:16.332Z
-Stopped at: Completed 27-04-PLAN.md
+Last session: 2026-03-07T04:06:19Z
+Stopped at: Completed 27-02-PLAN.md
 Resume file: None
