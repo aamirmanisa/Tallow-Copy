@@ -3,7 +3,7 @@ gsd_state_version: 1.0
 milestone: v0.4
 milestone_name: Security Intelligence Platform
 status: in-progress
-stopped_at: Completed 28-02-PLAN.md (enclave + hardware safety passes)
+stopped_at: Completed 28-03-PLAN.md (HE + MPC privacy-preserving computation)
 last_updated: "2026-03-07T16:17:54.994Z"
 last_activity: 2026-03-07 -- Phase 28 Plan 01 complete (ZK proof circuit compilation)
 progress:
@@ -27,9 +27,9 @@ See: .planning/PROJECT.md (updated 2026-03-05)
 
 Milestone: v0.4 Security Intelligence Platform
 Phase: 28 of 47 (Research Security)
-Plan: 1 of 4 complete
+Plan: 3 of 4 complete
 Status: in-progress
-Last activity: 2026-03-07 -- Phase 28 Plan 01 complete (ZK proof circuit compilation)
+Last activity: 2026-03-07 -- Phase 28 Plan 03 complete (HE + MPC privacy-preserving computation)
 
 Progress: [██████████] 100%
 
@@ -161,6 +161,8 @@ Phase 26 decisions:
 - [Phase 28]: Pure builtins (len, math.*) allowlisted in @zk purity checks; ZkProof struct has 6 fields
 - [Phase 28]: DhtValue wrapper for Send+Sync-safe global mesh storage; MeshNode registered as module namespace sentinel
 - [Phase 28]: Enclave platforms limited to sgx/tdx/sev; capability type via Named prefix matching; E16xx/E17xx error ranges
+- [Phase 28]: Encrypted<T> uses Struct wrapper with inner/scheme/key_id; homomorphic arithmetic simulated via extract-compute-rewrap
+- [Phase 28]: MpcPass uses E18xx codes; MpcSession immutable-update contribute pattern; threshold/parties validation at compile time
 
 ### Roadmap Evolution
 
@@ -192,6 +194,6 @@ Phase 24 decisions:
 
 ## Session Continuity
 
-Last session: 2026-03-07T16:17:54.990Z
-Stopped at: Completed 28-02-PLAN.md (enclave + hardware safety passes)
+Last session: 2026-03-07T16:45:29Z
+Stopped at: Completed 28-03-PLAN.md (HE + MPC privacy-preserving computation)
 Resume file: None

@@ -52,8 +52,8 @@ Requirements for v0.4 release. 325 features across 37 domains. Each maps to road
 - [x] **PRIVX-04**: Synthetic data generation -- `Dataset.synthesize(schema, n: 1000)` produces statistically similar data with zero PII
 - [x] **PRIVX-05**: `nixe pia` auto-generates Privacy Impact Assessment from code analysis
 - [x] **PRIVX-06**: `@ai_risk_level(.high)` annotation for EU AI Act system classification and compliance
-- [ ] **PRIVX-07**: Homomorphic encryption -- `encrypted<T>` type for computation on ciphertext without decryption
-- [ ] **PRIVX-08**: Secure multi-party computation -- `@mpc` annotation for secret sharing across N parties
+- [x] **PRIVX-07**: Homomorphic encryption -- `encrypted<T>` type for computation on ciphertext without decryption
+- [x] **PRIVX-08**: Secure multi-party computation -- `@mpc` annotation for secret sharing across N parties
 
 ### Networking (NET)
 

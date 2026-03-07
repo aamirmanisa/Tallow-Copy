@@ -55,7 +55,7 @@
 - [x] **Phase 25: Security Compiler Passes** - Constant-time verification, contract programming, property-based testing, k-anonymity, synthetic data, AI Act compliance (completed 2026-03-07)
 - [x] **Phase 26: Stdlib & Package Evolution** - Workspace support, hosted registry, legal propagation, interface files, script runner, fs.watch, io_uring, HTML parsing, ML-DSA, raw sockets (completed 2026-03-07)
 - [x] **Phase 27: Language Evolution** - Self-hosting, async runtime, generics codegen, trait system, testing framework, cross-compilation, WebAssembly, macOS (completed 2026-03-07)
-- [ ] **Phase 28: Research Security** - ZK proof circuits, SGX/TDX enclaves, ARM MTE, CHERI capabilities, homomorphic encryption, MPC, mesh networking
+- [x] **Phase 28: Research Security** - ZK proof circuits, SGX/TDX enclaves, ARM MTE, CHERI capabilities, homomorphic encryption, MPC, mesh networking (completed 2026-03-07)
 - [ ] **Phase 29: Core Cryptography Suite** - PQC extended (SLH-DSA, FALCON, FrodoKEM, Classic McEliece), symmetric extensions (AEGIS, AES-GCM-SIV, XChaCha20), key infrastructure (HSM, HKDF, X.509, PASETO)
 - [ ] **Phase 30: Advanced Signatures & Protocols** - Threshold signatures (FROST), blind/ring/group/BLS/multi-signatures, Noise Framework, Signal Protocol, OPAQUE/SRP/SPAKE2
 - [ ] **Phase 31: Privacy Cryptography & Advanced Primitives** - VRF, Bulletproofs, searchable encryption, FPE, anonymous credentials, oblivious transfer, PSI, OPRF, Shamir secret sharing, DKG
@@ -600,7 +600,7 @@ Phases execute in numeric order: 18 -> 19 -> 20 -> ... -> 46
 | 25. Security Compiler Passes | 3/3 | Complete    | 2026-03-07 | - |
 | 26. Stdlib & Package Evolution | 3/3 | Complete    | 2026-03-07 | - |
 | 27. Language Evolution | 5/5 | Complete    | 2026-03-07 | - |
-| 28. Research Security | 3/4 | In Progress|  | - |
+| 28. Research Security | 4/4 | Complete   | 2026-03-07 | - |
 | 29. Core Cryptography Suite | v0.4 | 0/3 | Not started | - |
 | 30. Advanced Signatures & Protocols | v0.4 | 0/3 | Not started | - |
 | 31. Privacy Cryptography & Advanced Primitives | v0.4 | 0/3 | Not started | - |
