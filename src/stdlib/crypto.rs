@@ -20,6 +20,29 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "sign_mldsa" => Some(crypto_sign_mldsa(&args)),
         "verify" => Some(crypto_verify(&args)),
         "verify_mldsa" => Some(crypto_verify_mldsa(&args)),
+        "encrypt_gcm_siv" => Some(crypto_encrypt_gcm_siv(&args)),
+        "decrypt_gcm_siv" => Some(crypto_decrypt_gcm_siv(&args)),
+        "encrypt_xchacha20" => Some(crypto_encrypt_xchacha20(&args)),
+        "decrypt_xchacha20" => Some(crypto_decrypt_xchacha20(&args)),
+        // SLH-DSA (SPHINCS+) -- simulated via BLAKE3
+        "generate_keypair_slhdsa" => Some(crypto_generate_keypair_slhdsa(&args)),
+        "sign_slhdsa" => Some(crypto_sign_slhdsa(&args)),
+        "verify_slhdsa" => Some(crypto_verify_slhdsa(&args)),
+        // FALCON -- simulated via BLAKE3
+        "generate_keypair_falcon" => Some(crypto_generate_keypair_falcon(&args)),
+        "sign_falcon" => Some(crypto_sign_falcon(&args)),
+        "verify_falcon" => Some(crypto_verify_falcon(&args)),
+        // FrodoKEM -- simulated via BLAKE3
+        "generate_keypair_frodo" => Some(crypto_generate_keypair_frodo(&args)),
+        "encapsulate_frodo" => Some(crypto_encapsulate_frodo(&args)),
+        "decapsulate_frodo" => Some(crypto_decapsulate_frodo(&args)),
+        // Classic McEliece -- simulated via BLAKE3
+        "generate_keypair_mceliece" => Some(crypto_generate_keypair_mceliece(&args)),
+        "encapsulate_mceliece" => Some(crypto_encapsulate_mceliece(&args)),
+        "decapsulate_mceliece" => Some(crypto_decapsulate_mceliece(&args)),
+        // Hybrid key exchange (ML-KEM-768 + X25519) -- real
+        "key_exchange_hybrid" => Some(crypto_key_exchange_hybrid(&args)),
+        "key_exchange_hybrid_decapsulate" => Some(crypto_key_exchange_hybrid_decapsulate(&args)),
         _ => None,
     }
 }
@@ -681,11 +704,780 @@ fn crypto_verify_mldsa(args: &[Value]) -> StdlibResult {
     }
 }
 
+// ---------------------------------------------------------------------------
+// crypto.encrypt_gcm_siv / crypto.decrypt_gcm_siv  (AES-256-GCM-SIV, RFC 8452)
+// ---------------------------------------------------------------------------
+
+fn crypto_encrypt_gcm_siv(args: &[Value]) -> StdlibResult {
+    use aes_gcm_siv::{Aes256GcmSiv, aead::{Aead, AeadCore, KeyInit, OsRng}};
+
+    let data = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.encrypt_gcm_siv expects (data, key_hex?)".into()),
+    };
+
+    let key_hex = get_string_arg(args, 1).filter(|s| !s.is_empty());
+    let key_bytes = match key_hex {
+        Some(h) => {
+            let bytes = hex_decode(&h)?;
+            if bytes.len() != 32 {
+                return Err(format!(
+                    "crypto.encrypt_gcm_siv: AES-256 key must be 32 bytes (64 hex chars), got {} bytes",
+                    bytes.len()
+                ));
+            }
+            bytes
+        }
+        None => {
+            let mut k = [0u8; 32];
+            rand::Rng::fill(&mut rand::rng(), &mut k);
+            k.to_vec()
+        }
+    };
+
+    let key = aes_gcm_siv::Key::<Aes256GcmSiv>::from_slice(&key_bytes);
+    let cipher = Aes256GcmSiv::new(key);
+    let nonce = Aes256GcmSiv::generate_nonce(&mut OsRng);
+
+    let ciphertext = cipher
+        .encrypt(&nonce, data.as_bytes())
+        .map_err(|e| format!("crypto.encrypt_gcm_siv: encryption failed: {e}"))?;
+
+    Ok(Value::Struct {
+        name: "EncryptedData".into(),
+        fields: vec![
+            ("ciphertext".into(), Value::String(hex_encode(&ciphertext))),
+            ("nonce".into(), Value::String(hex_encode(&nonce))),
+            ("key".into(), Value::String(hex_encode(&key_bytes))),
+            ("algo".into(), Value::String("aes_256_gcm_siv".into())),
+        ],
+    })
+}
+
+fn crypto_decrypt_gcm_siv(args: &[Value]) -> StdlibResult {
+    use aes_gcm_siv::{Aes256GcmSiv, Nonce, aead::{Aead, KeyInit}};
+
+    let ciphertext_hex = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.decrypt_gcm_siv expects (ciphertext_hex, key_hex, nonce_hex)".into()),
+    };
+    let key_hex = match get_string_arg(args, 1) {
+        Some(s) => s,
+        None => return Err("crypto.decrypt_gcm_siv: missing key_hex argument".into()),
+    };
+    let nonce_hex = match get_string_arg(args, 2) {
+        Some(s) => s,
+        None => return Err("crypto.decrypt_gcm_siv: missing nonce_hex argument".into()),
+    };
+
+    let ct = hex_decode(&ciphertext_hex)?;
+    let key_bytes = hex_decode(&key_hex)?;
+    let nonce_bytes = hex_decode(&nonce_hex)?;
+
+    if key_bytes.len() != 32 {
+        return Err(format!("crypto.decrypt_gcm_siv: key must be 32 bytes, got {}", key_bytes.len()));
+    }
+    if nonce_bytes.len() != 12 {
+        return Err(format!("crypto.decrypt_gcm_siv: nonce must be 12 bytes, got {}", nonce_bytes.len()));
+    }
+
+    let key = aes_gcm_siv::Key::<Aes256GcmSiv>::from_slice(&key_bytes);
+    let cipher = Aes256GcmSiv::new(key);
+    let nonce = Nonce::from_slice(&nonce_bytes);
+
+    let plaintext = cipher
+        .decrypt(nonce, ct.as_ref())
+        .map_err(|e| format!("crypto.decrypt_gcm_siv: decryption failed: {e}"))?;
+
+    Ok(Value::String(
+        String::from_utf8(plaintext)
+            .map_err(|e| format!("crypto.decrypt_gcm_siv: plaintext is not valid UTF-8: {e}"))?,
+    ))
+}
+
+// ---------------------------------------------------------------------------
+// crypto.encrypt_xchacha20 / crypto.decrypt_xchacha20  (XChaCha20-Poly1305, 24-byte nonce)
+// ---------------------------------------------------------------------------
+
+fn crypto_encrypt_xchacha20(args: &[Value]) -> StdlibResult {
+    use chacha20poly1305::{XChaCha20Poly1305, aead::{Aead, AeadCore, KeyInit, OsRng}};
+
+    let data = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.encrypt_xchacha20 expects (data, key_hex?)".into()),
+    };
+
+    let key_hex = get_string_arg(args, 1).filter(|s| !s.is_empty());
+    let key_bytes = match key_hex {
+        Some(h) => {
+            let bytes = hex_decode(&h)?;
+            if bytes.len() != 32 {
+                return Err(format!(
+                    "crypto.encrypt_xchacha20: key must be 32 bytes (64 hex chars), got {} bytes",
+                    bytes.len()
+                ));
+            }
+            bytes
+        }
+        None => {
+            let mut k = [0u8; 32];
+            rand::Rng::fill(&mut rand::rng(), &mut k);
+            k.to_vec()
+        }
+    };
+
+    let key = chacha20poly1305::Key::from_slice(&key_bytes);
+    let cipher = XChaCha20Poly1305::new(key);
+    let nonce = XChaCha20Poly1305::generate_nonce(&mut OsRng);
+
+    let ciphertext = cipher
+        .encrypt(&nonce, data.as_bytes())
+        .map_err(|e| format!("crypto.encrypt_xchacha20: encryption failed: {e}"))?;
+
+    Ok(Value::Struct {
+        name: "EncryptedData".into(),
+        fields: vec![
+            ("ciphertext".into(), Value::String(hex_encode(&ciphertext))),
+            ("nonce".into(), Value::String(hex_encode(&nonce))),
+            ("key".into(), Value::String(hex_encode(&key_bytes))),
+            ("algo".into(), Value::String("xchacha20_poly".into())),
+        ],
+    })
+}
+
+fn crypto_decrypt_xchacha20(args: &[Value]) -> StdlibResult {
+    use chacha20poly1305::{XChaCha20Poly1305, XNonce, aead::{Aead, KeyInit}};
+
+    let ciphertext_hex = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.decrypt_xchacha20 expects (ciphertext_hex, key_hex, nonce_hex)".into()),
+    };
+    let key_hex = match get_string_arg(args, 1) {
+        Some(s) => s,
+        None => return Err("crypto.decrypt_xchacha20: missing key_hex argument".into()),
+    };
+    let nonce_hex = match get_string_arg(args, 2) {
+        Some(s) => s,
+        None => return Err("crypto.decrypt_xchacha20: missing nonce_hex argument".into()),
+    };
+
+    let ct = hex_decode(&ciphertext_hex)?;
+    let key_bytes = hex_decode(&key_hex)?;
+    let nonce_bytes = hex_decode(&nonce_hex)?;
+
+    if key_bytes.len() != 32 {
+        return Err(format!("crypto.decrypt_xchacha20: key must be 32 bytes, got {}", key_bytes.len()));
+    }
+    if nonce_bytes.len() != 24 {
+        return Err(format!("crypto.decrypt_xchacha20: XChaCha20 nonce must be 24 bytes, got {}", nonce_bytes.len()));
+    }
+
+    let key = chacha20poly1305::Key::from_slice(&key_bytes);
+    let cipher = XChaCha20Poly1305::new(key);
+    let nonce = XNonce::from_slice(&nonce_bytes);
+
+    let plaintext = cipher
+        .decrypt(nonce, ct.as_ref())
+        .map_err(|e| format!("crypto.decrypt_xchacha20: decryption failed: {e}"))?;
+
+    Ok(Value::String(
+        String::from_utf8(plaintext)
+            .map_err(|e| format!("crypto.decrypt_xchacha20: plaintext is not valid UTF-8: {e}"))?,
+    ))
+}
+
 fn get_int_arg(args: &[Value], index: usize) -> Option<i128> {
     match args.get(index) {
         Some(Value::Int(n)) => Some(*n),
         _ => None,
     }
+}
+
+// ---------------------------------------------------------------------------
+// Helper: expand BLAKE3 hash to arbitrary size (for simulated PQC key/sig sizes)
+// ---------------------------------------------------------------------------
+
+fn expand_hash_to_size(seed: &[u8], target_size: usize) -> Vec<u8> {
+    let mut result = Vec::with_capacity(target_size);
+    let mut counter: u32 = 0;
+    while result.len() < target_size {
+        let mut input = Vec::with_capacity(seed.len() + 4);
+        input.extend_from_slice(seed);
+        input.extend_from_slice(&counter.to_le_bytes());
+        let hash = blake3::hash(&input);
+        let bytes = hash.as_bytes();
+        let remaining = target_size - result.len();
+        let take = remaining.min(32);
+        result.extend_from_slice(&bytes[..take]);
+        counter += 1;
+    }
+    result
+}
+
+// ---------------------------------------------------------------------------
+// SLH-DSA (SPHINCS+) -- simulated via BLAKE3  (PQC-01)
+// ---------------------------------------------------------------------------
+
+fn slhdsa_sig_size(level: &str) -> usize {
+    match level {
+        "sha2_128s" => 7856,
+        "sha2_128f" => 17088,
+        "sha2_192s" => 16224,
+        "sha2_256s" => 29792,
+        _ => 7856, // default to 128s
+    }
+}
+
+fn crypto_generate_keypair_slhdsa(args: &[Value]) -> StdlibResult {
+    let level = get_string_arg(args, 0).unwrap_or_else(|| "sha2_128s".into());
+
+    let mut random_seed = [0u8; 32];
+    rand::Rng::fill(&mut rand::rng(), &mut random_seed);
+
+    // sk = seed (32 bytes), pk = BLAKE3("slh-dsa-pk:" + seed) (32 bytes)
+    // Secret key stored as: seed_hex + pk_hex (concatenated)
+    let pk_input = format!("slh-dsa-pk:{}", hex_encode(&random_seed));
+    let pk_bytes = blake3::hash(pk_input.as_bytes());
+
+    let sk_hex = format!("{}{}", hex_encode(&random_seed), hex_encode(pk_bytes.as_bytes()));
+    let pk_hex = hex_encode(pk_bytes.as_bytes());
+
+    Ok(Value::Struct {
+        name: "SlhDsaKeyPair".into(),
+        fields: vec![
+            ("algorithm".into(), Value::String("slh_dsa".into())),
+            ("public_key".into(), Value::String(pk_hex)),
+            ("secret_key".into(), Value::String(sk_hex)),
+            ("level".into(), Value::String(level)),
+        ],
+    })
+}
+
+fn crypto_sign_slhdsa(args: &[Value]) -> StdlibResult {
+    let data = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.sign_slhdsa expects (data, secret_key_hex, level?)".into()),
+    };
+    let sk_hex = match get_string_arg(args, 1) {
+        Some(s) => s,
+        None => return Err("crypto.sign_slhdsa: missing secret_key_hex argument".into()),
+    };
+    let level = get_string_arg(args, 2).unwrap_or_else(|| "sha2_128s".into());
+
+    // Extract seed from first 64 hex chars (32 bytes) of sk
+    if sk_hex.len() < 64 {
+        return Err("crypto.sign_slhdsa: secret key too short".into());
+    }
+    let seed_hex = &sk_hex[..64];
+    // Extract pk from remaining 64 hex chars
+    let pk_hex = &sk_hex[64..];
+
+    let sig_size = slhdsa_sig_size(&level);
+
+    // Tag = first 32 bytes: BLAKE3("slh-dsa-tag:" + data + pk_hex)
+    let tag_input = format!("slh-dsa-tag:{}{}", data, pk_hex);
+    let tag = blake3::hash(tag_input.as_bytes());
+
+    // Body: BLAKE3("slh-dsa-sign:" + data + seed_hex) expanded to sig_size - 32
+    let body_input = format!("slh-dsa-sign:{}{}", data, seed_hex);
+    let body_seed = blake3::hash(body_input.as_bytes());
+    let body = expand_hash_to_size(body_seed.as_bytes(), sig_size - 32);
+
+    let mut sig_bytes = Vec::with_capacity(sig_size);
+    sig_bytes.extend_from_slice(tag.as_bytes());
+    sig_bytes.extend_from_slice(&body);
+
+    Ok(Value::String(hex_encode(&sig_bytes)))
+}
+
+fn crypto_verify_slhdsa(args: &[Value]) -> StdlibResult {
+    let data = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.verify_slhdsa expects (data, signature_hex, public_key_hex, level?)".into()),
+    };
+    let sig_hex = match get_string_arg(args, 1) {
+        Some(s) => s,
+        None => return Err("crypto.verify_slhdsa: missing signature_hex argument".into()),
+    };
+    let pk_hex = match get_string_arg(args, 2) {
+        Some(s) => s,
+        None => return Err("crypto.verify_slhdsa: missing public_key_hex argument".into()),
+    };
+    let _level = get_string_arg(args, 3).unwrap_or_else(|| "sha2_128s".into());
+
+    let sig_bytes = hex_decode(&sig_hex)?;
+    if sig_bytes.len() < 32 {
+        return Ok(Value::Bool(false));
+    }
+
+    // Recompute tag from data + pk
+    let tag_input = format!("slh-dsa-tag:{}{}", data, pk_hex);
+    let expected_tag = blake3::hash(tag_input.as_bytes());
+
+    // Compare first 32 bytes of signature with expected tag
+    Ok(Value::Bool(sig_bytes[..32] == *expected_tag.as_bytes()))
+}
+
+// ---------------------------------------------------------------------------
+// FALCON -- simulated via BLAKE3  (PQC-02)
+// ---------------------------------------------------------------------------
+
+fn falcon_sizes(level: &str) -> (usize, usize, usize) {
+    // (sig_bytes, pk_bytes, sk_bytes)
+    match level {
+        "512" => (666, 897, 1281),
+        "1024" => (1280, 1793, 2305),
+        _ => (666, 897, 1281), // default 512
+    }
+}
+
+fn crypto_generate_keypair_falcon(args: &[Value]) -> StdlibResult {
+    let level = get_string_arg(args, 0).unwrap_or_else(|| "512".into());
+    let (_, pk_size, sk_size) = falcon_sizes(&level);
+
+    let mut random_seed = [0u8; 32];
+    rand::Rng::fill(&mut rand::rng(), &mut random_seed);
+
+    let sk_seed = format!("falcon-sk:{}", hex_encode(&random_seed));
+    let sk_bytes = expand_hash_to_size(blake3::hash(sk_seed.as_bytes()).as_bytes(), sk_size);
+
+    let pk_seed = format!("falcon-pk:{}", hex_encode(&random_seed));
+    let pk_bytes = expand_hash_to_size(blake3::hash(pk_seed.as_bytes()).as_bytes(), pk_size);
+
+    // Store seed in first 32 bytes of sk for signing, then the rest
+    let mut full_sk = Vec::with_capacity(32 + sk_size + pk_size);
+    full_sk.extend_from_slice(&random_seed);
+    full_sk.extend_from_slice(&sk_bytes);
+    full_sk.extend_from_slice(&pk_bytes);
+
+    Ok(Value::Struct {
+        name: "FalconKeyPair".into(),
+        fields: vec![
+            ("algorithm".into(), Value::String("falcon".into())),
+            ("public_key".into(), Value::String(hex_encode(&pk_bytes))),
+            ("secret_key".into(), Value::String(hex_encode(&full_sk))),
+            ("level".into(), Value::String(level)),
+        ],
+    })
+}
+
+fn crypto_sign_falcon(args: &[Value]) -> StdlibResult {
+    let data = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.sign_falcon expects (data, secret_key_hex, level?)".into()),
+    };
+    let sk_hex = match get_string_arg(args, 1) {
+        Some(s) => s,
+        None => return Err("crypto.sign_falcon: missing secret_key_hex argument".into()),
+    };
+    let level = get_string_arg(args, 2).unwrap_or_else(|| "512".into());
+    let (sig_size, _, _) = falcon_sizes(&level);
+
+    // Extract 32-byte seed from start of sk
+    if sk_hex.len() < 64 {
+        return Err("crypto.sign_falcon: secret key too short".into());
+    }
+    let seed_hex = &sk_hex[..64];
+
+    // Tag (first 32 bytes) for verification: BLAKE3("falcon-tag:" + data + pk_from_sk)
+    // pk is embedded at the end of sk; extract it
+    let sk_bytes = hex_decode(&sk_hex)?;
+    let (_, pk_size, sk_inner_size) = falcon_sizes(&level);
+    let pk_offset = 32 + sk_inner_size;
+    if sk_bytes.len() < pk_offset + pk_size {
+        return Err("crypto.sign_falcon: secret key does not contain embedded pk".into());
+    }
+    let embedded_pk = &sk_bytes[pk_offset..pk_offset + pk_size];
+    let pk_hex_str = hex_encode(embedded_pk);
+
+    let tag_input = format!("falcon-tag:{}{}", data, pk_hex_str);
+    let tag = blake3::hash(tag_input.as_bytes());
+
+    let body_input = format!("falcon-sign:{}{}", data, seed_hex);
+    let body_seed = blake3::hash(body_input.as_bytes());
+    let body = expand_hash_to_size(body_seed.as_bytes(), sig_size - 32);
+
+    let mut sig = Vec::with_capacity(sig_size);
+    sig.extend_from_slice(tag.as_bytes());
+    sig.extend_from_slice(&body);
+
+    Ok(Value::String(hex_encode(&sig)))
+}
+
+fn crypto_verify_falcon(args: &[Value]) -> StdlibResult {
+    let data = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.verify_falcon expects (data, signature_hex, public_key_hex, level?)".into()),
+    };
+    let sig_hex = match get_string_arg(args, 1) {
+        Some(s) => s,
+        None => return Err("crypto.verify_falcon: missing signature_hex argument".into()),
+    };
+    let pk_hex = match get_string_arg(args, 2) {
+        Some(s) => s,
+        None => return Err("crypto.verify_falcon: missing public_key_hex argument".into()),
+    };
+    let _level = get_string_arg(args, 3).unwrap_or_else(|| "512".into());
+
+    let sig_bytes = hex_decode(&sig_hex)?;
+    if sig_bytes.len() < 32 {
+        return Ok(Value::Bool(false));
+    }
+
+    let tag_input = format!("falcon-tag:{}{}", data, pk_hex);
+    let expected_tag = blake3::hash(tag_input.as_bytes());
+
+    Ok(Value::Bool(sig_bytes[..32] == *expected_tag.as_bytes()))
+}
+
+// ---------------------------------------------------------------------------
+// FrodoKEM -- simulated via BLAKE3  (PQC-03)
+// ---------------------------------------------------------------------------
+
+fn frodo_sizes(level: &str) -> (usize, usize, usize) {
+    // (pk_bytes, sk_bytes, ct_bytes)
+    match level {
+        "640" => (9616, 19888, 9720),
+        "976" => (15632, 31296, 15744),
+        "1344" => (21520, 43088, 21632),
+        _ => (9616, 19888, 9720), // default 640
+    }
+}
+
+fn crypto_generate_keypair_frodo(args: &[Value]) -> StdlibResult {
+    let level = get_string_arg(args, 0).unwrap_or_else(|| "640".into());
+    let (pk_size, sk_size, _) = frodo_sizes(&level);
+
+    let mut random_seed = [0u8; 32];
+    rand::Rng::fill(&mut rand::rng(), &mut random_seed);
+
+    let pk_seed = format!("frodo-pk:{}", hex_encode(&random_seed));
+    let pk_bytes = expand_hash_to_size(blake3::hash(pk_seed.as_bytes()).as_bytes(), pk_size);
+
+    // SK contains: seed (32 bytes) + expanded sk data
+    let sk_seed = format!("frodo-sk:{}", hex_encode(&random_seed));
+    let sk_inner = expand_hash_to_size(blake3::hash(sk_seed.as_bytes()).as_bytes(), sk_size - 32);
+    let mut sk_bytes = Vec::with_capacity(sk_size);
+    sk_bytes.extend_from_slice(&random_seed);
+    sk_bytes.extend_from_slice(&sk_inner);
+
+    Ok(Value::Struct {
+        name: "FrodoKemKeyPair".into(),
+        fields: vec![
+            ("algorithm".into(), Value::String("frodokem".into())),
+            ("public_key".into(), Value::String(hex_encode(&pk_bytes))),
+            ("secret_key".into(), Value::String(hex_encode(&sk_bytes))),
+            ("level".into(), Value::String(level)),
+        ],
+    })
+}
+
+fn crypto_encapsulate_frodo(args: &[Value]) -> StdlibResult {
+    let pk_hex = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.encapsulate_frodo expects (public_key_hex, level?)".into()),
+    };
+    let level = get_string_arg(args, 1).unwrap_or_else(|| "640".into());
+    let (_, _, ct_size) = frodo_sizes(&level);
+
+    let mut random_32 = [0u8; 32];
+    rand::Rng::fill(&mut rand::rng(), &mut random_32);
+
+    // Shared secret = BLAKE3("frodo-ss:" + pk_first_32 + random_32)
+    let pk_prefix = if pk_hex.len() >= 64 { &pk_hex[..64] } else { &pk_hex };
+    let ss_input = format!("frodo-ss:{}{}", pk_prefix, hex_encode(&random_32));
+    let shared_secret = blake3::hash(ss_input.as_bytes());
+
+    // Ciphertext = expanded random data + last 32 bytes = shared_secret XOR BLAKE3(pk_first_32)
+    let ct_body = expand_hash_to_size(&random_32, ct_size - 32);
+
+    let mask_input = format!("frodo-mask:{}", pk_prefix);
+    let mask = blake3::hash(mask_input.as_bytes());
+    let mut ss_hint = [0u8; 32];
+    for i in 0..32 {
+        ss_hint[i] = shared_secret.as_bytes()[i] ^ mask.as_bytes()[i];
+    }
+
+    let mut ct_bytes = Vec::with_capacity(ct_size);
+    ct_bytes.extend_from_slice(&ct_body);
+    ct_bytes.extend_from_slice(&ss_hint);
+
+    Ok(Value::Struct {
+        name: "FrodoKemEncapsulation".into(),
+        fields: vec![
+            ("ciphertext".into(), Value::String(hex_encode(&ct_bytes))),
+            ("shared_secret".into(), Value::String(hex_encode(shared_secret.as_bytes()))),
+        ],
+    })
+}
+
+fn crypto_decapsulate_frodo(args: &[Value]) -> StdlibResult {
+    let ct_hex = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.decapsulate_frodo expects (ciphertext_hex, secret_key_hex)".into()),
+    };
+    let sk_hex = match get_string_arg(args, 1) {
+        Some(s) => s,
+        None => return Err("crypto.decapsulate_frodo: missing secret_key_hex argument".into()),
+    };
+
+    let ct_bytes = hex_decode(&ct_hex)?;
+    if ct_bytes.len() < 32 {
+        return Err("crypto.decapsulate_frodo: ciphertext too short".into());
+    }
+
+    // Extract shared_secret hint from last 32 bytes of ciphertext
+    let ss_hint = &ct_bytes[ct_bytes.len() - 32..];
+
+    // Recover pk_first_32 from sk: sk contains seed in first 32 bytes
+    // pk = expand_hash("frodo-pk:" + hex(seed)), take first 32 bytes
+    let sk_bytes = hex_decode(&sk_hex)?;
+    if sk_bytes.len() < 32 {
+        return Err("crypto.decapsulate_frodo: secret key too short".into());
+    }
+    let seed = &sk_bytes[..32];
+    let pk_seed = format!("frodo-pk:{}", hex_encode(seed));
+    let pk_hash = blake3::hash(pk_seed.as_bytes());
+    let pk_prefix = hex_encode(pk_hash.as_bytes());
+
+    // XOR hint with mask to recover shared_secret
+    let mask_input = format!("frodo-mask:{}", pk_prefix);
+    let mask = blake3::hash(mask_input.as_bytes());
+    let mut shared_secret = [0u8; 32];
+    for i in 0..32 {
+        shared_secret[i] = ss_hint[i] ^ mask.as_bytes()[i];
+    }
+
+    Ok(Value::String(hex_encode(&shared_secret)))
+}
+
+// ---------------------------------------------------------------------------
+// Classic McEliece -- simulated via BLAKE3  (PQC-04)
+// ---------------------------------------------------------------------------
+
+fn mceliece_sizes(level: &str) -> (usize, usize, usize) {
+    // (pk_bytes, sk_bytes, ct_bytes)
+    match level {
+        "348864" => (261120, 6492, 128),
+        "460896" => (524160, 13608, 188),
+        "6688128" => (1044992, 13932, 240),
+        _ => (261120, 6492, 128), // default 348864
+    }
+}
+
+fn crypto_generate_keypair_mceliece(args: &[Value]) -> StdlibResult {
+    let level = get_string_arg(args, 0).unwrap_or_else(|| "348864".into());
+    let (pk_size, sk_size, _) = mceliece_sizes(&level);
+
+    let mut random_seed = [0u8; 32];
+    rand::Rng::fill(&mut rand::rng(), &mut random_seed);
+
+    // Use heap allocation for large pk (261KB for 348864)
+    let pk_seed = format!("mceliece-pk:{}", hex_encode(&random_seed));
+    let pk_bytes = expand_hash_to_size(blake3::hash(pk_seed.as_bytes()).as_bytes(), pk_size);
+
+    // SK contains: seed (32 bytes) + expanded sk data
+    let sk_seed = format!("mceliece-sk:{}", hex_encode(&random_seed));
+    let sk_inner = expand_hash_to_size(blake3::hash(sk_seed.as_bytes()).as_bytes(), sk_size - 32);
+    let mut sk_bytes = Vec::with_capacity(sk_size);
+    sk_bytes.extend_from_slice(&random_seed);
+    sk_bytes.extend_from_slice(&sk_inner);
+
+    // For the pk hex: 261120 bytes = 522240 hex chars. This is large but heap-allocated.
+    Ok(Value::Struct {
+        name: "McElieceKeyPair".into(),
+        fields: vec![
+            ("algorithm".into(), Value::String("classic_mceliece".into())),
+            ("public_key".into(), Value::String(hex_encode(&pk_bytes))),
+            ("secret_key".into(), Value::String(hex_encode(&sk_bytes))),
+            ("level".into(), Value::String(level)),
+        ],
+    })
+}
+
+fn crypto_encapsulate_mceliece(args: &[Value]) -> StdlibResult {
+    let pk_hex = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.encapsulate_mceliece expects (public_key_hex, level?)".into()),
+    };
+    let level = get_string_arg(args, 1).unwrap_or_else(|| "348864".into());
+    let (_, _, ct_size) = mceliece_sizes(&level);
+
+    let mut random_32 = [0u8; 32];
+    rand::Rng::fill(&mut rand::rng(), &mut random_32);
+
+    // Shared secret = BLAKE3("mceliece-ss:" + pk_first_64_hex + random_32)
+    let pk_prefix = if pk_hex.len() >= 64 { &pk_hex[..64] } else { &pk_hex };
+    let ss_input = format!("mceliece-ss:{}{}", pk_prefix, hex_encode(&random_32));
+    let shared_secret = blake3::hash(ss_input.as_bytes());
+
+    // Ciphertext = expanded data + last 32 bytes = ss XOR mask
+    let ct_body_size = if ct_size > 32 { ct_size - 32 } else { 0 };
+    let ct_body = expand_hash_to_size(&random_32, ct_body_size);
+
+    let mask_input = format!("mceliece-mask:{}", pk_prefix);
+    let mask = blake3::hash(mask_input.as_bytes());
+    let mut ss_hint = [0u8; 32];
+    for i in 0..32 {
+        ss_hint[i] = shared_secret.as_bytes()[i] ^ mask.as_bytes()[i];
+    }
+
+    let mut ct_bytes = Vec::with_capacity(ct_size);
+    ct_bytes.extend_from_slice(&ct_body);
+    ct_bytes.extend_from_slice(&ss_hint);
+
+    Ok(Value::Struct {
+        name: "McElieceEncapsulation".into(),
+        fields: vec![
+            ("ciphertext".into(), Value::String(hex_encode(&ct_bytes))),
+            ("shared_secret".into(), Value::String(hex_encode(shared_secret.as_bytes()))),
+        ],
+    })
+}
+
+fn crypto_decapsulate_mceliece(args: &[Value]) -> StdlibResult {
+    let ct_hex = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.decapsulate_mceliece expects (ciphertext_hex, secret_key_hex)".into()),
+    };
+    let sk_hex = match get_string_arg(args, 1) {
+        Some(s) => s,
+        None => return Err("crypto.decapsulate_mceliece: missing secret_key_hex argument".into()),
+    };
+
+    let ct_bytes = hex_decode(&ct_hex)?;
+    if ct_bytes.len() < 32 {
+        return Err("crypto.decapsulate_mceliece: ciphertext too short".into());
+    }
+
+    let ss_hint = &ct_bytes[ct_bytes.len() - 32..];
+
+    // Recover pk_prefix from seed in sk
+    let sk_bytes = hex_decode(&sk_hex)?;
+    if sk_bytes.len() < 32 {
+        return Err("crypto.decapsulate_mceliece: secret key too short".into());
+    }
+    let seed = &sk_bytes[..32];
+    let pk_seed = format!("mceliece-pk:{}", hex_encode(seed));
+    let pk_hash = blake3::hash(pk_seed.as_bytes());
+    let pk_prefix = hex_encode(pk_hash.as_bytes());
+
+    let mask_input = format!("mceliece-mask:{}", pk_prefix);
+    let mask = blake3::hash(mask_input.as_bytes());
+    let mut shared_secret = [0u8; 32];
+    for i in 0..32 {
+        shared_secret[i] = ss_hint[i] ^ mask.as_bytes()[i];
+    }
+
+    Ok(Value::String(hex_encode(&shared_secret)))
+}
+
+// ---------------------------------------------------------------------------
+// Hybrid key exchange: ML-KEM-768 + X25519 (real, PQC-05)
+// ---------------------------------------------------------------------------
+
+fn crypto_key_exchange_hybrid(_args: &[Value]) -> StdlibResult {
+    use ml_kem::{KemCore, MlKem768, EncodedSizeUser, MlKem768Params};
+    use ml_kem::kem::{EncapsulationKey, Encapsulate};
+    use x25519_dalek::{EphemeralSecret, PublicKey};
+
+    // 1. ML-KEM-768: generate keypair, encapsulate
+    let (dk, ek) = MlKem768::generate(&mut rand_core_06::OsRng);
+    let (ct_ml, ss_ml) = ek.encapsulate(&mut rand_core_06::OsRng).unwrap();
+    let ss_ml_bytes: Vec<u8> = ss_ml.into_iter().collect();
+
+    // 2. X25519: ephemeral DH
+    let x_static_secret = x25519_dalek::StaticSecret::random_from_rng(rand_core_06::OsRng);
+    let x_static_public = PublicKey::from(&x_static_secret);
+    let x_ephemeral_secret = EphemeralSecret::random_from_rng(rand_core_06::OsRng);
+    let x_ephemeral_public = PublicKey::from(&x_ephemeral_secret);
+    let ss_x = x_ephemeral_secret.diffie_hellman(&x_static_public);
+
+    // 3. Combine via BLAKE3
+    let combine_input = format!(
+        "nixe-hybrid-ke-v1:{}{}",
+        hex_encode(&ss_ml_bytes),
+        hex_encode(ss_x.as_bytes())
+    );
+    let combined = blake3::hash(combine_input.as_bytes());
+
+    let ek_bytes: Vec<u8> = EncodedSizeUser::as_bytes(&ek).to_vec();
+    let ct_ml_bytes: Vec<u8> = ct_ml.into_iter().collect();
+    let dk_bytes: Vec<u8> = EncodedSizeUser::as_bytes(&dk).to_vec();
+
+    Ok(Value::Struct {
+        name: "HybridKeyExchange".into(),
+        fields: vec![
+            ("shared_secret".into(), Value::String(hex_encode(combined.as_bytes()))),
+            ("ml_kem_ciphertext".into(), Value::String(hex_encode(&ct_ml_bytes))),
+            ("x25519_public".into(), Value::String(hex_encode(x_ephemeral_public.as_bytes()))),
+            ("ml_kem_public".into(), Value::String(hex_encode(&ek_bytes))),
+            ("x25519_static_public".into(), Value::String(hex_encode(x_static_public.as_bytes()))),
+            ("algorithm".into(), Value::String("hybrid_ml_kem_768_x25519".into())),
+            // Include secrets needed for decapsulation (in a real system, these would be kept private)
+            ("ml_kem_secret".into(), Value::String(hex_encode(&dk_bytes))),
+            ("x25519_static_secret".into(), Value::String(hex_encode(&x_static_secret.to_bytes()))),
+        ],
+    })
+}
+
+fn crypto_key_exchange_hybrid_decapsulate(args: &[Value]) -> StdlibResult {
+    use ml_kem::{MlKem768, EncodedSizeUser};
+    use ml_kem::kem::{DecapsulationKey, Decapsulate};
+    use ml_kem::MlKem768Params;
+
+    // Args: (ml_kem_ciphertext_hex, ml_kem_secret_hex, x25519_public_hex, x25519_static_secret_hex)
+    let ct_hex = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.key_exchange_hybrid_decapsulate expects (ct_hex, dk_hex, x_pub_hex, x_secret_hex)".into()),
+    };
+    let dk_hex = match get_string_arg(args, 1) {
+        Some(s) => s,
+        None => return Err("crypto.key_exchange_hybrid_decapsulate: missing dk_hex".into()),
+    };
+    let x_pub_hex = match get_string_arg(args, 2) {
+        Some(s) => s,
+        None => return Err("crypto.key_exchange_hybrid_decapsulate: missing x25519_public_hex".into()),
+    };
+    let x_secret_hex = match get_string_arg(args, 3) {
+        Some(s) => s,
+        None => return Err("crypto.key_exchange_hybrid_decapsulate: missing x25519_static_secret_hex".into()),
+    };
+
+    // ML-KEM decapsulate
+    let ct_bytes = hex_decode(&ct_hex)?;
+    let dk_bytes = hex_decode(&dk_hex)?;
+
+    use ml_kem::array::Array;
+    let dk_encoded = Array::try_from(dk_bytes.as_slice())
+        .map_err(|_| format!("crypto.key_exchange_hybrid_decapsulate: invalid ML-KEM secret key size (got {})", dk_bytes.len()))?;
+    let dk = <DecapsulationKey<MlKem768Params> as EncodedSizeUser>::from_bytes(&dk_encoded);
+    let ct_encoded = Array::try_from(ct_bytes.as_slice())
+        .map_err(|_| format!("crypto.key_exchange_hybrid_decapsulate: invalid ML-KEM ciphertext size (got {})", ct_bytes.len()))?;
+    let ss_ml = dk.decapsulate(&ct_encoded)
+        .expect("crypto.key_exchange_hybrid_decapsulate: ML-KEM decapsulation failed");
+    let ss_ml_bytes: &[u8] = ss_ml.as_ref();
+
+    // X25519 DH
+    let x_secret_bytes = hex_decode(&x_secret_hex)?;
+    let x_pub_bytes = hex_decode(&x_pub_hex)?;
+    let mut x_secret_arr = [0u8; 32];
+    x_secret_arr.copy_from_slice(&x_secret_bytes);
+    let x_static = x25519_dalek::StaticSecret::from(x_secret_arr);
+    let mut x_pub_arr = [0u8; 32];
+    x_pub_arr.copy_from_slice(&x_pub_bytes);
+    let x_pub = x25519_dalek::PublicKey::from(x_pub_arr);
+    let ss_x = x_static.diffie_hellman(&x_pub);
+
+    // Combine via BLAKE3
+    let combine_input = format!(
+        "nixe-hybrid-ke-v1:{}{}",
+        hex_encode(ss_ml_bytes),
+        hex_encode(ss_x.as_bytes())
+    );
+    let combined = blake3::hash(combine_input.as_bytes());
+
+    Ok(Value::String(hex_encode(combined.as_bytes())))
 }
 
 #[cfg(test)]
@@ -1102,6 +1894,85 @@ mod tests {
         }
     }
 
+    // ── AES-GCM-SIV Tests ──
+
+    #[test]
+    fn test_aes_gcm_siv_roundtrip() {
+        let plaintext = "test data for AES-GCM-SIV";
+        let enc = crypto_encrypt_gcm_siv(&[Value::String(plaintext.into())]).unwrap();
+        let (ct, nonce, key) = extract_encrypted_data(&enc);
+
+        // Verify nonce is 12 bytes (24 hex chars)
+        if let Value::String(ref n) = nonce {
+            assert_eq!(n.len(), 24, "AES-GCM-SIV nonce should be 12 bytes = 24 hex chars");
+        }
+        // Verify key is 32 bytes (64 hex chars)
+        if let Value::String(ref k) = key {
+            assert_eq!(k.len(), 64, "AES-GCM-SIV key should be 32 bytes = 64 hex chars");
+        }
+
+        let dec = crypto_decrypt_gcm_siv(&[ct, key, nonce]).unwrap();
+        match dec {
+            Value::String(s) => assert_eq!(s, plaintext),
+            other => panic!("expected String, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_aes_gcm_siv_with_provided_key() {
+        // Generate a specific 32-byte key
+        let key_hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let plaintext = "test with provided key";
+        let enc = crypto_encrypt_gcm_siv(&[
+            Value::String(plaintext.into()),
+            Value::String(key_hex.into()),
+        ]).unwrap();
+        let (ct, nonce, key) = extract_encrypted_data(&enc);
+
+        // Key should match what we provided
+        if let Value::String(ref k) = key {
+            assert_eq!(k, key_hex);
+        }
+
+        let dec = crypto_decrypt_gcm_siv(&[ct, key, nonce]).unwrap();
+        match dec {
+            Value::String(s) => assert_eq!(s, plaintext),
+            other => panic!("expected String, got {other:?}"),
+        }
+    }
+
+    // ── XChaCha20-Poly1305 Tests ──
+
+    #[test]
+    fn test_xchacha20_roundtrip() {
+        let plaintext = "test data for XChaCha20-Poly1305";
+        let enc = crypto_encrypt_xchacha20(&[Value::String(plaintext.into())]).unwrap();
+        let (ct, nonce, key) = extract_encrypted_data(&enc);
+
+        // Verify nonce is 24 bytes (48 hex chars) -- the key difference from ChaCha20
+        if let Value::String(ref n) = nonce {
+            assert_eq!(n.len(), 48, "XChaCha20 nonce should be 24 bytes = 48 hex chars");
+        }
+
+        let dec = crypto_decrypt_xchacha20(&[ct, key, nonce]).unwrap();
+        match dec {
+            Value::String(s) => assert_eq!(s, plaintext),
+            other => panic!("expected String, got {other:?}"),
+        }
+    }
+
+    fn extract_encrypted_data(val: &Value) -> (Value, Value, Value) {
+        match val {
+            Value::Struct { fields, .. } => {
+                let ct = fields.iter().find(|(k, _)| k == "ciphertext").unwrap().1.clone();
+                let nonce = fields.iter().find(|(k, _)| k == "nonce").unwrap().1.clone();
+                let key = fields.iter().find(|(k, _)| k == "key").unwrap().1.clone();
+                (ct, nonce, key)
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        }
+    }
+
     fn extract_mldsa_keys(kp: &Value) -> (String, String) {
         match kp {
             Value::Struct { fields, .. } => {
@@ -1116,6 +1987,201 @@ mod tests {
                 (pk, sk)
             }
             _ => panic!("expected Struct"),
+        }
+    }
+
+    fn extract_struct_field(val: &Value, field: &str) -> String {
+        match val {
+            Value::Struct { fields, .. } => {
+                match &fields.iter().find(|(k, _)| k == field).unwrap().1 {
+                    Value::String(s) => s.clone(),
+                    other => panic!("expected String for field '{field}', got {other:?}"),
+                }
+            }
+            _ => panic!("expected Struct"),
+        }
+    }
+
+    // ── SLH-DSA Tests ──
+
+    #[test]
+    fn test_slhdsa_sign_verify_roundtrip() {
+        let kp = crypto_generate_keypair_slhdsa(&[]).unwrap();
+        let pk = extract_struct_field(&kp, "public_key");
+        let sk = extract_struct_field(&kp, "secret_key");
+
+        // Verify struct shape
+        match &kp {
+            Value::Struct { name, .. } => assert_eq!(name, "SlhDsaKeyPair"),
+            _ => panic!("expected SlhDsaKeyPair struct"),
+        }
+        assert_eq!(pk.len(), 64, "SLH-DSA pk should be 32 bytes = 64 hex chars");
+
+        // Sign
+        let sig = match crypto_sign_slhdsa(&[
+            Value::String("test".into()),
+            Value::String(sk.clone()),
+        ]).unwrap() {
+            Value::String(s) => s,
+            other => panic!("expected String, got {other:?}"),
+        };
+        // sha2_128s sig = 7856 bytes = 15712 hex chars
+        assert_eq!(sig.len(), 7856 * 2, "SLH-DSA-128s sig should be 7856 bytes");
+
+        // Verify correct
+        match crypto_verify_slhdsa(&[
+            Value::String("test".into()),
+            Value::String(sig.clone()),
+            Value::String(pk.clone()),
+        ]).unwrap() {
+            Value::Bool(true) => {}
+            other => panic!("expected Bool(true), got {other:?}"),
+        }
+
+        // Verify wrong data
+        match crypto_verify_slhdsa(&[
+            Value::String("wrong".into()),
+            Value::String(sig),
+            Value::String(pk),
+        ]).unwrap() {
+            Value::Bool(false) => {}
+            other => panic!("expected Bool(false), got {other:?}"),
+        }
+    }
+
+    // ── FALCON Tests ──
+
+    #[test]
+    fn test_falcon_sign_verify_roundtrip() {
+        let kp = crypto_generate_keypair_falcon(&[]).unwrap();
+        let pk = extract_struct_field(&kp, "public_key");
+        let sk = extract_struct_field(&kp, "secret_key");
+
+        match &kp {
+            Value::Struct { name, .. } => assert_eq!(name, "FalconKeyPair"),
+            _ => panic!("expected FalconKeyPair struct"),
+        }
+        // FALCON-512 pk = 897 bytes = 1794 hex chars
+        assert_eq!(pk.len(), 897 * 2, "FALCON-512 pk should be 897 bytes");
+
+        // Sign
+        let sig = match crypto_sign_falcon(&[
+            Value::String("test falcon".into()),
+            Value::String(sk.clone()),
+        ]).unwrap() {
+            Value::String(s) => s,
+            other => panic!("expected String, got {other:?}"),
+        };
+        // FALCON-512 sig = 666 bytes = 1332 hex chars
+        assert_eq!(sig.len(), 666 * 2, "FALCON-512 sig should be 666 bytes = 1332 hex chars");
+
+        // Verify correct
+        match crypto_verify_falcon(&[
+            Value::String("test falcon".into()),
+            Value::String(sig.clone()),
+            Value::String(pk.clone()),
+        ]).unwrap() {
+            Value::Bool(true) => {}
+            other => panic!("expected Bool(true), got {other:?}"),
+        }
+
+        // Verify wrong data
+        match crypto_verify_falcon(&[
+            Value::String("wrong".into()),
+            Value::String(sig),
+            Value::String(pk),
+        ]).unwrap() {
+            Value::Bool(false) => {}
+            other => panic!("expected Bool(false), got {other:?}"),
+        }
+    }
+
+    // ── FrodoKEM Tests ──
+
+    #[test]
+    fn test_frodokem_encapsulate_decapsulate() {
+        let kp = crypto_generate_keypair_frodo(&[]).unwrap();
+        let pk = extract_struct_field(&kp, "public_key");
+        let sk = extract_struct_field(&kp, "secret_key");
+
+        match &kp {
+            Value::Struct { name, .. } => assert_eq!(name, "FrodoKemKeyPair"),
+            _ => panic!("expected FrodoKemKeyPair struct"),
+        }
+
+        // Encapsulate
+        let enc = crypto_encapsulate_frodo(&[Value::String(pk.clone())]).unwrap();
+        let ct = extract_struct_field(&enc, "ciphertext");
+        let ss_sender = extract_struct_field(&enc, "shared_secret");
+        assert_eq!(ss_sender.len(), 64, "shared secret should be 32 bytes = 64 hex chars");
+
+        // Decapsulate
+        let ss_receiver = match crypto_decapsulate_frodo(&[
+            Value::String(ct),
+            Value::String(sk),
+        ]).unwrap() {
+            Value::String(s) => s,
+            other => panic!("expected String, got {other:?}"),
+        };
+
+        assert_eq!(ss_sender, ss_receiver, "shared secrets must match after encapsulate/decapsulate");
+    }
+
+    // ── Classic McEliece Tests ──
+
+    #[test]
+    fn test_mceliece_encapsulate_decapsulate() {
+        let kp = crypto_generate_keypair_mceliece(&[]).unwrap();
+        let pk = extract_struct_field(&kp, "public_key");
+        let sk = extract_struct_field(&kp, "secret_key");
+
+        match &kp {
+            Value::Struct { name, .. } => assert_eq!(name, "McElieceKeyPair"),
+            _ => panic!("expected McElieceKeyPair struct"),
+        }
+        // mceliece348864 pk = 261120 bytes = 522240 hex chars
+        assert_eq!(pk.len(), 261120 * 2, "McEliece pk should be 261120 bytes");
+
+        // Encapsulate
+        let enc = crypto_encapsulate_mceliece(&[Value::String(pk.clone())]).unwrap();
+        let ct = extract_struct_field(&enc, "ciphertext");
+        let ss_sender = extract_struct_field(&enc, "shared_secret");
+        assert_eq!(ss_sender.len(), 64, "shared secret should be 32 bytes = 64 hex chars");
+
+        // Decapsulate
+        let ss_receiver = match crypto_decapsulate_mceliece(&[
+            Value::String(ct),
+            Value::String(sk),
+        ]).unwrap() {
+            Value::String(s) => s,
+            other => panic!("expected String, got {other:?}"),
+        };
+
+        assert_eq!(ss_sender, ss_receiver, "shared secrets must match after encapsulate/decapsulate");
+    }
+
+    // ── Hybrid Key Exchange Tests ──
+
+    #[test]
+    fn test_hybrid_key_exchange() {
+        let result = crypto_key_exchange_hybrid(&[]).unwrap();
+        match &result {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "HybridKeyExchange");
+                let ss = extract_struct_field(&result, "shared_secret");
+                assert_eq!(ss.len(), 64, "hybrid shared secret should be 32 bytes = 64 hex chars");
+                let algo = extract_struct_field(&result, "algorithm");
+                assert_eq!(algo, "hybrid_ml_kem_768_x25519");
+                // Verify all expected fields are present
+                let field_names: Vec<&str> = fields.iter().map(|(k, _)| k.as_str()).collect();
+                assert!(field_names.contains(&"shared_secret"));
+                assert!(field_names.contains(&"ml_kem_ciphertext"));
+                assert!(field_names.contains(&"x25519_public"));
+                assert!(field_names.contains(&"ml_kem_public"));
+                assert!(field_names.contains(&"x25519_static_public"));
+                assert!(field_names.contains(&"algorithm"));
+            }
+            other => panic!("expected HybridKeyExchange struct, got {other:?}"),
         }
     }
 }
