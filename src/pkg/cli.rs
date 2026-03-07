@@ -444,22 +444,45 @@ pub fn auto_install_workspace_aware(source_file: &Path, registry_path: &Path) ->
         let registry = LocalRegistry::open(registry_path.to_path_buf(), cache.clone());
         let resolved = crate::pkg::workspace::resolve_workspace(&ws, &registry)?;
 
-        // Generate shared lockfile at workspace root
-        let content_hashes = HashMap::new(); // workspace members don't have registry hashes
+        // Separate workspace members from external deps
+        let member_names: std::collections::HashSet<String> = ws.members.iter()
+            .map(|m| m.manifest.name.clone())
+            .collect();
+
+        // Generate shared lockfile at workspace root (external deps only)
+        let external_resolved: HashMap<String, semver::Version> = resolved.iter()
+            .filter(|(name, _)| !member_names.contains(*name))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+
+        let content_hashes = HashMap::new();
         let lockfile = crate::pkg::workspace::generate_workspace_lockfile(
-            &ws, &resolved, &registry, &content_hashes,
+            &ws, &external_resolved, &registry, &content_hashes,
         );
         crate::pkg::lockfile::write_lockfile(&lockfile, &ws_root.join("nixe.lock"))?;
 
-        // Fetch external deps and link
-        for (name, version) in &resolved {
-            // Skip workspace members (they're local)
-            if ws.members.iter().any(|m| m.manifest.name == *name) {
-                continue;
-            }
+        // Fetch and link only external deps
+        for (name, version) in &external_resolved {
             let _ = registry.fetch_package(name, version);
         }
-        cache.link_all(&lockfile, &ws_root)?;
+        if !external_resolved.is_empty() {
+            cache.link_all(&lockfile, &ws_root)?;
+        }
+
+        // Create symlinks for workspace members in nixe_modules/
+        let modules_dir = ws_root.join("nixe_modules");
+        if !ws.members.is_empty() {
+            fs::create_dir_all(&modules_dir).ok();
+            for member in &ws.members {
+                let link_path = modules_dir.join(&member.manifest.name);
+                if !link_path.exists() {
+                    #[cfg(unix)]
+                    { let _ = std::os::unix::fs::symlink(&member.path, &link_path); }
+                    #[cfg(windows)]
+                    { let _ = std::os::windows::fs::symlink_dir(&member.path, &link_path); }
+                }
+            }
+        }
 
         let dep_count = resolved.len();
         eprintln!(
