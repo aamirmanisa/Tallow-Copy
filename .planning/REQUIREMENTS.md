@@ -150,11 +150,11 @@ Requirements for v0.4 release. 325 features across 37 domains. Each maps to road
 
 ### Key Infrastructure (KINF)
 
-- [ ] **KINF-01**: HSM integration via PKCS#11 -- key operations never leave hardware
-- [ ] **KINF-02**: Key wrapping (AES-KW / AES-KWP) -- NIST SP 800-38F compliant
-- [ ] **KINF-03**: HKDF key derivation -- RFC 5869 extract-and-expand
-- [ ] **KINF-04**: X.509 certificate operations -- generate, verify chain, check revocation
-- [ ] **KINF-05**: PASETO v4 tokens -- secure JWT alternative with versioned protocols
+- [x] **KINF-01**: HSM integration via PKCS#11 -- key operations never leave hardware
+- [x] **KINF-02**: Key wrapping (AES-KW / AES-KWP) -- NIST SP 800-38F compliant
+- [x] **KINF-03**: HKDF key derivation -- RFC 5869 extract-and-expand
+- [x] **KINF-04**: X.509 certificate operations -- generate, verify chain, check revocation
+- [x] **KINF-05**: PASETO v4 tokens -- secure JWT alternative with versioned protocols
 
 ### Privacy-Enhancing Cryptography (PCRYP)
 

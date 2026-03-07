@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v0.4
 milestone_name: Security Intelligence Platform
 status: in-progress
-stopped_at: Completed 29-02-PLAN.md (symmetric crypto extensions)
-last_updated: "2026-03-07T17:37:30Z"
-last_activity: 2026-03-07 -- Phase 29 Plan 02 complete (symmetric crypto extensions)
+stopped_at: Completed 29-03-PLAN.md (key infrastructure)
+last_updated: "2026-03-07T17:50:23Z"
+last_activity: 2026-03-07 -- Phase 29 Plan 03 complete (key infrastructure)
 progress:
   total_phases: 30
   completed_phases: 12
   total_plans: 43
-  completed_plans: 41
+  completed_plans: 42
   percent: 100
 ---
 
@@ -27,9 +27,9 @@ See: .planning/PROJECT.md (updated 2026-03-05)
 
 Milestone: v0.4 Security Intelligence Platform
 Phase: 29 of 47 (Core Cryptography Suite)
-Plan: 2 of 3 complete
-Status: in-progress
-Last activity: 2026-03-07 -- Phase 29 Plan 02 complete (symmetric crypto extensions)
+Plan: 3 of 3 complete
+Status: phase-complete
+Last activity: 2026-03-07 -- Phase 29 Plan 03 complete (key infrastructure)
 
 Progress: [██████████] 100%
 
@@ -166,6 +166,7 @@ Phase 26 decisions:
 - [Phase 29]: SLH-DSA/FALCON use tag-based verification; FrodoKEM/McEliece use XOR-masked shared secret hint; hybrid KE domain prefix nixe-hybrid-ke-v1
 - [Phase 29]: AES-GCM-SIV real via aes-gcm-siv 0.11; XChaCha20-Poly1305 real via existing chacha20poly1305 (24-byte nonce)
 - [Phase 29]: AEGIS simulated via AES-GCM (correct API shape); SipHash real via std::hash::SipHasher; Poly1305/KMAC/TupleHash/ParallelHash simulated via domain-separated BLAKE3
+- [Phase 29]: HKDF real via hkdf 0.12; AES-KW real via aes-kw 0.2 with KEK-size dispatch (16/24/32 bytes); HSM/Cert/PASETO simulated via BLAKE3
 
 ### Roadmap Evolution
 
@@ -197,6 +198,6 @@ Phase 24 decisions:
 
 ## Session Continuity
 
-Last session: 2026-03-07T17:37:30Z
-Stopped at: Completed 29-02-PLAN.md (symmetric crypto extensions)
+Last session: 2026-03-07T17:50:23Z
+Stopped at: Completed 29-03-PLAN.md (key infrastructure)
 Resume file: None
