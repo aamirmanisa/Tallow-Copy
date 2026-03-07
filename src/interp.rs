@@ -1290,6 +1290,8 @@ impl Interpreter {
                     "ASNIntel" => Ok(Value::String("__module_ASNIntel__".to_string())),
                     "EmailIntel" => Ok(Value::String("__module_EmailIntel__".to_string())),
                     "ZkCircuit" => Ok(Value::String("__module_ZkCircuit__".to_string())),
+                    "MeshNode" => Ok(Value::String("__module_MeshNode__".to_string())),
+                    "Enclave" => Ok(Value::String("__module_Enclave__".to_string())),
                     _ => {
                         // Check local env first (before module namespaces, since
                         // lowercase names like "url", "log" can be user variables)
@@ -3060,6 +3062,114 @@ impl Interpreter {
                 } else {
                     return Err(RuntimeError::Error(
                         "ZkCircuit.verify() requires a ZkProof struct argument".to_string()
+                    ));
+                }
+            }
+            // ── Enclave.attest(fn_name) ──
+            "Enclave.attest" => {
+                let fn_name_val = positional.first().cloned().unwrap_or(Value::Nil);
+                let fn_name_str = fn_name_val.as_string();
+
+                // Simulated measurement: BLAKE3 hash of function name
+                let mrenclave = {
+                    let hash = blake3::hash(fn_name_str.as_bytes());
+                    hash.to_hex().to_string()
+                };
+
+                // Fixed simulated signer hash
+                let mrsigner = {
+                    let hash = blake3::hash(b"nixe-enclave-signer-v1");
+                    hash.to_hex().to_string()
+                };
+
+                // Report data: hash of function body (simulated)
+                let report_data = {
+                    let hash = blake3::hash(format!("body:{fn_name_str}").as_bytes());
+                    hash.to_hex().to_string()
+                };
+
+                // Timestamp: current epoch seconds
+                let timestamp = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs() as i128;
+
+                // Determine platform from @enclave annotation on the function
+                let platform = self.functions.get(&fn_name_str)
+                    .and_then(|f| {
+                        f.annotations.iter()
+                            .find(|a| a.name == "enclave")
+                            .and_then(|a| {
+                                a.args.first().and_then(|arg| {
+                                    match &arg.value.kind {
+                                        crate::ast::ExprKind::DotIdent(p) => Some(p.clone()),
+                                        _ => None,
+                                    }
+                                })
+                            })
+                    })
+                    .unwrap_or_else(|| "sgx".to_string());
+
+                // tcb_level from min_tcb annotation arg
+                let tcb_level = self.functions.get(&fn_name_str)
+                    .and_then(|f| {
+                        f.annotations.iter()
+                            .find(|a| a.name == "enclave")
+                            .and_then(|a| {
+                                a.args.iter()
+                                    .find(|arg| arg.name == "min_tcb")
+                                    .and_then(|arg| {
+                                        match &arg.value.kind {
+                                            crate::ast::ExprKind::StringLit(s) => Some(s.clone()),
+                                            _ => None,
+                                        }
+                                    })
+                            })
+                    })
+                    .unwrap_or_else(|| "latest".to_string());
+
+                return Ok(Value::Struct {
+                    name: "EnclaveQuote".to_string(),
+                    fields: vec![
+                        ("platform".to_string(), Value::String(platform)),
+                        ("mrenclave".to_string(), Value::String(mrenclave)),
+                        ("mrsigner".to_string(), Value::String(mrsigner)),
+                        ("report_data".to_string(), Value::String(report_data)),
+                        ("timestamp".to_string(), Value::Int(timestamp)),
+                        ("tcb_level".to_string(), Value::String(tcb_level)),
+                    ],
+                });
+            }
+            // ── Enclave.verify_quote(quote) ──
+            "Enclave.verify_quote" => {
+                let quote = positional.first().cloned().unwrap_or(Value::Nil);
+
+                if let Value::Struct { name, fields } = &quote {
+                    if name != "EnclaveQuote" {
+                        return Err(RuntimeError::Error(
+                            format!("Enclave.verify_quote() expects EnclaveQuote struct, got '{name}'")
+                        ));
+                    }
+
+                    // Verify mrenclave and mrsigner are non-empty hex strings
+                    let mrenclave = fields.iter()
+                        .find(|(k, _)| k == "mrenclave")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
+                    let mrsigner = fields.iter()
+                        .find(|(k, _)| k == "mrsigner")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
+
+                    let valid = !mrenclave.is_empty()
+                        && !mrsigner.is_empty()
+                        && mrenclave.chars().all(|c| c.is_ascii_hexdigit())
+                        && mrsigner.chars().all(|c| c.is_ascii_hexdigit());
+
+                    return Ok(Value::Bool(valid));
+                } else {
+                    return Err(RuntimeError::Error(
+                        "Enclave.verify_quote() requires an EnclaveQuote struct argument".to_string()
                     ));
                 }
             }
@@ -24731,5 +24841,90 @@ fn main() {
             "expected 1 peer, got: {:?}",
             interp.output
         );
+    }
+
+    // ── Enclave.attest / Enclave.verify_quote tests ──────────────────────
+
+    #[test]
+    fn test_enclave_attest_returns_quote() {
+        let src = r#"
+@enclave(platform: .sgx)
+fn secure_compute(x: i32) -> i32 {
+    x
+}
+
+fn main() {
+    let quote = Enclave.attest("secure_compute")
+    print(quote.platform)
+    let has_mr = len(quote.mrenclave) > 0
+    print(has_mr)
+    let has_signer = len(quote.mrsigner) > 0
+    print(has_signer)
+    print(quote.tcb_level)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "sgx", "platform should be sgx");
+        assert_eq!(output[1], "true", "mrenclave should be non-empty");
+        assert_eq!(output[2], "true", "mrsigner should be non-empty");
+        assert_eq!(output[3], "latest", "tcb_level should default to latest");
+    }
+
+    #[test]
+    fn test_enclave_verify_quote_valid() {
+        let src = r#"
+@enclave(platform: .tdx)
+fn trusted_fn() -> i32 {
+    42
+}
+
+fn main() {
+    let quote = Enclave.attest("trusted_fn")
+    let valid = Enclave.verify_quote(quote)
+    print(valid)
+    print(quote.platform)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "true", "verify_quote should return true for valid quote");
+        assert_eq!(output[1], "tdx", "platform should be tdx");
+    }
+
+    #[test]
+    fn test_enclave_quote_has_timestamp() {
+        let src = r#"
+@enclave(platform: .sev)
+fn compute() -> i32 {
+    1
+}
+
+fn main() {
+    let quote = Enclave.attest("compute")
+    let has_time = quote.timestamp > 0
+    print(has_time)
+    let has_report = len(quote.report_data) > 0
+    print(has_report)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "true", "timestamp should be > 0");
+        assert_eq!(output[1], "true", "report_data should be non-empty");
+    }
+
+    #[test]
+    fn test_enclave_verify_quote_rejects_wrong_type() {
+        let src = r#"
+fn main() {
+    let fake = "not a quote"
+    let valid = Enclave.verify_quote(fake)
+    print(valid)
+}
+"#;
+        let (tokens, lex_errors) = lexer::tokenize(src);
+        assert!(lex_errors.is_empty());
+        let program = Parser::parse(tokens).unwrap();
+        let mut interp = Interpreter::new();
+        let result = interp.run(&program);
+        assert!(result.is_err(), "verify_quote should reject non-struct argument");
     }
 }
