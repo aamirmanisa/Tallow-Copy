@@ -136,8 +136,14 @@ None.
 - Some OSINT API integrations require paid API keys (Shodan, VirusTotal)
 - Self-hosting (LANG-01) is the most complex single feature in v0.4
 
+Phase 24 decisions:
+- BTreeMap for struct_layouts in codegen (deterministic IR emission order)
+- CycloneDX 1.6 JSON for SBOM format (industry standard)
+- Centralized reproducible clang flags in build_deterministic_clang_args()
+- Custom nixe.lock parser in sbom.rs (decoupled from pkg::lockfile)
+
 ## Session Continuity
 
-Last session: 2026-03-06T23:03:26Z
-Stopped at: Completed 24-03-PLAN.md (Phase 24 complete)
+Last session: 2026-03-06T23:55:52Z
+Stopped at: Completed 24-01-PLAN.md (SBOM + reproducible builds)
 Resume file: None

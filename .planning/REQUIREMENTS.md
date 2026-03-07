@@ -13,8 +13,8 @@ Requirements for v0.4 release. 325 features across 37 domains. Each maps to road
 - [x] **HARDEN-02**: Shadow stack support via LLVM `-fsanitize=shadow-call-stack` or Intel CET for backward-edge CFI (return address protection)
 - [x] **HARDEN-03**: Stack canaries enabled via `-fstack-protector-strong` LLVM attribute on all functions
 - [x] **HARDEN-04**: W^X enforcement -- emitted code never marks memory pages as both writable and executable
-- [ ] **HARDEN-05**: `nixe sbom` generates CycloneDX or SPDX bill of materials listing all Rust crate dependencies and Nixe package dependencies
-- [ ] **HARDEN-06**: Reproducible builds -- same source + same nixe version produces byte-identical binary output
+- [x] **HARDEN-05**: `nixe sbom` generates CycloneDX or SPDX bill of materials listing all Rust crate dependencies and Nixe package dependencies
+- [x] **HARDEN-06**: Reproducible builds -- same source + same nixe version produces byte-identical binary output
 - [ ] **HARDEN-07**: Package signatures via Sigstore/cosign with SLSA provenance attestation on published packages
 
 ### Supply Chain & Audit (AUDIT)
