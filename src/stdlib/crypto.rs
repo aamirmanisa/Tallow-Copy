@@ -3131,5 +3131,232 @@ mod tests {
         ]);
         assert!(result.is_err(), "Unwrapping tampered key should fail integrity check");
     }
+
+    // ── HSM Tests (KINF-01) ──
+
+    #[test]
+    fn test_hsm_connect_and_sign() {
+        let session = crypto_hsm_connect(&[Value::Int(1)]).unwrap();
+        let session_id = match &session {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "HsmSession");
+                let status = fields.iter().find(|(k, _)| k == "status").unwrap();
+                match &status.1 { Value::String(s) => assert_eq!(s, "connected"), other => panic!("expected connected, got {other:?}") };
+                let provider = fields.iter().find(|(k, _)| k == "provider").unwrap();
+                match &provider.1 { Value::String(s) => assert_eq!(s, "simulated-pkcs11"), other => panic!("expected simulated-pkcs11, got {other:?}") };
+                match &fields.iter().find(|(k, _)| k == "session_id").unwrap().1 {
+                    Value::String(s) => s.clone(),
+                    other => panic!("expected String session_id, got {other:?}"),
+                }
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        };
+
+        // Sign data
+        let sig = crypto_hsm_sign(&[
+            Value::String(session_id),
+            Value::String("test data to sign".into()),
+        ]).unwrap();
+        let sig_hex = unwrap_string(sig);
+        assert_eq!(sig_hex.len(), 64, "HSM signature should be 32 bytes = 64 hex chars");
+    }
+
+    #[test]
+    fn test_hsm_list_keys() {
+        let session = crypto_hsm_connect(&[Value::String("slot-0".into())]).unwrap();
+        let session_id = match &session {
+            Value::Struct { fields, .. } => {
+                match &fields.iter().find(|(k, _)| k == "session_id").unwrap().1 {
+                    Value::String(s) => s.clone(),
+                    other => panic!("expected String, got {other:?}"),
+                }
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        };
+
+        let keys = crypto_hsm_list_keys(&[Value::String(session_id)]).unwrap();
+        match keys {
+            Value::Array(arr) => {
+                assert_eq!(arr.len(), 3, "HSM should list 3 keys");
+                // Check first key is a struct
+                match &arr[0] {
+                    Value::Struct { name, fields } => {
+                        assert_eq!(name, "HsmKey");
+                        assert!(fields.iter().any(|(k, _)| k == "id"));
+                        assert!(fields.iter().any(|(k, _)| k == "label"));
+                    }
+                    other => panic!("expected Struct, got {other:?}"),
+                }
+            }
+            other => panic!("expected Array, got {other:?}"),
+        }
+    }
+
+    // ── X.509 Certificate Tests (KINF-04) ──
+
+    #[test]
+    fn test_cert_generate() {
+        let cert = crypto_cert_generate(&[Value::String("example.com".into())]).unwrap();
+        match &cert {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "Certificate");
+                let pem = match &fields.iter().find(|(k, _)| k == "pem").unwrap().1 {
+                    Value::String(s) => s.clone(),
+                    other => panic!("expected String pem, got {other:?}"),
+                };
+                assert!(pem.starts_with("-----BEGIN CERTIFICATE-----\n"));
+                assert!(pem.ends_with("\n-----END CERTIFICATE-----"));
+
+                let subject = match &fields.iter().find(|(k, _)| k == "subject").unwrap().1 {
+                    Value::String(s) => s.clone(),
+                    other => panic!("expected String subject, got {other:?}"),
+                };
+                assert!(subject.contains("CN=example.com"));
+
+                let serial = match &fields.iter().find(|(k, _)| k == "serial").unwrap().1 {
+                    Value::String(s) => s.clone(),
+                    other => panic!("expected String serial, got {other:?}"),
+                };
+                assert!(!serial.is_empty());
+
+                let algo = match &fields.iter().find(|(k, _)| k == "algorithm").unwrap().1 {
+                    Value::String(s) => s.clone(),
+                    other => panic!("expected String algorithm, got {other:?}"),
+                };
+                assert_eq!(algo, "ML-DSA-65");
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_cert_verify_chain() {
+        let cert = crypto_cert_generate(&[Value::String("test.com".into())]).unwrap();
+        let pem = match &cert {
+            Value::Struct { fields, .. } => {
+                match &fields.iter().find(|(k, _)| k == "pem").unwrap().1 {
+                    Value::String(s) => s.clone(),
+                    other => panic!("expected String, got {other:?}"),
+                }
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        };
+
+        let verify = crypto_cert_verify_chain(&[Value::String(pem)]).unwrap();
+        match &verify {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "ChainVerification");
+                let valid = fields.iter().find(|(k, _)| k == "valid").unwrap();
+                match &valid.1 { Value::Bool(true) => {}, other => panic!("expected Bool(true), got {other:?}") };
+                let status = fields.iter().find(|(k, _)| k == "status").unwrap();
+                match &status.1 { Value::String(s) => assert_eq!(s, "ok"), other => panic!("expected ok, got {other:?}") };
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        }
+    }
+
+    // ── PASETO v4 Tests (KINF-05) ──
+
+    #[test]
+    fn test_paseto_v4_local_roundtrip() {
+        let payload = r#"{"sub":"user123","exp":"2026-12-31"}"#;
+        let token_result = crypto_paseto_v4_local(&[Value::String(payload.into())]).unwrap();
+
+        let (token_str, key_hex) = match &token_result {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "PasetoToken");
+                let token = match &fields.iter().find(|(k, _)| k == "token").unwrap().1 {
+                    Value::String(s) => s.clone(),
+                    other => panic!("expected String token, got {other:?}"),
+                };
+                let key = match &fields.iter().find(|(k, _)| k == "key").unwrap().1 {
+                    Value::String(s) => s.clone(),
+                    other => panic!("expected String key, got {other:?}"),
+                };
+                (token, key)
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        };
+
+        assert!(token_str.starts_with("v4.local."), "Token should start with v4.local.");
+
+        // Verify
+        let verify = crypto_paseto_v4_verify(&[
+            Value::String(token_str),
+            Value::String(key_hex),
+        ]).unwrap();
+        match &verify {
+            Value::Struct { fields, .. } => {
+                let valid = fields.iter().find(|(k, _)| k == "valid").unwrap();
+                match &valid.1 { Value::Bool(true) => {}, other => panic!("expected Bool(true), got {other:?}") };
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_paseto_v4_public_roundtrip() {
+        let payload = r#"{"sub":"user456"}"#;
+        let token_result = crypto_paseto_v4_public(&[Value::String(payload.into())]).unwrap();
+
+        let (token_str, pk_hex) = match &token_result {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "PasetoToken");
+                let token = match &fields.iter().find(|(k, _)| k == "token").unwrap().1 {
+                    Value::String(s) => s.clone(),
+                    other => panic!("expected String token, got {other:?}"),
+                };
+                let pk = match &fields.iter().find(|(k, _)| k == "public_key").unwrap().1 {
+                    Value::String(s) => s.clone(),
+                    other => panic!("expected String public_key, got {other:?}"),
+                };
+                (token, pk)
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        };
+
+        assert!(token_str.starts_with("v4.public."), "Token should start with v4.public.");
+
+        // Verify
+        let verify = crypto_paseto_v4_verify(&[
+            Value::String(token_str),
+            Value::String(pk_hex),
+        ]).unwrap();
+        match &verify {
+            Value::Struct { fields, .. } => {
+                let valid = fields.iter().find(|(k, _)| k == "valid").unwrap();
+                match &valid.1 { Value::Bool(true) => {}, other => panic!("expected Bool(true), got {other:?}") };
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_paseto_token_format() {
+        let local = crypto_paseto_v4_local(&[Value::String("{}".into())]).unwrap();
+        let public = crypto_paseto_v4_public(&[Value::String("{}".into())]).unwrap();
+
+        let local_token = match &local {
+            Value::Struct { fields, .. } => match &fields.iter().find(|(k, _)| k == "token").unwrap().1 {
+                Value::String(s) => s.clone(),
+                other => panic!("expected String, got {other:?}"),
+            },
+            other => panic!("expected Struct, got {other:?}"),
+        };
+        let public_token = match &public {
+            Value::Struct { fields, .. } => match &fields.iter().find(|(k, _)| k == "token").unwrap().1 {
+                Value::String(s) => s.clone(),
+                other => panic!("expected String, got {other:?}"),
+            },
+            other => panic!("expected Struct, got {other:?}"),
+        };
+
+        assert!(local_token.starts_with("v4.local."), "Local token format: v4.local.*");
+        assert!(public_token.starts_with("v4.public."), "Public token format: v4.public.*");
+
+        // Both should have content after the prefix
+        assert!(local_token.len() > "v4.local.".len());
+        assert!(public_token.len() > "v4.public.".len());
+    }
 }
 

@@ -2961,6 +2961,46 @@ impl Interpreter {
                     None => return Err(RuntimeError::Error("KeyExchange.hybrid failed".into())),
                 }
             }
+            "Hsm.connect" => {
+                let result = crate::stdlib::crypto::dispatch("hsm_connect", positional.clone());
+                match result {
+                    Some(Ok(v)) => return Ok(v),
+                    Some(Err(e)) => return Err(RuntimeError::Error(e)),
+                    None => return Err(RuntimeError::Error("Hsm.connect dispatch failed".into())),
+                }
+            }
+            "Cert.generate" => {
+                let result = crate::stdlib::crypto::dispatch("cert_generate", positional.clone());
+                match result {
+                    Some(Ok(v)) => return Ok(v),
+                    Some(Err(e)) => return Err(RuntimeError::Error(e)),
+                    None => return Err(RuntimeError::Error("Cert.generate dispatch failed".into())),
+                }
+            }
+            "Cert.verify_chain" => {
+                let result = crate::stdlib::crypto::dispatch("cert_verify_chain", positional.clone());
+                match result {
+                    Some(Ok(v)) => return Ok(v),
+                    Some(Err(e)) => return Err(RuntimeError::Error(e)),
+                    None => return Err(RuntimeError::Error("Cert.verify_chain dispatch failed".into())),
+                }
+            }
+            "Paseto.v4_local" => {
+                let result = crate::stdlib::crypto::dispatch("paseto_v4_local", positional.clone());
+                match result {
+                    Some(Ok(v)) => return Ok(v),
+                    Some(Err(e)) => return Err(RuntimeError::Error(e)),
+                    None => return Err(RuntimeError::Error("Paseto.v4_local dispatch failed".into())),
+                }
+            }
+            "Paseto.v4_public" => {
+                let result = crate::stdlib::crypto::dispatch("paseto_v4_public", positional.clone());
+                match result {
+                    Some(Ok(v)) => return Ok(v),
+                    Some(Err(e)) => return Err(RuntimeError::Error(e)),
+                    None => return Err(RuntimeError::Error("Paseto.v4_public dispatch failed".into())),
+                }
+            }
             "KeyPair.from_seed" => {
                 use sha2::{Sha256, Digest};
                 use base64::Engine;
