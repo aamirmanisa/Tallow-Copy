@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v0.4
 milestone_name: Security Intelligence Platform
 status: completed
-stopped_at: Completed 23-03-PLAN.md (Phase 23 complete)
-last_updated: "2026-03-06T22:33:53.653Z"
-last_activity: 2026-03-06 -- Phase 23 Plan 03 complete (TrafficShape, Transport pluggable transports)
+stopped_at: Completed 24-03-PLAN.md (Phase 24 complete)
+last_updated: "2026-03-07T00:02:00.000Z"
+last_activity: 2026-03-06 -- Phase 24 Plan 03 complete (Merkle audit logs, data lineage provenance)
 progress:
   total_phases: 29
-  completed_phases: 6
+  completed_phases: 7
   total_plans: 16
-  completed_plans: 16
+  completed_plans: 19
   percent: 97
 ---
 
@@ -26,10 +26,10 @@ See: .planning/PROJECT.md (updated 2026-03-05)
 ## Current Position
 
 Milestone: v0.4 Security Intelligence Platform
-Phase: 23 of 46 (Stealth Advanced Networking)
+Phase: 24 of 46 (Supply Chain Audit)
 Plan: 3 of 3 complete
 Status: phase-complete
-Last activity: 2026-03-06 -- Phase 23 Plan 03 complete (TrafficShape, Transport pluggable transports)
+Last activity: 2026-03-06 -- Phase 24 Plan 01 complete (SBOM generation + reproducible builds)
 
 Progress: [██████████] 97%
 
@@ -117,6 +117,13 @@ Phase 23 decisions:
 - [Phase 23]: TrafficShape padding uses null-byte fill to nearest boundary; Transport obfs4/meek/snowflake simulated without external deps
 - [Phase 23]: Snowflake default broker is Tor Project URL; Transport lifecycle: create -> connect -> send/receive -> close with bytes tracking
 
+Phase 24 decisions:
+- Provenance uses transparent wrapper pattern: Value::Provenance unwraps for all operations except .provenance()
+- Merkle tree is append-only with BLAKE3 hash chain linking (no delete/update for audit integrity)
+- Provenance only wraps external-source values (fetch, read_file) to avoid performance overhead
+- LineagePass uses best-effort static pattern matching for provenance context detection (W1200)
+- AuditLog stores entry hashes separately for efficient Merkle tree recomputation
+
 ### Pending Todos
 
 None.
@@ -131,6 +138,6 @@ None.
 
 ## Session Continuity
 
-Last session: 2026-03-06T22:22:45Z
-Stopped at: Completed 23-03-PLAN.md (Phase 23 complete)
+Last session: 2026-03-06T23:03:26Z
+Stopped at: Completed 24-03-PLAN.md (Phase 24 complete)
 Resume file: None

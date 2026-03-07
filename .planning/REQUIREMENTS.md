@@ -20,8 +20,8 @@ Requirements for v0.4 release. 325 features across 37 domains. Each maps to road
 ### Supply Chain & Audit (AUDIT)
 
 - [ ] **AUDIT-01**: seccomp-bpf sandboxing via `@sandbox` annotation limiting syscalls per function (Linux only)
-- [ ] **AUDIT-02**: Tamper-evident logging -- hash-chained (Merkle tree) append-only audit logs with cryptographic integrity verification
-- [ ] **AUDIT-03**: Data lineage tracking -- every value carries provenance chain (origin, transformations, handlers)
+- [x] **AUDIT-02**: Tamper-evident logging -- hash-chained (Merkle tree) append-only audit logs with cryptographic integrity verification
+- [x] **AUDIT-03**: Data lineage tracking -- every value carries provenance chain (origin, transformations, handlers)
 
 ### Security Compiler Passes (SECPASS)
 
