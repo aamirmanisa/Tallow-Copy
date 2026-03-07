@@ -17,6 +17,7 @@ pub mod http;
 pub mod json;
 pub mod log;
 pub mod math;
+pub mod mesh;
 pub mod net;
 pub mod osint;
 pub mod process;
@@ -41,6 +42,8 @@ pub fn dispatch(module: &str, function: &str, args: Vec<Value>) -> Option<Stdlib
         "json" => json::dispatch(function, args),
         "log" => log::dispatch(function, args),
         "math" => math::dispatch(function, args),
+        "mesh" => mesh::dispatch(function, args),
+        "MeshNode" => mesh::dispatch(function, args),
         "net" => net::dispatch(function, args),
         "osint" => osint::dispatch(function, args),
         // Capitalized OSINT type namespaces route through osint dispatch with full name
@@ -89,6 +92,7 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
             | "IOCEnrichment" | "EnrichmentResult" | "WebArchive" | "Snapshot" | "ScanDB" | "ScanRecord" => {
                 osint::dispatch_method(object, method, args)
             }
+            "MeshNode" | "PeerInfo" => mesh::dispatch_method(object, method, args),
             "GrpcServer" => net::dispatch_method(object, method, args),
             "GrpcClient" => net::dispatch_method(object, method, args),
             "QuicStream" => net::dispatch_method(object, method, args),
