@@ -38,16 +38,17 @@ created: 2026-03-07
 
 | Task ID | Plan | Wave | Requirement | Test Type | Automated Command | File Exists | Status |
 |---------|------|------|-------------|-----------|-------------------|-------------|--------|
-| 27-01-01 | 01 | 1 | LANG-05 | unit | `cargo test async_runtime` | No W0 | pending |
-| 27-01-02 | 01 | 1 | LANG-05 | integration | `cargo test async_codegen` | No W0 | pending |
-| 27-02-01 | 02 | 1 | LANG-06 | unit | `cargo test monomorphize` | No W0 | pending |
-| 27-02-02 | 02 | 1 | LANG-07 | unit | `cargo test trait_system` | No W0 | pending |
-| 27-03-01 | 03 | 2 | LANG-08 | unit | `cargo test test_framework` | No W0 | pending |
-| 27-03-02 | 03 | 2 | LANG-08 | integration | `cargo test nixe_test_cmd` | No W0 | pending |
-| 27-04-01 | 04 | 2 | LANG-02 | unit | `cargo test cross_compile` | No W0 | pending |
-| 27-04-02 | 04 | 2 | LANG-03 | unit | `cargo test wasm_target` | No W0 | pending |
-| 27-04-03 | 04 | 2 | LANG-04 | unit | `cargo test macos_target` | No W0 | pending |
-| 27-05-01 | 05 | 3 | LANG-01 | integration | `cargo test self_hosting` | No W0 | pending |
+| 27-01-01 | 01 | 1 | LANG-05 | unit | `cargo test async_codegen` | No W0 | pending |
+| 27-01-02 | 01 | 1 | LANG-05 | integration | `cargo test async_runtime` | No W0 | pending |
+| 27-02-01 | 02 | 1 | LANG-07 | unit | `cargo test trait_parse trait_ast` | No W0 | pending |
+| 27-02-02 | 02 | 1 | LANG-06, LANG-07 | unit | `cargo test trait_system trait_dispatch` | No W0 | pending |
+| 27-02-03 | 02 | 1 | LANG-06 | unit | `cargo test monomorphize generic_codegen` | No W0 | pending |
+| 27-03-01 | 03 | 1 | LANG-08 | unit | `cargo test test_framework` | No W0 | pending |
+| 27-03-02 | 03 | 1 | LANG-08 | integration | `cargo test test_coverage` | No W0 | pending |
+| 27-04-01 | 04 | 1 | LANG-02 | unit | `cargo test target_config cross_compile wasm_target macos_target` | No W0 | pending |
+| 27-04-02 | 04 | 1 | LANG-03, LANG-04 | unit | `cargo test cli_target` | No W0 | pending |
+| 27-05-01 | 05 | 2 | LANG-01 | integration | `cargo test self_hosting` | No W0 | pending |
+| 27-05-02 | 05 | 2 | LANG-01 | integration | `cargo test self_hosting` | No W0 | pending |
 
 *Status: pending / green / red / flaky*
 
