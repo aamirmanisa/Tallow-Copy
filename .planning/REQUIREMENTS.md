@@ -165,12 +165,12 @@ Requirements for v0.4 release. 325 features across 37 domains. Each maps to road
 
 ### Symmetric Cryptography Extended (SYM)
 
-- [ ] **SYM-01**: AES-GCM-SIV nonce-misuse resistant AEAD -- RFC 8452
-- [ ] **SYM-02**: AEGIS-128L / AEGIS-256 hardware-accelerated AEAD -- 2-4x faster than AES-GCM
-- [ ] **SYM-03**: XChaCha20-Poly1305 extended nonce AEAD -- 192-bit nonce
-- [ ] **SYM-04**: SHA-3 derived constructions -- KMAC, TupleHash, ParallelHash (NIST SP 800-185)
-- [ ] **SYM-05**: SipHash for hash table protection -- hash-flooding DoS resistant
-- [ ] **SYM-06**: Poly1305 standalone MAC and GMAC -- Carter-Wegman universal hashing
+- [x] **SYM-01**: AES-GCM-SIV nonce-misuse resistant AEAD -- RFC 8452
+- [x] **SYM-02**: AEGIS-128L / AEGIS-256 hardware-accelerated AEAD -- 2-4x faster than AES-GCM
+- [x] **SYM-03**: XChaCha20-Poly1305 extended nonce AEAD -- 192-bit nonce
+- [x] **SYM-04**: SHA-3 derived constructions -- KMAC, TupleHash, ParallelHash (NIST SP 800-185)
+- [x] **SYM-05**: SipHash for hash table protection -- hash-flooding DoS resistant
+- [x] **SYM-06**: Poly1305 standalone MAC and GMAC -- Carter-Wegman universal hashing
 
 ### Digital Forensics (FORS)
 

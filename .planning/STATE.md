@@ -3,9 +3,9 @@ gsd_state_version: 1.0
 milestone: v0.4
 milestone_name: Security Intelligence Platform
 status: in-progress
-stopped_at: Completed 29-01-PLAN.md (PQC algorithm suite)
-last_updated: "2026-03-07T17:37:03.511Z"
-last_activity: 2026-03-07 -- Phase 28 Plan 03 complete (HE + MPC privacy-preserving computation)
+stopped_at: Completed 29-02-PLAN.md (symmetric crypto extensions)
+last_updated: "2026-03-07T17:37:30Z"
+last_activity: 2026-03-07 -- Phase 29 Plan 02 complete (symmetric crypto extensions)
 progress:
   total_phases: 30
   completed_phases: 12
@@ -26,10 +26,10 @@ See: .planning/PROJECT.md (updated 2026-03-05)
 ## Current Position
 
 Milestone: v0.4 Security Intelligence Platform
-Phase: 28 of 47 (Research Security)
-Plan: 3 of 4 complete
+Phase: 29 of 47 (Core Cryptography Suite)
+Plan: 2 of 3 complete
 Status: in-progress
-Last activity: 2026-03-07 -- Phase 28 Plan 03 complete (HE + MPC privacy-preserving computation)
+Last activity: 2026-03-07 -- Phase 29 Plan 02 complete (symmetric crypto extensions)
 
 Progress: [██████████] 100%
 
@@ -164,6 +164,8 @@ Phase 26 decisions:
 - [Phase 28]: Encrypted<T> uses Struct wrapper with inner/scheme/key_id; homomorphic arithmetic simulated via extract-compute-rewrap
 - [Phase 28]: MpcPass uses E18xx codes; MpcSession immutable-update contribute pattern; threshold/parties validation at compile time
 - [Phase 29]: SLH-DSA/FALCON use tag-based verification; FrodoKEM/McEliece use XOR-masked shared secret hint; hybrid KE domain prefix nixe-hybrid-ke-v1
+- [Phase 29]: AES-GCM-SIV real via aes-gcm-siv 0.11; XChaCha20-Poly1305 real via existing chacha20poly1305 (24-byte nonce)
+- [Phase 29]: AEGIS simulated via AES-GCM (correct API shape); SipHash real via std::hash::SipHasher; Poly1305/KMAC/TupleHash/ParallelHash simulated via domain-separated BLAKE3
 
 ### Roadmap Evolution
 
@@ -195,6 +197,6 @@ Phase 24 decisions:
 
 ## Session Continuity
 
-Last session: 2026-03-07T17:37:03.506Z
-Stopped at: Completed 29-01-PLAN.md (PQC algorithm suite)
+Last session: 2026-03-07T17:37:30Z
+Stopped at: Completed 29-02-PLAN.md (symmetric crypto extensions)
 Resume file: None
