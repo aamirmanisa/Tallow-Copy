@@ -140,8 +140,17 @@ impl LocalRegistry {
         Ok(cache_path)
     }
 
+    /// Get the path to a package archive file.
+    pub fn archive_path(&self, name: &str, version: &str, archive_name: &str) -> PathBuf {
+        self.root
+            .join("packages")
+            .join(name)
+            .join(version)
+            .join(archive_name)
+    }
+
     /// Read or create the registry index.
-    fn read_index(&self) -> Result<RegistryIndex> {
+    pub fn read_index(&self) -> Result<RegistryIndex> {
         let index_path = self.root.join("index.json");
         if index_path.exists() {
             let content = fs::read_to_string(&index_path)
