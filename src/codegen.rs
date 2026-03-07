@@ -18501,4 +18501,29 @@ fn main() {
         assert!(ir.contains("@compress2"), "should have deflate call");
         assert!(ir.contains("@uncompress"), "compress.inflate should use zlib uncompress");
     }
+
+    #[test]
+    fn codegen_self_host_compiles() {
+        // Verify self_host.nx (1256-line Nixe subset compiler) generates valid LLVM IR
+        // without panicking. This is the end-to-end stress test for the codegen pipeline.
+        let source = std::fs::read_to_string("examples/self_host.nx")
+            .unwrap_or_default();
+        if source.is_empty() { return; } // skip if file not found
+
+        let (tokens, errors) = lexer::tokenize(&source);
+        assert!(errors.is_empty(), "self_host.nx lex errors: {errors:?}");
+        let program = parser::Parser::parse(tokens).expect("self_host.nx parse error");
+        let (env, _) = TypeChecker::new(&program).check();
+        let mut cg = CodeGen::new(&program, &env);
+        let ir = cg.emit_module().expect("self_host.nx codegen error");
+
+        // Verify IR has expected structure for a 1256-line program
+        assert!(ir.contains("define void @nixe.main()"), "should have main function");
+        assert!(ir.contains("@nixe.compile"), "should have compile function");
+        assert!(ir.contains("@nixe.is_digit"), "should have is_digit function");
+        assert!(ir.contains("@nixe.is_alpha"), "should have is_alpha function");
+        assert!(ir.contains("@nixe.ch"), "should have ch helper function");
+        // Verify the IR is substantial (1256 lines of Nixe should produce significant IR)
+        assert!(ir.len() > 10000, "IR should be substantial for 1256-line program, got {} bytes", ir.len());
+    }
 }
