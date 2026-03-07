@@ -24210,4 +24210,94 @@ fn main() {
             assert!(line.contains("@example.com"), "email should be fake: {line}");
         }
     }
+
+    // ── Trait System Tests ─────────────────────────────────────────────
+
+    #[test]
+    fn trait_dispatch_basic() {
+        let (_, output) = run(r#"
+            struct Point { x: i32, y: i32 }
+            trait Describe {
+                fn describe(self) -> String
+            }
+            impl Describe for Point {
+                fn describe(self) -> String { "a point" }
+            }
+            fn main() {
+                let p = Point { x: 10, y: 20 }
+                print(p.describe())
+            }
+        "#);
+        assert_eq!(output, vec!["a point"]);
+    }
+
+    #[test]
+    fn trait_dispatch_inherent_priority() {
+        // Inherent methods should take priority over trait methods
+        let (_, output) = run(r#"
+            struct Foo { x: i32 }
+            trait Describe {
+                fn describe(self) -> String
+            }
+            impl Describe for Foo {
+                fn describe(self) -> String { "trait" }
+            }
+            impl Foo {
+                fn describe(self) -> String { "inherent" }
+            }
+            fn main() {
+                let f = Foo { x: 1 }
+                print(f.describe())
+            }
+        "#);
+        assert_eq!(output, vec!["inherent"]);
+    }
+
+    #[test]
+    fn trait_dispatch_multiple_types() {
+        let (_, output) = run(r#"
+            struct Circle { radius: f64 }
+            struct Rect { width: f64, height: f64 }
+            trait Area {
+                fn area(self) -> f64
+            }
+            impl Area for Circle {
+                fn area(self) -> f64 { 3.14159 * self.radius * self.radius }
+            }
+            impl Area for Rect {
+                fn area(self) -> f64 { self.width * self.height }
+            }
+            fn main() {
+                let c = Circle { radius: 5.0 }
+                let r = Rect { width: 3.0, height: 4.0 }
+                print(c.area())
+                print(r.area())
+            }
+        "#);
+        assert_eq!(output.len(), 2);
+        // Circle area: 3.14159 * 25 = 78.53975
+        assert!(output[0].starts_with("78.539"));
+        assert_eq!(output[1], "12");
+    }
+
+    #[test]
+    fn trait_system_multiple_methods() {
+        let (_, output) = run(r#"
+            struct Dog { name: String }
+            trait Animal {
+                fn speak(self) -> String
+                fn kind(self) -> String
+            }
+            impl Animal for Dog {
+                fn speak(self) -> String { "Woof" }
+                fn kind(self) -> String { "Dog" }
+            }
+            fn main() {
+                let d = Dog { name: "Rex" }
+                print(d.speak())
+                print(d.kind())
+            }
+        "#);
+        assert_eq!(output, vec!["Woof", "Dog"]);
+    }
 }

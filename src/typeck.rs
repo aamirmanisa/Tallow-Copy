@@ -227,6 +227,10 @@ pub struct TypeEnv {
     pub browser_nav_functions: Vec<String>,
     /// Agent function name → resolved agent info (level, permissions, etc.).
     pub agent_functions: HashMap<String, AgentFunctionInfo>,
+    /// Trait name → declaration.
+    pub traits: HashMap<String, TraitDecl>,
+    /// (trait_name, type_name) → impl block.
+    pub trait_impls: HashMap<(String, String), ImplBlock>,
 }
 
 #[derive(Debug, Clone)]
@@ -258,6 +262,10 @@ impl<'a> TypeChecker<'a> {
     pub fn check(mut self) -> (TypeEnv, Diagnostics) {
         // Pass 1: Register all type aliases and function signatures
         self.register_declarations();
+
+        // Pass 1b: Register traits and validate trait impls
+        self.register_traits();
+        self.validate_trait_impls();
 
         // Pass 2: Check function bodies
         for item in &self.program.items {
@@ -315,6 +323,93 @@ impl<'a> TypeChecker<'a> {
                 _ => {}
             }
         }
+    }
+
+    // ── Pass 1b: Trait Registration and Validation ─────────────────────
+
+    fn register_traits(&mut self) {
+        for item in &self.program.items {
+            if let Item::Trait(t) = item {
+                self.env.traits.insert(t.name.clone(), t.clone());
+            }
+        }
+        // Register trait impls
+        for item in &self.program.items {
+            if let Item::Impl(imp) = item {
+                if let Some(ref trait_name) = imp.trait_name {
+                    self.env.trait_impls.insert(
+                        (trait_name.clone(), imp.target.clone()),
+                        imp.clone(),
+                    );
+                }
+            }
+        }
+    }
+
+    fn validate_trait_impls(&mut self) {
+        // For each trait impl, verify all trait methods are implemented with matching signatures
+        let trait_impls: Vec<_> = self.env.trait_impls.iter()
+            .map(|((tn, ty), imp)| (tn.clone(), ty.clone(), imp.clone()))
+            .collect();
+
+        for (trait_name, type_name, impl_block) in trait_impls {
+            let trait_decl = match self.env.traits.get(&trait_name) {
+                Some(t) => t.clone(),
+                None => {
+                    self.diags.error(
+                        "E0400",
+                        format!("trait `{trait_name}` not found"),
+                        impl_block.span,
+                    );
+                    continue;
+                }
+            };
+
+            // Check that every required trait method is implemented
+            for trait_method in &trait_decl.methods {
+                if trait_method.has_default {
+                    continue; // default methods don't need to be implemented
+                }
+                let impl_method = impl_block.methods.iter()
+                    .find(|m| m.name == trait_method.name);
+                match impl_method {
+                    None => {
+                        self.diags.error(
+                            "E0401",
+                            format!(
+                                "impl `{trait_name}` for `{type_name}` is missing method `{}`",
+                                trait_method.name
+                            ),
+                            impl_block.span,
+                        );
+                    }
+                    Some(method) => {
+                        // Validate parameter count matches (excluding self)
+                        let trait_param_count = trait_method.params.iter()
+                            .filter(|p| p.name != "self")
+                            .count();
+                        let impl_param_count = method.params.iter()
+                            .filter(|p| p.name != "self")
+                            .count();
+                        if trait_param_count != impl_param_count {
+                            self.diags.error(
+                                "E0402",
+                                format!(
+                                    "method `{}` in impl `{trait_name}` for `{type_name}` has {} params, trait requires {}",
+                                    method.name, impl_param_count, trait_param_count
+                                ),
+                                method.span,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Check if a type implements a given trait.
+    pub fn type_implements_trait(env: &TypeEnv, type_name: &str, trait_name: &str) -> bool {
+        env.trait_impls.contains_key(&(trait_name.to_string(), type_name.to_string()))
     }
 
     fn resolve_param_type(&self, param: &Param) -> Type {
@@ -2436,5 +2531,70 @@ mod tests {
         "#);
         let has_e0950 = diags.items.iter().any(|e| e.code == "E0950");
         assert!(has_e0950, "Scanner.scan with no args should emit E0950, got: {:?}", diags.items);
+    }
+
+    // ── Trait System Type Checker Tests ────────────────────────────────
+
+    #[test]
+    fn trait_system_valid_impl_passes() {
+        let (env, diags) = check(r#"
+            trait Display {
+                fn to_string(self) -> String
+            }
+            struct Point { x: i32, y: i32 }
+            impl Display for Point {
+                fn to_string(self) -> String { "point" }
+            }
+            fn main() {}
+        "#);
+        assert_eq!(diags.error_count(), 0, "valid trait impl should pass, got: {:?}", diags.items);
+        assert!(env.traits.contains_key("Display"));
+        assert!(env.trait_impls.contains_key(&("Display".to_string(), "Point".to_string())));
+    }
+
+    #[test]
+    fn trait_system_missing_method_error() {
+        let (_, diags) = check(r#"
+            trait Serializable {
+                fn serialize(self) -> String
+                fn size(self) -> i64
+            }
+            struct Foo { x: i32 }
+            impl Serializable for Foo {
+                fn serialize(self) -> String { "foo" }
+            }
+            fn main() {}
+        "#);
+        let has_e0401 = diags.items.iter().any(|e| e.code == "E0401");
+        assert!(has_e0401, "missing trait method should emit E0401, got: {:?}", diags.items);
+    }
+
+    #[test]
+    fn trait_system_unknown_trait_error() {
+        let (_, diags) = check(r#"
+            struct Bar { x: i32 }
+            impl NonExistent for Bar {
+                fn foo(self) -> i32 { 0 }
+            }
+            fn main() {}
+        "#);
+        let has_e0400 = diags.items.iter().any(|e| e.code == "E0400");
+        assert!(has_e0400, "unknown trait should emit E0400, got: {:?}", diags.items);
+    }
+
+    #[test]
+    fn trait_system_param_count_mismatch_error() {
+        let (_, diags) = check(r#"
+            trait Hasher {
+                fn hash(self, seed: i64) -> i64
+            }
+            struct Data { x: i32 }
+            impl Hasher for Data {
+                fn hash(self) -> i64 { 0 }
+            }
+            fn main() {}
+        "#);
+        let has_e0402 = diags.items.iter().any(|e| e.code == "E0402");
+        assert!(has_e0402, "param count mismatch should emit E0402, got: {:?}", diags.items);
     }
 }
