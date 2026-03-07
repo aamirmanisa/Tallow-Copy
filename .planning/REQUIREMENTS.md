@@ -69,7 +69,7 @@ Requirements for v0.4 release. 325 features across 37 domains. Each maps to road
 - [x] **NET-10**: gRPC client/server support with protobuf code generation
 - [x] **NET-11**: `TrafficShape` type -- padding, constant-rate transmission, cover traffic for traffic analysis resistance
 - [x] **NET-12**: `Transport.obfs4()` / `.meek()` / `.snowflake()` -- pluggable transports for censorship resistance
-- [ ] **NET-13**: `MeshNode` type -- peer-to-peer overlay networking with gossip protocol and DHT
+- [x] **NET-13**: `MeshNode` type -- peer-to-peer overlay networking with gossip protocol and DHT
 
 ### OSINT Primitives (OSINT)
 
@@ -497,7 +497,7 @@ Close the interpreter-codegen gap from 32% to 90%+.
 | PRIVX-07..08 | Phase 28 | Pending |
 | NET-01..04, NET-09 | Phase 19 | Pending |
 | NET-05..08, NET-10..12 | Phase 23 | Pending |
-| NET-13 | Phase 28 | Pending |
+| NET-13 | Phase 28 | Complete |
 | OSINT-01..06 | Phase 20 | Pending |
 | OSINT-07..13 | Phase 22 | Pending |
 | PKGX-01..05 | Phase 26 | Pending |
