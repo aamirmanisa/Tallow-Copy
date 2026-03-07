@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
+use nixe::ai_act_pass::AiActPass;
 use nixe::agent_pass::AgentPass;
 use nixe::agent_safety_pass::AgentSafetyPass;
 use nixe::codegen::CodeGen;
@@ -432,6 +433,9 @@ fn real_main() -> anyhow::Result<()> {
             // ── Phase 15: Constant-Time Pass ──────────────────────────
             let consttime_diags = ConstTimePass::new(&program, &env).check();
 
+            // ── Phase 16: AI Act Pass ───────────────────────────────
+            let ai_act_diags = AiActPass::new(&program).check();
+
             // ── Collect all diagnostics ──────────────────────────────
             let mut all_diags = nixe::error::Diagnostics::new();
             for d in typeck_diags.items {
@@ -477,6 +481,9 @@ fn real_main() -> anyhow::Result<()> {
                 all_diags.push(d);
             }
             for d in consttime_diags.items {
+                all_diags.push(d);
+            }
+            for d in ai_act_diags.items {
                 all_diags.push(d);
             }
 
@@ -2507,6 +2514,54 @@ fn run_tests(path: &PathBuf, filter: Option<&str>) -> anyhow::Result<()> {
                 }
             }
         }
+
+        // ── Property-based tests ────────────────────────────────────────
+        let prop_fns: Vec<&nixe::ast::FnDecl> = program.items.iter().filter_map(|item| {
+            if let nixe::ast::Item::Fn(f) = item {
+                if f.annotations.iter().any(|a| a.name == "property") {
+                    if let Some(filter_str) = filter {
+                        if !f.name.contains(filter_str) {
+                            return None;
+                        }
+                    }
+                    return Some(f);
+                }
+            }
+            None
+        }).collect();
+
+        for prop_fn in &prop_fns {
+            let prop_name = format!("{filename}::{}", prop_fn.name);
+            let num_trials = 100u32;
+            let mut prop_failed = false;
+
+            for trial in 0..num_trials {
+                let args = generate_random_args(&prop_fn.params, trial);
+                match interp.call_fn_with_args(&prop_fn.name, args.clone()) {
+                    Ok(_) => {}
+                    Err(e) => {
+                        // Attempt basic shrinking
+                        let shrunk_args = shrink_args(&prop_fn.params);
+                        let shrunk_display = if let Err(_) = interp.call_fn_with_args(&prop_fn.name, shrunk_args.clone()) {
+                            format_args_display(&prop_fn.params, &shrunk_args)
+                        } else {
+                            format_args_display(&prop_fn.params, &args)
+                        };
+                        println!("  FAIL property {prop_name}: counterexample found with ({shrunk_display})");
+                        println!("       {e}");
+                        failed += 1;
+                        failures.push((prop_name.clone(), e.to_string()));
+                        prop_failed = true;
+                        break;
+                    }
+                }
+            }
+
+            if !prop_failed {
+                println!("  PASS property {prop_name} ({num_trials} trials)");
+                passed += 1;
+            }
+        }
     }
 
     let elapsed = start.elapsed();
@@ -2531,6 +2586,65 @@ fn run_tests(path: &PathBuf, filter: Option<&str>) -> anyhow::Result<()> {
     }
 
     Ok(())
+}
+
+/// Generate random arguments for a property test function based on param types.
+fn generate_random_args(params: &[nixe::ast::Param], seed: u32) -> Vec<nixe::interp::Value> {
+    use rand::Rng;
+    let mut rng = rand::rng();
+
+    params.iter().map(|param| {
+        let _ = seed; // used for determinism hint (not strictly needed with thread_rng)
+        match &param.ty.kind {
+            nixe::ast::TypeExprKind::Named(name) => match name.as_str() {
+                "i32" => nixe::interp::Value::Int(rng.random_range(-1000..=1000) as i128),
+                "i64" => nixe::interp::Value::Int(rng.random_range(-1000i64..=1000) as i128),
+                "u32" => nixe::interp::Value::Int(rng.random_range(0u32..=1000) as i128),
+                "u64" => nixe::interp::Value::Int(rng.random_range(0u64..=1000) as i128),
+                "f64" => nixe::interp::Value::Float(rng.random_range(-1000.0f64..=1000.0)),
+                "bool" => nixe::interp::Value::Bool(rng.random_bool(0.5)),
+                "String" => {
+                    let len = rng.random_range(0usize..=20);
+                    let s: String = (0..len).map(|_| {
+                        let idx = rng.random_range(0u8..=61);
+                        match idx {
+                            0..=9 => (b'0' + idx) as char,
+                            10..=35 => (b'a' + idx - 10) as char,
+                            36..=61 => (b'A' + idx - 36) as char,
+                            _ => 'a',
+                        }
+                    }).collect();
+                    nixe::interp::Value::String(s)
+                }
+                _ => nixe::interp::Value::Nil,
+            },
+            _ => nixe::interp::Value::Nil,
+        }
+    }).collect()
+}
+
+/// Generate shrunk (minimal) arguments for counterexample simplification.
+fn shrink_args(params: &[nixe::ast::Param]) -> Vec<nixe::interp::Value> {
+    params.iter().map(|param| {
+        match &param.ty.kind {
+            nixe::ast::TypeExprKind::Named(name) => match name.as_str() {
+                "i32" | "i64" => nixe::interp::Value::Int(0),
+                "u32" | "u64" => nixe::interp::Value::Int(0),
+                "f64" => nixe::interp::Value::Float(0.0),
+                "bool" => nixe::interp::Value::Bool(false),
+                "String" => nixe::interp::Value::String(String::new()),
+                _ => nixe::interp::Value::Nil,
+            },
+            _ => nixe::interp::Value::Nil,
+        }
+    }).collect()
+}
+
+/// Format argument values for display in counterexample output.
+fn format_args_display(params: &[nixe::ast::Param], args: &[nixe::interp::Value]) -> String {
+    params.iter().zip(args.iter()).map(|(p, v)| {
+        format!("{} = {}", p.name, v.as_string())
+    }).collect::<Vec<_>>().join(", ")
 }
 
 fn discover_test_files(dir: &PathBuf, files: &mut Vec<PathBuf>) -> anyhow::Result<()> {
