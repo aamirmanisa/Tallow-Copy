@@ -3,13 +3,13 @@ gsd_state_version: 1.0
 milestone: v0.4
 milestone_name: Security Intelligence Platform
 status: completed
-stopped_at: Completed 24-03-PLAN.md (Phase 24 complete)
-last_updated: "2026-03-07T00:02:00.000Z"
-last_activity: 2026-03-06 -- Phase 24 Plan 03 complete (Merkle audit logs, data lineage provenance)
+stopped_at: Completed 24-02-PLAN.md
+last_updated: "2026-03-07T00:07:59.202Z"
+last_activity: 2026-03-06 -- Phase 24 Plan 02 complete (Ed25519 signing + SLSA provenance + @sandbox pass)
 progress:
   total_phases: 29
   completed_phases: 7
-  total_plans: 16
+  total_plans: 19
   completed_plans: 19
   percent: 97
 ---
@@ -29,7 +29,7 @@ Milestone: v0.4 Security Intelligence Platform
 Phase: 24 of 46 (Supply Chain Audit)
 Plan: 3 of 3 complete
 Status: phase-complete
-Last activity: 2026-03-06 -- Phase 24 Plan 01 complete (SBOM generation + reproducible builds)
+Last activity: 2026-03-06 -- Phase 24 Plan 02 complete (Ed25519 signing + SLSA provenance + @sandbox pass)
 
 Progress: [██████████] 97%
 
@@ -123,6 +123,7 @@ Phase 24 decisions:
 - Provenance only wraps external-source values (fetch, read_file) to avoid performance overhead
 - LineagePass uses best-effort static pattern matching for provenance context detection (W1200)
 - AuditLog stores entry hashes separately for efficient Merkle tree recomputation
+- [Phase 24]: Ed25519 via rand_core 0.6 OsRng; SLSA in-toto v1; E11xx for sandbox; 34 Linux syscalls validated at compile time
 
 ### Pending Todos
 
@@ -144,6 +145,6 @@ Phase 24 decisions:
 
 ## Session Continuity
 
-Last session: 2026-03-06T23:55:52Z
-Stopped at: Completed 24-01-PLAN.md (SBOM + reproducible builds)
+Last session: 2026-03-07T00:07:59.197Z
+Stopped at: Completed 24-02-PLAN.md
 Resume file: None

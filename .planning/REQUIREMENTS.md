@@ -15,11 +15,11 @@ Requirements for v0.4 release. 325 features across 37 domains. Each maps to road
 - [x] **HARDEN-04**: W^X enforcement -- emitted code never marks memory pages as both writable and executable
 - [x] **HARDEN-05**: `nixe sbom` generates CycloneDX or SPDX bill of materials listing all Rust crate dependencies and Nixe package dependencies
 - [x] **HARDEN-06**: Reproducible builds -- same source + same nixe version produces byte-identical binary output
-- [ ] **HARDEN-07**: Package signatures via Sigstore/cosign with SLSA provenance attestation on published packages
+- [x] **HARDEN-07**: Package signatures via Sigstore/cosign with SLSA provenance attestation on published packages
 
 ### Supply Chain & Audit (AUDIT)
 
-- [ ] **AUDIT-01**: seccomp-bpf sandboxing via `@sandbox` annotation limiting syscalls per function (Linux only)
+- [x] **AUDIT-01**: seccomp-bpf sandboxing via `@sandbox` annotation limiting syscalls per function (Linux only)
 - [x] **AUDIT-02**: Tamper-evident logging -- hash-chained (Merkle tree) append-only audit logs with cryptographic integrity verification
 - [x] **AUDIT-03**: Data lineage tracking -- every value carries provenance chain (origin, transformations, handlers)
 
