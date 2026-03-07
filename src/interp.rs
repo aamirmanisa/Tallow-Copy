@@ -563,6 +563,10 @@ pub struct Interpreter {
     imported_files: std::collections::HashSet<std::path::PathBuf>,
     /// Coverage tracking: function name → call count. None = coverage disabled.
     coverage: Option<HashMap<String, u64>>,
+    /// Trait declarations (trait_name → TraitDecl).
+    trait_decls: HashMap<String, TraitDecl>,
+    /// Trait impls: (trait_name, type_name) → list of methods (already registered in self.methods).
+    trait_impls: HashMap<(String, String), Vec<String>>,
 }
 
 impl Interpreter {
@@ -587,6 +591,8 @@ impl Interpreter {
             source_file: None,
             imported_files: std::collections::HashSet::new(),
             coverage: None,
+            trait_decls: HashMap::new(),
+            trait_impls: HashMap::new(),
         }
     }
 
@@ -789,9 +795,18 @@ impl Interpreter {
                     self.functions.insert(f.name.clone(), f.clone());
                 }
                 Item::Impl(imp) => {
+                    let mut method_names = Vec::new();
                     for method in &imp.methods {
                         let key = format!("{}::{}", imp.target, method.name);
                         self.methods.insert(key, method.clone());
+                        method_names.push(method.name.clone());
+                    }
+                    // Track trait impls for trait method resolution
+                    if let Some(ref trait_name) = imp.trait_name {
+                        self.trait_impls.insert(
+                            (trait_name.clone(), imp.target.clone()),
+                            method_names,
+                        );
                     }
                 }
                 Item::Const(c) => {
@@ -824,8 +839,8 @@ impl Interpreter {
                         self.type_qualifiers.insert(ta.name.clone(), qualifier);
                     }
                 }
-                Item::Trait(_) => {
-                    // Trait declarations are type-system constructs; no runtime registration needed
+                Item::Trait(t) => {
+                    self.trait_decls.insert(t.name.clone(), t.clone());
                 }
             }
         }
@@ -7139,10 +7154,17 @@ impl Interpreter {
             }
 
             _ => {
-                // Try user-defined impl methods
+                // Try user-defined impl methods (inherent methods first, then trait impls)
                 let rtype = runtime_type_name(&object);
                 let method_key = format!("{rtype}::{method}");
-                if let Some(func) = self.methods.get(&method_key).cloned() {
+                let func = if let Some(f) = self.methods.get(&method_key).cloned() {
+                    Some(f)
+                } else {
+                    // Search trait impls for this type
+                    self.find_trait_method(&rtype, method)
+                };
+
+                if let Some(func) = func {
                     let mut call_env = Env::new();
                     // Bind 'self' as first param
                     if let Some(param) = func.params.first() {
@@ -7165,6 +7187,19 @@ impl Interpreter {
                 }
             }
         }
+    }
+
+    // ── Trait Method Resolution ────────────────────────────────────────
+
+    /// Find a trait method for a given type by searching all trait impls.
+    fn find_trait_method(&self, type_name: &str, method_name: &str) -> Option<FnDecl> {
+        for ((_, impl_type), method_names) in &self.trait_impls {
+            if impl_type == type_name && method_names.contains(&method_name.to_string()) {
+                let key = format!("{type_name}::{method_name}");
+                return self.methods.get(&key).cloned();
+            }
+        }
+        None
     }
 
     // ── Closure Invocation ────────────────────────────────────────────────
