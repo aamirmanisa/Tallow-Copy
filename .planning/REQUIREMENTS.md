@@ -116,11 +116,11 @@ Requirements for v0.4 release. 325 features across 37 domains. Each maps to road
 
 ### Post-Quantum Cryptography Extended (PQC)
 
-- [ ] **PQC-01**: SLH-DSA (SPHINCS+) stateless hash-based digital signatures -- NIST FIPS 205
-- [ ] **PQC-02**: FALCON lattice-based signatures -- compact signatures (666 bytes at NIST Level 1)
-- [ ] **PQC-03**: FrodoKEM conservative lattice KEM -- plain LWE, highest confidence PQC KEM
-- [ ] **PQC-04**: Classic McEliece code-based KEM -- 40+ years of cryptanalysis, NIST Round 4 finalist
-- [ ] **PQC-05**: Hybrid PQC+classical key exchange modes -- `KeyExchange.hybrid(.ml_kem_768, .x25519)`
+- [x] **PQC-01**: SLH-DSA (SPHINCS+) stateless hash-based digital signatures -- NIST FIPS 205
+- [x] **PQC-02**: FALCON lattice-based signatures -- compact signatures (666 bytes at NIST Level 1)
+- [x] **PQC-03**: FrodoKEM conservative lattice KEM -- plain LWE, highest confidence PQC KEM
+- [x] **PQC-04**: Classic McEliece code-based KEM -- 40+ years of cryptanalysis, NIST Round 4 finalist
+- [x] **PQC-05**: Hybrid PQC+classical key exchange modes -- `KeyExchange.hybrid(.ml_kem_768, .x25519)`
 
 ### Threshold & Group Signatures (TSIG)
 
