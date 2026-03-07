@@ -21,15 +21,15 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-05)
 
 **Core value:** Privacy, legal compliance, and AI safety enforced at compile time -- not bolted on after.
-**Current focus:** Phase 26 Stdlib Package Evolution -- legal propagation + interfaces + script runner
+**Current focus:** Phase 26 Stdlib Package Evolution -- workspace, registry, legal propagation, interfaces complete
 
 ## Current Position
 
 Milestone: v0.4 Security Intelligence Platform
 Phase: 26 of 46 (Stdlib Package Evolution)
-Plan: 2 of 3 complete
-Status: in-progress
-Last activity: 2026-03-07 -- Phase 26 Plan 02 complete (legal propagation, .nxi interfaces, script runner)
+Plan: 3 of 3 complete
+Status: phase-complete
+Last activity: 2026-03-07 -- Phase 26 Plan 01 complete (workspace support, hosted registry, publish/search CLI)
 
 Progress: [██████████] 97%
 
@@ -151,6 +151,12 @@ None.
 - Some OSINT API integrations require paid API keys (Shodan, VirusTotal)
 - Self-hosting (LANG-01) is the most complex single feature in v0.4
 
+Phase 26 decisions:
+- Workspace-only roots use synthetic workspace-root/0.0.0 identity for PubGrub resolution
+- Path deps without explicit version get wildcard (*) constraint
+- HostedRegistry simulates REST API contract without actual HTTP server
+- Workspace members get symlinks in nixe_modules/ (not cache-based linking)
+
 Phase 24 decisions:
 - BTreeMap for struct_layouts in codegen (deterministic IR emission order)
 - CycloneDX 1.6 JSON for SBOM format (industry standard)
@@ -159,6 +165,6 @@ Phase 24 decisions:
 
 ## Session Continuity
 
-Last session: 2026-03-07T02:10:29Z
-Stopped at: Completed 26-02-PLAN.md
+Last session: 2026-03-07T02:14:44Z
+Stopped at: Completed 26-01-PLAN.md
 Resume file: None
