@@ -3142,6 +3142,157 @@ void nixe_async_runtime_shutdown(void) {}
                     }
                     return Ok(LLValue::new("-1".into(), LLType::I64));
                 }
+                "trim_start" | "trim_left" => {
+                    return self.emit_string_trim_start(&obj);
+                }
+                "trim_end" | "trim_right" => {
+                    return self.emit_string_trim_end(&obj);
+                }
+                "pad_left" | "pad_start" => {
+                    if let Some(arg) = args.first() {
+                        let width = self.emit_expr(&arg.value)?;
+                        let width_i64 = self.coerce_to_i64(&width)?;
+                        let pad_char = if let Some(arg2) = args.get(1) {
+                            let pc = self.emit_expr(&arg2.value)?;
+                            Some(self.coerce_to_string(&pc)?)
+                        } else {
+                            None
+                        };
+                        return self.emit_string_pad_left(&obj, &width_i64, pad_char.as_deref());
+                    }
+                    return Ok(obj);
+                }
+                "pad_right" | "pad_end" => {
+                    if let Some(arg) = args.first() {
+                        let width = self.emit_expr(&arg.value)?;
+                        let width_i64 = self.coerce_to_i64(&width)?;
+                        let pad_char = if let Some(arg2) = args.get(1) {
+                            let pc = self.emit_expr(&arg2.value)?;
+                            Some(self.coerce_to_string(&pc)?)
+                        } else {
+                            None
+                        };
+                        return self.emit_string_pad_right(&obj, &width_i64, pad_char.as_deref());
+                    }
+                    return Ok(obj);
+                }
+                "chars" => {
+                    return self.emit_string_chars(&obj);
+                }
+                "bytes" | "to_bytes" => {
+                    return self.emit_string_bytes(&obj);
+                }
+                "reverse" => {
+                    return self.emit_string_reverse(&obj);
+                }
+                "count" => {
+                    if let Some(arg) = args.first() {
+                        let needle = self.emit_expr(&arg.value)?;
+                        let needle_str = self.coerce_to_string(&needle)?;
+                        return self.emit_string_count(&obj, &needle_str);
+                    }
+                    return Ok(LLValue::new("0".into(), LLType::I64));
+                }
+                "is_numeric" => {
+                    return self.emit_string_is_numeric(&obj);
+                }
+                "is_alpha" => {
+                    return self.emit_string_is_alpha(&obj);
+                }
+                _ => {}
+            }
+        }
+
+        // Result/Option methods (before array dispatch)
+        if obj.ty == LLType::ResultPtr {
+            match method {
+                "unwrap_or" => {
+                    if let Some(arg) = args.first() {
+                        let default_val = self.emit_expr(&arg.value)?;
+                        let default_i64 = self.coerce_to_i64(&default_val)?;
+                        // Load tag
+                        let tag_ptr = self.fresh_reg();
+                        self.emit_line(&format!(
+                            "{tag_ptr} = getelementptr %struct.NixeResult, ptr {}, i32 0, i32 0",
+                            obj.reg
+                        ));
+                        let tag = self.fresh_reg();
+                        self.emit_line(&format!("{tag} = load i64, ptr {tag_ptr}"));
+                        // Load value
+                        let val_ptr = self.fresh_reg();
+                        self.emit_line(&format!(
+                            "{val_ptr} = getelementptr %struct.NixeResult, ptr {}, i32 0, i32 1",
+                            obj.reg
+                        ));
+                        let val = self.fresh_reg();
+                        self.emit_line(&format!("{val} = load i64, ptr {val_ptr}"));
+                        // select: tag==0 ? value : default
+                        let is_ok = self.fresh_reg();
+                        self.emit_line(&format!("{is_ok} = icmp eq i64 {tag}, 0"));
+                        let result = self.fresh_reg();
+                        self.emit_line(&format!("{result} = select i1 {is_ok}, i64 {val}, i64 {default_i64}"));
+                        return Ok(LLValue::new(result, LLType::I64));
+                    }
+                    return Ok(LLValue::new("0".into(), LLType::I64));
+                }
+                "unwrap" => {
+                    // Load tag
+                    let tag_ptr = self.fresh_reg();
+                    self.emit_line(&format!(
+                        "{tag_ptr} = getelementptr %struct.NixeResult, ptr {}, i32 0, i32 0",
+                        obj.reg
+                    ));
+                    let tag = self.fresh_reg();
+                    self.emit_line(&format!("{tag} = load i64, ptr {tag_ptr}"));
+                    // Load value
+                    let val_ptr = self.fresh_reg();
+                    self.emit_line(&format!(
+                        "{val_ptr} = getelementptr %struct.NixeResult, ptr {}, i32 0, i32 1",
+                        obj.reg
+                    ));
+                    let val = self.fresh_reg();
+                    self.emit_line(&format!("{val} = load i64, ptr {val_ptr}"));
+                    // if tag != 0, print error and exit
+                    let is_ok = self.fresh_reg();
+                    self.emit_line(&format!("{is_ok} = icmp eq i64 {tag}, 0"));
+                    let ok_label = self.fresh_label("unwrap.ok");
+                    let err_label = self.fresh_label("unwrap.err");
+                    self.emit_line(&format!("br i1 {is_ok}, label %{ok_label}, label %{err_label}"));
+
+                    self.body.push_str(&format!("{err_label}:\n"));
+                    let err_msg = self.intern_string("called unwrap() on an Err value\\n");
+                    let _p = self.fresh_reg();
+                    self.emit_line(&format!("{_p} = call i32 (ptr, ...) @printf(ptr {err_msg})"));
+                    self.emit_line("call void @exit(i32 1)");
+                    self.emit_line(&format!("br label %{ok_label}"));
+
+                    self.body.push_str(&format!("{ok_label}:\n"));
+                    return Ok(LLValue::new(val, LLType::I64));
+                }
+                "is_ok" => {
+                    let tag_ptr = self.fresh_reg();
+                    self.emit_line(&format!(
+                        "{tag_ptr} = getelementptr %struct.NixeResult, ptr {}, i32 0, i32 0",
+                        obj.reg
+                    ));
+                    let tag = self.fresh_reg();
+                    self.emit_line(&format!("{tag} = load i64, ptr {tag_ptr}"));
+                    let result = self.fresh_reg();
+                    self.emit_line(&format!("{result} = icmp eq i64 {tag}, 0"));
+                    return Ok(LLValue::new(result, LLType::I1));
+                }
+                "is_err" => {
+                    let tag_ptr = self.fresh_reg();
+                    self.emit_line(&format!(
+                        "{tag_ptr} = getelementptr %struct.NixeResult, ptr {}, i32 0, i32 0",
+                        obj.reg
+                    ));
+                    let tag = self.fresh_reg();
+                    self.emit_line(&format!("{tag} = load i64, ptr {tag_ptr}"));
+                    let result = self.fresh_reg();
+                    self.emit_line(&format!("{result} = icmp eq i64 {tag}, 1"));
+                    return Ok(LLValue::new(result, LLType::I1));
+                }
                 _ => {}
             }
         }
@@ -4993,6 +5144,534 @@ void nixe_async_runtime_shutdown(void) {}
 
         self.body.push_str(&format!("{done_label}:\n"));
         Ok(LLValue::new(buf, LLType::I8Ptr))
+    }
+
+    // ── Additional String Method Helpers ─────────────────────────────────
+
+    /// Emit string.trim_start() — remove leading whitespace
+    fn emit_string_trim_start(&mut self, obj: &LLValue) -> Result<LLValue, String> {
+        let len = self.fresh_reg();
+        self.emit_line(&format!("{len} = call i64 @strlen(ptr {})", obj.reg));
+
+        let start_ptr = self.fresh_reg();
+        self.emit_line(&format!("{start_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {start_ptr}"));
+
+        let cond_label = self.fresh_label("trim_start.cond");
+        let body_label = self.fresh_label("trim_start.body");
+        let inc_label = self.fresh_label("trim_start.inc");
+        let end_label = self.fresh_label("trim_start.end");
+
+        self.emit_line(&format!("br label %{cond_label}"));
+        self.body.push_str(&format!("{cond_label}:\n"));
+        let idx = self.fresh_reg();
+        self.emit_line(&format!("{idx} = load i64, ptr {start_ptr}"));
+        let cmp = self.fresh_reg();
+        self.emit_line(&format!("{cmp} = icmp slt i64 {idx}, {len}"));
+        self.emit_line(&format!("br i1 {cmp}, label %{body_label}, label %{end_label}"));
+
+        self.body.push_str(&format!("{body_label}:\n"));
+        let idx2 = self.fresh_reg();
+        self.emit_line(&format!("{idx2} = load i64, ptr {start_ptr}"));
+        let char_ptr = self.fresh_reg();
+        self.emit_line(&format!("{char_ptr} = getelementptr i8, ptr {}, i64 {idx2}", obj.reg));
+        let ch = self.fresh_reg();
+        self.emit_line(&format!("{ch} = load i8, ptr {char_ptr}"));
+        let is_space = self.fresh_reg();
+        self.emit_line(&format!("{is_space} = icmp eq i8 {ch}, 32"));
+        let is_tab = self.fresh_reg();
+        self.emit_line(&format!("{is_tab} = icmp eq i8 {ch}, 9"));
+        let is_nl = self.fresh_reg();
+        self.emit_line(&format!("{is_nl} = icmp eq i8 {ch}, 10"));
+        let is_cr = self.fresh_reg();
+        self.emit_line(&format!("{is_cr} = icmp eq i8 {ch}, 13"));
+        let ws1 = self.fresh_reg();
+        self.emit_line(&format!("{ws1} = or i1 {is_space}, {is_tab}"));
+        let ws2 = self.fresh_reg();
+        self.emit_line(&format!("{ws2} = or i1 {ws1}, {is_nl}"));
+        let ws3 = self.fresh_reg();
+        self.emit_line(&format!("{ws3} = or i1 {ws2}, {is_cr}"));
+        self.emit_line(&format!("br i1 {ws3}, label %{inc_label}, label %{end_label}"));
+
+        self.body.push_str(&format!("{inc_label}:\n"));
+        let idx3 = self.fresh_reg();
+        self.emit_line(&format!("{idx3} = load i64, ptr {start_ptr}"));
+        let next = self.fresh_reg();
+        self.emit_line(&format!("{next} = add i64 {idx3}, 1"));
+        self.emit_line(&format!("store i64 {next}, ptr {start_ptr}"));
+        self.emit_line(&format!("br label %{cond_label}"));
+
+        self.body.push_str(&format!("{end_label}:\n"));
+        let final_start = self.fresh_reg();
+        self.emit_line(&format!("{final_start} = load i64, ptr {start_ptr}"));
+        let remaining = self.fresh_reg();
+        self.emit_line(&format!("{remaining} = sub i64 {len}, {final_start}"));
+        let alloc = self.fresh_reg();
+        self.emit_line(&format!("{alloc} = add i64 {remaining}, 1"));
+        let buf = self.fresh_reg();
+        self.emit_line(&format!("{buf} = call ptr @malloc(i64 {alloc})"));
+        let src = self.fresh_reg();
+        self.emit_line(&format!("{src} = getelementptr i8, ptr {}, i64 {final_start}", obj.reg));
+        let _cp = self.fresh_reg();
+        self.emit_line(&format!("{_cp} = call ptr @memcpy(ptr {buf}, ptr {src}, i64 {remaining})"));
+        let null_ptr = self.fresh_reg();
+        self.emit_line(&format!("{null_ptr} = getelementptr i8, ptr {buf}, i64 {remaining}"));
+        self.emit_line(&format!("store i8 0, ptr {null_ptr}"));
+
+        Ok(LLValue::new(buf, LLType::I8Ptr))
+    }
+
+    /// Emit string.trim_end() — remove trailing whitespace
+    fn emit_string_trim_end(&mut self, obj: &LLValue) -> Result<LLValue, String> {
+        let len = self.fresh_reg();
+        self.emit_line(&format!("{len} = call i64 @strlen(ptr {})", obj.reg));
+
+        let end_ptr = self.fresh_reg();
+        self.emit_line(&format!("{end_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 {len}, ptr {end_ptr}"));
+
+        let cond_label = self.fresh_label("trim_end.cond");
+        let body_label = self.fresh_label("trim_end.body");
+        let dec_label = self.fresh_label("trim_end.dec");
+        let end_label = self.fresh_label("trim_end.end");
+
+        self.emit_line(&format!("br label %{cond_label}"));
+        self.body.push_str(&format!("{cond_label}:\n"));
+        let e_idx = self.fresh_reg();
+        self.emit_line(&format!("{e_idx} = load i64, ptr {end_ptr}"));
+        let gt_zero = self.fresh_reg();
+        self.emit_line(&format!("{gt_zero} = icmp sgt i64 {e_idx}, 0"));
+        self.emit_line(&format!("br i1 {gt_zero}, label %{body_label}, label %{end_label}"));
+
+        self.body.push_str(&format!("{body_label}:\n"));
+        let e_idx2 = self.fresh_reg();
+        self.emit_line(&format!("{e_idx2} = load i64, ptr {end_ptr}"));
+        let prev = self.fresh_reg();
+        self.emit_line(&format!("{prev} = sub i64 {e_idx2}, 1"));
+        let char_ptr = self.fresh_reg();
+        self.emit_line(&format!("{char_ptr} = getelementptr i8, ptr {}, i64 {prev}", obj.reg));
+        let ch = self.fresh_reg();
+        self.emit_line(&format!("{ch} = load i8, ptr {char_ptr}"));
+        let is_space = self.fresh_reg();
+        self.emit_line(&format!("{is_space} = icmp eq i8 {ch}, 32"));
+        let is_tab = self.fresh_reg();
+        self.emit_line(&format!("{is_tab} = icmp eq i8 {ch}, 9"));
+        let is_nl = self.fresh_reg();
+        self.emit_line(&format!("{is_nl} = icmp eq i8 {ch}, 10"));
+        let is_cr = self.fresh_reg();
+        self.emit_line(&format!("{is_cr} = icmp eq i8 {ch}, 13"));
+        let ws1 = self.fresh_reg();
+        self.emit_line(&format!("{ws1} = or i1 {is_space}, {is_tab}"));
+        let ws2 = self.fresh_reg();
+        self.emit_line(&format!("{ws2} = or i1 {ws1}, {is_nl}"));
+        let ws3 = self.fresh_reg();
+        self.emit_line(&format!("{ws3} = or i1 {ws2}, {is_cr}"));
+        self.emit_line(&format!("br i1 {ws3}, label %{dec_label}, label %{end_label}"));
+
+        self.body.push_str(&format!("{dec_label}:\n"));
+        let e_idx3 = self.fresh_reg();
+        self.emit_line(&format!("{e_idx3} = load i64, ptr {end_ptr}"));
+        let dec = self.fresh_reg();
+        self.emit_line(&format!("{dec} = sub i64 {e_idx3}, 1"));
+        self.emit_line(&format!("store i64 {dec}, ptr {end_ptr}"));
+        self.emit_line(&format!("br label %{cond_label}"));
+
+        self.body.push_str(&format!("{end_label}:\n"));
+        let final_end = self.fresh_reg();
+        self.emit_line(&format!("{final_end} = load i64, ptr {end_ptr}"));
+        let alloc = self.fresh_reg();
+        self.emit_line(&format!("{alloc} = add i64 {final_end}, 1"));
+        let buf = self.fresh_reg();
+        self.emit_line(&format!("{buf} = call ptr @malloc(i64 {alloc})"));
+        let _cp = self.fresh_reg();
+        self.emit_line(&format!("{_cp} = call ptr @memcpy(ptr {buf}, ptr {}, i64 {final_end})", obj.reg));
+        let null_ptr = self.fresh_reg();
+        self.emit_line(&format!("{null_ptr} = getelementptr i8, ptr {buf}, i64 {final_end}"));
+        self.emit_line(&format!("store i8 0, ptr {null_ptr}"));
+
+        Ok(LLValue::new(buf, LLType::I8Ptr))
+    }
+
+    /// Emit string.pad_left(width, [pad_char]) — pad string on the left
+    fn emit_string_pad_left(&mut self, obj: &LLValue, width: &str, pad_char: Option<&str>) -> Result<LLValue, String> {
+        let len = self.fresh_reg();
+        self.emit_line(&format!("{len} = call i64 @strlen(ptr {})", obj.reg));
+
+        // Always allocate: if len >= width, just copy obj; else pad
+        let alloc = self.fresh_reg();
+        self.emit_line(&format!("{alloc} = add i64 {width}, 1"));
+        let buf = self.fresh_reg();
+        self.emit_line(&format!("{buf} = call ptr @malloc(i64 {alloc})"));
+
+        let needs_pad = self.fresh_reg();
+        self.emit_line(&format!("{needs_pad} = icmp slt i64 {len}, {width}"));
+        let pad_label = self.fresh_label("padl.pad");
+        let nopad_label = self.fresh_label("padl.nopad");
+        let done_label = self.fresh_label("padl.done");
+        self.emit_line(&format!("br i1 {needs_pad}, label %{pad_label}, label %{nopad_label}"));
+
+        // Pad path
+        self.body.push_str(&format!("{pad_label}:\n"));
+        let pad_count = self.fresh_reg();
+        self.emit_line(&format!("{pad_count} = sub i64 {width}, {len}"));
+        let pad_byte = if let Some(pc) = pad_char {
+            let b = self.fresh_reg();
+            self.emit_line(&format!("{b} = load i8, ptr {pc}"));
+            let ext = self.fresh_reg();
+            self.emit_line(&format!("{ext} = zext i8 {b} to i32"));
+            ext
+        } else {
+            "32".to_string()
+        };
+        let _ms = self.fresh_reg();
+        self.emit_line(&format!("{_ms} = call ptr @memset(ptr {buf}, i32 {pad_byte}, i64 {pad_count})"));
+        let dest = self.fresh_reg();
+        self.emit_line(&format!("{dest} = getelementptr i8, ptr {buf}, i64 {pad_count}"));
+        let _cp = self.fresh_reg();
+        self.emit_line(&format!("{_cp} = call ptr @memcpy(ptr {dest}, ptr {}, i64 {len})", obj.reg));
+        let null_pos = self.fresh_reg();
+        self.emit_line(&format!("{null_pos} = getelementptr i8, ptr {buf}, i64 {width}"));
+        self.emit_line(&format!("store i8 0, ptr {null_pos}"));
+        self.emit_line(&format!("br label %{done_label}"));
+
+        // No-pad path: just copy original string
+        self.body.push_str(&format!("{nopad_label}:\n"));
+        let _cp2 = self.fresh_reg();
+        self.emit_line(&format!("{_cp2} = call ptr @memcpy(ptr {buf}, ptr {}, i64 {len})", obj.reg));
+        let null_pos2 = self.fresh_reg();
+        self.emit_line(&format!("{null_pos2} = getelementptr i8, ptr {buf}, i64 {len}"));
+        self.emit_line(&format!("store i8 0, ptr {null_pos2}"));
+        self.emit_line(&format!("br label %{done_label}"));
+
+        self.body.push_str(&format!("{done_label}:\n"));
+        Ok(LLValue::new(buf, LLType::I8Ptr))
+    }
+
+    /// Emit string.pad_right(width, [pad_char]) — pad string on the right
+    fn emit_string_pad_right(&mut self, obj: &LLValue, width: &str, pad_char: Option<&str>) -> Result<LLValue, String> {
+        let len = self.fresh_reg();
+        self.emit_line(&format!("{len} = call i64 @strlen(ptr {})", obj.reg));
+
+        let alloc = self.fresh_reg();
+        self.emit_line(&format!("{alloc} = add i64 {width}, 1"));
+        let buf = self.fresh_reg();
+        self.emit_line(&format!("{buf} = call ptr @malloc(i64 {alloc})"));
+
+        let needs_pad = self.fresh_reg();
+        self.emit_line(&format!("{needs_pad} = icmp slt i64 {len}, {width}"));
+        let pad_label = self.fresh_label("padr.pad");
+        let nopad_label = self.fresh_label("padr.nopad");
+        let done_label = self.fresh_label("padr.done");
+        self.emit_line(&format!("br i1 {needs_pad}, label %{pad_label}, label %{nopad_label}"));
+
+        self.body.push_str(&format!("{pad_label}:\n"));
+        let _cp = self.fresh_reg();
+        self.emit_line(&format!("{_cp} = call ptr @memcpy(ptr {buf}, ptr {}, i64 {len})", obj.reg));
+        let pad_count = self.fresh_reg();
+        self.emit_line(&format!("{pad_count} = sub i64 {width}, {len}"));
+        let pad_byte = if let Some(pc) = pad_char {
+            let b = self.fresh_reg();
+            self.emit_line(&format!("{b} = load i8, ptr {pc}"));
+            let ext = self.fresh_reg();
+            self.emit_line(&format!("{ext} = zext i8 {b} to i32"));
+            ext
+        } else {
+            "32".to_string()
+        };
+        let pad_start = self.fresh_reg();
+        self.emit_line(&format!("{pad_start} = getelementptr i8, ptr {buf}, i64 {len}"));
+        let _ms = self.fresh_reg();
+        self.emit_line(&format!("{_ms} = call ptr @memset(ptr {pad_start}, i32 {pad_byte}, i64 {pad_count})"));
+        let null_pos = self.fresh_reg();
+        self.emit_line(&format!("{null_pos} = getelementptr i8, ptr {buf}, i64 {width}"));
+        self.emit_line(&format!("store i8 0, ptr {null_pos}"));
+        self.emit_line(&format!("br label %{done_label}"));
+
+        self.body.push_str(&format!("{nopad_label}:\n"));
+        let _cp2 = self.fresh_reg();
+        self.emit_line(&format!("{_cp2} = call ptr @memcpy(ptr {buf}, ptr {}, i64 {len})", obj.reg));
+        let null_pos2 = self.fresh_reg();
+        self.emit_line(&format!("{null_pos2} = getelementptr i8, ptr {buf}, i64 {len}"));
+        self.emit_line(&format!("store i8 0, ptr {null_pos2}"));
+        self.emit_line(&format!("br label %{done_label}"));
+
+        self.body.push_str(&format!("{done_label}:\n"));
+        Ok(LLValue::new(buf, LLType::I8Ptr))
+    }
+
+    /// Emit string.chars() — return array of single-char strings
+    fn emit_string_chars(&mut self, obj: &LLValue) -> Result<LLValue, String> {
+        let len = self.fresh_reg();
+        self.emit_line(&format!("{len} = call i64 @strlen(ptr {})", obj.reg));
+
+        let arr_slots = self.fresh_reg();
+        self.emit_line(&format!("{arr_slots} = add i64 {len}, 1"));
+        let arr_bytes = self.fresh_reg();
+        self.emit_line(&format!("{arr_bytes} = mul i64 {arr_slots}, 8"));
+        let arr = self.fresh_reg();
+        self.emit_line(&format!("{arr} = call ptr @malloc(i64 {arr_bytes})"));
+        self.emit_line(&format!("store i64 {len}, ptr {arr}"));
+
+        let i_ptr = self.fresh_reg();
+        self.emit_line(&format!("{i_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {i_ptr}"));
+
+        let cond_label = self.fresh_label("chars.cond");
+        let body_label = self.fresh_label("chars.body");
+        let end_label = self.fresh_label("chars.end");
+
+        self.emit_line(&format!("br label %{cond_label}"));
+        self.body.push_str(&format!("{cond_label}:\n"));
+        let i = self.fresh_reg();
+        self.emit_line(&format!("{i} = load i64, ptr {i_ptr}"));
+        let cmp = self.fresh_reg();
+        self.emit_line(&format!("{cmp} = icmp slt i64 {i}, {len}"));
+        self.emit_line(&format!("br i1 {cmp}, label %{body_label}, label %{end_label}"));
+
+        self.body.push_str(&format!("{body_label}:\n"));
+        let src_ptr = self.fresh_reg();
+        self.emit_line(&format!("{src_ptr} = getelementptr i8, ptr {}, i64 {i}", obj.reg));
+        let ch = self.fresh_reg();
+        self.emit_line(&format!("{ch} = load i8, ptr {src_ptr}"));
+        let char_buf = self.fresh_reg();
+        self.emit_line(&format!("{char_buf} = call ptr @malloc(i64 2)"));
+        self.emit_line(&format!("store i8 {ch}, ptr {char_buf}"));
+        let null_pos = self.fresh_reg();
+        self.emit_line(&format!("{null_pos} = getelementptr i8, ptr {char_buf}, i64 1"));
+        self.emit_line(&format!("store i8 0, ptr {null_pos}"));
+        let as_i64 = self.fresh_reg();
+        self.emit_line(&format!("{as_i64} = ptrtoint ptr {char_buf} to i64"));
+        let slot_idx = self.fresh_reg();
+        self.emit_line(&format!("{slot_idx} = add i64 {i}, 1"));
+        let slot_ptr = self.fresh_reg();
+        self.emit_line(&format!("{slot_ptr} = getelementptr i64, ptr {arr}, i64 {slot_idx}"));
+        self.emit_line(&format!("store i64 {as_i64}, ptr {slot_ptr}"));
+        let next_i = self.fresh_reg();
+        self.emit_line(&format!("{next_i} = add i64 {i}, 1"));
+        self.emit_line(&format!("store i64 {next_i}, ptr {i_ptr}"));
+        self.emit_line(&format!("br label %{cond_label}"));
+
+        self.body.push_str(&format!("{end_label}:\n"));
+        Ok(LLValue::new(arr, LLType::I8Ptr))
+    }
+
+    /// Emit string.bytes() — return array of i64 byte values
+    fn emit_string_bytes(&mut self, obj: &LLValue) -> Result<LLValue, String> {
+        let len = self.fresh_reg();
+        self.emit_line(&format!("{len} = call i64 @strlen(ptr {})", obj.reg));
+
+        let arr_slots = self.fresh_reg();
+        self.emit_line(&format!("{arr_slots} = add i64 {len}, 1"));
+        let arr_bytes = self.fresh_reg();
+        self.emit_line(&format!("{arr_bytes} = mul i64 {arr_slots}, 8"));
+        let arr = self.fresh_reg();
+        self.emit_line(&format!("{arr} = call ptr @malloc(i64 {arr_bytes})"));
+        self.emit_line(&format!("store i64 {len}, ptr {arr}"));
+
+        let i_ptr = self.fresh_reg();
+        self.emit_line(&format!("{i_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {i_ptr}"));
+
+        let cond_label = self.fresh_label("bytes.cond");
+        let body_label = self.fresh_label("bytes.body");
+        let end_label = self.fresh_label("bytes.end");
+
+        self.emit_line(&format!("br label %{cond_label}"));
+        self.body.push_str(&format!("{cond_label}:\n"));
+        let i = self.fresh_reg();
+        self.emit_line(&format!("{i} = load i64, ptr {i_ptr}"));
+        let cmp = self.fresh_reg();
+        self.emit_line(&format!("{cmp} = icmp slt i64 {i}, {len}"));
+        self.emit_line(&format!("br i1 {cmp}, label %{body_label}, label %{end_label}"));
+
+        self.body.push_str(&format!("{body_label}:\n"));
+        let src_ptr = self.fresh_reg();
+        self.emit_line(&format!("{src_ptr} = getelementptr i8, ptr {}, i64 {i}", obj.reg));
+        let ch = self.fresh_reg();
+        self.emit_line(&format!("{ch} = load i8, ptr {src_ptr}"));
+        let byte_val = self.fresh_reg();
+        self.emit_line(&format!("{byte_val} = zext i8 {ch} to i64"));
+        let slot_idx = self.fresh_reg();
+        self.emit_line(&format!("{slot_idx} = add i64 {i}, 1"));
+        let slot_ptr = self.fresh_reg();
+        self.emit_line(&format!("{slot_ptr} = getelementptr i64, ptr {arr}, i64 {slot_idx}"));
+        self.emit_line(&format!("store i64 {byte_val}, ptr {slot_ptr}"));
+        let next_i = self.fresh_reg();
+        self.emit_line(&format!("{next_i} = add i64 {i}, 1"));
+        self.emit_line(&format!("store i64 {next_i}, ptr {i_ptr}"));
+        self.emit_line(&format!("br label %{cond_label}"));
+
+        self.body.push_str(&format!("{end_label}:\n"));
+        Ok(LLValue::new(arr, LLType::I8Ptr))
+    }
+
+    /// Emit string.count(needle) — count occurrences of substring
+    fn emit_string_count(&mut self, obj: &LLValue, needle: &str) -> Result<LLValue, String> {
+        let needle_len = self.fresh_reg();
+        self.emit_line(&format!("{needle_len} = call i64 @strlen(ptr {needle})"));
+
+        let count_ptr = self.fresh_reg();
+        self.emit_line(&format!("{count_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {count_ptr}"));
+        let cur_ptr = self.fresh_reg();
+        self.emit_line(&format!("{cur_ptr} = alloca ptr"));
+        self.emit_line(&format!("store ptr {}, ptr {cur_ptr}", obj.reg));
+
+        let cond_label = self.fresh_label("strcount.cond");
+        let body_label = self.fresh_label("strcount.body");
+        let end_label = self.fresh_label("strcount.end");
+
+        self.emit_line(&format!("br label %{cond_label}"));
+        self.body.push_str(&format!("{cond_label}:\n"));
+        let cur = self.fresh_reg();
+        self.emit_line(&format!("{cur} = load ptr, ptr {cur_ptr}"));
+        let found = self.fresh_reg();
+        self.emit_line(&format!("{found} = call ptr @strstr(ptr {cur}, ptr {needle})"));
+        let is_found = self.fresh_reg();
+        self.emit_line(&format!("{is_found} = icmp ne ptr {found}, null"));
+        self.emit_line(&format!("br i1 {is_found}, label %{body_label}, label %{end_label}"));
+
+        self.body.push_str(&format!("{body_label}:\n"));
+        let c = self.fresh_reg();
+        self.emit_line(&format!("{c} = load i64, ptr {count_ptr}"));
+        let c1 = self.fresh_reg();
+        self.emit_line(&format!("{c1} = add i64 {c}, 1"));
+        self.emit_line(&format!("store i64 {c1}, ptr {count_ptr}"));
+        let next = self.fresh_reg();
+        self.emit_line(&format!("{next} = getelementptr i8, ptr {found}, i64 {needle_len}"));
+        self.emit_line(&format!("store ptr {next}, ptr {cur_ptr}"));
+        self.emit_line(&format!("br label %{cond_label}"));
+
+        self.body.push_str(&format!("{end_label}:\n"));
+        let result = self.fresh_reg();
+        self.emit_line(&format!("{result} = load i64, ptr {count_ptr}"));
+        Ok(LLValue::new(result, LLType::I64))
+    }
+
+    /// Emit string.is_numeric() — check all bytes are digits
+    fn emit_string_is_numeric(&mut self, obj: &LLValue) -> Result<LLValue, String> {
+        let len = self.fresh_reg();
+        self.emit_line(&format!("{len} = call i64 @strlen(ptr {})", obj.reg));
+
+        let empty = self.fresh_reg();
+        self.emit_line(&format!("{empty} = icmp eq i64 {len}, 0"));
+        let check_label = self.fresh_label("isnumeric.check");
+        let false_label = self.fresh_label("isnumeric.false");
+        let true_label = self.fresh_label("isnumeric.true");
+        let done_label = self.fresh_label("isnumeric.done");
+        self.emit_line(&format!("br i1 {empty}, label %{false_label}, label %{check_label}"));
+
+        self.body.push_str(&format!("{check_label}:\n"));
+        let i_ptr = self.fresh_reg();
+        self.emit_line(&format!("{i_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {i_ptr}"));
+        let cond_label = self.fresh_label("isnumeric.cond");
+        let body_label = self.fresh_label("isnumeric.body");
+        self.emit_line(&format!("br label %{cond_label}"));
+
+        self.body.push_str(&format!("{cond_label}:\n"));
+        let i = self.fresh_reg();
+        self.emit_line(&format!("{i} = load i64, ptr {i_ptr}"));
+        let cmp = self.fresh_reg();
+        self.emit_line(&format!("{cmp} = icmp slt i64 {i}, {len}"));
+        self.emit_line(&format!("br i1 {cmp}, label %{body_label}, label %{true_label}"));
+
+        self.body.push_str(&format!("{body_label}:\n"));
+        let char_ptr = self.fresh_reg();
+        self.emit_line(&format!("{char_ptr} = getelementptr i8, ptr {}, i64 {i}", obj.reg));
+        let ch = self.fresh_reg();
+        self.emit_line(&format!("{ch} = load i8, ptr {char_ptr}"));
+        let ge_0 = self.fresh_reg();
+        self.emit_line(&format!("{ge_0} = icmp uge i8 {ch}, 48"));
+        let le_9 = self.fresh_reg();
+        self.emit_line(&format!("{le_9} = icmp ule i8 {ch}, 57"));
+        let is_digit = self.fresh_reg();
+        self.emit_line(&format!("{is_digit} = and i1 {ge_0}, {le_9}"));
+        let inc_label = self.fresh_label("isnumeric.inc");
+        self.emit_line(&format!("br i1 {is_digit}, label %{inc_label}, label %{false_label}"));
+
+        self.body.push_str(&format!("{inc_label}:\n"));
+        let next_i = self.fresh_reg();
+        self.emit_line(&format!("{next_i} = add i64 {i}, 1"));
+        self.emit_line(&format!("store i64 {next_i}, ptr {i_ptr}"));
+        self.emit_line(&format!("br label %{cond_label}"));
+
+        self.body.push_str(&format!("{true_label}:\n"));
+        self.emit_line(&format!("br label %{done_label}"));
+        self.body.push_str(&format!("{false_label}:\n"));
+        self.emit_line(&format!("br label %{done_label}"));
+
+        self.body.push_str(&format!("{done_label}:\n"));
+        let result = self.fresh_reg();
+        self.emit_line(&format!("{result} = phi i1 [ true, %{true_label} ], [ false, %{false_label} ]"));
+        Ok(LLValue::new(result, LLType::I1))
+    }
+
+    /// Emit string.is_alpha() — check all bytes are alphabetic
+    fn emit_string_is_alpha(&mut self, obj: &LLValue) -> Result<LLValue, String> {
+        let len = self.fresh_reg();
+        self.emit_line(&format!("{len} = call i64 @strlen(ptr {})", obj.reg));
+
+        let empty = self.fresh_reg();
+        self.emit_line(&format!("{empty} = icmp eq i64 {len}, 0"));
+        let check_label = self.fresh_label("isalpha.check");
+        let false_label = self.fresh_label("isalpha.false");
+        let true_label = self.fresh_label("isalpha.true");
+        let done_label = self.fresh_label("isalpha.done");
+        self.emit_line(&format!("br i1 {empty}, label %{false_label}, label %{check_label}"));
+
+        self.body.push_str(&format!("{check_label}:\n"));
+        let i_ptr = self.fresh_reg();
+        self.emit_line(&format!("{i_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {i_ptr}"));
+        let cond_label = self.fresh_label("isalpha.cond");
+        let body_label = self.fresh_label("isalpha.body");
+        self.emit_line(&format!("br label %{cond_label}"));
+
+        self.body.push_str(&format!("{cond_label}:\n"));
+        let i = self.fresh_reg();
+        self.emit_line(&format!("{i} = load i64, ptr {i_ptr}"));
+        let cmp = self.fresh_reg();
+        self.emit_line(&format!("{cmp} = icmp slt i64 {i}, {len}"));
+        self.emit_line(&format!("br i1 {cmp}, label %{body_label}, label %{true_label}"));
+
+        self.body.push_str(&format!("{body_label}:\n"));
+        let char_ptr = self.fresh_reg();
+        self.emit_line(&format!("{char_ptr} = getelementptr i8, ptr {}, i64 {i}", obj.reg));
+        let ch = self.fresh_reg();
+        self.emit_line(&format!("{ch} = load i8, ptr {char_ptr}"));
+        let ge_a = self.fresh_reg();
+        self.emit_line(&format!("{ge_a} = icmp uge i8 {ch}, 65"));
+        let le_z = self.fresh_reg();
+        self.emit_line(&format!("{le_z} = icmp ule i8 {ch}, 90"));
+        let is_upper = self.fresh_reg();
+        self.emit_line(&format!("{is_upper} = and i1 {ge_a}, {le_z}"));
+        let ge_la = self.fresh_reg();
+        self.emit_line(&format!("{ge_la} = icmp uge i8 {ch}, 97"));
+        let le_lz = self.fresh_reg();
+        self.emit_line(&format!("{le_lz} = icmp ule i8 {ch}, 122"));
+        let is_lower = self.fresh_reg();
+        self.emit_line(&format!("{is_lower} = and i1 {ge_la}, {le_lz}"));
+        let is_alpha = self.fresh_reg();
+        self.emit_line(&format!("{is_alpha} = or i1 {is_upper}, {is_lower}"));
+        let inc_label = self.fresh_label("isalpha.inc");
+        self.emit_line(&format!("br i1 {is_alpha}, label %{inc_label}, label %{false_label}"));
+
+        self.body.push_str(&format!("{inc_label}:\n"));
+        let next_i = self.fresh_reg();
+        self.emit_line(&format!("{next_i} = add i64 {i}, 1"));
+        self.emit_line(&format!("store i64 {next_i}, ptr {i_ptr}"));
+        self.emit_line(&format!("br label %{cond_label}"));
+
+        self.body.push_str(&format!("{true_label}:\n"));
+        self.emit_line(&format!("br label %{done_label}"));
+        self.body.push_str(&format!("{false_label}:\n"));
+        self.emit_line(&format!("br label %{done_label}"));
+
+        self.body.push_str(&format!("{done_label}:\n"));
+        let result = self.fresh_reg();
+        self.emit_line(&format!("{result} = phi i1 [ true, %{true_label} ], [ false, %{false_label} ]"));
+        Ok(LLValue::new(result, LLType::I1))
     }
 
     // ── Array Method Helpers ────────────────────────────────────────────────
@@ -13402,5 +14081,315 @@ fn main() {
         // Trait method should be compiled as Point::describe (static dispatch)
         assert!(ir.contains("nixe.Point..describe") || ir.contains("\"nixe.Point::describe\""),
             "should have Point::describe method in IR, IR:\n{ir}");
+    }
+
+    // ── String Method Codegen Tests ──────────────────────────────────────
+
+    #[test]
+    fn codegen_string_trim_start() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "  hello  "
+                let t = s.trim_start()
+                print(t)
+            }
+        "#);
+        assert!(ir.contains("@strlen"), "should call strlen for trim_start");
+        assert!(ir.contains("@malloc"), "should malloc for trim_start result");
+        assert!(ir.contains("@memcpy"), "should memcpy trimmed content");
+        assert!(ir.contains("trim_start") || ir.contains("trimstart"), "should have trim_start label");
+    }
+
+    #[test]
+    fn codegen_string_trim_end() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "  hello  "
+                let t = s.trim_end()
+                print(t)
+            }
+        "#);
+        assert!(ir.contains("@strlen"), "should call strlen for trim_end");
+        assert!(ir.contains("@malloc"), "should malloc for trim_end result");
+        assert!(ir.contains("trim_end") || ir.contains("trimend"), "should have trim_end label");
+    }
+
+    #[test]
+    fn codegen_string_pad_left() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hi"
+                let p = s.pad_left(5)
+                print(p)
+            }
+        "#);
+        assert!(ir.contains("@strlen"), "should call strlen");
+        assert!(ir.contains("@malloc"), "should malloc for padded result");
+        assert!(ir.contains("@memset") || ir.contains("@memcpy"), "should use memset or memcpy for padding");
+    }
+
+    #[test]
+    fn codegen_string_pad_right() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hi"
+                let p = s.pad_right(5)
+                print(p)
+            }
+        "#);
+        assert!(ir.contains("@strlen"), "should call strlen");
+        assert!(ir.contains("@malloc"), "should malloc for padded result");
+    }
+
+    #[test]
+    fn codegen_string_chars() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "abc"
+                let c = s.chars()
+            }
+        "#);
+        assert!(ir.contains("@strlen"), "should call strlen");
+        assert!(ir.contains("@malloc"), "should malloc for char array");
+        assert!(ir.contains("chars") || ir.contains("char.loop"), "should have chars loop label");
+    }
+
+    #[test]
+    fn codegen_string_bytes() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "abc"
+                let b = s.bytes()
+            }
+        "#);
+        assert!(ir.contains("@strlen"), "should call strlen");
+        assert!(ir.contains("@malloc"), "should malloc for byte array");
+        assert!(ir.contains("bytes") || ir.contains("byte.loop"), "should have bytes loop label");
+    }
+
+    #[test]
+    fn codegen_string_reverse() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello"
+                let r = s.reverse()
+                print(r)
+            }
+        "#);
+        assert!(ir.contains("@strlen"), "should call strlen for reverse");
+        assert!(ir.contains("@malloc"), "should malloc for reversed string");
+        assert!(ir.contains("strrev"), "should have strrev label");
+    }
+
+    #[test]
+    fn codegen_string_count() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "hello world"
+                let c = s.count("l")
+                print(c)
+            }
+        "#);
+        assert!(ir.contains("@strstr"), "should use strstr for substring counting");
+        assert!(ir.contains("count") || ir.contains("strcount"), "should have count loop label");
+    }
+
+    #[test]
+    fn codegen_string_is_numeric() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "123"
+                let n = s.is_numeric()
+                print(n)
+            }
+        "#);
+        assert!(ir.contains("isnumeric") || ir.contains("is_numeric") || ir.contains("numeric.loop"),
+            "should have is_numeric loop label, IR:\n{ir}");
+    }
+
+    #[test]
+    fn codegen_string_is_alpha() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = "abc"
+                let a = s.is_alpha()
+                print(a)
+            }
+        "#);
+        assert!(ir.contains("isalpha") || ir.contains("is_alpha") || ir.contains("alpha.loop"),
+            "should have is_alpha loop label, IR:\n{ir}");
+    }
+
+    // ── Result Method Codegen Tests ──────────────────────────────────────
+
+    #[test]
+    fn codegen_result_unwrap_or() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let r = Ok(42)
+                let v = r.unwrap_or(0)
+                print(v)
+            }
+        "#);
+        assert!(ir.contains("%struct.NixeResult"), "should use NixeResult struct");
+        assert!(ir.contains("select") || ir.contains("unwrap_or"),
+            "should use select or branch for unwrap_or, IR:\n{ir}");
+    }
+
+    #[test]
+    fn codegen_result_is_ok() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let r = Ok(42)
+                let v = r.is_ok()
+                print(v)
+            }
+        "#);
+        assert!(ir.contains("%struct.NixeResult"), "should use NixeResult struct");
+        assert!(ir.contains("icmp eq i64") || ir.contains("is_ok"),
+            "should compare tag for is_ok, IR:\n{ir}");
+    }
+
+    #[test]
+    fn codegen_result_is_err() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let r = Err("fail")
+                let v = r.is_err()
+                print(v)
+            }
+        "#);
+        assert!(ir.contains("%struct.NixeResult"), "should use NixeResult struct");
+        assert!(ir.contains("icmp eq i64") || ir.contains("is_err"),
+            "should compare tag for is_err, IR:\n{ir}");
+    }
+
+    #[test]
+    fn codegen_result_unwrap() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let r = Ok(42)
+                let v = r.unwrap()
+                print(v)
+            }
+        "#);
+        assert!(ir.contains("%struct.NixeResult"), "should use NixeResult struct");
+        assert!(ir.contains("getelementptr %struct.NixeResult"),
+            "should GEP into NixeResult for unwrap, IR:\n{ir}");
+    }
+
+    // ── Enum Data Variant Tests ──────────────────────────────────────────
+
+    #[test]
+    fn codegen_enum_data_variant_construction() {
+        // Enum with data variant should allocate a tagged struct with malloc,
+        // store discriminant at offset 0, and payload at offset 1
+        let ir = compile_to_ir(r#"
+            enum Status {
+                Active,
+                Inactive,
+                Pending(reason: String)
+            }
+            fn main() {
+                let s = Status.Pending("review")
+                print("done")
+            }
+        "#);
+        // Must allocate memory for the tagged struct (malloc)
+        // The struct has: { i64 discriminant, i64 payload }
+        // Pending is variant index 2
+        assert!(ir.contains("call ptr @malloc"), "should malloc for data variant, IR:\n{ir}");
+        // Store discriminant 2 at base ptr
+        assert!(ir.contains("store i64 2, ptr"), "should store discriminant 2 for Pending, IR:\n{ir}");
+        // Store payload at offset 1 via GEP
+        assert!(ir.contains("getelementptr i64, ptr"), "should GEP for payload field, IR:\n{ir}");
+    }
+
+    #[test]
+    fn codegen_enum_data_variant_match_extract() {
+        // Match on enum data variant should extract payload into binding
+        let ir = compile_to_ir(r#"
+            enum Status {
+                Active,
+                Inactive,
+                Pending(reason: String)
+            }
+            fn main() {
+                let s = Status.Pending("review")
+                match s {
+                    Active -> print("active")
+                    Inactive -> print("inactive")
+                    Pending(reason) -> print(reason)
+                }
+            }
+        "#);
+        // Switch on discriminant loaded from the tagged struct ptr
+        assert!(ir.contains("switch i64"), "should switch on discriminant, IR:\n{ir}");
+        // Should load discriminant from ptr (GEP offset 0 + load)
+        assert!(ir.contains("load i64, ptr"), "should load discriminant from tagged struct, IR:\n{ir}");
+        // Pending arm should extract payload via GEP at offset 1
+        // and use inttoptr to recover string ptr
+        assert!(ir.contains("inttoptr i64"), "should inttoptr payload for string binding, IR:\n{ir}");
+    }
+
+    #[test]
+    fn codegen_enum_data_variant_no_data_backward_compat() {
+        // Enums without ANY data variants should NOT use malloc -- bare i64 discriminants
+        let ir = compile_to_ir(r#"
+            enum Color {
+                Red,
+                Green,
+                Blue
+            }
+            fn main() {
+                let c = Color.Red
+                print("done")
+            }
+        "#);
+        // Color.Red should be a simple constant 0, no malloc needed
+        let main_section = ir.split("@nixe.main").nth(1).unwrap_or(&ir);
+        // No malloc in main for discriminant-only enums
+        assert!(!main_section.contains("call ptr @malloc"),
+            "should NOT malloc for discriminant-only enum, IR:\n{ir}");
+    }
+
+    #[test]
+    fn codegen_enum_data_mixed_variants() {
+        // Enum with both data and non-data variants -- all use tagged struct
+        let ir = compile_to_ir(r#"
+            enum Status {
+                Active,
+                Pending(reason: String)
+            }
+            fn main() {
+                let a = Status.Active
+                let p = Status.Pending("waiting")
+                print("done")
+            }
+        "#);
+        // Both should use malloc because enum HAS data variants
+        assert!(ir.contains("store i64 0, ptr"), "should store discriminant 0 for Active, IR:\n{ir}");
+        assert!(ir.contains("store i64 1, ptr"), "should store discriminant 1 for Pending, IR:\n{ir}");
+    }
+
+    #[test]
+    fn codegen_enum_data_variant_if_let() {
+        // if-let with enum data variant should check discriminant and extract payload
+        let ir = compile_to_ir(r#"
+            enum Status {
+                Active,
+                Pending(reason: String)
+            }
+            fn main() {
+                let s = Status.Pending("review")
+                if let Pending(reason) = s {
+                    print(reason)
+                }
+            }
+        "#);
+        // Should check discriminant with icmp eq
+        assert!(ir.contains("icmp eq i64"), "should compare discriminant, IR:\n{ir}");
+        // Should extract payload via GEP offset 1
+        assert!(ir.contains("getelementptr i64, ptr"), "should GEP for payload in if-let, IR:\n{ir}");
     }
 }
