@@ -12,6 +12,7 @@ pub mod compress;
 pub mod crypto;
 pub mod env;
 pub mod fs;
+pub mod html;
 pub mod http;
 pub mod json;
 pub mod log;
@@ -35,6 +36,7 @@ pub fn dispatch(module: &str, function: &str, args: Vec<Value>) -> Option<Stdlib
         "crypto" => crypto::dispatch(function, args),
         "env" => env::dispatch(function, args),
         "fs" => fs::dispatch(function, args),
+        "html" => html::dispatch(function, args),
         "http" => http::dispatch(function, args),
         "json" => json::dispatch(function, args),
         "log" => log::dispatch(function, args),
@@ -70,6 +72,8 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
         match name.as_str() {
             "FileInfo" => fs::dispatch_method(object, method, args),
             "FsWatcher" => fs::dispatch_method(object, method, args),
+            "HtmlDocument" => html::dispatch_method(object, method, args),
+            "HtmlElement" => html::dispatch_method(object, method, args),
             // "JsonValue" => json::dispatch_method(object, method, args),
             // "Timestamp" => time::dispatch_method(object, method, args),
             // "Duration" => time::dispatch_method(object, method, args),
