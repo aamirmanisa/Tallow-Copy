@@ -335,6 +335,145 @@ pub fn pkg_install(
     Ok(())
 }
 
+/// Generate a .nxi interface file for the project.
+///
+/// Parses the main source file, generates an interface containing only
+/// public API surface (signatures, types, constants), and writes it to
+/// `{project_dir}/pkg.nxi`.
+pub fn pkg_generate_interface(project_dir: &Path) -> Result<PathBuf> {
+    // Look for src/main.nx or main.nx
+    let source_path = if project_dir.join("src").join("main.nx").exists() {
+        project_dir.join("src").join("main.nx")
+    } else if project_dir.join("main.nx").exists() {
+        project_dir.join("main.nx")
+    } else {
+        bail!("no main.nx found in {} or {}/src/", project_dir.display(), project_dir.display());
+    };
+
+    let source = fs::read_to_string(&source_path)
+        .with_context(|| format!("failed to read {}", source_path.display()))?;
+
+    let (tokens, _) = crate::lexer::tokenize(&source);
+    let program = crate::parser::Parser::parse(tokens)
+        .map_err(|e| anyhow::anyhow!("parse error: {:?}", e))?;
+
+    let output_path = project_dir.join("pkg.nxi");
+    crate::pkg::interface_gen::write_interface(&program.items, &output_path)
+        .with_context(|| format!("failed to write {}", output_path.display()))?;
+
+    Ok(output_path)
+}
+
+/// Publish a package to a registry.
+///
+/// Wraps `HostedRegistry::publish`, prints "published {name} {version}".
+pub fn pkg_publish(project_dir: &Path, registry_path: &Path) -> Result<()> {
+    let cache = GlobalCache::new(registry_path.join(".cache"));
+    let local = LocalRegistry::open(registry_path.to_path_buf(), cache);
+    let hosted = crate::pkg::hosted_registry::HostedRegistry::new(local);
+
+    let metadata = hosted.publish(project_dir)?;
+    eprintln!("published {} {}", metadata.name, metadata.version);
+    Ok(())
+}
+
+/// Search for packages in the registry.
+///
+/// Wraps `HostedRegistry::search`, prints a results table.
+pub fn pkg_search(query: &str, registry_path: &Path) -> Result<()> {
+    let cache = GlobalCache::new(registry_path.join(".cache"));
+    let local = LocalRegistry::open(registry_path.to_path_buf(), cache);
+    let hosted = crate::pkg::hosted_registry::HostedRegistry::new(local);
+
+    let results = hosted.search(query)?;
+    if results.is_empty() {
+        eprintln!("no packages found matching '{}'", query);
+    } else {
+        eprintln!("{:<30} {:<15} {}", "NAME", "VERSION", "VERSIONS");
+        eprintln!("{}", "-".repeat(55));
+        for r in &results {
+            eprintln!("{:<30} {:<15} {}", r.name, r.latest_version, r.version_count);
+        }
+        eprintln!("\n{} package{} found", results.len(), if results.len() == 1 { "" } else { "s" });
+    }
+    Ok(())
+}
+
+/// Find workspace root by walking up from `start` looking for nixe.toml with [workspace].
+pub fn find_workspace_root(start: &Path) -> Option<PathBuf> {
+    let mut current = start.to_path_buf();
+    loop {
+        let toml_path = current.join("nixe.toml");
+        if toml_path.exists() {
+            if let Ok(content) = fs::read_to_string(&toml_path) {
+                if content.contains("[workspace]") {
+                    return Some(current);
+                }
+            }
+        }
+        if !current.pop() {
+            return None;
+        }
+    }
+}
+
+/// Workspace-aware auto-install. If within a workspace, resolves all members' deps together.
+pub fn auto_install_workspace_aware(source_file: &Path, registry_path: &Path) -> Result<()> {
+    let parent = source_file.parent().unwrap_or(Path::new("."));
+
+    // Check for workspace root first
+    if let Some(ws_root) = find_workspace_root(parent) {
+        let ws = crate::pkg::workspace::load_workspace(&ws_root)
+            .context("failed to load workspace")?;
+
+        // Check if all members have their deps in nixe_modules/
+        let lock_path = ws_root.join("nixe.lock");
+        if lock_path.exists() {
+            let lockfile = crate::pkg::lockfile::read_lockfile(&lock_path)?;
+            let modules_dir = ws_root.join("nixe_modules");
+            let missing: usize = lockfile.packages.keys()
+                .filter(|name| !modules_dir.join(name).exists())
+                .count();
+            if missing == 0 {
+                return Ok(()); // everything installed
+            }
+        }
+
+        // Resolve workspace deps
+        let cache = GlobalCache::new(registry_path.join(".cache"));
+        let registry = LocalRegistry::open(registry_path.to_path_buf(), cache.clone());
+        let resolved = crate::pkg::workspace::resolve_workspace(&ws, &registry)?;
+
+        // Generate shared lockfile at workspace root
+        let content_hashes = HashMap::new(); // workspace members don't have registry hashes
+        let lockfile = crate::pkg::workspace::generate_workspace_lockfile(
+            &ws, &resolved, &registry, &content_hashes,
+        );
+        crate::pkg::lockfile::write_lockfile(&lockfile, &ws_root.join("nixe.lock"))?;
+
+        // Fetch external deps and link
+        for (name, version) in &resolved {
+            // Skip workspace members (they're local)
+            if ws.members.iter().any(|m| m.manifest.name == *name) {
+                continue;
+            }
+            let _ = registry.fetch_package(name, version);
+        }
+        cache.link_all(&lockfile, &ws_root)?;
+
+        let dep_count = resolved.len();
+        eprintln!(
+            "workspace: resolved {} dependenc{}",
+            dep_count,
+            if dep_count == 1 { "y" } else { "ies" }
+        );
+        return Ok(());
+    }
+
+    // Not in a workspace, fall back to normal auto-install
+    auto_install_with_registry(source_file, registry_path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -362,5 +501,51 @@ mod tests {
     fn test_default_registry_path() {
         let path = default_registry_path();
         assert!(path.to_string_lossy().contains("nixe"));
+    }
+
+    #[test]
+    fn test_find_workspace_root() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("nixe.toml"), "[workspace]\nmembers = [\"packages/*\"]\n").unwrap();
+        let sub = root.join("packages").join("a");
+        fs::create_dir_all(&sub).unwrap();
+
+        let found = find_workspace_root(&sub);
+        assert!(found.is_some());
+        assert_eq!(found.unwrap(), root);
+    }
+
+    #[test]
+    fn test_workspace_auto_install() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+
+        // Workspace root
+        fs::write(root.join("nixe.toml"), "[workspace]\nmembers = [\"packages/*\"]\n").unwrap();
+
+        // Member a: no external deps
+        let pkg_a = root.join("packages").join("a");
+        fs::create_dir_all(pkg_a.join("src")).unwrap();
+        fs::write(pkg_a.join("nixe.toml"), "[package]\nname = \"a\"\nversion = \"1.0.0\"\n").unwrap();
+        fs::write(pkg_a.join("src").join("main.nx"), "fn main() {}\n").unwrap();
+
+        // Member b: depends on a
+        let pkg_b = root.join("packages").join("b");
+        fs::create_dir_all(pkg_b.join("src")).unwrap();
+        fs::write(pkg_b.join("nixe.toml"), "[package]\nname = \"b\"\nversion = \"2.0.0\"\n\n[dependencies]\na = { path = \"../a\" }\n").unwrap();
+        fs::write(pkg_b.join("src").join("main.nx"), "fn main() {}\n").unwrap();
+
+        // Create a registry (empty, since all deps are local)
+        let reg_dir = tmp.path().join("test-registry");
+        fs::create_dir_all(&reg_dir).unwrap();
+
+        // Run workspace-aware auto-install from member b's source file
+        let source = pkg_b.join("src").join("main.nx");
+        let result = auto_install_workspace_aware(&source, &reg_dir);
+        assert!(result.is_ok(), "workspace auto-install failed: {:?}", result.err());
+
+        // Verify lockfile was created at workspace root
+        assert!(root.join("nixe.lock").exists(), "nixe.lock should exist at workspace root");
     }
 }

@@ -2,6 +2,7 @@ pub mod archive;
 pub mod cache;
 pub mod cli;
 pub mod hosted_registry;
+pub mod interface_gen;
 pub mod legal_propagation;
 pub mod lockfile;
 pub mod manifest;
