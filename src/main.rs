@@ -42,6 +42,10 @@ enum Command {
         #[arg()]
         file: PathBuf,
 
+        /// Run as script with inline dependency declarations
+        #[arg(long)]
+        script: bool,
+
         /// Arguments to pass to the program (after --)
         #[arg(last = true)]
         program_args: Vec<String>,
@@ -170,6 +174,14 @@ enum Command {
         #[arg(long)]
         key: PathBuf,
     },
+    /// Publish a package to the registry
+    Publish,
+    /// Search for packages in the registry
+    Search {
+        /// Search query (substring match on package names)
+        #[arg()]
+        query: String,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -268,6 +280,17 @@ fn real_main() -> anyhow::Result<()> {
         Command::Verify { ref archive, ref key } => {
             return run_verify(archive, key);
         }
+        Command::Publish => {
+            let project_dir = nixe::pkg::cli::find_project_root(&std::env::current_dir()?)?;
+            let registry_path = nixe::pkg::cli::default_registry_path();
+            nixe::pkg::cli::pkg_publish(&project_dir, &registry_path)?;
+            return Ok(());
+        }
+        Command::Search { ref query } => {
+            let registry_path = nixe::pkg::cli::default_registry_path();
+            nixe::pkg::cli::pkg_search(query, &registry_path)?;
+            return Ok(());
+        }
         Command::Browser { ref action } => {
             match action {
                 BrowserAction::Install { full } => {
@@ -336,6 +359,27 @@ fn real_main() -> anyhow::Result<()> {
         | Command::Lint { ref file }
         | Command::Doc { ref file, .. }
         | Command::Pia { ref file, .. } => {
+            // Script runner: if --script flag or auto-detected inline deps,
+            // prepare a temp project with dependencies installed
+            let script_file: Option<PathBuf>;
+            let file = if matches!(cli.command, Command::Run { script: true, .. }) {
+                let registry_path = nixe::pkg::cli::default_registry_path();
+                match nixe::pkg::script_runner::prepare_script(file, &registry_path) {
+                    Ok(path) => {
+                        script_file = Some(path);
+                        script_file.as_ref().unwrap()
+                    }
+                    Err(e) => {
+                        eprintln!("script preparation failed: {e}");
+                        std::process::exit(1);
+                    }
+                }
+            } else {
+                script_file = None;
+                let _ = &script_file; // suppress unused warning
+                file
+            };
+
             let source = std::fs::read_to_string(file).map_err(|e| {
                 anyhow::anyhow!("cannot read '{}': {e}", file.display())
             })?;

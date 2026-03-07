@@ -6,7 +6,7 @@
 //! - Jurisdiction coverage must be a superset of all dependencies
 //! - Retention periods use the shortest (most restrictive) value
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 // ── Legal Metadata (per-package) ────────────────────────────────────────────
 

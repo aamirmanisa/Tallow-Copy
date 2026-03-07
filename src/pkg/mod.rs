@@ -8,6 +8,7 @@ pub mod lockfile;
 pub mod manifest;
 pub mod registry;
 pub mod resolver;
+pub mod script_runner;
 pub mod semver_req;
 pub mod workspace;
 
