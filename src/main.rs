@@ -619,7 +619,8 @@ fn real_main() -> anyhow::Result<()> {
                         file.with_extension("")
                     };
 
-                    match CodeGen::compile_with_target(&program, &env, &output, target_config) {
+                    let source_dir = file.parent().map(|p| p.display().to_string());
+                    match CodeGen::compile_with_target_and_source_dir(&program, &env, &output, target_config, source_dir) {
                         Ok(()) => {
                             println!("built: {}", output.display());
                             if warnings > 0 {

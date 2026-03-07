@@ -308,6 +308,15 @@ pub struct CodeGen<'a> {
 
     // Set of async function names (for spawn wrapper generation)
     async_functions: HashSet<String>,
+
+    // Merged items: program items + imported items (populated by resolve_imports)
+    merged_items: Vec<Item>,
+
+    // Source directory for resolving local imports (relative to .nx file)
+    source_dir: Option<String>,
+
+    // Whether rand has been seeded in the current function
+    rand_seeded: bool,
 }
 
 impl<'a> CodeGen<'a> {
@@ -348,7 +357,15 @@ impl<'a> CodeGen<'a> {
             browser_variables: HashMap::new(),
             has_async: false,
             async_functions: HashSet::new(),
+            merged_items: Vec::new(),
+            source_dir: None,
+            rand_seeded: false,
         }
+    }
+
+    /// Set the source directory for resolving local imports.
+    pub fn set_source_dir(&mut self, dir: String) {
+        self.source_dir = Some(dir);
     }
 
     // ── Public API ──────────────────────────────────────────────────────────
@@ -373,7 +390,21 @@ impl<'a> CodeGen<'a> {
         output_path: &Path,
         target: TargetConfig,
     ) -> Result<(), String> {
+        Self::compile_with_target_and_source_dir(program, env, output_path, target, None)
+    }
+
+    /// Compile with a specific target and source directory for import resolution.
+    pub fn compile_with_target_and_source_dir(
+        program: &Program,
+        env: &TypeEnv,
+        output_path: &Path,
+        target: TargetConfig,
+        source_dir: Option<String>,
+    ) -> Result<(), String> {
         let mut cg = CodeGen::new_with_target(program, env, target);
+        if let Some(dir) = source_dir {
+            cg.set_source_dir(dir);
+        }
         let ir = cg.emit_module()?;
 
         // Write .ll file
@@ -494,8 +525,76 @@ void nixe_async_runtime_shutdown(void) {}
 "#
     }
 
+    /// Resolve import statements: parse imported .nx files and merge their items.
+    /// stdlib imports (nixe.X) are skipped (handled via module dispatch).
+    /// Local imports resolve relative to source_dir.
+    fn resolve_imports(&mut self) {
+        let mut visited = HashSet::new();
+        let mut imported_items = Vec::new();
+        let source_dir = self.source_dir.clone().unwrap_or_default();
+
+        for item in self.program.items.clone() {
+            if let Item::Import(ref import) = item {
+                let path = &import.path;
+                // Skip stdlib imports (nixe.math, nixe.env, etc.)
+                if path.first().map(|s| s.as_str()) == Some("nixe") {
+                    continue;
+                }
+                // Local file import
+                let file_name = format!("{}.nx", path.join("/"));
+                let file_path = if source_dir.is_empty() {
+                    file_name
+                } else {
+                    format!("{}/{}", source_dir, file_name)
+                };
+                if visited.contains(&file_path) {
+                    continue;
+                }
+                visited.insert(file_path.clone());
+
+                if let Ok(source) = std::fs::read_to_string(&file_path) {
+                    let (tokens, _errors) = crate::lexer::tokenize(&source);
+                    if let Ok(parsed) = crate::parser::Parser::parse(tokens) {
+                        // Recursively resolve imports in the imported file
+                        for sub_item in &parsed.items {
+                            if let Item::Import(sub_import) = sub_item {
+                                let sub_path = &sub_import.path;
+                                if sub_path.first().map(|s| s.as_str()) != Some("nixe") {
+                                    let sub_file = format!("{}.nx", sub_path.join("/"));
+                                    let sub_full = if source_dir.is_empty() {
+                                        sub_file
+                                    } else {
+                                        format!("{}/{}", source_dir, sub_file)
+                                    };
+                                    if !visited.contains(&sub_full) {
+                                        visited.insert(sub_full.clone());
+                                        if let Ok(sub_src) = std::fs::read_to_string(&sub_full) {
+                                            let (sub_toks, _) = crate::lexer::tokenize(&sub_src);
+                                            if let Ok(sub_parsed) = crate::parser::Parser::parse(sub_toks) {
+                                                imported_items.extend(sub_parsed.items);
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        imported_items.extend(parsed.items);
+                    }
+                }
+            }
+        }
+
+        // Build merged_items: imported items first, then program items
+        // This way, main file definitions override imported ones (last wins)
+        self.merged_items = imported_items;
+        self.merged_items.extend(self.program.items.clone());
+    }
+
     /// Emit the entire LLVM IR module as a string.
     pub fn emit_module(&mut self) -> Result<String, String> {
+        // Phase -1: Resolve imports and build merged item list
+        self.resolve_imports();
+
         // Phase 0: Collect struct layouts, enum variants, and constants
         self.collect_structs();
         self.collect_enums();
@@ -511,7 +610,7 @@ void nixe_async_runtime_shutdown(void) {}
         let monomorphized = self.monomorphize();
 
         // Phase 2: Emit all functions (including impl methods and monomorphized specializations)
-        for item in &self.program.items.clone() {
+        for item in &self.merged_items.clone() {
             match item {
                 Item::Fn(func) => {
                     // Skip generic functions — emit specializations instead
@@ -621,6 +720,14 @@ void nixe_async_runtime_shutdown(void) {}
         ir.push_str("declare ptr @getenv(ptr)\n");
         ir.push_str("declare ptr @_getcwd(ptr, i32)\n");
         ir.push_str("declare i64 @time(ptr)\n");
+        ir.push('\n');
+
+        // C stdlib declarations (for rand/process modules)
+        ir.push_str("; C stdlib for rand/process\n");
+        ir.push_str("declare i32 @rand()\n");
+        ir.push_str("declare void @srand(i32)\n");
+        ir.push_str("declare i32 @system(ptr)\n");
+        ir.push_str("declare i32 @_getpid()\n");
         ir.push('\n');
 
         // C stdio declarations (for fs module)
@@ -801,7 +908,7 @@ void nixe_async_runtime_shutdown(void) {}
     // ── Phase 0: Collect Types ────────────────────────────────────────────────
 
     fn collect_structs(&mut self) {
-        for item in &self.program.items {
+        for item in &self.merged_items {
             if let Item::Struct(s) = item {
                 let mut fields = Vec::new();
                 let mut field_map = HashMap::new();
@@ -820,7 +927,7 @@ void nixe_async_runtime_shutdown(void) {}
     }
 
     fn collect_enums(&mut self) {
-        for item in &self.program.items {
+        for item in &self.merged_items {
             if let Item::Enum(e) = item {
                 let variants: Vec<String> = e.variants.iter().map(|v| v.name.clone()).collect();
                 let variant_fields: Vec<(String, Vec<String>)> = e.variants.iter().map(|v| {
@@ -837,28 +944,36 @@ void nixe_async_runtime_shutdown(void) {}
     }
 
     fn collect_constants(&mut self) {
-        for item in &self.program.items {
-            if let Item::Const(c) = item {
-                // Evaluate constant expressions at compile time
-                match &c.value.kind {
-                    ExprKind::IntLit(n) => {
-                        self.constants.insert(c.name.clone(), (format!("{n}"), LLType::I64));
-                    }
-                    ExprKind::FloatLit(n) => {
-                        let bits = n.to_bits();
-                        self.constants.insert(c.name.clone(), (format!("0x{bits:016X}"), LLType::F64));
-                    }
-                    ExprKind::BoolLit(b) => {
-                        self.constants.insert(c.name.clone(), (if *b { "1".into() } else { "0".into() }, LLType::I1));
-                    }
-                    ExprKind::StringLit(s) => {
-                        let global = self.intern_string(s);
-                        self.constants.insert(c.name.clone(), (global, LLType::I8Ptr));
-                    }
-                    _ => {
-                        // Non-literal const — treat as i64 0 placeholder
-                        self.constants.insert(c.name.clone(), ("0".into(), LLType::I64));
-                    }
+        // Collect constant data first to avoid borrowing self.merged_items while mutating self
+        let const_data: Vec<(String, ExprKind)> = self.merged_items.iter()
+            .filter_map(|item| {
+                if let Item::Const(c) = item {
+                    Some((c.name.clone(), c.value.kind.clone()))
+                } else {
+                    None
+                }
+            })
+            .collect();
+
+        for (name, kind) in const_data {
+            match &kind {
+                ExprKind::IntLit(n) => {
+                    self.constants.insert(name, (format!("{n}"), LLType::I64));
+                }
+                ExprKind::FloatLit(n) => {
+                    let bits = n.to_bits();
+                    self.constants.insert(name, (format!("0x{bits:016X}"), LLType::F64));
+                }
+                ExprKind::BoolLit(b) => {
+                    self.constants.insert(name, (if *b { "1".into() } else { "0".into() }, LLType::I1));
+                }
+                ExprKind::StringLit(s) => {
+                    let global = self.intern_string(s);
+                    self.constants.insert(name, (global, LLType::I8Ptr));
+                }
+                _ => {
+                    // Non-literal const — treat as i64 0 placeholder
+                    self.constants.insert(name, ("0".into(), LLType::I64));
                 }
             }
         }
@@ -867,19 +982,28 @@ void nixe_async_runtime_shutdown(void) {}
     // ── Phase 1: Collect Function Signatures ────────────────────────────────
 
     fn collect_functions(&mut self) {
-        for item in &self.program.items {
-            match item {
-                Item::Fn(func) => {
-                    self.register_function_sig(&func.name, &func.params, &func.return_type);
-                }
-                Item::Impl(impl_block) => {
-                    for method in &impl_block.methods {
-                        let mangled = format!("{}::{}", impl_block.target, method.name);
-                        self.register_function_sig(&mangled, &method.params, &method.return_type);
+        // Collect function signature data first to avoid borrow conflict with self.merged_items
+        let sig_data: Vec<(String, Vec<Param>, Option<TypeExpr>)> = self.merged_items.iter()
+            .flat_map(|item| {
+                let mut sigs = Vec::new();
+                match item {
+                    Item::Fn(func) => {
+                        sigs.push((func.name.clone(), func.params.clone(), func.return_type.clone()));
                     }
+                    Item::Impl(impl_block) => {
+                        for method in &impl_block.methods {
+                            let mangled = format!("{}::{}", impl_block.target, method.name);
+                            sigs.push((mangled, method.params.clone(), method.return_type.clone()));
+                        }
+                    }
+                    _ => {}
                 }
-                _ => {}
-            }
+                sigs
+            })
+            .collect();
+
+        for (name, params, return_type) in &sig_data {
+            self.register_function_sig(name, params, return_type);
         }
     }
 
@@ -899,34 +1023,48 @@ void nixe_async_runtime_shutdown(void) {}
     // ── Phase 1.5: Scan for Async Functions ─────────────────────────────────
 
     fn scan_async_functions(&mut self) {
-        for item in &self.program.items {
-            match item {
-                Item::Fn(func) if func.is_async => {
-                    self.has_async = true;
-                    self.async_functions.insert(func.name.clone());
-                    // Register the body function signature (same as original but produces the actual return type)
-                    let body_name = format!("{}.body", func.name);
-                    self.register_function_sig(&body_name, &func.params, &func.return_type);
-                    // Override the wrapper's return type to i8* (future handle)
-                    if let Some(sig) = self.functions.get_mut(&func.name) {
-                        sig.ret = LLType::I8Ptr;
+        // Collect async function data first to avoid borrow conflict
+        struct AsyncInfo {
+            name: String,
+            params: Vec<Param>,
+            return_type: Option<TypeExpr>,
+        }
+        let async_fns: Vec<AsyncInfo> = self.merged_items.iter()
+            .flat_map(|item| {
+                let mut infos = Vec::new();
+                match item {
+                    Item::Fn(func) if func.is_async => {
+                        infos.push(AsyncInfo {
+                            name: func.name.clone(),
+                            params: func.params.clone(),
+                            return_type: func.return_type.clone(),
+                        });
                     }
-                }
-                Item::Impl(impl_block) => {
-                    for method in &impl_block.methods {
-                        if method.is_async {
-                            self.has_async = true;
-                            let mangled = format!("{}::{}", impl_block.target, method.name);
-                            self.async_functions.insert(mangled.clone());
-                            let body_name = format!("{}.body", mangled);
-                            self.register_function_sig(&body_name, &method.params, &method.return_type);
-                            if let Some(sig) = self.functions.get_mut(&mangled) {
-                                sig.ret = LLType::I8Ptr;
+                    Item::Impl(impl_block) => {
+                        for method in &impl_block.methods {
+                            if method.is_async {
+                                let mangled = format!("{}::{}", impl_block.target, method.name);
+                                infos.push(AsyncInfo {
+                                    name: mangled,
+                                    params: method.params.clone(),
+                                    return_type: method.return_type.clone(),
+                                });
                             }
                         }
                     }
+                    _ => {}
                 }
-                _ => {}
+                infos
+            })
+            .collect();
+
+        for info in &async_fns {
+            self.has_async = true;
+            self.async_functions.insert(info.name.clone());
+            let body_name = format!("{}.body", info.name);
+            self.register_function_sig(&body_name, &info.params, &info.return_type);
+            if let Some(sig) = self.functions.get_mut(&info.name) {
+                sig.ret = LLType::I8Ptr;
             }
         }
     }
@@ -938,7 +1076,7 @@ void nixe_async_runtime_shutdown(void) {}
     fn monomorphize(&mut self) -> Vec<FnDecl> {
         // Collect all generic functions
         let mut generic_fns: HashMap<String, FnDecl> = HashMap::new();
-        for item in &self.program.items {
+        for item in &self.merged_items {
             if let Item::Fn(f) = item {
                 if !f.type_params.is_empty() {
                     generic_fns.insert(f.name.clone(), f.clone());
@@ -954,7 +1092,7 @@ void nixe_async_runtime_shutdown(void) {}
         let mut seen: HashSet<String> = HashSet::new();
 
         // Walk the entire AST to find Call expressions
-        for item in &self.program.items.clone() {
+        for item in &self.merged_items.clone() {
             match item {
                 Item::Fn(f) => {
                     self.collect_generic_calls(&f.body, &generic_fns, &mut specializations, &mut seen);
@@ -2892,7 +3030,7 @@ void nixe_async_runtime_shutdown(void) {}
                 // Try to find a monomorphized specialization by inferring type args
                 let mut found = None;
                 // Gather generic functions from program
-                for item in &self.program.items.clone() {
+                for item in &self.merged_items.clone() {
                     if let Item::Fn(f) = item {
                         if f.name == *name && !f.type_params.is_empty() {
                             let type_args = self.infer_type_args(f, args);
@@ -3020,7 +3158,9 @@ void nixe_async_runtime_shutdown(void) {}
         // Stdlib module dispatch (math, env, time)
         if let ExprKind::Ident(module_name) = &object.kind {
             match module_name.as_str() {
-                "math" | "env" | "time" | "fs" | "json" => {
+                "math" | "env" | "time" | "fs" | "json"
+                | "crypto" | "http" | "net" | "db" | "compress" | "regex"
+                | "rand" | "log" | "process" | "url" => {
                     if let Some(result) = self.emit_stdlib_module_call(module_name, method, args)? {
                         return Ok(result);
                     }
@@ -8178,6 +8318,259 @@ impl<'a> CodeGen<'a> {
             "time" => self.emit_stdlib_time(method, args),
             "fs" => self.emit_stdlib_fs(method, args),
             "json" => self.emit_stdlib_json(method, args),
+            "crypto" => self.emit_stdlib_crypto(method, args),
+            "http" => self.emit_stdlib_http(method, args),
+            "net" => self.emit_stdlib_net(method, args),
+            "db" => self.emit_stdlib_db(method, args),
+            "compress" => self.emit_stdlib_compress(method, args),
+            "regex" => self.emit_stdlib_regex(method, args),
+            "rand" => self.emit_stdlib_rand(method, args),
+            "log" => self.emit_stdlib_log(method, args),
+            "process" => self.emit_stdlib_process(method, args),
+            "url" => self.emit_stdlib_url(method, args),
+            _ => Ok(None),
+        }
+    }
+
+    // ── Rand module codegen ───────────────────────────────────────────────
+
+    fn ensure_rand_seeded(&mut self) {
+        if !self.rand_seeded {
+            let t = self.fresh_reg();
+            self.emit_line(&format!("{t} = call i64 @time(ptr null)"));
+            let t32 = self.fresh_reg();
+            self.emit_line(&format!("{t32} = trunc i64 {t} to i32"));
+            self.emit_line(&format!("call void @srand(i32 {t32})"));
+            self.rand_seeded = true;
+        }
+    }
+
+    fn emit_stdlib_rand(
+        &mut self,
+        method: &str,
+        args: &[CallArg],
+    ) -> Result<Option<LLValue>, String> {
+        match method {
+            "int" => {
+                // rand.int(min, max) -> rand() % (max - min + 1) + min
+                self.ensure_rand_seeded();
+                let min_val = self.emit_expr(&args[0].value)?;
+                let max_val = self.emit_expr(&args[1].value)?;
+                let min_i64 = self.coerce_to_i64(&min_val)?;
+                let max_i64 = self.coerce_to_i64(&max_val)?;
+                let raw = self.fresh_reg();
+                self.emit_line(&format!("{raw} = call i32 @rand()"));
+                let raw_i64 = self.fresh_reg();
+                self.emit_line(&format!("{raw_i64} = sext i32 {raw} to i64"));
+                let range = self.fresh_reg();
+                self.emit_line(&format!("{range} = sub i64 {max_i64}, {min_i64}"));
+                let range_plus = self.fresh_reg();
+                self.emit_line(&format!("{range_plus} = add i64 {range}, 1"));
+                let modded = self.fresh_reg();
+                self.emit_line(&format!("{modded} = srem i64 {raw_i64}, {range_plus}"));
+                let result = self.fresh_reg();
+                self.emit_line(&format!("{result} = add i64 {modded}, {min_i64}"));
+                Ok(Some(LLValue::new(result, LLType::I64)))
+            }
+            "float" => {
+                // rand.float() -> (double)(rand()) / 2147483647.0
+                self.ensure_rand_seeded();
+                let raw = self.fresh_reg();
+                self.emit_line(&format!("{raw} = call i32 @rand()"));
+                let as_double = self.fresh_reg();
+                self.emit_line(&format!("{as_double} = sitofp i32 {raw} to double"));
+                let result = self.fresh_reg();
+                self.emit_line(&format!("{result} = fdiv double {as_double}, 2147483647.0"));
+                Ok(Some(LLValue::new(result, LLType::F64)))
+            }
+            "bool" => {
+                self.ensure_rand_seeded();
+                let raw = self.fresh_reg();
+                self.emit_line(&format!("{raw} = call i32 @rand()"));
+                let bit = self.fresh_reg();
+                self.emit_line(&format!("{bit} = and i32 {raw}, 1"));
+                let result = self.fresh_reg();
+                self.emit_line(&format!("{result} = trunc i32 {bit} to i1"));
+                Ok(Some(LLValue::new(result, LLType::I1)))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    // ── Log module codegen ──────────────────────────────────────────────────
+
+    fn emit_stdlib_log(
+        &mut self,
+        method: &str,
+        args: &[CallArg],
+    ) -> Result<Option<LLValue>, String> {
+        let prefix = match method {
+            "info" => "[INFO] ",
+            "error" => "[ERROR] ",
+            "warn" => "[WARN] ",
+            "debug" => "[DEBUG] ",
+            "fatal" => "[FATAL] ",
+            _ => return Ok(None),
+        };
+        let prefix_str = self.intern_string(prefix);
+        let fmt_nl = self.intern_string("%s%s\\0A");
+        if let Some(arg) = args.first() {
+            let val = self.emit_expr(&arg.value)?;
+            let s = self.coerce_to_string(&val)?;
+            self.emit_line(&format!(
+                "call i32 (ptr, ...) @printf(ptr {fmt_nl}, ptr {prefix_str}, ptr {s})"
+            ));
+        }
+        if method == "fatal" {
+            self.emit_line("call void @exit(i32 1)");
+            self.emit_line("unreachable");
+        }
+        Ok(Some(LLValue::new("0".into(), LLType::I64)))
+    }
+
+    // ── Process module codegen ──────────────────────────────────────────────
+
+    fn emit_stdlib_process(
+        &mut self,
+        method: &str,
+        args: &[CallArg],
+    ) -> Result<Option<LLValue>, String> {
+        match method {
+            "exit" => {
+                let code = if let Some(arg) = args.first() {
+                    let val = self.emit_expr(&arg.value)?;
+                    let i64_val = self.coerce_to_i64(&val)?;
+                    let i32_val = self.fresh_reg();
+                    self.emit_line(&format!("{i32_val} = trunc i64 {i64_val} to i32"));
+                    i32_val
+                } else {
+                    "0".to_string()
+                };
+                self.emit_line(&format!("call void @exit(i32 {code})"));
+                self.emit_line("unreachable");
+                Ok(Some(LLValue::new("0".into(), LLType::I64)))
+            }
+            "run" | "exec" => {
+                // process.run("command") -> system("command"), returns exit code
+                if let Some(arg) = args.first() {
+                    let cmd = self.emit_expr(&arg.value)?;
+                    let cmd_str = self.coerce_to_string(&cmd)?;
+                    let result = self.fresh_reg();
+                    self.emit_line(&format!("{result} = call i32 @system(ptr {cmd_str})"));
+                    let result_i64 = self.fresh_reg();
+                    self.emit_line(&format!("{result_i64} = sext i32 {result} to i64"));
+                    Ok(Some(LLValue::new(result_i64, LLType::I64)))
+                } else {
+                    Ok(Some(LLValue::new("0".into(), LLType::I64)))
+                }
+            }
+            "pid" => {
+                let reg = self.fresh_reg();
+                self.emit_line(&format!("{reg} = call i32 @_getpid()"));
+                let result = self.fresh_reg();
+                self.emit_line(&format!("{result} = sext i32 {reg} to i64"));
+                Ok(Some(LLValue::new(result, LLType::I64)))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    // ── URL module codegen ──────────────────────────────────────────────────
+
+    fn emit_stdlib_url(
+        &mut self,
+        method: &str,
+        args: &[CallArg],
+    ) -> Result<Option<LLValue>, String> {
+        match method {
+            "host" => {
+                // url.host("https://example.com/path") -> "example.com"
+                if let Some(arg) = args.first() {
+                    let url = self.emit_expr(&arg.value)?;
+                    let url_str = self.coerce_to_string(&url)?;
+                    let protocol_sep = self.intern_string("://");
+                    let slash = self.intern_string("/");
+
+                    let after_proto = self.fresh_reg();
+                    self.emit_line(&format!("{after_proto} = call ptr @strstr(ptr {url_str}, ptr {protocol_sep})"));
+                    let host_start = self.fresh_reg();
+                    self.emit_line(&format!("{host_start} = getelementptr i8, ptr {after_proto}, i64 3"));
+                    let path_start = self.fresh_reg();
+                    self.emit_line(&format!("{path_start} = call ptr @strstr(ptr {host_start}, ptr {slash})"));
+
+                    // If no path (no slash after host), use strlen
+                    let is_null = self.fresh_reg();
+                    self.emit_line(&format!("{is_null} = icmp eq ptr {path_start}, null"));
+                    let full_len = self.fresh_reg();
+                    self.emit_line(&format!("{full_len} = call i64 @strlen(ptr {host_start})"));
+                    let host_start_int = self.fresh_reg();
+                    self.emit_line(&format!("{host_start_int} = ptrtoint ptr {host_start} to i64"));
+                    let path_start_int = self.fresh_reg();
+                    self.emit_line(&format!("{path_start_int} = ptrtoint ptr {path_start} to i64"));
+                    let diff_len = self.fresh_reg();
+                    self.emit_line(&format!("{diff_len} = sub i64 {path_start_int}, {host_start_int}"));
+                    let host_len = self.fresh_reg();
+                    self.emit_line(&format!("{host_len} = select i1 {is_null}, i64 {full_len}, i64 {diff_len}"));
+
+                    // Allocate and copy
+                    let buf_size = self.fresh_reg();
+                    self.emit_line(&format!("{buf_size} = add i64 {host_len}, 1"));
+                    let buf = self.fresh_reg();
+                    self.emit_line(&format!("{buf} = call ptr @malloc(i64 {buf_size})"));
+                    self.emit_line(&format!("call ptr @memcpy(ptr {buf}, ptr {host_start}, i64 {host_len})"));
+                    let null_pos = self.fresh_reg();
+                    self.emit_line(&format!("{null_pos} = getelementptr i8, ptr {buf}, i64 {host_len}"));
+                    self.emit_line(&format!("store i8 0, ptr {null_pos}"));
+                    Ok(Some(LLValue::new(buf, LLType::I8Ptr)))
+                } else {
+                    Ok(None)
+                }
+            }
+            "path" => {
+                // url.path("https://example.com/path?q=1") -> "/path"
+                if let Some(arg) = args.first() {
+                    let url = self.emit_expr(&arg.value)?;
+                    let url_str = self.coerce_to_string(&url)?;
+                    let protocol_sep = self.intern_string("://");
+                    let slash = self.intern_string("/");
+                    let qmark = self.intern_string("?");
+
+                    let after_proto = self.fresh_reg();
+                    self.emit_line(&format!("{after_proto} = call ptr @strstr(ptr {url_str}, ptr {protocol_sep})"));
+                    let host_start = self.fresh_reg();
+                    self.emit_line(&format!("{host_start} = getelementptr i8, ptr {after_proto}, i64 3"));
+                    let path_start = self.fresh_reg();
+                    self.emit_line(&format!("{path_start} = call ptr @strstr(ptr {host_start}, ptr {slash})"));
+                    // Find "?" for query boundary
+                    let query_start = self.fresh_reg();
+                    self.emit_line(&format!("{query_start} = call ptr @strstr(ptr {path_start}, ptr {qmark})"));
+                    // If no ?, use strlen to get end
+                    let is_null = self.fresh_reg();
+                    self.emit_line(&format!("{is_null} = icmp eq ptr {query_start}, null"));
+                    let path_len_raw = self.fresh_reg();
+                    self.emit_line(&format!("{path_len_raw} = call i64 @strlen(ptr {path_start})"));
+                    let path_start_int = self.fresh_reg();
+                    self.emit_line(&format!("{path_start_int} = ptrtoint ptr {path_start} to i64"));
+                    let query_start_int = self.fresh_reg();
+                    self.emit_line(&format!("{query_start_int} = ptrtoint ptr {query_start} to i64"));
+                    let query_len = self.fresh_reg();
+                    self.emit_line(&format!("{query_len} = sub i64 {query_start_int}, {path_start_int}"));
+                    let path_len = self.fresh_reg();
+                    self.emit_line(&format!("{path_len} = select i1 {is_null}, i64 {path_len_raw}, i64 {query_len}"));
+                    // Copy
+                    let buf_size = self.fresh_reg();
+                    self.emit_line(&format!("{buf_size} = add i64 {path_len}, 1"));
+                    let buf = self.fresh_reg();
+                    self.emit_line(&format!("{buf} = call ptr @malloc(i64 {buf_size})"));
+                    self.emit_line(&format!("call ptr @memcpy(ptr {buf}, ptr {path_start}, i64 {path_len})"));
+                    let null_pos = self.fresh_reg();
+                    self.emit_line(&format!("{null_pos} = getelementptr i8, ptr {buf}, i64 {path_len}"));
+                    self.emit_line(&format!("store i8 0, ptr {null_pos}"));
+                    Ok(Some(LLValue::new(buf, LLType::I8Ptr)))
+                } else {
+                    Ok(None)
+                }
+            }
             _ => Ok(None),
         }
     }
@@ -8509,6 +8902,143 @@ impl<'a> CodeGen<'a> {
 
         // Return 0 (nil)
         Ok(LLValue::new("0".to_string(), LLType::I64))
+    }
+
+    // ── Generic stub for unimplemented stdlib methods ─────────────────────
+
+    fn emit_stdlib_stub(&mut self, module: &str, method: &str) -> Result<Option<LLValue>, String> {
+        let msg = format!("[CODEGEN] {module}.{method}() not available in compiled mode\\0A");
+        let msg_str = self.intern_string(&msg);
+        self.emit_line(&format!("call i32 (ptr, ...) @printf(ptr {msg_str})"));
+        // Return 0 for integer-returning stubs
+        Ok(Some(LLValue::new("0".into(), LLType::I64)))
+    }
+
+    // ── Crypto module codegen ─────────────────────────────────────────────
+
+    fn emit_stdlib_crypto(
+        &mut self,
+        method: &str,
+        args: &[CallArg],
+    ) -> Result<Option<LLValue>, String> {
+        match method {
+            "hash" | "sha256" => {
+                // Simple hash stub: formats "hash_<strlen_hex>" as placeholder
+                // Real crypto needs OpenSSL linking
+                if let Some(arg) = args.first() {
+                    let val = self.emit_expr(&arg.value)?;
+                    let s = self.coerce_to_string(&val)?;
+                    let len = self.fresh_reg();
+                    self.emit_line(&format!("{len} = call i64 @strlen(ptr {s})"));
+                    let fmt = self.intern_string("hash_%lx");
+                    let buf = self.fresh_reg();
+                    self.emit_line(&format!("{buf} = call ptr @malloc(i64 32)"));
+                    self.emit_line(&format!(
+                        "call i32 (ptr, i64, ptr, ...) @snprintf(ptr {buf}, i64 32, ptr {fmt}, i64 {len})"
+                    ));
+                    Ok(Some(LLValue::new(buf, LLType::I8Ptr)))
+                } else {
+                    Ok(Some(LLValue::new("0".into(), LLType::I64)))
+                }
+            }
+            _ => self.emit_stdlib_stub("crypto", method),
+        }
+    }
+
+    // ── HTTP module codegen ───────────────────────────────────────────────
+
+    fn emit_stdlib_http(
+        &mut self,
+        method: &str,
+        args: &[CallArg],
+    ) -> Result<Option<LLValue>, String> {
+        match method {
+            "get" => {
+                if let Some(arg) = args.first() {
+                    let url = self.emit_expr(&arg.value)?;
+                    let url_str = self.coerce_to_string(&url)?;
+                    let fmt = self.intern_string("[HTTP GET] %s\\0A");
+                    self.emit_line(&format!("call i32 (ptr, ...) @printf(ptr {fmt}, ptr {url_str})"));
+                    let empty = self.intern_string("");
+                    Ok(Some(LLValue::new(empty, LLType::I8Ptr)))
+                } else {
+                    Ok(Some(LLValue::new("0".into(), LLType::I64)))
+                }
+            }
+            "post" => {
+                if let Some(arg) = args.first() {
+                    let url = self.emit_expr(&arg.value)?;
+                    let url_str = self.coerce_to_string(&url)?;
+                    let fmt = self.intern_string("[HTTP POST] %s\\0A");
+                    self.emit_line(&format!("call i32 (ptr, ...) @printf(ptr {fmt}, ptr {url_str})"));
+                    let empty = self.intern_string("");
+                    Ok(Some(LLValue::new(empty, LLType::I8Ptr)))
+                } else {
+                    Ok(Some(LLValue::new("0".into(), LLType::I64)))
+                }
+            }
+            _ => self.emit_stdlib_stub("http", method),
+        }
+    }
+
+    // ── Net module codegen ────────────────────────────────────────────────
+
+    fn emit_stdlib_net(
+        &mut self,
+        method: &str,
+        _args: &[CallArg],
+    ) -> Result<Option<LLValue>, String> {
+        // All net operations are stubs (require socket FFI)
+        self.emit_stdlib_stub("net", method)
+    }
+
+    // ── DB module codegen ─────────────────────────────────────────────────
+
+    fn emit_stdlib_db(
+        &mut self,
+        method: &str,
+        _args: &[CallArg],
+    ) -> Result<Option<LLValue>, String> {
+        // All db operations are stubs (require SQLite FFI)
+        self.emit_stdlib_stub("db", method)
+    }
+
+    // ── Compress module codegen ───────────────────────────────────────────
+
+    fn emit_stdlib_compress(
+        &mut self,
+        method: &str,
+        _args: &[CallArg],
+    ) -> Result<Option<LLValue>, String> {
+        self.emit_stdlib_stub("compress", method)
+    }
+
+    // ── Regex module codegen ──────────────────────────────────────────────
+
+    fn emit_stdlib_regex(
+        &mut self,
+        method: &str,
+        args: &[CallArg],
+    ) -> Result<Option<LLValue>, String> {
+        match method {
+            "matches" | "is_match" => {
+                // Simple substring check (not real regex, but functional stub)
+                if args.len() >= 2 {
+                    let pattern = self.emit_expr(&args[0].value)?;
+                    let text = self.emit_expr(&args[1].value)?;
+                    let pattern_str = self.coerce_to_string(&pattern)?;
+                    let text_str = self.coerce_to_string(&text)?;
+                    let found = self.fresh_reg();
+                    self.emit_line(&format!("{found} = call ptr @strstr(ptr {text_str}, ptr {pattern_str})"));
+                    let result = self.fresh_reg();
+                    self.emit_line(&format!("{result} = icmp ne ptr {found}, null"));
+                    Ok(Some(LLValue::new(result, LLType::I1)))
+                } else {
+                    Ok(Some(LLValue::new("0".into(), LLType::I1)))
+                }
+            }
+            _ => self.emit_stdlib_stub("regex", method),
+        }
     }
 }
 
@@ -14994,6 +15524,119 @@ mod tests {
         assert!(ir.contains("call i32 @remove(ptr"), "should call remove");
     }
 
+    // ── Stdlib tier 2 + remaining tier 1 tests ───────────────────────────
+
+    #[test]
+    fn codegen_stdlib_crypto_hash() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let h = crypto.hash("hello")
+                print(h)
+            }
+        "#);
+        assert!(ir.contains("call i64 @strlen(ptr"), "crypto.hash should call strlen");
+        assert!(ir.contains("call ptr @malloc(i64 32)"), "crypto.hash should allocate buffer");
+        assert!(ir.contains("hash_%lx"), "crypto.hash should have hash format string");
+        assert!(ir.contains("@snprintf"), "crypto.hash should call snprintf");
+    }
+
+    #[test]
+    fn codegen_stdlib_crypto_stub() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let e = crypto.encrypt("secret")
+            }
+        "#);
+        assert!(ir.contains("crypto.encrypt()"), "should have stub message for unimplemented crypto method");
+        assert!(ir.contains("not available in compiled mode"), "should indicate not available");
+    }
+
+    #[test]
+    fn codegen_stdlib_http_get() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let resp = http.get("https://example.com")
+            }
+        "#);
+        assert!(ir.contains("[HTTP GET] %s"), "http.get should have GET format string");
+        assert!(ir.contains("@printf"), "http.get should call printf");
+    }
+
+    #[test]
+    fn codegen_stdlib_http_post() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let resp = http.post("https://example.com/api")
+            }
+        "#);
+        assert!(ir.contains("[HTTP POST] %s"), "http.post should have POST format string");
+    }
+
+    #[test]
+    fn codegen_stdlib_http_stub() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let resp = http.put("https://example.com")
+            }
+        "#);
+        assert!(ir.contains("http.put()"), "should have stub message for unimplemented http method");
+    }
+
+    #[test]
+    fn codegen_stdlib_net_stub() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let s = net.connect("localhost")
+            }
+        "#);
+        assert!(ir.contains("net.connect()"), "should have stub message for net module");
+        assert!(ir.contains("not available in compiled mode"), "should indicate not available");
+    }
+
+    #[test]
+    fn codegen_stdlib_db_stub() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let conn = db.connect("sqlite://test.db")
+            }
+        "#);
+        assert!(ir.contains("db.connect()"), "should have stub message for db module");
+        assert!(ir.contains("not available in compiled mode"), "should indicate not available");
+    }
+
+    #[test]
+    fn codegen_stdlib_compress_stub() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let c = compress.gzip("data")
+            }
+        "#);
+        assert!(ir.contains("compress.gzip()"), "should have stub message for compress module");
+        assert!(ir.contains("not available in compiled mode"), "should indicate not available");
+    }
+
+    #[test]
+    fn codegen_stdlib_regex_matches() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let found = regex.matches("hello", "hello world")
+                print(found)
+            }
+        "#);
+        assert!(ir.contains("call ptr @strstr(ptr"), "regex.matches should call strstr");
+        assert!(ir.contains("icmp ne ptr"), "regex.matches should check for null result");
+    }
+
+    #[test]
+    fn codegen_stdlib_regex_stub() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let r = regex.replace("hello", "world", "test")
+            }
+        "#);
+        assert!(ir.contains("regex.replace()"), "should have stub message for unimplemented regex method");
+    }
+
     #[test]
     fn codegen_interpreter_parity() {
         // CODEGEN-03: Verify compiled IR contains correct calls for all stdlib modules
@@ -16483,5 +17126,239 @@ fn main() {
         "#);
         assert!(ir.contains("mapentries.cond") || ir.contains("@malloc"),
             "should have map entries extraction, IR:\n{ir}");
+    }
+
+    // ── Import system tests ─────────────────────────────────────────────────
+
+    #[test]
+    fn codegen_import_stdlib_no_crash() {
+        // Stdlib imports (nixe.X) should not crash; they're handled via dispatch
+        let ir = compile_to_ir(r#"
+            import nixe.math
+            fn main() {
+                let x = math.sqrt(4.0)
+                print(x)
+            }
+        "#);
+        assert!(ir.contains("llvm.sqrt") || ir.contains("@sqrt"), "should call sqrt for math.sqrt()");
+    }
+
+    #[test]
+    fn codegen_import_local_file() {
+        // Test import resolution: write helper file to temp dir, compile main that imports it
+        use std::io::Write;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let helper_path = dir.path().join("helper.nx");
+        let mut f = std::fs::File::create(&helper_path).unwrap();
+        writeln!(f, "fn helper() -> i64 {{ 42 }}").unwrap();
+        drop(f);
+
+        let main_src = "import helper\nfn main() {\n    let x = helper()\n    print(x)\n}\n";
+        let (tokens, errors) = crate::lexer::tokenize(main_src);
+        assert!(errors.is_empty(), "lex errors: {errors:?}");
+        let program = crate::parser::Parser::parse(tokens).expect("parse error");
+        let (env, _) = crate::typeck::TypeChecker::new(&program).check();
+        let mut cg = CodeGen::new(&program, &env);
+        cg.set_source_dir(dir.path().display().to_string());
+        let ir = cg.emit_module().expect("codegen error");
+        assert!(ir.contains("@nixe.helper"), "imported helper function should be emitted, IR:\n{ir}");
+    }
+
+    #[test]
+    fn codegen_import_struct_from_file() {
+        use std::io::Write;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let helper_path = dir.path().join("types.nx");
+        let mut f = std::fs::File::create(&helper_path).unwrap();
+        writeln!(f, "struct Point {{\n    x: i64,\n    y: i64\n}}").unwrap();
+        drop(f);
+
+        let main_src = "import types\nfn main() {\n    let p = Point { x: 1, y: 2 }\n    print(p.x)\n}\n";
+        let (tokens, errors) = crate::lexer::tokenize(main_src);
+        assert!(errors.is_empty());
+        let program = crate::parser::Parser::parse(tokens).expect("parse error");
+        let (env, _) = crate::typeck::TypeChecker::new(&program).check();
+        let mut cg = CodeGen::new(&program, &env);
+        cg.set_source_dir(dir.path().display().to_string());
+        let ir = cg.emit_module().expect("codegen error");
+        assert!(ir.contains("%struct.Point"), "imported struct should be emitted, IR:\n{ir}");
+    }
+
+    #[test]
+    fn codegen_import_circular_no_infinite_loop() {
+        // Two files that import each other should not infinite loop
+        use std::io::Write;
+        let dir = tempfile::tempdir().expect("temp dir");
+        let a_path = dir.path().join("mod_a.nx");
+        let b_path = dir.path().join("mod_b.nx");
+        let mut fa = std::fs::File::create(&a_path).unwrap();
+        writeln!(fa, "import mod_b\nfn func_a() -> i64 {{ 1 }}").unwrap();
+        drop(fa);
+        let mut fb = std::fs::File::create(&b_path).unwrap();
+        writeln!(fb, "import mod_a\nfn func_b() -> i64 {{ 2 }}").unwrap();
+        drop(fb);
+
+        let main_src = "import mod_a\nfn main() {\n    let x = func_a()\n    print(x)\n}\n";
+        let (tokens, errors) = crate::lexer::tokenize(main_src);
+        assert!(errors.is_empty());
+        let program = crate::parser::Parser::parse(tokens).expect("parse error");
+        let (env, _) = crate::typeck::TypeChecker::new(&program).check();
+        let mut cg = CodeGen::new(&program, &env);
+        cg.set_source_dir(dir.path().display().to_string());
+        // Should not infinite loop — visited set prevents re-parsing
+        let ir = cg.emit_module().expect("codegen error");
+        assert!(ir.contains("@nixe.func_a"), "func_a should be emitted");
+    }
+
+    // ── Stdlib rand tests ───────────────────────────────────────────────────
+
+    #[test]
+    fn codegen_stdlib_rand_int() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = rand.int(1, 100)
+                print(x)
+            }
+        "#);
+        assert!(ir.contains("@rand()"), "should call rand()");
+        assert!(ir.contains("@srand"), "should seed rand");
+        assert!(ir.contains("srem i64"), "should compute modulo for range");
+    }
+
+    #[test]
+    fn codegen_stdlib_rand_float() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = rand.float()
+                print(x)
+            }
+        "#);
+        assert!(ir.contains("@rand()"), "should call rand()");
+        assert!(ir.contains("sitofp i32"), "should convert to double");
+        assert!(ir.contains("fdiv double"), "should divide for 0..1 range");
+    }
+
+    #[test]
+    fn codegen_stdlib_rand_bool() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let x = rand.bool()
+                print(x)
+            }
+        "#);
+        assert!(ir.contains("@rand()"), "should call rand()");
+        assert!(ir.contains("and i32"), "should mask bit");
+        assert!(ir.contains("trunc i32") && ir.contains("to i1"), "should truncate to i1");
+    }
+
+    // ── Stdlib log tests ────────────────────────────────────────────────────
+
+    #[test]
+    fn codegen_stdlib_log_info() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                log.info("server started")
+            }
+        "#);
+        assert!(ir.contains("[INFO] "), "should have INFO prefix string");
+        assert!(ir.contains("@printf"), "should call printf");
+    }
+
+    #[test]
+    fn codegen_stdlib_log_error() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                log.error("something broke")
+            }
+        "#);
+        assert!(ir.contains("[ERROR] "), "should have ERROR prefix string");
+    }
+
+    #[test]
+    fn codegen_stdlib_log_warn_debug() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                log.warn("warning msg")
+                log.debug("debug msg")
+            }
+        "#);
+        assert!(ir.contains("[WARN] "), "should have WARN prefix");
+        assert!(ir.contains("[DEBUG] "), "should have DEBUG prefix");
+    }
+
+    #[test]
+    fn codegen_stdlib_log_fatal() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                log.fatal("cannot continue")
+            }
+        "#);
+        assert!(ir.contains("[FATAL] "), "should have FATAL prefix");
+        assert!(ir.contains("call void @exit(i32 1)"), "should call exit(1)");
+        assert!(ir.contains("unreachable"), "should have unreachable after exit");
+    }
+
+    // ── Stdlib process tests ────────────────────────────────────────────────
+
+    #[test]
+    fn codegen_stdlib_process_exit() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                process.exit(0)
+            }
+        "#);
+        assert!(ir.contains("call void @exit"), "should call exit");
+        assert!(ir.contains("unreachable"), "should have unreachable after exit");
+    }
+
+    #[test]
+    fn codegen_stdlib_process_run() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let code = process.run("echo hello")
+                print(code)
+            }
+        "#);
+        assert!(ir.contains("@system"), "should call system()");
+    }
+
+    #[test]
+    fn codegen_stdlib_process_pid() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let p = process.pid()
+                print(p)
+            }
+        "#);
+        assert!(ir.contains("@_getpid"), "should call _getpid()");
+    }
+
+    // ── Stdlib url tests ────────────────────────────────────────────────────
+
+    #[test]
+    fn codegen_stdlib_url_host() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let h = url.host("https://example.com/path")
+                print(h)
+            }
+        "#);
+        assert!(ir.contains("@strstr"), "should use strstr to find ://");
+        assert!(ir.contains("getelementptr i8"), "should advance past ://");
+        assert!(ir.contains("@malloc"), "should allocate for host string");
+        assert!(ir.contains("@memcpy"), "should copy host bytes");
+    }
+
+    #[test]
+    fn codegen_stdlib_url_path() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let p = url.path("https://example.com/path?q=1")
+                print(p)
+            }
+        "#);
+        assert!(ir.contains("@strstr"), "should use strstr for URL parsing");
+        assert!(ir.contains("@malloc"), "should allocate for path string");
+        assert!(ir.contains("select i1"), "should handle ? presence check");
     }
 }
