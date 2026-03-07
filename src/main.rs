@@ -7,6 +7,7 @@ use nixe::agent_pass::AgentPass;
 use nixe::agent_safety_pass::AgentSafetyPass;
 use nixe::codegen::CodeGen;
 use nixe::consent_pass::ConsentPass;
+use nixe::consttime_pass::ConstTimePass;
 use nixe::constitution_pass::ConstitutionPass;
 use nixe::dp_pass::DPBudgetPass;
 use nixe::erasure_pass::ErasurePass;
@@ -428,6 +429,9 @@ fn real_main() -> anyhow::Result<()> {
             // ── Phase 14: Lineage Pass ──────────────────────────────
             let lineage_diags = LineagePass::new(&program, &env).check();
 
+            // ── Phase 15: Constant-Time Pass ──────────────────────────
+            let consttime_diags = ConstTimePass::new(&program, &env).check();
+
             // ── Collect all diagnostics ──────────────────────────────
             let mut all_diags = nixe::error::Diagnostics::new();
             for d in typeck_diags.items {
@@ -470,6 +474,9 @@ fn real_main() -> anyhow::Result<()> {
                 all_diags.push(d);
             }
             for d in lineage_diags.items {
+                all_diags.push(d);
+            }
+            for d in consttime_diags.items {
                 all_diags.push(d);
             }
 
