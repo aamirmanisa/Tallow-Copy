@@ -82,6 +82,12 @@ impl Parser {
                 }
                 Ok(Item::Impl(self.parse_impl_block()?))
             }
+            TokenKind::Trait => {
+                if !annotations.is_empty() {
+                    return Err(self.error("annotations not allowed on trait declarations"));
+                }
+                Ok(Item::Trait(self.parse_trait_decl()?))
+            }
             TokenKind::Const => {
                 if !annotations.is_empty() {
                     return Err(self.error("annotations not allowed on const declarations"));
@@ -100,7 +106,7 @@ impl Parser {
                 Ok(Item::Import(self.parse_import()?))
             }
             _ => Err(self.error(format!(
-                "expected item (fn, struct, enum, impl, const, type, import), found {}",
+                "expected item (fn, struct, enum, impl, trait, const, type, import), found {}",
                 self.peek_kind()
             ))),
         }
@@ -509,7 +515,30 @@ impl Parser {
     fn parse_impl_block(&mut self) -> Result<ImplBlock, ParseError> {
         let start = self.span();
         self.expect(TokenKind::Impl)?;
-        let target = self.expect_ident()?;
+        let first_ident = self.expect_ident()?;
+
+        // Optional type parameters: impl<T> ...
+        let type_params = if self.eat(TokenKind::Lt) {
+            let mut tps = Vec::new();
+            while !self.check(TokenKind::Gt) && !self.at_eof() {
+                tps.push(self.expect_ident()?);
+                if !self.eat(TokenKind::Comma) {
+                    break;
+                }
+            }
+            self.expect(TokenKind::Gt)?;
+            tps
+        } else {
+            Vec::new()
+        };
+
+        // Check for `impl TraitName for TypeName { ... }`
+        let (trait_name, target) = if self.eat(TokenKind::For) {
+            let target = self.expect_ident()?;
+            (Some(first_ident), target)
+        } else {
+            (None, first_ident)
+        };
 
         self.expect(TokenKind::LBrace)?;
         let mut methods = Vec::new();
@@ -521,8 +550,78 @@ impl Parser {
         self.expect(TokenKind::RBrace)?;
 
         Ok(ImplBlock {
+            trait_name,
+            type_params,
             target,
             methods,
+            span: Span::new(start.start, self.prev_span().end),
+        })
+    }
+
+    fn parse_trait_decl(&mut self) -> Result<TraitDecl, ParseError> {
+        let start = self.span();
+        self.expect(TokenKind::Trait)?;
+        let name = self.expect_ident()?;
+
+        // Optional type parameters: trait Container<T> { ... }
+        let type_params = if self.eat(TokenKind::Lt) {
+            let mut tps = Vec::new();
+            while !self.check(TokenKind::Gt) && !self.at_eof() {
+                tps.push(self.expect_ident()?);
+                if !self.eat(TokenKind::Comma) {
+                    break;
+                }
+            }
+            self.expect(TokenKind::Gt)?;
+            tps
+        } else {
+            Vec::new()
+        };
+
+        self.expect(TokenKind::LBrace)?;
+        let mut methods = Vec::new();
+        while !self.check(TokenKind::RBrace) && !self.at_eof() {
+            methods.push(self.parse_trait_method()?);
+        }
+        self.expect(TokenKind::RBrace)?;
+
+        Ok(TraitDecl {
+            name,
+            type_params,
+            methods,
+            span: Span::new(start.start, self.prev_span().end),
+        })
+    }
+
+    fn parse_trait_method(&mut self) -> Result<TraitMethod, ParseError> {
+        let start = self.span();
+        self.expect(TokenKind::Fn)?;
+        let name = self.expect_ident()?;
+
+        self.expect(TokenKind::LParen)?;
+        let params = self.parse_params()?;
+        self.expect(TokenKind::RParen)?;
+
+        let return_type = if self.eat(TokenKind::Arrow) {
+            Some(self.parse_type()?)
+        } else {
+            None
+        };
+
+        // Optional body (default impl)
+        let (has_default, body) = if self.check(TokenKind::LBrace) {
+            let block = self.parse_block()?;
+            (true, Some(block))
+        } else {
+            (false, None)
+        };
+
+        Ok(TraitMethod {
+            name,
+            params,
+            return_type,
+            has_default,
+            body,
             span: Span::new(start.start, self.prev_span().end),
         })
     }
@@ -4417,5 +4516,99 @@ mod tests {
         let program = parse("fn get() -> i64 { fetch(url)? }");
         let Item::Fn(ref f) = program.items[0] else { panic!() };
         assert_eq!(f.body.stmts.len(), 1);
+    }
+
+    // ── Trait Parsing Tests ─────────────────────────────────────────────
+
+    #[test]
+    fn trait_parse_basic() {
+        let program = parse(r#"
+            trait Display {
+                fn to_string(self) -> String
+            }
+        "#);
+        let Item::Trait(ref t) = program.items[0] else { panic!("expected trait") };
+        assert_eq!(t.name, "Display");
+        assert_eq!(t.methods.len(), 1);
+        assert_eq!(t.methods[0].name, "to_string");
+        assert!(t.methods[0].return_type.is_some());
+        assert!(!t.methods[0].has_default);
+        assert!(t.methods[0].body.is_none());
+    }
+
+    #[test]
+    fn trait_parse_impl_for_type() {
+        let program = parse(r#"
+            struct Point { x: i32, y: i32 }
+            trait Display {
+                fn to_string(self) -> String
+            }
+            impl Display for Point {
+                fn to_string(self) -> String { "point" }
+            }
+        "#);
+        let Item::Impl(ref imp) = program.items[2] else { panic!("expected impl") };
+        assert_eq!(imp.trait_name, Some("Display".to_string()));
+        assert_eq!(imp.target, "Point");
+        assert_eq!(imp.methods.len(), 1);
+        assert_eq!(imp.methods[0].name, "to_string");
+    }
+
+    #[test]
+    fn trait_parse_multiple_methods() {
+        let program = parse(r#"
+            trait Serializable {
+                fn serialize(self) -> String
+                fn size(self) -> i64
+                fn name(self) -> String
+            }
+        "#);
+        let Item::Trait(ref t) = program.items[0] else { panic!("expected trait") };
+        assert_eq!(t.name, "Serializable");
+        assert_eq!(t.methods.len(), 3);
+        assert_eq!(t.methods[0].name, "serialize");
+        assert_eq!(t.methods[1].name, "size");
+        assert_eq!(t.methods[2].name, "name");
+    }
+
+    #[test]
+    fn trait_parse_with_type_params() {
+        let program = parse(r#"
+            trait Container<T> {
+                fn get(self, index: i64) -> T
+                fn len(self) -> i64
+            }
+        "#);
+        let Item::Trait(ref t) = program.items[0] else { panic!("expected trait") };
+        assert_eq!(t.name, "Container");
+        assert_eq!(t.type_params, vec!["T".to_string()]);
+        assert_eq!(t.methods.len(), 2);
+    }
+
+    #[test]
+    fn trait_ast_item_variant() {
+        // Verify Item::Trait variant exists and has correct span
+        let program = parse(r#"
+            trait Hashable {
+                fn hash(self) -> i64
+            }
+        "#);
+        assert!(matches!(program.items[0], Item::Trait(_)));
+        let span = program.items[0].span();
+        assert!(span.start < span.end);
+    }
+
+    #[test]
+    fn trait_parse_inherent_impl_still_works() {
+        // Ensure inherent impls (without trait) still work
+        let program = parse(r#"
+            struct Foo { x: i32 }
+            impl Foo {
+                fn get_x(self) -> i32 { self.x }
+            }
+        "#);
+        let Item::Impl(ref imp) = program.items[1] else { panic!("expected impl") };
+        assert_eq!(imp.trait_name, None);
+        assert_eq!(imp.target, "Foo");
     }
 }

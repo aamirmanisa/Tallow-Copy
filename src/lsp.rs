@@ -528,6 +528,7 @@ fn collect_definitions(program: &Program, _source: &str) -> Vec<SymbolDef> {
                 });
             }
             Item::Import(_) => {}
+            Item::Trait(_) => {} // TODO: expose trait symbols when trait support matures
         }
     }
 

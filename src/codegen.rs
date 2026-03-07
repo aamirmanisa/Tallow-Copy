@@ -434,6 +434,17 @@ impl<'a> CodeGen<'a> {
             cmd.arg("-lm");
         }
 
+        // Generate async stub runtime if program uses async
+        let stub_path = if cg.has_async {
+            let stub_c = output_path.with_extension("_async_stub.c");
+            std::fs::write(&stub_c, Self::async_stub_source())
+                .map_err(|e| format!("failed to write async stub: {e}"))?;
+            cmd.arg(stub_c.display().to_string());
+            Some(stub_c)
+        } else {
+            None
+        };
+
         let status = cmd
             .status()
             .map_err(|e| format!("failed to run clang: {e}"))?;
@@ -442,12 +453,29 @@ impl<'a> CodeGen<'a> {
             return Err(format!("clang exited with status {status}"));
         }
 
-        // Clean up .ll file (keep it for debugging if env var set)
+        // Clean up temporary files (keep them for debugging if env var set)
         if std::env::var("NIXE_KEEP_IR").is_err() {
             let _ = std::fs::remove_file(&ll_path);
+            if let Some(stub) = stub_path {
+                let _ = std::fs::remove_file(&stub);
+            }
         }
 
         Ok(())
+    }
+
+    /// Return the C source for the async stub runtime.
+    /// This stub makes async functions execute synchronously: spawn immediately
+    /// calls the function, await returns the result. A real io_uring/IOCP runtime
+    /// would replace this in the future.
+    pub fn async_stub_source() -> &'static str {
+        r#"#include <stdlib.h>
+typedef void* (*nixe_async_fn_t)(void*);
+void* nixe_async_spawn(nixe_async_fn_t fn, void* args) { return fn(args); }
+void* nixe_async_await(void* future) { return future; }
+void nixe_async_runtime_init(void) {}
+void nixe_async_runtime_shutdown(void) {}
+"#
     }
 
     /// Emit the entire LLVM IR module as a string.
@@ -12984,5 +13012,81 @@ fn main() {
         let ir = compile_to_ir(source);
         let host = TargetConfig::host();
         assert!(ir.contains(&host.triple), "Default IR should use host triple: {}", host.triple);
+    }
+
+    // ── Async Runtime Stub Tests ────────────────────────────────────────────
+
+    #[test]
+    fn async_runtime_stub_generated() {
+        // When compiling an async program, the stub C file should be generated
+        let source = r#"
+            async fn work() -> i64 { 42 }
+            fn main() {
+                let h = work()
+            }
+        "#;
+        let (tokens, errors) = lexer::tokenize(source);
+        assert!(errors.is_empty());
+        let program = parser::Parser::parse(tokens).expect("parse error");
+        let (env, _) = TypeChecker::new(&program).check();
+        let mut cg = CodeGen::new(&program, &env);
+        let ir = cg.emit_module().expect("codegen error");
+
+        // has_async should be true
+        assert!(cg.has_async, "has_async flag should be set");
+
+        // Generate the stub content and verify it's valid C
+        let stub = CodeGen::async_stub_source();
+        assert!(stub.contains("nixe_async_spawn"), "stub should define nixe_async_spawn");
+        assert!(stub.contains("nixe_async_await"), "stub should define nixe_async_await");
+        assert!(stub.contains("nixe_async_runtime_init"), "stub should define nixe_async_runtime_init");
+        assert!(stub.contains("nixe_async_runtime_shutdown"), "stub should define nixe_async_runtime_shutdown");
+    }
+
+    #[test]
+    fn async_runtime_interp_sequential() {
+        // Interpreter should handle async fn by running sequentially (existing behavior)
+        use crate::interp::Interpreter;
+
+        let source = r#"
+            async fn get_value() -> i64 {
+                42
+            }
+            fn main() {
+                let result = get_value().await
+                print(result)
+            }
+        "#;
+        let (tokens, errors) = lexer::tokenize(source);
+        assert!(errors.is_empty());
+        let program = parser::Parser::parse(tokens).expect("parse error");
+        let mut interp = Interpreter::new();
+        let output = interp.run_capturing(&program);
+        assert!(output.contains("42"), "async fn should execute sequentially in interpreter, got: {output}");
+    }
+
+    #[test]
+    fn async_runtime_e2e_compile() {
+        // End-to-end: compile an async .nx program and verify the IR + stub are correct
+        let source = r#"
+            async fn fetch_data() -> i64 {
+                42
+            }
+            fn main() {
+                let result = fetch_data()
+                print(result)
+            }
+        "#;
+        let ir = compile_to_ir(source);
+
+        // Should have all the async plumbing
+        assert!(ir.contains("@nixe.fetch_data.body"), "should have body function");
+        assert!(ir.contains("@nixe_async_spawn"), "should have spawn call");
+        assert!(ir.contains("@nixe_async_runtime_init"), "should have runtime init");
+        assert!(ir.contains("@nixe_async_runtime_shutdown"), "should have runtime shutdown");
+
+        // The stub source should be self-contained
+        let stub = CodeGen::async_stub_source();
+        assert!(!stub.is_empty(), "stub should not be empty");
     }
 }

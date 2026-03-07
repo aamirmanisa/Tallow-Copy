@@ -16,6 +16,7 @@ pub enum Item {
     Struct(StructDecl),
     Enum(EnumDecl),
     Impl(ImplBlock),
+    Trait(TraitDecl),
     Const(ConstDecl),
     TypeAlias(TypeAlias),
     Import(ImportDecl),
@@ -28,6 +29,7 @@ impl Item {
             Item::Struct(s) => s.span,
             Item::Enum(e) => e.span,
             Item::Impl(i) => i.span,
+            Item::Trait(t) => t.span,
             Item::Const(c) => c.span,
             Item::TypeAlias(t) => t.span,
             Item::Import(i) => i.span,
@@ -91,10 +93,32 @@ pub struct EnumVariant {
     pub span: Span,
 }
 
+// ── Trait Declaration ────────────────────────────────────────────────────────
+
+#[derive(Debug, Clone)]
+pub struct TraitDecl {
+    pub name: String,
+    pub type_params: Vec<String>,
+    pub methods: Vec<TraitMethod>,
+    pub span: Span,
+}
+
+#[derive(Debug, Clone)]
+pub struct TraitMethod {
+    pub name: String,
+    pub params: Vec<Param>,
+    pub return_type: Option<TypeExpr>,
+    pub has_default: bool,
+    pub body: Option<Block>,
+    pub span: Span,
+}
+
 // ── Impl Block ───────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone)]
 pub struct ImplBlock {
+    pub trait_name: Option<String>,
+    pub type_params: Vec<String>,
     pub target: String,
     pub methods: Vec<FnDecl>,
     pub span: Span,

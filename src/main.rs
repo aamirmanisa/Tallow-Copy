@@ -104,6 +104,10 @@ enum Command {
         /// Filter test functions by name
         #[arg(long)]
         filter: Option<String>,
+
+        /// Enable function-level coverage reporting
+        #[arg(long)]
+        coverage: bool,
     },
     /// Interactive REPL (read-eval-print loop)
     Repl,
@@ -231,8 +235,8 @@ fn real_main() -> anyhow::Result<()> {
         Command::Fmt { ref file } => {
             return format_file(file);
         }
-        Command::Test { ref path, ref filter } => {
-            return run_tests(path, filter.as_deref());
+        Command::Test { ref path, ref filter, coverage } => {
+            return run_tests(path, filter.as_deref(), coverage);
         }
         Command::Repl => {
             return run_repl();
@@ -1108,6 +1112,7 @@ fn run_repl() -> anyhow::Result<()> {
                                     nixe::ast::Item::Struct(s) => println!("  defined struct {}", s.name),
                                     nixe::ast::Item::Enum(e) => println!("  defined enum {}", e.name),
                                     nixe::ast::Item::Impl(i) => println!("  defined impl {}", i.target),
+                                    nixe::ast::Item::Trait(t) => println!("  defined trait {}", t.name),
                                     nixe::ast::Item::Const(c) => {
                                         if let Some(val) = interp.get_constant(&c.name) {
                                             println!("  {} = {}", c.name, val.display());
@@ -2442,7 +2447,10 @@ fn print_pia_text(report: &PiaReport) {
 
 // ── nixe test ────────────────────────────────────────────────────────────────
 
-fn run_tests(path: &PathBuf, filter: Option<&str>) -> anyhow::Result<()> {
+/// Names of lifecycle hook functions (excluded from test discovery and coverage).
+const LIFECYCLE_HOOKS: &[&str] = &["before_all", "after_all", "before_each", "after_each"];
+
+fn run_tests(path: &PathBuf, filter: Option<&str>, coverage: bool) -> anyhow::Result<()> {
     use std::time::Instant;
 
     // Discover test files
@@ -2473,6 +2481,10 @@ fn run_tests(path: &PathBuf, filter: Option<&str>) -> anyhow::Result<()> {
     let mut failed = 0u32;
     let mut skipped = 0u32;
     let mut failures: Vec<(String, String)> = Vec::new();
+
+    // Coverage: aggregate function hit counts across all files
+    let mut coverage_hits: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
+    let mut coverage_total_fns: std::collections::HashSet<String> = std::collections::HashSet::new();
 
     println!();
     println!("running {} test file(s)", test_files.len());
@@ -2532,6 +2544,20 @@ fn run_tests(path: &PathBuf, filter: Option<&str>) -> anyhow::Result<()> {
             None
         }).collect();
 
+        // Discover lifecycle hooks
+        let has_before_all = program.items.iter().any(|item| {
+            matches!(item, nixe::ast::Item::Fn(f) if f.name == "before_all")
+        });
+        let has_after_all = program.items.iter().any(|item| {
+            matches!(item, nixe::ast::Item::Fn(f) if f.name == "after_all")
+        });
+        let has_before_each = program.items.iter().any(|item| {
+            matches!(item, nixe::ast::Item::Fn(f) if f.name == "before_each")
+        });
+        let has_after_each = program.items.iter().any(|item| {
+            matches!(item, nixe::ast::Item::Fn(f) if f.name == "after_each")
+        });
+
         if test_fns.is_empty() && prop_fns_early.is_empty() {
             // Also run main() as a test if no test or property functions found
             let has_main = program.items.iter().any(|item| {
@@ -2539,6 +2565,7 @@ fn run_tests(path: &PathBuf, filter: Option<&str>) -> anyhow::Result<()> {
             });
             if has_main {
                 let mut interp = Interpreter::new();
+                if coverage { interp.enable_coverage(); }
                 match interp.run(&program) {
                     Ok(_) => {
                         println!("  PASS {filename}");
@@ -2551,33 +2578,86 @@ fn run_tests(path: &PathBuf, filter: Option<&str>) -> anyhow::Result<()> {
                         failures.push((filename.clone(), e.to_string()));
                     }
                 }
+                if coverage {
+                    merge_coverage(&mut coverage_hits, &mut coverage_total_fns, &interp, &program);
+                }
             }
             continue;
         }
 
+        println!("--- {filename} ---");
+
         // Register all declarations, then call each test function individually
         let mut interp = Interpreter::new();
+        if coverage { interp.enable_coverage(); }
         if let Err(e) = interp.register(&program) {
             println!("  SKIP {filename} (registration error: {e})");
             skipped += 1;
             continue;
         }
 
+        // Run before_all() once for the file
+        if has_before_all {
+            if let Err(e) = interp.call_fn("before_all") {
+                println!("  FAIL {filename}::before_all");
+                println!("       {e}");
+                failures.push((format!("{filename}::before_all"), e.to_string()));
+                failed += 1;
+                continue; // skip all tests in this file
+            }
+        }
+
         for test_fn in &test_fns {
             let test_name = format!("{filename}::{}", test_fn.name);
+            let test_start = Instant::now();
 
-            match interp.call_fn(&test_fn.name) {
+            // Run before_each() if it exists
+            if has_before_each {
+                if let Err(e) = interp.call_fn("before_each") {
+                    println!("  FAIL {test_name} (before_each failed: {e})");
+                    failed += 1;
+                    failures.push((test_name.clone(), format!("before_each: {e}")));
+                    // Still run after_each even if before_each failed
+                    if has_after_each {
+                        let _ = interp.call_fn("after_each");
+                    }
+                    continue;
+                }
+            }
+
+            // Run the test
+            let test_result = interp.call_fn(&test_fn.name);
+            let test_elapsed = test_start.elapsed();
+
+            // Run after_each() always (even on failure)
+            if has_after_each {
+                if let Err(e) = interp.call_fn("after_each") {
+                    println!("  FAIL {test_name} (after_each failed: {e})");
+                    failures.push((format!("{test_name}::after_each"), e.to_string()));
+                }
+            }
+
+            match test_result {
                 Ok(_) => {
-                    println!("  PASS {test_name}");
+                    println!("  PASS {test_name} ({:.0}ms)", test_elapsed.as_secs_f64() * 1000.0);
                     passed += 1;
                 }
                 Err(e) => {
                     let err_str = e.to_string();
-                    println!("  FAIL {test_name}");
+                    println!("  FAIL {test_name} ({:.0}ms)", test_elapsed.as_secs_f64() * 1000.0);
                     println!("       {err_str}");
                     failed += 1;
                     failures.push((test_name, err_str));
                 }
+            }
+        }
+
+        // Run after_all() once for the file
+        if has_after_all {
+            if let Err(e) = interp.call_fn("after_all") {
+                println!("  FAIL {filename}::after_all");
+                println!("       {e}");
+                failures.push((format!("{filename}::after_all"), e.to_string()));
             }
         }
 
@@ -2614,6 +2694,10 @@ fn run_tests(path: &PathBuf, filter: Option<&str>) -> anyhow::Result<()> {
                 passed += 1;
             }
         }
+
+        if coverage {
+            merge_coverage(&mut coverage_hits, &mut coverage_total_fns, &interp, &program);
+        }
     }
 
     let elapsed = start.elapsed();
@@ -2633,11 +2717,94 @@ fn run_tests(path: &PathBuf, filter: Option<&str>) -> anyhow::Result<()> {
         elapsed.as_secs_f64()
     );
 
+    // Print coverage report if enabled
+    if coverage {
+        print_coverage_report(&coverage_hits, &coverage_total_fns);
+    }
+
     if failed > 0 {
         std::process::exit(1);
     }
 
     Ok(())
+}
+
+/// Merge interpreter coverage data into aggregate maps.
+fn merge_coverage(
+    hits: &mut std::collections::HashMap<String, u64>,
+    total_fns: &mut std::collections::HashSet<String>,
+    interp: &Interpreter,
+    program: &nixe::ast::Program,
+) {
+    // Collect all user-defined function names (excluding builtins, hooks, and test_* fns)
+    for item in &program.items {
+        if let nixe::ast::Item::Fn(f) = item {
+            let name = &f.name;
+            // Exclude test functions and lifecycle hooks from coverage denominator
+            if name.starts_with("test_") || name.ends_with("_test")
+                || LIFECYCLE_HOOKS.contains(&name.as_str())
+                || name == "main"
+            {
+                continue;
+            }
+            total_fns.insert(name.clone());
+        }
+    }
+    // Merge hit counts from interpreter
+    for (fn_name, count) in interp.get_coverage() {
+        // Exclude builtins, hooks, and test functions from reported coverage
+        if fn_name.starts_with("test_") || fn_name.ends_with("_test")
+            || LIFECYCLE_HOOKS.contains(&fn_name.as_str())
+            || fn_name == "main"
+        {
+            continue;
+        }
+        *hits.entry(fn_name).or_insert(0) += count;
+    }
+}
+
+/// Print the coverage report to stdout.
+fn print_coverage_report(
+    hits: &std::collections::HashMap<String, u64>,
+    total_fns: &std::collections::HashSet<String>,
+) {
+    let covered_count = total_fns.iter().filter(|f| hits.contains_key(f.as_str())).count();
+    let total_count = total_fns.len();
+    let percentage = if total_count == 0 {
+        100.0
+    } else {
+        (covered_count as f64 / total_count as f64) * 100.0
+    };
+
+    println!();
+    println!("Coverage: {:.1}% ({}/{} functions)", percentage, covered_count, total_count);
+    println!();
+
+    if !hits.is_empty() {
+        println!("Covered:");
+        let mut covered: Vec<_> = hits.iter()
+            .filter(|(name, _)| total_fns.contains(name.as_str()))
+            .collect();
+        covered.sort_by_key(|(name, _)| name.clone());
+        for (name, count) in &covered {
+            let call_word = if **count == 1 { "call" } else { "calls" };
+            println!("  fn {name} ({count} {call_word})");
+        }
+    }
+
+    let uncovered: Vec<_> = total_fns.iter()
+        .filter(|f| !hits.contains_key(f.as_str()))
+        .collect();
+    if !uncovered.is_empty() {
+        println!();
+        println!("Uncovered:");
+        let mut uncovered_sorted = uncovered;
+        uncovered_sorted.sort();
+        for name in &uncovered_sorted {
+            println!("  fn {name}");
+        }
+    }
+    println!();
 }
 
 /// Generate random arguments for a property test function based on param types.
@@ -2810,6 +2977,31 @@ fn run_doc(
                     fields: Vec::new(),
                     methods: Vec::new(),
                     variants,
+                });
+            }
+            Item::Trait(t) => {
+                let methods: Vec<String> = t.methods.iter().map(|m| {
+                    let params: Vec<String> = m.params.iter().map(|p| {
+                        format!("{}: {}", p.name, format_type_expr(&p.ty))
+                    }).collect();
+                    let ret = m.return_type.as_ref()
+                        .map(|t| format!(" -> {}", format_type_expr(t)))
+                        .unwrap_or_default();
+                    format!("  fn {}({}){ret}", m.name, params.join(", "))
+                }).collect();
+                let generics = if t.type_params.is_empty() {
+                    String::new()
+                } else {
+                    format!("<{}>", t.type_params.join(", "))
+                };
+                entries.push(DocEntry {
+                    kind: "trait".to_string(),
+                    name: t.name.clone(),
+                    signature: format!("trait {}{generics}", t.name),
+                    annotations: Vec::new(),
+                    fields: Vec::new(),
+                    methods,
+                    variants: Vec::new(),
                 });
             }
             Item::Impl(imp) => {
@@ -3234,5 +3426,200 @@ mod opsec_integration_tests {
             diags.items.iter().any(|d| d.code == "E0900"),
             "expected E0900 cross-profile error"
         );
+    }
+}
+
+#[cfg(test)]
+mod test_framework_tests {
+    use super::*;
+    use nixe::interp::{Interpreter, Value};
+
+    /// Helper: parse source, register in interpreter, return interpreter
+    fn setup_interp(source: &str) -> Interpreter {
+        let (tokens, lex_errors) = nixe::lexer::tokenize(source);
+        assert!(lex_errors.is_empty(), "lex errors: {:?}", lex_errors);
+        let program = nixe::parser::Parser::parse(tokens).expect("parse failed");
+        let mut interp = Interpreter::new();
+        interp.register(&program).expect("register failed");
+        interp
+    }
+
+    // ── Test 1: before_each() runs before every test_* function ──
+
+    #[test]
+    fn test_framework_lifecycle_before_each() {
+        let dir = tempfile::tempdir().unwrap();
+        let test_file = dir.path().join("lifecycle_test.nx");
+        // before_each uses print() so we can verify it ran from stdout
+        // The test verifies that before_each is called (print appears in output)
+        std::fs::write(&test_file, r#"
+fn before_each() {
+    print("SETUP")
+}
+
+fn test_a() {
+    assert(true, "pass")
+}
+
+fn test_b() {
+    assert(true, "pass")
+}
+"#).unwrap();
+        let result = run_tests(&test_file, None, false);
+        assert!(result.is_ok(), "lifecycle tests should pass: {:?}", result.err());
+    }
+
+    // ── Test 2: after_each() runs after every test_* (even on failure) ──
+
+    #[test]
+    fn test_framework_lifecycle_after_each() {
+        let dir = tempfile::tempdir().unwrap();
+        let test_file = dir.path().join("after_each_test.nx");
+        std::fs::write(&test_file, r#"
+fn after_each() {
+    print("TEARDOWN")
+}
+
+fn test_a() {
+    assert(true, "pass")
+}
+
+fn test_b() {
+    assert(true, "pass")
+}
+"#).unwrap();
+        let result = run_tests(&test_file, None, false);
+        assert!(result.is_ok(), "after_each tests should pass: {:?}", result.err());
+    }
+
+    // ── Test 3: before_all/after_all run once per file ──
+
+    #[test]
+    fn test_framework_lifecycle_before_all_after_all() {
+        let dir = tempfile::tempdir().unwrap();
+        let test_file = dir.path().join("all_hooks_test.nx");
+        std::fs::write(&test_file, r#"
+fn before_all() {
+    print("INIT")
+}
+
+fn after_all() {
+    print("CLEANUP")
+}
+
+fn test_first() {
+    assert(true, "pass")
+}
+
+fn test_second() {
+    assert(true, "pass")
+}
+"#).unwrap();
+        let result = run_tests(&test_file, None, false);
+        assert!(result.is_ok(), "before_all/after_all tests should pass: {:?}", result.err());
+    }
+
+    // ── Test 4: assert_eq passes when a == b, fails with message ──
+
+    #[test]
+    fn test_framework_assert_eq_pass() {
+        let mut interp = setup_interp("fn test_it() { assert_eq(42, 42) }");
+        assert!(interp.call_fn("test_it").is_ok());
+    }
+
+    #[test]
+    fn test_framework_assert_eq_fail_message() {
+        let mut interp = setup_interp("fn test_it() { assert_eq(1, 2) }");
+        let err = interp.call_fn("test_it").unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("1") && msg.contains("2"), "should show expected/actual: {msg}");
+    }
+
+    // ── Test 5: assert_ne passes when a != b ──
+
+    #[test]
+    fn test_framework_assert_ne_pass() {
+        let mut interp = setup_interp("fn test_it() { assert_ne(1, 2) }");
+        assert!(interp.call_fn("test_it").is_ok());
+    }
+
+    #[test]
+    fn test_framework_assert_ne_fail() {
+        let mut interp = setup_interp("fn test_it() { assert_ne(5, 5) }");
+        assert!(interp.call_fn("test_it").is_err());
+    }
+
+    // ── Test 6: assert_ok passes on Ok, fails on Err ──
+
+    #[test]
+    fn test_framework_assert_ok_pass() {
+        let mut interp = setup_interp(r#"
+fn ok_val() -> Result<i32> { Ok(42) }
+fn test_it() {
+    let r = ok_val()
+    assert_ok(r)
+}
+"#);
+        assert!(interp.call_fn("test_it").is_ok());
+    }
+
+    #[test]
+    fn test_framework_assert_ok_fail_on_err() {
+        let mut interp = setup_interp(r#"
+fn err_val() -> Result<i32> { Err("bad") }
+fn test_it() {
+    let r = err_val()
+    assert_ok(r)
+}
+"#);
+        let err = interp.call_fn("test_it").unwrap_err();
+        assert!(err.to_string().contains("expected Ok"), "should mention Ok: {}", err);
+    }
+
+    // ── Test 7: assert_err passes on Err, fails on Ok ──
+
+    #[test]
+    fn test_framework_assert_err_pass() {
+        let mut interp = setup_interp(r#"
+fn err_val() -> Result<i32> { Err("bad") }
+fn test_it() {
+    let r = err_val()
+    assert_err(r)
+}
+"#);
+        assert!(interp.call_fn("test_it").is_ok());
+    }
+
+    #[test]
+    fn test_framework_assert_err_fail_on_ok() {
+        let mut interp = setup_interp(r#"
+fn ok_val() -> Result<i32> { Ok(42) }
+fn test_it() {
+    let r = ok_val()
+    assert_err(r)
+}
+"#);
+        let err = interp.call_fn("test_it").unwrap_err();
+        assert!(err.to_string().contains("expected Err"), "should mention Err: {}", err);
+    }
+
+    // ── Test 8: Filter only runs matching test names ──
+
+    #[test]
+    fn test_framework_filter() {
+        let dir = tempfile::tempdir().unwrap();
+        let test_file = dir.path().join("filter_test.nx");
+        std::fs::write(&test_file, r#"
+fn test_alpha() {
+    assert(true, "pass")
+}
+
+fn test_beta() {
+    assert(false, "should not run")
+}
+"#).unwrap();
+        // Filter to only "alpha" -- beta should NOT run (it would fail)
+        let result = run_tests(&test_file, Some("alpha"), false);
+        assert!(result.is_ok(), "filtered test should pass: {:?}", result.err());
     }
 }

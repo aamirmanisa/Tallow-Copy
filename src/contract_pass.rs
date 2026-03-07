@@ -606,6 +606,8 @@ mod tests {
             span: dummy_span(),
         };
         let impl_block = ImplBlock {
+            trait_name: None,
+            type_params: vec![],
             target: "Counter".to_string(),
             methods: vec![method],
             span: dummy_span(),
@@ -647,6 +649,8 @@ mod tests {
             span: dummy_span(),
         };
         let impl_block = ImplBlock {
+            trait_name: None,
+            type_params: vec![],
             target: "Counter".to_string(),
             methods: vec![method],
             span: dummy_span(),

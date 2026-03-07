@@ -561,6 +561,8 @@ pub struct Interpreter {
     pub source_file: Option<std::path::PathBuf>,
     /// Already-imported file paths to prevent double-imports.
     imported_files: std::collections::HashSet<std::path::PathBuf>,
+    /// Coverage tracking: function name → call count. None = coverage disabled.
+    coverage: Option<HashMap<String, u64>>,
 }
 
 impl Interpreter {
@@ -584,6 +586,24 @@ impl Interpreter {
             project_root: None,
             source_file: None,
             imported_files: std::collections::HashSet::new(),
+            coverage: None,
+        }
+    }
+
+    /// Enable function-level coverage tracking.
+    pub fn enable_coverage(&mut self) {
+        self.coverage = Some(HashMap::new());
+    }
+
+    /// Get coverage data: function name -> call count.
+    pub fn get_coverage(&self) -> HashMap<String, u64> {
+        self.coverage.clone().unwrap_or_default()
+    }
+
+    /// Record a function call for coverage tracking (if enabled).
+    fn record_coverage(&mut self, fn_name: &str) {
+        if let Some(ref mut cov) = self.coverage {
+            *cov.entry(fn_name.to_string()).or_insert(0) += 1;
         }
     }
 
@@ -752,6 +772,15 @@ impl Interpreter {
         }
     }
 
+    /// Run a program and return captured output as a single string.
+    /// Useful for tests that need to check print output from compiled programs.
+    pub fn run_capturing(&mut self, program: &Program) -> String {
+        match self.run(program) {
+            Ok(_) => self.output.join("\n"),
+            Err(e) => format!("ERROR: {e:?}"),
+        }
+    }
+
     /// Register all declarations from a program without executing main().
     pub fn register(&mut self, program: &Program) -> Result<(), RuntimeError> {
         for item in &program.items {
@@ -794,6 +823,9 @@ impl Interpreter {
                     if let Some(qualifier) = ta.qualifier {
                         self.type_qualifiers.insert(ta.name.clone(), qualifier);
                     }
+                }
+                Item::Trait(_) => {
+                    // Trait declarations are type-system constructs; no runtime registration needed
                 }
             }
         }
@@ -2166,6 +2198,40 @@ impl Interpreter {
                 }
                 return Ok(Value::Nil);
             }
+            "assert_ok" => {
+                let val = positional.first().cloned().unwrap_or(Value::Nil);
+                match &val {
+                    Value::Ok(_) => return Ok(Value::Nil),
+                    Value::Err(e) => {
+                        let msg = positional.get(1).map(|v| v.as_string())
+                            .unwrap_or_else(|| format!("expected Ok, got Err({})", e.as_string()));
+                        return Err(RuntimeError::Error(format!("assertion failed: {msg}")));
+                    }
+                    _ => {
+                        // Non-Result values: treat as Ok if not Nil
+                        if matches!(val, Value::Nil) {
+                            return Err(RuntimeError::Error("assertion failed: expected Ok, got nil".to_string()));
+                        }
+                        return Ok(Value::Nil);
+                    }
+                }
+            }
+            "assert_err" => {
+                let val = positional.first().cloned().unwrap_or(Value::Nil);
+                match &val {
+                    Value::Err(_) => return Ok(Value::Nil),
+                    Value::Ok(v) => {
+                        let msg = positional.get(1).map(|v| v.as_string())
+                            .unwrap_or_else(|| format!("expected Err, got Ok({})", v.as_string()));
+                        return Err(RuntimeError::Error(format!("assertion failed: {msg}")));
+                    }
+                    _ => {
+                        let msg = positional.get(1).map(|v| v.as_string())
+                            .unwrap_or_else(|| format!("expected Err, got {}", val.as_string()));
+                        return Err(RuntimeError::Error(format!("assertion failed: {msg}")));
+                    }
+                }
+            }
             "read_file" => {
                 let path = positional.first().map(|v| v.as_string()).unwrap_or_default();
                 return match std::fs::read_to_string(&path) {
@@ -2449,6 +2515,7 @@ impl Interpreter {
                         Item::Fn(_) => {} // allowed
                         Item::Const(_) => {} // constants are safe
                         Item::Import(_) => {} // imports are safe (sandboxed at runtime)
+                        Item::Trait(_) => {} // traits are structural, skip in learn_function
                     }
                 }
 
@@ -3645,6 +3712,7 @@ impl Interpreter {
 
         // User-defined functions
         if let Some(func) = self.functions.get(name).cloned() {
+            self.record_coverage(name);
             let mut call_env = Env::new();
             if has_named {
                 // Named argument matching: fill params by name, fall back to position

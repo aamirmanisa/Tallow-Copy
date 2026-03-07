@@ -50,6 +50,9 @@ pub fn generate_interface(items: &[Item]) -> String {
             Item::Import(_) => {
                 // Skip imports -- interface consumers manage their own
             }
+            Item::Trait(_) => {
+                // TODO: emit trait signatures when trait support matures
+            }
         }
     }
 
