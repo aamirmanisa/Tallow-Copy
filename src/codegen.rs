@@ -491,10 +491,18 @@ void nixe_async_runtime_shutdown(void) {}
         // Phase 1.5: Scan for async functions
         self.scan_async_functions();
 
-        // Phase 2: Emit all functions (including impl methods)
+        // Phase 1.6: Monomorphize generic functions
+        let monomorphized = self.monomorphize();
+
+        // Phase 2: Emit all functions (including impl methods and monomorphized specializations)
         for item in &self.program.items.clone() {
             match item {
-                Item::Fn(func) => self.emit_function(func)?,
+                Item::Fn(func) => {
+                    // Skip generic functions — emit specializations instead
+                    if func.type_params.is_empty() {
+                        self.emit_function(func)?;
+                    }
+                }
                 Item::Impl(impl_block) => {
                     for method in &impl_block.methods {
                         let mangled_method = FnDecl {
@@ -506,6 +514,11 @@ void nixe_async_runtime_shutdown(void) {}
                 }
                 _ => {}
             }
+        }
+
+        // Phase 2.5: Emit monomorphized specializations
+        for specialized in &monomorphized {
+            self.emit_function(specialized)?;
         }
 
         // Phase 3: Assemble final IR
@@ -889,6 +902,212 @@ void nixe_async_runtime_shutdown(void) {}
                 }
                 _ => {}
             }
+        }
+    }
+
+    // ── Phase 1.6: Monomorphization ────────────────────────────────────────
+
+    /// Walk all function call expressions, find calls to generic functions,
+    /// infer concrete type args, and return specialized FnDecl copies.
+    fn monomorphize(&mut self) -> Vec<FnDecl> {
+        // Collect all generic functions
+        let mut generic_fns: HashMap<String, FnDecl> = HashMap::new();
+        for item in &self.program.items {
+            if let Item::Fn(f) = item {
+                if !f.type_params.is_empty() {
+                    generic_fns.insert(f.name.clone(), f.clone());
+                }
+            }
+        }
+        if generic_fns.is_empty() {
+            return Vec::new();
+        }
+
+        // Collect all call sites that invoke generic functions
+        let mut specializations: Vec<FnDecl> = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+
+        // Walk the entire AST to find Call expressions
+        for item in &self.program.items.clone() {
+            match item {
+                Item::Fn(f) => {
+                    self.collect_generic_calls(&f.body, &generic_fns, &mut specializations, &mut seen);
+                }
+                Item::Impl(imp) => {
+                    for method in &imp.methods {
+                        self.collect_generic_calls(&method.body, &generic_fns, &mut specializations, &mut seen);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // Register signatures for all specializations
+        for spec in &specializations {
+            self.register_function_sig(&spec.name, &spec.params, &spec.return_type);
+        }
+
+        specializations
+    }
+
+    /// Recursively walk a block to find calls to generic functions, creating specializations.
+    fn collect_generic_calls(
+        &self,
+        block: &Block,
+        generic_fns: &HashMap<String, FnDecl>,
+        specializations: &mut Vec<FnDecl>,
+        seen: &mut HashSet<String>,
+    ) {
+        for stmt in &block.stmts {
+            self.collect_generic_calls_stmt(&stmt.kind, generic_fns, specializations, seen);
+        }
+    }
+
+    fn collect_generic_calls_stmt(
+        &self,
+        kind: &StmtKind,
+        generic_fns: &HashMap<String, FnDecl>,
+        specs: &mut Vec<FnDecl>,
+        seen: &mut HashSet<String>,
+    ) {
+        match kind {
+            StmtKind::Let { value, .. } | StmtKind::Var { value, .. } => {
+                self.collect_generic_calls_expr(&value.kind, generic_fns, specs, seen);
+            }
+            StmtKind::Expr { expr } => {
+                self.collect_generic_calls_expr(&expr.kind, generic_fns, specs, seen);
+            }
+            StmtKind::Return(Some(expr)) | StmtKind::Bail(expr) => {
+                self.collect_generic_calls_expr(&expr.kind, generic_fns, specs, seen);
+            }
+            StmtKind::For { iter, body, .. } => {
+                self.collect_generic_calls_expr(&iter.kind, generic_fns, specs, seen);
+                self.collect_generic_calls(body, generic_fns, specs, seen);
+            }
+            StmtKind::While { condition, body } => {
+                self.collect_generic_calls_expr(&condition.kind, generic_fns, specs, seen);
+                self.collect_generic_calls(body, generic_fns, specs, seen);
+            }
+            StmtKind::Loop { body } => {
+                self.collect_generic_calls(body, generic_fns, specs, seen);
+            }
+            _ => {}
+        }
+    }
+
+    fn collect_generic_calls_expr(
+        &self,
+        kind: &ExprKind,
+        generic_fns: &HashMap<String, FnDecl>,
+        specs: &mut Vec<FnDecl>,
+        seen: &mut HashSet<String>,
+    ) {
+        match kind {
+            ExprKind::Call { callee, args } => {
+                if let ExprKind::Ident(name) = &callee.kind {
+                    if let Some(generic_fn) = generic_fns.get(name.as_str()) {
+                        // Infer concrete types from call arguments
+                        let type_args = self.infer_type_args(generic_fn, args);
+                        let mangled = mangle_generic_name(name, &type_args);
+                        if !seen.contains(&mangled) {
+                            seen.insert(mangled.clone());
+                            // Create specialized FnDecl
+                            let specialized = self.specialize_fn(generic_fn, &type_args);
+                            specs.push(specialized);
+                        }
+                    }
+                }
+                // Recurse into args
+                for arg in args {
+                    self.collect_generic_calls_expr(&arg.value.kind, generic_fns, specs, seen);
+                }
+            }
+            ExprKind::Binary { left, right, .. } => {
+                self.collect_generic_calls_expr(&left.kind, generic_fns, specs, seen);
+                self.collect_generic_calls_expr(&right.kind, generic_fns, specs, seen);
+            }
+            ExprKind::Unary { operand, .. } => {
+                self.collect_generic_calls_expr(&operand.kind, generic_fns, specs, seen);
+            }
+            ExprKind::If { condition, then_block, else_branch, .. } => {
+                self.collect_generic_calls_expr(&condition.kind, generic_fns, specs, seen);
+                self.collect_generic_calls(then_block, generic_fns, specs, seen);
+                if let Some(ElseBranch::Block(b)) = else_branch {
+                    self.collect_generic_calls(b, generic_fns, specs, seen);
+                }
+            }
+            ExprKind::Block(b) => {
+                self.collect_generic_calls(b, generic_fns, specs, seen);
+            }
+            ExprKind::MethodCall { object, args, .. } => {
+                self.collect_generic_calls_expr(&object.kind, generic_fns, specs, seen);
+                for arg in args {
+                    self.collect_generic_calls_expr(&arg.value.kind, generic_fns, specs, seen);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Infer concrete type arguments from the call arguments for a generic function.
+    fn infer_type_args(&self, generic_fn: &FnDecl, args: &[CallArg]) -> Vec<String> {
+        let mut type_map: HashMap<String, String> = HashMap::new();
+
+        for (i, param) in generic_fn.params.iter().enumerate() {
+            if let Some(arg) = args.get(i) {
+                let tp_name = match &param.ty.kind {
+                    TypeExprKind::Named(name) if generic_fn.type_params.contains(name) => {
+                        Some(name.clone())
+                    }
+                    TypeExprKind::Slice(inner) => {
+                        if let TypeExprKind::Named(name) = &inner.kind {
+                            if generic_fn.type_params.contains(name) {
+                                Some(name.clone())
+                            } else { None }
+                        } else { None }
+                    }
+                    _ => None,
+                };
+                if let Some(tp) = tp_name {
+                    let concrete = self.infer_concrete_type(&arg.value.kind);
+                    type_map.insert(tp, concrete);
+                }
+            }
+        }
+
+        // Return types in the order of type_params
+        generic_fn.type_params.iter()
+            .map(|tp| type_map.get(tp).cloned().unwrap_or_else(|| "i64".to_string()))
+            .collect()
+    }
+
+    /// Infer a concrete Nixe type name from an expression.
+    fn infer_concrete_type(&self, expr: &ExprKind) -> String {
+        match expr {
+            ExprKind::IntLit(_) => "i64".to_string(),
+            ExprKind::FloatLit(_) => "f64".to_string(),
+            ExprKind::StringLit(_) | ExprKind::Interpolation(_) => "String".to_string(),
+            ExprKind::BoolLit(_) => "bool".to_string(),
+            ExprKind::Ident(name) => {
+                // Check if it's a known variable with struct type
+                if let Some(struct_name) = self.variable_struct_types.get(name) {
+                    struct_name.clone()
+                } else {
+                    "i64".to_string()
+                }
+            }
+            ExprKind::StructLit { name, .. } => name.clone(),
+            _ => "i64".to_string(),
+        }
+    }
+
+    /// Create a specialized copy of a generic function with concrete type args.
+    fn specialize_fn(&self, generic_fn: &FnDecl, type_args: &[String]) -> FnDecl {
+        let mangled = mangle_generic_name(&generic_fn.name, type_args);
+        FnDecl {
+            name: mangled,
+            type_params: vec![], // specialized — no longer generic
+            ..generic_fn.clone()
         }
     }
 
@@ -2577,9 +2796,33 @@ void nixe_async_runtime_shutdown(void) {}
                 _ => {}
             }
 
-            // User-defined function call
-            if let Some(sig) = self.functions.get(name).cloned() {
-                let mangled = mangle_name(name);
+            // User-defined function call (including monomorphized generic functions)
+            // For generic functions, resolve to the specialized mangled name
+            let (resolved_name, sig_opt) = if let Some(sig) = self.functions.get(name).cloned() {
+                (name.to_string(), Some(sig))
+            } else {
+                // Try to find a monomorphized specialization by inferring type args
+                let mut found = None;
+                // Gather generic functions from program
+                for item in &self.program.items.clone() {
+                    if let Item::Fn(f) = item {
+                        if f.name == *name && !f.type_params.is_empty() {
+                            let type_args = self.infer_type_args(f, args);
+                            let mangled = mangle_generic_name(name, &type_args);
+                            if let Some(sig) = self.functions.get(&mangled).cloned() {
+                                found = Some((mangled, sig));
+                            }
+                            break;
+                        }
+                    }
+                }
+                match found {
+                    Some((n, s)) => (n, Some(s)),
+                    None => (name.to_string(), None),
+                }
+            };
+            if let Some(sig) = sig_opt {
+                let mangled = mangle_name(&resolved_name);
                 let mut arg_regs: Vec<String> = Vec::new();
 
                 for (i, arg) in args.iter().enumerate() {
@@ -5853,6 +6096,16 @@ fn mangle_name(name: &str) -> String {
         format!("\"{}\"", mangled)
     } else {
         mangled
+    }
+}
+
+/// Mangle a generic function name with concrete type arguments.
+/// e.g., identity<i32> → "nixe.identity.i32", first<String> → "nixe.first.String"
+fn mangle_generic_name(base: &str, type_args: &[String]) -> String {
+    if type_args.is_empty() {
+        base.to_string()
+    } else {
+        format!("{}.{}", base, type_args.join("."))
     }
 }
 
@@ -13088,5 +13341,66 @@ fn main() {
         // The stub source should be self-contained
         let stub = CodeGen::async_stub_source();
         assert!(!stub.is_empty(), "stub should not be empty");
+    }
+
+    // ── Monomorphization & Trait Codegen Tests ────────────────────────
+
+    #[test]
+    fn monomorphize_identity_i32() {
+        let ir = compile_to_ir(r#"
+            fn identity<T>(x: T) -> T { x }
+            fn main() {
+                let a = identity(42)
+            }
+        "#);
+        // Should emit a monomorphized version: nixe.identity.i64 (i32 lit infers to i64)
+        assert!(ir.contains("@nixe.identity.i64"), "should have monomorphized identity.i64, IR:\n{ir}");
+        assert!(ir.contains("@nixe.main"), "should have main function");
+    }
+
+    #[test]
+    fn monomorphize_identity_string() {
+        let ir = compile_to_ir(r#"
+            fn identity<T>(x: T) -> T { x }
+            fn main() {
+                let a = identity("hello")
+            }
+        "#);
+        // Should emit a monomorphized version: nixe.identity.String
+        assert!(ir.contains("@nixe.identity.String"), "should have monomorphized identity.String, IR:\n{ir}");
+    }
+
+    #[test]
+    fn monomorphize_two_specializations() {
+        let ir = compile_to_ir(r#"
+            fn identity<T>(x: T) -> T { x }
+            fn main() {
+                let a = identity(42)
+                let b = identity("world")
+            }
+        "#);
+        // Should have TWO monomorphized versions
+        assert!(ir.contains("@nixe.identity.i64"), "should have identity.i64");
+        assert!(ir.contains("@nixe.identity.String"), "should have identity.String");
+    }
+
+    #[test]
+    fn generic_codegen_trait_method_static_dispatch() {
+        let ir = compile_to_ir(r#"
+            struct Point { x: i32, y: i32 }
+            trait Describe {
+                fn describe(self) -> String
+            }
+            impl Describe for Point {
+                fn describe(self) -> String { "a point" }
+            }
+            fn main() {
+                let p = Point { x: 10, y: 20 }
+                let desc = p.describe()
+            }
+        "#);
+        // Trait method should be compiled as Point::describe (static dispatch)
+        assert!(ir.contains("nixe.Point..describe") || ir.contains("\"nixe.Point::describe\""),
+            "should have Point::describe method in IR, IR:\n{ir}");
     }
 }
