@@ -255,13 +255,13 @@ Plans:
   3. ARM MTE integration detects use-after-free at hardware level; CHERI capability pointers enforce spatial/temporal memory safety
   4. `encrypted<T>` type enables computation on ciphertext without decryption; `@mpc` annotation enables secret sharing across N parties
   5. `MeshNode` type provides peer-to-peer overlay networking with gossip protocol and DHT
-**Plans**: 5 plans
+**Plans**: 4 plans
 
 Plans:
-- [ ] 28-01: Zero-knowledge proof circuit compilation
-- [ ] 28-02: SGX/TDX enclaves and ARM MTE/CHERI capabilities
-- [ ] 28-03: Homomorphic encryption and secure multi-party computation
-- [ ] 28-04: Mesh networking with gossip and DHT
+- [ ] 28-01-PLAN.md — Zero-knowledge proof circuit compilation
+- [ ] 28-02-PLAN.md — SGX/TDX enclaves and ARM MTE/CHERI capabilities
+- [ ] 28-03-PLAN.md — Homomorphic encryption and secure multi-party computation
+- [ ] 28-04-PLAN.md — Mesh networking with gossip and DHT
 
 ### Phase 29: Core Cryptography Suite
 **Goal**: Nixe ships the most comprehensive cryptographic primitive library of any systems language -- every NIST-standardized PQC algorithm, nonce-misuse-resistant AEAD, hardware-accelerated ciphers, and full key infrastructure
