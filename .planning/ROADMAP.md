@@ -597,7 +597,7 @@ Phases execute in numeric order: 18 -> 19 -> 20 -> ... -> 46
 | 22. Intelligence Platform | 4/4 | Complete    | 2026-03-06 | - |
 | 23. Stealth & Advanced Networking | 3/3 | Complete    | 2026-03-06 | - |
 | 24. Supply Chain & Audit | 3/3 | Complete    | 2026-03-07 | - |
-| 25. Security Compiler Passes | 1/3 | In Progress|  | - |
+| 25. Security Compiler Passes | 2/3 | In Progress|  | - |
 | 26. Stdlib & Package Evolution | v0.4 | 0/3 | Not started | - |
 | 27. Language Evolution | v0.4 | 0/5 | Not started | - |
 | 28. Research Security | v0.4 | 0/4 | Not started | - |

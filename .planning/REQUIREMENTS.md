@@ -48,10 +48,10 @@ Requirements for v0.4 release. 325 features across 37 domains. Each maps to road
 
 - [x] **PRIVX-01**: `@jurisdiction(.eu)` on types -- cross-border data transfer is a compile error without adequacy decision
 - [x] **PRIVX-02**: `@erasable` type qualifier -- compiler tracks all copies, `purge(user_id)` guarantees deletion across all storage
-- [ ] **PRIVX-03**: k-anonymity primitives -- `data.anonymize(k: 5)` generalizes/suppresses until k-anonymous
-- [ ] **PRIVX-04**: Synthetic data generation -- `Dataset.synthesize(schema, n: 1000)` produces statistically similar data with zero PII
+- [x] **PRIVX-03**: k-anonymity primitives -- `data.anonymize(k: 5)` generalizes/suppresses until k-anonymous
+- [x] **PRIVX-04**: Synthetic data generation -- `Dataset.synthesize(schema, n: 1000)` produces statistically similar data with zero PII
 - [x] **PRIVX-05**: `nixe pia` auto-generates Privacy Impact Assessment from code analysis
-- [ ] **PRIVX-06**: `@ai_risk_level(.high)` annotation for EU AI Act system classification and compliance
+- [x] **PRIVX-06**: `@ai_risk_level(.high)` annotation for EU AI Act system classification and compliance
 - [ ] **PRIVX-07**: Homomorphic encryption -- `encrypted<T>` type for computation on ciphertext without decryption
 - [ ] **PRIVX-08**: Secure multi-party computation -- `@mpc` annotation for secret sharing across N parties
 
@@ -478,7 +478,7 @@ None -- all features included in v0.4.
 | PRIVX-01..02 | Phase 21 | Partial (PRIVX-01 done) |
 | PRIVX-03..04 | Phase 25 | Pending |
 | PRIVX-05 | Phase 21 | Complete |
-| PRIVX-06 | Phase 25 | Pending |
+| PRIVX-06 | Phase 25 | Complete |
 | PRIVX-07..08 | Phase 28 | Pending |
 | NET-01..04, NET-09 | Phase 19 | Pending |
 | NET-05..08, NET-10..12 | Phase 23 | Pending |
