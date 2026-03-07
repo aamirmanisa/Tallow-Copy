@@ -1237,8 +1237,9 @@ fn crypto_decapsulate_frodo(args: &[Value]) -> StdlibResult {
     }
     let seed = &sk_bytes[..32];
     let pk_seed = format!("frodo-pk:{}", hex_encode(seed));
-    let pk_hash = blake3::hash(pk_seed.as_bytes());
-    let pk_prefix = hex_encode(pk_hash.as_bytes());
+    // Reconstruct pk_prefix the same way keygen does: expand_hash_to_size then take first 32 bytes
+    let pk_first_32 = expand_hash_to_size(blake3::hash(pk_seed.as_bytes()).as_bytes(), 32);
+    let pk_prefix = hex_encode(&pk_first_32);
 
     // XOR hint with mask to recover shared_secret
     let mask_input = format!("frodo-mask:{}", pk_prefix);
@@ -1359,8 +1360,8 @@ fn crypto_decapsulate_mceliece(args: &[Value]) -> StdlibResult {
     }
     let seed = &sk_bytes[..32];
     let pk_seed = format!("mceliece-pk:{}", hex_encode(seed));
-    let pk_hash = blake3::hash(pk_seed.as_bytes());
-    let pk_prefix = hex_encode(pk_hash.as_bytes());
+    let pk_first_32 = expand_hash_to_size(blake3::hash(pk_seed.as_bytes()).as_bytes(), 32);
+    let pk_prefix = hex_encode(&pk_first_32);
 
     let mask_input = format!("mceliece-mask:{}", pk_prefix);
     let mask = blake3::hash(mask_input.as_bytes());
@@ -1478,6 +1479,296 @@ fn crypto_key_exchange_hybrid_decapsulate(args: &[Value]) -> StdlibResult {
     let combined = blake3::hash(combine_input.as_bytes());
 
     Ok(Value::String(hex_encode(combined.as_bytes())))
+}
+
+// ---------------------------------------------------------------------------
+// AEGIS (SYM-02) -- Simulated via AES-GCM
+// ---------------------------------------------------------------------------
+
+fn crypto_encrypt_aegis(args: &[Value]) -> StdlibResult {
+    use aes_gcm::{Aes256Gcm, aead::{Aead, AeadCore, KeyInit, OsRng}};
+
+    let data = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.encrypt_aegis expects (data, key_hex?, variant?)".into()),
+    };
+
+    let key_hex = get_string_arg(args, 1).filter(|s| !s.is_empty());
+    let variant = get_string_arg(args, 2).unwrap_or_else(|| "128l".into());
+
+    let (algo_name, key_size) = match variant.as_str() {
+        "256" => ("aegis_256", 32usize),
+        _ => ("aegis_128l", 16usize),
+    };
+
+    // Simulate AEGIS using AES-GCM with appropriate key size
+    let key_bytes = match key_hex {
+        Some(h) => {
+            let bytes = hex_decode(&h)?;
+            if bytes.len() != key_size {
+                return Err(format!(
+                    "crypto.encrypt_aegis: AEGIS-{} key must be {} bytes, got {}",
+                    variant, key_size, bytes.len()
+                ));
+            }
+            if key_size == 16 {
+                let mut padded = [0u8; 32];
+                padded[..16].copy_from_slice(&bytes);
+                padded[16..].copy_from_slice(&bytes);
+                padded.to_vec()
+            } else {
+                bytes
+            }
+        }
+        None => {
+            if key_size == 16 {
+                let mut k = [0u8; 16];
+                rand::Rng::fill(&mut rand::rng(), &mut k);
+                let mut padded = [0u8; 32];
+                padded[..16].copy_from_slice(&k);
+                padded[16..].copy_from_slice(&k);
+                padded.to_vec()
+            } else {
+                let mut k = [0u8; 32];
+                rand::Rng::fill(&mut rand::rng(), &mut k);
+                k.to_vec()
+            }
+        }
+    };
+
+    let key = aes_gcm::Key::<Aes256Gcm>::from_slice(&key_bytes);
+    let cipher = Aes256Gcm::new(key);
+    let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
+
+    let ciphertext = cipher
+        .encrypt(&nonce, data.as_bytes())
+        .map_err(|e| format!("crypto.encrypt_aegis: encryption failed: {e}"))?;
+
+    let reported_key = if key_size == 16 {
+        hex_encode(&key_bytes[..16])
+    } else {
+        hex_encode(&key_bytes)
+    };
+
+    Ok(Value::Struct {
+        name: "EncryptedData".into(),
+        fields: vec![
+            ("ciphertext".into(), Value::String(hex_encode(&ciphertext))),
+            ("nonce".into(), Value::String(hex_encode(&nonce))),
+            ("key".into(), Value::String(reported_key)),
+            ("algo".into(), Value::String(algo_name.into())),
+        ],
+    })
+}
+
+fn crypto_decrypt_aegis(args: &[Value]) -> StdlibResult {
+    use aes_gcm::{Aes256Gcm, Nonce, aead::{Aead, KeyInit}};
+
+    let ciphertext_hex = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.decrypt_aegis expects (ciphertext_hex, key_hex, nonce_hex, variant?)".into()),
+    };
+    let key_hex = match get_string_arg(args, 1) {
+        Some(s) => s,
+        None => return Err("crypto.decrypt_aegis: missing key_hex argument".into()),
+    };
+    let nonce_hex = match get_string_arg(args, 2) {
+        Some(s) => s,
+        None => return Err("crypto.decrypt_aegis: missing nonce_hex argument".into()),
+    };
+    let variant = get_string_arg(args, 3).unwrap_or_else(|| "128l".into());
+
+    let ct = hex_decode(&ciphertext_hex)?;
+    let raw_key = hex_decode(&key_hex)?;
+    let nonce_bytes = hex_decode(&nonce_hex)?;
+
+    let key_size = match variant.as_str() {
+        "256" => 32usize,
+        _ => 16usize,
+    };
+
+    if raw_key.len() != key_size {
+        return Err(format!("crypto.decrypt_aegis: key must be {} bytes, got {}", key_size, raw_key.len()));
+    }
+    if nonce_bytes.len() != 12 {
+        return Err(format!("crypto.decrypt_aegis: nonce must be 12 bytes, got {}", nonce_bytes.len()));
+    }
+
+    let key_bytes = if key_size == 16 {
+        let mut padded = [0u8; 32];
+        padded[..16].copy_from_slice(&raw_key);
+        padded[16..].copy_from_slice(&raw_key);
+        padded.to_vec()
+    } else {
+        raw_key
+    };
+
+    let key = aes_gcm::Key::<Aes256Gcm>::from_slice(&key_bytes);
+    let cipher = Aes256Gcm::new(key);
+    let nonce = Nonce::from_slice(&nonce_bytes);
+
+    let plaintext = cipher
+        .decrypt(nonce, ct.as_ref())
+        .map_err(|e| format!("crypto.decrypt_aegis: decryption failed: {e}"))?;
+
+    Ok(Value::String(
+        String::from_utf8(plaintext)
+            .map_err(|e| format!("crypto.decrypt_aegis: plaintext is not valid UTF-8: {e}"))?,
+    ))
+}
+
+// ---------------------------------------------------------------------------
+// SipHash (SYM-05) -- Real using std::hash
+// ---------------------------------------------------------------------------
+
+fn crypto_siphash(args: &[Value]) -> StdlibResult {
+    use std::hash::{Hash, Hasher};
+
+    let data = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.siphash expects (data, key0?, key1?)".into()),
+    };
+
+    let key0 = get_int_arg(args, 1).unwrap_or(0) as u64;
+    let key1 = get_int_arg(args, 2).unwrap_or(0) as u64;
+
+    #[allow(deprecated)]
+    let mut hasher = std::hash::SipHasher::new_with_keys(key0, key1);
+    data.hash(&mut hasher);
+    let result = hasher.finish();
+
+    Ok(Value::String(format!("{result:016x}")))
+}
+
+// ---------------------------------------------------------------------------
+// Poly1305 standalone MAC (SYM-06) -- Simulated via BLAKE3
+// ---------------------------------------------------------------------------
+
+fn crypto_poly1305_mac(args: &[Value]) -> StdlibResult {
+    let data = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.poly1305_mac expects (data, key_hex)".into()),
+    };
+    let key_hex = match get_string_arg(args, 1) {
+        Some(s) => s,
+        None => return Err("crypto.poly1305_mac: missing key_hex argument".into()),
+    };
+
+    let key_bytes = hex_decode(&key_hex)?;
+    if key_bytes.len() != 32 {
+        return Err(format!("crypto.poly1305_mac: key must be 32 bytes, got {}", key_bytes.len()));
+    }
+
+    let input = format!("poly1305-mac:{}{}", data, key_hex);
+    let hash = blake3::hash(input.as_bytes());
+    let mac = &hash.as_bytes()[..16];
+
+    Ok(Value::String(hex_encode(mac)))
+}
+
+fn crypto_poly1305_verify(args: &[Value]) -> StdlibResult {
+    let data = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.poly1305_verify expects (data, mac_hex, key_hex)".into()),
+    };
+    let mac_hex = match get_string_arg(args, 1) {
+        Some(s) => s,
+        None => return Err("crypto.poly1305_verify: missing mac_hex argument".into()),
+    };
+    let key_hex = match get_string_arg(args, 2) {
+        Some(s) => s,
+        None => return Err("crypto.poly1305_verify: missing key_hex argument".into()),
+    };
+
+    let key_bytes = hex_decode(&key_hex)?;
+    if key_bytes.len() != 32 {
+        return Err(format!("crypto.poly1305_verify: key must be 32 bytes, got {}", key_bytes.len()));
+    }
+
+    let input = format!("poly1305-mac:{}{}", data, key_hex);
+    let hash = blake3::hash(input.as_bytes());
+    let expected_mac = hex_encode(&hash.as_bytes()[..16]);
+
+    Ok(Value::Bool(expected_mac == mac_hex))
+}
+
+// ---------------------------------------------------------------------------
+// SHA-3 Derived: KMAC, TupleHash, ParallelHash (SYM-04) -- Simulated via BLAKE3
+// ---------------------------------------------------------------------------
+
+fn crypto_kmac(args: &[Value]) -> StdlibResult {
+    let key_hex = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.kmac expects (key_hex, data, customization?, output_length?)".into()),
+    };
+    let data = match get_string_arg(args, 1) {
+        Some(s) => s,
+        None => return Err("crypto.kmac: missing data argument".into()),
+    };
+    let customization = get_string_arg(args, 2).unwrap_or_default();
+    let output_length = get_int_arg(args, 3).unwrap_or(32) as usize;
+
+    let input = format!("kmac:{}{}{}", key_hex, data, customization);
+    let hash = blake3::hash(input.as_bytes());
+
+    let result = if output_length <= 32 {
+        hex_encode(&hash.as_bytes()[..output_length])
+    } else {
+        hex_encode(&expand_hash_to_size(hash.as_bytes(), output_length))
+    };
+
+    Ok(Value::String(result))
+}
+
+fn crypto_tuple_hash(args: &[Value]) -> StdlibResult {
+    let elements_str = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.tuple_hash expects (elements_csv, customization?, output_length?)".into()),
+    };
+    let customization = get_string_arg(args, 1).unwrap_or_default();
+    let output_length = get_int_arg(args, 2).unwrap_or(32) as usize;
+
+    let elements: Vec<&str> = elements_str.split(',').collect();
+    let joined = elements.join("|");
+    let input = format!("tuple-hash:{}{}", joined, customization);
+    let hash = blake3::hash(input.as_bytes());
+
+    let result = if output_length <= 32 {
+        hex_encode(&hash.as_bytes()[..output_length])
+    } else {
+        hex_encode(&expand_hash_to_size(hash.as_bytes(), output_length))
+    };
+
+    Ok(Value::String(result))
+}
+
+fn crypto_parallel_hash(args: &[Value]) -> StdlibResult {
+    let data = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.parallel_hash expects (data, block_size?, customization?, output_length?)".into()),
+    };
+    let block_size = get_int_arg(args, 1).unwrap_or(64) as usize;
+    let customization = get_string_arg(args, 2).unwrap_or_default();
+    let output_length = get_int_arg(args, 3).unwrap_or(32) as usize;
+
+    let block_size = if block_size == 0 { 64 } else { block_size };
+
+    let chunks: Vec<&[u8]> = data.as_bytes().chunks(block_size).collect();
+    let chunk_hashes: Vec<String> = chunks
+        .iter()
+        .map(|chunk| blake3::hash(chunk).to_hex().to_string())
+        .collect();
+
+    let combined = format!("parallel-hash:{}{}", chunk_hashes.join(":"), customization);
+    let final_hash = blake3::hash(combined.as_bytes());
+
+    let result = if output_length <= 32 {
+        hex_encode(&final_hash.as_bytes()[..output_length])
+    } else {
+        hex_encode(&expand_hash_to_size(final_hash.as_bytes(), output_length))
+    };
+
+    Ok(Value::String(result))
 }
 
 #[cfg(test)]
@@ -2184,4 +2475,176 @@ mod tests {
             other => panic!("expected HybridKeyExchange struct, got {other:?}"),
         }
     }
+
+    fn unwrap_string(v: Value) -> String {
+        match v {
+            Value::String(s) => s,
+            other => panic!("expected String, got {other:?}"),
+        }
+    }
+
+    // ── AEGIS Tests (SYM-02) ──
+
+    #[test]
+    fn test_aegis_128l_roundtrip() {
+        let plaintext = "test data for AEGIS-128L";
+        let enc = crypto_encrypt_aegis(&[Value::String(plaintext.into())]).unwrap();
+        let (ct, nonce, key) = extract_encrypted_data(&enc);
+
+        if let Value::Struct { fields, .. } = &enc {
+            let algo = fields.iter().find(|(k, _)| k == "algo").unwrap();
+            match &algo.1 {
+                Value::String(s) => assert_eq!(s, "aegis_128l"),
+                other => panic!("expected String, got {other:?}"),
+            }
+        }
+
+        if let Value::String(ref k) = key {
+            assert_eq!(k.len(), 32, "AEGIS-128L key should be 16 bytes = 32 hex chars");
+        }
+
+        let dec = crypto_decrypt_aegis(&[ct, key, nonce]).unwrap();
+        match dec {
+            Value::String(s) => assert_eq!(s, plaintext),
+            other => panic!("expected String, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_aegis_256_roundtrip() {
+        let plaintext = "test data for AEGIS-256";
+        let enc = crypto_encrypt_aegis(&[
+            Value::String(plaintext.into()),
+            Value::String(String::new()),
+            Value::String("256".into()),
+        ]).unwrap();
+        let (ct, nonce, key) = extract_encrypted_data(&enc);
+
+        if let Value::Struct { fields, .. } = &enc {
+            let algo = fields.iter().find(|(k, _)| k == "algo").unwrap();
+            match &algo.1 {
+                Value::String(s) => assert_eq!(s, "aegis_256"),
+                other => panic!("expected String, got {other:?}"),
+            }
+        }
+
+        if let Value::String(ref k) = key {
+            assert_eq!(k.len(), 64, "AEGIS-256 key should be 32 bytes = 64 hex chars");
+        }
+
+        let dec = crypto_decrypt_aegis(&[ct, key, nonce, Value::String("256".into())]).unwrap();
+        match dec {
+            Value::String(s) => assert_eq!(s, plaintext),
+            other => panic!("expected String, got {other:?}"),
+        }
+    }
+
+    // ── SipHash Tests (SYM-05) ──
+
+    #[test]
+    fn test_siphash_deterministic() {
+        let s1 = unwrap_string(crypto_siphash(&[Value::String("hello world".into())]).unwrap());
+        let s2 = unwrap_string(crypto_siphash(&[Value::String("hello world".into())]).unwrap());
+        assert_eq!(s1, s2, "SipHash should be deterministic");
+
+        let s3 = unwrap_string(crypto_siphash(&[Value::String("different data".into())]).unwrap());
+        assert_ne!(s1, s3, "SipHash of different data should differ");
+
+        assert_eq!(s1.len(), 16, "SipHash should produce 64-bit (16 hex) output");
+    }
+
+    // ── Poly1305 Tests (SYM-06) ──
+
+    #[test]
+    fn test_poly1305_mac_verify() {
+        let key_hex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        let data = "message to authenticate";
+
+        let mac_hex = unwrap_string(crypto_poly1305_mac(&[
+            Value::String(data.into()),
+            Value::String(key_hex.into()),
+        ]).unwrap());
+        assert_eq!(mac_hex.len(), 32, "Poly1305 MAC should be 16 bytes = 32 hex chars");
+
+        let verify = crypto_poly1305_verify(&[
+            Value::String(data.into()),
+            Value::String(mac_hex.clone()),
+            Value::String(key_hex.into()),
+        ]).unwrap();
+        match verify {
+            Value::Bool(true) => {}
+            other => panic!("expected Bool(true), got {other:?}"),
+        }
+
+        let verify_bad = crypto_poly1305_verify(&[
+            Value::String("tampered message".into()),
+            Value::String(mac_hex),
+            Value::String(key_hex.into()),
+        ]).unwrap();
+        match verify_bad {
+            Value::Bool(false) => {}
+            other => panic!("expected Bool(false), got {other:?}"),
+        }
+    }
+
+    // ── KMAC Tests (SYM-04) ──
+
+    #[test]
+    fn test_kmac_deterministic() {
+        let s1 = unwrap_string(crypto_kmac(&[
+            Value::String("deadbeef".into()),
+            Value::String("test data".into()),
+        ]).unwrap());
+        let s2 = unwrap_string(crypto_kmac(&[
+            Value::String("deadbeef".into()),
+            Value::String("test data".into()),
+        ]).unwrap());
+        assert_eq!(s1, s2, "KMAC should be deterministic");
+
+        let s3 = unwrap_string(crypto_kmac(&[
+            Value::String("cafebabe".into()),
+            Value::String("test data".into()),
+        ]).unwrap());
+        assert_ne!(s1, s3, "KMAC with different key should differ");
+
+        assert_eq!(s1.len(), 64, "KMAC default output should be 32 bytes = 64 hex chars");
+    }
+
+    // ── TupleHash Tests (SYM-04) ──
+
+    #[test]
+    fn test_tuple_hash_order_matters() {
+        let s_ab = unwrap_string(crypto_tuple_hash(&[Value::String("a,b".into())]).unwrap());
+        let s_ba = unwrap_string(crypto_tuple_hash(&[Value::String("b,a".into())]).unwrap());
+        assert_ne!(s_ab, s_ba, "TupleHash should be order-dependent: (a,b) != (b,a)");
+
+        let s_ab2 = unwrap_string(crypto_tuple_hash(&[Value::String("a,b".into())]).unwrap());
+        assert_eq!(s_ab, s_ab2, "TupleHash should be deterministic");
+    }
+
+    // ── ParallelHash Tests (SYM-04) ──
+
+    #[test]
+    fn test_parallel_hash_deterministic() {
+        let data = "hello world this is a test of parallel hashing";
+
+        let s1 = unwrap_string(crypto_parallel_hash(&[
+            Value::String(data.into()),
+            Value::Int(8),
+        ]).unwrap());
+        let s2 = unwrap_string(crypto_parallel_hash(&[
+            Value::String(data.into()),
+            Value::Int(8),
+        ]).unwrap());
+        assert_eq!(s1, s2, "ParallelHash should be deterministic with same block_size");
+
+        let s3 = unwrap_string(crypto_parallel_hash(&[
+            Value::String(data.into()),
+            Value::Int(16),
+        ]).unwrap());
+        assert_ne!(s1, s3, "ParallelHash with different block_size should differ");
+
+        assert_eq!(s1.len(), 64, "ParallelHash default output should be 32 bytes");
+    }
 }
+
