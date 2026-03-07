@@ -31,7 +31,7 @@ Requirements for v0.4 release. 325 features across 37 domains. Each maps to road
 
 ### Advanced Security (ADVSEC)
 
-- [ ] **ADVSEC-01**: Zero-knowledge proof circuit compilation from annotated Nixe functions (ZK-SNARK/STARK)
+- [x] **ADVSEC-01**: Zero-knowledge proof circuit compilation from annotated Nixe functions (ZK-SNARK/STARK)
 - [ ] **ADVSEC-02**: `@enclave` annotation for SGX/TDX trusted execution environment awareness
 - [ ] **ADVSEC-03**: ARM MTE (Memory Tagging Extension) integration for hardware use-after-free detection
 - [ ] **ADVSEC-04**: CHERI capability hardware pointer support for spatial/temporal memory safety

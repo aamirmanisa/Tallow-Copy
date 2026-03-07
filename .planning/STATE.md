@@ -2,10 +2,10 @@
 gsd_state_version: 1.0
 milestone: v0.4
 milestone_name: Security Intelligence Platform
-status: completed
-stopped_at: Completed 47-06-PLAN.md (self_host.nx compilation gap closure)
-last_updated: "2026-03-07T08:17:41.832Z"
-last_activity: 2026-03-07 -- Phase 47 Plan 06 complete (self_host.nx compilation gap closure)
+status: in-progress
+stopped_at: Completed 28-01-PLAN.md (ZK proof circuit compilation)
+last_updated: "2026-03-07T16:07:16Z"
+last_activity: 2026-03-07 -- Phase 28 Plan 01 complete (ZK proof circuit compilation)
 progress:
   total_phases: 30
   completed_phases: 11
@@ -26,10 +26,10 @@ See: .planning/PROJECT.md (updated 2026-03-05)
 ## Current Position
 
 Milestone: v0.4 Security Intelligence Platform
-Phase: 47 of 47 (Codegen Parity)
-Plan: 6 of 6 complete
-Status: phase-complete
-Last activity: 2026-03-07 -- Phase 47 Plan 06 complete (self_host.nx compilation gap closure)
+Phase: 28 of 47 (Research Security)
+Plan: 1 of 4 complete
+Status: in-progress
+Last activity: 2026-03-07 -- Phase 28 Plan 01 complete (ZK proof circuit compilation)
 
 Progress: [██████████] 100%
 
@@ -156,6 +156,9 @@ Phase 26 decisions:
 - [Phase 47]: POSIX regex via regcomp/regexec with 128-byte regex_t buffer; regmatch_t i32 fields for MinGW compat
 - [Phase 47]: zlib compress2 level 6 for deflate; uncompress for inflate with caller-specified original length
 - [Phase 47]: Return type coercion via current_fn_ret; runtime lib renamed nixe_runtime.lib; Windows MSVC linking needs legacy_stdio_definitions; /Brepro skipped due to MSYS path conversion
+- [Phase 28]: ZkPass two-phase pattern: collect @zk annotations then validate bodies; E15xx error codes (E1500-E1503, W1500)
+- [Phase 28]: Simulated ZK proofs use BLAKE3 hash of concatenated inputs; ZkCircuit dispatches via __module_ sentinel pattern
+- [Phase 28]: Pure builtins (len, math.*) allowlisted in @zk purity checks; ZkProof struct has 6 fields
 
 ### Roadmap Evolution
 
@@ -187,6 +190,6 @@ Phase 24 decisions:
 
 ## Session Continuity
 
-Last session: 2026-03-07T08:10:00Z
-Stopped at: Completed 47-06-PLAN.md (self_host.nx compilation gap closure)
+Last session: 2026-03-07T16:07:16Z
+Stopped at: Completed 28-01-PLAN.md (ZK proof circuit compilation)
 Resume file: None
