@@ -24,6 +24,7 @@ use nixe::stealth_pass::StealthPass;
 use nixe::typeck::TypeChecker;
 use nixe::zk_pass::ZkPass;
 use nixe::enclave_pass::EnclavePass;
+use nixe::he_pass::HePass;
 use nixe::hw_safety_pass::HwSafetyPass;
 
 #[derive(Parser)]
@@ -514,6 +515,9 @@ fn real_main() -> anyhow::Result<()> {
             // ── Phase 20: HW Safety Pass ────────────────────────────
             let hw_safety_diags = HwSafetyPass::new(&program).check();
 
+            // ── Phase 21: HE Pass ─────────────────────────────────────
+            let he_diags = HePass::new(&program).check();
+
             // ── Collect all diagnostics ──────────────────────────────
             let mut all_diags = nixe::error::Diagnostics::new();
             for d in typeck_diags.items {
@@ -574,6 +578,9 @@ fn real_main() -> anyhow::Result<()> {
                 all_diags.push(d);
             }
             for d in hw_safety_diags.items {
+                all_diags.push(d);
+            }
+            for d in he_diags.items {
                 all_diags.push(d);
             }
 

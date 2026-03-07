@@ -1292,6 +1292,8 @@ impl Interpreter {
                     "ZkCircuit" => Ok(Value::String("__module_ZkCircuit__".to_string())),
                     "MeshNode" => Ok(Value::String("__module_MeshNode__".to_string())),
                     "Enclave" => Ok(Value::String("__module_Enclave__".to_string())),
+                    "FheKey" => Ok(Value::String("__module_FheKey__".to_string())),
+                    "MpcSession" => Ok(Value::String("__module_MpcSession__".to_string())),
                     _ => {
                         // Check local env first (before module namespaces, since
                         // lowercase names like "url", "log" can be user variables)
@@ -1968,6 +1970,38 @@ impl Interpreter {
         left: Value,
         right: Value,
     ) -> Result<Value, RuntimeError> {
+        // ── Encrypted<T> homomorphic arithmetic ──
+        // Both operands are Encrypted structs: extract inner values, compute, re-wrap
+        let left_is_encrypted = matches!(&left, Value::Struct { name, .. } if name == "Encrypted");
+        let right_is_encrypted = matches!(&right, Value::Struct { name, .. } if name == "Encrypted");
+
+        if left_is_encrypted && right_is_encrypted {
+            let (l_inner, l_scheme, l_key_id) = Self::extract_encrypted_fields(&left);
+            let (r_inner, _r_scheme, _r_key_id) = Self::extract_encrypted_fields(&right);
+            let result_inner = self.eval_binop(op, l_inner, r_inner)?;
+            // For comparison ops, produce encrypted<bool>
+            let result_inner = match op {
+                BinOp::Eq | BinOp::Neq | BinOp::Lt | BinOp::Gt | BinOp::Lte | BinOp::Gte => {
+                    // Still wrap in Encrypted
+                    result_inner
+                }
+                _ => result_inner,
+            };
+            return Ok(Value::Struct {
+                name: "Encrypted".to_string(),
+                fields: vec![
+                    ("inner".to_string(), result_inner),
+                    ("scheme".to_string(), Value::String(l_scheme)),
+                    ("key_id".to_string(), Value::String(l_key_id)),
+                ],
+            });
+        }
+        if left_is_encrypted || right_is_encrypted {
+            return Err(RuntimeError::TypeError(
+                "cannot mix encrypted and plaintext in arithmetic; encrypt the plaintext value first".to_string()
+            ));
+        }
+
         // Unwrap provenance wrappers for transparent arithmetic/comparison
         let left_unwrapped = match &left {
             Value::Provenance(inner, _) => inner.as_ref(),
@@ -2060,6 +2094,28 @@ impl Interpreter {
                 type_name(right_unwrapped)
             ))),
         }
+    }
+
+    /// Extract inner value, scheme, and key_id from an Encrypted struct.
+    fn extract_encrypted_fields(val: &Value) -> (Value, String, String) {
+        if let Value::Struct { name, fields } = val {
+            if name == "Encrypted" {
+                let inner = fields.iter()
+                    .find(|(k, _)| k == "inner")
+                    .map(|(_, v)| v.clone())
+                    .unwrap_or(Value::Nil);
+                let scheme = fields.iter()
+                    .find(|(k, _)| k == "scheme")
+                    .map(|(_, v)| v.as_string())
+                    .unwrap_or_default();
+                let key_id = fields.iter()
+                    .find(|(k, _)| k == "key_id")
+                    .map(|(_, v)| v.as_string())
+                    .unwrap_or_default();
+                return (inner, scheme, key_id);
+            }
+        }
+        (val.clone(), String::new(), String::new())
     }
 
     fn make_range(&self, start: Value, end: Value) -> Result<Value, RuntimeError> {
@@ -3172,6 +3228,72 @@ impl Interpreter {
                         "Enclave.verify_quote() requires an EnclaveQuote struct argument".to_string()
                     ));
                 }
+            }
+            // ── FheKey.generate(scheme: .bfv, poly_degree: 4096) ──
+            "FheKey.generate" => {
+                let mut scheme = "bfv".to_string();
+                let mut poly_degree: i128 = 4096;
+                for (name_opt, val) in &named_args {
+                    match name_opt.as_deref() {
+                        Some("scheme") => {
+                            scheme = val.as_string().trim_start_matches('.').to_string();
+                        }
+                        Some("poly_degree") => {
+                            if let Value::Int(n) = val {
+                                poly_degree = *n;
+                            }
+                        }
+                        _ => {
+                            // Positional: first is scheme, second is poly_degree
+                            if let Value::String(s) = val {
+                                let s = s.trim_start_matches('.').to_string();
+                                if s == "bfv" || s == "bgv" || s == "ckks" {
+                                    scheme = s;
+                                }
+                            } else if let Value::Int(n) = val {
+                                poly_degree = *n;
+                            }
+                        }
+                    }
+                }
+                // Also check positional args for scheme/poly_degree
+                if named_args.iter().all(|(n, _)| n.is_none()) {
+                    if let Some(v) = positional.first() {
+                        let s = v.as_string().trim_start_matches('.').to_string();
+                        if s == "bfv" || s == "bgv" || s == "ckks" {
+                            scheme = s;
+                        }
+                    }
+                    if let Some(Value::Int(n)) = positional.get(1) {
+                        poly_degree = *n;
+                    }
+                }
+                let key_id = format!("{:016x}", rand::random::<u64>());
+                return Ok(Value::Struct {
+                    name: "FheKey".to_string(),
+                    fields: vec![
+                        ("scheme".to_string(), Value::String(scheme)),
+                        ("poly_degree".to_string(), Value::Int(poly_degree)),
+                        ("key_id".to_string(), Value::String(key_id)),
+                    ],
+                });
+            }
+            // ── MpcSession.create(parties: N) ──
+            "MpcSession.create" => {
+                let parties = match named_args.iter().find(|(n, _)| n.as_deref() == Some("parties")) {
+                    Some((_, Value::Int(n))) => *n,
+                    _ => positional.first().and_then(|v| if let Value::Int(n) = v { Some(*n) } else { None }).unwrap_or(2),
+                };
+                let session_id = format!("mpc-{:016x}", rand::random::<u64>());
+                return Ok(Value::Struct {
+                    name: "MpcSession".to_string(),
+                    fields: vec![
+                        ("session_id".to_string(), Value::String(session_id)),
+                        ("parties".to_string(), Value::Int(parties)),
+                        ("shares".to_string(), Value::Array(vec![])),
+                        ("status".to_string(), Value::String("collecting".to_string())),
+                    ],
+                });
             }
             // ── log.* methods ── privacy-aware structured logging
             "log.info" | "log.debug" | "log.warn" | "log.error" | "log.fatal" => {
@@ -5141,12 +5263,33 @@ impl Interpreter {
 
             // Crypto methods
             "encrypt" => {
+                // FHE encrypt: if first arg is an FheKey struct, wrap in Encrypted
+                if let Some(Value::Struct { name: key_name, fields: key_fields }) = args.first() {
+                    if key_name == "FheKey" {
+                        let scheme = key_fields.iter()
+                            .find(|(k, _)| k == "scheme")
+                            .map(|(_, v)| v.as_string())
+                            .unwrap_or_else(|| "bfv".to_string());
+                        let key_id = key_fields.iter()
+                            .find(|(k, _)| k == "key_id")
+                            .map(|(_, v)| v.as_string())
+                            .unwrap_or_default();
+                        return Ok(Value::Struct {
+                            name: "Encrypted".to_string(),
+                            fields: vec![
+                                ("inner".to_string(), object),
+                                ("scheme".to_string(), Value::String(scheme)),
+                                ("key_id".to_string(), Value::String(key_id)),
+                            ],
+                        });
+                    }
+                }
                 use base64::Engine;
                 let data = match &object {
                     Value::Secret(inner) | Value::Private(inner) => inner.as_string(),
                     _ => object.as_string(),
                 };
-                // Simple XOR + base64 encoding (interpreter-level demo — not production crypto)
+                // Simple XOR + base64 encoding (interpreter-level demo -- not production crypto)
                 // Real codegen would use ML-KEM-768
                 let key: Vec<u8> = (0u8..32).collect();
                 let encrypted: Vec<u8> = data.bytes()
@@ -5157,6 +5300,34 @@ impl Interpreter {
                 Ok(Value::String(encoded))
             }
             "decrypt" => {
+                // FHE decrypt: if object is Encrypted struct, unwrap inner value
+                if let Value::Struct { name: struct_name, fields } = &object {
+                    if struct_name == "Encrypted" {
+                        let inner = fields.iter()
+                            .find(|(k, _)| k == "inner")
+                            .map(|(_, v)| v.clone())
+                            .unwrap_or(Value::Nil);
+                        let obj_key_id = fields.iter()
+                            .find(|(k, _)| k == "key_id")
+                            .map(|(_, v)| v.as_string())
+                            .unwrap_or_default();
+                        // Verify key_id matches if an FheKey is provided
+                        if let Some(Value::Struct { name: key_name, fields: key_fields }) = args.first() {
+                            if key_name == "FheKey" {
+                                let arg_key_id = key_fields.iter()
+                                    .find(|(k, _)| k == "key_id")
+                                    .map(|(_, v)| v.as_string())
+                                    .unwrap_or_default();
+                                if obj_key_id != arg_key_id {
+                                    return Err(RuntimeError::Error(
+                                        "FHE decrypt failed: key_id mismatch".to_string()
+                                    ));
+                                }
+                            }
+                        }
+                        return Ok(inner);
+                    }
+                }
                 use base64::Engine;
                 let data = object.as_string();
                 let key: Vec<u8> = (0u8..32).collect();
@@ -5181,6 +5352,72 @@ impl Interpreter {
                 mac.update(data.as_bytes());
                 let result = mac.finalize().into_bytes();
                 Ok(Value::String(format!("{result:x}")))
+            }
+            // ── MpcSession methods ──
+            "contribute" => {
+                if let Value::Struct { name: sname, fields } = &object {
+                    if sname == "MpcSession" {
+                        let share = args.into_iter().next().unwrap_or(Value::Nil);
+                        let mut new_fields = fields.clone();
+                        // Append to shares array
+                        for (k, v) in new_fields.iter_mut() {
+                            if k == "shares" {
+                                if let Value::Array(arr) = v {
+                                    arr.push(share.clone());
+                                }
+                            }
+                        }
+                        return Ok(Value::Struct {
+                            name: "MpcSession".to_string(),
+                            fields: new_fields,
+                        });
+                    }
+                }
+                Err(RuntimeError::TypeError("contribute() is only valid on MpcSession".to_string()))
+            }
+            "compute" => {
+                if let Value::Struct { name: sname, fields } = &object {
+                    if sname == "MpcSession" {
+                        let fn_name = args.first()
+                            .map(|v| v.as_string())
+                            .unwrap_or_default();
+                        let shares = fields.iter()
+                            .find(|(k, _)| k == "shares")
+                            .map(|(_, v)| {
+                                if let Value::Array(arr) = v { arr.clone() } else { vec![] }
+                            })
+                            .unwrap_or_default();
+                        let parties = fields.iter()
+                            .find(|(k, _)| k == "parties")
+                            .and_then(|(_, v)| if let Value::Int(n) = v { Some(*n) } else { None })
+                            .unwrap_or(2);
+
+                        if (shares.len() as i128) < parties {
+                            return Err(RuntimeError::Error(format!(
+                                "MPC compute requires {} shares but only {} contributed",
+                                parties, shares.len()
+                            )));
+                        }
+
+                        // Execute the function with shares as arguments
+                        let call_args: Vec<(Option<String>, Value)> = shares.iter()
+                            .map(|v| (None, v.clone()))
+                            .collect();
+                        let mut call_env = Env::new();
+                        let result = self.call_function(&fn_name, call_args, &mut call_env)?;
+
+                        // Wrap result in Encrypted struct (simulated: function ran on plaintext internally)
+                        return Ok(Value::Struct {
+                            name: "Encrypted".to_string(),
+                            fields: vec![
+                                ("inner".to_string(), result),
+                                ("scheme".to_string(), Value::String("mpc_shamir".to_string())),
+                                ("key_id".to_string(), Value::String("mpc".to_string())),
+                            ],
+                        });
+                    }
+                }
+                Err(RuntimeError::TypeError("compute() is only valid on MpcSession".to_string()))
             }
             "verify" => {
                 // Constant-time comparison for password verification
@@ -24725,6 +24962,116 @@ fn main() {
         assert_eq!(output[1], "bls12_381");
         assert_eq!(output[2], "25");
         assert_eq!(output[3], "true");
+    }
+
+    // ── FHE (Homomorphic Encryption) tests ──────────────────────────────
+
+    #[test]
+    fn test_he_encrypt_decrypt_roundtrip() {
+        let src = r#"
+fn main() {
+    let key = FheKey.generate()
+    let val = 42
+    let enc = val.encrypt(key)
+    let dec = enc.decrypt(key)
+    print(dec)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "42");
+    }
+
+    #[test]
+    fn test_he_add_encrypted_values() {
+        let src = r#"
+fn main() {
+    let key = FheKey.generate()
+    let a = 10
+    let b = 20
+    let enc_a = a.encrypt(key)
+    let enc_b = b.encrypt(key)
+    let enc_sum = enc_a + enc_b
+    let result = enc_sum.decrypt(key)
+    print(result)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "30");
+    }
+
+    #[test]
+    fn test_he_mul_encrypted_values() {
+        let src = r#"
+fn main() {
+    let key = FheKey.generate()
+    let enc_a = 5.encrypt(key)
+    let enc_b = 3.encrypt(key)
+    let enc_prod = enc_a * enc_b
+    let result = enc_prod.decrypt(key)
+    print(result)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "15");
+    }
+
+    #[test]
+    fn test_he_rejects_mixed_arithmetic() {
+        let src = r#"
+fn main() {
+    let key = FheKey.generate()
+    let enc = 10.encrypt(key)
+    let result = enc + 5
+    print(result)
+}
+"#;
+        // Should fail with runtime error about mixed encrypted/plaintext
+        let result = run_result(src);
+        assert!(result.is_err(), "mixed encrypted + plaintext should fail");
+        let err_msg = format!("{:?}", result.unwrap_err());
+        assert!(err_msg.contains("encrypt"), "error should mention encrypted: {err_msg}");
+    }
+
+    #[test]
+    fn test_he_fhekey_generate_with_params() {
+        let src = r#"
+fn main() {
+    let key = FheKey.generate()
+    print(key.scheme)
+    print(key.poly_degree)
+    let has_id = len(key.key_id) > 0
+    print(has_id)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "bfv");
+        assert_eq!(output[1], "4096");
+        assert_eq!(output[2], "true");
+    }
+
+    // ── MPC (Multi-Party Computation) tests ─────────────────────────────
+
+    #[test]
+    fn test_mpc_session_create_contribute_compute() {
+        let src = r#"
+fn sum(a: i32, b: i32, c: i32) -> i32 {
+    a + b + c
+}
+
+fn main() {
+    let session = MpcSession.create(parties: 3)
+    print(session.status)
+    let s1 = session.contribute(10)
+    let s2 = s1.contribute(20)
+    let s3 = s2.contribute(30)
+    let result = s3.compute("sum")
+    let decrypted = result.decrypt()
+    print(decrypted)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "collecting");
+        assert_eq!(output[1], "60");
     }
 
     // ── MeshNode integration tests ──────────────────────────────────────
