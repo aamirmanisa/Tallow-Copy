@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v0.4
 milestone_name: Security Intelligence Platform
 status: in-progress
-stopped_at: Completed 28-04-PLAN.md (MeshNode P2P networking)
-last_updated: "2026-03-07T16:15:43.196Z"
+stopped_at: Completed 28-02-PLAN.md (enclave + hardware safety passes)
+last_updated: "2026-03-07T16:17:54.994Z"
 last_activity: 2026-03-07 -- Phase 28 Plan 01 complete (ZK proof circuit compilation)
 progress:
   total_phases: 30
   completed_phases: 11
   total_plans: 40
-  completed_plans: 38
+  completed_plans: 39
   percent: 100
 ---
 
@@ -160,6 +160,7 @@ Phase 26 decisions:
 - [Phase 28]: Simulated ZK proofs use BLAKE3 hash of concatenated inputs; ZkCircuit dispatches via __module_ sentinel pattern
 - [Phase 28]: Pure builtins (len, math.*) allowlisted in @zk purity checks; ZkProof struct has 6 fields
 - [Phase 28]: DhtValue wrapper for Send+Sync-safe global mesh storage; MeshNode registered as module namespace sentinel
+- [Phase 28]: Enclave platforms limited to sgx/tdx/sev; capability type via Named prefix matching; E16xx/E17xx error ranges
 
 ### Roadmap Evolution
 
@@ -191,6 +192,6 @@ Phase 24 decisions:
 
 ## Session Continuity
 
-Last session: 2026-03-07T16:15:43.192Z
-Stopped at: Completed 28-04-PLAN.md (MeshNode P2P networking)
+Last session: 2026-03-07T16:17:54.990Z
+Stopped at: Completed 28-02-PLAN.md (enclave + hardware safety passes)
 Resume file: None
