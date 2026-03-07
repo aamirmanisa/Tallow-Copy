@@ -2,16 +2,16 @@
 gsd_state_version: 1.0
 milestone: v0.4
 milestone_name: Security Intelligence Platform
-status: completed
-stopped_at: Completed 27-05-PLAN.md (Phase 27 complete)
-last_updated: "2026-03-07T04:59:45.252Z"
-last_activity: 2026-03-07 -- Phase 27 Plan 05 complete (self-hosting subset compiler bootstrap chain)
+status: in-progress
+stopped_at: Completed 47-02-PLAN.md (enum data variants + map methods)
+last_updated: "2026-03-07T06:44:04.236Z"
+last_activity: 2026-03-07 -- Phase 47 Plan 02 complete (enum data variants + map methods)
 progress:
-  total_phases: 29
+  total_phases: 30
   completed_phases: 10
-  total_plans: 30
-  completed_plans: 30
-  percent: 97
+  total_plans: 34
+  completed_plans: 32
+  percent: 96
 ---
 
 # Project State
@@ -27,11 +27,11 @@ See: .planning/PROJECT.md (updated 2026-03-05)
 
 Milestone: v0.4 Security Intelligence Platform
 Phase: 47 of 47 (Codegen Parity)
-Plan: 1 of 4 complete
+Plan: 2 of 4 complete
 Status: in-progress
-Last activity: 2026-03-07 -- Phase 47 Plan 01 complete (string, result, array method codegen)
+Last activity: 2026-03-07 -- Phase 47 Plan 02 complete (enum data variants + map methods)
 
-Progress: [██████████] 97%
+Progress: [██████████] 96%
 
 ## Performance Metrics
 
@@ -147,6 +147,8 @@ Phase 26 decisions:
 - [Phase 27]: Monomorphization infers concrete types from call-site arguments; dot-separated name mangling (identity.i64)
 - [Phase 27]: E04xx error codes for trait validation: E0400=unknown trait, E0401=missing method, E0402=param mismatch
 - [Phase 27]: Trait dispatch: inherent methods prioritized over trait methods (Rust-like resolution)
+- [Phase 47]: Enum data variants use same pattern as NixeResult: { i64 disc, i64 payload... } via malloc
+- [Phase 47]: Map key type tracked at let-binding time from MapLit first entry; strcmp for string keys, icmp for int keys
 
 ### Roadmap Evolution
 
@@ -178,6 +180,6 @@ Phase 24 decisions:
 
 ## Session Continuity
 
-Last session: 2026-03-07T06:36:00Z
-Stopped at: Completed 47-01-PLAN.md (string/result/array method codegen)
+Last session: 2026-03-07T06:44:04.227Z
+Stopped at: Completed 47-02-PLAN.md (enum data variants + map methods)
 Resume file: None
