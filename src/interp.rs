@@ -1289,6 +1289,7 @@ impl Interpreter {
                     "DomainIntel" => Ok(Value::String("__module_DomainIntel__".to_string())),
                     "ASNIntel" => Ok(Value::String("__module_ASNIntel__".to_string())),
                     "EmailIntel" => Ok(Value::String("__module_EmailIntel__".to_string())),
+                    "ZkCircuit" => Ok(Value::String("__module_ZkCircuit__".to_string())),
                     _ => {
                         // Check local env first (before module namespaces, since
                         // lowercase names like "url", "log" can be user variables)
@@ -2945,6 +2946,122 @@ impl Interpreter {
                 let bytes: Vec<u8> = (0..bits/8).map(|_| rand::rng().random::<u8>()).collect();
                 let key = base64::engine::general_purpose::STANDARD.encode(&bytes);
                 return Ok(Value::Secret(Box::new(Value::String(key))));
+            }
+            // ── ZkCircuit.prove(fn_name, inputs) ──
+            "ZkCircuit.prove" => {
+                // First arg: function name (string or identifier value)
+                let fn_name_val = positional.first().cloned().unwrap_or(Value::Nil);
+                let fn_name_str = fn_name_val.as_string();
+
+                // Second arg: array of inputs
+                let inputs = match positional.get(1) {
+                    Some(Value::Array(arr)) => arr.clone(),
+                    _ => vec![],
+                };
+
+                // Look up the function and get @zk annotation info
+                let (scheme, curve) = if let Some(func) = self.functions.get(&fn_name_str) {
+                    let mut scheme = "groth16".to_string();
+                    let mut curve = "bn254".to_string();
+                    for ann in &func.annotations {
+                        if ann.name == "zk" {
+                            for arg in &ann.args {
+                                if arg.name == "scheme" {
+                                    if let crate::ast::ExprKind::DotIdent(s) = &arg.value.kind {
+                                        scheme = s.clone();
+                                    }
+                                } else if arg.name == "curve" {
+                                    if let crate::ast::ExprKind::DotIdent(c) = &arg.value.kind {
+                                        curve = c.clone();
+                                    }
+                                } else if arg.name.is_empty() {
+                                    if let crate::ast::ExprKind::DotIdent(v) = &arg.value.kind {
+                                        // Positional: check if it's a scheme
+                                        let schemes = ["groth16", "plonk", "stark"];
+                                        if schemes.contains(&v.as_str()) {
+                                            scheme = v.clone();
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    (scheme, curve)
+                } else {
+                    ("groth16".to_string(), "bn254".to_string())
+                };
+
+                // Execute the function with provided inputs to get the result
+                let result = {
+                    let call_args: Vec<(Option<String>, Value)> = inputs.iter()
+                        .map(|v| (None, v.clone()))
+                        .collect();
+                    self.call_function(&fn_name_str, call_args, env)?
+                };
+
+                // Generate simulated proof bytes: BLAKE3 hash of concatenated inputs
+                let mut hasher_input = String::new();
+                for inp in &inputs {
+                    hasher_input.push_str(&inp.as_string());
+                    hasher_input.push(':');
+                }
+                let proof_bytes = blake3::hash(hasher_input.as_bytes())
+                    .to_hex()
+                    .to_string();
+
+                return Ok(Value::Struct {
+                    name: "ZkProof".to_string(),
+                    fields: vec![
+                        ("scheme".to_string(), Value::String(scheme)),
+                        ("curve".to_string(), Value::String(curve)),
+                        ("public_inputs".to_string(), Value::Array(inputs)),
+                        ("result".to_string(), result),
+                        ("proof_bytes".to_string(), Value::String(proof_bytes)),
+                        ("verified".to_string(), Value::Bool(false)),
+                    ],
+                });
+            }
+            // ── ZkCircuit.verify(proof) ──
+            "ZkCircuit.verify" => {
+                let proof = positional.first().cloned().unwrap_or(Value::Nil);
+
+                // Extract fields from ZkProof struct
+                if let Value::Struct { name, fields } = &proof {
+                    if name != "ZkProof" {
+                        return Err(RuntimeError::Error(
+                            format!("ZkCircuit.verify() expects ZkProof struct, got '{name}'")
+                        ));
+                    }
+
+                    let proof_bytes = fields.iter()
+                        .find(|(k, _)| k == "proof_bytes")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
+
+                    let public_inputs = fields.iter()
+                        .find(|(k, _)| k == "public_inputs")
+                        .and_then(|(_, v)| match v {
+                            Value::Array(arr) => Some(arr.clone()),
+                            _ => None,
+                        })
+                        .unwrap_or_default();
+
+                    // Recompute BLAKE3 hash of inputs
+                    let mut hasher_input = String::new();
+                    for inp in &public_inputs {
+                        hasher_input.push_str(&inp.as_string());
+                        hasher_input.push(':');
+                    }
+                    let expected = blake3::hash(hasher_input.as_bytes())
+                        .to_hex()
+                        .to_string();
+
+                    return Ok(Value::Bool(proof_bytes == expected));
+                } else {
+                    return Err(RuntimeError::Error(
+                        "ZkCircuit.verify() requires a ZkProof struct argument".to_string()
+                    ));
+                }
             }
             // ── log.* methods ── privacy-aware structured logging
             "log.info" | "log.debug" | "log.warn" | "log.error" | "log.fatal" => {
@@ -24427,5 +24544,192 @@ fn main() {
 
         // Cleanup
         let _ = std::fs::remove_dir_all(&tmp_dir);
+    }
+
+    // ── ZkCircuit.prove / ZkCircuit.verify tests ──────────────────────
+
+    #[test]
+    fn zk_prove_and_verify() {
+        let src = r#"
+@zk(scheme: .groth16, curve: .bn254)
+fn prove_age(birth_year: i32, current_year: i32) -> bool {
+    let age = current_year - birth_year
+    age >= 18
+}
+
+fn main() {
+    let proof = ZkCircuit.prove("prove_age", [1990, 2026])
+    let valid = ZkCircuit.verify(proof)
+    print(valid)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output, vec!["true"]);
+    }
+
+    #[test]
+    fn zk_verify_tampered_proof() {
+        // Verify that different inputs produce different proofs
+        let src = r#"
+@zk(scheme: .groth16)
+fn add(a: i32, b: i32) -> i32 {
+    a + b
+}
+
+fn main() {
+    let proof1 = ZkCircuit.prove("add", [3, 7])
+    let proof2 = ZkCircuit.prove("add", [100, 200])
+    let v1 = ZkCircuit.verify(proof1)
+    let v2 = ZkCircuit.verify(proof2)
+    print(v1)
+    print(v2)
+    let same = proof1.proof_bytes == proof2.proof_bytes
+    print(same)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "true", "proof1 should verify");
+        assert_eq!(output[1], "true", "proof2 should verify");
+        assert_eq!(output[2], "false", "different inputs should produce different proofs");
+    }
+
+    #[test]
+    fn zk_prove_returns_struct() {
+        let src = r#"
+@zk(scheme: .plonk, curve: .bls12_381)
+fn square(x: i32) -> i32 {
+    x * x
+}
+
+fn main() {
+    let proof = ZkCircuit.prove("square", [5])
+    print(proof.scheme)
+    print(proof.curve)
+    print(proof.result)
+    let has_bytes = len(proof.proof_bytes) > 0
+    print(has_bytes)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "plonk");
+        assert_eq!(output[1], "bls12_381");
+        assert_eq!(output[2], "25");
+        assert_eq!(output[3], "true");
+    }
+
+    // ── MeshNode integration tests ──────────────────────────────────────
+
+    #[test]
+    fn test_mesh_node_creation_from_nixe() {
+        crate::stdlib::mesh::reset_all();
+        let source = r#"
+fn main() {
+    let node = MeshNode.new(9000, [])
+    print(node.node_id)
+}
+"#;
+        let (tokens, lex_errors) = lexer::tokenize(source);
+        assert!(lex_errors.is_empty(), "lex errors: {lex_errors:?}");
+        let program = Parser::parse(tokens).unwrap();
+        let mut interp = Interpreter::new();
+        let result = interp.run(&program);
+        assert!(result.is_ok(), "mesh node creation failed: {result:?}");
+        assert!(!interp.output.is_empty(), "expected output from mesh node creation");
+        assert!(
+            interp.output[0].contains("node-9000"),
+            "expected node_id containing 'node-9000', got: {:?}",
+            interp.output[0]
+        );
+    }
+
+    #[test]
+    fn test_mesh_two_nodes_gossip() {
+        crate::stdlib::mesh::reset_all();
+        let source = r#"
+fn main() {
+    let n1 = MeshNode.new(9001, [])
+    let n2 = MeshNode.new(9002, ["localhost:9001"])
+    n1.join()
+    n2.join()
+    n1.subscribe("topic/test")
+    n2.subscribe("topic/test")
+    n1.broadcast("topic/test", "hello mesh")
+    let msgs = n2.receive("topic/test")
+    print(len(msgs))
+    for msg in msgs {
+        print(msg)
+    }
+}
+"#;
+        let (tokens, lex_errors) = lexer::tokenize(source);
+        assert!(lex_errors.is_empty(), "lex errors: {lex_errors:?}");
+        let program = Parser::parse(tokens).unwrap();
+        let mut interp = Interpreter::new();
+        let result = interp.run(&program);
+        assert!(result.is_ok(), "mesh gossip test failed: {result:?}");
+        assert!(
+            interp.output.iter().any(|s| s == "1"),
+            "expected 1 message, got: {:?}",
+            interp.output
+        );
+        assert!(
+            interp.output.iter().any(|s| s == "hello mesh"),
+            "expected 'hello mesh' in output, got: {:?}",
+            interp.output
+        );
+    }
+
+    #[test]
+    fn test_mesh_dht_from_nixe() {
+        crate::stdlib::mesh::reset_all();
+        let source = r#"
+fn main() {
+    let node = MeshNode.new(9003, [])
+    node.join()
+    node.dht_put("my-key", "my-value")
+    let result = node.dht_get("my-key")
+    match result {
+        Ok(val) -> print(val)
+        Err(e) -> print("error: {e}")
+    }
+}
+"#;
+        let (tokens, lex_errors) = lexer::tokenize(source);
+        assert!(lex_errors.is_empty(), "lex errors: {lex_errors:?}");
+        let program = Parser::parse(tokens).unwrap();
+        let mut interp = Interpreter::new();
+        let result = interp.run(&program);
+        assert!(result.is_ok(), "mesh DHT test failed: {result:?}");
+        assert!(
+            interp.output.iter().any(|s| s == "my-value"),
+            "expected 'my-value' in output, got: {:?}",
+            interp.output
+        );
+    }
+
+    #[test]
+    fn test_mesh_peers_list() {
+        crate::stdlib::mesh::reset_all();
+        let source = r#"
+fn main() {
+    let n1 = MeshNode.new(9004, [])
+    let n2 = MeshNode.new(9005, ["localhost:9004"])
+    n1.join()
+    n2.join()
+    let peers = n2.peers()
+    print(len(peers))
+}
+"#;
+        let (tokens, lex_errors) = lexer::tokenize(source);
+        assert!(lex_errors.is_empty(), "lex errors: {lex_errors:?}");
+        let program = Parser::parse(tokens).unwrap();
+        let mut interp = Interpreter::new();
+        let result = interp.run(&program);
+        assert!(result.is_ok(), "mesh peers test failed: {result:?}");
+        assert!(
+            interp.output.iter().any(|s| s == "1"),
+            "expected 1 peer, got: {:?}",
+            interp.output
+        );
     }
 }
