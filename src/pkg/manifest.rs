@@ -13,6 +13,8 @@ pub struct Manifest {
     pub author: Option<String>,
     pub license: Option<String>,
     pub dependencies: HashMap<String, DependencySpec>,
+    /// Workspace configuration, if this is a workspace root manifest.
+    pub workspace: Option<WorkspaceConfig>,
 }
 
 /// A single dependency specification from [dependencies].
@@ -22,6 +24,15 @@ pub struct DependencySpec {
     pub version_req_raw: String,
     /// Parsed version requirement
     pub parsed: VersionReq,
+    /// Optional path dependency (e.g., `foo = { path = "../foo" }`)
+    pub path: Option<String>,
+}
+
+/// Workspace configuration from [workspace] section.
+#[derive(Debug, Clone)]
+pub struct WorkspaceConfig {
+    /// Glob patterns for member packages (e.g., ["packages/*", "tools/*"])
+    pub members: Vec<String>,
 }
 
 /// Parse a nixe.toml manifest from its string content.
@@ -29,46 +40,78 @@ pub fn parse_manifest(content: &str) -> Result<Manifest> {
     let doc: toml::Table = content.parse::<toml::Table>()
         .context("failed to parse nixe.toml as TOML")?;
 
-    // Parse [package] section
-    let package = doc.get("package")
-        .and_then(|v| v.as_table())
-        .ok_or_else(|| anyhow::anyhow!("missing [package] section in nixe.toml"))?;
+    // Parse [workspace] section if present
+    let workspace = if let Some(ws) = doc.get("workspace").and_then(|v| v.as_table()) {
+        let members = ws.get("members")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+        Some(WorkspaceConfig { members })
+    } else {
+        None
+    };
 
-    let name = package.get("name")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| anyhow::anyhow!("missing 'name' field in [package] section"))?
-        .to_string();
+    // Parse [package] section -- optional if [workspace] is present
+    let package = doc.get("package").and_then(|v| v.as_table());
 
-    let version_str = package.get("version")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| anyhow::anyhow!("missing 'version' field in [package] section"))?;
+    if package.is_none() && workspace.is_none() {
+        bail!("missing [package] section in nixe.toml");
+    }
 
-    let version = version_str.parse::<Version>()
-        .map_err(|e| anyhow::anyhow!("invalid version '{}' in [package]: {}", version_str, e))?;
+    let (name, version, author, license) = if let Some(package) = package {
+        let name = package.get("name")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow::anyhow!("missing 'name' field in [package] section"))?
+            .to_string();
 
-    let author = package.get("author")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string());
+        let version_str = package.get("version")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow::anyhow!("missing 'version' field in [package] section"))?;
 
-    let license = package.get("license")
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .map(|s| s.to_string());
+        let version = version_str.parse::<Version>()
+            .map_err(|e| anyhow::anyhow!("invalid version '{}' in [package]: {}", version_str, e))?;
+
+        let author = package.get("author")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
+
+        let license = package.get("license")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
+
+        (name, version, author, license)
+    } else {
+        // Workspace-only root (no [package]): use synthetic values
+        ("workspace-root".to_string(), Version::new(0, 0, 0), None, None)
+    };
 
     // Parse [dependencies] section
     let mut dependencies = HashMap::new();
     if let Some(deps) = doc.get("dependencies").and_then(|v| v.as_table()) {
         for (pkg_name, value) in deps {
-            let version_req_raw = match value {
-                toml::Value::String(s) => s.clone(),
+            let (version_req_raw, path) = match value {
+                toml::Value::String(s) => (s.clone(), None),
                 toml::Value::Table(t) => {
-                    t.get("version")
+                    let path = t.get("path")
                         .and_then(|v| v.as_str())
-                        .ok_or_else(|| anyhow::anyhow!(
-                            "dependency '{}': table form requires 'version' field", pkg_name
-                        ))?
-                        .to_string()
+                        .map(|s| s.to_string());
+                    let ver = if let Some(v) = t.get("version").and_then(|v| v.as_str()) {
+                        v.to_string()
+                    } else if path.is_some() {
+                        // Path dependencies don't require a version
+                        "*".to_string()
+                    } else {
+                        bail!(
+                            "dependency '{}': table form requires 'version' or 'path' field", pkg_name
+                        );
+                    };
+                    (ver, path)
                 }
                 _ => bail!(
                     "dependency '{}': expected string or table, got {}",
@@ -83,6 +126,7 @@ pub fn parse_manifest(content: &str) -> Result<Manifest> {
             dependencies.insert(pkg_name.clone(), DependencySpec {
                 version_req_raw,
                 parsed,
+                path,
             });
         }
     }
@@ -93,6 +137,7 @@ pub fn parse_manifest(content: &str) -> Result<Manifest> {
         author,
         license,
         dependencies,
+        workspace,
     })
 }
 

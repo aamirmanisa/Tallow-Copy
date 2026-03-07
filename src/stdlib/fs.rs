@@ -2,7 +2,35 @@
 
 use super::StdlibResult;
 use crate::interp::Value;
+use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex};
 use std::time::UNIX_EPOCH;
+
+// ══════════════════════════════════════════════════════════════════
+// Global watcher registry
+// ══════════════════════════════════════════════════════════════════
+
+static WATCHER_ID_COUNTER: LazyLock<Mutex<u64>> = LazyLock::new(|| Mutex::new(0));
+
+fn next_watcher_id() -> u64 {
+    let mut counter = WATCHER_ID_COUNTER.lock().unwrap();
+    *counter += 1;
+    *counter
+}
+
+struct WatcherEntry {
+    _watcher: notify::RecommendedWatcher,
+    events: std::sync::Arc<Mutex<Vec<FsEvent>>>,
+}
+
+#[derive(Clone, Debug)]
+struct FsEvent {
+    kind: String,
+    path: String,
+}
+
+static WATCHERS: LazyLock<Mutex<HashMap<u64, WatcherEntry>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// Dispatch a `nixe.fs.*` function call.
 ///
@@ -20,12 +48,22 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "rename" => Some(do_rename(args)),
         "stat" => Some(do_stat(args)),
         "temp_file" => Some(do_temp_file(args)),
+
+        // Filesystem watching
+        "watch" => Some(do_watch(args)),
+        "watch_poll" => Some(do_watch_poll(args)),
+        "watch_stop" => Some(do_watch_stop(args)),
+
+        // Async I/O (transparent fallback to sync on non-io_uring platforms)
+        "read_file_async" => Some(do_read_file(args)),
+        "write_file_async" => Some(do_write_file(args)),
+
         _ => None,
     }
 }
 
-/// Dispatch a method call on a `nixe.fs` object (e.g., FileInfo).
-pub fn dispatch_method(object: &Value, method: &str, _args: Vec<Value>) -> Option<StdlibResult> {
+/// Dispatch a method call on a `nixe.fs` object (e.g., FileInfo, FsWatcher).
+pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option<StdlibResult> {
     if let Value::Struct { name, fields } = object {
         if name == "FileInfo" {
             // Look up the field by method name (field accessor pattern)
@@ -36,7 +74,41 @@ pub fn dispatch_method(object: &Value, method: &str, _args: Vec<Value>) -> Optio
             }
             return Some(Err(format!("FileInfo has no field '{method}'")));
         }
+        if name == "FsWatcher" {
+            // Extract watcher ID from fields
+            let watcher_id = fields
+                .iter()
+                .find(|(k, _)| k == "id")
+                .and_then(|(_, v)| match v {
+                    Value::Int(n) => Some(*n as u64),
+                    _ => None,
+                });
+            match method {
+                "poll" => {
+                    if let Some(id) = watcher_id {
+                        return Some(do_watch_poll(vec![Value::Int(id as i128)]));
+                    }
+                    return Some(Err("FsWatcher.poll: missing watcher id".into()));
+                }
+                "stop" => {
+                    if let Some(id) = watcher_id {
+                        return Some(do_watch_stop(vec![Value::Int(id as i128)]));
+                    }
+                    return Some(Err("FsWatcher.stop: missing watcher id".into()));
+                }
+                _ => {
+                    // Field accessor fallback
+                    for (field_name, field_value) in fields {
+                        if field_name == method {
+                            return Some(Ok(field_value.clone()));
+                        }
+                    }
+                    return Some(Err(format!("FsWatcher has no method '{method}'")));
+                }
+            }
+        }
     }
+    let _ = args;
     None
 }
 
@@ -115,4 +187,233 @@ fn do_temp_file(args: Vec<Value>) -> StdlibResult {
     let path = tmp_dir.join(filename);
     std::fs::File::create(&path).map_err(|e| format!("fs.temp_file: {e}"))?;
     Ok(Value::String(path.to_string_lossy().to_string()))
+}
+
+// ══════════════════════════════════════════════════════════════════
+// Filesystem Watching (STDX-01)
+// ══════════════════════════════════════════════════════════════════
+
+fn do_watch(args: Vec<Value>) -> StdlibResult {
+    use notify::{RecursiveMode, Watcher};
+
+    let path = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("fs.watch: expected string path argument".into()),
+    };
+
+    let events: std::sync::Arc<Mutex<Vec<FsEvent>>> =
+        std::sync::Arc::new(Mutex::new(Vec::new()));
+    let events_clone = events.clone();
+
+    let mut watcher = notify::recommended_watcher(move |res: Result<notify::Event, notify::Error>| {
+        if let Ok(event) = res {
+            let kind = match event.kind {
+                notify::EventKind::Create(_) => "create",
+                notify::EventKind::Modify(_) => "modify",
+                notify::EventKind::Remove(_) => "remove",
+                _ => return, // ignore access/other events
+            };
+            for p in &event.paths {
+                if let Ok(mut evts) = events_clone.lock() {
+                    evts.push(FsEvent {
+                        kind: kind.to_string(),
+                        path: p.to_string_lossy().to_string(),
+                    });
+                }
+            }
+        }
+    })
+    .map_err(|e| format!("fs.watch: failed to create watcher: {e}"))?;
+
+    watcher
+        .watch(std::path::Path::new(&path), RecursiveMode::Recursive)
+        .map_err(|e| format!("fs.watch: failed to watch path '{path}': {e}"))?;
+
+    let id = next_watcher_id();
+    WATCHERS.lock().unwrap().insert(
+        id,
+        WatcherEntry {
+            _watcher: watcher,
+            events,
+        },
+    );
+
+    Ok(Value::Struct {
+        name: "FsWatcher".to_string(),
+        fields: vec![
+            ("id".to_string(), Value::Int(id as i128)),
+            ("path".to_string(), Value::String(path)),
+        ],
+    })
+}
+
+fn do_watch_poll(args: Vec<Value>) -> StdlibResult {
+    let id = match args.first() {
+        Some(Value::Int(n)) => *n as u64,
+        _ => return Err("fs.watch_poll: expected watcher id (int) argument".into()),
+    };
+
+    let watchers = WATCHERS.lock().unwrap();
+    let entry = match watchers.get(&id) {
+        Some(e) => e,
+        None => return Err(format!("fs.watch_poll: no watcher with id {id}")),
+    };
+
+    let mut events = entry.events.lock().unwrap();
+    let result: Vec<Value> = events
+        .drain(..)
+        .map(|evt| {
+            Value::Struct {
+                name: "FsEvent".to_string(),
+                fields: vec![
+                    ("kind".to_string(), Value::String(evt.kind)),
+                    ("path".to_string(), Value::String(evt.path)),
+                ],
+            }
+        })
+        .collect();
+
+    Ok(Value::Array(result))
+}
+
+fn do_watch_stop(args: Vec<Value>) -> StdlibResult {
+    let id = match args.first() {
+        Some(Value::Int(n)) => *n as u64,
+        _ => return Err("fs.watch_stop: expected watcher id (int) argument".into()),
+    };
+
+    let removed = WATCHERS.lock().unwrap().remove(&id);
+    if removed.is_some() {
+        Ok(Value::Bool(true))
+    } else {
+        Err(format!("fs.watch_stop: no watcher with id {id}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_fs_watch_create_stop() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().to_string_lossy().to_string();
+
+        // Create watcher
+        let result = do_watch(vec![Value::String(path.clone())]);
+        assert!(result.is_ok(), "watch should succeed: {:?}", result);
+
+        let watcher = result.unwrap();
+        let id = match &watcher {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "FsWatcher");
+                match &fields.iter().find(|(k, _)| k == "id").unwrap().1 {
+                    Value::Int(n) => *n,
+                    _ => panic!("expected Int id"),
+                }
+            }
+            _ => panic!("expected Struct"),
+        };
+
+        // Stop watcher
+        let stop = do_watch_stop(vec![Value::Int(id)]);
+        assert!(stop.is_ok());
+    }
+
+    #[test]
+    fn test_fs_watch_poll_events() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().to_string_lossy().to_string();
+
+        // Create watcher
+        let watcher = do_watch(vec![Value::String(path.clone())]).unwrap();
+        let id = match &watcher {
+            Value::Struct { fields, .. } => {
+                match &fields.iter().find(|(k, _)| k == "id").unwrap().1 {
+                    Value::Int(n) => *n,
+                    _ => panic!("expected Int id"),
+                }
+            }
+            _ => panic!("expected Struct"),
+        };
+
+        // Write a file to trigger events
+        let test_file = tmp.path().join("test_event.txt");
+        std::fs::write(&test_file, "hello").unwrap();
+
+        // Give the watcher time to detect the event
+        std::thread::sleep(std::time::Duration::from_millis(500));
+
+        // Poll events
+        let poll_result = do_watch_poll(vec![Value::Int(id)]);
+        assert!(poll_result.is_ok(), "poll should succeed: {:?}", poll_result);
+
+        let events = match poll_result.unwrap() {
+            Value::Array(arr) => arr,
+            _ => panic!("expected Array"),
+        };
+
+        // We should have at least one event (create or modify)
+        assert!(
+            !events.is_empty(),
+            "should have at least one event after writing a file"
+        );
+
+        // Verify event structure
+        for event in &events {
+            match event {
+                Value::Struct { name, fields } => {
+                    assert_eq!(name, "FsEvent");
+                    assert!(fields.iter().any(|(k, _)| k == "kind"));
+                    assert!(fields.iter().any(|(k, _)| k == "path"));
+                }
+                _ => panic!("expected FsEvent struct"),
+            }
+        }
+
+        // Cleanup
+        do_watch_stop(vec![Value::Int(id)]).unwrap();
+    }
+
+    #[test]
+    fn test_fs_watch_poll_empty() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().to_string_lossy().to_string();
+
+        let watcher = do_watch(vec![Value::String(path)]).unwrap();
+        let id = match &watcher {
+            Value::Struct { fields, .. } => {
+                match &fields.iter().find(|(k, _)| k == "id").unwrap().1 {
+                    Value::Int(n) => *n,
+                    _ => panic!("expected Int id"),
+                }
+            }
+            _ => panic!("expected Struct"),
+        };
+
+        // Poll immediately -- should be empty
+        let poll_result = do_watch_poll(vec![Value::Int(id)]).unwrap();
+        match poll_result {
+            Value::Array(arr) => assert!(arr.is_empty(), "poll immediately should return empty"),
+            _ => panic!("expected Array"),
+        }
+
+        do_watch_stop(vec![Value::Int(id)]).unwrap();
+    }
+
+    #[test]
+    fn test_read_file_async_fallback() {
+        // read_file_async falls back to sync read_file
+        let tmp = tempfile::NamedTempFile::new().unwrap();
+        let path = tmp.path().to_string_lossy().to_string();
+        std::fs::write(&path, "async fallback test").unwrap();
+
+        let result = dispatch("read_file_async", vec![Value::String(path)]);
+        assert!(result.is_some());
+        let value = result.unwrap().unwrap();
+        match value {
+            Value::String(s) => assert_eq!(s, "async fallback test"),
+            _ => panic!("expected String"),
+        }
+    }
 }

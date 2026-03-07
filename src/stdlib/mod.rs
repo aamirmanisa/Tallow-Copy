@@ -69,6 +69,7 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
     if let Value::Struct { name, .. } = object {
         match name.as_str() {
             "FileInfo" => fs::dispatch_method(object, method, args),
+            "FsWatcher" => fs::dispatch_method(object, method, args),
             // "JsonValue" => json::dispatch_method(object, method, args),
             // "Timestamp" => time::dispatch_method(object, method, args),
             // "Duration" => time::dispatch_method(object, method, args),
