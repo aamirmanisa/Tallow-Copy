@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v0.4
 milestone_name: Security Intelligence Platform
 status: in-progress
-stopped_at: Completed 47-04-PLAN.md (stdlib tier 2 + parity test) -- Phase 47 COMPLETE
-last_updated: "2026-03-07T07:04:00.000Z"
-last_activity: 2026-03-07 -- Phase 47 Plan 03 complete (import system + stdlib tier 1)
+stopped_at: Completed 47-05-PLAN.md (array methods + regex/compress FFI)
+last_updated: "2026-03-07T07:39:52.000Z"
+last_activity: 2026-03-07 -- Phase 47 Plan 05 complete (array methods + regex/compress FFI)
 progress:
   total_phases: 30
   completed_phases: 10
-  total_plans: 34
-  completed_plans: 34
+  total_plans: 35
+  completed_plans: 35
   percent: 100
 ---
 
@@ -27,9 +27,9 @@ See: .planning/PROJECT.md (updated 2026-03-05)
 
 Milestone: v0.4 Security Intelligence Platform
 Phase: 47 of 47 (Codegen Parity)
-Plan: 4 of 4 complete
+Plan: 5 of 5 complete
 Status: phase-complete
-Last activity: 2026-03-07 -- Phase 47 Plan 04 complete (stdlib tier 2 + parity test)
+Last activity: 2026-03-07 -- Phase 47 Plan 05 complete (array methods + regex/compress FFI)
 
 Progress: [██████████] 100%
 
@@ -152,6 +152,9 @@ Phase 26 decisions:
 - [Phase 47]: Stdlib tier 2 stubs print informative messages; crypto.hash uses strlen placeholder; regex.matches uses strstr; parity test is deterministic (no rand/time)
 - [Phase 47]: Import system uses single-unit compilation: merged_items Vec<Item> prepends imported ASTs before main program items
 - [Phase 47]: Stdlib tier 1 codegen: rand/log/process/url via C FFI (rand/srand, printf, system/_getpid, strstr/memcpy)
+- [Phase 47]: 8 array methods (zip/flatten/flat_map/unique/chunk/enumerate/insert/remove) use ptrtoint for nested arrays, O(n^2) unique, realloc+memmove for insert/remove
+- [Phase 47]: POSIX regex via regcomp/regexec with 128-byte regex_t buffer; regmatch_t i32 fields for MinGW compat
+- [Phase 47]: zlib compress2 level 6 for deflate; uncompress for inflate with caller-specified original length
 
 ### Roadmap Evolution
 
@@ -183,6 +186,6 @@ Phase 24 decisions:
 
 ## Session Continuity
 
-Last session: 2026-03-07T07:09:26Z
-Stopped at: Completed 47-04-PLAN.md (stdlib tier 2 + parity test) -- Phase 47 COMPLETE
+Last session: 2026-03-07T07:39:52Z
+Stopped at: Completed 47-05-PLAN.md (array methods + regex/compress FFI)
 Resume file: None
