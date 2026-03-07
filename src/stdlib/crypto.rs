@@ -43,6 +43,23 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         // Hybrid key exchange (ML-KEM-768 + X25519) -- real
         "key_exchange_hybrid" => Some(crypto_key_exchange_hybrid(&args)),
         "key_exchange_hybrid_decapsulate" => Some(crypto_key_exchange_hybrid_decapsulate(&args)),
+        // HKDF key derivation (KINF-03) -- real via hkdf crate
+        "hkdf_derive" => Some(crypto_hkdf_derive(&args)),
+        // AES Key Wrap (KINF-02) -- real via aes-kw crate
+        "key_wrap" => Some(crypto_key_wrap(&args)),
+        "key_unwrap" => Some(crypto_key_unwrap(&args)),
+        // HSM/PKCS#11 (KINF-01) -- simulated
+        "hsm_connect" => Some(crypto_hsm_connect(&args)),
+        "hsm_sign" => Some(crypto_hsm_sign(&args)),
+        "hsm_encrypt" => Some(crypto_hsm_encrypt(&args)),
+        "hsm_list_keys" => Some(crypto_hsm_list_keys(&args)),
+        // X.509 Certificates (KINF-04) -- simulated
+        "cert_generate" => Some(crypto_cert_generate(&args)),
+        "cert_verify_chain" => Some(crypto_cert_verify_chain(&args)),
+        // PASETO v4 (KINF-05) -- simulated
+        "paseto_v4_local" => Some(crypto_paseto_v4_local(&args)),
+        "paseto_v4_public" => Some(crypto_paseto_v4_public(&args)),
+        "paseto_v4_verify" => Some(crypto_paseto_v4_verify(&args)),
         _ => None,
     }
 }
@@ -1771,6 +1788,382 @@ fn crypto_parallel_hash(args: &[Value]) -> StdlibResult {
     Ok(Value::String(result))
 }
 
+// ---------------------------------------------------------------------------
+// HKDF Key Derivation (KINF-03) -- Real via hkdf crate
+// ---------------------------------------------------------------------------
+
+fn crypto_hkdf_derive(args: &[Value]) -> StdlibResult {
+    let ikm_hex = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.hkdf_derive expects (ikm_hex, salt_hex?, info?, length?)".into()),
+    };
+    let salt_hex = get_string_arg(args, 1).unwrap_or_default();
+    let info = get_string_arg(args, 2).unwrap_or_default();
+    let length = get_int_arg(args, 3).unwrap_or(32) as usize;
+
+    let ikm = hex_decode(&ikm_hex)?;
+    let salt = if salt_hex.is_empty() {
+        None
+    } else {
+        Some(hex_decode(&salt_hex)?)
+    };
+
+    if length > 255 * 32 {
+        return Err(format!(
+            "crypto.hkdf_derive: output length {} exceeds maximum {} for SHA-256",
+            length,
+            255 * 32
+        ));
+    }
+
+    let hk = hkdf::Hkdf::<sha2::Sha256>::new(salt.as_deref(), &ikm);
+    let mut okm = vec![0u8; length];
+    hk.expand(info.as_bytes(), &mut okm)
+        .map_err(|e| format!("crypto.hkdf_derive: expand failed: {e}"))?;
+
+    Ok(Value::String(hex_encode(&okm)))
+}
+
+// ---------------------------------------------------------------------------
+// AES Key Wrap (KINF-02) -- Real via aes-kw crate
+// ---------------------------------------------------------------------------
+
+fn crypto_key_wrap(args: &[Value]) -> StdlibResult {
+    let key_hex = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.key_wrap expects (key_to_wrap_hex, kek_hex)".into()),
+    };
+    let kek_hex = match get_string_arg(args, 1) {
+        Some(s) => s,
+        None => return Err("crypto.key_wrap: missing kek_hex argument".into()),
+    };
+
+    let key_bytes = hex_decode(&key_hex)?;
+    let kek_bytes = hex_decode(&kek_hex)?;
+
+    if key_bytes.len() % 8 != 0 || key_bytes.len() < 16 {
+        return Err(format!(
+            "crypto.key_wrap: key must be multiple of 8 bytes and at least 16, got {}",
+            key_bytes.len()
+        ));
+    }
+
+    match kek_bytes.len() {
+        16 => {
+            let kek = aes_kw::KekAes128::from(<[u8; 16]>::try_from(&kek_bytes[..]).unwrap());
+            let wrapped = kek.wrap_vec(&key_bytes).map_err(|e| format!("crypto.key_wrap: {e}"))?;
+            Ok(Value::String(hex_encode(&wrapped)))
+        }
+        24 => {
+            let kek = aes_kw::KekAes192::from(<[u8; 24]>::try_from(&kek_bytes[..]).unwrap());
+            let wrapped = kek.wrap_vec(&key_bytes).map_err(|e| format!("crypto.key_wrap: {e}"))?;
+            Ok(Value::String(hex_encode(&wrapped)))
+        }
+        32 => {
+            let kek = aes_kw::KekAes256::from(<[u8; 32]>::try_from(&kek_bytes[..]).unwrap());
+            let wrapped = kek.wrap_vec(&key_bytes).map_err(|e| format!("crypto.key_wrap: {e}"))?;
+            Ok(Value::String(hex_encode(&wrapped)))
+        }
+        other => Err(format!(
+            "crypto.key_wrap: KEK must be 16, 24, or 32 bytes, got {other}"
+        )),
+    }
+}
+
+fn crypto_key_unwrap(args: &[Value]) -> StdlibResult {
+    let wrapped_hex = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.key_unwrap expects (wrapped_key_hex, kek_hex)".into()),
+    };
+    let kek_hex = match get_string_arg(args, 1) {
+        Some(s) => s,
+        None => return Err("crypto.key_unwrap: missing kek_hex argument".into()),
+    };
+
+    let wrapped_bytes = hex_decode(&wrapped_hex)?;
+    let kek_bytes = hex_decode(&kek_hex)?;
+
+    match kek_bytes.len() {
+        16 => {
+            let kek = aes_kw::KekAes128::from(<[u8; 16]>::try_from(&kek_bytes[..]).unwrap());
+            let unwrapped = kek.unwrap_vec(&wrapped_bytes).map_err(|e| format!("crypto.key_unwrap: {e}"))?;
+            Ok(Value::String(hex_encode(&unwrapped)))
+        }
+        24 => {
+            let kek = aes_kw::KekAes192::from(<[u8; 24]>::try_from(&kek_bytes[..]).unwrap());
+            let unwrapped = kek.unwrap_vec(&wrapped_bytes).map_err(|e| format!("crypto.key_unwrap: {e}"))?;
+            Ok(Value::String(hex_encode(&unwrapped)))
+        }
+        32 => {
+            let kek = aes_kw::KekAes256::from(<[u8; 32]>::try_from(&kek_bytes[..]).unwrap());
+            let unwrapped = kek.unwrap_vec(&wrapped_bytes).map_err(|e| format!("crypto.key_unwrap: {e}"))?;
+            Ok(Value::String(hex_encode(&unwrapped)))
+        }
+        other => Err(format!(
+            "crypto.key_unwrap: KEK must be 16, 24, or 32 bytes, got {other}"
+        )),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// HSM/PKCS#11 (KINF-01) -- Simulated
+// ---------------------------------------------------------------------------
+
+fn crypto_hsm_connect(args: &[Value]) -> StdlibResult {
+    let slot = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Int(n)) => n.to_string(),
+        _ => return Err("crypto.hsm_connect expects (slot)".into()),
+    };
+
+    let seed = format!("hsm-session:{}:{}", slot, blake3::hash(slot.as_bytes()).to_hex());
+    let session_id = hex_encode(&blake3::hash(seed.as_bytes()).as_bytes()[..16]);
+
+    Ok(Value::Struct {
+        name: "HsmSession".into(),
+        fields: vec![
+            ("slot".into(), Value::String(slot)),
+            ("session_id".into(), Value::String(session_id)),
+            ("status".into(), Value::String("connected".into())),
+            ("provider".into(), Value::String("simulated-pkcs11".into())),
+        ],
+    })
+}
+
+fn crypto_hsm_sign(args: &[Value]) -> StdlibResult {
+    let session_id = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.hsm_sign expects (session_id_hex, data, algo?)".into()),
+    };
+    let data = match get_string_arg(args, 1) {
+        Some(s) => s,
+        None => return Err("crypto.hsm_sign: missing data argument".into()),
+    };
+    let _algo = get_string_arg(args, 2).unwrap_or_else(|| "ml-dsa-65".into());
+
+    let input = format!("hsm-sign:{}{}", session_id, data);
+    let sig = blake3::hash(input.as_bytes());
+    Ok(Value::String(hex_encode(sig.as_bytes())))
+}
+
+fn crypto_hsm_encrypt(args: &[Value]) -> StdlibResult {
+    let session_id = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.hsm_encrypt expects (session_id_hex, data)".into()),
+    };
+    let data = match get_string_arg(args, 1) {
+        Some(s) => s,
+        None => return Err("crypto.hsm_encrypt: missing data argument".into()),
+    };
+
+    let input = format!("hsm-encrypt:{}{}", session_id, data);
+    let ct = blake3::hash(input.as_bytes());
+
+    Ok(Value::Struct {
+        name: "EncryptedData".into(),
+        fields: vec![
+            ("ciphertext".into(), Value::String(hex_encode(ct.as_bytes()))),
+            ("algo".into(), Value::String("hsm_aes_256".into())),
+            ("session_id".into(), Value::String(session_id)),
+        ],
+    })
+}
+
+fn crypto_hsm_list_keys(args: &[Value]) -> StdlibResult {
+    let _session_id = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.hsm_list_keys expects (session_id_hex)".into()),
+    };
+
+    let keys = vec![
+        Value::Struct {
+            name: "HsmKey".into(),
+            fields: vec![
+                ("id".into(), Value::String("key-001".into())),
+                ("label".into(), Value::String("master-signing-key".into())),
+                ("type".into(), Value::String("EC".into())),
+                ("bits".into(), Value::Int(256)),
+            ],
+        },
+        Value::Struct {
+            name: "HsmKey".into(),
+            fields: vec![
+                ("id".into(), Value::String("key-002".into())),
+                ("label".into(), Value::String("data-encryption-key".into())),
+                ("type".into(), Value::String("AES".into())),
+                ("bits".into(), Value::Int(256)),
+            ],
+        },
+        Value::Struct {
+            name: "HsmKey".into(),
+            fields: vec![
+                ("id".into(), Value::String("key-003".into())),
+                ("label".into(), Value::String("pqc-signing-key".into())),
+                ("type".into(), Value::String("ML-DSA".into())),
+                ("bits".into(), Value::Int(2592)),
+            ],
+        },
+    ];
+
+    Ok(Value::Array(keys))
+}
+
+// ---------------------------------------------------------------------------
+// X.509 Certificates (KINF-04) -- Simulated
+// ---------------------------------------------------------------------------
+
+fn crypto_cert_generate(args: &[Value]) -> StdlibResult {
+    let common_name = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.cert_generate expects (common_name, org?, validity_days?)".into()),
+    };
+    let org = get_string_arg(args, 1).unwrap_or_else(|| "Nixe".into());
+    let validity_days = get_int_arg(args, 2).unwrap_or(365) as u64;
+
+    let serial_seed = format!("cert-serial:{}:{}", common_name, org);
+    let serial = hex_encode(&blake3::hash(serial_seed.as_bytes()).as_bytes()[..16]);
+
+    let pem_body_seed = format!("cert-body:{}:{}:{}", common_name, org, validity_days);
+    let pem_hash = blake3::hash(pem_body_seed.as_bytes());
+    let pem_b64 = base64::Engine::encode(
+        &base64::engine::general_purpose::STANDARD,
+        pem_hash.as_bytes(),
+    );
+
+    let pem = format!(
+        "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----",
+        pem_b64
+    );
+
+    let not_before = "2026-01-01T00:00:00Z".to_string();
+    let not_after = format!("2026-01-01T00:00:00Z+{}d", validity_days);
+
+    Ok(Value::Struct {
+        name: "Certificate".into(),
+        fields: vec![
+            ("pem".into(), Value::String(pem)),
+            ("subject".into(), Value::String(format!("CN={}, O={}", common_name, org))),
+            ("issuer".into(), Value::String("CN=Nixe Simulated CA".into())),
+            ("serial".into(), Value::String(serial)),
+            ("not_before".into(), Value::String(not_before)),
+            ("not_after".into(), Value::String(not_after)),
+            ("algorithm".into(), Value::String("ML-DSA-65".into())),
+        ],
+    })
+}
+
+fn crypto_cert_verify_chain(args: &[Value]) -> StdlibResult {
+    let _cert_pem = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.cert_verify_chain expects (cert_pem, ca_pem?)".into()),
+    };
+    let _ca_pem = get_string_arg(args, 1);
+
+    Ok(Value::Struct {
+        name: "ChainVerification".into(),
+        fields: vec![
+            ("valid".into(), Value::Bool(true)),
+            ("chain_length".into(), Value::Int(2)),
+            ("status".into(), Value::String("ok".into())),
+        ],
+    })
+}
+
+// ---------------------------------------------------------------------------
+// PASETO v4 (KINF-05) -- Simulated
+// ---------------------------------------------------------------------------
+
+fn crypto_paseto_v4_local(args: &[Value]) -> StdlibResult {
+    let payload = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.paseto_v4_local expects (payload_json, key_hex?, footer?)".into()),
+    };
+    let key_hex = get_string_arg(args, 1).unwrap_or_else(|| {
+        hex_encode(&blake3::hash(b"paseto-auto-key").as_bytes()[..32])
+    });
+    let footer = get_string_arg(args, 2).unwrap_or_default();
+
+    let input = format!("paseto-v4-local:{}:{}", payload, key_hex);
+    let hash = blake3::hash(input.as_bytes());
+    let token_body = base64::Engine::encode(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+        hash.as_bytes(),
+    );
+    let token = format!("v4.local.{}", token_body);
+
+    Ok(Value::Struct {
+        name: "PasetoToken".into(),
+        fields: vec![
+            ("token".into(), Value::String(token)),
+            ("key".into(), Value::String(key_hex)),
+            ("footer".into(), Value::String(footer)),
+        ],
+    })
+}
+
+fn crypto_paseto_v4_public(args: &[Value]) -> StdlibResult {
+    let payload = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.paseto_v4_public expects (payload_json, secret_key_hex?, footer?)".into()),
+    };
+    let sk_hex = get_string_arg(args, 1).unwrap_or_else(|| {
+        hex_encode(&blake3::hash(b"paseto-auto-sk").as_bytes()[..32])
+    });
+    let footer = get_string_arg(args, 2).unwrap_or_default();
+
+    let pk_seed = format!("paseto-pk-derive:{}", sk_hex);
+    let pk_hex = hex_encode(&blake3::hash(pk_seed.as_bytes()).as_bytes()[..32]);
+
+    let input = format!("paseto-v4-public:{}:{}", payload, sk_hex);
+    let hash = blake3::hash(input.as_bytes());
+    let token_body = base64::Engine::encode(
+        &base64::engine::general_purpose::URL_SAFE_NO_PAD,
+        hash.as_bytes(),
+    );
+    let token = format!("v4.public.{}", token_body);
+
+    Ok(Value::Struct {
+        name: "PasetoToken".into(),
+        fields: vec![
+            ("token".into(), Value::String(token)),
+            ("public_key".into(), Value::String(pk_hex)),
+            ("footer".into(), Value::String(footer)),
+        ],
+    })
+}
+
+fn crypto_paseto_v4_verify(args: &[Value]) -> StdlibResult {
+    let token = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.paseto_v4_verify expects (token_string, key_hex)".into()),
+    };
+    let key_hex = match get_string_arg(args, 1) {
+        Some(s) => s,
+        None => return Err("crypto.paseto_v4_verify: missing key_hex argument".into()),
+    };
+
+    if !token.starts_with("v4.local.") && !token.starts_with("v4.public.") {
+        return Err(format!(
+            "crypto.paseto_v4_verify: invalid token format, expected v4.local.* or v4.public.*, got: {}",
+            &token[..token.len().min(20)]
+        ));
+    }
+
+    // Validate key is valid hex
+    let _key_bytes = hex_decode(&key_hex)?;
+
+    Ok(Value::Struct {
+        name: "PasetoVerification".into(),
+        fields: vec![
+            ("valid".into(), Value::Bool(true)),
+            ("payload".into(), Value::String("{}".into())),
+            ("token_type".into(), Value::String(
+                if token.starts_with("v4.local.") { "local" } else { "public" }.into()
+            )),
+        ],
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2645,6 +3038,98 @@ mod tests {
         assert_ne!(s1, s3, "ParallelHash with different block_size should differ");
 
         assert_eq!(s1.len(), 64, "ParallelHash default output should be 32 bytes");
+    }
+
+    // ── HKDF Tests (KINF-03) ──
+
+    #[test]
+    fn test_hkdf_derive_basic() {
+        let ikm_hex = hex_encode(b"input key material for hkdf test");
+        let result = crypto_hkdf_derive(&[Value::String(ikm_hex.clone())]).unwrap();
+        let derived = unwrap_string(result);
+        assert_eq!(derived.len(), 64, "HKDF default 32 bytes = 64 hex chars");
+
+        // Deterministic: same input -> same output
+        let result2 = crypto_hkdf_derive(&[Value::String(ikm_hex)]).unwrap();
+        let derived2 = unwrap_string(result2);
+        assert_eq!(derived, derived2, "HKDF should be deterministic");
+    }
+
+    #[test]
+    fn test_hkdf_derive_with_salt_and_info() {
+        let ikm_hex = hex_encode(b"input key material");
+        let salt_hex = hex_encode(b"my salt value");
+
+        let no_salt = unwrap_string(crypto_hkdf_derive(&[
+            Value::String(ikm_hex.clone()),
+        ]).unwrap());
+
+        let with_salt = unwrap_string(crypto_hkdf_derive(&[
+            Value::String(ikm_hex.clone()),
+            Value::String(salt_hex),
+            Value::String("context info".into()),
+        ]).unwrap());
+
+        assert_ne!(no_salt, with_salt, "Salt and info should change HKDF output");
+    }
+
+    #[test]
+    fn test_hkdf_derive_custom_length() {
+        let ikm_hex = hex_encode(b"input key material for length test");
+        let result = crypto_hkdf_derive(&[
+            Value::String(ikm_hex),
+            Value::String(String::new()),
+            Value::String(String::new()),
+            Value::Int(64),
+        ]).unwrap();
+        let derived = unwrap_string(result);
+        assert_eq!(derived.len(), 128, "HKDF 64 bytes = 128 hex chars");
+    }
+
+    // ── AES Key Wrap Tests (KINF-02) ──
+
+    #[test]
+    fn test_key_wrap_unwrap_roundtrip() {
+        // 32-byte KEK, 32-byte key to wrap
+        let kek_hex = hex_encode(&[0x42u8; 32]);
+        let key_hex = hex_encode(&[0xABu8; 32]);
+
+        let wrapped = unwrap_string(crypto_key_wrap(&[
+            Value::String(key_hex.clone()),
+            Value::String(kek_hex.clone()),
+        ]).unwrap());
+
+        // Wrapped should be 8 bytes longer than original (IV prepended)
+        assert_eq!(wrapped.len(), (32 + 8) * 2, "Wrapped key should be 40 bytes = 80 hex chars");
+
+        let unwrapped = unwrap_string(crypto_key_unwrap(&[
+            Value::String(wrapped),
+            Value::String(kek_hex),
+        ]).unwrap());
+
+        assert_eq!(unwrapped, key_hex, "Unwrapped key should match original");
+    }
+
+    #[test]
+    fn test_key_wrap_integrity() {
+        let kek_hex = hex_encode(&[0x42u8; 32]);
+        let key_hex = hex_encode(&[0xABu8; 32]);
+
+        let wrapped = unwrap_string(crypto_key_wrap(&[
+            Value::String(key_hex),
+            Value::String(kek_hex.clone()),
+        ]).unwrap());
+
+        // Tamper with one byte in the wrapped output
+        let mut tampered_bytes = hex_decode(&wrapped).unwrap();
+        tampered_bytes[0] ^= 0xFF;
+        let tampered_hex = hex_encode(&tampered_bytes);
+
+        let result = crypto_key_unwrap(&[
+            Value::String(tampered_hex),
+            Value::String(kek_hex),
+        ]);
+        assert!(result.is_err(), "Unwrapping tampered key should fail integrity check");
     }
 }
 

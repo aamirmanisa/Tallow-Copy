@@ -59,6 +59,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "aes-kw"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "69fa2b352dcefb5f7f3a5fb840e02665d311d878955380515e4fd50095dd3d8c"
+dependencies = [
+ "aes",
+]
+
+[[package]]
 name = "aho-corasick"
 version = "1.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1438,6 +1447,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hkdf"
+version = "0.12.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7b5f8eb2ad728638ea2c7d47a21db23b7b58a72ed6a38256b8a1849f15fbbdf7"
+dependencies = [
+ "hmac",
+]
+
+[[package]]
 name = "hmac"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2122,6 +2140,7 @@ version = "0.3.0"
 dependencies = [
  "aes-gcm",
  "aes-gcm-siv",
+ "aes-kw",
  "anyhow",
  "argon2",
  "base64 0.22.1",
@@ -2140,6 +2159,7 @@ dependencies = [
  "h3",
  "h3-quinn",
  "hickory-resolver",
+ "hkdf",
  "hmac",
  "http 1.4.0",
  "insta",
