@@ -15,8 +15,11 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "hash_password" => Some(crypto_hash_password(&args)),
         "verify_password" => Some(crypto_verify_password(&args)),
         "generate_keypair" => Some(crypto_generate_keypair(&args)),
+        "generate_keypair_mldsa" => Some(crypto_generate_keypair_mldsa(&args)),
         "sign" => Some(crypto_sign(&args)),
+        "sign_mldsa" => Some(crypto_sign_mldsa(&args)),
         "verify" => Some(crypto_verify(&args)),
+        "verify_mldsa" => Some(crypto_verify_mldsa(&args)),
         _ => None,
     }
 }
@@ -361,8 +364,12 @@ fn crypto_generate_keypair(args: &[Value]) -> StdlibResult {
         "ml_kem_768" | "ml_kem" => {
             Err("crypto.generate_keypair: ML-KEM-768 is available via KeyPair.generate() (built-in)".into())
         }
+        // ML-DSA post-quantum signatures -- delegate to dedicated function
+        "ml_dsa" | "mldsa" | "ml_dsa_44" | "ml_dsa_65" | "ml_dsa_87" => {
+            crypto_generate_keypair_mldsa(args)
+        }
         other => Err(format!(
-            "crypto.generate_keypair: unsupported algorithm '{other}' (supported: ed25519, x25519)"
+            "crypto.generate_keypair: unsupported algorithm '{other}' (supported: ed25519, x25519, ml_dsa)"
         )),
     }
 }
@@ -399,8 +406,21 @@ fn crypto_sign(args: &[Value]) -> StdlibResult {
             let signature = signing_key.sign(data.as_bytes());
             Ok(Value::String(hex_encode(&signature.to_bytes())))
         }
+        "ml_dsa" | "mldsa" | "ml_dsa_44" | "ml_dsa_65" | "ml_dsa_87" => {
+            // Delegate to ML-DSA sign with level extracted from algo string
+            let level_str = match algo.as_str() {
+                "ml_dsa_44" => "44",
+                "ml_dsa_87" => "87",
+                _ => "65",
+            };
+            crypto_sign_mldsa(&[
+                Value::String(data),
+                Value::String(private_key_hex),
+                Value::String(level_str.into()),
+            ])
+        }
         other => Err(format!(
-            "crypto.sign: unsupported algorithm '{other}' (supported: ed25519)"
+            "crypto.sign: unsupported algorithm '{other}' (supported: ed25519, ml_dsa)"
         )),
     }
 }
@@ -449,9 +469,222 @@ fn crypto_verify(args: &[Value]) -> StdlibResult {
             let result = verifying_key.verify(data.as_bytes(), &signature);
             Ok(Value::Bool(result.is_ok()))
         }
+        "ml_dsa" | "mldsa" | "ml_dsa_44" | "ml_dsa_65" | "ml_dsa_87" => {
+            let level_str = match algo.as_str() {
+                "ml_dsa_44" => "44",
+                "ml_dsa_87" => "87",
+                _ => "65",
+            };
+            crypto_verify_mldsa(&[
+                Value::String(data),
+                Value::String(signature_hex),
+                Value::String(public_key_hex),
+                Value::String(level_str.into()),
+            ])
+        }
         other => Err(format!(
-            "crypto.verify: unsupported algorithm '{other}' (supported: ed25519)"
+            "crypto.verify: unsupported algorithm '{other}' (supported: ed25519, ml_dsa)"
         )),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// ML-DSA post-quantum digital signatures (FIPS 204)
+// ---------------------------------------------------------------------------
+
+fn crypto_generate_keypair_mldsa(args: &[Value]) -> StdlibResult {
+    use ml_dsa::KeyGen;
+
+    let level = get_string_arg(args, 0)
+        .or_else(|| get_int_arg(args, 0).map(|n| n.to_string()))
+        .unwrap_or_else(|| "65".into());
+
+    match level.as_str() {
+        "44" | "ml_dsa_44" | "ml_dsa" => {
+            let kp = ml_dsa::MlDsa44::key_gen(&mut rand_core_06::OsRng);
+            let sk_bytes = kp.signing_key().encode();
+            let vk_bytes = kp.verifying_key().encode();
+            Ok(Value::Struct {
+                name: "MlDsaKeyPair".into(),
+                fields: vec![
+                    ("algorithm".into(), Value::String("ml_dsa_44".into())),
+                    ("public_key".into(), Value::String(hex_encode(vk_bytes.as_ref()))),
+                    ("secret_key".into(), Value::String(hex_encode(sk_bytes.as_ref()))),
+                    ("level".into(), Value::Int(44)),
+                ],
+            })
+        }
+        "65" | "ml_dsa_65" | "mldsa" => {
+            let kp = ml_dsa::MlDsa65::key_gen(&mut rand_core_06::OsRng);
+            let sk_bytes = kp.signing_key().encode();
+            let vk_bytes = kp.verifying_key().encode();
+            Ok(Value::Struct {
+                name: "MlDsaKeyPair".into(),
+                fields: vec![
+                    ("algorithm".into(), Value::String("ml_dsa_65".into())),
+                    ("public_key".into(), Value::String(hex_encode(vk_bytes.as_ref()))),
+                    ("secret_key".into(), Value::String(hex_encode(sk_bytes.as_ref()))),
+                    ("level".into(), Value::Int(65)),
+                ],
+            })
+        }
+        "87" | "ml_dsa_87" => {
+            let kp = ml_dsa::MlDsa87::key_gen(&mut rand_core_06::OsRng);
+            let sk_bytes = kp.signing_key().encode();
+            let vk_bytes = kp.verifying_key().encode();
+            Ok(Value::Struct {
+                name: "MlDsaKeyPair".into(),
+                fields: vec![
+                    ("algorithm".into(), Value::String("ml_dsa_87".into())),
+                    ("public_key".into(), Value::String(hex_encode(vk_bytes.as_ref()))),
+                    ("secret_key".into(), Value::String(hex_encode(sk_bytes.as_ref()))),
+                    ("level".into(), Value::Int(87)),
+                ],
+            })
+        }
+        other => Err(format!(
+            "crypto.generate_keypair_mldsa: unsupported level '{other}' (supported: 44, 65, 87)"
+        )),
+    }
+}
+
+fn crypto_sign_mldsa(args: &[Value]) -> StdlibResult {
+    use ml_dsa::signature::Signer;
+
+    let message = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.sign_mldsa expects (message, secret_key_hex, level?)".into()),
+    };
+    let sk_hex = match get_string_arg(args, 1) {
+        Some(s) => s,
+        None => return Err("crypto.sign_mldsa: missing secret_key_hex argument".into()),
+    };
+    let level = get_string_arg(args, 2).unwrap_or_else(|| "65".into());
+    let sk_bytes = hex_decode(&sk_hex)?;
+
+    match level.as_str() {
+        "44" => {
+            let sk = ml_dsa::SigningKey::<ml_dsa::MlDsa44>::decode(
+                sk_bytes.as_slice().try_into().map_err(|_| {
+                    format!(
+                        "crypto.sign_mldsa: ML-DSA-44 secret key has wrong size (expected {}, got {})",
+                        std::mem::size_of::<ml_dsa::EncodedSigningKey<ml_dsa::MlDsa44>>(),
+                        sk_bytes.len()
+                    )
+                })?,
+            );
+            let sig = sk.sign(message.as_bytes());
+            Ok(Value::String(hex_encode(sig.encode().as_ref())))
+        }
+        "65" => {
+            let sk = ml_dsa::SigningKey::<ml_dsa::MlDsa65>::decode(
+                sk_bytes.as_slice().try_into().map_err(|_| {
+                    format!(
+                        "crypto.sign_mldsa: ML-DSA-65 secret key has wrong size (got {})",
+                        sk_bytes.len()
+                    )
+                })?,
+            );
+            let sig = sk.sign(message.as_bytes());
+            Ok(Value::String(hex_encode(sig.encode().as_ref())))
+        }
+        "87" => {
+            let sk = ml_dsa::SigningKey::<ml_dsa::MlDsa87>::decode(
+                sk_bytes.as_slice().try_into().map_err(|_| {
+                    format!(
+                        "crypto.sign_mldsa: ML-DSA-87 secret key has wrong size (got {})",
+                        sk_bytes.len()
+                    )
+                })?,
+            );
+            let sig = sk.sign(message.as_bytes());
+            Ok(Value::String(hex_encode(sig.encode().as_ref())))
+        }
+        other => Err(format!(
+            "crypto.sign_mldsa: unsupported level '{other}' (supported: 44, 65, 87)"
+        )),
+    }
+}
+
+fn crypto_verify_mldsa(args: &[Value]) -> StdlibResult {
+    use ml_dsa::signature::Verifier;
+
+    let message = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("crypto.verify_mldsa expects (message, signature_hex, public_key_hex, level?)".into()),
+    };
+    let sig_hex = match get_string_arg(args, 1) {
+        Some(s) => s,
+        None => return Err("crypto.verify_mldsa: missing signature_hex argument".into()),
+    };
+    let pk_hex = match get_string_arg(args, 2) {
+        Some(s) => s,
+        None => return Err("crypto.verify_mldsa: missing public_key_hex argument".into()),
+    };
+    let level = get_string_arg(args, 3).unwrap_or_else(|| "65".into());
+
+    let sig_bytes = hex_decode(&sig_hex)?;
+    let pk_bytes = hex_decode(&pk_hex)?;
+
+    match level.as_str() {
+        "44" => {
+            let vk = ml_dsa::VerifyingKey::<ml_dsa::MlDsa44>::decode(
+                pk_bytes.as_slice().try_into().map_err(|_| {
+                    format!("crypto.verify_mldsa: ML-DSA-44 public key has wrong size (got {})", pk_bytes.len())
+                })?,
+            );
+            let sig = ml_dsa::Signature::<ml_dsa::MlDsa44>::decode(
+                sig_bytes.as_slice().try_into().map_err(|_| {
+                    format!("crypto.verify_mldsa: ML-DSA-44 signature has wrong size (got {})", sig_bytes.len())
+                })?,
+            );
+            match sig {
+                Some(s) => Ok(Value::Bool(vk.verify(message.as_bytes(), &s).is_ok())),
+                None => Ok(Value::Bool(false)),
+            }
+        }
+        "65" => {
+            let vk = ml_dsa::VerifyingKey::<ml_dsa::MlDsa65>::decode(
+                pk_bytes.as_slice().try_into().map_err(|_| {
+                    format!("crypto.verify_mldsa: ML-DSA-65 public key has wrong size (got {})", pk_bytes.len())
+                })?,
+            );
+            let sig = ml_dsa::Signature::<ml_dsa::MlDsa65>::decode(
+                sig_bytes.as_slice().try_into().map_err(|_| {
+                    format!("crypto.verify_mldsa: ML-DSA-65 signature has wrong size (got {})", sig_bytes.len())
+                })?,
+            );
+            match sig {
+                Some(s) => Ok(Value::Bool(vk.verify(message.as_bytes(), &s).is_ok())),
+                None => Ok(Value::Bool(false)),
+            }
+        }
+        "87" => {
+            let vk = ml_dsa::VerifyingKey::<ml_dsa::MlDsa87>::decode(
+                pk_bytes.as_slice().try_into().map_err(|_| {
+                    format!("crypto.verify_mldsa: ML-DSA-87 public key has wrong size (got {})", pk_bytes.len())
+                })?,
+            );
+            let sig = ml_dsa::Signature::<ml_dsa::MlDsa87>::decode(
+                sig_bytes.as_slice().try_into().map_err(|_| {
+                    format!("crypto.verify_mldsa: ML-DSA-87 signature has wrong size (got {})", sig_bytes.len())
+                })?,
+            );
+            match sig {
+                Some(s) => Ok(Value::Bool(vk.verify(message.as_bytes(), &s).is_ok())),
+                None => Ok(Value::Bool(false)),
+            }
+        }
+        other => Err(format!(
+            "crypto.verify_mldsa: unsupported level '{other}' (supported: 44, 65, 87)"
+        )),
+    }
+}
+
+fn get_int_arg(args: &[Value], index: usize) -> Option<i128> {
+    match args.get(index) {
+        Some(Value::Int(n)) => Some(*n),
+        _ => None,
     }
 }
 
@@ -710,5 +943,179 @@ mod tests {
         let encoded = hex_encode(data);
         let decoded = hex_decode(&encoded).unwrap();
         assert_eq!(&decoded, data);
+    }
+
+    // ── ML-DSA Tests ──
+
+    #[test]
+    fn test_mldsa_generate_keypair() {
+        let result = crypto_generate_keypair_mldsa(&[Value::String("65".into())]);
+        assert!(result.is_ok(), "ML-DSA-65 keygen failed: {:?}", result);
+        match result.unwrap() {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "MlDsaKeyPair");
+                let algo = fields.iter().find(|(k, _)| k == "algorithm").unwrap();
+                match &algo.1 {
+                    Value::String(s) => assert_eq!(s, "ml_dsa_65"),
+                    other => panic!("expected String, got {other:?}"),
+                }
+                let pk = match &fields.iter().find(|(k, _)| k == "public_key").unwrap().1 {
+                    Value::String(s) => s.clone(),
+                    _ => panic!("expected String"),
+                };
+                assert!(!pk.is_empty(), "public_key should not be empty");
+                let sk = match &fields.iter().find(|(k, _)| k == "secret_key").unwrap().1 {
+                    Value::String(s) => s.clone(),
+                    _ => panic!("expected String"),
+                };
+                assert!(!sk.is_empty(), "secret_key should not be empty");
+                let level = match &fields.iter().find(|(k, _)| k == "level").unwrap().1 {
+                    Value::Int(n) => *n,
+                    _ => panic!("expected Int"),
+                };
+                assert_eq!(level, 65);
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_mldsa_sign_verify_roundtrip() {
+        let kp = crypto_generate_keypair_mldsa(&[Value::String("65".into())]).unwrap();
+        let (pk, sk) = extract_mldsa_keys(&kp);
+
+        let msg = "Hello ML-DSA world";
+        let sig_result = crypto_sign_mldsa(&[
+            Value::String(msg.into()),
+            Value::String(sk),
+            Value::String("65".into()),
+        ]);
+        assert!(sig_result.is_ok(), "sign failed: {:?}", sig_result);
+        let sig_hex = match sig_result.unwrap() {
+            Value::String(s) => s,
+            other => panic!("expected String, got {other:?}"),
+        };
+
+        let verify_result = crypto_verify_mldsa(&[
+            Value::String(msg.into()),
+            Value::String(sig_hex),
+            Value::String(pk),
+            Value::String("65".into()),
+        ]);
+        assert!(verify_result.is_ok(), "verify failed: {:?}", verify_result);
+        match verify_result.unwrap() {
+            Value::Bool(true) => {}
+            other => panic!("expected Bool(true), got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_mldsa_verify_wrong_message() {
+        let kp = crypto_generate_keypair_mldsa(&[Value::String("65".into())]).unwrap();
+        let (pk, sk) = extract_mldsa_keys(&kp);
+
+        let sig = match crypto_sign_mldsa(&[
+            Value::String("message A".into()),
+            Value::String(sk),
+            Value::String("65".into()),
+        ]).unwrap() {
+            Value::String(s) => s,
+            _ => panic!(),
+        };
+
+        let result = crypto_verify_mldsa(&[
+            Value::String("message B".into()),
+            Value::String(sig),
+            Value::String(pk),
+            Value::String("65".into()),
+        ]);
+        match result.unwrap() {
+            Value::Bool(false) => {}
+            other => panic!("expected Bool(false), got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_mldsa_verify_wrong_key() {
+        let kp1 = crypto_generate_keypair_mldsa(&[Value::String("65".into())]).unwrap();
+        let kp2 = crypto_generate_keypair_mldsa(&[Value::String("65".into())]).unwrap();
+        let (_, sk1) = extract_mldsa_keys(&kp1);
+        let (pk2, _) = extract_mldsa_keys(&kp2);
+
+        let sig = match crypto_sign_mldsa(&[
+            Value::String("test msg".into()),
+            Value::String(sk1),
+            Value::String("65".into()),
+        ]).unwrap() {
+            Value::String(s) => s,
+            _ => panic!(),
+        };
+
+        let result = crypto_verify_mldsa(&[
+            Value::String("test msg".into()),
+            Value::String(sig),
+            Value::String(pk2),
+            Value::String("65".into()),
+        ]);
+        match result.unwrap() {
+            Value::Bool(false) => {}
+            other => panic!("expected Bool(false), got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_mldsa_levels() {
+        for level in &["44", "65", "87"] {
+            let kp = crypto_generate_keypair_mldsa(&[Value::String((*level).into())]).unwrap();
+            let (pk, sk) = extract_mldsa_keys(&kp);
+
+            let sig = match crypto_sign_mldsa(&[
+                Value::String("level test".into()),
+                Value::String(sk),
+                Value::String((*level).into()),
+            ]).unwrap() {
+                Value::String(s) => s,
+                _ => panic!("sign for level {level} failed"),
+            };
+
+            let result = crypto_verify_mldsa(&[
+                Value::String("level test".into()),
+                Value::String(sig),
+                Value::String(pk),
+                Value::String((*level).into()),
+            ]);
+            match result.unwrap() {
+                Value::Bool(true) => {}
+                other => panic!("verify for level {level} failed: {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn test_mldsa_via_generic_api() {
+        // Test that generate_keypair(algo: "ml_dsa") routes to ML-DSA
+        let result = crypto_generate_keypair(&[Value::String("ml_dsa".into())]);
+        assert!(result.is_ok(), "generic ml_dsa keygen: {:?}", result);
+        match result.unwrap() {
+            Value::Struct { name, .. } => assert_eq!(name, "MlDsaKeyPair"),
+            other => panic!("expected MlDsaKeyPair struct, got {other:?}"),
+        }
+    }
+
+    fn extract_mldsa_keys(kp: &Value) -> (String, String) {
+        match kp {
+            Value::Struct { fields, .. } => {
+                let pk = match &fields.iter().find(|(k, _)| k == "public_key").unwrap().1 {
+                    Value::String(s) => s.clone(),
+                    _ => panic!(),
+                };
+                let sk = match &fields.iter().find(|(k, _)| k == "secret_key").unwrap().1 {
+                    Value::String(s) => s.clone(),
+                    _ => panic!(),
+                };
+                (pk, sk)
+            }
+            _ => panic!("expected Struct"),
+        }
     }
 }

@@ -72,6 +72,7 @@ kamadak-exif = "0.5"
 uuid = { version = "1", features = ["v4"] }
 notify = "8"
 scraper = "0.22"
+ml-dsa = "0.0.4"
 
 [features]
 default = []
