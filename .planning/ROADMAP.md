@@ -150,7 +150,7 @@ Plans:
   3. `Scanner.syn_scan(range, ports)` performs port scanning with `ScanScope` compile-time enforcement -- scanning outside authorized CIDR is a compile error
   4. `@opsec(profile: "alpha")` prevents cross-profile resource sharing at compile time
   5. `IntelReport.build {}` produces typed intelligence reports with confidence scoring and multi-format export (STIX/PDF/HTML)
-**Plans**: 4 plans
+**Plans**: 6 plans
 
 Plans:
 - [ ] 22-01-PLAN.md -- IntelGraph with Admiralty codes and STIX 2.1 export
@@ -634,10 +634,12 @@ Phases execute in numeric order: 18 -> 19 -> 20 -> ... -> 46
   6. Stdlib modules regex, process, rand, log, url, compress compile via FFI
   7. Stdlib modules crypto, http, net, db compile via FFI
   8. `nixe build examples/self_host.nx` produces a working binary that can compile hello_simple.nx
-**Plans**: 4 plans
+**Plans**: 6 plans
 
 Plans:
 - [x] 47-01-PLAN.md — Core method codegen: 12 string + 4 Result + 20 array methods
 - [x] 47-02-PLAN.md — Enum data variants (tagged unions) + map methods (10+)
 - [x] 47-03-PLAN.md — Import system (single-unit compilation) + stdlib tier 1 (rand, log, process, url)
-- [ ] 47-04-PLAN.md — Stdlib tier 2 stubs (crypto, http, net, db, compress, regex) + parity test
+- [x] 47-04-PLAN.md — Stdlib tier 2 stubs (crypto, http, net, db, compress, regex) + parity test
+- [ ] 47-05-PLAN.md — Gap closure: 8 missing array methods + real regex/compress FFI
+- [ ] 47-06-PLAN.md — Gap closure: self_host.nx compilation + parity verification
