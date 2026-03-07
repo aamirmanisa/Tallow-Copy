@@ -52,7 +52,7 @@
 - [x] **Phase 22: Intelligence Platform** - IntelGraph entity graph, IOC enrichment, WebArchive, port scanning, ScanDB, OPSEC profiles, intelligence reporting (completed 2026-03-06)
 - [x] **Phase 23: Stealth & Advanced Networking** - Proxy chaining, WireGuard, packet capture, gRPC, mTLS identity, traffic shaping, censorship resistance (completed 2026-03-06)
 - [x] **Phase 24: Supply Chain & Audit** - SBOM generation, reproducible builds, dependency signing, seccomp sandboxing, tamper-evident logs, data lineage (completed 2026-03-07)
-- [ ] **Phase 25: Security Compiler Passes** - Constant-time verification, contract programming, property-based testing, k-anonymity, synthetic data, AI Act compliance
+- [x] **Phase 25: Security Compiler Passes** - Constant-time verification, contract programming, property-based testing, k-anonymity, synthetic data, AI Act compliance (completed 2026-03-07)
 - [ ] **Phase 26: Stdlib & Package Evolution** - Workspace support, hosted registry, legal propagation, interface files, script runner, fs.watch, io_uring, HTML parsing, ML-DSA, raw sockets
 - [ ] **Phase 27: Language Evolution** - Self-hosting, async runtime, generics codegen, trait system, testing framework, cross-compilation, WebAssembly, macOS
 - [ ] **Phase 28: Research Security** - ZK proof circuits, SGX/TDX enclaves, ARM MTE, CHERI capabilities, homomorphic encryption, MPC, mesh networking
@@ -597,7 +597,7 @@ Phases execute in numeric order: 18 -> 19 -> 20 -> ... -> 46
 | 22. Intelligence Platform | 4/4 | Complete    | 2026-03-06 | - |
 | 23. Stealth & Advanced Networking | 3/3 | Complete    | 2026-03-06 | - |
 | 24. Supply Chain & Audit | 3/3 | Complete    | 2026-03-07 | - |
-| 25. Security Compiler Passes | 2/3 | In Progress|  | - |
+| 25. Security Compiler Passes | 3/3 | Complete   | 2026-03-07 | - |
 | 26. Stdlib & Package Evolution | v0.4 | 0/3 | Not started | - |
 | 27. Language Evolution | v0.4 | 0/5 | Not started | - |
 | 28. Research Security | v0.4 | 0/4 | Not started | - |

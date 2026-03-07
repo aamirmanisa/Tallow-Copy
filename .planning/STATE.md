@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v0.4
 milestone_name: Security Intelligence Platform
 status: completed
-stopped_at: Completed 25-03-PLAN.md
-last_updated: "2026-03-07T01:03:11.403Z"
+stopped_at: Completed 25-02-PLAN.md
+last_updated: "2026-03-07T01:08:44.342Z"
 last_activity: 2026-03-07 -- Phase 25 Plan 03 complete (k-anonymity, synthetic data, AI Act pass)
 progress:
   total_phases: 29
-  completed_phases: 7
+  completed_phases: 8
   total_plans: 22
-  completed_plans: 21
+  completed_plans: 22
   percent: 97
 ---
 
@@ -130,6 +130,8 @@ Phase 25 decisions:
 - Taint analysis tracks secret-typed params through let/var assignments
 - Allowlisted crypto methods (verify, hash, encrypt, etc.) treated as constant-time safe
 - [Phase 25]: k-anonymity uses greedy generalization with full string suppression; AI Act pass follows sandbox_pass annotation validation pattern
+- [Phase 25]: Parser extended for expression annotation args via operator lookahead backtrack
+- [Phase 25]: E13xx error codes for contract pass; property test runner with 100 random trials + shrinking
 
 ### Pending Todos
 
@@ -151,6 +153,6 @@ Phase 24 decisions:
 
 ## Session Continuity
 
-Last session: 2026-03-07T01:03:11.399Z
-Stopped at: Completed 25-03-PLAN.md
+Last session: 2026-03-07T01:08:27.869Z
+Stopped at: Completed 25-02-PLAN.md
 Resume file: None

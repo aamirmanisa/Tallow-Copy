@@ -26,8 +26,8 @@ Requirements for v0.4 release. 325 features across 37 domains. Each maps to road
 ### Security Compiler Passes (SECPASS)
 
 - [x] **SECPASS-01**: Constant-time compiler pass verifies cryptographic code has no secret-dependent branches or memory access patterns
-- [ ] **SECPASS-02**: Contract programming -- `@requires` / `@ensures` / `@invariant` pre/post conditions checked at compile time
-- [ ] **SECPASS-03**: Property-based testing -- `@property fn(x: i32) { assert(...) }` integrated into `nixe test`
+- [x] **SECPASS-02**: Contract programming -- `@requires` / `@ensures` / `@invariant` pre/post conditions checked at compile time
+- [x] **SECPASS-03**: Property-based testing -- `@property fn(x: i32) { assert(...) }` integrated into `nixe test`
 
 ### Advanced Security (ADVSEC)
 
