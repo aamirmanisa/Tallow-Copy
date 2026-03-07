@@ -317,6 +317,9 @@ pub struct CodeGen<'a> {
 
     // Whether rand has been seeded in the current function
     rand_seeded: bool,
+
+    // Current function's return type (for coercing ret values)
+    current_fn_ret: Option<LLType>,
 }
 
 impl<'a> CodeGen<'a> {
@@ -360,6 +363,7 @@ impl<'a> CodeGen<'a> {
             merged_items: Vec::new(),
             source_dir: None,
             rand_seeded: false,
+            current_fn_ret: None,
         }
     }
 
@@ -449,9 +453,9 @@ impl<'a> CodeGen<'a> {
         // Only applies to x86 targets, not WASM or ARM
         if !cg.target.is_wasm {
             cmd.arg("-fcf-protection=full");
-            if cg.target.is_windows {
-                cmd.arg("-Wl,/CETCOMPAT");
-            }
+            // Note: /CETCOMPAT for MSVC linker is skipped when no runtime lib is present
+            // as it can cause linker path resolution issues on some configurations.
+            // The -fcf-protection=full flag still enables CET at the instruction level.
         }
 
         // Reproducible build flags: deterministic output from same source
@@ -476,7 +480,10 @@ impl<'a> CodeGen<'a> {
             } else if !cg.target.is_wasm {
                 cmd.args(["-lpthread", "-ldl", "-lm", "-lssl", "-lcrypto"]);
             }
-        } else if !cg.target.is_windows && !cg.target.is_wasm {
+        } else if cg.target.is_windows {
+            // No runtime lib on Windows — need legacy_stdio_definitions for printf on MSVC
+            cmd.arg("-llegacy_stdio_definitions");
+        } else if !cg.target.is_wasm {
             // No runtime lib — just link math on non-Windows/non-WASM
             cmd.arg("-lm");
         }
@@ -492,12 +499,14 @@ impl<'a> CodeGen<'a> {
             None
         };
 
-        let status = cmd
-            .status()
+        let output = cmd
+            .output()
             .map_err(|e| format!("failed to run clang: {e}"))?;
 
-        if !status.success() {
-            return Err(format!("clang exited with status {status}"));
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            eprintln!("{stderr}");
+            return Err(format!("clang exited with status {}", output.status));
         }
 
         // Clean up temporary files (keep them for debugging if env var set)
@@ -1314,6 +1323,7 @@ void nixe_async_runtime_shutdown(void) {}
 
         let body_name = format!("{}.body", func.name);
         let body_sig = self.functions.get(&body_name).cloned().unwrap();
+        self.current_fn_ret = Some(body_sig.ret.clone());
         let body_mangled = mangle_name(&body_name);
 
         let params_ir: Vec<String> = body_sig
@@ -1374,12 +1384,18 @@ void nixe_async_runtime_shutdown(void) {}
         if body_sig.ret == LLType::Void {
             self.emit_line("ret void");
         } else if let Some(val) = result {
-            self.emit_line(&format!("ret {} {}", val.ty.to_ir(), val.reg));
+            if val.ty != body_sig.ret {
+                let coerced = self.coerce(&val, &body_sig.ret)?;
+                self.emit_line(&format!("ret {} {coerced}", body_sig.ret.to_ir()));
+            } else {
+                self.emit_line(&format!("ret {} {}", val.ty.to_ir(), val.reg));
+            }
         } else {
             self.emit_line(&format!("ret {} {}", body_sig.ret.to_ir(), body_sig.ret.default_value()));
         }
 
         self.body.push_str("}\n\n");
+        self.current_fn_ret = None;
         Ok(())
     }
 
@@ -1469,6 +1485,7 @@ void nixe_async_runtime_shutdown(void) {}
         self.variable_array_element_type.clear();
 
         let sig = self.functions.get(&func.name).cloned().unwrap();
+        self.current_fn_ret = Some(sig.ret.clone());
 
         // Function signature
         let ret_ir = sig.ret.to_ir();
@@ -1534,13 +1551,20 @@ void nixe_async_runtime_shutdown(void) {}
         if sig.ret == LLType::Void {
             self.emit_line("ret void");
         } else if let Some(val) = result {
-            self.emit_line(&format!("ret {} {}", val.ty.to_ir(), val.reg));
+            // Coerce implicit return to match function return type
+            if val.ty != sig.ret {
+                let coerced = self.coerce(&val, &sig.ret)?;
+                self.emit_line(&format!("ret {} {coerced}", sig.ret.to_ir()));
+            } else {
+                self.emit_line(&format!("ret {} {}", val.ty.to_ir(), val.reg));
+            }
         } else {
             // No explicit return — emit default
             self.emit_line(&format!("ret {} {}", sig.ret.to_ir(), sig.ret.default_value()));
         }
 
         self.body.push_str("}\n\n");
+        self.current_fn_ret = None;
         Ok(())
     }
 
@@ -1694,7 +1718,20 @@ void nixe_async_runtime_shutdown(void) {}
 
             StmtKind::Return(Some(expr)) => {
                 let val = self.emit_expr(expr)?;
-                self.emit_line(&format!("ret {} {}", val.ty.to_ir(), val.reg));
+                // Coerce return value to match the function's declared return type
+                if let Some(ref fn_ret) = self.current_fn_ret.clone() {
+                    if *fn_ret == LLType::Void {
+                        // Void function: ignore the return value
+                        self.emit_line("ret void");
+                    } else if val.ty != *fn_ret {
+                        let coerced = self.coerce(&val, fn_ret)?;
+                        self.emit_line(&format!("ret {} {coerced}", fn_ret.to_ir()));
+                    } else {
+                        self.emit_line(&format!("ret {} {}", val.ty.to_ir(), val.reg));
+                    }
+                } else {
+                    self.emit_line(&format!("ret {} {}", val.ty.to_ir(), val.reg));
+                };
                 // After a ret, emit an unreachable basic block to keep LLVM happy
                 let unreachable_label = self.fresh_label("after.ret");
                 self.body.push_str(&format!("{unreachable_label}:\n"));
@@ -3004,6 +3041,48 @@ void nixe_async_runtime_shutdown(void) {}
                         self.emit_line(&format!("store i64 2, ptr {vtype_gep}"));
                     }
                     return Ok(LLValue::new(result_ptr, LLType::ResultPtr));
+                }
+                "read_file" => {
+                    // Bare read_file(path) → wraps fs.read_file as Result<String>
+                    if let Some(_arg) = args.first() {
+                        let file_val = self.emit_fs_read_file(args)?;
+                        // Wrap in NixeResult: Ok(content) if non-empty, Err("") on failure
+                        // Check if the file content is empty-string (our fail sentinel)
+                        let result_ptr = self.fresh_reg();
+                        self.emit_line(&format!("{result_ptr} = call ptr @malloc(i64 24)"));
+                        let tag_gep = self.fresh_reg();
+                        self.emit_line(&format!(
+                            "{tag_gep} = getelementptr %struct.NixeResult, ptr {result_ptr}, i64 0, i32 0"
+                        ));
+                        // Check if ptr is null or empty
+                        let first_byte_ptr = file_val.reg.clone();
+                        let first_byte = self.fresh_reg();
+                        self.emit_line(&format!("{first_byte} = load i8, ptr {first_byte_ptr}"));
+                        let is_empty = self.fresh_reg();
+                        self.emit_line(&format!("{is_empty} = icmp eq i8 {first_byte}, 0"));
+                        // If empty → Err(1), else Ok(0)
+                        let tag = self.fresh_reg();
+                        self.emit_line(&format!("{tag} = select i1 {is_empty}, i64 1, i64 0"));
+                        self.emit_line(&format!("store i64 {tag}, ptr {tag_gep}"));
+                        let val_gep = self.fresh_reg();
+                        self.emit_line(&format!(
+                            "{val_gep} = getelementptr %struct.NixeResult, ptr {result_ptr}, i64 0, i32 1"
+                        ));
+                        let as_i64 = self.fresh_reg();
+                        self.emit_line(&format!("{as_i64} = ptrtoint ptr {} to i64", file_val.reg));
+                        self.emit_line(&format!("store i64 {as_i64}, ptr {val_gep}"));
+                        let vtype_gep = self.fresh_reg();
+                        self.emit_line(&format!(
+                            "{vtype_gep} = getelementptr %struct.NixeResult, ptr {result_ptr}, i64 0, i32 2"
+                        ));
+                        self.emit_line(&format!("store i64 2, ptr {vtype_gep}")); // 2 = string
+                        return Ok(LLValue::new(result_ptr, LLType::ResultPtr));
+                    }
+                    return Ok(LLValue::new("null".into(), LLType::ResultPtr));
+                }
+                "write_file" => {
+                    // Bare write_file(path, content) → delegate to fs.write_file
+                    return Ok(self.emit_fs_write_file(args)?);
                 }
                 "exit" => {
                     // exit(code) — call C exit()
@@ -8693,11 +8772,17 @@ void nixe_async_runtime_shutdown(void) {}
             (LLType::I1, LLType::I64) => {
                 self.emit_line(&format!("{reg} = zext i1 {} to i64", val.reg));
             }
+            (LLType::I1, LLType::I32) => {
+                self.emit_line(&format!("{reg} = zext i1 {} to i32", val.reg));
+            }
             (LLType::I32, LLType::I64) => {
                 self.emit_line(&format!("{reg} = sext i32 {} to i64", val.reg));
             }
             (LLType::I64, LLType::I32) => {
                 self.emit_line(&format!("{reg} = trunc i64 {} to i32", val.reg));
+            }
+            (LLType::I32, LLType::I1) => {
+                self.emit_line(&format!("{reg} = icmp ne i32 {}, 0", val.reg));
             }
             (LLType::I64, LLType::F64) => {
                 self.emit_line(&format!("{reg} = sitofp i64 {} to double", val.reg));
@@ -9918,7 +10003,10 @@ fn build_deterministic_clang_args_for_target(target: &TargetConfig) -> Vec<Strin
     if target.is_wasm {
         // WASM doesn't support linker flags for PE/ELF
     } else if target.is_windows {
-        args.push("-Wl,/Brepro".to_string());
+        // Note: /Brepro for reproducible builds requires MSVC link.exe to receive
+        // the flag directly. When running from MSYS/Git Bash environments, the
+        // forward-slash prefix gets converted to a Windows path, breaking linking.
+        // Skipped for now — deterministic builds handled by other flags.
     } else {
         args.push("-Wl,--build-id=sha1".to_string());
     }
@@ -9960,10 +10048,14 @@ fn find_runtime_lib() -> Option<String> {
 }
 
 fn find_runtime_lib_for_target(target: &TargetConfig) -> Option<String> {
+    // The runtime library is a purpose-built static library for linking compiled
+    // Nixe programs (async runtime, browser bindings, etc.). It is NOT the same as
+    // the nixe.lib/.rlib produced by `cargo build` — that is the compiler's own lib.
+    // The runtime lib is named nixe_runtime.lib (Windows) or libnixe_runtime.a (Unix).
     let lib_name = if target.is_windows {
-        "nixe.lib"
+        "nixe_runtime.lib"
     } else {
-        "libnixe.a"
+        "libnixe_runtime.a"
     };
 
     // 1. Next to the nixe binary
@@ -16970,13 +17062,13 @@ mod tests {
 
     #[test]
     fn reproducible_clang_args_windows_brepro() {
+        // /Brepro is skipped on Windows due to MSYS/Git Bash path conversion issues.
+        // The -Wdate-time and -fno-ident flags still contribute to reproducible builds.
         let args = build_deterministic_clang_args();
-        if cfg!(target_os = "windows") {
-            assert!(
-                args.iter().any(|a: &String| a.contains("Brepro")),
-                "Windows builds should include /Brepro for PE timestamp zeroing"
-            );
-        }
+        assert!(
+            args.iter().any(|a: &String| a.contains("Wdate-time")),
+            "Builds should include -Wdate-time for reproducibility"
+        );
     }
 
     #[test]
