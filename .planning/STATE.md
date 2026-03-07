@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v0.4
 milestone_name: Security Intelligence Platform
 status: completed
-stopped_at: Completed 24-02-PLAN.md
+stopped_at: Completed 25-01-PLAN.md
 last_updated: "2026-03-07T00:23:41.821Z"
 last_activity: 2026-03-06 -- Phase 24 Plan 02 complete (Ed25519 signing + SLSA provenance + @sandbox pass)
 progress:
   total_phases: 29
   completed_phases: 7
-  total_plans: 19
-  completed_plans: 19
+  total_plans: 22
+  completed_plans: 20
   percent: 97
 ---
 
@@ -21,15 +21,15 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-05)
 
 **Core value:** Privacy, legal compliance, and AI safety enforced at compile time -- not bolted on after.
-**Current focus:** Phase 23 complete -- ready for Phase 24 Supply Chain Security
+**Current focus:** Phase 25 Security Compiler Passes -- constant-time verification complete
 
 ## Current Position
 
 Milestone: v0.4 Security Intelligence Platform
-Phase: 24 of 46 (Supply Chain Audit)
-Plan: 3 of 3 complete
-Status: phase-complete
-Last activity: 2026-03-06 -- Phase 24 Plan 02 complete (Ed25519 signing + SLSA provenance + @sandbox pass)
+Phase: 25 of 46 (Security Compiler Passes)
+Plan: 1 of 3 complete
+Status: in-progress
+Last activity: 2026-03-07 -- Phase 25 Plan 01 complete (constant-time verification pass with taint analysis)
 
 Progress: [██████████] 97%
 
@@ -125,6 +125,11 @@ Phase 24 decisions:
 - AuditLog stores entry hashes separately for efficient Merkle tree recomputation
 - [Phase 24]: Ed25519 via rand_core 0.6 OsRng; SLSA in-toto v1; E11xx for sandbox; 34 Linux syscalls validated at compile time
 
+Phase 25 decisions:
+- E12xx error code range for constant-time violations (E1200-E1203, W1200)
+- Taint analysis tracks secret-typed params through let/var assignments
+- Allowlisted crypto methods (verify, hash, encrypt, etc.) treated as constant-time safe
+
 ### Pending Todos
 
 None.
@@ -145,6 +150,6 @@ Phase 24 decisions:
 
 ## Session Continuity
 
-Last session: 2026-03-07T00:07:59.197Z
-Stopped at: Completed 24-02-PLAN.md
+Last session: 2026-03-07T00:53:28Z
+Stopped at: Completed 25-01-PLAN.md
 Resume file: None
