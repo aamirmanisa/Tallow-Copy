@@ -121,6 +121,7 @@ pub struct LegalPass<'a> {
     env: &'a TypeEnv,
     pub diags: Diagnostics,
     pub browser_audit_entries: Vec<BrowserAuditEntry>,
+    composed_legal: Option<crate::pkg::legal_propagation::ComposedLegal>,
 }
 
 impl<'a> LegalPass<'a> {
@@ -130,7 +131,15 @@ impl<'a> LegalPass<'a> {
             env,
             diags: Diagnostics::new(),
             browser_audit_entries: Vec::new(),
+            composed_legal: None,
         }
+    }
+
+    /// Set composed legal metadata from transitive dependencies.
+    /// When set, each @legal-annotated function is additionally validated
+    /// against these composed constraints.
+    pub fn set_composed_legal(&mut self, composed: crate::pkg::legal_propagation::ComposedLegal) {
+        self.composed_legal = Some(composed);
     }
 
     /// Run the legal pass. Returns diagnostics and browser audit entries.
@@ -312,7 +321,39 @@ impl<'a> LegalPass<'a> {
             }
         }
 
-        // ── Rule 9: Browser save operations require retain_for ───────────
+        // ── Rule 9a: Composed legal validation (dependency propagation) ──
+        if let Some(ref composed) = self.composed_legal {
+            let consumer_personal_data = info.personal_data == Some(true);
+            let consumer_jurisdictions: std::collections::HashSet<String> = std::collections::HashSet::new();
+            let consumer_consent_ref = info.consent_ref.is_some();
+
+            let violations = crate::pkg::legal_propagation::validate_consumer_legal(
+                info.basis.as_deref(),
+                consumer_personal_data,
+                &consumer_jurisdictions,
+                consumer_consent_ref,
+                composed,
+            );
+
+            for v in violations {
+                let code: &'static str = match v.code.as_str() {
+                    "E0112" => "E0112",
+                    "E0113" => "E0113",
+                    "E0114" => "E0114",
+                    _ => "E0112",
+                };
+                self.diags.push(
+                    Diagnostic::error(
+                        code,
+                        format!("@legal on `{}`: {}", f.name, v.message),
+                        info.span,
+                    )
+                    .with_help("ensure your @legal annotation satisfies all transitive dependency requirements"),
+                );
+            }
+        }
+
+        // ── Rule 9b: Browser save operations require retain_for ──────────
         if Self::has_browser_save_ops(&f.body) && !info.retain_for {
             self.diags.push(
                 Diagnostic::error(
