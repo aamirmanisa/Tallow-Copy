@@ -100,6 +100,9 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
             "OnionAddr" => net::dispatch_method(object, method, args),
             "TrafficShape" => net::dispatch_method(object, method, args),
             "Transport" => net::dispatch_method(object, method, args),
+            "TcpServer" => net::dispatch_method(object, method, args),
+            "UdpServer" => net::dispatch_method(object, method, args),
+            "TcpConnection" => net::dispatch_method(object, method, args),
             _ => None,
         }
     } else {
@@ -148,7 +151,7 @@ mod tests {
             // time.sleep/parse/format are now implemented (Phase 12-03)
             // crypto.hash, encrypt now implemented (Phase 13-02)
             ("net", "connect"),
-            ("net", "listen"),
+            // ("net", "listen"), -- now implemented (Phase 26-03)
             ("http", "server"),
             // json.to_string is now implemented (Phase 12-04)
         ];
