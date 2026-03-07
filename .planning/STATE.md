@@ -2,15 +2,15 @@
 gsd_state_version: 1.0
 milestone: v0.4
 milestone_name: Security Intelligence Platform
-status: completed
-stopped_at: Completed 26-03-PLAN.md
-last_updated: "2026-03-07T02:32:02.423Z"
-last_activity: 2026-03-07 -- Phase 26 Plan 03 complete (fs.watch, HTML parsing, ML-DSA signatures, TCP/UDP servers)
+status: in-progress
+stopped_at: Completed 27-03-PLAN.md
+last_updated: "2026-03-07T03:41:03.954Z"
+last_activity: "2026-03-07 -- Phase 27 Plan 03 complete (test framework: lifecycle hooks, assert_ok/err, coverage)"
 progress:
   total_phases: 29
   completed_phases: 9
-  total_plans: 25
-  completed_plans: 25
+  total_plans: 30
+  completed_plans: 26
   percent: 97
 ---
 
@@ -26,10 +26,10 @@ See: .planning/PROJECT.md (updated 2026-03-05)
 ## Current Position
 
 Milestone: v0.4 Security Intelligence Platform
-Phase: 26 of 46 (Stdlib Package Evolution)
-Plan: 3 of 3 complete
-Status: phase-complete
-Last activity: 2026-03-07 -- Phase 26 Plan 03 complete (fs.watch, HTML parsing, ML-DSA signatures, TCP/UDP servers)
+Phase: 27 of 46 (Language Evolution)
+Plan: 3 of 4 complete
+Status: in-progress
+Last activity: 2026-03-07 -- Phase 27 Plan 03 complete (test framework: lifecycle hooks, assert_ok/err, coverage)
 
 Progress: [██████████] 97%
 
@@ -139,6 +139,8 @@ Phase 26 decisions:
 - .nxi interface files use semicolon-terminated fn signatures (not full Nixe syntax)
 - Script runner uses hash-based temp dir naming for caching across runs
 - [Phase 26]: ml-dsa 0.0.4 stable (not 0.3 planned); scraper 0.22; lazy HTML re-parse pattern; io_uring sync fallback; TCP/UDP global registry pattern
+- [Phase 27]: Coverage tracking uses HashMap<String, u64> in Interpreter (function-level, not line-level)
+- [Phase 27]: Lifecycle hooks use name-convention discovery (before_all/after_all/before_each/after_each)
 
 ### Pending Todos
 
@@ -166,6 +168,6 @@ Phase 24 decisions:
 
 ## Session Continuity
 
-Last session: 2026-03-07T02:21:16.029Z
-Stopped at: Completed 26-03-PLAN.md
+Last session: 2026-03-07T03:41:03.942Z
+Stopped at: Completed 27-03-PLAN.md
 Resume file: None

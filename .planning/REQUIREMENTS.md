@@ -112,7 +112,7 @@ Requirements for v0.4 release. 325 features across 37 domains. Each maps to road
 - [ ] **LANG-05**: Async runtime -- `async/await` with io_uring (Linux) or IOCP (Windows) backend
 - [ ] **LANG-06**: Generics in codegen -- LLVM monomorphization for generic function/struct compilation
 - [ ] **LANG-07**: Trait system -- interfaces/protocols for polymorphism with compile-time dispatch
-- [ ] **LANG-08**: Testing framework -- `nixe test` runs `.nx` test files with assertions, setup/teardown, and coverage
+- [x] **LANG-08**: Testing framework -- `nixe test` runs `.nx` test files with assertions, setup/teardown, and coverage
 
 ### Post-Quantum Cryptography Extended (PQC)
 
