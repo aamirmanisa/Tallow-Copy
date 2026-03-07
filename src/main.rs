@@ -10,6 +10,7 @@ use nixe::codegen::CodeGen;
 use nixe::consent_pass::ConsentPass;
 use nixe::consttime_pass::ConstTimePass;
 use nixe::constitution_pass::ConstitutionPass;
+use nixe::contract_pass::ContractPass;
 use nixe::dp_pass::DPBudgetPass;
 use nixe::erasure_pass::ErasurePass;
 use nixe::interp::Interpreter;
@@ -433,7 +434,10 @@ fn real_main() -> anyhow::Result<()> {
             // ── Phase 15: Constant-Time Pass ──────────────────────────
             let consttime_diags = ConstTimePass::new(&program, &env).check();
 
-            // ── Phase 16: AI Act Pass ───────────────────────────────
+            // ── Phase 16: Contract Pass ──────────────────────────────
+            let contract_diags = ContractPass::new(&program, &env).check();
+
+            // ── Phase 17: AI Act Pass ───────────────────────────────
             let ai_act_diags = AiActPass::new(&program).check();
 
             // ── Collect all diagnostics ──────────────────────────────
@@ -481,6 +485,9 @@ fn real_main() -> anyhow::Result<()> {
                 all_diags.push(d);
             }
             for d in consttime_diags.items {
+                all_diags.push(d);
+            }
+            for d in contract_diags.items {
                 all_diags.push(d);
             }
             for d in ai_act_diags.items {
@@ -2466,8 +2473,23 @@ fn run_tests(path: &PathBuf, filter: Option<&str>) -> anyhow::Result<()> {
             None
         }).collect();
 
-        if test_fns.is_empty() {
-            // Also run main() as a test if no test functions found
+        // Discover @property functions
+        let prop_fns_early: Vec<&nixe::ast::FnDecl> = program.items.iter().filter_map(|item| {
+            if let nixe::ast::Item::Fn(f) = item {
+                if f.annotations.iter().any(|a| a.name == "property") {
+                    if let Some(filter_str) = filter {
+                        if !f.name.contains(filter_str) {
+                            return None;
+                        }
+                    }
+                    return Some(f);
+                }
+            }
+            None
+        }).collect();
+
+        if test_fns.is_empty() && prop_fns_early.is_empty() {
+            // Also run main() as a test if no test or property functions found
             let has_main = program.items.iter().any(|item| {
                 matches!(item, nixe::ast::Item::Fn(f) if f.name == "main")
             });
@@ -2516,21 +2538,7 @@ fn run_tests(path: &PathBuf, filter: Option<&str>) -> anyhow::Result<()> {
         }
 
         // ── Property-based tests ────────────────────────────────────────
-        let prop_fns: Vec<&nixe::ast::FnDecl> = program.items.iter().filter_map(|item| {
-            if let nixe::ast::Item::Fn(f) = item {
-                if f.annotations.iter().any(|a| a.name == "property") {
-                    if let Some(filter_str) = filter {
-                        if !f.name.contains(filter_str) {
-                            return None;
-                        }
-                    }
-                    return Some(f);
-                }
-            }
-            None
-        }).collect();
-
-        for prop_fn in &prop_fns {
+        for prop_fn in &prop_fns_early {
             let prop_name = format!("{filename}::{}", prop_fn.name);
             let num_trials = 100u32;
             let mut prop_failed = false;

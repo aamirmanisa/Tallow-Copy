@@ -169,8 +169,29 @@ impl Parser {
 
         let name = self.expect_ident()?;
 
-        // If no colon follows, treat as positional ident value
+        // If no colon follows, treat as positional value
         if !self.eat(TokenKind::Colon) {
+            // Check if followed by an expression operator (e.g., `n > 0`, `a + b == c`)
+            // If so, backtrack and parse as full expression for contract annotations
+            let is_expr_continuation = matches!(
+                self.peek_kind(),
+                TokenKind::Plus | TokenKind::Minus | TokenKind::Star | TokenKind::Slash
+                | TokenKind::Percent | TokenKind::Gt | TokenKind::Lt
+                | TokenKind::GtEq | TokenKind::LtEq
+                | TokenKind::EqEq | TokenKind::BangEq
+                | TokenKind::AmpAmp | TokenKind::PipePipe | TokenKind::Dot
+                | TokenKind::LParen
+            );
+            if is_expr_continuation {
+                // Backtrack: restore position to before ident, then parse full expression
+                self.pos -= 1;
+                let value = self.parse_expr()?;
+                return Ok(AnnotationArg {
+                    name: String::new(),
+                    value,
+                    span: Span::new(start.start, self.prev_span().end),
+                });
+            }
             let value = Expr::new(
                 ExprKind::Ident(name.clone()),
                 Span::new(start.start, self.prev_span().end),
