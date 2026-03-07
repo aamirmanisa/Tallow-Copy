@@ -266,6 +266,12 @@ pub struct CodeGen<'a> {
     // Enum layouts: name → variant list (discriminant index)
     enum_variants: HashMap<String, Vec<String>>,
 
+    // Enum variant field info: enum_name → [(variant_name, [field_name, ...])]
+    enum_variant_fields: HashMap<String, Vec<(String, Vec<String>)>>,
+
+    // Max payload size per enum (number of i64 slots for the largest variant)
+    enum_max_payload: HashMap<String, usize>,
+
     // Variable → struct type name tracking (for instance method dispatch)
     variable_struct_types: HashMap<String, String>,
 
@@ -322,6 +328,8 @@ impl<'a> CodeGen<'a> {
             struct_layouts: BTreeMap::new(),
             constants: HashMap::new(),
             enum_variants: HashMap::new(),
+            enum_variant_fields: HashMap::new(),
+            enum_max_payload: HashMap::new(),
             variable_struct_types: HashMap::new(),
             variable_is_array: HashMap::new(),
             variable_array_element_type: HashMap::new(),
@@ -805,7 +813,15 @@ void nixe_async_runtime_shutdown(void) {}
         for item in &self.program.items {
             if let Item::Enum(e) = item {
                 let variants: Vec<String> = e.variants.iter().map(|v| v.name.clone()).collect();
+                let variant_fields: Vec<(String, Vec<String>)> = e.variants.iter().map(|v| {
+                    (v.name.clone(), v.fields.iter().map(|f| f.name.clone()).collect())
+                }).collect();
+                let max_payload = e.variants.iter().map(|v| v.fields.len()).max().unwrap_or(0);
                 self.enum_variants.insert(e.name.clone(), variants);
+                self.enum_variant_fields.insert(e.name.clone(), variant_fields);
+                if max_payload > 0 {
+                    self.enum_max_payload.insert(e.name.clone(), max_payload);
+                }
             }
         }
     }
@@ -1973,6 +1989,58 @@ void nixe_async_runtime_shutdown(void) {}
                             }
                         }
                     }
+                } else if let Pattern::Variant { name: variant_name, fields } = pattern.as_ref() {
+                    // Enum data variant if-let: check discriminant, extract payload
+                    let target_disc = self.enum_variants.values()
+                        .find_map(|variants| variants.iter().position(|v| v == variant_name))
+                        .unwrap_or(0) as i64;
+
+                    // Load discriminant from tagged struct ptr
+                    let disc_gep = self.fresh_reg();
+                    self.emit_line(&format!(
+                        "{disc_gep} = getelementptr i64, ptr {}, i64 0",
+                        val.reg
+                    ));
+                    let disc_val = self.fresh_reg();
+                    self.emit_line(&format!("{disc_val} = load i64, ptr {disc_gep}"));
+                    let cmp = self.fresh_reg();
+                    self.emit_line(&format!("{cmp} = icmp eq i64 {disc_val}, {target_disc}"));
+                    self.emit_line(&format!(
+                        "br i1 {cmp}, label %{then_label}, label %{else_label}"
+                    ));
+
+                    // Then block: extract payload bindings
+                    self.body.push_str(&format!("{then_label}:\n"));
+
+                    let variant_field_names: Vec<String> = self.enum_variant_fields.values()
+                        .flat_map(|vf| vf.iter())
+                        .find(|(vn, _)| vn == variant_name)
+                        .map(|(_, f)| f.clone())
+                        .unwrap_or_default();
+
+                    for (fi, field) in fields.iter().enumerate() {
+                        let bind_name = match &field.pattern {
+                            Pattern::Ident(n) => Some(n.clone()),
+                            _ => field.name.clone(),
+                        };
+                        if let Some(bname) = bind_name {
+                            if bname != "_" && fi < variant_field_names.len() {
+                                let payload_gep = self.fresh_reg();
+                                self.emit_line(&format!(
+                                    "{payload_gep} = getelementptr i64, ptr {}, i64 {}",
+                                    val.reg, fi + 1
+                                ));
+                                let payload_val = self.fresh_reg();
+                                self.emit_line(&format!("{payload_val} = load i64, ptr {payload_gep}"));
+                                let as_ptr = self.fresh_reg();
+                                self.emit_line(&format!("{as_ptr} = inttoptr i64 {payload_val} to ptr"));
+                                let alloca = self.fresh_reg();
+                                self.emit_line(&format!("{alloca} = alloca ptr"));
+                                self.emit_line(&format!("store ptr {as_ptr}, ptr {alloca}"));
+                                self.variables.insert(bname, (alloca, LLType::I8Ptr));
+                            }
+                        }
+                    }
                 } else {
                     let cond_i1 = self.coerce_to_i1(&val)?;
                     self.emit_line(&format!(
@@ -2964,10 +3032,44 @@ void nixe_async_runtime_shutdown(void) {}
                 }
             }
 
-            // Enum variant construction: Color.Red → discriminant
+            // Enum variant construction: Color.Red → discriminant or tagged struct
             if let Some(variants) = self.enum_variants.get(name).cloned() {
                 if let Some(idx) = variants.iter().position(|v| v == method) {
-                    return Ok(LLValue::new(format!("{idx}"), LLType::I64));
+                    // Check if this enum has ANY data variants (tagged union)
+                    let max_payload = self.enum_max_payload.get(name).copied().unwrap_or(0);
+
+                    if max_payload > 0 {
+                        // Tagged union: allocate { i64 discriminant, i64 payload0, ..., i64 payload_max }
+                        let size = (1 + max_payload) * 8;
+                        let ptr = self.fresh_reg();
+                        self.emit_line(&format!("{ptr} = call ptr @malloc(i64 {size})"));
+                        // Store discriminant at offset 0
+                        self.emit_line(&format!("store i64 {idx}, ptr {ptr}"));
+
+                        // Check if THIS variant has fields, and store payload
+                        let this_variant_field_count = self.enum_variant_fields.get(name)
+                            .and_then(|vf| vf.iter().find(|(n, _)| n == method))
+                            .map(|(_, f)| f.len())
+                            .unwrap_or(0);
+
+                        if this_variant_field_count > 0 {
+                            for (i, arg) in args.iter().enumerate() {
+                                if i >= this_variant_field_count { break; }
+                                let val = self.emit_expr(&arg.value)?;
+                                let as_i64 = self.coerce_to_i64(&val)?;
+                                let field_gep = self.fresh_reg();
+                                self.emit_line(&format!(
+                                    "{field_gep} = getelementptr i64, ptr {ptr}, i64 {}",
+                                    i + 1
+                                ));
+                                self.emit_line(&format!("store i64 {as_i64}, ptr {field_gep}"));
+                            }
+                        }
+                        return Ok(LLValue::new(ptr, LLType::I8Ptr));
+                    } else {
+                        // No data variants anywhere — keep simple i64 discriminant
+                        return Ok(LLValue::new(format!("{idx}"), LLType::I64));
+                    }
                 }
             }
         }
@@ -3945,6 +4047,27 @@ void nixe_async_runtime_shutdown(void) {}
             return self.emit_result_match(&subj, arms);
         }
 
+        // Check if this is a tagged union enum match (I8Ptr from enum with data variants)
+        if subj.ty == LLType::I8Ptr {
+            let is_enum_match = arms.iter().any(|arm| {
+                match &arm.pattern {
+                    Pattern::Variant { name, .. } => {
+                        // Check if variant name matches any known enum variant (not Ok/Err)
+                        name != "Ok" && name != "Err" && self.enum_variants.values()
+                            .any(|variants| variants.contains(name))
+                    }
+                    Pattern::Ident(name) => {
+                        self.enum_variants.values()
+                            .any(|variants| variants.contains(name))
+                    }
+                    _ => false,
+                }
+            });
+            if is_enum_match {
+                return self.emit_enum_data_match(&subj, arms);
+            }
+        }
+
         // For integer switch, use LLVM switch instruction
         if subj.ty == LLType::I64 || subj.ty == LLType::I1 {
             let subj_i64 = self.coerce_to_i64(&subj)?;
@@ -4069,6 +4192,160 @@ void nixe_async_runtime_shutdown(void) {}
             let ty = &first.0.ty;
             let mut phi_args: Vec<String> = Vec::new();
             // Add entry for the default fallthrough block (if no wildcard arm)
+            if !has_default_arm {
+                phi_args.push(format!("[ {}, %{default_fallthrough} ]", ty.default_value()));
+            }
+            for (val, label) in &results {
+                let coerced = if val.ty != *ty {
+                    self.coerce(val, ty)?
+                } else {
+                    val.reg.clone()
+                };
+                phi_args.push(format!("[ {coerced}, %{label} ]"));
+            }
+            self.emit_line(&format!(
+                "{phi} = phi {} {}",
+                ty.to_ir(),
+                phi_args.join(", ")
+            ));
+            Ok(LLValue::new(phi, ty.clone()))
+        } else {
+            Ok(LLValue::new("0".into(), LLType::I64))
+        }
+    }
+
+    /// Emit match on a tagged union enum (data variants).
+    /// Subject is a ptr to { i64 discriminant, i64 payload0, i64 payload1, ... }
+    fn emit_enum_data_match(&mut self, subject: &LLValue, arms: &[MatchArm]) -> Result<LLValue, String> {
+        let merge_label = self.fresh_label("enum.merge");
+
+        // Load discriminant from the tagged struct (offset 0)
+        let disc_ptr = self.fresh_reg();
+        self.emit_line(&format!(
+            "{disc_ptr} = getelementptr i64, ptr {}, i64 0",
+            subject.reg
+        ));
+        let disc = self.fresh_reg();
+        self.emit_line(&format!("{disc} = load i64, ptr {disc_ptr}"));
+
+        // Generate labels for each arm
+        let mut case_labels = Vec::new();
+        let mut default_label = None;
+        for (i, arm) in arms.iter().enumerate() {
+            let label = self.fresh_label(&format!("enum.arm.{i}"));
+            let is_default = match &arm.pattern {
+                Pattern::Wildcard => true,
+                Pattern::Ident(name) => {
+                    let is_enum_variant = self.enum_variants.values()
+                        .any(|variants| variants.contains(name));
+                    !is_enum_variant
+                }
+                _ => false,
+            };
+            if is_default && default_label.is_none() {
+                default_label = Some(label.clone());
+            }
+            case_labels.push(label);
+        }
+
+        let default_fallthrough = self.fresh_label("enum.default");
+        let default = default_label.clone().unwrap_or_else(|| default_fallthrough.clone());
+
+        // Build switch instruction on discriminant
+        let mut switch = format!("switch i64 {disc}, label %{default} [\n");
+        for (i, arm) in arms.iter().enumerate() {
+            match &arm.pattern {
+                Pattern::Variant { name, .. } => {
+                    for (_enum_name, variants) in &self.enum_variants {
+                        if let Some(idx) = variants.iter().position(|v| v == name) {
+                            switch.push_str(&format!("    i64 {idx}, label %{}\n", case_labels[i]));
+                            break;
+                        }
+                    }
+                }
+                Pattern::Ident(name) => {
+                    let mut found = false;
+                    for (_enum_name, variants) in &self.enum_variants {
+                        if let Some(idx) = variants.iter().position(|v| v == name) {
+                            switch.push_str(&format!("    i64 {idx}, label %{}\n", case_labels[i]));
+                            found = true;
+                            break;
+                        }
+                    }
+                    let _ = found;
+                }
+                _ => {}
+            }
+        }
+        switch.push_str("  ]");
+        self.emit_line(&switch);
+
+        // Emit default fallthrough block
+        let has_default_arm = default_label.is_some();
+        if !has_default_arm {
+            self.body.push_str(&format!("{default_fallthrough}:\n"));
+            self.emit_line(&format!("br label %{merge_label}"));
+        }
+
+        // Emit each arm body
+        let mut results = Vec::new();
+        for (i, arm) in arms.iter().enumerate() {
+            self.body.push_str(&format!("{}:\n", case_labels[i]));
+
+            // Extract payload bindings for Variant patterns with fields
+            match &arm.pattern {
+                Pattern::Variant { name, fields } => {
+                    let variant_field_names: Vec<String> = self.enum_variant_fields.values()
+                        .flat_map(|vf| vf.iter())
+                        .find(|(vn, _)| vn == name)
+                        .map(|(_, f)| f.clone())
+                        .unwrap_or_default();
+
+                    for (fi, field) in fields.iter().enumerate() {
+                        let bind_name = match &field.pattern {
+                            Pattern::Ident(n) => Some(n.clone()),
+                            _ => field.name.clone(),
+                        };
+                        if let Some(bname) = bind_name {
+                            if bname != "_" && fi < variant_field_names.len() {
+                                let payload_gep = self.fresh_reg();
+                                self.emit_line(&format!(
+                                    "{payload_gep} = getelementptr i64, ptr {}, i64 {}",
+                                    subject.reg, fi + 1
+                                ));
+                                let payload_val = self.fresh_reg();
+                                self.emit_line(&format!("{payload_val} = load i64, ptr {payload_gep}"));
+                                let as_ptr = self.fresh_reg();
+                                self.emit_line(&format!("{as_ptr} = inttoptr i64 {payload_val} to ptr"));
+                                let alloca = self.fresh_reg();
+                                self.emit_line(&format!("{alloca} = alloca ptr"));
+                                self.emit_line(&format!("store ptr {as_ptr}, ptr {alloca}"));
+                                self.variables.insert(bname, (alloca, LLType::I8Ptr));
+                            }
+                        }
+                    }
+                }
+                Pattern::Ident(name) if !name.starts_with(|c: char| c.is_uppercase()) && name != "_" => {
+                    let alloca = self.fresh_reg();
+                    self.emit_line(&format!("{alloca} = alloca i64"));
+                    self.emit_line(&format!("store i64 {disc}, ptr {alloca}"));
+                    self.variables.insert(name.clone(), (alloca, LLType::I64));
+                }
+                _ => {}
+            }
+
+            let val = self.emit_expr(&arm.body)?;
+            let exit_label = self.current_label();
+            self.emit_line(&format!("br label %{merge_label}"));
+            results.push((val, exit_label));
+        }
+
+        self.body.push_str(&format!("{merge_label}:\n"));
+
+        if let Some(first) = results.first() {
+            let phi = self.fresh_reg();
+            let ty = &first.0.ty;
+            let mut phi_args: Vec<String> = Vec::new();
             if !has_default_arm {
                 phi_args.push(format!("[ {}, %{default_fallthrough} ]", ty.default_value()));
             }
@@ -14391,5 +14668,214 @@ fn main() {
         assert!(ir.contains("icmp eq i64"), "should compare discriminant, IR:\n{ir}");
         // Should extract payload via GEP offset 1
         assert!(ir.contains("getelementptr i64, ptr"), "should GEP for payload in if-let, IR:\n{ir}");
+    }
+
+    // ── Array Method Codegen Tests (Task 2) ──────────────────────────────
+
+    #[test]
+    fn codegen_array_first_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [1, 2, 3]
+                let f = arr.first()
+                print(f)
+            }
+        "#);
+        assert!(ir.contains("getelementptr i64") && ir.contains("load i64"),
+            "should GEP and load for first()");
+    }
+
+    #[test]
+    fn codegen_array_last_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [1, 2, 3]
+                let l = arr.last()
+                print(l)
+            }
+        "#);
+        assert!(ir.contains("getelementptr i64") && ir.contains("load i64"),
+            "should GEP and load for last()");
+    }
+
+    #[test]
+    fn codegen_array_is_empty_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [1, 2, 3]
+                let e = arr.is_empty()
+                print(e)
+            }
+        "#);
+        assert!(ir.contains("icmp eq i64"), "should compare length to 0 for is_empty()");
+    }
+
+    #[test]
+    fn codegen_array_contains_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [1, 2, 3]
+                let c = arr.contains(2)
+                print(c)
+            }
+        "#);
+        assert!(ir.contains("contains.cond") || ir.contains("arrcontains"),
+            "should have contains loop label, IR:\n{ir}");
+    }
+
+    #[test]
+    fn codegen_array_index_of_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [1, 2, 3]
+                let i = arr.index_of(2)
+                print(i)
+            }
+        "#);
+        assert!(ir.contains("indexof.cond") || ir.contains("indexOf"),
+            "should have index_of loop label, IR:\n{ir}");
+    }
+
+    #[test]
+    fn codegen_array_min_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [3, 1, 2]
+                let m = arr.min()
+                print(m)
+            }
+        "#);
+        assert!(ir.contains("arrmin.cond") || ir.contains("arr_min"),
+            "should have min loop label, IR:\n{ir}");
+    }
+
+    #[test]
+    fn codegen_array_max_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [3, 1, 2]
+                let m = arr.max()
+                print(m)
+            }
+        "#);
+        assert!(ir.contains("arrmax.cond") || ir.contains("arr_max"),
+            "should have max loop label, IR:\n{ir}");
+    }
+
+    #[test]
+    fn codegen_array_take_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [1, 2, 3, 4, 5]
+                let t = arr.take(3)
+            }
+        "#);
+        assert!(ir.contains("@malloc"), "should malloc for take result");
+        assert!(ir.contains("take.cond") || ir.contains("arrtake"),
+            "should have take label, IR:\n{ir}");
+    }
+
+    #[test]
+    fn codegen_array_skip_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [1, 2, 3, 4, 5]
+                let s = arr.skip(2)
+            }
+        "#);
+        assert!(ir.contains("@malloc"), "should malloc for skip result");
+        assert!(ir.contains("skip.cond") || ir.contains("arrskip"),
+            "should have skip label, IR:\n{ir}");
+    }
+
+    #[test]
+    fn codegen_array_slice_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [1, 2, 3, 4, 5]
+                let s = arr.slice(1, 3)
+            }
+        "#);
+        assert!(ir.contains("@malloc"), "should malloc for slice result");
+        assert!(ir.contains("arrslice.cond") || ir.contains("slice.loop"),
+            "should have slice loop label, IR:\n{ir}");
+    }
+
+    #[test]
+    fn codegen_array_find_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [1, 2, 3]
+                let f = arr.find({ x -> x > 1 })
+                print(f)
+            }
+        "#);
+        assert!(ir.contains("find.cond") || ir.contains("arrfind"),
+            "should have find loop label, IR:\n{ir}");
+    }
+
+    #[test]
+    fn codegen_array_any_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [1, 2, 3]
+                let a = arr.any({ x -> x > 2 })
+                print(a)
+            }
+        "#);
+        assert!(ir.contains("any.cond") || ir.contains("arrany"),
+            "should have any loop label, IR:\n{ir}");
+    }
+
+    #[test]
+    fn codegen_array_all_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [1, 2, 3]
+                let a = arr.all({ x -> x > 0 })
+                print(a)
+            }
+        "#);
+        assert!(ir.contains("all.cond") || ir.contains("arrall"),
+            "should have all loop label, IR:\n{ir}");
+    }
+
+    #[test]
+    fn codegen_array_reduce_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [1, 2, 3]
+                let s = arr.reduce(0, { acc, x -> acc + x })
+                print(s)
+            }
+        "#);
+        assert!(ir.contains("reduce.cond") || ir.contains("arrreduce"),
+            "should have reduce loop label, IR:\n{ir}");
+    }
+
+    #[test]
+    fn codegen_array_count_closure_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [1, 2, 3]
+                let c = arr.count({ x -> x > 1 })
+                print(c)
+            }
+        "#);
+        assert!(ir.contains("arrcount.cond") || ir.contains("count.cond"),
+            "should have count loop label, IR:\n{ir}");
+    }
+
+    #[test]
+    fn codegen_array_sort_method() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let arr = [3, 1, 2]
+                let s = arr.sort()
+            }
+        "#);
+        assert!(ir.contains("@malloc"), "should malloc for sorted copy");
+        assert!(ir.contains("sort.outer") || ir.contains("arrsort"),
+            "should have sort label, IR:\n{ir}");
     }
 }
