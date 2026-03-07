@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v0.4
 milestone_name: Security Intelligence Platform
 status: completed
-stopped_at: Completed 25-02-PLAN.md
-last_updated: "2026-03-07T01:17:45.647Z"
-last_activity: 2026-03-07 -- Phase 25 Plan 03 complete (k-anonymity, synthetic data, AI Act pass)
+stopped_at: Completed 26-03-PLAN.md
+last_updated: "2026-03-07T02:21:16.050Z"
+last_activity: 2026-03-07 -- Phase 26 Plan 03 complete (fs.watch, HTML parsing, ML-DSA signatures, TCP/UDP servers)
 progress:
   total_phases: 29
-  completed_phases: 8
-  total_plans: 22
-  completed_plans: 22
+  completed_phases: 9
+  total_plans: 25
+  completed_plans: 25
   percent: 97
 ---
 
@@ -29,7 +29,7 @@ Milestone: v0.4 Security Intelligence Platform
 Phase: 26 of 46 (Stdlib Package Evolution)
 Plan: 3 of 3 complete
 Status: phase-complete
-Last activity: 2026-03-07 -- Phase 26 Plan 01 complete (workspace support, hosted registry, publish/search CLI)
+Last activity: 2026-03-07 -- Phase 26 Plan 03 complete (fs.watch, HTML parsing, ML-DSA signatures, TCP/UDP servers)
 
 Progress: [██████████] 97%
 
@@ -138,6 +138,7 @@ Phase 26 decisions:
 - Legal composition uses union semantics: bases collected, personal_data propagates, shortest retention wins
 - .nxi interface files use semicolon-terminated fn signatures (not full Nixe syntax)
 - Script runner uses hash-based temp dir naming for caching across runs
+- [Phase 26]: ml-dsa 0.0.4 stable (not 0.3 planned); scraper 0.22; lazy HTML re-parse pattern; io_uring sync fallback; TCP/UDP global registry pattern
 
 ### Pending Todos
 
@@ -165,6 +166,6 @@ Phase 24 decisions:
 
 ## Session Continuity
 
-Last session: 2026-03-07T02:14:44Z
-Stopped at: Completed 26-01-PLAN.md
+Last session: 2026-03-07T02:21:16.029Z
+Stopped at: Completed 26-03-PLAN.md
 Resume file: None

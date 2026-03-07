@@ -97,11 +97,11 @@ Requirements for v0.4 release. 325 features across 37 domains. Each maps to road
 
 ### Stdlib Extended (STDX)
 
-- [ ] **STDX-01**: `fs.watch(path)` for filesystem change notifications with callback
-- [ ] **STDX-02**: io_uring backend for async filesystem I/O (Linux only)
-- [ ] **STDX-03**: `html.parse(str)` with CSS selector queries returning typed DOM nodes
-- [ ] **STDX-04**: ML-DSA post-quantum digital signature generation and verification
-- [ ] **STDX-05**: `net.listen()` raw TCP/UDP socket server with connection handling
+- [x] **STDX-01**: `fs.watch(path)` for filesystem change notifications with callback
+- [x] **STDX-02**: io_uring backend for async filesystem I/O (Linux only)
+- [x] **STDX-03**: `html.parse(str)` with CSS selector queries returning typed DOM nodes
+- [x] **STDX-04**: ML-DSA post-quantum digital signature generation and verification
+- [x] **STDX-05**: `net.listen()` raw TCP/UDP socket server with connection handling
 
 ### Language Evolution (LANG)
 
