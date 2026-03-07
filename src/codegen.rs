@@ -3863,6 +3863,60 @@ void nixe_async_runtime_shutdown(void) {}
                     self.emit_line(&format!("{elem} = load i64, ptr {elem_ptr}"));
                     return Ok(LLValue::new(elem, LLType::I64));
                 }
+                "zip" => {
+                    // zip(other_array) — produces array of 2-element sub-arrays
+                    if let Some(arg) = args.first() {
+                        let other = self.emit_expr(&arg.value)?;
+                        return self.emit_array_zip(&obj, &other);
+                    }
+                    return Ok(obj);
+                }
+                "flatten" => {
+                    return self.emit_array_flatten(&obj);
+                }
+                "flat_map" => {
+                    if let Some(arg) = args.first() {
+                        if let ExprKind::Closure { params, body } = &arg.value.kind {
+                            let param_name = params.first().map(|p| p.name.as_str()).unwrap_or("_it");
+                            return self.emit_array_flat_map_inline(&obj, param_name, body);
+                        }
+                    }
+                    return Ok(obj);
+                }
+                "unique" => {
+                    return self.emit_array_unique(&obj);
+                }
+                "chunk" => {
+                    if let Some(arg) = args.first() {
+                        let chunk_size = self.emit_expr(&arg.value)?;
+                        let chunk_i64 = self.coerce_to_i64(&chunk_size)?;
+                        return self.emit_array_chunk(&obj, &chunk_i64);
+                    }
+                    return Ok(obj);
+                }
+                "enumerate" => {
+                    return self.emit_array_enumerate(&obj);
+                }
+                "insert" => {
+                    // insert(index, value) — shift right and insert
+                    if args.len() >= 2 {
+                        let index = self.emit_expr(&args[0].value)?;
+                        let value = self.emit_expr(&args[1].value)?;
+                        let idx_i64 = self.coerce_to_i64(&index)?;
+                        let val_i64 = self.coerce_to_i64(&value)?;
+                        return self.emit_array_insert(&obj, &idx_i64, &val_i64);
+                    }
+                    return Ok(obj);
+                }
+                "remove" => {
+                    // remove(index) — shift left and return removed element
+                    if let Some(arg) = args.first() {
+                        let index = self.emit_expr(&arg.value)?;
+                        let idx_i64 = self.coerce_to_i64(&index)?;
+                        return self.emit_array_remove(&obj, &idx_i64);
+                    }
+                    return Ok(obj);
+                }
                 _ => {}
             }
         }
@@ -7634,6 +7688,529 @@ void nixe_async_runtime_shutdown(void) {}
 
         self.body.push_str(&format!("{outer_end}:\n"));
         Ok(LLValue::new(new_arr, LLType::I8Ptr))
+    }
+
+    // ── Additional Array Method Helpers ──────────────────────────────────
+
+    /// Emit arr.zip(other) — produce array of [index_elem, other_elem] pairs
+    fn emit_array_zip(&mut self, arr: &LLValue, other: &LLValue) -> Result<LLValue, String> {
+        let len_a = self.fresh_reg();
+        self.emit_line(&format!("{len_a} = load i64, ptr {}", arr.reg));
+        let len_b = self.fresh_reg();
+        self.emit_line(&format!("{len_b} = load i64, ptr {}", other.reg));
+        // min(len_a, len_b)
+        let cmp = self.fresh_reg();
+        self.emit_line(&format!("{cmp} = icmp slt i64 {len_a}, {len_b}"));
+        let min_len = self.fresh_reg();
+        self.emit_line(&format!("{min_len} = select i1 {cmp}, i64 {len_a}, i64 {len_b}"));
+        // Allocate outer array: (min_len + 1) * 8
+        let slots = self.fresh_reg();
+        self.emit_line(&format!("{slots} = add i64 {min_len}, 1"));
+        let bytes = self.fresh_reg();
+        self.emit_line(&format!("{bytes} = mul i64 {slots}, 8"));
+        let result = self.fresh_reg();
+        self.emit_line(&format!("{result} = call ptr @malloc(i64 {bytes})"));
+        self.emit_line(&format!("store i64 {min_len}, ptr {result}"));
+        // Loop
+        let i_ptr = self.fresh_reg();
+        self.emit_line(&format!("{i_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {i_ptr}"));
+        let cond_l = self.fresh_label("zip.cond");
+        let body_l = self.fresh_label("zip.body");
+        let end_l = self.fresh_label("zip.end");
+        self.emit_line(&format!("br label %{cond_l}"));
+        self.body.push_str(&format!("{cond_l}:\n"));
+        let i = self.fresh_reg();
+        self.emit_line(&format!("{i} = load i64, ptr {i_ptr}"));
+        let c = self.fresh_reg();
+        self.emit_line(&format!("{c} = icmp slt i64 {i}, {min_len}"));
+        self.emit_line(&format!("br i1 {c}, label %{body_l}, label %{end_l}"));
+        self.body.push_str(&format!("{body_l}:\n"));
+        // Load elements from a and b (offset +1 for length prefix)
+        let off = self.fresh_reg();
+        self.emit_line(&format!("{off} = add i64 {i}, 1"));
+        let ap = self.fresh_reg();
+        self.emit_line(&format!("{ap} = getelementptr i64, ptr {}, i64 {off}", arr.reg));
+        let a_elem = self.fresh_reg();
+        self.emit_line(&format!("{a_elem} = load i64, ptr {ap}"));
+        let bp = self.fresh_reg();
+        self.emit_line(&format!("{bp} = getelementptr i64, ptr {}, i64 {off}", other.reg));
+        let b_elem = self.fresh_reg();
+        self.emit_line(&format!("{b_elem} = load i64, ptr {bp}"));
+        // Allocate sub-array: [2, a_elem, b_elem] = 3 * 8 = 24 bytes
+        let sub = self.fresh_reg();
+        self.emit_line(&format!("{sub} = call ptr @malloc(i64 24)"));
+        self.emit_line(&format!("store i64 2, ptr {sub}"));
+        let sp1 = self.fresh_reg();
+        self.emit_line(&format!("{sp1} = getelementptr i64, ptr {sub}, i64 1"));
+        self.emit_line(&format!("store i64 {a_elem}, ptr {sp1}"));
+        let sp2 = self.fresh_reg();
+        self.emit_line(&format!("{sp2} = getelementptr i64, ptr {sub}, i64 2"));
+        self.emit_line(&format!("store i64 {b_elem}, ptr {sp2}"));
+        // ptrtoint sub-array and store in outer
+        let sub_int = self.fresh_reg();
+        self.emit_line(&format!("{sub_int} = ptrtoint ptr {sub} to i64"));
+        let dst = self.fresh_reg();
+        self.emit_line(&format!("{dst} = getelementptr i64, ptr {result}, i64 {off}"));
+        self.emit_line(&format!("store i64 {sub_int}, ptr {dst}"));
+        // Increment
+        let next = self.fresh_reg();
+        self.emit_line(&format!("{next} = add i64 {i}, 1"));
+        self.emit_line(&format!("store i64 {next}, ptr {i_ptr}"));
+        self.emit_line(&format!("br label %{cond_l}"));
+        self.body.push_str(&format!("{end_l}:\n"));
+        Ok(LLValue::new(result, LLType::I8Ptr))
+    }
+
+    /// Emit arr.flatten() — flatten array of arrays into single array
+    fn emit_array_flatten(&mut self, arr: &LLValue) -> Result<LLValue, String> {
+        let outer_len = self.fresh_reg();
+        self.emit_line(&format!("{outer_len} = load i64, ptr {}", arr.reg));
+        // First pass: sum all sub-array lengths
+        let total_ptr = self.fresh_reg();
+        self.emit_line(&format!("{total_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {total_ptr}"));
+        let i_ptr = self.fresh_reg();
+        self.emit_line(&format!("{i_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {i_ptr}"));
+        let s1_cond = self.fresh_label("flat.s1.cond");
+        let s1_body = self.fresh_label("flat.s1.body");
+        let s1_end = self.fresh_label("flat.s1.end");
+        self.emit_line(&format!("br label %{s1_cond}"));
+        self.body.push_str(&format!("{s1_cond}:\n"));
+        let i = self.fresh_reg();
+        self.emit_line(&format!("{i} = load i64, ptr {i_ptr}"));
+        let c = self.fresh_reg();
+        self.emit_line(&format!("{c} = icmp slt i64 {i}, {outer_len}"));
+        self.emit_line(&format!("br i1 {c}, label %{s1_body}, label %{s1_end}"));
+        self.body.push_str(&format!("{s1_body}:\n"));
+        let off = self.fresh_reg();
+        self.emit_line(&format!("{off} = add i64 {i}, 1"));
+        let ep = self.fresh_reg();
+        self.emit_line(&format!("{ep} = getelementptr i64, ptr {}, i64 {off}", arr.reg));
+        let e_int = self.fresh_reg();
+        self.emit_line(&format!("{e_int} = load i64, ptr {ep}"));
+        let sub_ptr = self.fresh_reg();
+        self.emit_line(&format!("{sub_ptr} = inttoptr i64 {e_int} to ptr"));
+        let sub_len = self.fresh_reg();
+        self.emit_line(&format!("{sub_len} = load i64, ptr {sub_ptr}"));
+        let prev_total = self.fresh_reg();
+        self.emit_line(&format!("{prev_total} = load i64, ptr {total_ptr}"));
+        let new_total = self.fresh_reg();
+        self.emit_line(&format!("{new_total} = add i64 {prev_total}, {sub_len}"));
+        self.emit_line(&format!("store i64 {new_total}, ptr {total_ptr}"));
+        let next_i = self.fresh_reg();
+        self.emit_line(&format!("{next_i} = add i64 {i}, 1"));
+        self.emit_line(&format!("store i64 {next_i}, ptr {i_ptr}"));
+        self.emit_line(&format!("br label %{s1_cond}"));
+        self.body.push_str(&format!("{s1_end}:\n"));
+        // Allocate result array
+        let total = self.fresh_reg();
+        self.emit_line(&format!("{total} = load i64, ptr {total_ptr}"));
+        let rslots = self.fresh_reg();
+        self.emit_line(&format!("{rslots} = add i64 {total}, 1"));
+        let rbytes = self.fresh_reg();
+        self.emit_line(&format!("{rbytes} = mul i64 {rslots}, 8"));
+        let result = self.fresh_reg();
+        self.emit_line(&format!("{result} = call ptr @malloc(i64 {rbytes})"));
+        self.emit_line(&format!("store i64 {total}, ptr {result}"));
+        // Second pass: copy elements
+        let dst_idx = self.fresh_reg();
+        self.emit_line(&format!("{dst_idx} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {dst_idx}"));
+        self.emit_line(&format!("store i64 0, ptr {i_ptr}"));
+        let s2_cond = self.fresh_label("flat.s2.cond");
+        let s2_body = self.fresh_label("flat.s2.body");
+        let s2_end = self.fresh_label("flat.s2.end");
+        self.emit_line(&format!("br label %{s2_cond}"));
+        self.body.push_str(&format!("{s2_cond}:\n"));
+        let i2 = self.fresh_reg();
+        self.emit_line(&format!("{i2} = load i64, ptr {i_ptr}"));
+        let c2 = self.fresh_reg();
+        self.emit_line(&format!("{c2} = icmp slt i64 {i2}, {outer_len}"));
+        self.emit_line(&format!("br i1 {c2}, label %{s2_body}, label %{s2_end}"));
+        self.body.push_str(&format!("{s2_body}:\n"));
+        let off2 = self.fresh_reg();
+        self.emit_line(&format!("{off2} = add i64 {i2}, 1"));
+        let ep2 = self.fresh_reg();
+        self.emit_line(&format!("{ep2} = getelementptr i64, ptr {}, i64 {off2}", arr.reg));
+        let e_int2 = self.fresh_reg();
+        self.emit_line(&format!("{e_int2} = load i64, ptr {ep2}"));
+        let sub_ptr2 = self.fresh_reg();
+        self.emit_line(&format!("{sub_ptr2} = inttoptr i64 {e_int2} to ptr"));
+        let sub_len2 = self.fresh_reg();
+        self.emit_line(&format!("{sub_len2} = load i64, ptr {sub_ptr2}"));
+        // Inner loop to copy sub-array elements
+        let j_ptr = self.fresh_reg();
+        self.emit_line(&format!("{j_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {j_ptr}"));
+        let inner_cond = self.fresh_label("flat.inner.cond");
+        let inner_body = self.fresh_label("flat.inner.body");
+        let inner_end = self.fresh_label("flat.inner.end");
+        self.emit_line(&format!("br label %{inner_cond}"));
+        self.body.push_str(&format!("{inner_cond}:\n"));
+        let j = self.fresh_reg();
+        self.emit_line(&format!("{j} = load i64, ptr {j_ptr}"));
+        let jc = self.fresh_reg();
+        self.emit_line(&format!("{jc} = icmp slt i64 {j}, {sub_len2}"));
+        self.emit_line(&format!("br i1 {jc}, label %{inner_body}, label %{inner_end}"));
+        self.body.push_str(&format!("{inner_body}:\n"));
+        let j_off = self.fresh_reg();
+        self.emit_line(&format!("{j_off} = add i64 {j}, 1"));
+        let src_p = self.fresh_reg();
+        self.emit_line(&format!("{src_p} = getelementptr i64, ptr {sub_ptr2}, i64 {j_off}"));
+        let elem = self.fresh_reg();
+        self.emit_line(&format!("{elem} = load i64, ptr {src_p}"));
+        let d_idx = self.fresh_reg();
+        self.emit_line(&format!("{d_idx} = load i64, ptr {dst_idx}"));
+        let d_off = self.fresh_reg();
+        self.emit_line(&format!("{d_off} = add i64 {d_idx}, 1"));
+        let dst_p = self.fresh_reg();
+        self.emit_line(&format!("{dst_p} = getelementptr i64, ptr {result}, i64 {d_off}"));
+        self.emit_line(&format!("store i64 {elem}, ptr {dst_p}"));
+        let next_d = self.fresh_reg();
+        self.emit_line(&format!("{next_d} = add i64 {d_idx}, 1"));
+        self.emit_line(&format!("store i64 {next_d}, ptr {dst_idx}"));
+        let next_j = self.fresh_reg();
+        self.emit_line(&format!("{next_j} = add i64 {j}, 1"));
+        self.emit_line(&format!("store i64 {next_j}, ptr {j_ptr}"));
+        self.emit_line(&format!("br label %{inner_cond}"));
+        self.body.push_str(&format!("{inner_end}:\n"));
+        let next_i2 = self.fresh_reg();
+        self.emit_line(&format!("{next_i2} = add i64 {i2}, 1"));
+        self.emit_line(&format!("store i64 {next_i2}, ptr {i_ptr}"));
+        self.emit_line(&format!("br label %{s2_cond}"));
+        self.body.push_str(&format!("{s2_end}:\n"));
+        Ok(LLValue::new(result, LLType::I8Ptr))
+    }
+
+    /// Emit arr.flat_map({ x -> [results] }) — map then flatten
+    fn emit_array_flat_map_inline(
+        &mut self,
+        arr: &LLValue,
+        param: &str,
+        body: &[Stmt],
+    ) -> Result<LLValue, String> {
+        // First, do a map (each closure returns an array)
+        let mapped = self.emit_array_map_inline(arr, param, body)?;
+        // Then flatten the result
+        self.emit_array_flatten(&mapped)
+    }
+
+    /// Emit arr.unique() — deduplicate (O(n^2) scan)
+    fn emit_array_unique(&mut self, arr: &LLValue) -> Result<LLValue, String> {
+        let len = self.fresh_reg();
+        self.emit_line(&format!("{len} = load i64, ptr {}", arr.reg));
+        // Allocate result (worst case same size)
+        let slots = self.fresh_reg();
+        self.emit_line(&format!("{slots} = add i64 {len}, 1"));
+        let bytes = self.fresh_reg();
+        self.emit_line(&format!("{bytes} = mul i64 {slots}, 8"));
+        let result = self.fresh_reg();
+        self.emit_line(&format!("{result} = call ptr @malloc(i64 {bytes})"));
+        self.emit_line(&format!("store i64 0, ptr {result}")); // result count starts at 0
+        let count_ptr = self.fresh_reg();
+        self.emit_line(&format!("{count_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {count_ptr}"));
+        // Outer loop over source
+        let i_ptr = self.fresh_reg();
+        self.emit_line(&format!("{i_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {i_ptr}"));
+        let o_cond = self.fresh_label("uniq.o.cond");
+        let o_body = self.fresh_label("uniq.o.body");
+        let o_end = self.fresh_label("uniq.o.end");
+        self.emit_line(&format!("br label %{o_cond}"));
+        self.body.push_str(&format!("{o_cond}:\n"));
+        let i = self.fresh_reg();
+        self.emit_line(&format!("{i} = load i64, ptr {i_ptr}"));
+        let ic = self.fresh_reg();
+        self.emit_line(&format!("{ic} = icmp slt i64 {i}, {len}"));
+        self.emit_line(&format!("br i1 {ic}, label %{o_body}, label %{o_end}"));
+        self.body.push_str(&format!("{o_body}:\n"));
+        let i_off = self.fresh_reg();
+        self.emit_line(&format!("{i_off} = add i64 {i}, 1"));
+        let ep = self.fresh_reg();
+        self.emit_line(&format!("{ep} = getelementptr i64, ptr {}, i64 {i_off}", arr.reg));
+        let elem = self.fresh_reg();
+        self.emit_line(&format!("{elem} = load i64, ptr {ep}"));
+        // Inner loop: check if elem already in result
+        let found_ptr = self.fresh_reg();
+        self.emit_line(&format!("{found_ptr} = alloca i1"));
+        self.emit_line(&format!("store i1 0, ptr {found_ptr}"));
+        let j_ptr = self.fresh_reg();
+        self.emit_line(&format!("{j_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {j_ptr}"));
+        let cur_count = self.fresh_reg();
+        self.emit_line(&format!("{cur_count} = load i64, ptr {count_ptr}"));
+        let in_cond = self.fresh_label("uniq.i.cond");
+        let in_body = self.fresh_label("uniq.i.body");
+        let in_end = self.fresh_label("uniq.i.end");
+        self.emit_line(&format!("br label %{in_cond}"));
+        self.body.push_str(&format!("{in_cond}:\n"));
+        let j = self.fresh_reg();
+        self.emit_line(&format!("{j} = load i64, ptr {j_ptr}"));
+        let jc = self.fresh_reg();
+        self.emit_line(&format!("{jc} = icmp slt i64 {j}, {cur_count}"));
+        self.emit_line(&format!("br i1 {jc}, label %{in_body}, label %{in_end}"));
+        self.body.push_str(&format!("{in_body}:\n"));
+        let j_off = self.fresh_reg();
+        self.emit_line(&format!("{j_off} = add i64 {j}, 1"));
+        let rp = self.fresh_reg();
+        self.emit_line(&format!("{rp} = getelementptr i64, ptr {result}, i64 {j_off}"));
+        let r_elem = self.fresh_reg();
+        self.emit_line(&format!("{r_elem} = load i64, ptr {rp}"));
+        let eq = self.fresh_reg();
+        self.emit_line(&format!("{eq} = icmp eq i64 {elem}, {r_elem}"));
+        // If equal, set found flag
+        let not_dup = self.fresh_label("uniq.notdup");
+        let set_dup = self.fresh_label("uniq.setdup");
+        self.emit_line(&format!("br i1 {eq}, label %{set_dup}, label %{not_dup}"));
+        self.body.push_str(&format!("{set_dup}:\n"));
+        self.emit_line(&format!("store i1 1, ptr {found_ptr}"));
+        self.emit_line(&format!("br label %{in_end}"));
+        self.body.push_str(&format!("{not_dup}:\n"));
+        let next_j = self.fresh_reg();
+        self.emit_line(&format!("{next_j} = add i64 {j}, 1"));
+        self.emit_line(&format!("store i64 {next_j}, ptr {j_ptr}"));
+        self.emit_line(&format!("br label %{in_cond}"));
+        self.body.push_str(&format!("{in_end}:\n"));
+        // If not found, append to result
+        let was_found = self.fresh_reg();
+        self.emit_line(&format!("{was_found} = load i1, ptr {found_ptr}"));
+        let append_l = self.fresh_label("uniq.append");
+        let skip_l = self.fresh_label("uniq.skip");
+        self.emit_line(&format!("br i1 {was_found}, label %{skip_l}, label %{append_l}"));
+        self.body.push_str(&format!("{append_l}:\n"));
+        let cnt = self.fresh_reg();
+        self.emit_line(&format!("{cnt} = load i64, ptr {count_ptr}"));
+        let cnt_off = self.fresh_reg();
+        self.emit_line(&format!("{cnt_off} = add i64 {cnt}, 1"));
+        let dp = self.fresh_reg();
+        self.emit_line(&format!("{dp} = getelementptr i64, ptr {result}, i64 {cnt_off}"));
+        self.emit_line(&format!("store i64 {elem}, ptr {dp}"));
+        self.emit_line(&format!("store i64 {cnt_off}, ptr {count_ptr}"));
+        self.emit_line(&format!("br label %{skip_l}"));
+        self.body.push_str(&format!("{skip_l}:\n"));
+        // Increment outer
+        let next_i = self.fresh_reg();
+        self.emit_line(&format!("{next_i} = add i64 {i}, 1"));
+        self.emit_line(&format!("store i64 {next_i}, ptr {i_ptr}"));
+        self.emit_line(&format!("br label %{o_cond}"));
+        self.body.push_str(&format!("{o_end}:\n"));
+        // Store final count
+        let final_count = self.fresh_reg();
+        self.emit_line(&format!("{final_count} = load i64, ptr {count_ptr}"));
+        self.emit_line(&format!("store i64 {final_count}, ptr {result}"));
+        Ok(LLValue::new(result, LLType::I8Ptr))
+    }
+
+    /// Emit arr.chunk(n) — split into sub-arrays of size n
+    fn emit_array_chunk(&mut self, arr: &LLValue, chunk_size: &str) -> Result<LLValue, String> {
+        let len = self.fresh_reg();
+        self.emit_line(&format!("{len} = load i64, ptr {}", arr.reg));
+        // num_chunks = (len + chunk_size - 1) / chunk_size
+        let sum = self.fresh_reg();
+        self.emit_line(&format!("{sum} = add i64 {len}, {chunk_size}"));
+        let sum_m1 = self.fresh_reg();
+        self.emit_line(&format!("{sum_m1} = sub i64 {sum}, 1"));
+        let num_chunks = self.fresh_reg();
+        self.emit_line(&format!("{num_chunks} = sdiv i64 {sum_m1}, {chunk_size}"));
+        // Allocate outer array
+        let o_slots = self.fresh_reg();
+        self.emit_line(&format!("{o_slots} = add i64 {num_chunks}, 1"));
+        let o_bytes = self.fresh_reg();
+        self.emit_line(&format!("{o_bytes} = mul i64 {o_slots}, 8"));
+        let result = self.fresh_reg();
+        self.emit_line(&format!("{result} = call ptr @malloc(i64 {o_bytes})"));
+        self.emit_line(&format!("store i64 {num_chunks}, ptr {result}"));
+        // Loop over chunks
+        let ci_ptr = self.fresh_reg();
+        self.emit_line(&format!("{ci_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {ci_ptr}"));
+        let c_cond = self.fresh_label("chunk.cond");
+        let c_body = self.fresh_label("chunk.body");
+        let c_end = self.fresh_label("chunk.end");
+        self.emit_line(&format!("br label %{c_cond}"));
+        self.body.push_str(&format!("{c_cond}:\n"));
+        let ci = self.fresh_reg();
+        self.emit_line(&format!("{ci} = load i64, ptr {ci_ptr}"));
+        let cc = self.fresh_reg();
+        self.emit_line(&format!("{cc} = icmp slt i64 {ci}, {num_chunks}"));
+        self.emit_line(&format!("br i1 {cc}, label %{c_body}, label %{c_end}"));
+        self.body.push_str(&format!("{c_body}:\n"));
+        // start = ci * chunk_size
+        let start = self.fresh_reg();
+        self.emit_line(&format!("{start} = mul i64 {ci}, {chunk_size}"));
+        // end = min(start + chunk_size, len)
+        let end_raw = self.fresh_reg();
+        self.emit_line(&format!("{end_raw} = add i64 {start}, {chunk_size}"));
+        let end_cmp = self.fresh_reg();
+        self.emit_line(&format!("{end_cmp} = icmp slt i64 {end_raw}, {len}"));
+        let end = self.fresh_reg();
+        self.emit_line(&format!("{end} = select i1 {end_cmp}, i64 {end_raw}, i64 {len}"));
+        let sub_len = self.fresh_reg();
+        self.emit_line(&format!("{sub_len} = sub i64 {end}, {start}"));
+        // Allocate sub-array
+        let s_slots = self.fresh_reg();
+        self.emit_line(&format!("{s_slots} = add i64 {sub_len}, 1"));
+        let s_bytes = self.fresh_reg();
+        self.emit_line(&format!("{s_bytes} = mul i64 {s_slots}, 8"));
+        let sub = self.fresh_reg();
+        self.emit_line(&format!("{sub} = call ptr @malloc(i64 {s_bytes})"));
+        self.emit_line(&format!("store i64 {sub_len}, ptr {sub}"));
+        // Copy elements
+        let src_off = self.fresh_reg();
+        self.emit_line(&format!("{src_off} = add i64 {start}, 1")); // skip length prefix
+        let src_p = self.fresh_reg();
+        self.emit_line(&format!("{src_p} = getelementptr i64, ptr {}, i64 {src_off}", arr.reg));
+        let dst_p = self.fresh_reg();
+        self.emit_line(&format!("{dst_p} = getelementptr i64, ptr {sub}, i64 1"));
+        let cp_bytes = self.fresh_reg();
+        self.emit_line(&format!("{cp_bytes} = mul i64 {sub_len}, 8"));
+        let _mc = self.fresh_reg();
+        self.emit_line(&format!("{_mc} = call ptr @memcpy(ptr {dst_p}, ptr {src_p}, i64 {cp_bytes})"));
+        // Store sub-array ptr in outer
+        let sub_int = self.fresh_reg();
+        self.emit_line(&format!("{sub_int} = ptrtoint ptr {sub} to i64"));
+        let ci_off = self.fresh_reg();
+        self.emit_line(&format!("{ci_off} = add i64 {ci}, 1"));
+        let op = self.fresh_reg();
+        self.emit_line(&format!("{op} = getelementptr i64, ptr {result}, i64 {ci_off}"));
+        self.emit_line(&format!("store i64 {sub_int}, ptr {op}"));
+        // Increment
+        let next_ci = self.fresh_reg();
+        self.emit_line(&format!("{next_ci} = add i64 {ci}, 1"));
+        self.emit_line(&format!("store i64 {next_ci}, ptr {ci_ptr}"));
+        self.emit_line(&format!("br label %{c_cond}"));
+        self.body.push_str(&format!("{c_end}:\n"));
+        Ok(LLValue::new(result, LLType::I8Ptr))
+    }
+
+    /// Emit arr.enumerate() — produce array of [index, value] pairs
+    fn emit_array_enumerate(&mut self, arr: &LLValue) -> Result<LLValue, String> {
+        let len = self.fresh_reg();
+        self.emit_line(&format!("{len} = load i64, ptr {}", arr.reg));
+        // Allocate outer array
+        let slots = self.fresh_reg();
+        self.emit_line(&format!("{slots} = add i64 {len}, 1"));
+        let bytes = self.fresh_reg();
+        self.emit_line(&format!("{bytes} = mul i64 {slots}, 8"));
+        let result = self.fresh_reg();
+        self.emit_line(&format!("{result} = call ptr @malloc(i64 {bytes})"));
+        self.emit_line(&format!("store i64 {len}, ptr {result}"));
+        // Loop
+        let i_ptr = self.fresh_reg();
+        self.emit_line(&format!("{i_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {i_ptr}"));
+        let cond_l = self.fresh_label("enum.cond");
+        let body_l = self.fresh_label("enum.body");
+        let end_l = self.fresh_label("enum.end");
+        self.emit_line(&format!("br label %{cond_l}"));
+        self.body.push_str(&format!("{cond_l}:\n"));
+        let i = self.fresh_reg();
+        self.emit_line(&format!("{i} = load i64, ptr {i_ptr}"));
+        let c = self.fresh_reg();
+        self.emit_line(&format!("{c} = icmp slt i64 {i}, {len}"));
+        self.emit_line(&format!("br i1 {c}, label %{body_l}, label %{end_l}"));
+        self.body.push_str(&format!("{body_l}:\n"));
+        // Load element
+        let i_off = self.fresh_reg();
+        self.emit_line(&format!("{i_off} = add i64 {i}, 1"));
+        let ep = self.fresh_reg();
+        self.emit_line(&format!("{ep} = getelementptr i64, ptr {}, i64 {i_off}", arr.reg));
+        let elem = self.fresh_reg();
+        self.emit_line(&format!("{elem} = load i64, ptr {ep}"));
+        // Allocate sub-array [2, index, value]
+        let sub = self.fresh_reg();
+        self.emit_line(&format!("{sub} = call ptr @malloc(i64 24)"));
+        self.emit_line(&format!("store i64 2, ptr {sub}"));
+        let sp1 = self.fresh_reg();
+        self.emit_line(&format!("{sp1} = getelementptr i64, ptr {sub}, i64 1"));
+        self.emit_line(&format!("store i64 {i}, ptr {sp1}"));
+        let sp2 = self.fresh_reg();
+        self.emit_line(&format!("{sp2} = getelementptr i64, ptr {sub}, i64 2"));
+        self.emit_line(&format!("store i64 {elem}, ptr {sp2}"));
+        // ptrtoint and store
+        let sub_int = self.fresh_reg();
+        self.emit_line(&format!("{sub_int} = ptrtoint ptr {sub} to i64"));
+        let dp = self.fresh_reg();
+        self.emit_line(&format!("{dp} = getelementptr i64, ptr {result}, i64 {i_off}"));
+        self.emit_line(&format!("store i64 {sub_int}, ptr {dp}"));
+        // Increment
+        let next = self.fresh_reg();
+        self.emit_line(&format!("{next} = add i64 {i}, 1"));
+        self.emit_line(&format!("store i64 {next}, ptr {i_ptr}"));
+        self.emit_line(&format!("br label %{cond_l}"));
+        self.body.push_str(&format!("{end_l}:\n"));
+        Ok(LLValue::new(result, LLType::I8Ptr))
+    }
+
+    /// Emit arr.insert(index, value) — shift elements right, insert at index
+    fn emit_array_insert(&mut self, arr: &LLValue, idx: &str, val: &str) -> Result<LLValue, String> {
+        let len = self.fresh_reg();
+        self.emit_line(&format!("{len} = load i64, ptr {}", arr.reg));
+        // Realloc to (len + 2) * 8 (length slot + len + 1 elements)
+        let new_slots = self.fresh_reg();
+        self.emit_line(&format!("{new_slots} = add i64 {len}, 2"));
+        let new_bytes = self.fresh_reg();
+        self.emit_line(&format!("{new_bytes} = mul i64 {new_slots}, 8"));
+        let new_arr = self.fresh_reg();
+        self.emit_line(&format!("{new_arr} = call ptr @realloc(ptr {}, i64 {new_bytes})", arr.reg));
+        // memmove: from (idx+1) to (idx+2), count = (len - idx) elements
+        let move_count = self.fresh_reg();
+        self.emit_line(&format!("{move_count} = sub i64 {len}, {idx}"));
+        let move_bytes = self.fresh_reg();
+        self.emit_line(&format!("{move_bytes} = mul i64 {move_count}, 8"));
+        let src_off = self.fresh_reg();
+        self.emit_line(&format!("{src_off} = add i64 {idx}, 1")); // +1 for length prefix
+        let dst_off = self.fresh_reg();
+        self.emit_line(&format!("{dst_off} = add i64 {idx}, 2"));
+        let src_p = self.fresh_reg();
+        self.emit_line(&format!("{src_p} = getelementptr i64, ptr {new_arr}, i64 {src_off}"));
+        let dst_p = self.fresh_reg();
+        self.emit_line(&format!("{dst_p} = getelementptr i64, ptr {new_arr}, i64 {dst_off}"));
+        let _mm = self.fresh_reg();
+        self.emit_line(&format!("{_mm} = call ptr @memmove(ptr {dst_p}, ptr {src_p}, i64 {move_bytes})"));
+        // Store value at idx+1
+        let val_p = self.fresh_reg();
+        self.emit_line(&format!("{val_p} = getelementptr i64, ptr {new_arr}, i64 {src_off}"));
+        self.emit_line(&format!("store i64 {val}, ptr {val_p}"));
+        // Increment length
+        let new_len = self.fresh_reg();
+        self.emit_line(&format!("{new_len} = add i64 {len}, 1"));
+        self.emit_line(&format!("store i64 {new_len}, ptr {new_arr}"));
+        Ok(LLValue::new(new_arr, LLType::I8Ptr))
+    }
+
+    /// Emit arr.remove(index) — shift elements left, return removed element
+    fn emit_array_remove(&mut self, arr: &LLValue, idx: &str) -> Result<LLValue, String> {
+        let len = self.fresh_reg();
+        self.emit_line(&format!("{len} = load i64, ptr {}", arr.reg));
+        // Load element at index (to return it)
+        let elem_off = self.fresh_reg();
+        self.emit_line(&format!("{elem_off} = add i64 {idx}, 1")); // +1 for length prefix
+        let elem_p = self.fresh_reg();
+        self.emit_line(&format!("{elem_p} = getelementptr i64, ptr {}, i64 {elem_off}", arr.reg));
+        let removed = self.fresh_reg();
+        self.emit_line(&format!("{removed} = load i64, ptr {elem_p}"));
+        // memmove: from (idx+2) to (idx+1), count = (len - idx - 1) elements
+        let move_count = self.fresh_reg();
+        self.emit_line(&format!("{move_count} = sub i64 {len}, {idx}"));
+        let move_count2 = self.fresh_reg();
+        self.emit_line(&format!("{move_count2} = sub i64 {move_count}, 1"));
+        let move_bytes = self.fresh_reg();
+        self.emit_line(&format!("{move_bytes} = mul i64 {move_count2}, 8"));
+        let src_off = self.fresh_reg();
+        self.emit_line(&format!("{src_off} = add i64 {idx}, 2"));
+        let src_p = self.fresh_reg();
+        self.emit_line(&format!("{src_p} = getelementptr i64, ptr {}, i64 {src_off}", arr.reg));
+        let _mm = self.fresh_reg();
+        self.emit_line(&format!("{_mm} = call ptr @memmove(ptr {elem_p}, ptr {src_p}, i64 {move_bytes})"));
+        // Decrement length
+        let new_len = self.fresh_reg();
+        self.emit_line(&format!("{new_len} = sub i64 {len}, 1"));
+        self.emit_line(&format!("store i64 {new_len}, ptr {}", arr.reg));
+        Ok(LLValue::new(removed, LLType::I64))
     }
 
     // ── Map Method Helpers ────────────────────────────────────────────────
@@ -17446,5 +18023,119 @@ fn main() {
         assert!(ir.contains("@strstr"), "should use strstr for URL parsing");
         assert!(ir.contains("@malloc"), "should allocate for path string");
         assert!(ir.contains("select i1"), "should handle ? presence check");
+    }
+
+    // ── Array Method Codegen Tests (zip, flatten, flat_map, unique, chunk, enumerate, insert, remove) ──
+
+    #[test]
+    fn codegen_array_zip() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = [1, 2, 3]
+                let b = [10, 20, 30]
+                let zipped = a.zip(b)
+                print(zipped.len)
+            }
+        "#);
+        assert!(ir.contains("@malloc"), "zip should allocate sub-arrays");
+        assert!(ir.contains("ptrtoint ptr"), "zip should store sub-array ptrs as i64");
+        assert!(ir.contains("zip.cond") || ir.contains("zip.body"), "should have zip loop labels");
+    }
+
+    #[test]
+    fn codegen_array_flatten() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = [1, 2, 3]
+                let b = [4, 5]
+                let nested = [a, b]
+                let flat = nested.flatten()
+                print(flat.len)
+            }
+        "#);
+        assert!(ir.contains("@malloc"), "flatten should allocate result");
+        assert!(ir.contains("inttoptr"), "flatten should recover sub-array ptrs");
+        assert!(ir.contains("flat.s1.cond") || ir.contains("flat.s2.cond"), "should have flatten loop labels");
+    }
+
+    #[test]
+    fn codegen_array_flat_map() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = [1, 2, 3]
+                let result = a.flat_map { x -> [x, x] }
+                print(result.len)
+            }
+        "#);
+        assert!(ir.contains("@malloc"), "flat_map should allocate");
+        assert!(ir.contains("map.cond") || ir.contains("map.body"), "should have map loop for flat_map");
+    }
+
+    #[test]
+    fn codegen_array_unique() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = [1, 2, 2, 3, 1]
+                let u = a.unique()
+                print(u.len)
+            }
+        "#);
+        assert!(ir.contains("@malloc"), "unique should allocate result");
+        assert!(ir.contains("uniq.o.cond") || ir.contains("uniq.i.cond"), "should have unique loop labels");
+        assert!(ir.contains("icmp eq i64"), "unique should compare elements");
+    }
+
+    #[test]
+    fn codegen_array_chunk() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = [1, 2, 3, 4, 5]
+                let chunks = a.chunk(2)
+                print(chunks.len)
+            }
+        "#);
+        assert!(ir.contains("@malloc"), "chunk should allocate sub-arrays");
+        assert!(ir.contains("sdiv i64"), "chunk should compute num_chunks");
+        assert!(ir.contains("ptrtoint ptr"), "chunk should store sub-array ptrs as i64");
+        assert!(ir.contains("@memcpy"), "chunk should copy elements");
+    }
+
+    #[test]
+    fn codegen_array_enumerate() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = [10, 20, 30]
+                let e = a.enumerate()
+                print(e.len)
+            }
+        "#);
+        assert!(ir.contains("@malloc"), "enumerate should allocate sub-arrays");
+        assert!(ir.contains("ptrtoint ptr"), "enumerate should store pairs as i64");
+        assert!(ir.contains("enum.cond") || ir.contains("enum.body"), "should have enumerate loop labels");
+    }
+
+    #[test]
+    fn codegen_array_insert() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = [1, 2, 3]
+                let b = a.insert(1, 99)
+                print(b.len)
+            }
+        "#);
+        assert!(ir.contains("@realloc"), "insert should realloc array");
+        assert!(ir.contains("@memmove"), "insert should shift elements with memmove");
+    }
+
+    #[test]
+    fn codegen_array_remove() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let a = [1, 2, 3]
+                let removed = a.remove(1)
+                print(removed)
+            }
+        "#);
+        assert!(ir.contains("@memmove"), "remove should shift elements with memmove");
     }
 }
