@@ -811,6 +811,16 @@ impl Interpreter {
         self.exec_block(&func.body, &mut env)
     }
 
+    /// Call a named function with positional arguments. Used by property test runner.
+    pub fn call_fn_with_args(&mut self, name: &str, args: Vec<Value>) -> Result<Value, RuntimeError> {
+        let positional: Vec<(Option<String>, Value)> = args.into_iter().map(|v| (None, v)).collect();
+        let mut env = Env::new();
+        for (cname, val) in &self.constants {
+            env.define(cname.clone(), val.clone());
+        }
+        self.call_function(name, positional, &mut env)
+    }
+
     // ── REPL helpers ──────────────────────────────────────────────────────
 
     /// List all defined function names.
@@ -1432,6 +1442,17 @@ impl Interpreter {
                             variant: method.clone(),
                             fields,
                         });
+                    }
+                }
+
+                // ── Dataset.synthesize() static dispatch ──
+                if let ExprKind::Ident(ref id_name) = object.kind {
+                    if id_name == "Dataset" && method == "synthesize" {
+                        let evaluated_args: Vec<Value> = args
+                            .iter()
+                            .map(|a| self.eval_expr(&a.value, env))
+                            .collect::<Result<Vec<_>, RuntimeError>>()?;
+                        return self.dataset_synthesize(evaluated_args);
                     }
                 }
 
@@ -3804,7 +3825,84 @@ impl Interpreter {
                 }
             }
 
+            // ── @requires contract checks (preconditions) ──
+            for ann in &func.annotations {
+                if ann.name == "requires" {
+                    if let Some(cond_arg) = ann.args.first() {
+                        if cond_arg.name.is_empty() {
+                            let cond_val = self.eval_expr(&cond_arg.value, &mut call_env)?;
+                            if !cond_val.is_truthy() {
+                                let msg = ann.args.iter()
+                                    .find(|a| a.name == "msg")
+                                    .and_then(|a| {
+                                        if let crate::ast::ExprKind::StringLit(s) = &a.value.kind {
+                                            Some(s.clone())
+                                        } else { None }
+                                    })
+                                    .unwrap_or_else(|| "precondition failed".to_string());
+                                return Err(RuntimeError::Error(
+                                    format!("contract violation: @requires failed on function '{}': {}", name, msg)
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+
             let result = self.exec_block(&func.body, &mut call_env);
+
+            // ── @ensures contract checks (postconditions) ──
+            if let Ok(ref ret_val) = result {
+                let actual_ret = match ret_val {
+                    Value::Return(v) => (**v).clone(),
+                    other => other.clone(),
+                };
+                for ann in &func.annotations {
+                    if ann.name == "ensures" {
+                        if let Some(cond_arg) = ann.args.first() {
+                            if cond_arg.name.is_empty() {
+                                // Bind `result` in a temporary scope
+                                call_env.define("result".to_string(), actual_ret.clone());
+                                let cond_val = self.eval_expr(&cond_arg.value, &mut call_env)?;
+                                if !cond_val.is_truthy() {
+                                    let msg = ann.args.iter()
+                                        .find(|a| a.name == "msg")
+                                        .and_then(|a| {
+                                            if let crate::ast::ExprKind::StringLit(s) = &a.value.kind {
+                                                Some(s.clone())
+                                            } else { None }
+                                        })
+                                        .unwrap_or_else(|| "postcondition failed".to_string());
+                                    return Err(RuntimeError::Error(
+                                        format!("contract violation: @ensures failed on function '{}': {}", name, msg)
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                    if ann.name == "invariant" {
+                        // For impl methods, evaluate invariant with self fields
+                        if let Some(cond_arg) = ann.args.first() {
+                            if cond_arg.name.is_empty() {
+                                let cond_val = self.eval_expr(&cond_arg.value, &mut call_env)?;
+                                if !cond_val.is_truthy() {
+                                    let msg = ann.args.iter()
+                                        .find(|a| a.name == "msg")
+                                        .and_then(|a| {
+                                            if let crate::ast::ExprKind::StringLit(s) = &a.value.kind {
+                                                Some(s.clone())
+                                            } else { None }
+                                        })
+                                        .unwrap_or_else(|| "invariant violated".to_string());
+                                    return Err(RuntimeError::Error(
+                                        format!("contract violation: @invariant failed on function '{}': {}", name, msg)
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
 
             // Clear annotation contexts on function exit
             if dns_policy_set {
@@ -4038,6 +4136,201 @@ impl Interpreter {
         rt.llm_cost_tracker = crate::agent_runtime::LlmCostTracker::new(llm_budget);
         rt.checkpoint_interval = checkpoint_interval;
         rt
+    }
+
+    // ── k-Anonymity helper ──────────────────────────────────────────────────
+    fn k_anonymize(
+        records: Vec<Value>,
+        k: usize,
+        quasi_identifiers: Option<Vec<String>>,
+    ) -> Result<Value, RuntimeError> {
+        if k < 2 {
+            return Err(RuntimeError::Error(
+                "k must be >= 2 for k-anonymity".to_string()
+            ));
+        }
+        // Validate all records are structs
+        let mut struct_records: Vec<Vec<(String, Value)>> = Vec::new();
+        for rec in &records {
+            match rec {
+                Value::Struct { fields, .. } => struct_records.push(fields.clone()),
+                _ => return Err(RuntimeError::Error(
+                    "anonymize() requires an array of structs".to_string()
+                )),
+            }
+        }
+        if struct_records.is_empty() {
+            return Ok(Value::Array(vec![]));
+        }
+
+        // Determine quasi-identifier field names
+        let qi_fields: Vec<String> = match quasi_identifiers {
+            Some(names) => names,
+            None => {
+                // Default: all string and int fields
+                struct_records[0].iter().filter_map(|(name, val)| {
+                    match val {
+                        Value::String(_) | Value::Int(_) => Some(name.clone()),
+                        _ => None,
+                    }
+                }).collect()
+            }
+        };
+
+        // Generalize a single value at the given level
+        fn generalize_value(val: &Value, level: usize) -> Value {
+            match val {
+                Value::String(s) => {
+                    if level == 0 { return val.clone(); }
+                    if level >= s.len() {
+                        // Full suppression — all strings collapse to "*"
+                        return Value::String("*".to_string());
+                    }
+                    let keep = s.len() - level;
+                    Value::String(format!("{}*", &s[..keep]))
+                }
+                Value::Int(n) => {
+                    if level == 0 { return val.clone(); }
+                    let divisor = 10_i128.pow((level as u32).min(18));
+                    Value::Int((*n / divisor) * divisor)
+                }
+                other => other.clone(),
+            }
+        }
+
+        // Build group key from original record at a given generalization level
+        fn group_key(record: &[(String, Value)], qi: &[String], level: usize) -> String {
+            let mut parts = Vec::new();
+            for (name, val) in record {
+                if qi.contains(name) {
+                    parts.push(format!("{}={}", name, generalize_value(val, level).display()));
+                }
+            }
+            parts.join("|")
+        }
+
+        // Try increasing generalization levels until k-anonymous or max
+        let max_level = 10;
+        for level in 0..=max_level {
+            // Group records by their generalized key at this level
+            let mut groups: std::collections::HashMap<String, Vec<usize>> = std::collections::HashMap::new();
+            for (i, rec) in struct_records.iter().enumerate() {
+                let key = group_key(rec, &qi_fields, level);
+                groups.entry(key).or_default().push(i);
+            }
+
+            let all_ok = groups.values().all(|g| g.len() >= k);
+            if all_ok || level == max_level {
+                // Suppress groups still < k
+                let valid_indices: std::collections::HashSet<usize> = groups.values()
+                    .filter(|g| g.len() >= k)
+                    .flat_map(|g| g.iter().copied())
+                    .collect();
+
+                // Build result with generalized QI fields
+                let struct_name = if let Some(Value::Struct { name, .. }) = records.first() {
+                    name.clone()
+                } else {
+                    "Anonymous".to_string()
+                };
+
+                let final_records: Vec<Value> = struct_records.iter().enumerate()
+                    .filter(|(i, _)| valid_indices.contains(i))
+                    .map(|(_, fields)| {
+                        let gen_fields: Vec<(String, Value)> = fields.iter().map(|(name, val)| {
+                            if qi_fields.contains(name) {
+                                (name.clone(), generalize_value(val, level))
+                            } else {
+                                (name.clone(), val.clone())
+                            }
+                        }).collect();
+                        Value::Struct { name: struct_name.clone(), fields: gen_fields }
+                    })
+                    .collect();
+
+                return Ok(Value::Array(final_records));
+            }
+        }
+
+        // Should not reach here, but just in case
+        Ok(Value::Array(vec![]))
+    }
+
+    // ── Synthetic data generation ────────────────────────────────────────────
+    fn dataset_synthesize(&self, args: Vec<Value>) -> Result<Value, RuntimeError> {
+        use rand::Rng;
+
+        // Extract schema (first struct arg) and n (first int arg)
+        let schema = args.iter().find(|a| matches!(a, Value::Struct { .. }))
+            .ok_or_else(|| RuntimeError::Error(
+                "Dataset.synthesize() requires a schema struct argument".to_string()
+            ))?;
+        let n = args.iter().find_map(|a| match a {
+            Value::Int(n) => Some(*n as usize),
+            _ => None,
+        }).unwrap_or(10);
+
+        let fields = match schema {
+            Value::Struct { fields, .. } => fields,
+            _ => unreachable!(),
+        };
+
+        let first_names = [
+            "Alice", "Bob", "Carol", "Dave", "Eve", "Frank", "Grace", "Heidi",
+            "Ivan", "Judy", "Karl", "Linda", "Mike", "Nancy", "Oscar", "Peggy",
+            "Quinn", "Ruth", "Steve", "Tina",
+        ];
+
+        let mut rng = rand::rng();
+        let mut records = Vec::with_capacity(n);
+
+        for i in 0..n {
+            let mut rec_fields = Vec::new();
+            for (fname, ftype) in fields {
+                let type_str = match ftype {
+                    Value::String(s) => s.clone(),
+                    _ => "String".to_string(),
+                };
+                let fname_lower = fname.to_lowercase();
+                let val = if fname_lower.contains("email") || type_str == "Email" {
+                    Value::String(format!("user{}@example.com", rng.random_range(1000..9999)))
+                } else if fname_lower.contains("phone") {
+                    Value::String(format!("555-{:04}", rng.random_range(1000..9999)))
+                } else if fname_lower.contains("ssn") {
+                    Value::String(format!("000-00-{:04}", rng.random_range(1000..9999)))
+                } else {
+                    match type_str.as_str() {
+                        "String" | "Name" => {
+                            let idx = rng.random_range(0..first_names.len());
+                            Value::String(first_names[idx].to_string())
+                        }
+                        "i32" | "i64" | "Int" => {
+                            // Box-Muller for normal distribution (mean=50, stddev=20)
+                            let u1: f64 = rng.random::<f64>().max(1e-10);
+                            let u2: f64 = rng.random::<f64>();
+                            let z = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos();
+                            let val = (50.0 + 20.0 * z).round().clamp(0.0, 200.0) as i128;
+                            Value::Int(val)
+                        }
+                        "f64" | "Float" => {
+                            let u1: f64 = rng.random::<f64>().max(1e-10);
+                            let u2: f64 = rng.random::<f64>();
+                            let z = (-2.0 * u1.ln()).sqrt() * (2.0 * std::f64::consts::PI * u2).cos();
+                            Value::Float(z)
+                        }
+                        "bool" => Value::Bool(rng.random::<bool>()),
+                        _ => Value::String(format!("synthetic_{i}"))
+                    }
+                };
+                rec_fields.push((fname.clone(), val));
+            }
+            records.push(Value::Struct {
+                name: "SyntheticRecord".to_string(),
+                fields: rec_fields,
+            });
+        }
+
+        Ok(Value::Array(records))
     }
 
     fn call_method(
@@ -4832,6 +5125,36 @@ impl Interpreter {
                     Ok(Value::Array(arr))
                 }
             },
+            // ── k-Anonymity ──
+            "anonymize" => {
+                match object {
+                    Value::Array(records) => {
+                        // Extract k from args (first integer arg)
+                        let k = args.iter().find_map(|a| match a {
+                            Value::Int(n) => Some(*n as usize),
+                            _ => None,
+                        }).ok_or_else(|| RuntimeError::Error(
+                            "anonymize() requires k argument (integer)".to_string()
+                        ))?;
+                        // Optional quasi_identifiers (array of strings)
+                        let qi: Option<Vec<String>> = args.iter().find_map(|a| match a {
+                            Value::Array(arr) => {
+                                let names: Vec<String> = arr.iter().filter_map(|v| match v {
+                                    Value::String(s) => Some(s.clone()),
+                                    _ => None,
+                                }).collect();
+                                if names.is_empty() { None } else { Some(names) }
+                            }
+                            _ => None,
+                        });
+                        Self::k_anonymize(records, k, qi)
+                    }
+                    _ => Err(RuntimeError::Error(
+                        "anonymize() requires an array of structs".to_string()
+                    )),
+                }
+            }
+
             "flatten" => match object {
                 Value::Array(arr) => {
                     let mut flat = Vec::new();
@@ -23676,6 +23999,109 @@ fn main() {
             assert_eq!(origin.unwrap().as_string(), "Unknown");
         } else {
             panic!("expected Struct");
+        }
+    }
+
+    // ── k-Anonymity tests ──────────────────────────────────────────────────
+
+    #[test]
+    fn test_anonymize_k3() {
+        let src = r#"
+struct Person { name: String, age: i32, city: String }
+fn main() {
+    let people = [
+        Person { name: "Alice", age: 25, city: "NYC" },
+        Person { name: "Bob", age: 26, city: "NYC" },
+        Person { name: "Carol", age: 25, city: "LA" },
+        Person { name: "Dave", age: 30, city: "NYC" },
+        Person { name: "Eve", age: 31, city: "LA" },
+        Person { name: "Frank", age: 25, city: "NYC" },
+        Person { name: "Grace", age: 26, city: "NYC" },
+        Person { name: "Heidi", age: 30, city: "LA" },
+        Person { name: "Ivan", age: 25, city: "NYC" },
+        Person { name: "Judy", age: 31, city: "LA" }
+    ]
+    let anon = people.anonymize(k: 3)
+    print("count: {anon.len()}")
+}
+"#;
+        let (_, output) = run(src);
+        // All records should survive in groups >= 3
+        let count_line = &output[0];
+        let count: usize = count_line.strip_prefix("count: ").unwrap().parse().unwrap();
+        assert!(count >= 3, "anonymized result should have >= 3 records, got {count}");
+        // Every group must have >= 3 members (verified by algo)
+    }
+
+    #[test]
+    fn test_anonymize_k_too_small() {
+        let records = vec![
+            Value::Struct {
+                name: "P".to_string(),
+                fields: vec![("name".to_string(), Value::String("Alice".to_string()))],
+            },
+        ];
+        let result = Interpreter::k_anonymize(records, 1, None);
+        assert!(result.is_err());
+        let err = result.unwrap_err();
+        assert!(format!("{err:?}").contains("k must be >= 2"));
+    }
+
+    #[test]
+    fn test_anonymize_non_array_error() {
+        let mut interp = Interpreter::new();
+        let result = interp.call_method(Value::Int(42), "anonymize", vec![Value::Int(3)]);
+        assert!(result.is_err());
+        assert!(format!("{:?}", result.unwrap_err()).contains("requires an array of structs"));
+    }
+
+    // ── Synthetic data tests ────────────────────────────────────────────────
+
+    #[test]
+    fn test_dataset_synthesize_count() {
+        let src = r#"
+struct Schema { name: String, age: String, email: String }
+fn main() {
+    let schema = Schema { name: "String", age: "i32", email: "Email" }
+    let data = Dataset.synthesize(schema, n: 10)
+    print("len: {data.len()}")
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "len: 10");
+    }
+
+    #[test]
+    fn test_dataset_synthesize_fields() {
+        let src = r#"
+struct Schema { name: String, score: String, active: String }
+fn main() {
+    let schema = Schema { name: "String", score: "f64", active: "bool" }
+    let data = Dataset.synthesize(schema, n: 3)
+    for item in data {
+        print("ok")
+    }
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output.len(), 3);
+    }
+
+    #[test]
+    fn test_dataset_synthesize_no_real_pii() {
+        let src = r#"
+struct Schema { email: String, phone: String, ssn: String }
+fn main() {
+    let schema = Schema { email: "Email", phone: "String", ssn: "String" }
+    let data = Dataset.synthesize(schema, n: 5)
+    for item in data {
+        print(item.email)
+    }
+}
+"#;
+        let (_, output) = run(src);
+        for line in &output {
+            assert!(line.contains("@example.com"), "email should be fake: {line}");
         }
     }
 }
