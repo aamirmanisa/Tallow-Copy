@@ -3,9 +3,9 @@ gsd_state_version: 1.0
 milestone: v0.4
 milestone_name: Security Intelligence Platform
 status: in-progress
-stopped_at: Completed 47-05-PLAN.md (array methods + regex/compress FFI)
+stopped_at: Completed 47-06-PLAN.md (self_host.nx compilation gap closure)
 last_updated: "2026-03-07T07:39:52.000Z"
-last_activity: 2026-03-07 -- Phase 47 Plan 05 complete (array methods + regex/compress FFI)
+last_activity: 2026-03-07 -- Phase 47 Plan 06 complete (self_host.nx compilation gap closure)
 progress:
   total_phases: 30
   completed_phases: 10
@@ -27,9 +27,9 @@ See: .planning/PROJECT.md (updated 2026-03-05)
 
 Milestone: v0.4 Security Intelligence Platform
 Phase: 47 of 47 (Codegen Parity)
-Plan: 5 of 5 complete
+Plan: 6 of 6 complete
 Status: phase-complete
-Last activity: 2026-03-07 -- Phase 47 Plan 05 complete (array methods + regex/compress FFI)
+Last activity: 2026-03-07 -- Phase 47 Plan 06 complete (self_host.nx compilation gap closure)
 
 Progress: [██████████] 100%
 
@@ -155,6 +155,7 @@ Phase 26 decisions:
 - [Phase 47]: 8 array methods (zip/flatten/flat_map/unique/chunk/enumerate/insert/remove) use ptrtoint for nested arrays, O(n^2) unique, realloc+memmove for insert/remove
 - [Phase 47]: POSIX regex via regcomp/regexec with 128-byte regex_t buffer; regmatch_t i32 fields for MinGW compat
 - [Phase 47]: zlib compress2 level 6 for deflate; uncompress for inflate with caller-specified original length
+- [Phase 47]: Return type coercion via current_fn_ret; runtime lib renamed nixe_runtime.lib; Windows MSVC linking needs legacy_stdio_definitions; /Brepro skipped due to MSYS path conversion
 
 ### Roadmap Evolution
 
@@ -186,6 +187,6 @@ Phase 24 decisions:
 
 ## Session Continuity
 
-Last session: 2026-03-07T07:39:52Z
-Stopped at: Completed 47-05-PLAN.md (array methods + regex/compress FFI)
+Last session: 2026-03-07T08:10:00Z
+Stopped at: Completed 47-06-PLAN.md (self_host.nx compilation gap closure)
 Resume file: None
