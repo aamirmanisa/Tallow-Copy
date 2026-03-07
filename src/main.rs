@@ -22,6 +22,9 @@ use nixe::legal_pass::LegalPass;
 use nixe::privacy_pass::PrivacyPass;
 use nixe::stealth_pass::StealthPass;
 use nixe::typeck::TypeChecker;
+use nixe::zk_pass::ZkPass;
+use nixe::enclave_pass::EnclavePass;
+use nixe::hw_safety_pass::HwSafetyPass;
 
 #[derive(Parser)]
 #[command(name = "nixe", version, about = "The Nixe programming language compiler")]
@@ -502,6 +505,15 @@ fn real_main() -> anyhow::Result<()> {
             // ── Phase 17: AI Act Pass ───────────────────────────────
             let ai_act_diags = AiActPass::new(&program).check();
 
+            // ── Phase 18: ZK Pass ─────────────────────────────────────
+            let zk_diags = ZkPass::new(&program).check();
+
+            // ── Phase 19: Enclave Pass ──────────────────────────────
+            let enclave_diags = EnclavePass::new(&program).check();
+
+            // ── Phase 20: HW Safety Pass ────────────────────────────
+            let hw_safety_diags = HwSafetyPass::new(&program).check();
+
             // ── Collect all diagnostics ──────────────────────────────
             let mut all_diags = nixe::error::Diagnostics::new();
             for d in typeck_diags.items {
@@ -553,6 +565,15 @@ fn real_main() -> anyhow::Result<()> {
                 all_diags.push(d);
             }
             for d in ai_act_diags.items {
+                all_diags.push(d);
+            }
+            for d in zk_diags.items {
+                all_diags.push(d);
+            }
+            for d in enclave_diags.items {
+                all_diags.push(d);
+            }
+            for d in hw_safety_diags.items {
                 all_diags.push(d);
             }
 
