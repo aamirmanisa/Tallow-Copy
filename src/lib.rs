@@ -9,6 +9,7 @@ pub mod browser;
 pub mod ast;
 pub mod codegen;
 pub mod consent_pass;
+pub mod consttime_pass;
 pub mod constitution_pass;
 pub mod dp_pass;
 pub mod erasure_pass;
