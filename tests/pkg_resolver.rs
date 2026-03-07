@@ -10,6 +10,7 @@ fn make_manifest(name: &str, version: &str, deps: Vec<(&str, &str)>) -> Manifest
         dependencies.insert(dep_name.to_string(), DependencySpec {
             version_req_raw: req_str.to_string(),
             parsed: parse_version_req(req_str).unwrap(),
+            path: None,
         });
     }
     Manifest {
@@ -18,6 +19,7 @@ fn make_manifest(name: &str, version: &str, deps: Vec<(&str, &str)>) -> Manifest
         author: None,
         license: None,
         dependencies,
+        workspace: None,
     }
 }
 
