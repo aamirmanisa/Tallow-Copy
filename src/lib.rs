@@ -39,3 +39,4 @@ pub mod zk_pass;
 pub mod enclave_pass;
 pub mod he_pass;
 pub mod hw_safety_pass;
+pub mod mpc_pass;

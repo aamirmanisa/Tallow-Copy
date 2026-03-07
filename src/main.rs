@@ -26,6 +26,7 @@ use nixe::zk_pass::ZkPass;
 use nixe::enclave_pass::EnclavePass;
 use nixe::he_pass::HePass;
 use nixe::hw_safety_pass::HwSafetyPass;
+use nixe::mpc_pass::MpcPass;
 
 #[derive(Parser)]
 #[command(name = "nixe", version, about = "The Nixe programming language compiler")]
@@ -518,6 +519,9 @@ fn real_main() -> anyhow::Result<()> {
             // ── Phase 21: HE Pass ─────────────────────────────────────
             let he_diags = HePass::new(&program).check();
 
+            // ── Phase 22: MPC Pass ────────────────────────────────────
+            let mpc_diags = MpcPass::new(&program).check();
+
             // ── Collect all diagnostics ──────────────────────────────
             let mut all_diags = nixe::error::Diagnostics::new();
             for d in typeck_diags.items {
@@ -581,6 +585,9 @@ fn real_main() -> anyhow::Result<()> {
                 all_diags.push(d);
             }
             for d in he_diags.items {
+                all_diags.push(d);
+            }
+            for d in mpc_diags.items {
                 all_diags.push(d);
             }
 
