@@ -278,6 +278,12 @@ pub struct CodeGen<'a> {
     // Variable → true if this variable holds an array (not a string), for .len disambiguation
     variable_is_array: HashMap<String, bool>,
 
+    // Variable → true if this variable holds a map (not array/string)
+    variable_is_map: HashMap<String, bool>,
+
+    // Variable → true if this map has string keys (for strcmp vs icmp comparison)
+    variable_map_key_is_string: HashMap<String, bool>,
+
     // Variable → struct type name of array elements (for for-in-struct-array iteration)
     variable_array_element_type: HashMap<String, String>,
 
@@ -332,6 +338,8 @@ impl<'a> CodeGen<'a> {
             enum_max_payload: HashMap::new(),
             variable_struct_types: HashMap::new(),
             variable_is_array: HashMap::new(),
+            variable_is_map: HashMap::new(),
+            variable_map_key_is_string: HashMap::new(),
             variable_array_element_type: HashMap::new(),
             next_closure: 0,
             lifted_closures: String::new(),
@@ -583,7 +591,9 @@ void nixe_async_runtime_shutdown(void) {}
         ir.push_str("declare i32 @strncmp(ptr, ptr, i64)\n");
         ir.push_str("declare ptr @strstr(ptr, ptr)\n");
         ir.push_str("declare ptr @memcpy(ptr, ptr, i64)\n");
+        ir.push_str("declare ptr @memmove(ptr, ptr, i64)\n");
         ir.push_str("declare ptr @memset(ptr, i32, i64)\n");
+        ir.push_str("declare ptr @realloc(ptr, i64)\n");
         ir.push_str("declare void @exit(i32)\n");
         ir.push_str("declare i64 @strtol(ptr, ptr, i32)\n");
         ir.push_str("declare double @strtod(ptr, ptr)\n");
@@ -1437,6 +1447,16 @@ void nixe_async_runtime_shutdown(void) {}
                         }
                     }
                     _ => {}
+                }
+
+                // Track maps and their key types
+                if let ExprKind::MapLit(entries) = &value.kind {
+                    self.variable_is_map.insert(name.clone(), true);
+                    // Detect string keys from first entry
+                    if let Some((key_expr, _)) = entries.first() {
+                        let is_string_key = matches!(&key_expr.kind, ExprKind::StringLit(_) | ExprKind::Interpolation(_));
+                        self.variable_map_key_is_string.insert(name.clone(), is_string_key);
+                    }
                 }
 
                 // Track arrays and their element types
@@ -3394,6 +3414,81 @@ void nixe_async_runtime_shutdown(void) {}
                     let result = self.fresh_reg();
                     self.emit_line(&format!("{result} = icmp eq i64 {tag}, 1"));
                     return Ok(LLValue::new(result, LLType::I1));
+                }
+                _ => {}
+            }
+        }
+
+        // Map methods (check before array methods to avoid collision)
+        let obj_is_map = if let ExprKind::Ident(var_name) = &object.kind {
+            self.variable_is_map.get(var_name).copied().unwrap_or(false)
+        } else {
+            false
+        };
+
+        if obj.ty == LLType::I8Ptr && obj_is_map {
+            let string_keys = if let ExprKind::Ident(var_name) = &object.kind {
+                self.variable_map_key_is_string.get(var_name).copied().unwrap_or(true)
+            } else {
+                true
+            };
+            let var_name_opt: Option<String> = if let ExprKind::Ident(var_name) = &object.kind {
+                Some(var_name.clone())
+            } else {
+                None
+            };
+
+            match method {
+                "len" | "size" => {
+                    return self.emit_map_len(&obj);
+                }
+                "keys" => {
+                    let result = self.emit_map_keys(&obj)?;
+                    // Mark result as array for downstream methods
+                    if let ExprKind::Ident(_) = &object.kind {
+                        // The caller (let binding) will track this
+                    }
+                    return Ok(result);
+                }
+                "values" => {
+                    return self.emit_map_values(&obj);
+                }
+                "get" => {
+                    if let Some(arg) = args.first() {
+                        let key_val = self.emit_expr(&arg.value)?;
+                        let key_i64 = self.coerce_to_i64(&key_val)?;
+                        return self.emit_map_get(&obj, &key_i64, string_keys);
+                    }
+                    return Ok(LLValue::new("0".into(), LLType::I64));
+                }
+                "set" | "insert" => {
+                    if args.len() >= 2 {
+                        let key_val = self.emit_expr(&args[0].value)?;
+                        let key_i64 = self.coerce_to_i64(&key_val)?;
+                        let val = self.emit_expr(&args[1].value)?;
+                        let val_i64 = self.coerce_to_i64(&val)?;
+                        return self.emit_map_set(&obj, &key_i64, &val_i64, string_keys, var_name_opt.as_deref());
+                    }
+                    return Ok(LLValue::new("0".into(), LLType::I64));
+                }
+                "has_key" | "contains_key" => {
+                    if let Some(arg) = args.first() {
+                        let key_val = self.emit_expr(&arg.value)?;
+                        let key_i64 = self.coerce_to_i64(&key_val)?;
+                        return self.emit_map_has_key(&obj, &key_i64, string_keys);
+                    }
+                    return Ok(LLValue::new("0".into(), LLType::I1));
+                }
+                "remove" | "delete" => {
+                    if let Some(arg) = args.first() {
+                        let key_val = self.emit_expr(&arg.value)?;
+                        let key_i64 = self.coerce_to_i64(&key_val)?;
+                        return self.emit_map_remove(&obj, &key_i64, string_keys);
+                    }
+                    return Ok(LLValue::new("0".into(), LLType::I64));
+                }
+                "entries" => {
+                    return self.emit_map_entries(&obj);
                 }
                 _ => {}
             }
@@ -7399,6 +7494,461 @@ void nixe_async_runtime_shutdown(void) {}
 
         self.body.push_str(&format!("{outer_end}:\n"));
         Ok(LLValue::new(new_arr, LLType::I8Ptr))
+    }
+
+    // ── Map Method Helpers ────────────────────────────────────────────────
+
+    fn emit_map_len(&mut self, map: &LLValue) -> Result<LLValue, String> {
+        let count = self.fresh_reg();
+        self.emit_line(&format!("{count} = load i64, ptr {}", map.reg));
+        Ok(LLValue::new(count, LLType::I64))
+    }
+
+    fn emit_map_keys(&mut self, map: &LLValue) -> Result<LLValue, String> {
+        let count = self.fresh_reg();
+        self.emit_line(&format!("{count} = load i64, ptr {}", map.reg));
+        let total = self.fresh_reg();
+        self.emit_line(&format!("{total} = add i64 {count}, 1"));
+        let size = self.fresh_reg();
+        self.emit_line(&format!("{size} = mul i64 {total}, 8"));
+        let result = self.fresh_reg();
+        self.emit_line(&format!("{result} = call ptr @malloc(i64 {size})"));
+        self.emit_line(&format!("store i64 {count}, ptr {result}"));
+        let idx_ptr = self.fresh_reg();
+        self.emit_line(&format!("{idx_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {idx_ptr}"));
+        let cond = self.fresh_label("mapkeys.cond");
+        let body = self.fresh_label("mapkeys.body");
+        let end = self.fresh_label("mapkeys.end");
+        self.emit_line(&format!("br label %{cond}"));
+        self.body.push_str(&format!("{cond}:\n"));
+        let idx = self.fresh_reg();
+        self.emit_line(&format!("{idx} = load i64, ptr {idx_ptr}"));
+        let c = self.fresh_reg();
+        self.emit_line(&format!("{c} = icmp slt i64 {idx}, {count}"));
+        self.emit_line(&format!("br i1 {c}, label %{body}, label %{end}"));
+        self.body.push_str(&format!("{body}:\n"));
+        let stride = self.fresh_reg();
+        self.emit_line(&format!("{stride} = mul i64 {idx}, 2"));
+        let src_off = self.fresh_reg();
+        self.emit_line(&format!("{src_off} = add i64 {stride}, 1"));
+        let src_ptr = self.fresh_reg();
+        self.emit_line(&format!("{src_ptr} = getelementptr i64, ptr {}, i64 {src_off}", map.reg));
+        let key_val = self.fresh_reg();
+        self.emit_line(&format!("{key_val} = load i64, ptr {src_ptr}"));
+        let dst_off = self.fresh_reg();
+        self.emit_line(&format!("{dst_off} = add i64 {idx}, 1"));
+        let dst_ptr = self.fresh_reg();
+        self.emit_line(&format!("{dst_ptr} = getelementptr i64, ptr {result}, i64 {dst_off}"));
+        self.emit_line(&format!("store i64 {key_val}, ptr {dst_ptr}"));
+        let next = self.fresh_reg();
+        self.emit_line(&format!("{next} = add i64 {idx}, 1"));
+        self.emit_line(&format!("store i64 {next}, ptr {idx_ptr}"));
+        self.emit_line(&format!("br label %{cond}"));
+        self.body.push_str(&format!("{end}:\n"));
+        Ok(LLValue::new(result, LLType::I8Ptr))
+    }
+
+    fn emit_map_values(&mut self, map: &LLValue) -> Result<LLValue, String> {
+        let count = self.fresh_reg();
+        self.emit_line(&format!("{count} = load i64, ptr {}", map.reg));
+        let total = self.fresh_reg();
+        self.emit_line(&format!("{total} = add i64 {count}, 1"));
+        let size = self.fresh_reg();
+        self.emit_line(&format!("{size} = mul i64 {total}, 8"));
+        let result = self.fresh_reg();
+        self.emit_line(&format!("{result} = call ptr @malloc(i64 {size})"));
+        self.emit_line(&format!("store i64 {count}, ptr {result}"));
+        let idx_ptr = self.fresh_reg();
+        self.emit_line(&format!("{idx_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {idx_ptr}"));
+        let cond = self.fresh_label("mapvals.cond");
+        let body = self.fresh_label("mapvals.body");
+        let end = self.fresh_label("mapvals.end");
+        self.emit_line(&format!("br label %{cond}"));
+        self.body.push_str(&format!("{cond}:\n"));
+        let idx = self.fresh_reg();
+        self.emit_line(&format!("{idx} = load i64, ptr {idx_ptr}"));
+        let c = self.fresh_reg();
+        self.emit_line(&format!("{c} = icmp slt i64 {idx}, {count}"));
+        self.emit_line(&format!("br i1 {c}, label %{body}, label %{end}"));
+        self.body.push_str(&format!("{body}:\n"));
+        let stride = self.fresh_reg();
+        self.emit_line(&format!("{stride} = mul i64 {idx}, 2"));
+        let src_off = self.fresh_reg();
+        self.emit_line(&format!("{src_off} = add i64 {stride}, 2"));
+        let src_ptr = self.fresh_reg();
+        self.emit_line(&format!("{src_ptr} = getelementptr i64, ptr {}, i64 {src_off}", map.reg));
+        let val_v = self.fresh_reg();
+        self.emit_line(&format!("{val_v} = load i64, ptr {src_ptr}"));
+        let dst_off = self.fresh_reg();
+        self.emit_line(&format!("{dst_off} = add i64 {idx}, 1"));
+        let dst_ptr = self.fresh_reg();
+        self.emit_line(&format!("{dst_ptr} = getelementptr i64, ptr {result}, i64 {dst_off}"));
+        self.emit_line(&format!("store i64 {val_v}, ptr {dst_ptr}"));
+        let next = self.fresh_reg();
+        self.emit_line(&format!("{next} = add i64 {idx}, 1"));
+        self.emit_line(&format!("store i64 {next}, ptr {idx_ptr}"));
+        self.emit_line(&format!("br label %{cond}"));
+        self.body.push_str(&format!("{end}:\n"));
+        Ok(LLValue::new(result, LLType::I8Ptr))
+    }
+
+    fn emit_map_get(&mut self, map: &LLValue, key_val: &str, string_keys: bool) -> Result<LLValue, String> {
+        let count = self.fresh_reg();
+        self.emit_line(&format!("{count} = load i64, ptr {}", map.reg));
+        let result_ptr = self.fresh_reg();
+        self.emit_line(&format!("{result_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {result_ptr}"));
+        let idx_ptr = self.fresh_reg();
+        self.emit_line(&format!("{idx_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {idx_ptr}"));
+        let cond = self.fresh_label("mapget.cond");
+        let body = self.fresh_label("mapget.body");
+        let found = self.fresh_label("mapget.found");
+        let cont = self.fresh_label("mapget.cont");
+        let end = self.fresh_label("mapget.end");
+        self.emit_line(&format!("br label %{cond}"));
+        self.body.push_str(&format!("{cond}:\n"));
+        let idx = self.fresh_reg();
+        self.emit_line(&format!("{idx} = load i64, ptr {idx_ptr}"));
+        let c = self.fresh_reg();
+        self.emit_line(&format!("{c} = icmp slt i64 {idx}, {count}"));
+        self.emit_line(&format!("br i1 {c}, label %{body}, label %{end}"));
+        self.body.push_str(&format!("{body}:\n"));
+        let stride = self.fresh_reg();
+        self.emit_line(&format!("{stride} = mul i64 {idx}, 2"));
+        let key_off = self.fresh_reg();
+        self.emit_line(&format!("{key_off} = add i64 {stride}, 1"));
+        let key_ptr = self.fresh_reg();
+        self.emit_line(&format!("{key_ptr} = getelementptr i64, ptr {}, i64 {key_off}", map.reg));
+        let stored_key = self.fresh_reg();
+        self.emit_line(&format!("{stored_key} = load i64, ptr {key_ptr}"));
+        let eq = if string_keys {
+            let sk_ptr = self.fresh_reg();
+            self.emit_line(&format!("{sk_ptr} = inttoptr i64 {stored_key} to ptr"));
+            let kv_ptr = self.fresh_reg();
+            self.emit_line(&format!("{kv_ptr} = inttoptr i64 {key_val} to ptr"));
+            let cmp_result = self.fresh_reg();
+            self.emit_line(&format!("{cmp_result} = call i32 @strcmp(ptr {sk_ptr}, ptr {kv_ptr})"));
+            let eq = self.fresh_reg();
+            self.emit_line(&format!("{eq} = icmp eq i32 {cmp_result}, 0"));
+            eq
+        } else {
+            let eq = self.fresh_reg();
+            self.emit_line(&format!("{eq} = icmp eq i64 {stored_key}, {key_val}"));
+            eq
+        };
+        let next = self.fresh_reg();
+        self.emit_line(&format!("{next} = add i64 {idx}, 1"));
+        self.emit_line(&format!("store i64 {next}, ptr {idx_ptr}"));
+        self.emit_line(&format!("br i1 {eq}, label %{found}, label %{cont}"));
+        self.body.push_str(&format!("{found}:\n"));
+        let val_off = self.fresh_reg();
+        self.emit_line(&format!("{val_off} = add i64 {key_off}, 1"));
+        let val_ptr = self.fresh_reg();
+        self.emit_line(&format!("{val_ptr} = getelementptr i64, ptr {}, i64 {val_off}", map.reg));
+        let val = self.fresh_reg();
+        self.emit_line(&format!("{val} = load i64, ptr {val_ptr}"));
+        self.emit_line(&format!("store i64 {val}, ptr {result_ptr}"));
+        self.emit_line(&format!("br label %{end}"));
+        self.body.push_str(&format!("{cont}:\n"));
+        self.emit_line(&format!("br label %{cond}"));
+        self.body.push_str(&format!("{end}:\n"));
+        let result = self.fresh_reg();
+        self.emit_line(&format!("{result} = load i64, ptr {result_ptr}"));
+        Ok(LLValue::new(result, LLType::I64))
+    }
+
+    fn emit_map_has_key(&mut self, map: &LLValue, key_val: &str, string_keys: bool) -> Result<LLValue, String> {
+        let count = self.fresh_reg();
+        self.emit_line(&format!("{count} = load i64, ptr {}", map.reg));
+        let result_ptr = self.fresh_reg();
+        self.emit_line(&format!("{result_ptr} = alloca i1"));
+        self.emit_line(&format!("store i1 false, ptr {result_ptr}"));
+        let idx_ptr = self.fresh_reg();
+        self.emit_line(&format!("{idx_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {idx_ptr}"));
+        let cond = self.fresh_label("maphaskey.cond");
+        let body = self.fresh_label("maphaskey.body");
+        let found = self.fresh_label("maphaskey.found");
+        let cont = self.fresh_label("maphaskey.cont");
+        let end = self.fresh_label("maphaskey.end");
+        self.emit_line(&format!("br label %{cond}"));
+        self.body.push_str(&format!("{cond}:\n"));
+        let idx = self.fresh_reg();
+        self.emit_line(&format!("{idx} = load i64, ptr {idx_ptr}"));
+        let c = self.fresh_reg();
+        self.emit_line(&format!("{c} = icmp slt i64 {idx}, {count}"));
+        self.emit_line(&format!("br i1 {c}, label %{body}, label %{end}"));
+        self.body.push_str(&format!("{body}:\n"));
+        let stride = self.fresh_reg();
+        self.emit_line(&format!("{stride} = mul i64 {idx}, 2"));
+        let key_off = self.fresh_reg();
+        self.emit_line(&format!("{key_off} = add i64 {stride}, 1"));
+        let key_ptr = self.fresh_reg();
+        self.emit_line(&format!("{key_ptr} = getelementptr i64, ptr {}, i64 {key_off}", map.reg));
+        let stored_key = self.fresh_reg();
+        self.emit_line(&format!("{stored_key} = load i64, ptr {key_ptr}"));
+        let eq = if string_keys {
+            let sk_ptr = self.fresh_reg();
+            self.emit_line(&format!("{sk_ptr} = inttoptr i64 {stored_key} to ptr"));
+            let kv_ptr = self.fresh_reg();
+            self.emit_line(&format!("{kv_ptr} = inttoptr i64 {key_val} to ptr"));
+            let cmp_result = self.fresh_reg();
+            self.emit_line(&format!("{cmp_result} = call i32 @strcmp(ptr {sk_ptr}, ptr {kv_ptr})"));
+            let eq = self.fresh_reg();
+            self.emit_line(&format!("{eq} = icmp eq i32 {cmp_result}, 0"));
+            eq
+        } else {
+            let eq = self.fresh_reg();
+            self.emit_line(&format!("{eq} = icmp eq i64 {stored_key}, {key_val}"));
+            eq
+        };
+        let next = self.fresh_reg();
+        self.emit_line(&format!("{next} = add i64 {idx}, 1"));
+        self.emit_line(&format!("store i64 {next}, ptr {idx_ptr}"));
+        self.emit_line(&format!("br i1 {eq}, label %{found}, label %{cont}"));
+        self.body.push_str(&format!("{found}:\n"));
+        self.emit_line(&format!("store i1 true, ptr {result_ptr}"));
+        self.emit_line(&format!("br label %{end}"));
+        self.body.push_str(&format!("{cont}:\n"));
+        self.emit_line(&format!("br label %{cond}"));
+        self.body.push_str(&format!("{end}:\n"));
+        let result = self.fresh_reg();
+        self.emit_line(&format!("{result} = load i1, ptr {result_ptr}"));
+        Ok(LLValue::new(result, LLType::I1))
+    }
+
+    fn emit_map_set(&mut self, map: &LLValue, key_val: &str, val_i64: &str, string_keys: bool, var_name: Option<&str>) -> Result<LLValue, String> {
+        let count = self.fresh_reg();
+        self.emit_line(&format!("{count} = load i64, ptr {}", map.reg));
+        let idx_ptr = self.fresh_reg();
+        self.emit_line(&format!("{idx_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {idx_ptr}"));
+        let found_ptr = self.fresh_reg();
+        self.emit_line(&format!("{found_ptr} = alloca i1"));
+        self.emit_line(&format!("store i1 false, ptr {found_ptr}"));
+        let cond = self.fresh_label("mapset.cond");
+        let body = self.fresh_label("mapset.body");
+        let overwrite = self.fresh_label("mapset.overwrite");
+        let cont = self.fresh_label("mapset.cont");
+        let check_found = self.fresh_label("mapset.check");
+        let append = self.fresh_label("mapset.append");
+        let end = self.fresh_label("mapset.end");
+        self.emit_line(&format!("br label %{cond}"));
+        self.body.push_str(&format!("{cond}:\n"));
+        let idx = self.fresh_reg();
+        self.emit_line(&format!("{idx} = load i64, ptr {idx_ptr}"));
+        let c = self.fresh_reg();
+        self.emit_line(&format!("{c} = icmp slt i64 {idx}, {count}"));
+        self.emit_line(&format!("br i1 {c}, label %{body}, label %{check_found}"));
+        self.body.push_str(&format!("{body}:\n"));
+        let stride = self.fresh_reg();
+        self.emit_line(&format!("{stride} = mul i64 {idx}, 2"));
+        let key_off = self.fresh_reg();
+        self.emit_line(&format!("{key_off} = add i64 {stride}, 1"));
+        let key_ptr = self.fresh_reg();
+        self.emit_line(&format!("{key_ptr} = getelementptr i64, ptr {}, i64 {key_off}", map.reg));
+        let stored_key = self.fresh_reg();
+        self.emit_line(&format!("{stored_key} = load i64, ptr {key_ptr}"));
+        let eq = if string_keys {
+            let sk_ptr = self.fresh_reg();
+            self.emit_line(&format!("{sk_ptr} = inttoptr i64 {stored_key} to ptr"));
+            let kv_ptr = self.fresh_reg();
+            self.emit_line(&format!("{kv_ptr} = inttoptr i64 {key_val} to ptr"));
+            let cmp_result = self.fresh_reg();
+            self.emit_line(&format!("{cmp_result} = call i32 @strcmp(ptr {sk_ptr}, ptr {kv_ptr})"));
+            let eq = self.fresh_reg();
+            self.emit_line(&format!("{eq} = icmp eq i32 {cmp_result}, 0"));
+            eq
+        } else {
+            let eq = self.fresh_reg();
+            self.emit_line(&format!("{eq} = icmp eq i64 {stored_key}, {key_val}"));
+            eq
+        };
+        let next = self.fresh_reg();
+        self.emit_line(&format!("{next} = add i64 {idx}, 1"));
+        self.emit_line(&format!("store i64 {next}, ptr {idx_ptr}"));
+        self.emit_line(&format!("br i1 {eq}, label %{overwrite}, label %{cont}"));
+        self.body.push_str(&format!("{overwrite}:\n"));
+        let val_off = self.fresh_reg();
+        self.emit_line(&format!("{val_off} = add i64 {key_off}, 1"));
+        let val_ptr = self.fresh_reg();
+        self.emit_line(&format!("{val_ptr} = getelementptr i64, ptr {}, i64 {val_off}", map.reg));
+        self.emit_line(&format!("store i64 {val_i64}, ptr {val_ptr}"));
+        self.emit_line(&format!("store i1 true, ptr {found_ptr}"));
+        self.emit_line(&format!("br label %{end}"));
+        self.body.push_str(&format!("{cont}:\n"));
+        self.emit_line(&format!("br label %{cond}"));
+        self.body.push_str(&format!("{check_found}:\n"));
+        let was_found = self.fresh_reg();
+        self.emit_line(&format!("{was_found} = load i1, ptr {found_ptr}"));
+        self.emit_line(&format!("br i1 {was_found}, label %{end}, label %{append}"));
+        self.body.push_str(&format!("{append}:\n"));
+        let new_count = self.fresh_reg();
+        self.emit_line(&format!("{new_count} = add i64 {count}, 1"));
+        let new_pairs = self.fresh_reg();
+        self.emit_line(&format!("{new_pairs} = mul i64 {new_count}, 2"));
+        let new_total = self.fresh_reg();
+        self.emit_line(&format!("{new_total} = add i64 {new_pairs}, 1"));
+        let new_size = self.fresh_reg();
+        self.emit_line(&format!("{new_size} = mul i64 {new_total}, 8"));
+        let new_map = self.fresh_reg();
+        self.emit_line(&format!("{new_map} = call ptr @realloc(ptr {}, i64 {new_size})", map.reg));
+        self.emit_line(&format!("store i64 {new_count}, ptr {new_map}"));
+        let nk_stride = self.fresh_reg();
+        self.emit_line(&format!("{nk_stride} = mul i64 {count}, 2"));
+        let nk_off = self.fresh_reg();
+        self.emit_line(&format!("{nk_off} = add i64 {nk_stride}, 1"));
+        let nk_ptr = self.fresh_reg();
+        self.emit_line(&format!("{nk_ptr} = getelementptr i64, ptr {new_map}, i64 {nk_off}"));
+        self.emit_line(&format!("store i64 {key_val}, ptr {nk_ptr}"));
+        let nv_off = self.fresh_reg();
+        self.emit_line(&format!("{nv_off} = add i64 {nk_off}, 1"));
+        let nv_ptr = self.fresh_reg();
+        self.emit_line(&format!("{nv_ptr} = getelementptr i64, ptr {new_map}, i64 {nv_off}"));
+        self.emit_line(&format!("store i64 {val_i64}, ptr {nv_ptr}"));
+        if let Some(vn) = var_name {
+            if let Some((alloca, _)) = self.variables.get(vn).cloned() {
+                self.emit_line(&format!("store ptr {new_map}, ptr {alloca}"));
+            }
+        }
+        self.emit_line(&format!("br label %{end}"));
+        self.body.push_str(&format!("{end}:\n"));
+        Ok(LLValue::new("0".into(), LLType::I64))
+    }
+
+    fn emit_map_remove(&mut self, map: &LLValue, key_val: &str, string_keys: bool) -> Result<LLValue, String> {
+        let count = self.fresh_reg();
+        self.emit_line(&format!("{count} = load i64, ptr {}", map.reg));
+        let idx_ptr = self.fresh_reg();
+        self.emit_line(&format!("{idx_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {idx_ptr}"));
+        let cond = self.fresh_label("maprem.cond");
+        let body = self.fresh_label("maprem.body");
+        let found = self.fresh_label("maprem.found");
+        let cont = self.fresh_label("maprem.cont");
+        let end = self.fresh_label("maprem.end");
+        self.emit_line(&format!("br label %{cond}"));
+        self.body.push_str(&format!("{cond}:\n"));
+        let idx = self.fresh_reg();
+        self.emit_line(&format!("{idx} = load i64, ptr {idx_ptr}"));
+        let c = self.fresh_reg();
+        self.emit_line(&format!("{c} = icmp slt i64 {idx}, {count}"));
+        self.emit_line(&format!("br i1 {c}, label %{body}, label %{end}"));
+        self.body.push_str(&format!("{body}:\n"));
+        let stride = self.fresh_reg();
+        self.emit_line(&format!("{stride} = mul i64 {idx}, 2"));
+        let key_off = self.fresh_reg();
+        self.emit_line(&format!("{key_off} = add i64 {stride}, 1"));
+        let key_ptr = self.fresh_reg();
+        self.emit_line(&format!("{key_ptr} = getelementptr i64, ptr {}, i64 {key_off}", map.reg));
+        let stored_key = self.fresh_reg();
+        self.emit_line(&format!("{stored_key} = load i64, ptr {key_ptr}"));
+        let eq = if string_keys {
+            let sk_ptr = self.fresh_reg();
+            self.emit_line(&format!("{sk_ptr} = inttoptr i64 {stored_key} to ptr"));
+            let kv_ptr = self.fresh_reg();
+            self.emit_line(&format!("{kv_ptr} = inttoptr i64 {key_val} to ptr"));
+            let cmp_result = self.fresh_reg();
+            self.emit_line(&format!("{cmp_result} = call i32 @strcmp(ptr {sk_ptr}, ptr {kv_ptr})"));
+            let eq = self.fresh_reg();
+            self.emit_line(&format!("{eq} = icmp eq i32 {cmp_result}, 0"));
+            eq
+        } else {
+            let eq = self.fresh_reg();
+            self.emit_line(&format!("{eq} = icmp eq i64 {stored_key}, {key_val}"));
+            eq
+        };
+        let next = self.fresh_reg();
+        self.emit_line(&format!("{next} = add i64 {idx}, 1"));
+        self.emit_line(&format!("store i64 {next}, ptr {idx_ptr}"));
+        self.emit_line(&format!("br i1 {eq}, label %{found}, label %{cont}"));
+        self.body.push_str(&format!("{found}:\n"));
+        let remaining = self.fresh_reg();
+        self.emit_line(&format!("{remaining} = sub i64 {count}, {idx}"));
+        let remaining_1 = self.fresh_reg();
+        self.emit_line(&format!("{remaining_1} = sub i64 {remaining}, 1"));
+        let bytes_to_move = self.fresh_reg();
+        self.emit_line(&format!("{bytes_to_move} = mul i64 {remaining_1}, 16"));
+        let dst = self.fresh_reg();
+        self.emit_line(&format!("{dst} = getelementptr i64, ptr {}, i64 {key_off}", map.reg));
+        let src_off = self.fresh_reg();
+        self.emit_line(&format!("{src_off} = add i64 {key_off}, 2"));
+        let src = self.fresh_reg();
+        self.emit_line(&format!("{src} = getelementptr i64, ptr {}, i64 {src_off}", map.reg));
+        self.emit_line(&format!("call ptr @memmove(ptr {dst}, ptr {src}, i64 {bytes_to_move})"));
+        let new_count = self.fresh_reg();
+        self.emit_line(&format!("{new_count} = sub i64 {count}, 1"));
+        self.emit_line(&format!("store i64 {new_count}, ptr {}", map.reg));
+        self.emit_line(&format!("br label %{end}"));
+        self.body.push_str(&format!("{cont}:\n"));
+        self.emit_line(&format!("br label %{cond}"));
+        self.body.push_str(&format!("{end}:\n"));
+        Ok(LLValue::new("0".into(), LLType::I64))
+    }
+
+    fn emit_map_entries(&mut self, map: &LLValue) -> Result<LLValue, String> {
+        let count = self.fresh_reg();
+        self.emit_line(&format!("{count} = load i64, ptr {}", map.reg));
+        let total = self.fresh_reg();
+        self.emit_line(&format!("{total} = add i64 {count}, 1"));
+        let size = self.fresh_reg();
+        self.emit_line(&format!("{size} = mul i64 {total}, 8"));
+        let result = self.fresh_reg();
+        self.emit_line(&format!("{result} = call ptr @malloc(i64 {size})"));
+        self.emit_line(&format!("store i64 {count}, ptr {result}"));
+        let idx_ptr = self.fresh_reg();
+        self.emit_line(&format!("{idx_ptr} = alloca i64"));
+        self.emit_line(&format!("store i64 0, ptr {idx_ptr}"));
+        let cond = self.fresh_label("mapentries.cond");
+        let body = self.fresh_label("mapentries.body");
+        let end = self.fresh_label("mapentries.end");
+        self.emit_line(&format!("br label %{cond}"));
+        self.body.push_str(&format!("{cond}:\n"));
+        let idx = self.fresh_reg();
+        self.emit_line(&format!("{idx} = load i64, ptr {idx_ptr}"));
+        let c = self.fresh_reg();
+        self.emit_line(&format!("{c} = icmp slt i64 {idx}, {count}"));
+        self.emit_line(&format!("br i1 {c}, label %{body}, label %{end}"));
+        self.body.push_str(&format!("{body}:\n"));
+        let pair = self.fresh_reg();
+        self.emit_line(&format!("{pair} = call ptr @malloc(i64 24)"));
+        self.emit_line(&format!("store i64 2, ptr {pair}"));
+        let stride = self.fresh_reg();
+        self.emit_line(&format!("{stride} = mul i64 {idx}, 2"));
+        let k_off = self.fresh_reg();
+        self.emit_line(&format!("{k_off} = add i64 {stride}, 1"));
+        let kp = self.fresh_reg();
+        self.emit_line(&format!("{kp} = getelementptr i64, ptr {}, i64 {k_off}", map.reg));
+        let kv = self.fresh_reg();
+        self.emit_line(&format!("{kv} = load i64, ptr {kp}"));
+        let p1 = self.fresh_reg();
+        self.emit_line(&format!("{p1} = getelementptr i64, ptr {pair}, i64 1"));
+        self.emit_line(&format!("store i64 {kv}, ptr {p1}"));
+        let v_off = self.fresh_reg();
+        self.emit_line(&format!("{v_off} = add i64 {k_off}, 1"));
+        let vp = self.fresh_reg();
+        self.emit_line(&format!("{vp} = getelementptr i64, ptr {}, i64 {v_off}", map.reg));
+        let vv = self.fresh_reg();
+        self.emit_line(&format!("{vv} = load i64, ptr {vp}"));
+        let p2 = self.fresh_reg();
+        self.emit_line(&format!("{p2} = getelementptr i64, ptr {pair}, i64 2"));
+        self.emit_line(&format!("store i64 {vv}, ptr {p2}"));
+        let pair_i64 = self.fresh_reg();
+        self.emit_line(&format!("{pair_i64} = ptrtoint ptr {pair} to i64"));
+        let dst_off = self.fresh_reg();
+        self.emit_line(&format!("{dst_off} = add i64 {idx}, 1"));
+        let dst = self.fresh_reg();
+        self.emit_line(&format!("{dst} = getelementptr i64, ptr {result}, i64 {dst_off}"));
+        self.emit_line(&format!("store i64 {pair_i64}, ptr {dst}"));
+        let next = self.fresh_reg();
+        self.emit_line(&format!("{next} = add i64 {idx}, 1"));
+        self.emit_line(&format!("store i64 {next}, ptr {idx_ptr}"));
+        self.emit_line(&format!("br label %{cond}"));
+        self.body.push_str(&format!("{end}:\n"));
+        Ok(LLValue::new(result, LLType::I8Ptr))
     }
 
     // ── Type Coercion Helpers ───────────────────────────────────────────────
