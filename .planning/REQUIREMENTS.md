@@ -91,9 +91,9 @@ Requirements for v0.4 release. 325 features across 37 domains. Each maps to road
 
 - [ ] **PKGX-01**: Workspace support with shared lockfile and inter-package dependencies in monorepo layout
 - [ ] **PKGX-02**: Hosted package registry server (`pkg.nixe-lang.org`) with package publishing, search, and download
-- [ ] **PKGX-03**: `@legal` propagation through transitive dependency tree -- legal basis requirements compose across packages
-- [ ] **PKGX-04**: Package interface files (`.nxi`) for cross-package type checking without source code
-- [ ] **PKGX-05**: Script runner with inline dependency declarations (`nixe run --script`)
+- [x] **PKGX-03**: `@legal` propagation through transitive dependency tree -- legal basis requirements compose across packages
+- [x] **PKGX-04**: Package interface files (`.nxi`) for cross-package type checking without source code
+- [x] **PKGX-05**: Script runner with inline dependency declarations (`nixe run --script`)
 
 ### Stdlib Extended (STDX)
 

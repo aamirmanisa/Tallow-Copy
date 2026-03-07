@@ -21,15 +21,15 @@ progress:
 See: .planning/PROJECT.md (updated 2026-03-05)
 
 **Core value:** Privacy, legal compliance, and AI safety enforced at compile time -- not bolted on after.
-**Current focus:** Phase 25 Security Compiler Passes -- constant-time verification complete
+**Current focus:** Phase 26 Stdlib Package Evolution -- legal propagation + interfaces + script runner
 
 ## Current Position
 
 Milestone: v0.4 Security Intelligence Platform
-Phase: 25 of 46 (Security Compiler Passes)
-Plan: 3 of 3 complete
-Status: phase-complete
-Last activity: 2026-03-07 -- Phase 25 Plan 03 complete (k-anonymity, synthetic data, AI Act pass)
+Phase: 26 of 46 (Stdlib Package Evolution)
+Plan: 2 of 3 complete
+Status: in-progress
+Last activity: 2026-03-07 -- Phase 26 Plan 02 complete (legal propagation, .nxi interfaces, script runner)
 
 Progress: [██████████] 97%
 
@@ -133,6 +133,12 @@ Phase 25 decisions:
 - [Phase 25]: Parser extended for expression annotation args via operator lookahead backtrack
 - [Phase 25]: E13xx error codes for contract pass; property test runner with 100 random trials + shrinking
 
+Phase 26 decisions:
+- E0112/E0113/E0114 for legal propagation errors (E0109 was taken by browser save ops)
+- Legal composition uses union semantics: bases collected, personal_data propagates, shortest retention wins
+- .nxi interface files use semicolon-terminated fn signatures (not full Nixe syntax)
+- Script runner uses hash-based temp dir naming for caching across runs
+
 ### Pending Todos
 
 None.
@@ -153,6 +159,6 @@ Phase 24 decisions:
 
 ## Session Continuity
 
-Last session: 2026-03-07T01:08:27.869Z
-Stopped at: Completed 25-02-PLAN.md
+Last session: 2026-03-07T02:10:29Z
+Stopped at: Completed 26-02-PLAN.md
 Resume file: None
