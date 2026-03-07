@@ -619,3 +619,25 @@ Phases execute in numeric order: 18 -> 19 -> 20 -> ... -> 46
 | 44. Regulatory Compliance | v0.4 | 0/4 | Not started | - |
 | 45. Data Governance & Evidence | v0.4 | 0/4 | Not started | - |
 | 46. Legal Tech & AI Ethics | v0.4 | 0/4 | Not started | - |
+
+### Phase 47: Codegen Parity
+
+**Goal**: Close the codegen gap from 32% to 90%+ — while/for loops, string/array/map methods, enum data variants, imports, and stdlib codegen for all 13 missing modules. Self_host.nx compiles via `nixe build`, compiled binaries pass same tests as interpreter.
+**Depends on**: Phase 27 (language evolution), Phase 46 (final v0.4 phase)
+**Requirements**: CGEN-01, CGEN-02, CGEN-03, CGEN-04, CGEN-05, CGEN-06, CGEN-07, CGEN-08
+**Success Criteria** (what must be TRUE):
+  1. `while` and `for` loops compile to LLVM IR with correct branch/phi patterns
+  2. String methods (split, contains, trim, replace, starts_with + 25 more) work in compiled binaries
+  3. Array methods (map, filter, fold, each, sort, zip + 35 more) work in compiled binaries
+  4. Enum data variants, range types, and map methods compile correctly
+  5. Multi-file imports work in codegen (`import module` resolves and links)
+  6. Stdlib modules regex, process, rand, log, url, compress compile via FFI
+  7. Stdlib modules crypto, http, net, db compile via FFI
+  8. `nixe build examples/self_host.nx` produces a working binary that can compile hello_simple.nx
+**Plans**: 4 plans
+
+Plans:
+- [ ] 47-01: Loop codegen (while/for) + enum data variants + range iteration
+- [ ] 47-02: String, array, map, and Result method codegen
+- [ ] 47-03: Import system + multi-file compilation in codegen
+- [ ] 47-04: Stdlib FFI codegen for all 13 missing modules

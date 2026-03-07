@@ -148,6 +148,10 @@ Phase 26 decisions:
 - [Phase 27]: E04xx error codes for trait validation: E0400=unknown trait, E0401=missing method, E0402=param mismatch
 - [Phase 27]: Trait dispatch: inherent methods prioritized over trait methods (Rust-like resolution)
 
+### Roadmap Evolution
+
+- Phase 47 added: Codegen Parity — close 32% gap to 90%+ (loops, methods, imports, stdlib FFI)
+
 ### Pending Todos
 
 None.

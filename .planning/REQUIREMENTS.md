@@ -465,6 +465,21 @@ None -- all features included in v0.4.
 | DPDK kernel bypass | Needs dedicated hardware testing, deferred |
 | Embedded LLM inference (llama.cpp) | Ollama HTTP is current approach |
 
+## Domain 38: Codegen Parity
+
+Close the interpreter-codegen gap from 32% to 90%+.
+
+| ID | Requirement | Priority | Acceptance Criteria |
+|----|-------------|----------|---------------------|
+| CGEN-01 | while/for loop codegen | MUST | `while` and `for` loops compile to LLVM IR with correct br/phi patterns; loop-based programs produce identical output to interpreter |
+| CGEN-02 | String method codegen | MUST | 30+ string methods (split, contains, trim, replace, starts_with, ends_with, to_upper, to_lower, substring, etc.) work in compiled binaries via C stdlib FFI |
+| CGEN-03 | Array/Map collection method codegen | MUST | 40+ array methods (map, filter, fold, each, sort, zip, flatten, etc.) and 15+ map methods compile via closure dispatch or inline expansion |
+| CGEN-04 | Enum data variants + range types | MUST | Enums with data fields compile to tagged unions; Range types compile to {start, end, step} structs with iteration support |
+| CGEN-05 | Import system in codegen | MUST | `import module` resolves .nx files, compiles them, and links object files; multi-file programs produce single binary |
+| CGEN-06 | Stdlib codegen tier 1 (regex, process, rand, log, url, compress) | MUST | 6 stdlib modules compile via FFI to C/Rust static libraries; compiled programs can use regex matching, spawn processes, generate random numbers |
+| CGEN-07 | Stdlib codegen tier 2 (crypto, http, net, db) | SHOULD | 4 complex stdlib modules compile via FFI; PQC crypto, HTTP client, TCP/UDP sockets, SQLite queries work in compiled binaries |
+| CGEN-08 | Result/Option method codegen | MUST | Result methods (map, unwrap_or, and_then, is_ok/is_err) and Option methods compile; ? operator chain works in compiled code |
+
 ## Traceability
 
 | Requirement | Phase | Status |
@@ -516,9 +531,10 @@ None -- all features included in v0.4.
 | EVID-01..10 | Phase 45 | Pending |
 | LTECH-01..08 | Phase 46 | Pending |
 | ETHICS-01..10 | Phase 46 | Pending |
+| CGEN-01..08 | Phase 47 | Pending |
 
 **Coverage:**
-- v0.4 requirements: 325 total
+- v0.4 requirements: 333 total
 - Mapped to phases: 325
 - Unmapped: 0
 
