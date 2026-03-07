@@ -704,6 +704,19 @@ void nixe_async_runtime_shutdown(void) {}
         ir.push_str("declare double @llvm.sqrt.f64(double)\n");
         ir.push('\n');
 
+        // POSIX regex declarations (for stdlib regex module)
+        ir.push_str("; POSIX regex\n");
+        ir.push_str("declare i32 @regcomp(ptr, ptr, i32)\n");
+        ir.push_str("declare i32 @regexec(ptr, ptr, i64, ptr, i32)\n");
+        ir.push_str("declare void @regfree(ptr)\n");
+        ir.push('\n');
+
+        // zlib declarations (for stdlib compress module)
+        ir.push_str("; zlib compression\n");
+        ir.push_str("declare i32 @compress2(ptr, ptr, ptr, i64, i32)\n");
+        ir.push_str("declare i32 @uncompress(ptr, ptr, ptr, i64)\n");
+        ir.push('\n');
+
         // C math library declarations (for stdlib math module)
         ir.push_str("; C math library\n");
         ir.push_str("declare double @sin(double)\n");
@@ -9585,9 +9598,79 @@ impl<'a> CodeGen<'a> {
     fn emit_stdlib_compress(
         &mut self,
         method: &str,
-        _args: &[CallArg],
+        args: &[CallArg],
     ) -> Result<Option<LLValue>, String> {
-        self.emit_stdlib_stub("compress", method)
+        match method {
+            "deflate" => {
+                // compress.deflate(data) — zlib compress2 with level 6
+                if let Some(arg) = args.first() {
+                    let data = self.emit_expr(&arg.value)?;
+                    let data_str = self.coerce_to_string(&data)?;
+                    // Get source length
+                    let src_len = self.fresh_reg();
+                    self.emit_line(&format!("{src_len} = call i64 @strlen(ptr {data_str})"));
+                    // Dest buffer size: src_len + src_len/10 + 12 (zlib worst case)
+                    let extra = self.fresh_reg();
+                    self.emit_line(&format!("{extra} = sdiv i64 {src_len}, 10"));
+                    let buf_size = self.fresh_reg();
+                    self.emit_line(&format!("{buf_size} = add i64 {src_len}, {extra}"));
+                    let buf_size2 = self.fresh_reg();
+                    self.emit_line(&format!("{buf_size2} = add i64 {buf_size}, 12"));
+                    let dest = self.fresh_reg();
+                    self.emit_line(&format!("{dest} = call ptr @malloc(i64 {buf_size2})"));
+                    // destLen pointer (8 bytes for uLongf)
+                    let dest_len_ptr = self.fresh_reg();
+                    self.emit_line(&format!("{dest_len_ptr} = alloca i64"));
+                    self.emit_line(&format!("store i64 {buf_size2}, ptr {dest_len_ptr}"));
+                    // call compress2(dest, &destLen, source, sourceLen, level=6)
+                    let ret = self.fresh_reg();
+                    self.emit_line(&format!("{ret} = call i32 @compress2(ptr {dest}, ptr {dest_len_ptr}, ptr {data_str}, i64 {src_len}, i32 6)"));
+                    // null-terminate the result (for safety, though compressed data isn't text)
+                    let actual_len = self.fresh_reg();
+                    self.emit_line(&format!("{actual_len} = load i64, ptr {dest_len_ptr}"));
+                    let term_p = self.fresh_reg();
+                    self.emit_line(&format!("{term_p} = getelementptr i8, ptr {dest}, i64 {actual_len}"));
+                    self.emit_line(&format!("store i8 0, ptr {term_p}"));
+                    Ok(Some(LLValue::new(dest, LLType::I8Ptr)))
+                } else {
+                    self.emit_stdlib_stub("compress", method)
+                }
+            }
+            "inflate" => {
+                // compress.inflate(data, original_len) — zlib uncompress
+                if args.len() >= 2 {
+                    let data = self.emit_expr(&args[0].value)?;
+                    let orig_len = self.emit_expr(&args[1].value)?;
+                    let data_str = self.coerce_to_string(&data)?;
+                    let orig_i64 = self.coerce_to_i64(&orig_len)?;
+                    // Allocate dest buffer for decompressed data
+                    let dest_size = self.fresh_reg();
+                    self.emit_line(&format!("{dest_size} = add i64 {orig_i64}, 1")); // +1 for null
+                    let dest = self.fresh_reg();
+                    self.emit_line(&format!("{dest} = call ptr @malloc(i64 {dest_size})"));
+                    // destLen pointer
+                    let dest_len_ptr = self.fresh_reg();
+                    self.emit_line(&format!("{dest_len_ptr} = alloca i64"));
+                    self.emit_line(&format!("store i64 {orig_i64}, ptr {dest_len_ptr}"));
+                    // Get compressed data length
+                    let comp_len = self.fresh_reg();
+                    self.emit_line(&format!("{comp_len} = call i64 @strlen(ptr {data_str})"));
+                    // call uncompress(dest, &destLen, source, sourceLen)
+                    let ret = self.fresh_reg();
+                    self.emit_line(&format!("{ret} = call i32 @uncompress(ptr {dest}, ptr {dest_len_ptr}, ptr {data_str}, i64 {comp_len})"));
+                    // null-terminate
+                    let actual_len = self.fresh_reg();
+                    self.emit_line(&format!("{actual_len} = load i64, ptr {dest_len_ptr}"));
+                    let term_p = self.fresh_reg();
+                    self.emit_line(&format!("{term_p} = getelementptr i8, ptr {dest}, i64 {actual_len}"));
+                    self.emit_line(&format!("store i8 0, ptr {term_p}"));
+                    Ok(Some(LLValue::new(dest, LLType::I8Ptr)))
+                } else {
+                    self.emit_stdlib_stub("compress", method)
+                }
+            }
+            _ => self.emit_stdlib_stub("compress", method),
+        }
     }
 
     // ── Regex module codegen ──────────────────────────────────────────────
@@ -9599,19 +9682,149 @@ impl<'a> CodeGen<'a> {
     ) -> Result<Option<LLValue>, String> {
         match method {
             "matches" | "is_match" => {
-                // Simple substring check (not real regex, but functional stub)
+                // POSIX regex matching via regcomp/regexec
                 if args.len() >= 2 {
                     let pattern = self.emit_expr(&args[0].value)?;
                     let text = self.emit_expr(&args[1].value)?;
                     let pattern_str = self.coerce_to_string(&pattern)?;
                     let text_str = self.coerce_to_string(&text)?;
-                    let found = self.fresh_reg();
-                    self.emit_line(&format!("{found} = call ptr @strstr(ptr {text_str}, ptr {pattern_str})"));
+                    // Allocate regex_t buffer (128 bytes, generous for any platform)
+                    let regex_buf = self.fresh_reg();
+                    self.emit_line(&format!("{regex_buf} = call ptr @malloc(i64 128)"));
+                    // regcomp(regex_buf, pattern, REG_EXTENDED | REG_NOSUB = 9)
+                    let comp_ret = self.fresh_reg();
+                    self.emit_line(&format!("{comp_ret} = call i32 @regcomp(ptr {regex_buf}, ptr {pattern_str}, i32 9)"));
+                    // If regcomp fails, return false
+                    let comp_ok = self.fresh_reg();
+                    self.emit_line(&format!("{comp_ok} = icmp eq i32 {comp_ret}, 0"));
+                    let match_label = self.fresh_label("regex.match");
+                    let fail_label = self.fresh_label("regex.fail");
+                    let done_label = self.fresh_label("regex.done");
+                    self.emit_line(&format!("br i1 {comp_ok}, label %{match_label}, label %{fail_label}"));
+                    // Match path: call regexec
+                    self.body.push_str(&format!("{match_label}:\n"));
+                    let exec_ret = self.fresh_reg();
+                    self.emit_line(&format!("{exec_ret} = call i32 @regexec(ptr {regex_buf}, ptr {text_str}, i64 0, ptr null, i32 0)"));
+                    self.emit_line(&format!("call void @regfree(ptr {regex_buf})"));
+                    self.emit_line(&format!("call void @free(ptr {regex_buf})"));
+                    let matched = self.fresh_reg();
+                    self.emit_line(&format!("{matched} = icmp eq i32 {exec_ret}, 0"));
+                    self.emit_line(&format!("br label %{done_label}"));
+                    // Fail path: regcomp failed
+                    self.body.push_str(&format!("{fail_label}:\n"));
+                    self.emit_line(&format!("call void @free(ptr {regex_buf})"));
+                    self.emit_line(&format!("br label %{done_label}"));
+                    // Done: phi to merge result
+                    self.body.push_str(&format!("{done_label}:\n"));
                     let result = self.fresh_reg();
-                    self.emit_line(&format!("{result} = icmp ne ptr {found}, null"));
+                    self.emit_line(&format!("{result} = phi i1 [{matched}, %{match_label}], [false, %{fail_label}]"));
                     Ok(Some(LLValue::new(result, LLType::I1)))
                 } else {
                     Ok(Some(LLValue::new("0".into(), LLType::I1)))
+                }
+            }
+            "replace" => {
+                // regex.replace(pattern, text, replacement) — replace first match
+                if args.len() >= 3 {
+                    let pattern = self.emit_expr(&args[0].value)?;
+                    let text = self.emit_expr(&args[1].value)?;
+                    let replacement = self.emit_expr(&args[2].value)?;
+                    let pattern_str = self.coerce_to_string(&pattern)?;
+                    let text_str = self.coerce_to_string(&text)?;
+                    let repl_str = self.coerce_to_string(&replacement)?;
+                    // Allocate regex_t
+                    let regex_buf = self.fresh_reg();
+                    self.emit_line(&format!("{regex_buf} = call ptr @malloc(i64 128)"));
+                    // regcomp with REG_EXTENDED (1) — no REG_NOSUB so we get match positions
+                    let comp_ret = self.fresh_reg();
+                    self.emit_line(&format!("{comp_ret} = call i32 @regcomp(ptr {regex_buf}, ptr {pattern_str}, i32 1)"));
+                    let comp_ok = self.fresh_reg();
+                    self.emit_line(&format!("{comp_ok} = icmp eq i32 {comp_ret}, 0"));
+                    let match_label = self.fresh_label("regrepl.match");
+                    let fail_label = self.fresh_label("regrepl.fail");
+                    let done_label = self.fresh_label("regrepl.done");
+                    self.emit_line(&format!("br i1 {comp_ok}, label %{match_label}, label %{fail_label}"));
+                    // Match path: regexec with pmatch
+                    self.body.push_str(&format!("{match_label}:\n"));
+                    // regmatch_t is {i64 rm_so, i64 rm_eo} on 64-bit = 16 bytes
+                    let pmatch = self.fresh_reg();
+                    self.emit_line(&format!("{pmatch} = call ptr @malloc(i64 16)"));
+                    let exec_ret = self.fresh_reg();
+                    self.emit_line(&format!("{exec_ret} = call i32 @regexec(ptr {regex_buf}, ptr {text_str}, i64 1, ptr {pmatch}, i32 0)"));
+                    self.emit_line(&format!("call void @regfree(ptr {regex_buf})"));
+                    self.emit_line(&format!("call void @free(ptr {regex_buf})"));
+                    let exec_ok = self.fresh_reg();
+                    self.emit_line(&format!("{exec_ok} = icmp eq i32 {exec_ret}, 0"));
+                    let build_label = self.fresh_label("regrepl.build");
+                    let nomatch_label = self.fresh_label("regrepl.nomatch");
+                    self.emit_line(&format!("br i1 {exec_ok}, label %{build_label}, label %{nomatch_label}"));
+                    // Build replacement string: prefix + replacement + suffix
+                    self.body.push_str(&format!("{build_label}:\n"));
+                    // Load rm_so (offset 0) and rm_eo (offset 8) — platform-dependent sizes
+                    // On Windows MinGW, regmatch_t uses regoff_t = int (i32), so load i32
+                    // We'll use i32 loads for compatibility (POSIX says regoff_t is typically int)
+                    let rm_so_raw = self.fresh_reg();
+                    self.emit_line(&format!("{rm_so_raw} = load i32, ptr {pmatch}"));
+                    let rm_so = self.fresh_reg();
+                    self.emit_line(&format!("{rm_so} = sext i32 {rm_so_raw} to i64"));
+                    let rm_eo_ptr = self.fresh_reg();
+                    self.emit_line(&format!("{rm_eo_ptr} = getelementptr i32, ptr {pmatch}, i64 1"));
+                    let rm_eo_raw = self.fresh_reg();
+                    self.emit_line(&format!("{rm_eo_raw} = load i32, ptr {rm_eo_ptr}"));
+                    let rm_eo = self.fresh_reg();
+                    self.emit_line(&format!("{rm_eo} = sext i32 {rm_eo_raw} to i64"));
+                    self.emit_line(&format!("call void @free(ptr {pmatch})"));
+                    // Get lengths
+                    let text_len = self.fresh_reg();
+                    self.emit_line(&format!("{text_len} = call i64 @strlen(ptr {text_str})"));
+                    let repl_len = self.fresh_reg();
+                    self.emit_line(&format!("{repl_len} = call i64 @strlen(ptr {repl_str})"));
+                    let suffix_len = self.fresh_reg();
+                    self.emit_line(&format!("{suffix_len} = sub i64 {text_len}, {rm_eo}"));
+                    // Total = rm_so + repl_len + suffix_len + 1
+                    let total = self.fresh_reg();
+                    self.emit_line(&format!("{total} = add i64 {rm_so}, {repl_len}"));
+                    let total2 = self.fresh_reg();
+                    self.emit_line(&format!("{total2} = add i64 {total}, {suffix_len}"));
+                    let total3 = self.fresh_reg();
+                    self.emit_line(&format!("{total3} = add i64 {total2}, 1"));
+                    let buf = self.fresh_reg();
+                    self.emit_line(&format!("{buf} = call ptr @malloc(i64 {total3})"));
+                    // Copy prefix
+                    let _cp1 = self.fresh_reg();
+                    self.emit_line(&format!("{_cp1} = call ptr @memcpy(ptr {buf}, ptr {text_str}, i64 {rm_so})"));
+                    // Copy replacement
+                    let dst1 = self.fresh_reg();
+                    self.emit_line(&format!("{dst1} = getelementptr i8, ptr {buf}, i64 {rm_so}"));
+                    let _cp2 = self.fresh_reg();
+                    self.emit_line(&format!("{_cp2} = call ptr @memcpy(ptr {dst1}, ptr {repl_str}, i64 {repl_len})"));
+                    // Copy suffix
+                    let dst2_off = self.fresh_reg();
+                    self.emit_line(&format!("{dst2_off} = add i64 {rm_so}, {repl_len}"));
+                    let dst2 = self.fresh_reg();
+                    self.emit_line(&format!("{dst2} = getelementptr i8, ptr {buf}, i64 {dst2_off}"));
+                    let src_suffix = self.fresh_reg();
+                    self.emit_line(&format!("{src_suffix} = getelementptr i8, ptr {text_str}, i64 {rm_eo}"));
+                    let suffix_copy = self.fresh_reg();
+                    self.emit_line(&format!("{suffix_copy} = add i64 {suffix_len}, 1")); // include null terminator
+                    let _cp3 = self.fresh_reg();
+                    self.emit_line(&format!("{_cp3} = call ptr @memcpy(ptr {dst2}, ptr {src_suffix}, i64 {suffix_copy})"));
+                    self.emit_line(&format!("br label %{done_label}"));
+                    // No match path: return original text
+                    self.body.push_str(&format!("{nomatch_label}:\n"));
+                    self.emit_line(&format!("call void @free(ptr {pmatch})"));
+                    self.emit_line(&format!("br label %{done_label}"));
+                    // Fail path: regcomp failed, return original text
+                    self.body.push_str(&format!("{fail_label}:\n"));
+                    self.emit_line(&format!("call void @free(ptr {regex_buf})"));
+                    self.emit_line(&format!("br label %{done_label}"));
+                    // Done: phi
+                    self.body.push_str(&format!("{done_label}:\n"));
+                    let result = self.fresh_reg();
+                    self.emit_line(&format!("{result} = phi ptr [{buf}, %{build_label}], [{text_str}, %{nomatch_label}], [{text_str}, %{fail_label}]"));
+                    Ok(Some(LLValue::new(result, LLType::I8Ptr)))
+                } else {
+                    self.emit_stdlib_stub("regex", method)
                 }
             }
             _ => self.emit_stdlib_stub("regex", method),
@@ -16200,18 +16413,19 @@ mod tests {
                 print(found)
             }
         "#);
-        assert!(ir.contains("call ptr @strstr(ptr"), "regex.matches should call strstr");
-        assert!(ir.contains("icmp ne ptr"), "regex.matches should check for null result");
+        assert!(ir.contains("@regcomp"), "regex.matches should use POSIX regcomp");
+        assert!(ir.contains("@regexec"), "regex.matches should use POSIX regexec");
     }
 
     #[test]
-    fn codegen_stdlib_regex_stub() {
+    fn codegen_stdlib_regex_replace_basic() {
         let ir = compile_to_ir(r#"
             fn main() {
                 let r = regex.replace("hello", "world", "test")
             }
         "#);
-        assert!(ir.contains("regex.replace()"), "should have stub message for unimplemented regex method");
+        assert!(ir.contains("@regcomp"), "regex.replace should use POSIX regcomp");
+        assert!(ir.contains("@regexec"), "regex.replace should use POSIX regexec");
     }
 
     #[test]
@@ -18137,5 +18351,62 @@ fn main() {
             }
         "#);
         assert!(ir.contains("@memmove"), "remove should shift elements with memmove");
+    }
+
+    // ── Regex POSIX + Compress zlib Tests ──────────────────────────────────
+
+    #[test]
+    fn codegen_stdlib_regex_posix_matches() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let m = regex.matches("[0-9]+", "abc123def")
+                if m { print("matched") }
+            }
+        "#);
+        assert!(ir.contains("@regcomp"), "regex.matches should use POSIX regcomp");
+        assert!(ir.contains("@regexec"), "regex.matches should use POSIX regexec");
+        assert!(ir.contains("@regfree"), "regex.matches should free regex_t");
+        assert!(ir.contains("@malloc"), "should allocate regex_t buffer");
+    }
+
+    #[test]
+    fn codegen_stdlib_regex_replace() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let result = regex.replace("[0-9]+", "abc123def", "NUM")
+                print(result)
+            }
+        "#);
+        assert!(ir.contains("@regcomp"), "regex.replace should use POSIX regcomp");
+        assert!(ir.contains("@regexec"), "regex.replace should use POSIX regexec");
+        assert!(ir.contains("@memcpy"), "regex.replace should build result string");
+    }
+
+    #[test]
+    fn codegen_stdlib_compress_deflate() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let data = "hello world hello world"
+                let compressed = compress.deflate(data)
+                print("compressed")
+            }
+        "#);
+        assert!(ir.contains("@compress2"), "compress.deflate should use zlib compress2");
+        assert!(ir.contains("@malloc"), "should allocate output buffer");
+        assert!(ir.contains("@strlen"), "should get source length");
+    }
+
+    #[test]
+    fn codegen_stdlib_compress_inflate() {
+        let ir = compile_to_ir(r#"
+            fn main() {
+                let original = "test data"
+                let compressed = compress.deflate(original)
+                let restored = compress.inflate(compressed, 9)
+                print(restored)
+            }
+        "#);
+        assert!(ir.contains("@compress2"), "should have deflate call");
+        assert!(ir.contains("@uncompress"), "compress.inflate should use zlib uncompress");
     }
 }
