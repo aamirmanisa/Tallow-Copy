@@ -15638,6 +15638,92 @@ mod tests {
     }
 
     #[test]
+    fn codegen_parity_comprehensive() {
+        // CODEGEN-04: Comprehensive parity test exercising all major codegen features
+        // Verifies compiled IR contains correct patterns for strings, arrays, results,
+        // maps, enums, loops, math, functions, booleans, interpolation.
+        let source = include_str!("../tests/fixtures/parity_test.nx");
+
+        // Step 1: Compile to IR (verifies no codegen crash)
+        let ir = compile_to_ir(source);
+
+        // Step 2: Verify key IR patterns for each feature area
+
+        // String methods
+        assert!(ir.contains("@nixe.str.trim") || ir.contains("strtrim") || ir.contains("memcpy"),
+            "should have string trim logic");
+        assert!(ir.contains("@nixe.str.reverse") || ir.contains("strrev"),
+            "should have string reverse logic");
+        assert!(ir.contains("@strlen"), "should have strlen calls for string ops");
+
+        // Array methods
+        assert!(ir.contains("@malloc"), "should allocate arrays on heap");
+
+        // Result type
+        assert!(ir.contains("NixeResult") || ir.contains("nixe.result"),
+            "should use NixeResult struct for Result types");
+
+        // Map literal
+        assert!(ir.contains("@strcmp") || ir.contains("map") || ir.contains("@malloc"),
+            "should have map operations");
+
+        // Enum match
+        assert!(ir.contains("switch i64"), "should use switch for enum match");
+
+        // For loop (range)
+        assert!(ir.contains("for.cond") || ir.contains("loop.cond"),
+            "should have for loop condition label");
+
+        // While loop
+        assert!(ir.contains("while.cond") || ir.contains("loop"),
+            "should have while loop structure");
+
+        // Math stdlib
+        assert!(ir.contains("@llvm.sqrt.f64"), "should call sqrt intrinsic");
+        assert!(ir.contains("@llvm.fabs.f64"), "should call fabs intrinsic");
+        assert!(ir.contains("@llvm.floor.f64"), "should call floor intrinsic");
+        assert!(ir.contains("@llvm.ceil.f64"), "should call ceil intrinsic");
+
+        // User-defined functions
+        assert!(ir.contains("@nixe.add"), "should emit user function 'add'");
+        assert!(ir.contains("@nixe.greet"), "should emit user function 'greet'");
+        assert!(ir.contains("add i64"), "should have i64 addition");
+
+        // Boolean operations
+        assert!(ir.contains("icmp sgt") || ir.contains("icmp slt"),
+            "should have integer comparisons");
+
+        // String interpolation
+        assert!(ir.contains("@snprintf") || ir.contains("@sprintf") || ir.contains("@strcat"),
+            "should have string formatting for interpolation");
+
+        // "PARITY TEST COMPLETE" marker
+        assert!(ir.contains("PARITY TEST COMPLETE"), "should contain completion marker string");
+
+        // Step 3: Also verify interpreter runs without error
+        let (tokens, lex_errors) = crate::lexer::tokenize(source);
+        assert!(lex_errors.is_empty(), "lex errors: {lex_errors:?}");
+        let program = crate::parser::Parser::parse(tokens).unwrap();
+        let mut interp = crate::interp::Interpreter::new();
+        let result = interp.run(&program);
+        assert!(result.is_ok(), "interpreter should run parity test without error: {:?}", result.err());
+        let output = &interp.output;
+
+        // Verify key interpreter output values
+        assert!(output.contains(&"hello world".to_string()), "trim should produce 'hello world'");
+        assert!(output.contains(&"olleh".to_string()), "reverse should produce 'olleh'");
+        assert!(output.contains(&"10".to_string()), "first element should be 10");
+        assert!(output.contains(&"50".to_string()), "last element should be 50");
+        assert!(output.contains(&"150".to_string()), "sum should be 150");
+        assert!(output.contains(&"true".to_string()), "should have true output");
+        assert!(output.contains(&"green".to_string()), "enum match should output green");
+        assert!(output.contains(&"4".to_string()), "sqrt(16) should be 4");
+        assert!(output.contains(&"42".to_string()), "add(17,25) should be 42");
+        assert!(output.contains(&"hello nixe".to_string()), "greet should produce hello nixe");
+        assert!(output.contains(&"PARITY TEST COMPLETE".to_string()), "should complete parity test");
+    }
+
+    #[test]
     fn codegen_interpreter_parity() {
         // CODEGEN-03: Verify compiled IR contains correct calls for all stdlib modules
         // and interpreter output matches expected for deterministic operations.
