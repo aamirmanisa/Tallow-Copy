@@ -19163,13 +19163,16 @@ world
 
     #[test]
     fn html_parse_returns_struct() {
+        // html.parse now returns HtmlDocument with _raw field (stdlib html module)
+        // Test that .text() method works via dispatch_method
         let (_, output) = run(r#"
             fn main() {
-                let doc = html.parse("<html>test</html>")
-                print(doc.length)
+                let doc = html.parse("<html><body>test</body></html>")
+                let text = doc.text()
+                print(text)
             }
         "#);
-        assert_eq!(output, vec!["17"]);
+        assert_eq!(output, vec!["test"]);
     }
 
     #[test]
