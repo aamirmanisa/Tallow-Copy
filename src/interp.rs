@@ -2953,6 +2953,14 @@ impl Interpreter {
                     }
                 }
             }
+            "KeyExchange.hybrid" => {
+                let result = crate::stdlib::crypto::dispatch("key_exchange_hybrid", positional.clone());
+                match result {
+                    Some(Ok(v)) => return Ok(v),
+                    Some(Err(e)) => return Err(RuntimeError::Error(e)),
+                    None => return Err(RuntimeError::Error("KeyExchange.hybrid failed".into())),
+                }
+            }
             "KeyPair.from_seed" => {
                 use sha2::{Sha256, Digest};
                 use base64::Engine;
