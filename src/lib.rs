@@ -1,5 +1,6 @@
 pub mod ai_act_pass;
 pub mod agent_comm;
+pub mod cra_pass;
 pub mod agent_memory;
 pub mod agent_observability;
 pub mod agent_pass;
