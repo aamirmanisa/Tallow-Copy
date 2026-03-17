@@ -29,6 +29,8 @@ use nixe::he_pass::HePass;
 use nixe::hw_safety_pass::HwSafetyPass;
 use nixe::mpc_pass::MpcPass;
 use nixe::nis2_pass::Nis2Pass;
+use nixe::safety_pass::SafetyPass;
+use nixe::smt_export;
 
 #[derive(Parser)]
 #[command(name = "nixe", version, about = "The Nixe programming language compiler")]
@@ -219,6 +221,14 @@ enum Command {
         #[arg()]
         query: String,
     },
+    /// Export SMT-LIB2 verification conditions from contract annotations
+    SmtExport {
+        #[arg()]
+        file: PathBuf,
+        /// Output directory for .smt2 files (default: current directory)
+        #[arg(long, default_value = ".")]
+        output_dir: PathBuf,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -330,6 +340,55 @@ fn real_main() -> anyhow::Result<()> {
         Command::Search { ref query } => {
             let registry_path = nixe::pkg::cli::default_registry_path();
             nixe::pkg::cli::pkg_search(query, &registry_path)?;
+            return Ok(());
+        }
+        Command::SmtExport { ref file, ref output_dir } => {
+            let source = std::fs::read_to_string(file).map_err(|e| {
+                anyhow::anyhow!("cannot read '{}': {e}", file.display())
+            })?;
+            let (tokens, lex_errors) = nixe::lexer::tokenize(&source);
+            if !lex_errors.is_empty() {
+                for err in &lex_errors {
+                    let (line, col) = err.span().line_col(&source);
+                    eprintln!("error[{line}:{col}]: {err}");
+                }
+                std::process::exit(1);
+            }
+            let mut program = match nixe::parser::Parser::parse(tokens) {
+                Ok(p) => p,
+                Err(err) => {
+                    let (line, col) = err.span.line_col(&source);
+                    eprintln!("error[{line}:{col}]: {err}");
+                    std::process::exit(1);
+                }
+            };
+            resolve_imports(&mut program, file);
+
+            let results = smt_export::generate_all_smt(&program);
+
+            // Create output directory if needed
+            std::fs::create_dir_all(output_dir).map_err(|e| {
+                anyhow::anyhow!("cannot create output directory '{}': {e}", output_dir.display())
+            })?;
+
+            let mut exported = 0u32;
+            let mut skipped = 0u32;
+            for result in &results {
+                if result.skipped {
+                    skipped += 1;
+                    continue;
+                }
+                let out_path = output_dir.join(format!("{}.smt2", result.function_name));
+                std::fs::write(&out_path, &result.smt_text).map_err(|e| {
+                    anyhow::anyhow!("cannot write '{}': {e}", out_path.display())
+                })?;
+                println!("  wrote: {}", out_path.display());
+                exported += 1;
+            }
+            println!(
+                "SMT export complete: {} exported, {} skipped (no contracts or unsupported types)",
+                exported, skipped
+            );
             return Ok(());
         }
         Command::Browser { ref action } => {
@@ -546,6 +605,9 @@ fn real_main() -> anyhow::Result<()> {
             // ── Phase 22: MPC Pass ────────────────────────────────────
             let mpc_diags = MpcPass::new(&program).check();
 
+            // ── Phase 23: Safety Pass ────────────────────────────────
+            let safety_diags = SafetyPass::new(&program).check();
+
             // ── Collect all diagnostics ──────────────────────────────
             let mut all_diags = nixe::error::Diagnostics::new();
             for d in typeck_diags.items {
@@ -618,6 +680,9 @@ fn real_main() -> anyhow::Result<()> {
                 all_diags.push(d);
             }
             for d in mpc_diags.items {
+                all_diags.push(d);
+            }
+            for d in safety_diags.items {
                 all_diags.push(d);
             }
 
