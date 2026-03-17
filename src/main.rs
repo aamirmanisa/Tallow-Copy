@@ -49,6 +49,14 @@ enum Command {
         /// Cross-compilation target (e.g. arm64-linux, wasm, macos)
         #[arg(long)]
         target: Option<String>,
+
+        /// Enable/disable contract assertions (default: on for debug, off for release)
+        #[arg(long)]
+        contracts: Option<String>,
+
+        /// Build in release mode (optimized)
+        #[arg(long)]
+        release: bool,
     },
     /// Compile and run a .nx source file
     Run {
@@ -62,6 +70,10 @@ enum Command {
         /// Cross-compilation target (e.g. arm64-linux, wasm, macos)
         #[arg(long)]
         target: Option<String>,
+
+        /// Enable/disable contract assertions (default: on)
+        #[arg(long, default_value = "on")]
+        contracts: String,
 
         /// Arguments to pass to the program (after --)
         #[arg(last = true)]
@@ -801,7 +813,7 @@ fn real_main() -> anyhow::Result<()> {
                         }
                     }
                 }
-                Command::Run { program_args, target, .. } => {
+                Command::Run { program_args, target, contracts, .. } => {
                     // Warn about cross-compilation when using --target with run
                     if let Some(t) = &target {
                         let host = nixe::codegen::TargetConfig::host();
@@ -836,6 +848,7 @@ fn real_main() -> anyhow::Result<()> {
                     }
                     // Execute via tree-walking interpreter
                     let mut interp = Interpreter::new();
+                    interp.contracts_enabled = !matches!(contracts.as_str(), "off" | "false" | "0");
                     interp.program_args = program_args.clone();
                     interp.set_shutdown_flag(shutdown_flag);
                     interp.set_source_file(file);

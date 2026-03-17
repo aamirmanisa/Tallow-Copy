@@ -567,6 +567,8 @@ pub struct Interpreter {
     trait_decls: HashMap<String, TraitDecl>,
     /// Trait impls: (trait_name, type_name) → list of methods (already registered in self.methods).
     trait_impls: HashMap<(String, String), Vec<String>>,
+    /// Whether contract assertions (@requires/@ensures/@invariant) are evaluated at runtime.
+    pub contracts_enabled: bool,
 }
 
 impl Interpreter {
@@ -593,6 +595,7 @@ impl Interpreter {
             coverage: None,
             trait_decls: HashMap::new(),
             trait_impls: HashMap::new(),
+            contracts_enabled: true,
         }
     }
 
@@ -4753,6 +4756,7 @@ impl Interpreter {
             }
 
             // ── @requires contract checks (preconditions) ──
+            if self.contracts_enabled {
             for ann in &func.annotations {
                 if ann.name == "requires" {
                     if let Some(cond_arg) = ann.args.first() {
@@ -4775,10 +4779,12 @@ impl Interpreter {
                     }
                 }
             }
+            } // contracts_enabled
 
             let result = self.exec_block(&func.body, &mut call_env);
 
             // ── @ensures contract checks (postconditions) ──
+            if self.contracts_enabled {
             if let Ok(ref ret_val) = result {
                 let actual_ret = match ret_val {
                     Value::Return(v) => (**v).clone(),
@@ -4830,6 +4836,7 @@ impl Interpreter {
                     }
                 }
             }
+            } // contracts_enabled
 
             // Clear annotation contexts on function exit
             if dns_policy_set {
@@ -26020,6 +26027,82 @@ fn main() {
     }
 
     // ── ModelProvenance tests (Phase 31-03) ──
+
+    // ── Contract toggle tests (Phase 32-03) ──
+
+    #[test]
+    fn test_contract_violation_detected() {
+        let src = r#"
+@requires(x > 0)
+fn positive_only(x: i32) -> i32 {
+    x * 2
+}
+fn main() {
+    let a = positive_only(-1)
+    print(a)
+}
+"#;
+        let (tokens, lex_errors) = lexer::tokenize(src);
+        assert!(lex_errors.is_empty());
+        let program = Parser::parse(tokens).unwrap();
+        let mut interp = Interpreter::new();
+        interp.contracts_enabled = true;
+        let result = interp.run(&program);
+        assert!(result.is_err());
+        let msg = result.unwrap_err().to_string();
+        assert!(msg.contains("contract violation"), "expected contract violation, got: {msg}");
+        assert!(msg.contains("positive_only"), "expected function name in error, got: {msg}");
+    }
+
+    #[test]
+    fn test_contract_disabled_no_violation() {
+        let src = r#"
+@requires(x > 0)
+fn positive_only(x: i32) -> i32 {
+    x * 2
+}
+fn main() {
+    let a = positive_only(-1)
+    print(a)
+}
+"#;
+        let (tokens, lex_errors) = lexer::tokenize(src);
+        assert!(lex_errors.is_empty());
+        let program = Parser::parse(tokens).unwrap();
+        let mut interp = Interpreter::new();
+        interp.contracts_enabled = false;
+        let result = interp.run(&program);
+        assert!(result.is_ok(), "expected success with contracts disabled, got: {:?}", result);
+        assert_eq!(interp.output[0], "-2");
+    }
+
+    #[test]
+    fn test_contract_composition_works() {
+        let src = r#"
+@requires(x > 0)
+@ensures(result >= x)
+fn double(x: i32) -> i32 {
+    x * 2
+}
+@requires(n > 0)
+fn double_then_add(n: i32) -> i32 {
+    let d = double(n)
+    d + 1
+}
+fn main() {
+    let r = double_then_add(5)
+    print(r)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "11");
+    }
+
+    #[test]
+    fn test_contracts_enabled_by_default() {
+        let interp = Interpreter::new();
+        assert!(interp.contracts_enabled);
+    }
 
     #[test]
     fn test_model_provenance_create() {
