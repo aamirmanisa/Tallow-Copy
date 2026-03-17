@@ -530,9 +530,9 @@ Plans:
 **Plans**: 3 plans
 
 Plans:
-- [ ] 44-01: SIL/ASIL safety types with bounded_by loops and @no_heap/@no_recursion
-- [ ] 44-02: MISRA-equivalent rules and ICS protocol types (Modbus, DNP3, OPC-UA)
-- [ ] 44-03: Firmware signing, secure OTA, and device attestation
+- [ ] 44-01-PLAN.md — Safety compiler pass: SIL/ASIL lattice, @no_heap, @no_recursion, @bounded_by, MISRA rules (SAFETY-01, SAFETY-02)
+- [ ] 44-02-PLAN.md — Safety runtime types + ICS protocols: Redundancy, Watchdog, StateMachine, FailSafe, Modbus, DNP3, OPC-UA (SAFETY-03, SAFETY-04, SAFETY-05, SAFETY-06)
+- [ ] 44-03-PLAN.md — IoT security: FirmwareSigner, SecureOta, DeviceIdentity, LightweightCrypto (IOT-01, IOT-02, IOT-03, IOT-04)
 
 ### Phase 45: Quantum-Safe Infrastructure
 **Goal**: Crypto policy in nixe.toml, crypto-inventory CLI, algorithm-versioned types, and key rotation primitives
