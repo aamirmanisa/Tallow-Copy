@@ -2,15 +2,15 @@
 gsd_state_version: 1.0
 milestone: v0.4
 milestone_name: Security Intelligence Platform
-status: completed
-stopped_at: Completed 29-03-PLAN.md (key infrastructure)
-last_updated: "2026-03-07T17:56:03.948Z"
-last_activity: 2026-03-07 -- Phase 29 Plan 03 complete (key infrastructure)
+status: in-progress
+stopped_at: Completed 30-01-PLAN.md (CRA compliance infrastructure)
+last_updated: "2026-03-17T15:33:51Z"
+last_activity: 2026-03-17 -- Phase 30 Plan 01 complete (CRA compliance)
 progress:
   total_phases: 30
   completed_phases: 13
-  total_plans: 43
-  completed_plans: 43
+  total_plans: 44
+  completed_plans: 44
   percent: 100
 ---
 
@@ -26,10 +26,10 @@ See: .planning/PROJECT.md (updated 2026-03-05)
 ## Current Position
 
 Milestone: v0.4 Security Intelligence Platform
-Phase: 29 of 47 (Core Cryptography Suite)
-Plan: 3 of 3 complete
-Status: phase-complete
-Last activity: 2026-03-07 -- Phase 29 Plan 03 complete (key infrastructure)
+Phase: 30 of 47 (EU Regulatory Compliance Suite)
+Plan: 1 of 3 complete
+Status: in-progress
+Last activity: 2026-03-17 -- Phase 30 Plan 01 complete (CRA compliance)
 
 Progress: [██████████] 100%
 
@@ -167,6 +167,7 @@ Phase 26 decisions:
 - [Phase 29]: AES-GCM-SIV real via aes-gcm-siv 0.11; XChaCha20-Poly1305 real via existing chacha20poly1305 (24-byte nonce)
 - [Phase 29]: AEGIS simulated via AES-GCM (correct API shape); SipHash real via std::hash::SipHasher; Poly1305/KMAC/TupleHash/ParallelHash simulated via domain-separated BLAKE3
 - [Phase 29]: HKDF real via hkdf 0.12; AES-KW real via aes-kw 0.2 with KEK-size dispatch (16/24/32 bytes); HSM/Cert/PASETO simulated via BLAKE3
+- [Phase 30]: CRA pass follows AiActPass pattern; SPDX namespace uses blake3 hash; static RustSec vuln table for offline PURL matching; CRA class priority (critical>class_ii>class_i>default); dual SBOM format (CycloneDX CRA + SPDX 2.3)
 
 ### Roadmap Evolution
 
@@ -198,6 +199,6 @@ Phase 24 decisions:
 
 ## Session Continuity
 
-Last session: 2026-03-07T17:50:23Z
-Stopped at: Completed 29-03-PLAN.md (key infrastructure)
+Last session: 2026-03-17T15:33:51Z
+Stopped at: Completed 30-01-PLAN.md (CRA compliance infrastructure)
 Resume file: None

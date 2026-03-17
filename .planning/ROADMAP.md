@@ -293,7 +293,7 @@ Plans:
 **Plans**: 3 plans
 
 Plans:
-- [ ] 30-01: CRA SBOM mandate (CycloneDX/SPDX generation, @cra_class annotation)
+- [x] 30-01: CRA SBOM mandate (CycloneDX/SPDX generation, @cra_class annotation) (completed 2026-03-17)
 - [ ] 30-02: NIS2 crypto policy mapping and BSI TR-02102 algorithm warnings
 - [ ] 30-03: DORA ICT incident logging, severity classification, and audit reports
 
