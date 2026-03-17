@@ -1294,6 +1294,7 @@ impl Interpreter {
                     "Enclave" => Ok(Value::String("__module_Enclave__".to_string())),
                     "FheKey" => Ok(Value::String("__module_FheKey__".to_string())),
                     "MpcSession" => Ok(Value::String("__module_MpcSession__".to_string())),
+                    "DoraCitIncident" => Ok(Value::String("__module_DoraCitIncident__".to_string())),
                     _ => {
                         // Check local env first (before module namespaces, since
                         // lowercase names like "url", "log" can be user variables)
@@ -3342,6 +3343,123 @@ impl Interpreter {
                         ("status".to_string(), Value::String("collecting".to_string())),
                     ],
                 });
+            }
+            // ── DoraCitIncident.new(description) ──
+            "DoraCitIncident.new" => {
+                let description = match positional.first() {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("DoraCitIncident.new() requires a description argument".to_string())),
+                };
+                let id = format!("dora-{:016x}", rand::random::<u64>());
+                let epoch_secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs() as i64;
+                let detection_time = crate::stdlib::time::epoch_secs_to_iso(epoch_secs);
+                return Ok(Value::Struct {
+                    name: "DoraCitIncident".to_string(),
+                    fields: vec![
+                        ("id".to_string(), Value::String(id)),
+                        ("detection_time".to_string(), Value::String(detection_time)),
+                        ("classification_time".to_string(), Value::Nil),
+                        ("description".to_string(), Value::String(description)),
+                        ("severity".to_string(), Value::String("unclassified".to_string())),
+                        ("affected_clients_pct".to_string(), Value::Float(0.0)),
+                        ("duration_hours".to_string(), Value::Float(0.0)),
+                        ("financial_impact".to_string(), Value::Float(0.0)),
+                        ("data_records_affected".to_string(), Value::Int(0)),
+                        ("cross_border".to_string(), Value::Bool(false)),
+                        ("critical_function_impaired".to_string(), Value::Bool(false)),
+                        ("root_cause".to_string(), Value::Nil),
+                        ("recovery_actions".to_string(), Value::Array(vec![])),
+                        ("notification_status".to_string(), Value::String("pending".to_string())),
+                    ],
+                });
+            }
+            // ── DoraCitIncident.set_field(incident, field_name, value) ──
+            "DoraCitIncident.set_field" => {
+                let incident = match positional.first() {
+                    Some(Value::Struct { name, fields }) if name == "DoraCitIncident" => {
+                        (name.clone(), fields.clone())
+                    }
+                    _ => return Err(RuntimeError::TypeError("DoraCitIncident.set_field() requires a DoraCitIncident struct".to_string())),
+                };
+                let field_name = match positional.get(1) {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("DoraCitIncident.set_field() requires field name".to_string())),
+                };
+                let new_value = match positional.get(2) {
+                    Some(v) => v.clone(),
+                    None => return Err(RuntimeError::Error("DoraCitIncident.set_field() requires a value".to_string())),
+                };
+                let mut fields = incident.1;
+                let mut found = false;
+                for (k, v) in &mut fields {
+                    if k == &field_name {
+                        *v = new_value.clone();
+                        found = true;
+                        break;
+                    }
+                }
+                if !found {
+                    return Err(RuntimeError::Error(format!("DoraCitIncident has no field '{field_name}'")));
+                }
+                return Ok(Value::Struct {
+                    name: "DoraCitIncident".to_string(),
+                    fields,
+                });
+            }
+            // ── DoraCitIncident.classify(incident) ──
+            "DoraCitIncident.classify" => {
+                let fields = match positional.first() {
+                    Some(Value::Struct { name, fields }) if name == "DoraCitIncident" => fields.clone(),
+                    _ => return Err(RuntimeError::TypeError("DoraCitIncident.classify() requires a DoraCitIncident struct".to_string())),
+                };
+                let severity = dora_classify_severity(&fields);
+                let epoch_secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs() as i64;
+                let classification_time = crate::stdlib::time::epoch_secs_to_iso(epoch_secs);
+                let mut new_fields = fields;
+                for (k, v) in &mut new_fields {
+                    if k == "severity" {
+                        *v = Value::String(severity.clone());
+                    } else if k == "classification_time" {
+                        *v = Value::String(classification_time.clone());
+                    }
+                }
+                return Ok(Value::Struct {
+                    name: "DoraCitIncident".to_string(),
+                    fields: new_fields,
+                });
+            }
+            // ── DoraCitIncident.report(incident) ──
+            "DoraCitIncident.report" => {
+                let fields = match positional.first() {
+                    Some(Value::Struct { name, fields }) if name == "DoraCitIncident" => fields.clone(),
+                    _ => return Err(RuntimeError::TypeError("DoraCitIncident.report() requires a DoraCitIncident struct".to_string())),
+                };
+                let mut map = serde_json::Map::new();
+                for (k, v) in &fields {
+                    let jv = match v {
+                        Value::String(s) => serde_json::Value::String(s.clone()),
+                        Value::Int(i) => serde_json::Value::Number(serde_json::Number::from(*i as i64)),
+                        Value::Float(f) => serde_json::json!(*f),
+                        Value::Bool(b) => serde_json::Value::Bool(*b),
+                        Value::Nil => serde_json::Value::Null,
+                        Value::Array(arr) => {
+                            let items: Vec<serde_json::Value> = arr.iter().map(|item| {
+                                serde_json::Value::String(item.as_string())
+                            }).collect();
+                            serde_json::Value::Array(items)
+                        }
+                        _ => serde_json::Value::String(v.as_string()),
+                    };
+                    map.insert(k.clone(), jv);
+                }
+                let json = serde_json::to_string_pretty(&serde_json::Value::Object(map)).unwrap_or_default();
+                return Ok(Value::String(json));
             }
             // ── log.* methods ── privacy-aware structured logging
             "log.info" | "log.debug" | "log.warn" | "log.error" | "log.fatal" => {
@@ -8362,6 +8480,56 @@ impl Interpreter {
             }
         }
     }
+}
+
+/// DORA RTS severity classification helper.
+/// Applies the severity criteria defined in DORA Regulatory Technical Standards:
+///   CRITICAL: critical_function_impaired AND (duration_hours > 24.0 OR data_records_affected > 100_000)
+///   HIGH:     critical_function_impaired OR affected_clients_pct > 10.0 OR data_records_affected > 5000
+///   MEDIUM:   affected_clients_pct > 1.0 OR duration_hours > 2.0 OR cross_border
+///   LOW:      everything else
+fn dora_classify_severity(fields: &[(String, Value)]) -> String {
+    let get_float = |name: &str| -> f64 {
+        fields.iter().find(|(k, _)| k == name).map(|(_, v)| match v {
+            Value::Float(f) => *f,
+            Value::Int(i) => *i as f64,
+            _ => 0.0,
+        }).unwrap_or(0.0)
+    };
+    let get_int = |name: &str| -> i64 {
+        fields.iter().find(|(k, _)| k == name).map(|(_, v)| match v {
+            Value::Int(i) => *i as i64,
+            Value::Float(f) => *f as i64,
+            _ => 0,
+        }).unwrap_or(0)
+    };
+    let get_bool = |name: &str| -> bool {
+        fields.iter().find(|(k, _)| k == name).map(|(_, v)| match v {
+            Value::Bool(b) => *b,
+            _ => false,
+        }).unwrap_or(false)
+    };
+
+    let critical_function = get_bool("critical_function_impaired");
+    let duration = get_float("duration_hours");
+    let affected_pct = get_float("affected_clients_pct");
+    let data_records = get_int("data_records_affected");
+    let cross_border = get_bool("cross_border");
+
+    // CRITICAL: critical function impaired AND (long duration OR massive data loss)
+    if critical_function && (duration > 24.0 || data_records > 100_000) {
+        return "critical".to_string();
+    }
+    // HIGH: critical function OR large client impact OR significant data records
+    if critical_function || affected_pct > 10.0 || data_records > 5000 {
+        return "high".to_string();
+    }
+    // MEDIUM: moderate client impact OR moderate duration OR cross-border
+    if affected_pct > 1.0 || duration > 2.0 || cross_border {
+        return "medium".to_string();
+    }
+    // LOW: everything else
+    "low".to_string()
 }
 
 fn index_assign(container: Value, idx: Value, val: Value) -> Result<Value, RuntimeError> {
