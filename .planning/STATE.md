@@ -3,9 +3,9 @@ gsd_state_version: 1.0
 milestone: v0.4
 milestone_name: Security Intelligence Platform
 status: in-progress
-stopped_at: Completed 30-02-PLAN.md (NIS2 crypto policy)
+stopped_at: Completed 30-03-PLAN.md (DORA ICT incident logging)
 last_updated: "2026-03-17T15:47:50Z"
-last_activity: 2026-03-17 -- Phase 30 Plan 02 complete (NIS2 crypto policy)
+last_activity: 2026-03-17 -- Phase 30 Plan 03 complete (DORA ICT incident logging)
 progress:
   total_phases: 30
   completed_phases: 13
@@ -27,9 +27,9 @@ See: .planning/PROJECT.md (updated 2026-03-05)
 
 Milestone: v0.4 Security Intelligence Platform
 Phase: 30 of 47 (EU Regulatory Compliance Suite)
-Plan: 2 of 3 complete
-Status: in-progress
-Last activity: 2026-03-17 -- Phase 30 Plan 02 complete (NIS2 crypto policy)
+Plan: 3 of 3 complete
+Status: phase-complete
+Last activity: 2026-03-17 -- Phase 30 Plan 03 complete (DORA ICT incident logging)
 
 Progress: [██████████] 100%
 
@@ -169,6 +169,7 @@ Phase 26 decisions:
 - [Phase 29]: HKDF real via hkdf 0.12; AES-KW real via aes-kw 0.2 with KEK-size dispatch (16/24/32 bytes); HSM/Cert/PASETO simulated via BLAKE3
 - [Phase 30]: CRA pass follows AiActPass pattern; SPDX namespace uses blake3 hash; static RustSec vuln table for offline PURL matching; CRA class priority (critical>class_ii>class_i>default); dual SBOM format (CycloneDX CRA + SPDX 2.3)
 - [Phase 30]: NIS2 BSI TR-02102 table (33 algorithms); triple_des not 3des (DotIdent can't start with digit); W2002 only on encrypt/generate (not decrypt); collect_crypto_inventory static method for audit independence
+- [Phase 30]: DORA RTS severity cascading priority (critical>high>medium>low); DoraCitIncident immutable-update set_field (MpcSession pattern); program_mentions_identifier AST walker for Art.19 detection; notification timeline is informational only
 
 ### Roadmap Evolution
 
@@ -200,6 +201,6 @@ Phase 24 decisions:
 
 ## Session Continuity
 
-Last session: 2026-03-17T15:47:50Z
-Stopped at: Completed 30-02-PLAN.md (NIS2 crypto policy)
+Last session: 2026-03-17T16:03:49Z
+Stopped at: Completed 30-03-PLAN.md (DORA ICT incident logging)
 Resume file: None

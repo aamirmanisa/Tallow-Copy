@@ -57,7 +57,7 @@
 - [x] **Phase 27: Language Evolution** - Self-hosting, async runtime, generics codegen, trait system, testing framework, cross-compilation, WebAssembly, macOS (completed 2026-03-07)
 - [x] **Phase 28: Research Security** - ZK proof circuits, SGX/TDX enclaves, ARM MTE, CHERI capabilities, homomorphic encryption, MPC, mesh networking (completed 2026-03-07)
 - [x] **Phase 29: Core Cryptography Suite** - PQC extended (SLH-DSA, FALCON, FrodoKEM, Classic McEliece), symmetric extensions (AEGIS, AES-GCM-SIV, XChaCha20), key infrastructure (HSM, HKDF, X.509, PASETO) (completed 2026-03-07)
-- [ ] **Phase 30: EU Regulatory Compliance Suite** - CRA SBOM mandate (CycloneDX/SPDX), NIS2 Art.21 crypto policy mapping, DORA ICT incident logging, BSI TR-02102 algorithm warnings, @cra_class annotation, nixe audit --cra/--nis2/--dora reports
+- [x] **Phase 30: EU Regulatory Compliance Suite** - CRA SBOM mandate (CycloneDX/SPDX), NIS2 Art.21 crypto policy mapping, DORA ICT incident logging, BSI TR-02102 algorithm warnings, @cra_class annotation, nixe audit --cra/--nis2/--dora reports (completed 2026-03-17)
 - [ ] **Phase 31: EU AI Act Agent Compliance** - @ai_system annotation (Art.9 risk mgmt, Art.12 logging, Art.13 transparency, Art.14 human oversight), @requires_human_approval gate, @explainable annotation, model provenance tracking, EU AI Act compliance report generation
 - [ ] **Phase 32: Formal Contracts & Safety Levels** - requires/ensures/invariant contract syntax, @safety_critical(level: .asil_d|.sil_4|.dal_a), SMT verification condition export (Z3), runtime assertion injection, DO-178C/ISO 26262/IEC 61508 compliance modes
 - [ ] **Phase 33: Advanced Crypto Protocols** - FROST threshold signatures (RFC 9591), OPAQUE password auth (RFC 9807), BBS+ anonymous credentials (W3C VC), Noise Framework pattern types, blind signatures (RFC 9474), SPAKE2 (RFC 9382)
@@ -590,7 +590,7 @@ Phases execute in numeric order: 18 -> 19 -> 20 -> ... -> 46
 | 27. Language Evolution | 5/5 | Complete    | 2026-03-07 | - |
 | 28. Research Security | 4/4 | Complete    | 2026-03-07 | - |
 | 29. Core Cryptography Suite | 3/3 | Complete    | 2026-03-07 | - |
-| 30. Advanced Signatures & Protocols | 2/3 | In Progress|  | - |
+| 30. Advanced Signatures & Protocols | 3/3 | Complete   | 2026-03-17 | - |
 | 31. Privacy Cryptography & Advanced Primitives | v0.4 | 0/3 | Not started | - |
 | 32. Digital Forensics | v0.4 | 0/4 | Not started | - |
 | 33. Incident Response | v0.4 | 0/4 | Not started | - |

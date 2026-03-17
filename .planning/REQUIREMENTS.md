@@ -393,7 +393,7 @@ Requirements for v0.4 release. 325 features across 37 domains. Each maps to road
 - [ ] **REG-05**: `@pci_dss(level: 1)` -- PCI compliance enforcement with SAQ determination and controls verification
 - [ ] **REG-06**: `Soc2Control.monitor(control_id, evidence)` -- SOC 2 Type II continuous monitoring with auditor-ready evidence
 - [ ] **REG-07**: `Nis2Incident.report(severity, details, deadline)` -- NIS2 24h/72h statutory deadline enforcement
-- [ ] **REG-08**: `DoraIct.report(incident, timeline)` -- DORA ICT incident classification and regulatory notification
+- [x] **REG-08**: `DoraIct.report(incident, timeline)` -- DORA ICT incident classification and regulatory notification
 - [ ] **REG-09**: `Iso27001Control.map(control_id, implementation)` -- ISO 27001 Annex A control mapping as annotations
 - [ ] **REG-10**: `ComplianceReport.generate(standard, scope)` -- automated compliance reports with gap analysis
 - [ ] **REG-11**: `RegulatoryChange.monitor(jurisdictions)` -- regulatory change monitoring with codebase impact analysis
