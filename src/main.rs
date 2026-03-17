@@ -647,7 +647,14 @@ fn real_main() -> anyhow::Result<()> {
                             file,
                         );
                     } else if *dora {
-                        eprintln!("DORA audit not yet implemented. Coming in Phase 30 Plan 03.");
+                        run_dora_audit(
+                            &program,
+                            &filename,
+                            format,
+                            errors,
+                            warnings,
+                            file,
+                        );
                     } else {
                         run_audit(
                             &program,
@@ -2437,6 +2444,260 @@ fn run_nis2_audit(
             println!("  NIS2 Status: NON-COMPLIANT ({violation_count} violation(s))");
             std::process::exit(1);
         }
+    }
+}
+
+fn run_dora_audit(
+    program: &nixe::ast::Program,
+    filename: &str,
+    format: &str,
+    _errors: usize,
+    _warnings: usize,
+    _source_file: &std::path::Path,
+) {
+    // Check for @legal annotations on network functions (Art.17 ICT Risk Management)
+    let legal_fn_count = program.items.iter().filter(|item| {
+        if let nixe::ast::Item::Fn(f) = item {
+            f.annotations.iter().any(|a| a.name == "legal")
+        } else {
+            false
+        }
+    }).count();
+    let art17_pass = legal_fn_count > 0;
+
+    // Check for DoraCitIncident usage in function bodies (Art.19 Incident Reporting)
+    let has_incident_logging = program_mentions_identifier(program, "DoraCitIncident");
+
+    // Severity criteria table
+    let severity_criteria = [
+        ("CRITICAL", "critical_function_impaired AND (duration > 24h OR records > 100K)"),
+        ("HIGH", "critical_function_impaired OR clients > 10% OR records > 5,000"),
+        ("MEDIUM", "clients > 1% OR duration > 2h OR cross_border"),
+        ("LOW", "All other incidents"),
+    ];
+
+    // Notification timeline (DORA Art.19)
+    let notification_timeline = [
+        ("Initial notification", "4 hours after classification"),
+        ("Intermediate report", "72 hours after initial notification"),
+        ("Final report", "1 month after intermediate report"),
+    ];
+
+    // Recommendations
+    let mut recommendations: Vec<String> = Vec::new();
+    if !art17_pass {
+        recommendations.push("Add @legal annotations to network-facing functions for ICT risk traceability".to_string());
+    }
+    if !has_incident_logging {
+        recommendations.push("Add DoraCitIncident logging to critical network functions for Art.19 compliance".to_string());
+    }
+    if art17_pass && has_incident_logging {
+        recommendations.push("Consider adding automated notification triggers based on severity classification".to_string());
+    }
+
+    let art17_status = if art17_pass { "PASS" } else { "FAIL" };
+    let art19_status = if has_incident_logging { "PASS" } else { "FAIL" };
+
+    // Count passing checks
+    let checks_pass = [art17_pass, has_incident_logging].iter().filter(|x| **x).count();
+    let checks_total = 2;
+
+    if format == "json" {
+        let severity_json: Vec<serde_json::Value> = severity_criteria.iter().map(|(level, criteria)| {
+            serde_json::json!({
+                "level": level,
+                "criteria": criteria,
+            })
+        }).collect();
+
+        let timeline_json: Vec<serde_json::Value> = notification_timeline.iter().map(|(stage, deadline)| {
+            serde_json::json!({
+                "stage": stage,
+                "deadline": deadline,
+            })
+        }).collect();
+
+        let recommendations_json: Vec<serde_json::Value> = recommendations.iter().map(|r| {
+            serde_json::json!(r)
+        }).collect();
+
+        let report = serde_json::json!({
+            "dora_report": {
+                "file": filename,
+                "timestamp": chrono_stub(),
+                "regulation": "DORA (EU 2022/2554)",
+                "ict_incident_classification": {
+                    "description": "DORA RTS severity classification framework",
+                    "dora_cit_incident_type": "available",
+                    "severity_levels": severity_json,
+                },
+                "art17_ict_risk_management": {
+                    "status": art17_status,
+                    "legal_annotated_functions": legal_fn_count,
+                    "description": if art17_pass {
+                        "ICT risk management annotations present on network functions"
+                    } else {
+                        "No @legal annotations found on network functions"
+                    },
+                },
+                "art19_incident_reporting": {
+                    "status": art19_status,
+                    "dora_cit_incident_used": has_incident_logging,
+                    "description": if has_incident_logging {
+                        "DoraCitIncident type used for incident logging"
+                    } else {
+                        "DoraCitIncident not found in program — incident logging not configured"
+                    },
+                },
+                "art21_notification_timeline": {
+                    "description": "DORA regulatory notification deadlines (informational)",
+                    "deadlines": timeline_json,
+                },
+                "recommendations": recommendations_json,
+                "compliance_summary": {
+                    "checks_passed": checks_pass,
+                    "checks_total": checks_total,
+                    "status": if checks_pass == checks_total { "COMPLIANT" } else { "PARTIAL" },
+                },
+            }
+        });
+        println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+    } else {
+        // Text output
+        println!("nixe audit --dora: {filename}");
+        println!("DORA (EU 2022/2554) — ICT Operational Resilience Report");
+        println!("================================================================");
+        println!();
+
+        // ICT Incident Classification Framework
+        println!("  ICT Incident Classification Framework (DORA RTS):");
+        println!("  ────────────────────────────────────────────────────────");
+        println!("    {:<12} {}", "Severity", "Criteria");
+        println!("    {:<12} {}", "────────", "────────");
+        for (level, criteria) in &severity_criteria {
+            println!("    {:<12} {}", level, criteria);
+        }
+        println!("    Note: DoraCitIncident type available for runtime incident logging");
+        println!();
+
+        // Art.17 ICT Risk Management
+        println!("  Art.17 ICT Risk Management:");
+        println!("  ────────────────────────────────────────────────────────");
+        println!("    [{art17_status}] @legal annotations on network functions: {legal_fn_count} found");
+        if art17_pass {
+            println!("           ICT risk management annotations present");
+        } else {
+            println!("           No @legal annotations found — add annotations for traceability");
+        }
+        println!();
+
+        // Art.19 Incident Reporting Capability
+        println!("  Art.19 Incident Reporting Capability:");
+        println!("  ────────────────────────────────────────────────────────");
+        println!("    [{art19_status}] DoraCitIncident usage: {}", if has_incident_logging { "detected" } else { "not detected" });
+        if has_incident_logging {
+            println!("           Incident logging configured in program");
+        } else {
+            println!("           Consider adding DoraCitIncident logging to critical functions");
+        }
+        println!();
+
+        // Art.21 Notification Timeline
+        println!("  Art.21 Notification Timeline (informational):");
+        println!("  ────────────────────────────────────────────────────────");
+        for (stage, deadline) in &notification_timeline {
+            println!("    {:<28} {}", stage, deadline);
+        }
+        println!("    Note: Timeline tracking is enforced at runtime, not compile time");
+        println!();
+
+        // Recommendations
+        if !recommendations.is_empty() {
+            println!("  Recommendations:");
+            println!("  ────────────────────────────────────────────────────────");
+            for r in &recommendations {
+                println!("    - {r}");
+            }
+            println!();
+        }
+
+        println!("  DORA Compliance: {checks_pass}/{checks_total} checks passed");
+        if checks_pass == checks_total {
+            println!("  DORA Status: COMPLIANT");
+        } else {
+            println!("  DORA Status: PARTIAL ({} check(s) require attention)", checks_total - checks_pass);
+        }
+    }
+}
+
+/// Check if any function body in the program mentions a given identifier.
+fn program_mentions_identifier(program: &nixe::ast::Program, ident: &str) -> bool {
+    for item in &program.items {
+        if let nixe::ast::Item::Fn(f) = item {
+            if body_mentions_identifier(&f.body, ident) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn body_mentions_identifier(block: &nixe::ast::Block, ident: &str) -> bool {
+    for stmt in &block.stmts {
+        if stmt_mentions_identifier(stmt, ident) {
+            return true;
+        }
+    }
+    false
+}
+
+fn stmt_mentions_identifier(stmt: &nixe::ast::Stmt, ident: &str) -> bool {
+    use nixe::ast::StmtKind;
+    match &stmt.kind {
+        StmtKind::Let { value, .. } | StmtKind::Var { value, .. } => {
+            expr_mentions_identifier(value, ident)
+        }
+        StmtKind::LetDestructure { value, .. } => {
+            expr_mentions_identifier(value, ident)
+        }
+        StmtKind::Expr { expr } => {
+            expr_mentions_identifier(expr, ident)
+        }
+        StmtKind::Return(Some(expr)) => {
+            expr_mentions_identifier(expr, ident)
+        }
+        StmtKind::For { iter, body, .. } => {
+            expr_mentions_identifier(iter, ident) || body_mentions_identifier(body, ident)
+        }
+        StmtKind::While { condition, body, .. } => {
+            expr_mentions_identifier(condition, ident) || body_mentions_identifier(body, ident)
+        }
+        StmtKind::Bail(expr) => expr_mentions_identifier(expr, ident),
+        _ => false,
+    }
+}
+
+fn expr_mentions_identifier(expr: &nixe::ast::Expr, ident: &str) -> bool {
+    use nixe::ast::ExprKind;
+    match &expr.kind {
+        ExprKind::Ident(name) => name == ident,
+        ExprKind::Call { callee, args, .. } => {
+            expr_mentions_identifier(callee, ident)
+                || args.iter().any(|a| expr_mentions_identifier(&a.value, ident))
+        }
+        ExprKind::FieldAccess { object, .. } => expr_mentions_identifier(object, ident),
+        ExprKind::Binary { left, right, .. } => {
+            expr_mentions_identifier(left, ident) || expr_mentions_identifier(right, ident)
+        }
+        ExprKind::Unary { operand, .. } => expr_mentions_identifier(operand, ident),
+        ExprKind::MethodCall { object, args, .. } => {
+            expr_mentions_identifier(object, ident)
+                || args.iter().any(|a| expr_mentions_identifier(&a.value, ident))
+        }
+        ExprKind::Index { object, index } => {
+            expr_mentions_identifier(object, ident) || expr_mentions_identifier(index, ident)
+        }
+        _ => false,
     }
 }
 

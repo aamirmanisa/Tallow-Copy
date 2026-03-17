@@ -69,3 +69,118 @@ struct ComplianceResult {
     violations: []String,
     warnings:   []String,
 }
+
+// ── CRA (Cyber Resilience Act, EU 2024/2847) ──────────────────────
+
+/// CRA product classification per Annex III/IV
+enum CraClass {
+    Default,         // general digital product
+    ClassI,          // Annex III Class I (password managers, VPNs, etc.)
+    ClassII,         // Annex III Class II (firewalls, IDS, HSMs, etc.)
+    Critical,        // Annex IV critical products (smart meters, gateways)
+}
+
+/// CRA compliance report
+struct CraReport {
+    product_class:     CraClass,
+    sbom_generated:    bool,
+    vuln_handling:     bool,
+    secure_defaults:   bool,
+    update_capability: bool,
+    annex_i_items:     []CraCheckItem,
+}
+
+struct CraCheckItem {
+    requirement: String,
+    status:      String,  // "pass" | "fail" | "n/a"
+    notes:       String,
+}
+
+/// Generate CRA compliance report for the current project
+fn cra_audit() -> CraReport {
+    // native: runs CRA compliance checks and returns structured report
+}
+
+// ── NIS2 Directive (EU 2022/2555) ──────────────────────────────────
+
+/// BSI TR-02102 algorithm recommendation status
+enum BsiStatus {
+    Recommended,
+    Acceptable,
+    Deprecated,
+    Forbidden,
+}
+
+/// Crypto algorithm policy entry
+struct AlgorithmPolicy {
+    name:        String,
+    status:      BsiStatus,
+    note:        String,
+    replacement: String?,
+}
+
+/// NIS2 Art.21 compliance report
+struct Nis2Report {
+    crypto_inventory: []AlgorithmPolicy,
+    deprecated_count: u32,
+    forbidden_count:  u32,
+    art21_measures:   []Nis2Measure,
+}
+
+struct Nis2Measure {
+    article: String,
+    measure: String,
+    status:  String,  // "compliant" | "non_compliant" | "partial"
+}
+
+/// Generate NIS2 Art.21 compliance report
+fn nis2_audit() -> Nis2Report {
+    // native: collects crypto inventory and checks BSI TR-02102 compliance
+}
+
+// ── DORA (Digital Operational Resilience Act, EU 2022/2554) ────────
+
+/// DORA ICT incident severity per RTS criteria
+enum DoraSeverity {
+    Critical,
+    High,
+    Medium,
+    Low,
+}
+
+/// DORA ICT incident record per Art.19
+struct DoraCitIncident {
+    id:                          String,
+    detection_time:              String,
+    classification_time:         String?,
+    description:                 String,
+    severity:                    DoraSeverity,
+    affected_clients_pct:        f64,
+    duration_hours:              f64,
+    financial_impact:            f64,
+    data_records_affected:       i64,
+    cross_border:                bool,
+    critical_function_impaired:  bool,
+    root_cause:                  String?,
+    recovery_actions:            []String,
+    notification_status:         String,
+}
+
+/// Create a new ICT incident with auto-generated ID and timestamp
+fn dora_incident_new(description: String) -> DoraCitIncident {
+    // native: creates incident with UUID and ISO-8601 detection_time
+}
+
+/// Auto-classify incident severity per DORA RTS criteria
+/// CRITICAL: critical_function_impaired AND (duration > 24h OR records > 100K)
+/// HIGH:     critical_function_impaired OR clients > 10% OR records > 5,000
+/// MEDIUM:   clients > 1% OR duration > 2h OR cross_border
+/// LOW:      all other incidents
+fn dora_classify(incident: DoraCitIncident) -> DoraCitIncident {
+    // native: updates severity and classification_time
+}
+
+/// Generate DORA-compliant incident report JSON for regulatory notification
+fn dora_report(incident: DoraCitIncident) -> String {
+    // native: serializes incident to JSON per DORA Art.19 format
+}
