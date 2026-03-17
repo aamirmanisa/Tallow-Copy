@@ -430,9 +430,13 @@ Plans:
 **Plans**: 3 plans
 
 Plans:
-- [ ] 38-01: STIX 2.1 first-class types with compile-time schema validation
-- [ ] 38-02: MITRE ATT&CK enum taxonomy and EvidenceChain type
-- [ ] 38-03: Forensic artifact parsers (EVTX, MFT, Prefetch, PCAP) and timeline construction
+- [ ] 38-01-PLAN.md — STIX 2.1 SDO types, MITRE ATT&CK enum, EvidenceChain with BLAKE3 hash linking (FORS-01)
+- [ ] 38-02-PLAN.md — Forensic artifact parsers: MemoryDump, DiskImage, FileCarver, NetworkCapture, VolatileData (FORS-02 through FORS-06)
+- [ ] 38-03-PLAN.md — Timeline.build multi-source merge, stdlib/forensics.nx stubs, integration test fixture (FORS-01 through FORS-06)
+
+
+
+
 
 ### Phase 39: Threat Hunting & Detection Engineering
 **Goal**: YARA-X integration, Sigma rule type system, detection-as-code CI/CD, and detection coverage auditing
@@ -566,9 +570,9 @@ Plans:
 **Plans**: 3 plans
 
 Plans:
-- [ ] 46-01: Unified ZK/MPC/FHE framework with real crate integration
-- [ ] 46-02: anon.MixChannel, Rosenpass WireGuard PQ, ECH on TLSConn
-- [ ] 46-03: MetaPrivate<T> metadata privacy and MLS group key for agent swarms
+- [ ] 46-01-PLAN.md — Unified PEC namespace dispatch + MetaPrivate<T> compiler pass (PEC-01, PEC-04)
+- [ ] 46-02-PLAN.md — anon.MixChannel, Rosenpass PQ WireGuard, ECH on TLSConn (PEC-02, PEC-03)
+- [ ] 46-03-PLAN.md — MLS group key management + stdlib/pec.nx API stubs (PEC-05, PEC-06)
 
 ## Progress
 
