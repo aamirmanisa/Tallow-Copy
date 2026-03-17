@@ -28,6 +28,7 @@ use nixe::enclave_pass::EnclavePass;
 use nixe::he_pass::HePass;
 use nixe::hw_safety_pass::HwSafetyPass;
 use nixe::mpc_pass::MpcPass;
+use nixe::nis2_pass::Nis2Pass;
 
 #[derive(Parser)]
 #[command(name = "nixe", version, about = "The Nixe programming language compiler")]
@@ -523,6 +524,9 @@ fn real_main() -> anyhow::Result<()> {
             // ── Phase 17b: CRA Pass ─────────────────────────────────
             let cra_diags = CraPass::new(&program).check();
 
+            // ── Phase 17c: NIS2 Pass ────────────────────────────────
+            let nis2_diags = Nis2Pass::new(&program).check();
+
             // ── Phase 18: ZK Pass ─────────────────────────────────────
             let zk_diags = ZkPass::new(&program).check();
 
@@ -594,6 +598,9 @@ fn real_main() -> anyhow::Result<()> {
             for d in cra_diags.items {
                 all_diags.push(d);
             }
+            for d in nis2_diags.items {
+                all_diags.push(d);
+            }
             for d in zk_diags.items {
                 all_diags.push(d);
             }
@@ -631,7 +638,14 @@ fn real_main() -> anyhow::Result<()> {
                             file,
                         );
                     } else if *nis2 {
-                        eprintln!("NIS2 audit not yet implemented. Coming in Phase 30 Plan 02.");
+                        run_nis2_audit(
+                            &program,
+                            &filename,
+                            format,
+                            errors,
+                            warnings,
+                            file,
+                        );
                     } else if *dora {
                         eprintln!("DORA audit not yet implemented. Coming in Phase 30 Plan 03.");
                     } else {
@@ -2208,6 +2222,219 @@ fn run_cra_audit(
             println!("  CRA Status: COMPLIANT");
         } else {
             println!("  CRA Status: NON-COMPLIANT ({errors} violation(s))");
+            std::process::exit(1);
+        }
+    }
+}
+
+// ── NIS2 Audit Report ──────────────────────────────────────────────────────
+
+fn run_nis2_audit(
+    program: &nixe::ast::Program,
+    filename: &str,
+    format: &str,
+    errors: usize,
+    warnings: usize,
+    source_file: &std::path::Path,
+) {
+    use nixe::nis2_pass::{Nis2Pass, BsiStatus, lookup_bsi_policy};
+
+    // Collect crypto inventory from program
+    let inventory = Nis2Pass::collect_crypto_inventory(program);
+
+    // Run NIS2 pass for diagnostics
+    let nis2_diags = Nis2Pass::new(program).check();
+    let nis2_errors = nis2_diags.error_count();
+    let nis2_warnings = nis2_diags.warning_count();
+
+    // Project directory for supply chain checks
+    let project_dir = source_file
+        .parent()
+        .and_then(|p| {
+            if p.file_name().map(|n| n == "src" || n == "examples").unwrap_or(false) {
+                p.parent()
+            } else {
+                Some(p)
+            }
+        })
+        .unwrap_or_else(|| std::path::Path::new("."));
+
+    // NIS2 Art.21 compliance checks
+    let has_sbom = project_dir.join("Cargo.lock").exists()
+        || project_dir.join("nixe.lock").exists();
+    let has_legal_annotations = program.items.iter().any(|item| {
+        if let nixe::ast::Item::Fn(f) = item {
+            f.annotations.iter().any(|a| a.name == "legal")
+        } else {
+            false
+        }
+    });
+
+    let forbidden_count = inventory.iter()
+        .filter(|u| u.bsi_status == Some(BsiStatus::Forbidden))
+        .count();
+    let deprecated_count = inventory.iter()
+        .filter(|u| u.bsi_status == Some(BsiStatus::Deprecated))
+        .count();
+    let recommended_count = inventory.iter()
+        .filter(|u| u.bsi_status == Some(BsiStatus::Recommended))
+        .count();
+    let acceptable_count = inventory.iter()
+        .filter(|u| u.bsi_status == Some(BsiStatus::Acceptable))
+        .count();
+
+    let crypto_compliant = forbidden_count == 0;
+
+    let art21_checks = [
+        ("Crypto policy (BSI TR-02102)", crypto_compliant,
+         if crypto_compliant { "All algorithms comply with BSI TR-02102" }
+         else { "Forbidden algorithms detected - see inventory below" }),
+        ("Supply chain security", has_sbom,
+         if has_sbom { "SBOM available (lock file present)" }
+         else { "No lock file found for dependency tracking" }),
+        ("Access control", has_legal_annotations,
+         if has_legal_annotations { "@legal annotations present for access control traceability" }
+         else { "No @legal annotations found" }),
+        ("Incident response", false,
+         "DORA incident logging not yet configured (Phase 30 Plan 03)"),
+    ];
+
+    let art21_pass = art21_checks.iter().filter(|(_, p, _)| *p).count();
+    let art21_total = art21_checks.len();
+
+    if format == "json" {
+        let inventory_json: Vec<serde_json::Value> = inventory.iter().map(|u| {
+            let status_str = match u.bsi_status {
+                Some(BsiStatus::Recommended) => "recommended",
+                Some(BsiStatus::Acceptable) => "acceptable",
+                Some(BsiStatus::Deprecated) => "deprecated",
+                Some(BsiStatus::Forbidden) => "forbidden",
+                None => "unknown",
+            };
+            let policy = lookup_bsi_policy(&u.algorithm);
+            let replacement = policy
+                .and_then(|p| p.recommended_replacement)
+                .unwrap_or("");
+            serde_json::json!({
+                "function": u.function_name,
+                "method": u.method,
+                "algorithm": u.algorithm,
+                "bsi_status": status_str,
+                "note": u.note,
+                "recommended_replacement": replacement,
+            })
+        }).collect();
+
+        let compliance_json: Vec<serde_json::Value> = art21_checks.iter().map(|(name, pass, desc)| {
+            serde_json::json!({
+                "measure": name,
+                "status": if *pass { "PASS" } else { "FAIL" },
+                "description": desc,
+            })
+        }).collect();
+
+        let deprecated_algos: Vec<&str> = inventory.iter()
+            .filter(|u| u.bsi_status == Some(BsiStatus::Deprecated))
+            .map(|u| u.algorithm.as_str())
+            .collect();
+
+        let recommendations: Vec<serde_json::Value> = deprecated_algos.iter().map(|algo| {
+            let policy = lookup_bsi_policy(algo);
+            let repl = policy.and_then(|p| p.recommended_replacement).unwrap_or("N/A");
+            serde_json::json!({
+                "algorithm": algo,
+                "action": "migrate",
+                "replacement": repl,
+            })
+        }).collect();
+
+        let report = serde_json::json!({
+            "nis2_report": {
+                "file": filename,
+                "timestamp": chrono_stub(),
+                "directive": "NIS2 (EU 2022/2555)",
+                "article": "Art.21 — Cybersecurity risk-management measures",
+                "errors": nis2_errors,
+                "warnings": nis2_warnings,
+                "crypto_inventory": {
+                    "total": inventory.len(),
+                    "recommended": recommended_count,
+                    "acceptable": acceptable_count,
+                    "deprecated": deprecated_count,
+                    "forbidden": forbidden_count,
+                    "algorithms": inventory_json,
+                },
+                "art21_compliance": compliance_json,
+                "recommendations": recommendations,
+            }
+        });
+        println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+    } else {
+        // Text output
+        println!("nixe audit --nis2: {filename}");
+        println!("NIS2 Directive (EU 2022/2555) — Art.21 Compliance Report");
+        println!("════════════════════════════════════════════════════════════");
+        println!("  Errors:             {nis2_errors}");
+        println!("  Warnings:           {nis2_warnings}");
+        println!();
+
+        // Crypto Algorithm Inventory
+        println!("  Crypto Algorithm Inventory (BSI TR-02102):");
+        println!("  ────────────────────────────────────────────────────────");
+        if inventory.is_empty() {
+            println!("    No explicit crypto algorithm calls detected.");
+        } else {
+            println!("    {:<20} {:<12} {:<14} {}", "Algorithm", "Method", "BSI Status", "Function");
+            println!("    {:<20} {:<12} {:<14} {}", "─────────", "──────", "──────────", "────────");
+            for u in &inventory {
+                let status_str = match u.bsi_status {
+                    Some(BsiStatus::Recommended) => "Recommended",
+                    Some(BsiStatus::Acceptable) => "Acceptable",
+                    Some(BsiStatus::Deprecated) => "DEPRECATED",
+                    Some(BsiStatus::Forbidden) => "FORBIDDEN",
+                    None => "Unknown",
+                };
+                println!("    {:<20} {:<12} {:<14} {}", u.algorithm, u.method, status_str, u.function_name);
+            }
+        }
+        println!();
+        println!("    Summary: {} recommended, {} acceptable, {} deprecated, {} forbidden",
+            recommended_count, acceptable_count, deprecated_count, forbidden_count);
+
+        // Art.21 Compliance
+        println!();
+        println!("  NIS2 Art.21 Policy Compliance:");
+        println!("  ────────────────────────────────────────────────────────");
+        for (name, pass, desc) in &art21_checks {
+            let icon = if *pass { "PASS" } else { "FAIL" };
+            println!("    [{icon}] {name}");
+            println!("           {desc}");
+        }
+
+        // Recommendations
+        let deprecated_algos: Vec<_> = inventory.iter()
+            .filter(|u| u.bsi_status == Some(BsiStatus::Deprecated))
+            .collect();
+        if !deprecated_algos.is_empty() {
+            println!();
+            println!("  Recommendations:");
+            println!("  ────────────────────────────────────────────────────────");
+            for u in &deprecated_algos {
+                let policy = lookup_bsi_policy(&u.algorithm);
+                let repl = policy.and_then(|p| p.recommended_replacement).unwrap_or("N/A");
+                println!("    Migrate `{}` -> `{}` in function `{}`",
+                    u.algorithm, repl, u.function_name);
+            }
+        }
+
+        println!();
+        println!("  Art.21: {art21_pass}/{art21_total} measures passed");
+
+        if nis2_errors == 0 && forbidden_count == 0 {
+            println!("  NIS2 Status: COMPLIANT");
+        } else {
+            let violation_count = nis2_errors + forbidden_count;
+            println!("  NIS2 Status: NON-COMPLIANT ({violation_count} violation(s))");
             std::process::exit(1);
         }
     }
