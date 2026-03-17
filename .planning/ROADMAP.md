@@ -344,9 +344,9 @@ Plans:
 **Plans**: 3 plans
 
 Plans:
-- [ ] 33-01: FROST threshold signatures (RFC 9591) with DKG
-- [ ] 33-02: OPAQUE (RFC 9807), blind signatures (RFC 9474), SPAKE2 (RFC 9382)
-- [ ] 33-03: BBS+ anonymous credentials and Noise Framework pattern types
+- [ ] 33-01-PLAN.md — FROST threshold signatures, blind signatures (RFC 9474), SPAKE2 (RFC 9382) (TSIG-01, TSIG-02, CPROT-05)
+- [ ] 33-02-PLAN.md — OPAQUE asymmetric PAKE (RFC 9807), BBS+ anonymous credentials (CPROT-03, APRIM-05)
+- [ ] 33-03-PLAN.md — Noise Framework pattern types (XX/IK/NK) via snow crate (CPROT-01)
 
 ### Phase 34: Privacy Crypto & Primitives
 **Goal**: VRF, secret sharing, format-preserving encryption, BLS aggregation, and Double Ratchet for agent communications
