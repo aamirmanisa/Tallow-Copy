@@ -327,9 +327,9 @@ Plans:
 **Plans**: 3 plans
 
 Plans:
-- [ ] 32-01: requires/ensures/invariant contract syntax and AST integration
-- [ ] 32-02: @safety_critical annotation with safety level lattice and call-graph validation
-- [ ] 32-03: SMT-LIB2 export for Z3 verification and runtime assertion injection
+- [ ] 32-01-PLAN.md — @safety_critical annotation with unified safety level lattice (SAFE-01, SAFE-02, SAFE-03)
+- [ ] 32-02-PLAN.md — SMT-LIB2 verification condition export and nixe smt-export CLI (FCON-05, FCON-06)
+- [ ] 32-03-PLAN.md — Build-profile contract toggle and integration tests (FCON-01..04, SAFE-04)
 
 ### Phase 33: Advanced Crypto Protocols
 **Goal**: Nixe supports FROST threshold signatures, OPAQUE password auth, BBS+ anonymous credentials, Noise Framework, blind signatures, and SPAKE2 as first-class primitives
