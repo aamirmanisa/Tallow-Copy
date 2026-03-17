@@ -294,8 +294,8 @@ Plans:
 
 Plans:
 - [x] 30-01: CRA SBOM mandate (CycloneDX/SPDX generation, @cra_class annotation) (completed 2026-03-17)
-- [ ] 30-02: NIS2 crypto policy mapping and BSI TR-02102 algorithm warnings
-- [ ] 30-03: DORA ICT incident logging, severity classification, and audit reports
+- [x] 30-02: NIS2 crypto policy mapping and BSI TR-02102 algorithm warnings (completed 2026-03-17)
+- [x] 30-03: DORA ICT incident logging, severity classification, and audit reports (completed 2026-03-17)
 
 ### Phase 31: EU AI Act Agent Compliance
 **Goal**: AI systems built in Nixe satisfy EU AI Act requirements — risk management, logging, transparency, and human oversight are compile-time enforced via annotations
@@ -590,7 +590,7 @@ Phases execute in numeric order: 18 -> 19 -> 20 -> ... -> 46
 | 27. Language Evolution | 5/5 | Complete    | 2026-03-07 | - |
 | 28. Research Security | 4/4 | Complete    | 2026-03-07 | - |
 | 29. Core Cryptography Suite | 3/3 | Complete    | 2026-03-07 | - |
-| 30. Advanced Signatures & Protocols | 3/3 | Complete   | 2026-03-17 | - |
+| 30. Advanced Signatures & Protocols | 3/3 | Complete    | 2026-03-17 | - |
 | 31. Privacy Cryptography & Advanced Primitives | v0.4 | 0/3 | Not started | - |
 | 32. Digital Forensics | v0.4 | 0/4 | Not started | - |
 | 33. Incident Response | v0.4 | 0/4 | Not started | - |

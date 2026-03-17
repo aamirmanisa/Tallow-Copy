@@ -1,4 +1,7 @@
 {
+  "env": {
+    "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS": "1"
+  },
   "permissions": {
     "allow": [
       "Bash(for name in \"parse_const_decl\" \"parse_impl_block\" \"parse_import\" \"parse_async_function\" \"parse_while_let\")",
