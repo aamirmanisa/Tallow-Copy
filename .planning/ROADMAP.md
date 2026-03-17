@@ -590,7 +590,7 @@ Phases execute in numeric order: 18 -> 19 -> 20 -> ... -> 46
 | 27. Language Evolution | 5/5 | Complete    | 2026-03-07 | - |
 | 28. Research Security | 4/4 | Complete    | 2026-03-07 | - |
 | 29. Core Cryptography Suite | 3/3 | Complete    | 2026-03-07 | - |
-| 30. Advanced Signatures & Protocols | v0.4 | 0/3 | Not started | - |
+| 30. Advanced Signatures & Protocols | 2/3 | In Progress|  | - |
 | 31. Privacy Cryptography & Advanced Primitives | v0.4 | 0/3 | Not started | - |
 | 32. Digital Forensics | v0.4 | 0/4 | Not started | - |
 | 33. Incident Response | v0.4 | 0/4 | Not started | - |

@@ -3,9 +3,9 @@ gsd_state_version: 1.0
 milestone: v0.4
 milestone_name: Security Intelligence Platform
 status: in-progress
-stopped_at: Completed 30-01-PLAN.md (CRA compliance infrastructure)
-last_updated: "2026-03-17T15:33:51Z"
-last_activity: 2026-03-17 -- Phase 30 Plan 01 complete (CRA compliance)
+stopped_at: Completed 30-02-PLAN.md (NIS2 crypto policy)
+last_updated: "2026-03-17T15:47:50Z"
+last_activity: 2026-03-17 -- Phase 30 Plan 02 complete (NIS2 crypto policy)
 progress:
   total_phases: 30
   completed_phases: 13
@@ -27,9 +27,9 @@ See: .planning/PROJECT.md (updated 2026-03-05)
 
 Milestone: v0.4 Security Intelligence Platform
 Phase: 30 of 47 (EU Regulatory Compliance Suite)
-Plan: 1 of 3 complete
+Plan: 2 of 3 complete
 Status: in-progress
-Last activity: 2026-03-17 -- Phase 30 Plan 01 complete (CRA compliance)
+Last activity: 2026-03-17 -- Phase 30 Plan 02 complete (NIS2 crypto policy)
 
 Progress: [██████████] 100%
 
@@ -168,6 +168,7 @@ Phase 26 decisions:
 - [Phase 29]: AEGIS simulated via AES-GCM (correct API shape); SipHash real via std::hash::SipHasher; Poly1305/KMAC/TupleHash/ParallelHash simulated via domain-separated BLAKE3
 - [Phase 29]: HKDF real via hkdf 0.12; AES-KW real via aes-kw 0.2 with KEK-size dispatch (16/24/32 bytes); HSM/Cert/PASETO simulated via BLAKE3
 - [Phase 30]: CRA pass follows AiActPass pattern; SPDX namespace uses blake3 hash; static RustSec vuln table for offline PURL matching; CRA class priority (critical>class_ii>class_i>default); dual SBOM format (CycloneDX CRA + SPDX 2.3)
+- [Phase 30]: NIS2 BSI TR-02102 table (33 algorithms); triple_des not 3des (DotIdent can't start with digit); W2002 only on encrypt/generate (not decrypt); collect_crypto_inventory static method for audit independence
 
 ### Roadmap Evolution
 
@@ -199,6 +200,6 @@ Phase 24 decisions:
 
 ## Session Continuity
 
-Last session: 2026-03-17T15:33:51Z
-Stopped at: Completed 30-01-PLAN.md (CRA compliance infrastructure)
+Last session: 2026-03-17T15:47:50Z
+Stopped at: Completed 30-02-PLAN.md (NIS2 crypto policy)
 Resume file: None
