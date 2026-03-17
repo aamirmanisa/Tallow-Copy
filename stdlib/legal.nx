@@ -184,3 +184,22 @@ fn dora_classify(incident: DoraCitIncident) -> DoraCitIncident {
 fn dora_report(incident: DoraCitIncident) -> String {
     // native: serializes incident to JSON per DORA Art.19 format
 }
+
+// ── EU AI Act (Regulation 2024/1689) ────────────────────────────
+
+/// AI system risk classification per Art.6
+enum AiRiskLevel {
+    Prohibited,    // Art.5 — banned AI practices
+    High,          // Annex III — biometrics, critical infra, employment, etc.
+    Limited,       // Art.50 — transparency obligations
+    Minimal,       // No specific obligations
+}
+
+/// AI system registration for EU database (Art.71)
+struct AiSystemInfo {
+    system_id:       String,
+    risk:            AiRiskLevel,
+    purpose:         String,
+    deployer_info:   bool,
+    art9_compliant:  bool,
+}
