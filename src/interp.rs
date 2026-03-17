@@ -25322,4 +25322,130 @@ fn main() {
         let result = interp.run(&program);
         assert!(result.is_err(), "verify_quote should reject non-struct argument");
     }
+
+    // ── DORA (Digital Operational Resilience Act) tests ──────────────
+
+    #[test]
+    fn test_dora_incident_new_creates_struct_with_required_fields() {
+        let src = r#"
+fn main() {
+    let incident = DoraCitIncident.new("server outage")
+    print(incident.description)
+    print(incident.severity)
+    print(incident.notification_status)
+    print(incident.cross_border)
+    print(incident.critical_function_impaired)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "server outage");
+        assert_eq!(output[1], "unclassified");
+        assert_eq!(output[2], "pending");
+        assert_eq!(output[3], "false");
+        assert_eq!(output[4], "false");
+    }
+
+    #[test]
+    fn test_dora_classify_critical_function_and_long_duration() {
+        let src = r#"
+fn main() {
+    let incident = DoraCitIncident.new("critical outage")
+    let incident = DoraCitIncident.set_field(incident, "critical_function_impaired", true)
+    let incident = DoraCitIncident.set_field(incident, "duration_hours", 25.0)
+    let classified = DoraCitIncident.classify(incident)
+    print(classified.severity)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "critical");
+    }
+
+    #[test]
+    fn test_dora_classify_high_affected_clients() {
+        let src = r#"
+fn main() {
+    let incident = DoraCitIncident.new("client impact")
+    let incident = DoraCitIncident.set_field(incident, "affected_clients_pct", 15.0)
+    let classified = DoraCitIncident.classify(incident)
+    print(classified.severity)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "high");
+    }
+
+    #[test]
+    fn test_dora_classify_medium_duration() {
+        let src = r#"
+fn main() {
+    let incident = DoraCitIncident.new("moderate outage")
+    let incident = DoraCitIncident.set_field(incident, "duration_hours", 3.0)
+    let classified = DoraCitIncident.classify(incident)
+    print(classified.severity)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "medium");
+    }
+
+    #[test]
+    fn test_dora_classify_low_all_defaults() {
+        let src = r#"
+fn main() {
+    let incident = DoraCitIncident.new("minor issue")
+    let classified = DoraCitIncident.classify(incident)
+    print(classified.severity)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "low");
+    }
+
+    #[test]
+    fn test_dora_classify_high_data_records() {
+        let src = r#"
+fn main() {
+    let incident = DoraCitIncident.new("data breach")
+    let incident = DoraCitIncident.set_field(incident, "data_records_affected", 6000)
+    let classified = DoraCitIncident.classify(incident)
+    print(classified.severity)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "high");
+    }
+
+    #[test]
+    fn test_dora_classify_medium_cross_border_with_clients() {
+        let src = r#"
+fn main() {
+    let incident = DoraCitIncident.new("cross border")
+    let incident = DoraCitIncident.set_field(incident, "cross_border", true)
+    let incident = DoraCitIncident.set_field(incident, "affected_clients_pct", 1.5)
+    let classified = DoraCitIncident.classify(incident)
+    print(classified.severity)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "medium");
+    }
+
+    #[test]
+    fn test_dora_report_returns_json_string() {
+        let src = r#"
+fn main() {
+    let incident = DoraCitIncident.new("test incident")
+    let json = DoraCitIncident.report(incident)
+    // JSON should contain the description
+    let has_desc = json.contains("test incident")
+    print(has_desc)
+    // JSON should contain severity
+    let has_sev = json.contains("unclassified")
+    print(has_sev)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "true");
+        assert_eq!(output[1], "true");
+    }
 }
