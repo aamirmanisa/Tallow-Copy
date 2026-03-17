@@ -378,9 +378,10 @@ Plans:
 **Plans**: 3 plans
 
 Plans:
-- [ ] 35-01: LLVM CT select intrinsics and secret-dependent branch elimination
-- [ ] 35-02: IR-level timing verification pass and KyberSlash defense
-- [ ] 35-03: HACL* FFI bindings and @constant_time annotation
+- [ ] 35-01-PLAN.md — KyberSlash E1204 detection + IR timing verification helper (CTIR-03, CTIR-04, CTIR-05)
+- [ ] 35-02-PLAN.md — HACL* FFI bindings with verified-equivalent crypto dispatch (CTIR-02)
+- [ ] 35-03-PLAN.md — Codegen CT select branch elimination + optnone attribute (CTIR-01, CTIR-05)
+
 
 ### Phase 36: Supply Chain Integrity
 **Goal**: Complete supply chain security with SBOM, CBOM, Sigstore signing, SLSA provenance, and maintainer trust verification
