@@ -2156,7 +2156,7 @@ fn run_cra_audit(
         ("Data protection", true, "Privacy pass validates private/secret type flows"),
         ("Update capability", true, "Package manager supports dependency updates"),
         ("Vulnerability handling", !all_components.is_empty(), "SBOM generated for dependency tracking"),
-        ("Incident reporting", false, "DORA logging integration pending (Phase 30 Plan 03)"),
+        ("Incident reporting", program_mentions_identifier(program, "DoraCitIncident"), "DORA ICT incident logging via DoraCitIncident type"),
     ];
 
     if format == "json" {
