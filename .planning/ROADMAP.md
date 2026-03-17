@@ -334,7 +334,7 @@ Plans:
 ### Phase 33: Advanced Crypto Protocols
 **Goal**: Nixe supports FROST threshold signatures, OPAQUE password auth, BBS+ anonymous credentials, Noise Framework, blind signatures, and SPAKE2 as first-class primitives
 **Depends on**: Phase 29 (core crypto primitives)
-**Requirements**: CPROT-01 through CPROT-06
+**Requirements**: TSIG-01, TSIG-02, CPROT-01, CPROT-03, CPROT-05, APRIM-05
 **Success Criteria** (what must be TRUE):
   1. FROST t-of-n threshold signing produces valid Schnorr signatures per RFC 9591 with DKG
   2. OPAQUE registration/login never exposes password to server per RFC 9807
@@ -381,8 +381,6 @@ Plans:
 - [ ] 35-01-PLAN.md — KyberSlash E1204 detection + IR timing verification helper (CTIR-03, CTIR-04, CTIR-05)
 - [ ] 35-02-PLAN.md — HACL* FFI bindings with verified-equivalent crypto dispatch (CTIR-02)
 - [ ] 35-03-PLAN.md — Codegen CT select branch elimination + optnone attribute (CTIR-01, CTIR-05)
-
-
 ### Phase 36: Supply Chain Integrity
 **Goal**: Complete supply chain security with SBOM, CBOM, Sigstore signing, SLSA provenance, and maintainer trust verification
 **Depends on**: Phase 24 (supply chain basics), Phase 30 (CRA SBOM mandate)
@@ -433,10 +431,6 @@ Plans:
 - [ ] 38-01-PLAN.md — STIX 2.1 SDO types, MITRE ATT&CK enum, EvidenceChain with BLAKE3 hash linking (FORS-01)
 - [ ] 38-02-PLAN.md — Forensic artifact parsers: MemoryDump, DiskImage, FileCarver, NetworkCapture, VolatileData (FORS-02 through FORS-06)
 - [ ] 38-03-PLAN.md — Timeline.build multi-source merge, stdlib/forensics.nx stubs, integration test fixture (FORS-01 through FORS-06)
-
-
-
-
 
 ### Phase 39: Threat Hunting & Detection Engineering
 **Goal**: YARA-X integration, Sigma rule type system, detection-as-code CI/CD, and detection coverage auditing
