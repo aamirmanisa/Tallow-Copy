@@ -5,6 +5,8 @@
 //! - E1401: .prohibited risk level is a compile error
 //! - E1402: .high risk level missing required fields (for @ai_risk_level)
 //! - E1403: Art.9 risk management missing sub-field (for @ai_system)
+//! - E1404: @explainable function lacks explanation output (Art.13)
+//! - E1405: @requires_human_approval function lacks HumanApproval.request() call (Art.14)
 //! - E1406: @ai_system applied to non-function item
 //! - W1400: .limited without transparency: true
 //! - W1401: AI-related function name without @ai_risk_level annotation
@@ -71,11 +73,48 @@ impl<'a> AiActPass<'a> {
         if ai_anns.is_empty() {
             // W1401: check if function name contains AI keywords
             self.check_ai_keyword_warning(f);
-            return;
+        } else {
+            for ann in &ai_anns {
+                self.validate_annotation(ann, &f.name);
+            }
         }
 
-        for ann in &ai_anns {
-            self.validate_annotation(ann, &f.name);
+        // E1404: @explainable — Art.13 transparency
+        if f.annotations.iter().any(|a| a.name == "explainable") {
+            if !self.body_has_explanation(&f.body) {
+                let span = f.annotations.iter()
+                    .find(|a| a.name == "explainable")
+                    .map(|a| a.span)
+                    .unwrap_or(f.span);
+                self.diags.error(
+                    "E1404",
+                    format!(
+                        "@explainable function '{}' must produce an explanation \
+                         (return struct with 'explanation' field or call an explain() function)",
+                        f.name
+                    ),
+                    span,
+                );
+            }
+        }
+
+        // E1405: @requires_human_approval — Art.14 human oversight
+        if f.annotations.iter().any(|a| a.name == "requires_human_approval") {
+            if !self.body_calls_human_approval(&f.body) {
+                let span = f.annotations.iter()
+                    .find(|a| a.name == "requires_human_approval")
+                    .map(|a| a.span)
+                    .unwrap_or(f.span);
+                self.diags.error(
+                    "E1405",
+                    format!(
+                        "@requires_human_approval on '{}' but no HumanApproval.request() call found \
+                         -- Art.14 requires human oversight gate",
+                        f.name
+                    ),
+                    span,
+                );
+            }
         }
     }
 
@@ -262,6 +301,208 @@ impl<'a> AiActPass<'a> {
                 );
                 return; // One warning per function
             }
+        }
+    }
+
+    // ── @explainable body check (Art.13) ─────────────────────────────────
+
+    /// Check if a function body produces an explanation: either a StructLit
+    /// with an `explanation` field, or a call to a function containing "explain".
+    fn body_has_explanation(&self, body: &Block) -> bool {
+        for stmt in &body.stmts {
+            if self.stmt_has_explanation(stmt) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn stmt_has_explanation(&self, stmt: &Stmt) -> bool {
+        match &stmt.kind {
+            StmtKind::Let { value, .. } | StmtKind::Var { value, .. } => {
+                self.expr_has_explanation(value)
+            }
+            StmtKind::LetDestructure { value, .. } => self.expr_has_explanation(value),
+            StmtKind::Expr { expr } => self.expr_has_explanation(expr),
+            StmtKind::Return(Some(expr)) => self.expr_has_explanation(expr),
+            StmtKind::Return(None) => false,
+            StmtKind::For { body, .. } => self.body_has_explanation(body),
+            StmtKind::While { body, .. } => self.body_has_explanation(body),
+            StmtKind::WhileLet { body, .. } => self.body_has_explanation(body),
+            StmtKind::Loop { body } => self.body_has_explanation(body),
+            StmtKind::Bail(expr) => self.expr_has_explanation(expr),
+            StmtKind::Break | StmtKind::Continue => false,
+        }
+    }
+
+    fn expr_has_explanation(&self, expr: &Expr) -> bool {
+        match &expr.kind {
+            // StructLit with an "explanation" field
+            ExprKind::StructLit { fields, .. } => {
+                if fields.iter().any(|f| f.name == "explanation") {
+                    return true;
+                }
+                // Also check inside field values recursively
+                fields.iter().any(|f| self.expr_has_explanation(&f.value))
+            }
+            // Call with "explain" in the callee name
+            ExprKind::Call { callee, args } => {
+                if self.expr_contains_ident(callee, "explain") {
+                    return true;
+                }
+                args.iter().any(|a| self.expr_has_explanation(&a.value))
+            }
+            ExprKind::MethodCall { method, object, args } => {
+                if method.contains("explain") {
+                    return true;
+                }
+                self.expr_has_explanation(object)
+                    || args.iter().any(|a| self.expr_has_explanation(&a.value))
+            }
+            // Recurse into sub-expressions
+            ExprKind::Binary { left, right, .. } => {
+                self.expr_has_explanation(left) || self.expr_has_explanation(right)
+            }
+            ExprKind::Unary { operand, .. } => self.expr_has_explanation(operand),
+            ExprKind::FieldAccess { object, .. } => self.expr_has_explanation(object),
+            ExprKind::Index { object, index } => {
+                self.expr_has_explanation(object) || self.expr_has_explanation(index)
+            }
+            ExprKind::If { then_block, else_branch, .. } => {
+                self.body_has_explanation(then_block)
+                    || match else_branch {
+                        Some(ElseBranch::Block(b)) => self.body_has_explanation(b),
+                        Some(ElseBranch::ElseIf(e)) => self.expr_has_explanation(e),
+                        None => false,
+                    }
+            }
+            ExprKind::IfLet { then_block, else_branch, .. } => {
+                self.body_has_explanation(then_block)
+                    || match else_branch {
+                        Some(ElseBranch::Block(b)) => self.body_has_explanation(b),
+                        Some(ElseBranch::ElseIf(e)) => self.expr_has_explanation(e),
+                        None => false,
+                    }
+            }
+            ExprKind::Match { arms, .. } => {
+                arms.iter().any(|arm| self.expr_has_explanation(&arm.body))
+            }
+            ExprKind::Block(b) => self.body_has_explanation(b),
+            ExprKind::Try(inner) | ExprKind::Await(inner) | ExprKind::Cast { expr: inner, .. } => {
+                self.expr_has_explanation(inner)
+            }
+            ExprKind::Assign { value, .. } => self.expr_has_explanation(value),
+            ExprKind::Array(items) => items.iter().any(|e| self.expr_has_explanation(e)),
+            ExprKind::Closure { body, .. } => {
+                body.iter().any(|s| self.stmt_has_explanation(s))
+            }
+            _ => false,
+        }
+    }
+
+    /// Check if an expression contains an identifier matching `needle`.
+    fn expr_contains_ident(&self, expr: &Expr, needle: &str) -> bool {
+        match &expr.kind {
+            ExprKind::Ident(name) => name.contains(needle),
+            ExprKind::FieldAccess { object, field } => {
+                field.contains(needle) || self.expr_contains_ident(object, needle)
+            }
+            _ => false,
+        }
+    }
+
+    // ── @requires_human_approval body check (Art.14) ─────────────────────
+
+    /// Check if a function body calls HumanApproval.request() or similar.
+    fn body_calls_human_approval(&self, body: &Block) -> bool {
+        for stmt in &body.stmts {
+            if self.stmt_calls_human_approval(stmt) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn stmt_calls_human_approval(&self, stmt: &Stmt) -> bool {
+        match &stmt.kind {
+            StmtKind::Let { value, .. } | StmtKind::Var { value, .. } => {
+                self.expr_calls_human_approval(value)
+            }
+            StmtKind::LetDestructure { value, .. } => self.expr_calls_human_approval(value),
+            StmtKind::Expr { expr } => self.expr_calls_human_approval(expr),
+            StmtKind::Return(Some(expr)) => self.expr_calls_human_approval(expr),
+            StmtKind::Return(None) => false,
+            StmtKind::For { body, .. } => self.body_calls_human_approval(body),
+            StmtKind::While { body, .. } => self.body_calls_human_approval(body),
+            StmtKind::WhileLet { body, .. } => self.body_calls_human_approval(body),
+            StmtKind::Loop { body } => self.body_calls_human_approval(body),
+            StmtKind::Bail(expr) => self.expr_calls_human_approval(expr),
+            StmtKind::Break | StmtKind::Continue => false,
+        }
+    }
+
+    fn expr_calls_human_approval(&self, expr: &Expr) -> bool {
+        match &expr.kind {
+            // Direct call: HumanApproval.request(...) shows up as Call { callee: FieldAccess { Ident("HumanApproval"), "request" } }
+            ExprKind::Call { callee, args } => {
+                if self.expr_contains_ident(callee, "HumanApproval") {
+                    return true;
+                }
+                args.iter().any(|a| self.expr_calls_human_approval(&a.value))
+            }
+            ExprKind::MethodCall { object, args, method } => {
+                if method.contains("HumanApproval") {
+                    return true;
+                }
+                // Check if object is HumanApproval (e.g. HumanApproval.request())
+                if self.expr_contains_ident(object, "HumanApproval") {
+                    return true;
+                }
+                self.expr_calls_human_approval(object)
+                    || args.iter().any(|a| self.expr_calls_human_approval(&a.value))
+            }
+            // Recurse into sub-expressions
+            ExprKind::Binary { left, right, .. } => {
+                self.expr_calls_human_approval(left) || self.expr_calls_human_approval(right)
+            }
+            ExprKind::Unary { operand, .. } => self.expr_calls_human_approval(operand),
+            ExprKind::FieldAccess { object, .. } => self.expr_calls_human_approval(object),
+            ExprKind::Index { object, index } => {
+                self.expr_calls_human_approval(object) || self.expr_calls_human_approval(index)
+            }
+            ExprKind::If { then_block, else_branch, condition } => {
+                self.expr_calls_human_approval(condition)
+                    || self.body_calls_human_approval(then_block)
+                    || match else_branch {
+                        Some(ElseBranch::Block(b)) => self.body_calls_human_approval(b),
+                        Some(ElseBranch::ElseIf(e)) => self.expr_calls_human_approval(e),
+                        None => false,
+                    }
+            }
+            ExprKind::IfLet { then_block, else_branch, .. } => {
+                self.body_calls_human_approval(then_block)
+                    || match else_branch {
+                        Some(ElseBranch::Block(b)) => self.body_calls_human_approval(b),
+                        Some(ElseBranch::ElseIf(e)) => self.expr_calls_human_approval(e),
+                        None => false,
+                    }
+            }
+            ExprKind::Match { arms, .. } => {
+                arms.iter().any(|arm| self.expr_calls_human_approval(&arm.body))
+            }
+            ExprKind::Block(b) => self.body_calls_human_approval(b),
+            ExprKind::StructLit { fields, .. } => {
+                fields.iter().any(|f| self.expr_calls_human_approval(&f.value))
+            }
+            ExprKind::Try(inner) | ExprKind::Await(inner) | ExprKind::Cast { expr: inner, .. } => {
+                self.expr_calls_human_approval(inner)
+            }
+            ExprKind::Assign { value, .. } => self.expr_calls_human_approval(value),
+            ExprKind::Array(items) => items.iter().any(|e| self.expr_calls_human_approval(e)),
+            ExprKind::Closure { body, .. } => {
+                body.iter().any(|s| self.stmt_calls_human_approval(s))
+            }
+            _ => false,
         }
     }
 }
@@ -543,5 +784,93 @@ fn mystery_fn(x: i32) -> i32 {
         let err = &diags.items[0];
         assert_eq!(err.code, "E1400");
         assert!(err.msg.contains("imaginary"));
+    }
+
+    // ── @explainable tests (Art.13 transparency) ─────────────────────────
+
+    #[test]
+    fn test_explainable_with_explanation_field_ok() {
+        let src = r#"
+@explainable
+fn classify_risk(data: String) -> String {
+    let result = Result { explanation: "model used linear regression on input features", score: 0.8 }
+    result
+}
+"#;
+        let diags = parse_and_check(src);
+        let e1404: Vec<_> = diags.items.iter().filter(|d| d.code == "E1404").collect();
+        assert_eq!(e1404.len(), 0, "@explainable with explanation field should have no E1404");
+    }
+
+    #[test]
+    fn test_explainable_missing_explanation_e1404() {
+        let src = r#"
+@explainable
+fn classify_risk(data: String) -> f64 {
+    0.75
+}
+"#;
+        let diags = parse_and_check(src);
+        let e1404: Vec<_> = diags.items.iter().filter(|d| d.code == "E1404").collect();
+        assert_eq!(e1404.len(), 1, "@explainable without explanation should have 1 E1404");
+        assert!(e1404[0].msg.contains("classify_risk"));
+        assert!(e1404[0].msg.contains("explanation"));
+    }
+
+    #[test]
+    fn test_explainable_with_explain_call_ok() {
+        let src = r#"
+@explainable
+fn classify_risk(data: String) -> String {
+    let reason = explain_decision(data)
+    reason
+}
+"#;
+        let diags = parse_and_check(src);
+        let e1404: Vec<_> = diags.items.iter().filter(|d| d.code == "E1404").collect();
+        assert_eq!(e1404.len(), 0, "@explainable with explain call should have no E1404");
+    }
+
+    // ── @requires_human_approval tests (Art.14 oversight) ────────────────
+
+    #[test]
+    fn test_requires_human_approval_with_call_ok() {
+        let src = r#"
+@requires_human_approval
+fn approve_loan(applicant: String) -> bool {
+    let approval = HumanApproval.request("loan decision", applicant, "high-risk credit")
+    approval.approved
+}
+"#;
+        let diags = parse_and_check(src);
+        let e1405: Vec<_> = diags.items.iter().filter(|d| d.code == "E1405").collect();
+        assert_eq!(e1405.len(), 0, "@requires_human_approval with HumanApproval.request() should have no E1405");
+    }
+
+    #[test]
+    fn test_requires_human_approval_missing_e1405() {
+        let src = r#"
+@requires_human_approval
+fn approve_loan(applicant: String) -> bool {
+    true
+}
+"#;
+        let diags = parse_and_check(src);
+        let e1405: Vec<_> = diags.items.iter().filter(|d| d.code == "E1405").collect();
+        assert_eq!(e1405.len(), 1, "@requires_human_approval without HumanApproval call should have 1 E1405");
+        assert!(e1405[0].msg.contains("approve_loan"));
+        assert!(e1405[0].msg.contains("HumanApproval"));
+    }
+
+    #[test]
+    fn test_no_annotation_no_errors() {
+        let src = r#"
+fn add(a: i32, b: i32) -> i32 {
+    a + b
+}
+"#;
+        let diags = parse_and_check(src);
+        assert_eq!(diags.error_count(), 0, "regular function should have no errors");
+        assert_eq!(diags.warning_count(), 0, "regular function should have no warnings");
     }
 }
