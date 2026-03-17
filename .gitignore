@@ -1,0 +1,29 @@
+# Rust build output
+target/
+
+# Binary artifacts
+*.exe
+*.lib
+*.exp
+*.dll
+*.pdb
+*.o
+*.obj
+
+# Distribution archives
+dist/*.zip
+
+# Editor/IDE
+.vscode/
+*.swp
+*.swo
+*~
+
+# OS
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Temporary
+out.txt
+*.tmp

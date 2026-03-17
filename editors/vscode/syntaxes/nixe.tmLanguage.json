@@ -1,0 +1,163 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Nixe",
+  "scopeName": "source.nixe",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#keywords" },
+    { "include": "#annotations" },
+    { "include": "#types" },
+    { "include": "#numbers" },
+    { "include": "#operators" },
+    { "include": "#functions" },
+    { "include": "#constants" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.nixe",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.nixe",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.nixe",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.nixe",
+              "match": "\\\\."
+            },
+            {
+              "name": "meta.interpolation.nixe",
+              "begin": "\\{",
+              "end": "\\}",
+              "beginCaptures": { "0": { "name": "punctuation.section.interpolation.begin.nixe" } },
+              "endCaptures": { "0": { "name": "punctuation.section.interpolation.end.nixe" } },
+              "patterns": [
+                { "include": "source.nixe" }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.nixe",
+          "match": "\\b(if|else|match|for|while|return|break|continue|in|bail|bail_if|async|await)\\b"
+        },
+        {
+          "name": "keyword.declaration.nixe",
+          "match": "\\b(fn|let|var|const|struct|enum|impl|import|type)\\b"
+        },
+        {
+          "name": "keyword.other.nixe",
+          "match": "\\b(self|nil|print)\\b"
+        }
+      ]
+    },
+    "annotations": {
+      "patterns": [
+        {
+          "name": "meta.annotation.nixe",
+          "match": "@\\w+",
+          "captures": {
+            "0": { "name": "entity.name.decorator.nixe" }
+          }
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "storage.type.primitive.nixe",
+          "match": "\\b(i8|i16|i32|i64|i128|u8|u16|u32|u64|u128|f32|f64|bool|char|String|Bytes|isize|usize)\\b"
+        },
+        {
+          "name": "storage.type.nixe",
+          "match": "\\b(Result|Option|Map|Set|Queue|Chan|Ok|Err|Some|None)\\b"
+        },
+        {
+          "name": "storage.type.privacy.nixe",
+          "match": "\\b(private|secret)\\b"
+        },
+        {
+          "name": "entity.name.type.nixe",
+          "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.float.nixe",
+          "match": "\\b[0-9][0-9_]*\\.[0-9][0-9_]*\\b"
+        },
+        {
+          "name": "constant.numeric.hex.nixe",
+          "match": "\\b0x[0-9a-fA-F_]+\\b"
+        },
+        {
+          "name": "constant.numeric.binary.nixe",
+          "match": "\\b0b[01_]+\\b"
+        },
+        {
+          "name": "constant.numeric.integer.nixe",
+          "match": "\\b[0-9][0-9_]*\\b"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.nixe",
+          "match": "(->|\\?\\.?|\\.\\.|\\.)"
+        },
+        {
+          "name": "keyword.operator.comparison.nixe",
+          "match": "(==|!=|<=|>=|<|>)"
+        },
+        {
+          "name": "keyword.operator.assignment.nixe",
+          "match": "(=|\\+=|-=|\\*=|/=)"
+        },
+        {
+          "name": "keyword.operator.arithmetic.nixe",
+          "match": "(\\+|-|\\*|/|%)"
+        },
+        {
+          "name": "keyword.operator.logical.nixe",
+          "match": "(&&|\\|\\||!)"
+        }
+      ]
+    },
+    "functions": {
+      "patterns": [
+        {
+          "name": "entity.name.function.nixe",
+          "match": "\\b([a-z_][a-zA-Z0-9_]*)\\s*(?=\\()"
+        }
+      ]
+    },
+    "constants": {
+      "patterns": [
+        {
+          "name": "constant.language.nixe",
+          "match": "\\b(true|false|nil)\\b"
+        }
+      ]
+    }
+  }
+}
