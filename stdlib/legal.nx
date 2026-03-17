@@ -203,3 +203,97 @@ struct AiSystemInfo {
     deployer_info:   bool,
     art9_compliant:  bool,
 }
+
+// ── EU AI Act — Art.12 Inference Logging ────────────────────────
+
+/// AI inference log entry (Art.12 record-keeping)
+struct InferenceEntry {
+    timestamp:   String,
+    input_hash:  String,   // BLAKE3 hash (privacy: no raw input)
+    output:      String,
+    entry_hash:  String,   // chain hash for tamper evidence
+}
+
+/// AI inference log with tamper-evident hash chain
+struct AiInferenceLog {
+    system_id:  String,
+    entries:    []InferenceEntry,
+    hash_chain: String,
+    created_at: String,
+}
+
+/// Create a new inference log for an AI system
+fn ai_inference_log_create(system_id: String) -> AiInferenceLog {
+    // native: creates log with genesis hash chain
+}
+
+/// Log an inference event (input hashed for privacy)
+fn ai_inference_log_entry(log: AiInferenceLog, input: String, output: String) -> AiInferenceLog {
+    // native: appends entry with BLAKE3 chain hash
+}
+
+/// Verify log integrity (recompute hash chain)
+fn ai_inference_log_verify(log: AiInferenceLog) -> bool {
+    // native: returns true if hash chain is valid
+}
+
+/// Export log as JSON for Art.12 audit
+fn ai_inference_log_export(log: AiInferenceLog) -> String {
+    // native: JSON serialization
+}
+
+// ── EU AI Act — Art.14 Human Oversight ──────────────────────────
+
+/// Human approval gate result
+struct HumanApproval {
+    decision:  String,
+    subject:   String,
+    reason:    String,
+    approved:  bool,
+    reviewer:  String,
+    timestamp: String,
+}
+
+/// Request human approval for a high-risk decision (Art.14)
+fn human_approval_request(decision: String, subject: String, reason: String) -> HumanApproval {
+    // native: blocks until human approves (auto-approves in interpreter)
+}
+
+// ── EU AI Act — Annex IV Model Provenance ───────────────────────
+
+/// Model provenance chain (Annex IV technical documentation)
+struct ModelProvenance {
+    model_id:      String,
+    training_data: String,
+    pipeline:      String,
+    metrics:       String,
+    deployer:      String,
+    created_at:    String,
+    attestation:   String,   // BLAKE3 hash of all fields
+    attested_at:   String,
+}
+
+/// Create a new model provenance record
+fn model_provenance_create(model_id: String) -> ModelProvenance {
+    // native: creates provenance with empty fields
+}
+
+/// Set a provenance field (immutable update)
+fn model_provenance_set(prov: ModelProvenance, field: String, value: String) -> ModelProvenance {
+    // native: returns updated provenance
+}
+
+/// Attest provenance with BLAKE3 cryptographic hash
+fn model_provenance_attest(prov: ModelProvenance) -> ModelProvenance {
+    // native: computes attestation hash of all fields
+}
+
+/// Verify attestation integrity
+fn model_provenance_verify(prov: ModelProvenance) -> bool {
+    // native: recomputes and compares attestation hash
+}
+
+/// Export provenance as JSON (for Annex IV documentation)
+fn model_provenance_export(prov: ModelProvenance) -> String {
+    // native: JSON serialization of provenance chain
+}

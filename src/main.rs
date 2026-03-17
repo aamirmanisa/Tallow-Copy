@@ -96,6 +96,10 @@ enum Command {
         /// Generate DORA (Digital Operational Resilience Act) report
         #[arg(long)]
         dora: bool,
+
+        /// Generate EU AI Act (Regulation 2024/1689) compliance report
+        #[arg(long)]
+        ai_act: bool,
     },
     /// Create a new Nixe project
     New {
@@ -627,7 +631,7 @@ fn real_main() -> anyhow::Result<()> {
             let warnings = all_diags.warning_count();
 
             match &cli.command {
-                Command::Audit { format, jurisdiction, cra, nis2, dora, .. } => {
+                Command::Audit { format, jurisdiction, cra, nis2, dora, ai_act, .. } => {
                     if *cra {
                         run_cra_audit(
                             &program,
@@ -648,6 +652,15 @@ fn real_main() -> anyhow::Result<()> {
                         );
                     } else if *dora {
                         run_dora_audit(
+                            &program,
+                            &filename,
+                            format,
+                            errors,
+                            warnings,
+                            file,
+                        );
+                    } else if *ai_act {
+                        run_ai_act_audit(
                             &program,
                             &filename,
                             format,
@@ -2627,6 +2640,251 @@ fn run_dora_audit(
         } else {
             println!("  DORA Status: PARTIAL ({} check(s) require attention)", checks_total - checks_pass);
         }
+    }
+}
+
+fn run_ai_act_audit(
+    program: &nixe::ast::Program,
+    filename: &str,
+    format: &str,
+    _errors: usize,
+    _warnings: usize,
+    _source_file: &std::path::Path,
+) {
+    // ── 1. AI System Inventory ──
+    // Collect functions with @ai_system or @ai_risk_level annotations
+    let mut systems: Vec<(String, String, bool)> = Vec::new(); // (fn_name, risk_level, has_art9)
+    for item in &program.items {
+        if let nixe::ast::Item::Fn(f) = item {
+            for ann in &f.annotations {
+                if ann.name == "ai_system" || ann.name == "ai_risk_level" {
+                    // Extract risk level from annotation args
+                    let risk_expr = ann.args.iter()
+                        .find(|a| a.name == "risk")
+                        .map(|a| &a.value)
+                        .or_else(|| ann.args.first().map(|a| &a.value));
+                    let risk = if let Some(expr) = risk_expr {
+                        match &expr.kind {
+                            nixe::ast::ExprKind::DotIdent(s) => s.clone(),
+                            nixe::ast::ExprKind::StringLit(s) => s.clone(),
+                            other => format!("{:?}", other),
+                        }
+                    } else {
+                        "unspecified".to_string()
+                    };
+                    let has_art9 = ann.args.iter().any(|a| a.name == "art9");
+                    systems.push((f.name.clone(), risk, has_art9));
+                }
+            }
+        }
+    }
+
+    let total_systems = systems.len();
+    let high_risk_count = systems.iter().filter(|(_, r, _)| r == "high").count();
+    let prohibited_count = systems.iter().filter(|(_, r, _)| r == "prohibited").count();
+    let limited_count = systems.iter().filter(|(_, r, _)| r == "limited").count();
+    let minimal_count = systems.iter().filter(|(_, r, _)| r == "minimal" || r == "unspecified").count();
+
+    // ── 2. Art.9 Risk Management ──
+    let high_risk_with_art9 = systems.iter().filter(|(_, r, a)| r == "high" && *a).count();
+    let art9_pass = high_risk_count == 0 || high_risk_with_art9 == high_risk_count;
+
+    // ── 3. Art.12 Record-Keeping ──
+    let has_inference_log = program_mentions_identifier(program, "AiInferenceLog");
+
+    // ── 4. Art.13 Transparency ──
+    let explainable_count = program.items.iter().filter(|item| {
+        if let nixe::ast::Item::Fn(f) = item {
+            f.annotations.iter().any(|a| a.name == "explainable")
+        } else {
+            false
+        }
+    }).count();
+    let art13_pass = total_systems == 0 || explainable_count > 0;
+
+    // ── 5. Art.14 Human Oversight ──
+    let human_approval_count = program.items.iter().filter(|item| {
+        if let nixe::ast::Item::Fn(f) = item {
+            f.annotations.iter().any(|a| a.name == "requires_human_approval")
+        } else {
+            false
+        }
+    }).count();
+    let art14_pass = high_risk_count == 0 || human_approval_count > 0;
+
+    // ── 6. Annex IV Model Provenance ──
+    let has_provenance = program_mentions_identifier(program, "ModelProvenance");
+
+    // ── 7. Compliance Summary ──
+    let checks = [
+        ("Art.9 Risk Management", art9_pass),
+        ("Art.12 Record-Keeping", has_inference_log),
+        ("Art.13 Transparency", art13_pass),
+        ("Art.14 Human Oversight", art14_pass),
+        ("Annex IV Model Provenance", has_provenance),
+    ];
+    let checks_pass = checks.iter().filter(|(_, p)| *p).count();
+    let checks_total = checks.len();
+
+    // Recommendations
+    let mut recommendations: Vec<String> = Vec::new();
+    if total_systems == 0 {
+        recommendations.push("Add @ai_system annotations to AI-related functions".to_string());
+    }
+    if high_risk_count > 0 && !art9_pass {
+        recommendations.push("Add art9: true with risk management sub-fields to high-risk systems".to_string());
+    }
+    if !has_inference_log {
+        recommendations.push("Add AiInferenceLog for Art.12 inference record-keeping".to_string());
+    }
+    if total_systems > 0 && explainable_count == 0 {
+        recommendations.push("Add @explainable to decision-making AI functions for Art.13".to_string());
+    }
+    if high_risk_count > 0 && human_approval_count == 0 {
+        recommendations.push("Add @requires_human_approval to high-risk decision functions for Art.14".to_string());
+    }
+    if !has_provenance {
+        recommendations.push("Add ModelProvenance tracking for Annex IV documentation".to_string());
+    }
+
+    let overall_status = if checks_pass == checks_total {
+        "COMPLIANT"
+    } else if checks_pass > 0 {
+        "PARTIAL"
+    } else {
+        "NON_COMPLIANT"
+    };
+
+    if format == "json" {
+        let systems_json: Vec<serde_json::Value> = systems.iter().map(|(name, risk, art9)| {
+            serde_json::json!({
+                "function": name,
+                "risk_level": risk,
+                "art9_compliant": art9,
+            })
+        }).collect();
+
+        let recommendations_json: Vec<serde_json::Value> = recommendations.iter().map(|r| {
+            serde_json::json!(r)
+        }).collect();
+
+        let report = serde_json::json!({
+            "ai_act_report": {
+                "file": filename,
+                "timestamp": chrono_stub(),
+                "regulation": "EU AI Act (Regulation 2024/1689)",
+                "ai_system_inventory": {
+                    "total": total_systems,
+                    "high_risk": high_risk_count,
+                    "prohibited": prohibited_count,
+                    "limited": limited_count,
+                    "minimal": minimal_count,
+                    "systems": systems_json,
+                },
+                "art9_risk_management": {
+                    "status": if art9_pass { "PASS" } else { "FAIL" },
+                    "high_risk_with_art9": high_risk_with_art9,
+                    "high_risk_total": high_risk_count,
+                },
+                "art12_record_keeping": {
+                    "status": if has_inference_log { "PASS" } else { "FAIL" },
+                    "ai_inference_log_used": has_inference_log,
+                },
+                "art13_transparency": {
+                    "status": if art13_pass { "PASS" } else { "WARN" },
+                    "explainable_functions": explainable_count,
+                },
+                "art14_human_oversight": {
+                    "status": if art14_pass { "PASS" } else { "WARN" },
+                    "human_approval_gates": human_approval_count,
+                },
+                "annex_iv_model_provenance": {
+                    "status": if has_provenance { "PASS" } else { "WARN" },
+                    "model_provenance_used": has_provenance,
+                },
+                "recommendations": recommendations_json,
+                "compliance_summary": {
+                    "checks_passed": checks_pass,
+                    "checks_total": checks_total,
+                    "status": overall_status,
+                },
+            }
+        });
+        println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+    } else {
+        // Text output
+        println!("nixe audit --ai-act: {filename}");
+        println!("EU AI Act (Regulation 2024/1689) — Compliance Report");
+        println!("================================================================");
+        println!();
+
+        // AI System Inventory
+        println!("  AI System Inventory:");
+        println!("  ────────────────────────────────────────────────────────");
+        if total_systems == 0 {
+            println!("    No @ai_system annotations found");
+        } else {
+            if prohibited_count > 0 { println!("    prohibited:  {prohibited_count} system(s)"); }
+            if high_risk_count > 0 { println!("    high:        {high_risk_count} system(s)"); }
+            if limited_count > 0 { println!("    limited:     {limited_count} system(s)"); }
+            if minimal_count > 0 { println!("    minimal:     {minimal_count} system(s)"); }
+            for (name, risk, _) in &systems {
+                println!("      fn {name} — risk: {risk}");
+            }
+        }
+        println!();
+
+        // Art.9 Risk Management
+        let art9_status = if art9_pass { "PASS" } else { "FAIL" };
+        println!("  Art.9 Risk Management: [{art9_status}]");
+        println!("  ────────────────────────────────────────────────────────");
+        if high_risk_count == 0 {
+            println!("    No high-risk systems — Art.9 not applicable");
+        } else {
+            println!("    {high_risk_with_art9}/{high_risk_count} high-risk systems have art9 compliance");
+        }
+        println!();
+
+        // Art.12 Record-Keeping
+        let art12_status = if has_inference_log { "PASS" } else { "FAIL" };
+        println!("  Art.12 Record-Keeping: [{art12_status}]");
+        println!("  ────────────────────────────────────────────────────────");
+        println!("    AiInferenceLog usage: {}", if has_inference_log { "detected" } else { "not detected" });
+        println!();
+
+        // Art.13 Transparency
+        let art13_status = if art13_pass { "PASS" } else { "WARN" };
+        println!("  Art.13 Transparency: [{art13_status}]");
+        println!("  ────────────────────────────────────────────────────────");
+        println!("    @explainable functions: {explainable_count}");
+        println!();
+
+        // Art.14 Human Oversight
+        let art14_status = if art14_pass { "PASS" } else { "WARN" };
+        println!("  Art.14 Human Oversight: [{art14_status}]");
+        println!("  ────────────────────────────────────────────────────────");
+        println!("    @requires_human_approval gates: {human_approval_count}");
+        println!();
+
+        // Annex IV Model Provenance
+        let annex_status = if has_provenance { "PASS" } else { "WARN" };
+        println!("  Annex IV Model Provenance: [{annex_status}]");
+        println!("  ────────────────────────────────────────────────────────");
+        println!("    ModelProvenance usage: {}", if has_provenance { "detected" } else { "not detected" });
+        println!();
+
+        // Recommendations
+        if !recommendations.is_empty() {
+            println!("  Recommendations:");
+            println!("  ────────────────────────────────────────────────────────");
+            for r in &recommendations {
+                println!("    - {r}");
+            }
+            println!();
+        }
+
+        println!("  EU AI Act Compliance: {checks_pass}/{checks_total} checks passed");
+        println!("  Status: {overall_status}");
     }
 }
 
