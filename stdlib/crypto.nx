@@ -526,3 +526,225 @@ fn hacl_poly1305_mac(key_hex: String, message_hex: String) -> String {
     // Returns 16-byte authentication tag hex.
     ""
 }
+
+// ---------------------------------------------------------------------------
+// TPM 2.0 Attestation (Phase 43) — simulated via BLAKE3
+// ---------------------------------------------------------------------------
+
+struct TpmQuote {
+    nonce:            String,
+    pcr_values:       []String,
+    digest:           String,
+    signature:        String,
+    firmware_version: String,
+}
+
+struct TpmSealedData {
+    sealed_blob:   String,
+    pcr_policy:    String,
+    auth_tag:      String,
+    original_data: String,
+}
+
+struct TpmPcrValue {
+    pcr_index:     i64,
+    value:         String,
+    previous:      String,
+    extended_with: String,
+}
+
+struct Tpm {}
+
+impl Tpm {
+    fn quote(nonce: String) -> TpmQuote {
+        // Simulated TPM quote with PCR values and BLAKE3 signature
+        TpmQuote {}
+    }
+
+    fn seal(data: String, pcr_policy: String) -> TpmSealedData {
+        // Seal data bound to a PCR policy
+        TpmSealedData {}
+    }
+
+    fn unseal(sealed: TpmSealedData, pcr_values: String) -> String {
+        // Unseal data if PCR values match the policy
+        ""
+    }
+
+    fn extend(pcr_index: i64, data: String) -> TpmPcrValue {
+        // Extend a PCR register: new = BLAKE3(old || data)
+        TpmPcrValue {}
+    }
+}
+
+// ---------------------------------------------------------------------------
+// FIDO2/Passkey Authentication (Phase 43) — ed25519 signatures
+// ---------------------------------------------------------------------------
+
+struct Fido2Registration {
+    credential_id:  String,
+    public_key:     String,
+    user_id:        String,
+    relying_party:  String,
+    attestation:    String,
+    transport:      String,
+}
+
+struct Fido2AuthResult {
+    credential_id:  String,
+    signature:      String,
+    user_verified:  bool,
+    challenge:      String,
+    counter:        i64,
+}
+
+struct Fido2 {}
+
+impl Fido2 {
+    fn register(user_id: String, relying_party: String) -> Fido2Registration {
+        // Register a new FIDO2/passkey credential
+        Fido2Registration {}
+    }
+
+    fn authenticate(credential_id: String, challenge: String) -> Fido2AuthResult {
+        // Authenticate with an existing credential
+        Fido2AuthResult {}
+    }
+
+    fn verify(credential: Fido2Registration, challenge: String, signature: String) -> bool {
+        // Verify a FIDO2 authentication signature
+        true
+    }
+}
+
+// ---------------------------------------------------------------------------
+// HSM/PKCS#11 Expansion (Phase 43)
+// ---------------------------------------------------------------------------
+
+struct HsmSlot {
+    id:            i64,
+    label:         String,
+    manufacturer:  String,
+    token_present: bool,
+    hardware:      bool,
+}
+
+impl Hsm {
+    fn generate_key(session_id: String, key_type: String = "EC", bits: i64 = 256) -> HsmKey {
+        // Generate a new key inside the HSM
+        HsmKey {}
+    }
+
+    fn import_key(session_id: String, key_data: String, key_type: String = "AES") -> HsmKey {
+        // Import an external key into the HSM
+        HsmKey {}
+    }
+
+    fn destroy_key(session_id: String, key_id: String) -> bool {
+        // Destroy a key in the HSM (non-recoverable)
+        true
+    }
+
+    fn list_slots(session_id: String = "") -> []HsmSlot {
+        // List all available HSM slots
+        []HsmSlot {}
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Enclave — TEE Remote Attestation (Phase 43)
+// ---------------------------------------------------------------------------
+
+struct RemoteAttestation {
+    enclave_id:  String,
+    nonce:       String,
+    report:      String,
+    signature:   String,
+    measurement: String,
+    timestamp:   i64,
+    platform:    String,
+    verified:    bool,
+}
+
+impl Enclave {
+    fn attest_remote(enclave_id: String, nonce: String) -> RemoteAttestation {
+        // Generate a remote attestation report for an enclave
+        RemoteAttestation {}
+    }
+}
+
+// ---------------------------------------------------------------------------
+// SecureBoot — Secure Boot Chain Verification (Phase 43)
+// ---------------------------------------------------------------------------
+
+struct BootMeasurement {
+    component:     String,
+    hash:          String,
+    extended_hash: String,
+    timestamp:     i64,
+    pcr_index:     i64,
+}
+
+struct BootChainStatus {
+    secure_boot_enabled: bool,
+    chain_valid:         bool,
+    chain_hash:          String,
+    components:          []String,
+    uefi_version:        String,
+    measured_boot:       bool,
+}
+
+struct SecureBoot {}
+
+impl SecureBoot {
+    fn verify(firmware_hash: String, expected_hash: String) -> bool {
+        // Verify firmware hash matches expected value
+        true
+    }
+
+    fn measure(component: String, hash: String) -> BootMeasurement {
+        // Record a measurement in the boot chain
+        BootMeasurement {}
+    }
+
+    fn status() -> BootChainStatus {
+        // Get current secure boot chain status
+        BootChainStatus {}
+    }
+}
+
+// ---------------------------------------------------------------------------
+// SideChannel — Side Channel Mitigation (Phase 43)
+// ---------------------------------------------------------------------------
+
+struct SideChannelMitigation {
+    strategy:         String,
+    description:      String,
+    effectiveness:    String,
+    overhead_percent: i64,
+    mitigation_id:    String,
+    active:           bool,
+}
+
+struct SideChannelRiskAssessment {
+    code_region:      String,
+    risk_level:       String,
+    risks:            []String,
+    recommendations:  []String,
+    analyzable:       bool,
+}
+
+struct SideChannel {}
+
+impl SideChannel {
+    fn mitigate(strategy: String) -> SideChannelMitigation {
+        // Apply side-channel mitigation strategy
+        // Strategies: "power_analysis", "electromagnetic", "timing", "cache"
+        SideChannelMitigation {}
+    }
+
+    fn analyze(code_region: String) -> SideChannelRiskAssessment {
+        // Analyze a code region for side-channel vulnerabilities
+        SideChannelRiskAssessment {}
+    }
+}

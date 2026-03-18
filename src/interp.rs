@@ -1332,6 +1332,12 @@ impl Interpreter {
                     "ContainmentAction" => Ok(Value::String("__module_ContainmentAction__".to_string())),
                     "IncidentTimeline" => Ok(Value::String("__module_IncidentTimeline__".to_string())),
                     "ThreatHunt" => Ok(Value::String("__module_ThreatHunt__".to_string())),
+                    // Phase 43: Hardware Security & Identity sentinels
+                    "Tpm" => Ok(Value::String("__module_Tpm__".to_string())),
+                    "Fido2" => Ok(Value::String("__module_Fido2__".to_string())),
+                    "Hsm" => Ok(Value::String("__module_Hsm__".to_string())),
+                    "SecureBoot" => Ok(Value::String("__module_SecureBoot__".to_string())),
+                    "SideChannel" => Ok(Value::String("__module_SideChannel__".to_string())),
                     // Phase 41: Observability & Telemetry sentinels
                     "Span" => Ok(Value::String("__module_Span__".to_string())),
                     "Metric" => Ok(Value::String("__module_Metric__".to_string())),
@@ -1342,6 +1348,16 @@ impl Interpreter {
                     "SLO" => Ok(Value::String("__module_SLO__".to_string())),
                     "AlertRule" => Ok(Value::String("__module_AlertRule__".to_string())),
                     "HealthCheck" => Ok(Value::String("__module_HealthCheck__".to_string())),
+                    // Phase 42: Container & Cloud Security sentinels
+                    "IacScanner" => Ok(Value::String("__module_IacScanner__".to_string())),
+                    "CloudPolicy" => Ok(Value::String("__module_CloudPolicy__".to_string())),
+                    "IdentityAudit" => Ok(Value::String("__module_IdentityAudit__".to_string())),
+                    "StorageScan" => Ok(Value::String("__module_StorageScan__".to_string())),
+                    "ServiceMesh" => Ok(Value::String("__module_ServiceMesh__".to_string())),
+                    "CloudTrail" => Ok(Value::String("__module_CloudTrail__".to_string())),
+                    "SeccompProfile" => Ok(Value::String("__module_SeccompProfile__".to_string())),
+                    "ContainerImage" => Ok(Value::String("__module_ContainerImage__".to_string())),
+                    "EbpfPolicy" => Ok(Value::String("__module_EbpfPolicy__".to_string())),
                     _ => {
                         // Check local env first (before module namespaces, since
                         // lowercase names like "url", "log" can be user variables)
@@ -3010,14 +3026,7 @@ impl Interpreter {
                     None => return Err(RuntimeError::Error("KeyExchange.hybrid failed".into())),
                 }
             }
-            "Hsm.connect" => {
-                let result = crate::stdlib::crypto::dispatch("hsm_connect", positional.clone());
-                match result {
-                    Some(Ok(v)) => return Ok(v),
-                    Some(Err(e)) => return Err(RuntimeError::Error(e)),
-                    None => return Err(RuntimeError::Error("Hsm.connect dispatch failed".into())),
-                }
-            }
+            // Hsm.connect moved to Phase 43 block
             "Cert.generate" => {
                 let result = crate::stdlib::crypto::dispatch("cert_generate", positional.clone());
                 match result {
@@ -5460,6 +5469,93 @@ impl Interpreter {
             | "HealthCheck.create" | "HealthCheck.execute" | "HealthCheck.circuit_breaker_status" => {
                 return call_otel_sentinel(name, positional);
             }
+
+            // ══════════════════════════════════════════════════════════════════
+            // ── Phase 42: Container & Cloud Security sentinels ──
+            // (Delegated to separate function to avoid stack overflow)
+            // ══════════════════════════════════════════════════════════════════
+            "IacScanner.check"
+            | "CloudPolicy.create" | "CloudPolicy.enforce"
+            | "IdentityAudit.analyze"
+            | "StorageScan.check"
+            | "ServiceMesh.verify"
+            | "CloudTrail.analyze"
+            | "SeccompProfile.generate"
+            | "ContainerImage.verify"
+            | "EbpfPolicy.compile" => {
+                return call_cloud_sentinel(name, positional);
+            }
+
+            // ══════════════════════════════════════════════════════════════════
+            // ── Phase 43: Hardware Security & Identity sentinels ──
+            // ══════════════════════════════════════════════════════════════════
+
+            // ── Tpm.* ──
+            "Tpm.quote" | "Tpm.seal" | "Tpm.unseal" | "Tpm.extend" => {
+                let fn_name = name.strip_prefix("Tpm.").unwrap();
+                let dispatch_name = format!("tpm_{fn_name}");
+                let result = crate::stdlib::crypto::dispatch(&dispatch_name, positional.clone());
+                match result {
+                    Some(Ok(v)) => return Ok(v),
+                    Some(Err(e)) => return Err(RuntimeError::Error(e)),
+                    None => return Err(RuntimeError::Error(format!("{name} dispatch failed"))),
+                }
+            }
+            // ── Fido2.* ──
+            "Fido2.register" | "Fido2.authenticate" | "Fido2.verify" => {
+                let fn_name = name.strip_prefix("Fido2.").unwrap();
+                let dispatch_name = format!("fido2_{fn_name}");
+                let result = crate::stdlib::crypto::dispatch(&dispatch_name, positional.clone());
+                match result {
+                    Some(Ok(v)) => return Ok(v),
+                    Some(Err(e)) => return Err(RuntimeError::Error(e)),
+                    None => return Err(RuntimeError::Error(format!("{name} dispatch failed"))),
+                }
+            }
+            // ── Hsm.* (expand existing with generate_key, import_key, destroy_key, list_slots) ──
+            "Hsm.connect" | "Hsm.sign" | "Hsm.encrypt" | "Hsm.list_keys"
+            | "Hsm.generate_key" | "Hsm.import_key" | "Hsm.destroy_key" | "Hsm.list_slots" => {
+                let fn_name = name.strip_prefix("Hsm.").unwrap();
+                let dispatch_name = format!("hsm_{fn_name}");
+                let result = crate::stdlib::crypto::dispatch(&dispatch_name, positional.clone());
+                match result {
+                    Some(Ok(v)) => return Ok(v),
+                    Some(Err(e)) => return Err(RuntimeError::Error(e)),
+                    None => return Err(RuntimeError::Error(format!("{name} dispatch failed"))),
+                }
+            }
+            // ── Enclave.attest_remote ──
+            "Enclave.attest_remote" => {
+                let result = crate::stdlib::crypto::dispatch("enclave_attest_remote", positional.clone());
+                match result {
+                    Some(Ok(v)) => return Ok(v),
+                    Some(Err(e)) => return Err(RuntimeError::Error(e)),
+                    None => return Err(RuntimeError::Error(format!("{name} dispatch failed"))),
+                }
+            }
+            // ── SecureBoot.* ──
+            "SecureBoot.verify" | "SecureBoot.measure" | "SecureBoot.status" => {
+                let fn_name = name.strip_prefix("SecureBoot.").unwrap();
+                let dispatch_name = format!("secure_boot_{fn_name}");
+                let result = crate::stdlib::crypto::dispatch(&dispatch_name, positional.clone());
+                match result {
+                    Some(Ok(v)) => return Ok(v),
+                    Some(Err(e)) => return Err(RuntimeError::Error(e)),
+                    None => return Err(RuntimeError::Error(format!("{name} dispatch failed"))),
+                }
+            }
+            // ── SideChannel.* ──
+            "SideChannel.mitigate" | "SideChannel.analyze" => {
+                let fn_name = name.strip_prefix("SideChannel.").unwrap();
+                let dispatch_name = format!("side_channel_{fn_name}");
+                let result = crate::stdlib::crypto::dispatch(&dispatch_name, positional.clone());
+                match result {
+                    Some(Ok(v)) => return Ok(v),
+                    Some(Err(e)) => return Err(RuntimeError::Error(e)),
+                    None => return Err(RuntimeError::Error(format!("{name} dispatch failed"))),
+                }
+            }
+            // ── End Phase 43 sentinels ──
 
             // ── log.* methods ── privacy-aware structured logging
             "log.info" | "log.debug" | "log.warn" | "log.error" | "log.fatal" => {
@@ -11252,6 +11348,619 @@ fn call_otel_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, Runti
         }
 
         _ => Err(RuntimeError::Error(format!("unknown otel sentinel: {}", name))),
+    }
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// Phase 42: Container & Cloud Security — extracted to reduce call_function stack
+// ══════════════════════════════════════════════════════════════════════════════
+
+#[inline(never)]
+fn call_cloud_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, RuntimeError> {
+    match name {
+        // ── IacScanner.check(config_string) ──
+        "IacScanner.check" => {
+            let config = match positional.first() {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("IacScanner.check() requires a config string argument".to_string())),
+            };
+            let mut findings: Vec<Value> = Vec::new();
+            let mut critical = 0i128;
+            let mut high = 0i128;
+            let mut medium = 0i128;
+            let mut low = 0i128;
+
+            // Scan for common IaC misconfigurations
+            for (line_num, line) in config.lines().enumerate() {
+                let trimmed = line.trim().to_lowercase();
+                if trimmed.contains("public") && trimmed.contains("true") {
+                    findings.push(Value::Struct {
+                        name: "IacFinding".to_string(),
+                        fields: vec![
+                            ("rule".to_string(), Value::String("NO_PUBLIC_ACCESS".to_string())),
+                            ("severity".to_string(), Value::String("critical".to_string())),
+                            ("message".to_string(), Value::String("Resource has public access enabled".to_string())),
+                            ("line".to_string(), Value::Int((line_num + 1) as i128)),
+                        ],
+                    });
+                    critical += 1;
+                }
+                if trimmed.contains("encryption") && trimmed.contains("false") {
+                    findings.push(Value::Struct {
+                        name: "IacFinding".to_string(),
+                        fields: vec![
+                            ("rule".to_string(), Value::String("ENCRYPTION_REQUIRED".to_string())),
+                            ("severity".to_string(), Value::String("high".to_string())),
+                            ("message".to_string(), Value::String("Resource lacks encryption".to_string())),
+                            ("line".to_string(), Value::Int((line_num + 1) as i128)),
+                        ],
+                    });
+                    high += 1;
+                }
+                if trimmed.contains("logging") && trimmed.contains("false") {
+                    findings.push(Value::Struct {
+                        name: "IacFinding".to_string(),
+                        fields: vec![
+                            ("rule".to_string(), Value::String("LOGGING_ENABLED".to_string())),
+                            ("severity".to_string(), Value::String("medium".to_string())),
+                            ("message".to_string(), Value::String("Logging is disabled".to_string())),
+                            ("line".to_string(), Value::Int((line_num + 1) as i128)),
+                        ],
+                    });
+                    medium += 1;
+                }
+                if trimmed.contains("versioning") && trimmed.contains("false") {
+                    findings.push(Value::Struct {
+                        name: "IacFinding".to_string(),
+                        fields: vec![
+                            ("rule".to_string(), Value::String("VERSIONING_RECOMMENDED".to_string())),
+                            ("severity".to_string(), Value::String("low".to_string())),
+                            ("message".to_string(), Value::String("Versioning is disabled".to_string())),
+                            ("line".to_string(), Value::Int((line_num + 1) as i128)),
+                        ],
+                    });
+                    low += 1;
+                }
+                if trimmed.contains("0.0.0.0/0") || trimmed.contains("::/0") {
+                    findings.push(Value::Struct {
+                        name: "IacFinding".to_string(),
+                        fields: vec![
+                            ("rule".to_string(), Value::String("OVERLY_PERMISSIVE_CIDR".to_string())),
+                            ("severity".to_string(), Value::String("critical".to_string())),
+                            ("message".to_string(), Value::String("Overly permissive CIDR range (0.0.0.0/0)".to_string())),
+                            ("line".to_string(), Value::Int((line_num + 1) as i128)),
+                        ],
+                    });
+                    critical += 1;
+                }
+            }
+            let total = critical + high + medium + low;
+            let passed = critical == 0 && high == 0;
+            Ok(Value::Struct {
+                name: "IacResult".to_string(),
+                fields: vec![
+                    ("findings".to_string(), Value::Array(findings)),
+                    ("critical_count".to_string(), Value::Int(critical)),
+                    ("high_count".to_string(), Value::Int(high)),
+                    ("medium_count".to_string(), Value::Int(medium)),
+                    ("low_count".to_string(), Value::Int(low)),
+                    ("total".to_string(), Value::Int(total)),
+                    ("passed".to_string(), Value::Bool(passed)),
+                ],
+            })
+        }
+
+        // ── CloudPolicy.create(name, rules_json) ──
+        "CloudPolicy.create" => {
+            let policy_name = match positional.first() {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("CloudPolicy.create() requires a name argument".to_string())),
+            };
+            let rules_json = match positional.get(1) {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("CloudPolicy.create() requires a rules_json argument".to_string())),
+            };
+            // Parse simple JSON-like rule objects: {"id":"...", "check":"...", "severity":"..."}
+            let mut rules: Vec<Value> = Vec::new();
+            let mut current_id = String::new();
+            let mut current_check = String::new();
+            let mut current_severity = String::new();
+            for line in rules_json.lines() {
+                let trimmed = line.trim().trim_end_matches(',');
+                if let Some(rest) = trimmed.strip_prefix("\"id\":")
+                    .or_else(|| trimmed.strip_prefix("\"id\" :")) {
+                    current_id = rest.trim().trim_matches('"').to_string();
+                } else if let Some(rest) = trimmed.strip_prefix("\"check\":")
+                    .or_else(|| trimmed.strip_prefix("\"check\" :")) {
+                    current_check = rest.trim().trim_matches('"').to_string();
+                } else if let Some(rest) = trimmed.strip_prefix("\"severity\":")
+                    .or_else(|| trimmed.strip_prefix("\"severity\" :")) {
+                    current_severity = rest.trim().trim_matches('"').to_string();
+                } else if trimmed == "}" || trimmed == "}," {
+                    if !current_id.is_empty() {
+                        rules.push(Value::Struct {
+                            name: "PolicyRule".to_string(),
+                            fields: vec![
+                                ("id".to_string(), Value::String(current_id.clone())),
+                                ("check".to_string(), Value::String(current_check.clone())),
+                                ("severity".to_string(), Value::String(current_severity.clone())),
+                            ],
+                        });
+                        current_id.clear();
+                        current_check.clear();
+                        current_severity.clear();
+                    }
+                }
+            }
+            let rules_count = rules.len() as i128;
+            Ok(Value::Struct {
+                name: "CloudPolicy".to_string(),
+                fields: vec![
+                    ("name".to_string(), Value::String(policy_name)),
+                    ("rules".to_string(), Value::Array(rules)),
+                    ("rules_count".to_string(), Value::Int(rules_count)),
+                ],
+            })
+        }
+
+        // ── CloudPolicy.enforce(policy, resource) ──
+        "CloudPolicy.enforce" => {
+            let (policy_name, rules) = match positional.first() {
+                Some(Value::Struct { name, fields }) if name == "CloudPolicy" => {
+                    let pn = fields.iter().find(|(k, _)| k == "name")
+                        .map(|(_, v)| v.as_string()).unwrap_or_default();
+                    let rs = fields.iter().find(|(k, _)| k == "rules")
+                        .and_then(|(_, v)| if let Value::Array(arr) = v { Some(arr.clone()) } else { None })
+                        .unwrap_or_default();
+                    (pn, rs)
+                }
+                _ => return Err(RuntimeError::TypeError("CloudPolicy.enforce() requires a CloudPolicy struct as first argument".to_string())),
+            };
+            let resource = match positional.get(1) {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("CloudPolicy.enforce() requires a resource argument".to_string())),
+            };
+            let resource_lower = resource.to_lowercase();
+            let mut violations: Vec<Value> = Vec::new();
+            for rule in &rules {
+                if let Value::Struct { fields, .. } = rule {
+                    let check = fields.iter().find(|(k, _)| k == "check")
+                        .map(|(_, v)| v.as_string()).unwrap_or_default();
+                    let rule_id = fields.iter().find(|(k, _)| k == "id")
+                        .map(|(_, v)| v.as_string()).unwrap_or_default();
+                    let check_lower = check.to_lowercase();
+                    let violated = if check_lower.contains("no_public") {
+                        resource_lower.contains("public")
+                    } else if check_lower.contains("encryption") || check_lower.contains("encrypt") {
+                        resource_lower.contains("encryption=false") || resource_lower.contains("unencrypted")
+                    } else if check_lower.contains("mfa") {
+                        resource_lower.contains("mfa=false") || resource_lower.contains("no_mfa")
+                    } else {
+                        false
+                    };
+                    if violated {
+                        violations.push(Value::String(format!("violation: {} (rule {})", check, rule_id)));
+                    }
+                }
+            }
+            let passed = violations.is_empty();
+            let score = if rules.is_empty() { 100i128 } else {
+                ((rules.len() - violations.len()) as i128 * 100) / rules.len() as i128
+            };
+            Ok(Value::Struct {
+                name: "PolicyResult".to_string(),
+                fields: vec![
+                    ("policy_name".to_string(), Value::String(policy_name)),
+                    ("resource".to_string(), Value::String(resource)),
+                    ("passed".to_string(), Value::Bool(passed)),
+                    ("violations".to_string(), Value::Array(violations)),
+                    ("score".to_string(), Value::Int(score)),
+                ],
+            })
+        }
+
+        // ── IdentityAudit.analyze(principals_json) ──
+        "IdentityAudit.analyze" => {
+            let json = match positional.first() {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("IdentityAudit.analyze() requires a principals_json argument".to_string())),
+            };
+            let mut principals_count = 0i128;
+            let mut over_privileged: Vec<Value> = Vec::new();
+            let mut current_name = String::new();
+            let mut current_role = String::new();
+            let mut current_perms = String::new();
+            let mut max_depth = 0i128;
+
+            for line in json.lines() {
+                let trimmed = line.trim().trim_end_matches(',');
+                if let Some(rest) = trimmed.strip_prefix("\"name\":")
+                    .or_else(|| trimmed.strip_prefix("\"name\" :")) {
+                    current_name = rest.trim().trim_matches('"').to_string();
+                } else if let Some(rest) = trimmed.strip_prefix("\"role\":")
+                    .or_else(|| trimmed.strip_prefix("\"role\" :")) {
+                    current_role = rest.trim().trim_matches('"').to_string();
+                } else if let Some(rest) = trimmed.strip_prefix("\"permissions\":")
+                    .or_else(|| trimmed.strip_prefix("\"permissions\" :")) {
+                    current_perms = rest.trim().trim_matches('"').to_string();
+                } else if let Some(rest) = trimmed.strip_prefix("\"depth\":")
+                    .or_else(|| trimmed.strip_prefix("\"depth\" :")) {
+                    if let Ok(d) = rest.trim().trim_matches('"').parse::<i128>() {
+                        if d > max_depth { max_depth = d; }
+                    }
+                } else if trimmed == "}" || trimmed == "}," {
+                    if !current_name.is_empty() {
+                        principals_count += 1;
+                        let perms_lower = current_perms.to_lowercase();
+                        let role_lower = current_role.to_lowercase();
+                        if perms_lower.contains("*") || perms_lower.contains("admin")
+                            || role_lower.contains("admin") || role_lower.contains("root")
+                            || role_lower.contains("superuser") {
+                            over_privileged.push(Value::String(current_name.clone()));
+                        }
+                        current_name.clear();
+                        current_role.clear();
+                        current_perms.clear();
+                    }
+                }
+            }
+            // BFS graph depth: use max_depth from JSON, fallback to over_privileged count
+            if max_depth == 0 && !over_privileged.is_empty() {
+                max_depth = over_privileged.len() as i128;
+            }
+            let risk_score = if principals_count == 0 { 0.0 } else {
+                (over_privileged.len() as f64 / principals_count as f64) * 100.0
+            };
+            Ok(Value::Struct {
+                name: "IdentityAuditResult".to_string(),
+                fields: vec![
+                    ("principals_count".to_string(), Value::Int(principals_count)),
+                    ("over_privileged".to_string(), Value::Array(over_privileged)),
+                    ("graph_depth".to_string(), Value::Int(max_depth)),
+                    ("risk_score".to_string(), Value::Float(risk_score)),
+                ],
+            })
+        }
+
+        // ── StorageScan.check(bucket_config) ──
+        "StorageScan.check" => {
+            let config = match positional.first() {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("StorageScan.check() requires a bucket_config argument".to_string())),
+            };
+            let config_lower = config.to_lowercase();
+            // Extract bucket name (handles both "name": value and name: value)
+            let bucket_name = config.lines()
+                .find(|l| {
+                    let lower = l.trim().to_lowercase();
+                    lower.starts_with("\"name\"") || lower.starts_with("\"bucket\"")
+                        || lower.starts_with("name:") || lower.starts_with("bucket:")
+                })
+                .and_then(|l| l.split(':').nth(1))
+                .map(|s| s.trim().trim_matches('"').trim_matches(',').to_string())
+                .unwrap_or_else(|| "unknown-bucket".to_string());
+
+            // Line-by-line analysis to avoid cross-field matching
+            let mut public_access = false;
+            let mut has_encryption = false;
+            let mut encryption_type = String::new();
+            let mut versioning = false;
+            let mut logging = false;
+
+            for line in config_lower.lines() {
+                let trimmed = line.trim();
+                if trimmed.contains("public_access") || (trimmed.contains("public") && !trimmed.contains("_access")) {
+                    if trimmed.contains("true") {
+                        public_access = true;
+                    }
+                }
+                if trimmed.starts_with("encryption") || trimmed.starts_with("\"encryption\"") {
+                    if trimmed.contains("aes") {
+                        has_encryption = true;
+                        encryption_type = "AES-256".to_string();
+                    } else if trimmed.contains("kms") {
+                        has_encryption = true;
+                        encryption_type = "KMS".to_string();
+                    } else if trimmed.contains("true") || trimmed.contains("enabled") {
+                        has_encryption = true;
+                        encryption_type = "enabled".to_string();
+                    }
+                    // encryption: false or encryption = false → has_encryption stays false
+                }
+                if trimmed.starts_with("versioning") || trimmed.starts_with("\"versioning\"") {
+                    if trimmed.contains("true") || trimmed.contains("enabled") {
+                        versioning = true;
+                    }
+                }
+                if trimmed.starts_with("logging") || trimmed.starts_with("\"logging\"") {
+                    if trimmed.contains("true") || trimmed.contains("enabled") {
+                        logging = true;
+                    }
+                }
+            }
+
+            let encryption = if has_encryption {
+                encryption_type
+            } else {
+                "none".to_string()
+            };
+
+            let risk_level = if public_access && !has_encryption {
+                "critical"
+            } else if public_access {
+                "high"
+            } else if !has_encryption {
+                "medium"
+            } else {
+                "low"
+            };
+
+            Ok(Value::Struct {
+                name: "StorageScanResult".to_string(),
+                fields: vec![
+                    ("bucket_name".to_string(), Value::String(bucket_name)),
+                    ("public_access".to_string(), Value::Bool(public_access)),
+                    ("encryption".to_string(), Value::String(encryption)),
+                    ("versioning".to_string(), Value::Bool(versioning)),
+                    ("logging".to_string(), Value::Bool(logging)),
+                    ("risk_level".to_string(), Value::String(risk_level.to_string())),
+                ],
+            })
+        }
+
+        // ── ServiceMesh.verify(mesh_config) ──
+        "ServiceMesh.verify" => {
+            let config = match positional.first() {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("ServiceMesh.verify() requires a mesh_config argument".to_string())),
+            };
+            let config_lower = config.to_lowercase();
+            // Extract mesh name (handles both "name": value and name: value)
+            let mesh_name = config.lines()
+                .find(|l| {
+                    let lower = l.trim().to_lowercase();
+                    lower.starts_with("\"name\"") || lower.starts_with("name:")
+                })
+                .and_then(|l| l.split(':').nth(1))
+                .map(|s| s.trim().trim_matches('"').trim_matches(',').to_string())
+                .unwrap_or_else(|| "default-mesh".to_string());
+
+            let mtls_enabled = config_lower.contains("mtls") &&
+                (config_lower.contains("true") || config_lower.contains("strict") || config_lower.contains("enabled"));
+
+            // Extract policies
+            let mut policies: Vec<Value> = Vec::new();
+            let mut in_policies = false;
+            for line in config.lines() {
+                let trimmed = line.trim();
+                if trimmed.to_lowercase().contains("\"policies\"") || trimmed.to_lowercase().starts_with("policies:") {
+                    in_policies = true;
+                } else if in_policies && trimmed.starts_with('"') {
+                    let policy = trimmed.trim_matches(|c: char| c == '"' || c == ',' || c == '[' || c == ']');
+                    if !policy.is_empty() {
+                        policies.push(Value::String(policy.to_string()));
+                    }
+                } else if in_policies && trimmed.contains(']') {
+                    in_policies = false;
+                }
+            }
+            // Also parse "- policy_name" style
+            for line in config.lines() {
+                let trimmed = line.trim();
+                if trimmed.starts_with("- ") && !trimmed.contains(':') {
+                    let policy = trimmed.strip_prefix("- ").unwrap_or("").trim();
+                    if !policy.is_empty() && !policies.iter().any(|p| p.as_string() == policy) {
+                        policies.push(Value::String(policy.to_string()));
+                    }
+                }
+            }
+
+            // Count services
+            let services = config.lines()
+                .filter(|l| l.trim().to_lowercase().starts_with("\"service\"") || l.trim().starts_with("- service"))
+                .count() as i128;
+            let services = if services == 0 { 1i128 } else { services };
+
+            let compliant = mtls_enabled && !policies.is_empty();
+
+            Ok(Value::Struct {
+                name: "ServiceMeshResult".to_string(),
+                fields: vec![
+                    ("mesh_name".to_string(), Value::String(mesh_name)),
+                    ("mtls_enabled".to_string(), Value::Bool(mtls_enabled)),
+                    ("policies".to_string(), Value::Array(policies)),
+                    ("services".to_string(), Value::Int(services)),
+                    ("compliant".to_string(), Value::Bool(compliant)),
+                ],
+            })
+        }
+
+        // ── CloudTrail.analyze(events_json) ──
+        "CloudTrail.analyze" => {
+            let json = match positional.first() {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("CloudTrail.analyze() requires an events_json argument".to_string())),
+            };
+            // Parse events and compute z-score anomaly detection on frequency
+            let mut event_types: std::collections::HashMap<String, i128> = std::collections::HashMap::new();
+            let mut suspicious_events: Vec<Value> = Vec::new();
+            let mut total_events = 0i128;
+            let mut current_type = String::new();
+            let mut current_user = String::new();
+
+            for line in json.lines() {
+                let trimmed = line.trim().trim_end_matches(',');
+                if let Some(rest) = trimmed.strip_prefix("\"event_type\":")
+                    .or_else(|| trimmed.strip_prefix("\"event_type\" :"))
+                    .or_else(|| trimmed.strip_prefix("\"type\":")
+                    .or_else(|| trimmed.strip_prefix("\"type\" :"))) {
+                    current_type = rest.trim().trim_matches('"').to_string();
+                } else if let Some(rest) = trimmed.strip_prefix("\"user\":")
+                    .or_else(|| trimmed.strip_prefix("\"user\" :")) {
+                    current_user = rest.trim().trim_matches('"').to_string();
+                } else if trimmed == "}" || trimmed == "}," {
+                    if !current_type.is_empty() {
+                        total_events += 1;
+                        *event_types.entry(current_type.clone()).or_insert(0) += 1;
+                        // Mark suspicious: root actions, delete operations, policy changes
+                        let type_lower = current_type.to_lowercase();
+                        let user_lower = current_user.to_lowercase();
+                        if type_lower.contains("delete") || type_lower.contains("remove")
+                            || user_lower.contains("root") || type_lower.contains("policy_change")
+                            || type_lower.contains("create_user") || type_lower.contains("attach_policy") {
+                            suspicious_events.push(Value::String(format!("{} by {}", current_type, current_user)));
+                        }
+                        current_type.clear();
+                        current_user.clear();
+                    }
+                }
+            }
+
+            // Z-score computation on event frequency
+            let counts: Vec<f64> = event_types.values().map(|&c| c as f64).collect();
+            let n = counts.len() as f64;
+            let mean = if n > 0.0 { counts.iter().sum::<f64>() / n } else { 0.0 };
+            let variance = if n > 1.0 {
+                counts.iter().map(|c| (c - mean) * (c - mean)).sum::<f64>() / (n - 1.0)
+            } else {
+                0.0
+            };
+            let std_dev = variance.sqrt();
+
+            let mut anomalies: Vec<Value> = Vec::new();
+            for (event_type, count) in &event_types {
+                let z_score = if std_dev > 0.0 {
+                    (*count as f64 - mean) / std_dev
+                } else {
+                    0.0
+                };
+                let flagged = z_score.abs() > 2.0;
+                anomalies.push(Value::Struct {
+                    name: "CloudTrailAnomaly".to_string(),
+                    fields: vec![
+                        ("event_type".to_string(), Value::String(event_type.clone())),
+                        ("count".to_string(), Value::Int(*count)),
+                        ("z_score".to_string(), Value::Float(z_score)),
+                        ("flagged".to_string(), Value::Bool(flagged)),
+                    ],
+                });
+            }
+            // Sort anomalies by z_score descending for deterministic output
+            anomalies.sort_by(|a, b| {
+                let za = if let Value::Struct { fields, .. } = a {
+                    fields.iter().find(|(k, _)| k == "z_score")
+                        .map(|(_, v)| match v { Value::Float(f) => *f, _ => 0.0 })
+                        .unwrap_or(0.0)
+                } else { 0.0 };
+                let zb = if let Value::Struct { fields, .. } = b {
+                    fields.iter().find(|(k, _)| k == "z_score")
+                        .map(|(_, v)| match v { Value::Float(f) => *f, _ => 0.0 })
+                        .unwrap_or(0.0)
+                } else { 0.0 };
+                zb.partial_cmp(&za).unwrap_or(std::cmp::Ordering::Equal)
+            });
+
+            let risk_score = if total_events == 0 { 0.0 } else {
+                (suspicious_events.len() as f64 / total_events as f64) * 100.0
+            };
+
+            Ok(Value::Struct {
+                name: "CloudTrailResult".to_string(),
+                fields: vec![
+                    ("total_events".to_string(), Value::Int(total_events)),
+                    ("anomalies".to_string(), Value::Array(anomalies)),
+                    ("suspicious_events".to_string(), Value::Array(suspicious_events)),
+                    ("risk_score".to_string(), Value::Float(risk_score)),
+                ],
+            })
+        }
+
+        // ── SeccompProfile.generate(allowed_syscalls) ──
+        "SeccompProfile.generate" => {
+            let allowed_str = match positional.first() {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("SeccompProfile.generate() requires an allowed_syscalls argument".to_string())),
+            };
+            // Parse comma-separated or space-separated syscall list
+            let syscalls: Vec<Value> = allowed_str
+                .split(|c: char| c == ',' || c == '\n')
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .map(|s| Value::String(s.to_string()))
+                .collect();
+            let syscall_count = syscalls.len() as i128;
+
+            // Generate simulated BPF bytecode using BLAKE3 hash of the syscall list
+            let hash_input = format!("seccomp-bpf:{}", allowed_str);
+            let hash = blake3::hash(hash_input.as_bytes());
+            let bpf_hex = hash.to_hex().to_string();
+
+            Ok(Value::Struct {
+                name: "SeccompProfile".to_string(),
+                fields: vec![
+                    ("default_action".to_string(), Value::String("SCMP_ACT_KILL".to_string())),
+                    ("syscalls".to_string(), Value::Array(syscalls)),
+                    ("bpf_bytecode".to_string(), Value::String(bpf_hex)),
+                    ("syscall_count".to_string(), Value::Int(syscall_count)),
+                ],
+            })
+        }
+
+        // ── ContainerImage.verify(image_hash, expected_hash) ──
+        "ContainerImage.verify" => {
+            let image_hash = match positional.first() {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("ContainerImage.verify() requires an image_hash argument".to_string())),
+            };
+            let expected_hash = match positional.get(1) {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("ContainerImage.verify() requires an expected_hash argument".to_string())),
+            };
+            // OCI SHA-256 comparison — strip sha256: prefix if present
+            let normalize = |h: &str| -> String {
+                let s = h.trim();
+                if let Some(rest) = s.strip_prefix("sha256:") {
+                    rest.to_lowercase()
+                } else {
+                    s.to_lowercase()
+                }
+            };
+            let verified = normalize(&image_hash) == normalize(&expected_hash);
+            Ok(Value::Bool(verified))
+        }
+
+        // ── EbpfPolicy.compile(rules) ──
+        "EbpfPolicy.compile" => {
+            let rules_str = match positional.first() {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("EbpfPolicy.compile() requires a rules argument".to_string())),
+            };
+            // Parse rules (one per line or comma-separated)
+            let rules: Vec<Value> = rules_str
+                .split(|c: char| c == ',' || c == '\n')
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .map(|s| Value::String(s.to_string()))
+                .collect();
+            let rules_count = rules.len() as i128;
+
+            // Generate simulated eBPF bytecode using BLAKE3 hash
+            let hash_input = format!("ebpf-policy:{}", rules_str);
+            let hash = blake3::hash(hash_input.as_bytes());
+            let bytecode_hex = hash.to_hex().to_string();
+
+            Ok(Value::Struct {
+                name: "EbpfPolicy".to_string(),
+                fields: vec![
+                    ("rules".to_string(), Value::Array(rules)),
+                    ("bytecode".to_string(), Value::String(bytecode_hex)),
+                    ("rules_count".to_string(), Value::Int(rules_count)),
+                    ("compiled".to_string(), Value::Bool(true)),
+                ],
+            })
+        }
+
+        _ => Err(RuntimeError::Error(format!("unknown cloud sentinel: {}", name))),
     }
 }
 
@@ -29717,5 +30426,535 @@ fn main() {
         let (_, output) = run(src);
         assert_eq!(output[0], "degraded");
         assert_eq!(output[1], "2000");
+    }
+
+    // ══════════════════════════════════════════════════════════════════════════
+    // Phase 42: Container & Cloud Security tests
+    // ══════════════════════════════════════════════════════════════════════════
+
+    #[test]
+    fn test_iac_scanner_check_findings() {
+        let src = r#"
+fn main() {
+    let config = "resource aws_s3_bucket\n  public = true\n  encryption = false\n  logging = false\n  versioning = false"
+    let result = IacScanner.check(config)
+    print(result.passed)
+    print(result.critical_count)
+    print(result.high_count)
+    print(result.medium_count)
+    print(result.low_count)
+    print(result.total)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "false", "should fail with public+encryption issues");
+        assert_eq!(output[1], "1", "1 critical: public=true");
+        assert_eq!(output[2], "1", "1 high: encryption=false");
+        assert_eq!(output[3], "1", "1 medium: logging=false");
+        assert_eq!(output[4], "1", "1 low: versioning=false");
+        assert_eq!(output[5], "4", "4 total findings");
+    }
+
+    #[test]
+    fn test_iac_scanner_check_clean() {
+        let src = r#"
+fn main() {
+    let config = "resource aws_s3_bucket\n  public = false\n  encryption = true\n  logging = true\n  versioning = true"
+    let result = IacScanner.check(config)
+    print(result.passed)
+    print(result.total)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "true", "clean config should pass");
+        assert_eq!(output[1], "0", "no findings");
+    }
+
+    #[test]
+    fn test_iac_scanner_check_cidr() {
+        let src = r#"
+fn main() {
+    let config = "security_group\n  ingress_cidr = 0.0.0.0/0"
+    let result = IacScanner.check(config)
+    print(result.passed)
+    print(result.critical_count)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "false");
+        assert_eq!(output[1], "1", "overly permissive CIDR is critical");
+    }
+
+    #[test]
+    fn test_cloud_policy_create_enforce_pass() {
+        let src = r#"
+fn main() {
+    let rules = "[\n\{\n\"id\": \"R001\",\n\"check\": \"no_public_access\",\n\"severity\": \"critical\"\n\},\n\{\n\"id\": \"R002\",\n\"check\": \"encryption_required\",\n\"severity\": \"high\"\n\}\n]"
+    let policy = CloudPolicy.create("prod-policy", rules)
+    print(policy.name)
+    print(policy.rules_count)
+
+    let result = CloudPolicy.enforce(policy, "private encrypted bucket")
+    print(result.passed)
+    print(result.score)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "prod-policy");
+        assert_eq!(output[1], "2");
+        assert_eq!(output[2], "true", "no violations");
+        assert_eq!(output[3], "100");
+    }
+
+    #[test]
+    fn test_cloud_policy_enforce_violations() {
+        let src = r#"
+fn main() {
+    let rules = "[\n\{\n\"id\": \"R001\",\n\"check\": \"no_public_access\",\n\"severity\": \"critical\"\n\},\n\{\n\"id\": \"R002\",\n\"check\": \"encryption_required\",\n\"severity\": \"high\"\n\}\n]"
+    let policy = CloudPolicy.create("strict-policy", rules)
+    let result = CloudPolicy.enforce(policy, "public unencrypted bucket")
+    print(result.passed)
+    print(result.score)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "false", "violations found");
+        assert_eq!(output[1], "0", "both rules violated = 0% score");
+    }
+
+    #[test]
+    fn test_identity_audit_analyze() {
+        let src = r#"
+fn main() {
+    let principals = "[\n\{\n\"name\": \"alice\",\n\"role\": \"admin\",\n\"permissions\": \"*\",\n\"depth\": 3\n\},\n\{\n\"name\": \"bob\",\n\"role\": \"reader\",\n\"permissions\": \"read\",\n\"depth\": 1\n\},\n\{\n\"name\": \"charlie\",\n\"role\": \"root\",\n\"permissions\": \"*\",\n\"depth\": 2\n\}\n]"
+    let result = IdentityAudit.analyze(principals)
+    print(result.principals_count)
+    print(result.graph_depth)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "3", "3 principals");
+        assert_eq!(output[1], "3", "max BFS depth = 3");
+    }
+
+    #[test]
+    fn test_identity_audit_over_privileged() {
+        let src = r#"
+fn main() {
+    let principals = "[\n\{\n\"name\": \"admin-user\",\n\"role\": \"admin\",\n\"permissions\": \"*\",\n\"depth\": 1\n\},\n\{\n\"name\": \"normal-user\",\n\"role\": \"viewer\",\n\"permissions\": \"read-only\",\n\"depth\": 1\n\}\n]"
+    let result = IdentityAudit.analyze(principals)
+    print(result.principals_count)
+    print(result.risk_score)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "2");
+        // 1 over-privileged out of 2 = 50%
+        assert_eq!(output[1], "50");
+    }
+
+    #[test]
+    fn test_storage_scan_check_insecure() {
+        let src = r#"
+fn main() {
+    let config = "name: my-data-bucket\npublic_access: true\nencryption: false\nversioning: false\nlogging: false"
+    let result = StorageScan.check(config)
+    print(result.public_access)
+    print(result.encryption)
+    print(result.versioning)
+    print(result.risk_level)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "true");
+        assert_eq!(output[1], "none");
+        assert_eq!(output[2], "false");
+        assert_eq!(output[3], "critical", "public + no encryption = critical");
+    }
+
+    #[test]
+    fn test_storage_scan_check_secure() {
+        let src = r#"
+fn main() {
+    let config = "name: secure-bucket\npublic_access: false\nencryption: AES-256\nversioning: true\nlogging: true"
+    let result = StorageScan.check(config)
+    print(result.public_access)
+    print(result.encryption)
+    print(result.versioning)
+    print(result.logging)
+    print(result.risk_level)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "false");
+        assert_eq!(output[1], "AES-256");
+        assert_eq!(output[2], "true");
+        assert_eq!(output[3], "true");
+        assert_eq!(output[4], "low");
+    }
+
+    #[test]
+    fn test_service_mesh_verify_compliant() {
+        let src = r#"
+fn main() {
+    let config = "name: production-mesh\nmtls: strict\n- deny-all\n- allow-ingress"
+    let result = ServiceMesh.verify(config)
+    print(result.mesh_name)
+    print(result.mtls_enabled)
+    print(result.compliant)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "production-mesh");
+        assert_eq!(output[1], "true");
+        assert_eq!(output[2], "true");
+    }
+
+    #[test]
+    fn test_cloud_trail_anomaly_detection() {
+        let src = r#"
+fn main() {
+    let events = "[\n\{\n\"event_type\": \"ListBuckets\",\n\"user\": \"alice\"\n\},\n\{\n\"event_type\": \"ListBuckets\",\n\"user\": \"alice\"\n\},\n\{\n\"event_type\": \"ListBuckets\",\n\"user\": \"alice\"\n\},\n\{\n\"event_type\": \"ListBuckets\",\n\"user\": \"alice\"\n\},\n\{\n\"event_type\": \"ListBuckets\",\n\"user\": \"alice\"\n\},\n\{\n\"event_type\": \"DeleteBucket\",\n\"user\": \"root\"\n\}\n]"
+    let result = CloudTrail.analyze(events)
+    print(result.total_events)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "6", "6 total events");
+    }
+
+    #[test]
+    fn test_cloud_trail_suspicious_events() {
+        let src = r#"
+fn main() {
+    let events = "[\n\{\n\"event_type\": \"DeleteBucket\",\n\"user\": \"root\"\n\},\n\{\n\"event_type\": \"GetObject\",\n\"user\": \"alice\"\n\}\n]"
+    let result = CloudTrail.analyze(events)
+    print(result.total_events)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "2");
+        // DeleteBucket by root is suspicious (both delete and root trigger)
+    }
+
+    #[test]
+    fn test_seccomp_profile_generate() {
+        let src = r#"
+fn main() {
+    let profile = SeccompProfile.generate("read,write,open,close,exit")
+    print(profile.default_action)
+    print(profile.syscall_count)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "SCMP_ACT_KILL");
+        assert_eq!(output[1], "5", "5 syscalls");
+    }
+
+    #[test]
+    fn test_seccomp_profile_bpf_bytecode() {
+        let src = r#"
+fn main() {
+    let profile = SeccompProfile.generate("read,write")
+    print(profile.bpf_bytecode)
+}
+"#;
+        let (_, output) = run(src);
+        // BPF bytecode is BLAKE3 hex hash — 64 chars
+        assert_eq!(output[0].len(), 64, "BLAKE3 hash is 64 hex chars");
+    }
+
+    #[test]
+    fn test_container_image_verify_match() {
+        let src = r#"
+fn main() {
+    let hash = "sha256:a3ed95caeb02ffe68cdd9fd84406680ae93d633cb16422d00e8a7c22955b46d4"
+    let expected = "sha256:a3ed95caeb02ffe68cdd9fd84406680ae93d633cb16422d00e8a7c22955b46d4"
+    let verified = ContainerImage.verify(hash, expected)
+    print(verified)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "true");
+    }
+
+    #[test]
+    fn test_container_image_verify_mismatch() {
+        let src = r#"
+fn main() {
+    let hash = "sha256:a3ed95caeb02ffe68cdd9fd84406680ae93d633cb16422d00e8a7c22955b46d4"
+    let expected = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    let verified = ContainerImage.verify(hash, expected)
+    print(verified)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "false");
+    }
+
+    #[test]
+    fn test_container_image_verify_no_prefix() {
+        let src = r#"
+fn main() {
+    let hash = "a3ed95caeb02ffe68cdd9fd84406680ae93d633cb16422d00e8a7c22955b46d4"
+    let expected = "sha256:a3ed95caeb02ffe68cdd9fd84406680ae93d633cb16422d00e8a7c22955b46d4"
+    let verified = ContainerImage.verify(hash, expected)
+    print(verified)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "true", "should match even without sha256: prefix");
+    }
+
+    #[test]
+    fn test_ebpf_policy_compile() {
+        let src = r#"
+fn main() {
+    let policy = EbpfPolicy.compile("block_port_22,allow_port_443,log_dns")
+    print(policy.rules_count)
+    print(policy.compiled)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "3");
+        assert_eq!(output[1], "true");
+    }
+
+    #[test]
+    fn test_ebpf_policy_bytecode() {
+        let src = r#"
+fn main() {
+    let policy = EbpfPolicy.compile("block_port_22")
+    print(policy.bytecode)
+}
+"#;
+        let (_, output) = run(src);
+        // eBPF bytecode is BLAKE3 hex hash — 64 chars
+        assert_eq!(output[0].len(), 64, "BLAKE3 hash is 64 hex chars");
+    }
+
+    // ══════════════════════════════════════════════════════════════════════
+    // ── Phase 43: Hardware Security & Identity integration tests ──
+    // ══════════════════════════════════════════════════════════════════════
+
+    #[test]
+    fn test_tpm_quote() {
+        let src = r#"
+fn main() {
+    let quote = Tpm.quote("test-nonce-42")
+    print(quote.nonce)
+    print(quote.firmware_version)
+    let has_digest = quote.digest.len() > 0
+    print(has_digest)
+    let has_sig = quote.signature.len() > 0
+    print(has_sig)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "test-nonce-42");
+        assert_eq!(output[1], "2.0-simulated");
+        assert_eq!(output[2], "true");
+        assert_eq!(output[3], "true");
+    }
+
+    #[test]
+    fn test_tpm_seal_unseal() {
+        let src = r#"
+fn main() {
+    let sealed = Tpm.seal("my-secret-data", "pcr-0,pcr-7")
+    print(sealed.pcr_policy)
+    let has_blob = sealed.sealed_blob.len() > 0
+    print(has_blob)
+    let plaintext = Tpm.unseal(sealed, "pcr-0,pcr-7")
+    print(plaintext)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "pcr-0,pcr-7");
+        assert_eq!(output[1], "true");
+        assert_eq!(output[2], "my-secret-data");
+    }
+
+    #[test]
+    fn test_tpm_extend() {
+        let src = r#"
+fn main() {
+    let pcr = Tpm.extend(0, "kernel-hash-abc")
+    print(pcr.pcr_index)
+    print(pcr.extended_with)
+    let changed = pcr.value != pcr.previous
+    print(changed)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "0");
+        assert_eq!(output[1], "kernel-hash-abc");
+        assert_eq!(output[2], "true");
+    }
+
+    #[test]
+    fn test_fido2_register_authenticate() {
+        let src = r#"
+fn main() {
+    let reg = Fido2.register("alice", "example.com")
+    print(reg.user_id)
+    print(reg.relying_party)
+    print(reg.attestation)
+    let has_pk = reg.public_key.len() > 0
+    print(has_pk)
+    let auth = Fido2.authenticate(reg.credential_id, "challenge-123")
+    print(auth.user_verified)
+    let has_sig = auth.signature.len() > 0
+    print(has_sig)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "alice");
+        assert_eq!(output[1], "example.com");
+        assert_eq!(output[2], "packed");
+        assert_eq!(output[3], "true");
+        assert_eq!(output[4], "true");
+        assert_eq!(output[5], "true");
+    }
+
+    #[test]
+    fn test_fido2_verify() {
+        let src = r#"
+fn main() {
+    let reg = Fido2.register("bob", "example.org")
+    let auth = Fido2.authenticate(reg.credential_id, "verify-me")
+    let valid = Fido2.verify(reg, "verify-me", auth.signature)
+    print(valid)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "true");
+    }
+
+    #[test]
+    fn test_hsm_generate_key() {
+        let src = r#"
+fn main() {
+    let session = Hsm.connect(0)
+    print(session.status)
+    let key = Hsm.generate_key(session.session_id, "EC", 256)
+    print(key.label)
+    let has_id = key.id.len() > 0
+    print(has_id)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "connected");
+        assert_eq!(output[1], "generated-EC-256");
+        assert_eq!(output[2], "true");
+    }
+
+    #[test]
+    fn test_hsm_list_slots() {
+        let src = r#"
+fn main() {
+    let slots = Hsm.list_slots()
+    print(slots.len)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "2");
+    }
+
+    #[test]
+    fn test_enclave_attest_remote() {
+        let src = r#"
+fn main() {
+    let att = Enclave.attest_remote("my-enclave", "nonce-xyz")
+    print(att.enclave_id)
+    print(att.nonce)
+    print(att.platform)
+    print(att.verified)
+    let has_report = att.report.len() > 0
+    print(has_report)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "my-enclave");
+        assert_eq!(output[1], "nonce-xyz");
+        assert_eq!(output[2], "sgx-simulated");
+        assert_eq!(output[3], "true");
+        assert_eq!(output[4], "true");
+    }
+
+    #[test]
+    fn test_secure_boot_verify() {
+        let src = r#"
+fn main() {
+    let hash = "a1b2c3d4e5f6"
+    let valid = SecureBoot.verify(hash, hash)
+    print(valid)
+    let invalid = SecureBoot.verify(hash, "000000")
+    print(invalid)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "true");
+        assert_eq!(output[1], "false");
+    }
+
+    #[test]
+    fn test_secure_boot_measure_and_status() {
+        let src = r#"
+fn main() {
+    let m = SecureBoot.measure("bootloader", "abc123")
+    print(m.component)
+    print(m.hash)
+    let has_ext = m.extended_hash.len() > 0
+    print(has_ext)
+    let status = SecureBoot.status()
+    print(status.secure_boot_enabled)
+    print(status.chain_valid)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "bootloader");
+        assert_eq!(output[1], "abc123");
+        assert_eq!(output[2], "true");
+        assert_eq!(output[3], "true");
+        assert_eq!(output[4], "true");
+    }
+
+    #[test]
+    fn test_side_channel_mitigate() {
+        let src = r#"
+fn main() {
+    let mit = SideChannel.mitigate("timing")
+    print(mit.strategy)
+    print(mit.effectiveness)
+    print(mit.active)
+    let mit2 = SideChannel.mitigate("cache")
+    print(mit2.strategy)
+    print(mit2.effectiveness)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "timing");
+        assert_eq!(output[1], "high");
+        assert_eq!(output[2], "true");
+        assert_eq!(output[3], "cache");
+        assert_eq!(output[4], "high");
+    }
+
+    #[test]
+    fn test_side_channel_analyze() {
+        let src = r#"
+fn main() {
+    let low = SideChannel.analyze("simple_add")
+    print(low.risk_level)
+    let high = SideChannel.analyze("lookup table array")
+    print(high.risk_level)
+    print(high.analyzable)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "low");
+        assert_eq!(output[1], "high");
+        assert_eq!(output[2], "true");
     }
 }

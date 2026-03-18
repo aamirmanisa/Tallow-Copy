@@ -129,6 +129,10 @@ enum Command {
         /// Show detection engineering coverage report
         #[arg(long)]
         detection_coverage: bool,
+
+        /// Run cloud security audit (IaC scanning, container security, IAM analysis)
+        #[arg(long)]
+        cloud: bool,
     },
     /// Run static application security testing (SAST taint analysis)
     Sast {
@@ -751,8 +755,10 @@ fn real_main() -> anyhow::Result<()> {
             let warnings = all_diags.warning_count();
 
             match &cli.command {
-                Command::Audit { format, jurisdiction, cra, nis2, dora, ai_act, supply_chain, sast, detection_coverage, .. } => {
-                    if *detection_coverage {
+                Command::Audit { format, jurisdiction, cra, nis2, dora, ai_act, supply_chain, sast, detection_coverage, cloud, .. } => {
+                    if *cloud {
+                        run_cloud_audit(&program, &filename, format, errors, warnings);
+                    } else if *detection_coverage {
                         run_detection_coverage_audit(&program, format);
                     } else if *sast {
                         run_sast_report(&program, format);
@@ -4614,6 +4620,123 @@ fn format_type_expr(ty: &nixe::ast::TypeExpr) -> String {
             let params_str: Vec<String> = params.iter().map(format_type_expr).collect();
             format!("fn({}) -> {}", params_str.join(", "), format_type_expr(return_type))
         }
+    }
+}
+
+// ── nixe audit --cloud ──────────────────────────────────────────────────────
+
+fn run_cloud_audit(
+    program: &nixe::ast::Program,
+    filename: &str,
+    format: &str,
+    errors: usize,
+    warnings: usize,
+) {
+    use nixe::ast::*;
+
+    // Collect cloud-relevant annotations and function patterns
+    let mut iac_configs = 0usize;
+    let mut container_fns = 0usize;
+    let mut policy_fns = 0usize;
+    let mut sandboxed_fns = 0usize;
+    let mut cloud_findings: Vec<String> = Vec::new();
+
+    fn scan_fn(f: &FnDecl, iac: &mut usize, container: &mut usize, policy: &mut usize, sandboxed: &mut usize, findings: &mut Vec<String>) {
+        let has_sandboxed = f.annotations.iter().any(|a| a.name == "sandboxed");
+        if has_sandboxed {
+            *sandboxed += 1;
+        }
+
+        // Check for cloud-related patterns in function body
+        for stmt in &f.body.stmts {
+            if let StmtKind::Let { value, .. } | StmtKind::Var { value, .. } = &stmt.kind {
+                let src = format!("{:?}", value);
+                if src.contains("IacScanner") { *iac += 1; }
+                if src.contains("ContainerImage") || src.contains("SeccompProfile") { *container += 1; }
+                if src.contains("CloudPolicy") || src.contains("EbpfPolicy") { *policy += 1; }
+            }
+            if let StmtKind::Expr { expr } = &stmt.kind {
+                let src = format!("{:?}", expr);
+                if src.contains("IacScanner") { *iac += 1; }
+                if src.contains("ContainerImage") || src.contains("SeccompProfile") { *container += 1; }
+                if src.contains("CloudPolicy") || src.contains("EbpfPolicy") { *policy += 1; }
+            }
+        }
+
+        // Check for @sandboxed without allow list
+        for ann in &f.annotations {
+            if ann.name == "sandboxed" {
+                let has_allow = ann.args.iter().any(|a| a.name == "allow" || a.name == "syscalls");
+                if !has_allow {
+                    findings.push(format!("W2500: @sandboxed on '{}' has no syscall whitelist", f.name));
+                }
+            }
+        }
+    }
+
+    for item in &program.items {
+        match item {
+            Item::Fn(f) => scan_fn(f, &mut iac_configs, &mut container_fns, &mut policy_fns, &mut sandboxed_fns, &mut cloud_findings),
+            Item::Impl(imp) => {
+                for m in &imp.methods {
+                    scan_fn(m, &mut iac_configs, &mut container_fns, &mut policy_fns, &mut sandboxed_fns, &mut cloud_findings);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let total_fns = program.items.iter().filter(|i| matches!(i, Item::Fn(_))).count();
+
+    if format == "json" {
+        let report = serde_json::json!({
+            "report": "cloud_security",
+            "file": filename,
+            "total_functions": total_fns,
+            "sandboxed_functions": sandboxed_fns,
+            "iac_scanner_usages": iac_configs,
+            "container_security_usages": container_fns,
+            "policy_enforcement_usages": policy_fns,
+            "compiler_errors": errors,
+            "compiler_warnings": warnings,
+            "findings": cloud_findings,
+        });
+        println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+    } else {
+        println!("nixe audit --cloud: {filename}");
+        println!("Container & Cloud Security Report (Phase 42)");
+        println!("════════════════════════════════════════════════════════════");
+        println!();
+        println!("  Total functions:           {total_fns}");
+        println!("  @sandboxed functions:       {sandboxed_fns}");
+        println!("  IaC scanner usages:         {iac_configs}");
+        println!("  Container security usages:  {container_fns}");
+        println!("  Policy enforcement usages:  {policy_fns}");
+        println!("  Compiler errors:            {errors}");
+        println!("  Compiler warnings:          {warnings}");
+        println!();
+
+        if cloud_findings.is_empty() {
+            println!("  Status: COMPLIANT");
+            println!("  No cloud security findings.");
+        } else {
+            println!("  Status: FINDINGS");
+            for finding in &cloud_findings {
+                println!("    - {finding}");
+            }
+        }
+        println!();
+        println!("  Supported cloud security sentinels:");
+        println!("    IacScanner        — Infrastructure as Code scanning");
+        println!("    CloudPolicy       — Cloud security policy enforcement");
+        println!("    IdentityAudit     — IAM/identity audit with BFS graph");
+        println!("    StorageScan       — Cloud storage security scanning");
+        println!("    ServiceMesh       — Service mesh verification (mTLS)");
+        println!("    CloudTrail        — Audit trail anomaly detection (z-score)");
+        println!("    SeccompProfile    — Seccomp BPF profile generation");
+        println!("    ContainerImage    — OCI container image verification");
+        println!("    EbpfPolicy        — eBPF security policy compilation");
+        println!();
     }
 }
 

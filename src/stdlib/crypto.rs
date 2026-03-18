@@ -124,6 +124,30 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "hacl_sha3_256" => Some(crypto_hacl_sha3_256(&args)),
         "hacl_hkdf_expand" => Some(crypto_hacl_hkdf_expand(&args)),
         "hacl_poly1305_mac" => Some(crypto_hacl_poly1305_mac(&args)),
+        // Phase 43: Hardware Security & Identity
+        // TPM 2.0
+        "tpm_quote" => Some(crypto_tpm_quote(&args)),
+        "tpm_seal" => Some(crypto_tpm_seal(&args)),
+        "tpm_unseal" => Some(crypto_tpm_unseal(&args)),
+        "tpm_extend" => Some(crypto_tpm_extend(&args)),
+        // FIDO2/Passkey
+        "fido2_register" => Some(crypto_fido2_register(&args)),
+        "fido2_authenticate" => Some(crypto_fido2_authenticate(&args)),
+        "fido2_verify" => Some(crypto_fido2_verify(&args)),
+        // HSM expansion
+        "hsm_generate_key" => Some(crypto_hsm_generate_key(&args)),
+        "hsm_import_key" => Some(crypto_hsm_import_key(&args)),
+        "hsm_destroy_key" => Some(crypto_hsm_destroy_key(&args)),
+        "hsm_list_slots" => Some(crypto_hsm_list_slots(&args)),
+        // Enclave remote attestation
+        "enclave_attest_remote" => Some(crypto_enclave_attest_remote(&args)),
+        // Secure Boot
+        "secure_boot_verify" => Some(crypto_secure_boot_verify(&args)),
+        "secure_boot_measure" => Some(crypto_secure_boot_measure(&args)),
+        "secure_boot_status" => Some(crypto_secure_boot_status(&args)),
+        // Side Channel
+        "side_channel_mitigate" => Some(crypto_side_channel_mitigate(&args)),
+        "side_channel_analyze" => Some(crypto_side_channel_analyze(&args)),
         _ => None,
     }
 }
@@ -4235,6 +4259,629 @@ fn crypto_hacl_poly1305_mac(args: &[Value]) -> StdlibResult {
     Ok(Value::String(hex_encode(&hash.as_bytes()[..16])))
 }
 
+// ===========================================================================
+// Phase 43: Hardware Security & Identity — simulated via BLAKE3
+// ===========================================================================
+
+// ---------------------------------------------------------------------------
+// TPM 2.0 attestation (simulated)
+// ---------------------------------------------------------------------------
+
+/// Tpm.quote(nonce) → TPM quote struct with PCR values, signature, nonce
+fn crypto_tpm_quote(args: &[Value]) -> StdlibResult {
+    let nonce = match args.first() {
+        Some(v) => v.as_string(),
+        None => return Err("Tpm.quote() requires a nonce argument".into()),
+    };
+
+    // Simulate PCR values as BLAKE3 extend chains
+    let mut pcr_values = Vec::new();
+    for i in 0..8 {
+        let pcr_input = format!("tpm-pcr-{i}:{nonce}");
+        let pcr_hash = blake3::hash(pcr_input.as_bytes());
+        pcr_values.push(Value::String(hex_encode(&pcr_hash.as_bytes()[..20])));
+    }
+
+    // Quote digest: BLAKE3 over all PCR values + nonce
+    let mut quote_input = String::new();
+    for pv in &pcr_values {
+        quote_input.push_str(&pv.as_string());
+    }
+    quote_input.push_str(&nonce);
+    let quote_digest = blake3::hash(quote_input.as_bytes());
+
+    // Signature over the quote digest (simulated via BLAKE3)
+    let sig_input = format!("tpm-sign:{}", hex_encode(quote_digest.as_bytes()));
+    let signature = blake3::hash(sig_input.as_bytes());
+
+    Ok(Value::Struct {
+        name: "TpmQuote".into(),
+        fields: vec![
+            ("nonce".into(), Value::String(nonce)),
+            ("pcr_values".into(), Value::Array(pcr_values)),
+            ("digest".into(), Value::String(hex_encode(quote_digest.as_bytes()))),
+            ("signature".into(), Value::String(hex_encode(signature.as_bytes()))),
+            ("firmware_version".into(), Value::String("2.0-simulated".into())),
+        ],
+    })
+}
+
+/// Tpm.seal(data, pcr_policy) → sealed data struct
+fn crypto_tpm_seal(args: &[Value]) -> StdlibResult {
+    let data = match args.first() {
+        Some(v) => v.as_string(),
+        None => return Err("Tpm.seal() requires (data, pcr_policy) arguments".into()),
+    };
+    let pcr_policy = match args.get(1) {
+        Some(v) => v.as_string(),
+        None => return Err("Tpm.seal() requires pcr_policy as second argument".into()),
+    };
+
+    // Seal: encrypt data with a key derived from PCR policy
+    let seal_key_input = format!("tpm-seal-key:{pcr_policy}");
+    let seal_key = blake3::hash(seal_key_input.as_bytes());
+
+    let sealed_input = format!("tpm-sealed:{}:{}", hex_encode(seal_key.as_bytes()), data);
+    let sealed = blake3::hash(sealed_input.as_bytes());
+
+    // Auth tag for integrity
+    let auth_input = format!("tpm-auth:{}:{}", hex_encode(sealed.as_bytes()), pcr_policy);
+    let auth_tag = blake3::hash(auth_input.as_bytes());
+
+    Ok(Value::Struct {
+        name: "TpmSealedData".into(),
+        fields: vec![
+            ("sealed_blob".into(), Value::String(hex_encode(sealed.as_bytes()))),
+            ("pcr_policy".into(), Value::String(pcr_policy)),
+            ("auth_tag".into(), Value::String(hex_encode(&auth_tag.as_bytes()[..16]))),
+            ("original_data".into(), Value::String(data)),
+        ],
+    })
+}
+
+/// Tpm.unseal(sealed, pcr_values) → plaintext data
+fn crypto_tpm_unseal(args: &[Value]) -> StdlibResult {
+    // First arg: TpmSealedData struct or sealed_blob string
+    let (sealed_blob, pcr_policy, original_data) = match args.first() {
+        Some(Value::Struct { name, fields }) if name == "TpmSealedData" => {
+            let blob = fields.iter().find(|(k, _)| k == "sealed_blob")
+                .map(|(_, v)| v.as_string()).unwrap_or_default();
+            let policy = fields.iter().find(|(k, _)| k == "pcr_policy")
+                .map(|(_, v)| v.as_string()).unwrap_or_default();
+            let orig = fields.iter().find(|(k, _)| k == "original_data")
+                .map(|(_, v)| v.as_string()).unwrap_or_default();
+            (blob, policy, orig)
+        }
+        _ => return Err("Tpm.unseal() requires a TpmSealedData struct as first argument".into()),
+    };
+
+    let pcr_values_str = match args.get(1) {
+        Some(v) => v.as_string(),
+        None => return Err("Tpm.unseal() requires pcr_values as second argument".into()),
+    };
+
+    // Verify PCR policy matches
+    // Re-derive seal key from provided pcr_values and check against sealed blob
+    let verify_key_input = format!("tpm-seal-key:{pcr_values_str}");
+    let verify_key = blake3::hash(verify_key_input.as_bytes());
+
+    let expected_sealed_input = format!("tpm-sealed:{}:{}", hex_encode(verify_key.as_bytes()), original_data);
+    let expected_sealed = blake3::hash(expected_sealed_input.as_bytes());
+
+    if hex_encode(expected_sealed.as_bytes()) == sealed_blob {
+        Ok(Value::String(original_data))
+    } else {
+        Err("Tpm.unseal() failed: PCR policy mismatch".into())
+    }
+}
+
+/// Tpm.extend(pcr_index, data) → updated PCR value
+fn crypto_tpm_extend(args: &[Value]) -> StdlibResult {
+    let pcr_index = match args.first() {
+        Some(Value::Int(n)) => *n,
+        Some(v) => v.as_string().parse::<i128>().unwrap_or(0),
+        None => return Err("Tpm.extend() requires (pcr_index, data) arguments".into()),
+    };
+    let data = match args.get(1) {
+        Some(v) => v.as_string(),
+        None => return Err("Tpm.extend() requires data as second argument".into()),
+    };
+
+    // PCR extend: new_pcr = BLAKE3(old_pcr || new_data)
+    // Simulate current PCR value
+    let current_pcr_input = format!("tpm-pcr-{pcr_index}:initial");
+    let current_pcr = blake3::hash(current_pcr_input.as_bytes());
+
+    // Extend
+    let extend_input = format!("{}{}", hex_encode(current_pcr.as_bytes()), data);
+    let new_pcr = blake3::hash(extend_input.as_bytes());
+
+    Ok(Value::Struct {
+        name: "TpmPcrValue".into(),
+        fields: vec![
+            ("pcr_index".into(), Value::Int(pcr_index)),
+            ("value".into(), Value::String(hex_encode(new_pcr.as_bytes()))),
+            ("previous".into(), Value::String(hex_encode(current_pcr.as_bytes()))),
+            ("extended_with".into(), Value::String(data)),
+        ],
+    })
+}
+
+// ---------------------------------------------------------------------------
+// FIDO2/Passkey authentication (simulated with ed25519-dalek)
+// ---------------------------------------------------------------------------
+
+/// Fido2.register(user_id, relying_party) → registration result
+fn crypto_fido2_register(args: &[Value]) -> StdlibResult {
+    let user_id = match args.first() {
+        Some(v) => v.as_string(),
+        None => return Err("Fido2.register() requires (user_id, relying_party) arguments".into()),
+    };
+    let relying_party = match args.get(1) {
+        Some(v) => v.as_string(),
+        None => return Err("Fido2.register() requires relying_party as second argument".into()),
+    };
+
+    // Generate credential_id from user+rp
+    let cred_input = format!("fido2-cred:{user_id}:{relying_party}");
+    let credential_id = blake3::hash(cred_input.as_bytes());
+
+    // Generate ed25519 keypair deterministically from credential_id
+    use ed25519_dalek::SigningKey;
+    let seed_hash = blake3::hash(format!("fido2-seed:{}", hex_encode(credential_id.as_bytes())).as_bytes());
+    let seed_bytes: [u8; 32] = seed_hash.as_bytes()[..32].try_into().unwrap();
+    let signing_key = SigningKey::from_bytes(&seed_bytes);
+    let verifying_key = signing_key.verifying_key();
+
+    Ok(Value::Struct {
+        name: "Fido2Registration".into(),
+        fields: vec![
+            ("credential_id".into(), Value::String(hex_encode(credential_id.as_bytes()))),
+            ("public_key".into(), Value::String(hex_encode(verifying_key.as_bytes()))),
+            ("user_id".into(), Value::String(user_id)),
+            ("relying_party".into(), Value::String(relying_party)),
+            ("attestation".into(), Value::String("packed".into())),
+            ("transport".into(), Value::String("internal".into())),
+        ],
+    })
+}
+
+/// Fido2.authenticate(credential_id, challenge) → auth result
+fn crypto_fido2_authenticate(args: &[Value]) -> StdlibResult {
+    let credential_id_hex = match args.first() {
+        Some(v) => v.as_string(),
+        None => return Err("Fido2.authenticate() requires (credential_id, challenge) arguments".into()),
+    };
+    let challenge = match args.get(1) {
+        Some(v) => v.as_string(),
+        None => return Err("Fido2.authenticate() requires challenge as second argument".into()),
+    };
+
+    // Re-derive the signing key from credential_id
+    use ed25519_dalek::{SigningKey, Signer};
+    let seed_hash = blake3::hash(format!("fido2-seed:{credential_id_hex}").as_bytes());
+    let seed_bytes: [u8; 32] = seed_hash.as_bytes()[..32].try_into().unwrap();
+    let signing_key = SigningKey::from_bytes(&seed_bytes);
+
+    // Sign the challenge
+    let signature = signing_key.sign(challenge.as_bytes());
+
+    Ok(Value::Struct {
+        name: "Fido2AuthResult".into(),
+        fields: vec![
+            ("credential_id".into(), Value::String(credential_id_hex)),
+            ("signature".into(), Value::String(hex_encode(&signature.to_bytes()))),
+            ("user_verified".into(), Value::Bool(true)),
+            ("challenge".into(), Value::String(challenge)),
+            ("counter".into(), Value::Int(1)),
+        ],
+    })
+}
+
+/// Fido2.verify(credential, challenge, signature) → bool
+fn crypto_fido2_verify(args: &[Value]) -> StdlibResult {
+    // credential is a Fido2Registration struct (or just the public_key hex)
+    let public_key_hex = match args.first() {
+        Some(Value::Struct { name, fields }) if name == "Fido2Registration" => {
+            fields.iter().find(|(k, _)| k == "public_key")
+                .map(|(_, v)| v.as_string())
+                .unwrap_or_default()
+        }
+        Some(v) => v.as_string(),
+        None => return Err("Fido2.verify() requires (credential, challenge, signature) arguments".into()),
+    };
+    let challenge = match args.get(1) {
+        Some(v) => v.as_string(),
+        None => return Err("Fido2.verify() requires challenge as second argument".into()),
+    };
+    let signature_hex = match args.get(2) {
+        Some(v) => v.as_string(),
+        None => return Err("Fido2.verify() requires signature as third argument".into()),
+    };
+
+    // Decode public key
+    use ed25519_dalek::{VerifyingKey, Signature, Verifier};
+    let pk_bytes = match hex_decode(&public_key_hex) {
+        Ok(b) => b,
+        Err(_) => return Ok(Value::Bool(false)),
+    };
+    if pk_bytes.len() != 32 {
+        return Ok(Value::Bool(false));
+    }
+    let pk_array: [u8; 32] = pk_bytes[..32].try_into().unwrap();
+    let verifying_key = match VerifyingKey::from_bytes(&pk_array) {
+        Ok(vk) => vk,
+        Err(_) => return Ok(Value::Bool(false)),
+    };
+
+    // Decode signature
+    let sig_bytes = match hex_decode(&signature_hex) {
+        Ok(b) => b,
+        Err(_) => return Ok(Value::Bool(false)),
+    };
+    if sig_bytes.len() != 64 {
+        return Ok(Value::Bool(false));
+    }
+    let sig_array: [u8; 64] = sig_bytes[..64].try_into().unwrap();
+    let signature = Signature::from_bytes(&sig_array);
+
+    let valid = verifying_key.verify(challenge.as_bytes(), &signature).is_ok();
+    Ok(Value::Bool(valid))
+}
+
+// ---------------------------------------------------------------------------
+// HSM/PKCS#11 expansion (Phase 43)
+// ---------------------------------------------------------------------------
+
+/// Hsm.generate_key(session_id, key_type, bits) → HsmKey
+fn crypto_hsm_generate_key(args: &[Value]) -> StdlibResult {
+    let session_id = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("Hsm.generate_key() requires (session_id, key_type?, bits?) arguments".into()),
+    };
+    let key_type = get_string_arg(args, 1).unwrap_or_else(|| "EC".into());
+    let bits = match args.get(2) {
+        Some(Value::Int(n)) => *n,
+        _ => 256,
+    };
+
+    // Deterministic key ID from session + type
+    let key_id_input = format!("hsm-genkey:{}:{}:{}", session_id, key_type, bits);
+    let key_id_hash = blake3::hash(key_id_input.as_bytes());
+    let key_id = format!("key-{}", hex_encode(&key_id_hash.as_bytes()[..8]));
+
+    // Generate key material
+    let key_material_input = format!("hsm-material:{}", key_id);
+    let key_material = blake3::hash(key_material_input.as_bytes());
+
+    Ok(Value::Struct {
+        name: "HsmKey".into(),
+        fields: vec![
+            ("id".into(), Value::String(key_id)),
+            ("label".into(), Value::String(format!("generated-{key_type}-{bits}"))),
+            ("type".into(), Value::String(key_type)),
+            ("bits".into(), Value::Int(bits)),
+            ("handle".into(), Value::String(hex_encode(&key_material.as_bytes()[..16]))),
+            ("extractable".into(), Value::Bool(false)),
+        ],
+    })
+}
+
+/// Hsm.import_key(session_id, key_data, key_type) → HsmKey
+fn crypto_hsm_import_key(args: &[Value]) -> StdlibResult {
+    let session_id = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("Hsm.import_key() requires (session_id, key_data, key_type?) arguments".into()),
+    };
+    let key_data = match args.get(1) {
+        Some(v) => v.as_string(),
+        None => return Err("Hsm.import_key() requires key_data as second argument".into()),
+    };
+    let key_type = get_string_arg(args, 2).unwrap_or_else(|| "AES".into());
+
+    let key_id_input = format!("hsm-import:{}:{}", session_id, key_data);
+    let key_id_hash = blake3::hash(key_id_input.as_bytes());
+    let key_id = format!("imported-{}", hex_encode(&key_id_hash.as_bytes()[..8]));
+
+    Ok(Value::Struct {
+        name: "HsmKey".into(),
+        fields: vec![
+            ("id".into(), Value::String(key_id)),
+            ("label".into(), Value::String(format!("imported-{key_type}"))),
+            ("type".into(), Value::String(key_type)),
+            ("bits".into(), Value::Int((key_data.len() as i128) * 4)), // hex chars * 4 = bits
+            ("imported".into(), Value::Bool(true)),
+        ],
+    })
+}
+
+/// Hsm.destroy_key(session_id, key_id) → bool
+fn crypto_hsm_destroy_key(args: &[Value]) -> StdlibResult {
+    let _session_id = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("Hsm.destroy_key() requires (session_id, key_id) arguments".into()),
+    };
+    let _key_id = match args.get(1) {
+        Some(v) => v.as_string(),
+        None => return Err("Hsm.destroy_key() requires key_id as second argument".into()),
+    };
+
+    // Simulated: always succeeds
+    Ok(Value::Bool(true))
+}
+
+/// Hsm.list_slots(session_id?) → array of slot structs
+fn crypto_hsm_list_slots(args: &[Value]) -> StdlibResult {
+    let _session_id = args.first().map(|v| v.as_string()).unwrap_or_default();
+
+    let slots = vec![
+        Value::Struct {
+            name: "HsmSlot".into(),
+            fields: vec![
+                ("id".into(), Value::Int(0)),
+                ("label".into(), Value::String("Main Slot".into())),
+                ("manufacturer".into(), Value::String("simulated-pkcs11".into())),
+                ("token_present".into(), Value::Bool(true)),
+                ("hardware".into(), Value::Bool(false)),
+            ],
+        },
+        Value::Struct {
+            name: "HsmSlot".into(),
+            fields: vec![
+                ("id".into(), Value::Int(1)),
+                ("label".into(), Value::String("Backup Slot".into())),
+                ("manufacturer".into(), Value::String("simulated-pkcs11".into())),
+                ("token_present".into(), Value::Bool(true)),
+                ("hardware".into(), Value::Bool(false)),
+            ],
+        },
+    ];
+
+    Ok(Value::Array(slots))
+}
+
+// ---------------------------------------------------------------------------
+// Enclave — TEE remote attestation (simulated)
+// ---------------------------------------------------------------------------
+
+/// Enclave.attest_remote(enclave_id, nonce) → attestation struct
+fn crypto_enclave_attest_remote(args: &[Value]) -> StdlibResult {
+    let enclave_id = match args.first() {
+        Some(v) => v.as_string(),
+        None => return Err("Enclave.attest_remote() requires (enclave_id, nonce) arguments".into()),
+    };
+    let nonce = match args.get(1) {
+        Some(v) => v.as_string(),
+        None => return Err("Enclave.attest_remote() requires nonce as second argument".into()),
+    };
+
+    // Generate report: BLAKE3 hash of enclave_id
+    let report_input = format!("enclave-report:{enclave_id}:{nonce}");
+    let report = blake3::hash(report_input.as_bytes());
+
+    // Signature over the report
+    let sig_input = format!("enclave-sig:{}", hex_encode(report.as_bytes()));
+    let signature = blake3::hash(sig_input.as_bytes());
+
+    // Measurement hash (mrenclave equivalent)
+    let measurement = blake3::hash(enclave_id.as_bytes());
+
+    // Timestamp
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i128;
+
+    Ok(Value::Struct {
+        name: "RemoteAttestation".into(),
+        fields: vec![
+            ("enclave_id".into(), Value::String(enclave_id)),
+            ("nonce".into(), Value::String(nonce)),
+            ("report".into(), Value::String(hex_encode(report.as_bytes()))),
+            ("signature".into(), Value::String(hex_encode(signature.as_bytes()))),
+            ("measurement".into(), Value::String(hex_encode(measurement.as_bytes()))),
+            ("timestamp".into(), Value::Int(timestamp)),
+            ("platform".into(), Value::String("sgx-simulated".into())),
+            ("verified".into(), Value::Bool(true)),
+        ],
+    })
+}
+
+// ---------------------------------------------------------------------------
+// SecureBoot — Secure boot chain verification (simulated)
+// ---------------------------------------------------------------------------
+
+/// SecureBoot.verify(firmware_hash, expected_hash) → bool
+fn crypto_secure_boot_verify(args: &[Value]) -> StdlibResult {
+    let firmware_hash = match args.first() {
+        Some(v) => v.as_string(),
+        None => return Err("SecureBoot.verify() requires (firmware_hash, expected_hash) arguments".into()),
+    };
+    let expected_hash = match args.get(1) {
+        Some(v) => v.as_string(),
+        None => return Err("SecureBoot.verify() requires expected_hash as second argument".into()),
+    };
+
+    // Constant-time comparison (simulated: string equality)
+    let valid = firmware_hash == expected_hash;
+    Ok(Value::Bool(valid))
+}
+
+/// SecureBoot.measure(component, hash) → measurement log entry
+fn crypto_secure_boot_measure(args: &[Value]) -> StdlibResult {
+    let component = match args.first() {
+        Some(v) => v.as_string(),
+        None => return Err("SecureBoot.measure() requires (component, hash) arguments".into()),
+    };
+    let hash = match args.get(1) {
+        Some(v) => v.as_string(),
+        None => return Err("SecureBoot.measure() requires hash as second argument".into()),
+    };
+
+    // Extend measurement chain
+    let extend_input = format!("secureboot-measure:{}:{}", component, hash);
+    let measurement = blake3::hash(extend_input.as_bytes());
+
+    let timestamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i128;
+
+    Ok(Value::Struct {
+        name: "BootMeasurement".into(),
+        fields: vec![
+            ("component".into(), Value::String(component)),
+            ("hash".into(), Value::String(hash)),
+            ("extended_hash".into(), Value::String(hex_encode(measurement.as_bytes()))),
+            ("timestamp".into(), Value::Int(timestamp)),
+            ("pcr_index".into(), Value::Int(0)),
+        ],
+    })
+}
+
+/// SecureBoot.status() → chain status struct
+fn crypto_secure_boot_status(args: &[Value]) -> StdlibResult {
+    let _ = args; // no args needed
+
+    // Simulate a healthy boot chain
+    let chain_hash_input = "secureboot-chain:uefi:bootloader:kernel:initrd";
+    let chain_hash = blake3::hash(chain_hash_input.as_bytes());
+
+    Ok(Value::Struct {
+        name: "BootChainStatus".into(),
+        fields: vec![
+            ("secure_boot_enabled".into(), Value::Bool(true)),
+            ("chain_valid".into(), Value::Bool(true)),
+            ("chain_hash".into(), Value::String(hex_encode(chain_hash.as_bytes()))),
+            ("components".into(), Value::Array(vec![
+                Value::String("uefi".into()),
+                Value::String("bootloader".into()),
+                Value::String("kernel".into()),
+                Value::String("initrd".into()),
+            ])),
+            ("uefi_version".into(), Value::String("2.10".into())),
+            ("measured_boot".into(), Value::Bool(true)),
+        ],
+    })
+}
+
+// ---------------------------------------------------------------------------
+// SideChannel — Side channel mitigation (simulated)
+// ---------------------------------------------------------------------------
+
+/// SideChannel.mitigate(strategy) → result struct
+fn crypto_side_channel_mitigate(args: &[Value]) -> StdlibResult {
+    let strategy = match args.first() {
+        Some(v) => v.as_string(),
+        None => return Err("SideChannel.mitigate() requires a strategy argument".into()),
+    };
+
+    let (description, effectiveness, overhead) = match strategy.as_str() {
+        "power_analysis" => (
+            "Constant-power execution with random delays and dummy operations",
+            "high",
+            15,
+        ),
+        "electromagnetic" => (
+            "EM shielding with randomized instruction ordering",
+            "medium",
+            10,
+        ),
+        "timing" => (
+            "Constant-time comparison with execution time normalization",
+            "high",
+            5,
+        ),
+        "cache" => (
+            "Cache line flushing with prefetch obfuscation and AES-NI usage",
+            "high",
+            8,
+        ),
+        _ => (
+            "Generic mitigation with randomized execution",
+            "low",
+            20,
+        ),
+    };
+
+    let mitigation_id_input = format!("side-channel-mit:{strategy}");
+    let mitigation_id = blake3::hash(mitigation_id_input.as_bytes());
+
+    Ok(Value::Struct {
+        name: "SideChannelMitigation".into(),
+        fields: vec![
+            ("strategy".into(), Value::String(strategy)),
+            ("description".into(), Value::String(description.into())),
+            ("effectiveness".into(), Value::String(effectiveness.into())),
+            ("overhead_percent".into(), Value::Int(overhead)),
+            ("mitigation_id".into(), Value::String(hex_encode(&mitigation_id.as_bytes()[..16]))),
+            ("active".into(), Value::Bool(true)),
+        ],
+    })
+}
+
+/// SideChannel.analyze(code_region) → risk assessment struct
+fn crypto_side_channel_analyze(args: &[Value]) -> StdlibResult {
+    let code_region = match args.first() {
+        Some(v) => v.as_string(),
+        None => return Err("SideChannel.analyze() requires a code_region argument".into()),
+    };
+
+    // Simulate risk analysis based on code region content
+    let has_branch = code_region.contains("if") || code_region.contains("match")
+        || code_region.contains("branch");
+    let has_memory = code_region.contains("array") || code_region.contains("lookup")
+        || code_region.contains("table") || code_region.contains("memory");
+    let has_crypto = code_region.contains("key") || code_region.contains("encrypt")
+        || code_region.contains("sign") || code_region.contains("crypto");
+
+    let mut risks = Vec::new();
+    let mut risk_level = "low";
+
+    if has_branch {
+        risks.push(Value::String("timing_via_branches".into()));
+        risk_level = "medium";
+    }
+    if has_memory {
+        risks.push(Value::String("cache_side_channel".into()));
+        risk_level = "high";
+    }
+    if has_crypto {
+        risks.push(Value::String("power_analysis_risk".into()));
+        if risk_level != "high" {
+            risk_level = "medium";
+        }
+    }
+    if risks.is_empty() {
+        risks.push(Value::String("none_detected".into()));
+    }
+
+    let mut recommendations = Vec::new();
+    if has_branch {
+        recommendations.push(Value::String("Use constant-time conditionals".into()));
+    }
+    if has_memory {
+        recommendations.push(Value::String("Use cache-oblivious data structures".into()));
+    }
+    if has_crypto {
+        recommendations.push(Value::String("Apply power analysis mitigations".into()));
+    }
+    if recommendations.is_empty() {
+        recommendations.push(Value::String("No mitigations needed".into()));
+    }
+
+    Ok(Value::Struct {
+        name: "SideChannelRiskAssessment".into(),
+        fields: vec![
+            ("code_region".into(), Value::String(code_region)),
+            ("risk_level".into(), Value::String(risk_level.into())),
+            ("risks".into(), Value::Array(risks)),
+            ("recommendations".into(), Value::Array(recommendations)),
+            ("analyzable".into(), Value::Bool(true)),
+        ],
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -6471,6 +7118,413 @@ mod tests {
                 assert!(!ct.is_empty(), "ciphertext should not be empty");
             }
             other => panic!("expected String, got {other:?}"),
+        }
+    }
+
+    // ══════════════════════════════════════════════════════════════════════
+    // Phase 43: Hardware Security & Identity tests
+    // ══════════════════════════════════════════════════════════════════════
+
+    #[test]
+    fn test_tpm_quote() {
+        let result = crypto_tpm_quote(&[Value::String("test-nonce-123".into())]).unwrap();
+        match &result {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "TpmQuote");
+                // Check nonce
+                let nonce = fields.iter().find(|(k, _)| k == "nonce").unwrap();
+                assert_eq!(nonce.1.as_string(), "test-nonce-123");
+                // Check PCR values array
+                let pcr_values = fields.iter().find(|(k, _)| k == "pcr_values").unwrap();
+                match &pcr_values.1 {
+                    Value::Array(arr) => assert_eq!(arr.len(), 8, "TPM should have 8 PCR values"),
+                    other => panic!("expected Array for pcr_values, got {other:?}"),
+                }
+                // Check digest is hex
+                let digest = fields.iter().find(|(k, _)| k == "digest").unwrap().1.as_string();
+                assert_eq!(digest.len(), 64, "digest should be 64 hex chars");
+                assert!(digest.chars().all(|c| c.is_ascii_hexdigit()));
+                // Check signature is hex
+                let sig = fields.iter().find(|(k, _)| k == "signature").unwrap().1.as_string();
+                assert_eq!(sig.len(), 64, "signature should be 64 hex chars");
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_tpm_seal_unseal() {
+        // Seal data
+        let sealed = crypto_tpm_seal(&[
+            Value::String("secret-data-42".into()),
+            Value::String("pcr-0,pcr-7".into()),
+        ]).unwrap();
+
+        match &sealed {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "TpmSealedData");
+                let blob = fields.iter().find(|(k, _)| k == "sealed_blob").unwrap().1.as_string();
+                assert_eq!(blob.len(), 64);
+                let policy = fields.iter().find(|(k, _)| k == "pcr_policy").unwrap().1.as_string();
+                assert_eq!(policy, "pcr-0,pcr-7");
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        }
+
+        // Unseal with correct PCR values (same policy)
+        let unsealed = crypto_tpm_unseal(&[
+            sealed.clone(),
+            Value::String("pcr-0,pcr-7".into()),
+        ]).unwrap();
+        assert_eq!(unsealed.as_string(), "secret-data-42");
+
+        // Unseal with wrong PCR values should fail
+        let bad_unseal = crypto_tpm_unseal(&[
+            sealed,
+            Value::String("pcr-0,pcr-1".into()),
+        ]);
+        assert!(bad_unseal.is_err(), "unseal with wrong PCR should fail");
+    }
+
+    #[test]
+    fn test_tpm_extend() {
+        let result = crypto_tpm_extend(&[
+            Value::Int(0),
+            Value::String("kernel-image-hash".into()),
+        ]).unwrap();
+        match &result {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "TpmPcrValue");
+                let idx = fields.iter().find(|(k, _)| k == "pcr_index").unwrap();
+                assert_eq!(idx.1.as_string(), "0");
+                let value = fields.iter().find(|(k, _)| k == "value").unwrap().1.as_string();
+                assert_eq!(value.len(), 64);
+                let prev = fields.iter().find(|(k, _)| k == "previous").unwrap().1.as_string();
+                assert_eq!(prev.len(), 64);
+                assert_ne!(value, prev, "extended PCR should differ from previous");
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_fido2_register_authenticate() {
+        // Register
+        let reg = crypto_fido2_register(&[
+            Value::String("user-alice".into()),
+            Value::String("example.com".into()),
+        ]).unwrap();
+
+        let (credential_id, public_key) = match &reg {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "Fido2Registration");
+                let cid = fields.iter().find(|(k, _)| k == "credential_id").unwrap().1.as_string();
+                let pk = fields.iter().find(|(k, _)| k == "public_key").unwrap().1.as_string();
+                assert_eq!(cid.len(), 64);
+                assert_eq!(pk.len(), 64);
+                let rp = fields.iter().find(|(k, _)| k == "relying_party").unwrap().1.as_string();
+                assert_eq!(rp, "example.com");
+                (cid, pk)
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        };
+
+        // Authenticate
+        let auth = crypto_fido2_authenticate(&[
+            Value::String(credential_id),
+            Value::String("challenge-xyz-789".into()),
+        ]).unwrap();
+
+        match &auth {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "Fido2AuthResult");
+                let verified = fields.iter().find(|(k, _)| k == "user_verified").unwrap();
+                match &verified.1 { Value::Bool(true) => {} other => panic!("expected Bool(true), got {other:?}") }
+                let sig = fields.iter().find(|(k, _)| k == "signature").unwrap().1.as_string();
+                assert_eq!(sig.len(), 128, "ed25519 signature should be 64 bytes = 128 hex");
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_fido2_verify() {
+        // Register to get a credential
+        let reg = crypto_fido2_register(&[
+            Value::String("user-bob".into()),
+            Value::String("example.org".into()),
+        ]).unwrap();
+
+        let credential_id = match &reg {
+            Value::Struct { fields, .. } => {
+                fields.iter().find(|(k, _)| k == "credential_id").unwrap().1.as_string()
+            }
+            _ => panic!("expected struct"),
+        };
+
+        let challenge = "verify-challenge-abc";
+
+        // Authenticate to get a signature
+        let auth = crypto_fido2_authenticate(&[
+            Value::String(credential_id),
+            Value::String(challenge.into()),
+        ]).unwrap();
+
+        let signature = match &auth {
+            Value::Struct { fields, .. } => {
+                fields.iter().find(|(k, _)| k == "signature").unwrap().1.as_string()
+            }
+            _ => panic!("expected struct"),
+        };
+
+        // Verify with the registration credential
+        let valid = crypto_fido2_verify(&[
+            reg,
+            Value::String(challenge.into()),
+            Value::String(signature),
+        ]).unwrap();
+        match valid { Value::Bool(true) => {} other => panic!("expected Bool(true), got {other:?}") }
+
+        // Verify with wrong challenge should fail
+        let invalid = crypto_fido2_verify(&[
+            crypto_fido2_register(&[
+                Value::String("user-bob".into()),
+                Value::String("example.org".into()),
+            ]).unwrap(),
+            Value::String("wrong-challenge".into()),
+            Value::String("00".repeat(64)),
+        ]).unwrap();
+        match invalid { Value::Bool(false) => {} other => panic!("expected Bool(false), got {other:?}") }
+    }
+
+    #[test]
+    fn test_hsm_generate_key() {
+        // First connect
+        let session = crypto_hsm_connect(&[Value::Int(0)]).unwrap();
+        let session_id = match &session {
+            Value::Struct { fields, .. } => {
+                fields.iter().find(|(k, _)| k == "session_id").unwrap().1.as_string()
+            }
+            _ => panic!("expected struct"),
+        };
+
+        let key = crypto_hsm_generate_key(&[
+            Value::String(session_id),
+            Value::String("RSA".into()),
+            Value::Int(2048),
+        ]).unwrap();
+
+        match &key {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "HsmKey");
+                let kt = fields.iter().find(|(k, _)| k == "type").unwrap().1.as_string();
+                assert_eq!(kt, "RSA");
+                let bits = fields.iter().find(|(k, _)| k == "bits").unwrap();
+                match &bits.1 { Value::Int(n) => assert_eq!(*n, 2048), other => panic!("expected Int, got {other:?}") }
+                let extractable = fields.iter().find(|(k, _)| k == "extractable").unwrap();
+                match &extractable.1 { Value::Bool(false) => {} other => panic!("expected Bool(false), got {other:?}") }
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_hsm_import_destroy_key() {
+        let key = crypto_hsm_import_key(&[
+            Value::String("session-abc".into()),
+            Value::String("deadbeef".repeat(8)),
+            Value::String("AES".into()),
+        ]).unwrap();
+
+        match &key {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "HsmKey");
+                let imported = fields.iter().find(|(k, _)| k == "imported").unwrap();
+                match &imported.1 { Value::Bool(true) => {} other => panic!("expected Bool(true), got {other:?}") }
+                let id = fields.iter().find(|(k, _)| k == "id").unwrap().1.as_string();
+                assert!(id.starts_with("imported-"));
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        }
+
+        // Destroy
+        let destroyed = crypto_hsm_destroy_key(&[
+            Value::String("session-abc".into()),
+            Value::String("imported-xyz".into()),
+        ]).unwrap();
+        match destroyed { Value::Bool(true) => {} other => panic!("expected Bool(true), got {other:?}") }
+    }
+
+    #[test]
+    fn test_hsm_list_slots() {
+        let slots = crypto_hsm_list_slots(&[]).unwrap();
+        match &slots {
+            Value::Array(arr) => {
+                assert_eq!(arr.len(), 2);
+                match &arr[0] {
+                    Value::Struct { name, fields } => {
+                        assert_eq!(name, "HsmSlot");
+                        assert!(fields.iter().any(|(k, _)| k == "label"));
+                        assert!(fields.iter().any(|(k, _)| k == "token_present"));
+                    }
+                    other => panic!("expected Struct, got {other:?}"),
+                }
+            }
+            other => panic!("expected Array, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_enclave_attest_remote() {
+        let result = crypto_enclave_attest_remote(&[
+            Value::String("my-enclave-001".into()),
+            Value::String("nonce-abc-123".into()),
+        ]).unwrap();
+
+        match &result {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "RemoteAttestation");
+                let eid = fields.iter().find(|(k, _)| k == "enclave_id").unwrap().1.as_string();
+                assert_eq!(eid, "my-enclave-001");
+                let nonce = fields.iter().find(|(k, _)| k == "nonce").unwrap().1.as_string();
+                assert_eq!(nonce, "nonce-abc-123");
+                let report = fields.iter().find(|(k, _)| k == "report").unwrap().1.as_string();
+                assert_eq!(report.len(), 64);
+                let sig = fields.iter().find(|(k, _)| k == "signature").unwrap().1.as_string();
+                assert_eq!(sig.len(), 64);
+                let measurement = fields.iter().find(|(k, _)| k == "measurement").unwrap().1.as_string();
+                assert_eq!(measurement.len(), 64);
+                let platform = fields.iter().find(|(k, _)| k == "platform").unwrap().1.as_string();
+                assert_eq!(platform, "sgx-simulated");
+                let verified = fields.iter().find(|(k, _)| k == "verified").unwrap();
+                match &verified.1 { Value::Bool(true) => {} other => panic!("expected Bool(true), got {other:?}") }
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_secure_boot_verify() {
+        let hash = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2";
+        // Same hash should verify
+        let result = crypto_secure_boot_verify(&[
+            Value::String(hash.into()),
+            Value::String(hash.into()),
+        ]).unwrap();
+        match result { Value::Bool(true) => {} other => panic!("expected Bool(true), got {other:?}") }
+
+        // Different hash should fail
+        let result = crypto_secure_boot_verify(&[
+            Value::String(hash.into()),
+            Value::String("0000000000000000000000000000000000000000000000000000000000000000".into()),
+        ]).unwrap();
+        match result { Value::Bool(false) => {} other => panic!("expected Bool(false), got {other:?}") }
+    }
+
+    #[test]
+    fn test_secure_boot_measure() {
+        let result = crypto_secure_boot_measure(&[
+            Value::String("bootloader".into()),
+            Value::String("abcdef1234567890".into()),
+        ]).unwrap();
+
+        match &result {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "BootMeasurement");
+                let comp = fields.iter().find(|(k, _)| k == "component").unwrap().1.as_string();
+                assert_eq!(comp, "bootloader");
+                let hash = fields.iter().find(|(k, _)| k == "hash").unwrap().1.as_string();
+                assert_eq!(hash, "abcdef1234567890");
+                let ext = fields.iter().find(|(k, _)| k == "extended_hash").unwrap().1.as_string();
+                assert_eq!(ext.len(), 64);
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_secure_boot_status() {
+        let result = crypto_secure_boot_status(&[]).unwrap();
+        match &result {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "BootChainStatus");
+                let enabled = fields.iter().find(|(k, _)| k == "secure_boot_enabled").unwrap();
+                match &enabled.1 { Value::Bool(true) => {} other => panic!("expected Bool(true), got {other:?}") }
+                let valid = fields.iter().find(|(k, _)| k == "chain_valid").unwrap();
+                match &valid.1 { Value::Bool(true) => {} other => panic!("expected Bool(true), got {other:?}") }
+                let components = fields.iter().find(|(k, _)| k == "components").unwrap();
+                match &components.1 {
+                    Value::Array(arr) => assert_eq!(arr.len(), 4),
+                    other => panic!("expected Array, got {other:?}"),
+                }
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_side_channel_mitigate() {
+        for strategy in &["power_analysis", "electromagnetic", "timing", "cache"] {
+            let result = crypto_side_channel_mitigate(&[
+                Value::String(strategy.to_string()),
+            ]).unwrap();
+            match &result {
+                Value::Struct { name, fields } => {
+                    assert_eq!(name, "SideChannelMitigation");
+                    let strat = fields.iter().find(|(k, _)| k == "strategy").unwrap().1.as_string();
+                    assert_eq!(strat, *strategy);
+                    let eff = fields.iter().find(|(k, _)| k == "effectiveness").unwrap().1.as_string();
+                    assert!(!eff.is_empty());
+                    let active = fields.iter().find(|(k, _)| k == "active").unwrap();
+                    match &active.1 { Value::Bool(true) => {} other => panic!("expected Bool(true), got {other:?}") }
+                }
+                other => panic!("expected Struct, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn test_side_channel_analyze() {
+        // Low risk
+        let result = crypto_side_channel_analyze(&[
+            Value::String("simple_addition".into()),
+        ]).unwrap();
+        match &result {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "SideChannelRiskAssessment");
+                let level = fields.iter().find(|(k, _)| k == "risk_level").unwrap().1.as_string();
+                assert_eq!(level, "low");
+            }
+            _ => panic!("expected struct"),
+        }
+
+        // High risk (memory/cache access)
+        let result = crypto_side_channel_analyze(&[
+            Value::String("lookup table array access".into()),
+        ]).unwrap();
+        match &result {
+            Value::Struct { fields, .. } => {
+                let level = fields.iter().find(|(k, _)| k == "risk_level").unwrap().1.as_string();
+                assert_eq!(level, "high");
+                let risks = fields.iter().find(|(k, _)| k == "risks").unwrap();
+                match &risks.1 {
+                    Value::Array(arr) => assert!(arr.iter().any(|v| v.as_string().contains("cache"))),
+                    other => panic!("expected Array, got {other:?}"),
+                }
+            }
+            _ => panic!("expected struct"),
+        }
+
+        // Medium risk (branches)
+        let result = crypto_side_channel_analyze(&[
+            Value::String("if key_bit == 1".into()),
+        ]).unwrap();
+        match &result {
+            Value::Struct { fields, .. } => {
+                let level = fields.iter().find(|(k, _)| k == "risk_level").unwrap().1.as_string();
+                assert!(level == "medium" || level == "high");
+            }
+            _ => panic!("expected struct"),
         }
     }
 }

@@ -1,10 +1,14 @@
-//! @sandbox annotation validation compiler pass.
+//! @sandbox and @sandboxed annotation validation compiler pass.
 //!
 //! Validates @sandbox annotations on functions:
 //! - E1100: unknown syscall in allow list
 //! - E1101: duplicate @sandbox on same function
 //! - W1100: @sandbox without deny_default: true (permissive)
 //! - W1101: non-sandboxed function calls sandboxed function
+//!
+//! Validates @sandboxed annotations (Phase 42: Container & Cloud Security):
+//! - E2500: @sandboxed function uses disallowed syscall (call to OS-level fn not in whitelist)
+//! - W2500: @sandboxed without syscall whitelist (no allow list specified)
 //!
 //! This is compile-time validation only. No runtime seccomp-bpf
 //! filter installation — that is deferred to codegen.
@@ -26,6 +30,19 @@ const VALID_SYSCALLS: &[&str] = &[
     "socket", "connect", "bind", "listen", "accept",
     "sendto", "recvfrom",
     "epoll_create1", "epoll_ctl", "epoll_wait",
+];
+
+// OS-level function names that map to syscalls — if called from @sandboxed
+// function body and not in the allow list, emit E2500
+const OS_CALL_NAMES: &[&str] = &[
+    "exec", "execve", "fork", "clone", "kill", "ptrace",
+    "mount", "umount", "chroot", "pivot_root",
+    "setuid", "setgid", "seteuid", "setegid",
+    "chmod", "chown", "unlink", "rmdir", "rename",
+    "socket", "bind", "listen", "connect", "accept",
+    "sendto", "recvfrom", "sendmsg", "recvmsg",
+    "mmap", "munmap", "mprotect", "mlock",
+    "ioctl", "sysctl", "reboot", "shutdown",
 ];
 
 // ── Pass ───────────────────────────────────────────────────────────────────
@@ -73,6 +90,19 @@ impl<'a> SandboxPass<'a> {
                 Item::Impl(imp) => {
                     for m in &imp.methods {
                         self.check_caller(m, &sandboxed, &all_fns);
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        // Phase 3: Validate @sandboxed annotations (Phase 42)
+        for item in &self.program.items {
+            match item {
+                Item::Fn(f) => self.validate_sandboxed_fn(f),
+                Item::Impl(imp) => {
+                    for m in &imp.methods {
+                        self.validate_sandboxed_fn(m);
                     }
                 }
                 _ => {}
@@ -161,6 +191,137 @@ impl<'a> SandboxPass<'a> {
                         expr.span,
                     );
                 }
+            }
+            _ => {}
+        }
+    }
+
+    // ── @sandboxed validation (Phase 42) ─────────────────────────────────
+
+    fn validate_sandboxed_fn(&mut self, f: &FnDecl) {
+        let sandboxed_anns: Vec<&Annotation> = f.annotations.iter()
+            .filter(|a| a.name == "sandboxed")
+            .collect();
+
+        if sandboxed_anns.is_empty() {
+            return;
+        }
+
+        for ann in &sandboxed_anns {
+            // Collect allowed syscalls from the annotation
+            let mut allowed_syscalls: HashSet<String> = HashSet::new();
+            let mut has_allow_list = false;
+
+            for arg in &ann.args {
+                if arg.name == "allow" || arg.name == "syscalls" {
+                    has_allow_list = true;
+                    self.collect_allowed_syscalls(&arg.value, &mut allowed_syscalls);
+                }
+            }
+
+            // W2500: @sandboxed without syscall whitelist
+            if !has_allow_list {
+                self.diags.warning(
+                    "W2500",
+                    format!(
+                        "@sandboxed on '{}' has no syscall whitelist — all OS calls implicitly blocked",
+                        f.name
+                    ),
+                    ann.span,
+                );
+            }
+
+            // E2500: Check function body for disallowed OS-level calls
+            self.check_body_for_disallowed_calls(&f.body.stmts, &f.name, &allowed_syscalls, ann.span);
+        }
+    }
+
+    fn collect_allowed_syscalls(&self, expr: &Expr, allowed: &mut HashSet<String>) {
+        match &expr.kind {
+            ExprKind::Array(items) => {
+                for item in items {
+                    if let ExprKind::DotIdent(name) = &item.kind {
+                        allowed.insert(name.clone());
+                    } else if let ExprKind::StringLit(s) = &item.kind {
+                        allowed.insert(s.clone());
+                    }
+                }
+            }
+            ExprKind::DotIdent(name) => {
+                allowed.insert(name.clone());
+            }
+            ExprKind::StringLit(s) => {
+                allowed.insert(s.clone());
+            }
+            _ => {}
+        }
+    }
+
+    fn check_body_for_disallowed_calls(
+        &mut self,
+        stmts: &[Stmt],
+        fn_name: &str,
+        allowed: &HashSet<String>,
+        fn_span: crate::lexer::Span,
+    ) {
+        for stmt in stmts {
+            self.check_stmt_for_disallowed(stmt, fn_name, allowed, fn_span);
+        }
+    }
+
+    fn check_stmt_for_disallowed(
+        &mut self,
+        stmt: &Stmt,
+        fn_name: &str,
+        allowed: &HashSet<String>,
+        fn_span: crate::lexer::Span,
+    ) {
+        match &stmt.kind {
+            StmtKind::Let { value, .. } | StmtKind::Var { value, .. } => {
+                self.walk_expr_for_disallowed(value, fn_name, allowed, fn_span);
+            }
+            StmtKind::LetDestructure { value, .. } => {
+                self.walk_expr_for_disallowed(value, fn_name, allowed, fn_span);
+            }
+            StmtKind::Expr { expr } => {
+                self.walk_expr_for_disallowed(expr, fn_name, allowed, fn_span);
+            }
+            StmtKind::Return(Some(expr)) => {
+                self.walk_expr_for_disallowed(expr, fn_name, allowed, fn_span);
+            }
+            _ => {}
+        }
+    }
+
+    fn walk_expr_for_disallowed(
+        &mut self,
+        expr: &Expr,
+        fn_name: &str,
+        allowed: &HashSet<String>,
+        fn_span: crate::lexer::Span,
+    ) {
+        match &expr.kind {
+            ExprKind::Call { callee, args, .. } => {
+                if let ExprKind::Ident(name) = &callee.kind {
+                    // Check if this is an OS-level call not in the allowed list
+                    if OS_CALL_NAMES.contains(&name.as_str()) && !allowed.contains(name.as_str()) {
+                        self.diags.error(
+                            "E2500",
+                            format!(
+                                "@sandboxed function '{}' uses disallowed syscall '{}' — add to allow list or remove call",
+                                fn_name, name
+                            ),
+                            expr.span,
+                        );
+                    }
+                }
+                // Walk args
+                for arg in args {
+                    self.walk_expr_for_disallowed(&arg.value, fn_name, allowed, fn_span);
+                }
+            }
+            ExprKind::Block(block) => {
+                self.check_body_for_disallowed_calls(&block.stmts, fn_name, allowed, fn_span);
             }
             _ => {}
         }
@@ -360,5 +521,72 @@ fn double_sandbox() {
             .collect();
         assert_eq!(errors.len(), 1);
         assert!(errors[0].msg.contains("duplicate"));
+    }
+
+    // ── Phase 42: @sandboxed tests ──────────────────────────────────────
+
+    #[test]
+    fn test_sandboxed_disallowed_syscall_e2500() {
+        let src = r#"
+@sandboxed(allow: [.read, .write])
+fn restricted_fn() {
+    exec("ls")
+}
+"#;
+        let diags = parse_and_check(src);
+        let errors: Vec<_> = diags.items.iter()
+            .filter(|d| d.code == "E2500")
+            .collect();
+        assert_eq!(errors.len(), 1, "exec is not in allow list");
+        assert!(errors[0].msg.contains("exec"));
+        assert!(errors[0].msg.contains("restricted_fn"));
+    }
+
+    #[test]
+    fn test_sandboxed_allowed_syscall_no_error() {
+        let src = r#"
+@sandboxed(allow: [.read, .write, .socket])
+fn network_fn() {
+    socket()
+}
+"#;
+        let diags = parse_and_check(src);
+        let errors: Vec<_> = diags.items.iter()
+            .filter(|d| d.code == "E2500")
+            .collect();
+        assert_eq!(errors.len(), 0, "socket is in allow list, no E2500");
+    }
+
+    #[test]
+    fn test_sandboxed_no_whitelist_w2500() {
+        let src = r#"
+@sandboxed()
+fn bare_sandboxed() {
+    let x = 1
+}
+"#;
+        let diags = parse_and_check(src);
+        let warnings: Vec<_> = diags.items.iter()
+            .filter(|d| d.code == "W2500")
+            .collect();
+        assert_eq!(warnings.len(), 1, "no syscall whitelist should warn");
+        assert!(warnings[0].msg.contains("no syscall whitelist"));
+    }
+
+    #[test]
+    fn test_sandboxed_multiple_disallowed_e2500() {
+        let src = r#"
+@sandboxed(allow: [.read])
+fn multi_bad() {
+    exec("cmd")
+    fork()
+    kill()
+}
+"#;
+        let diags = parse_and_check(src);
+        let errors: Vec<_> = diags.items.iter()
+            .filter(|d| d.code == "E2500")
+            .collect();
+        assert_eq!(errors.len(), 3, "exec, fork, kill all disallowed");
     }
 }
