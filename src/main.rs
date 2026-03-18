@@ -32,6 +32,7 @@ use nixe::nis2_pass::Nis2Pass;
 use nixe::safety_pass::SafetyPass;
 use nixe::sast_pass::SastPass;
 use nixe::detection_pass::DetectionPass;
+use nixe::otel_pass::OtelPass;
 use nixe::smt_export;
 
 #[derive(Parser)]
@@ -650,6 +651,9 @@ fn real_main() -> anyhow::Result<()> {
             // ── Phase 25: Detection Engineering Pass ─────────────────
             let detection_diags = DetectionPass::new(&program).check();
 
+            // ── Phase 26: Observability & Telemetry Pass ─────────────
+            let otel_diags = OtelPass::new(&program).check();
+
             // ── Collect all diagnostics ──────────────────────────────
             let mut all_diags = nixe::error::Diagnostics::new();
             for d in typeck_diags.items {
@@ -731,6 +735,9 @@ fn real_main() -> anyhow::Result<()> {
                 all_diags.push(d);
             }
             for d in detection_diags.items {
+                all_diags.push(d);
+            }
+            for d in otel_diags.items {
                 all_diags.push(d);
             }
 

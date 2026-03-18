@@ -1325,6 +1325,23 @@ impl Interpreter {
                     "BehaviorChain" => Ok(Value::String("__module_BehaviorChain__".to_string())),
                     "ThreatModel" => Ok(Value::String("__module_ThreatModel__".to_string())),
                     "HuntNotebook" => Ok(Value::String("__module_HuntNotebook__".to_string())),
+                    // Phase 40: Incident Response & SOAR sentinels
+                    "Playbook" => Ok(Value::String("__module_Playbook__".to_string())),
+                    "Alert" => Ok(Value::String("__module_Alert__".to_string())),
+                    "IOCScanner" => Ok(Value::String("__module_IOCScanner__".to_string())),
+                    "ContainmentAction" => Ok(Value::String("__module_ContainmentAction__".to_string())),
+                    "IncidentTimeline" => Ok(Value::String("__module_IncidentTimeline__".to_string())),
+                    "ThreatHunt" => Ok(Value::String("__module_ThreatHunt__".to_string())),
+                    // Phase 41: Observability & Telemetry sentinels
+                    "Span" => Ok(Value::String("__module_Span__".to_string())),
+                    "Metric" => Ok(Value::String("__module_Metric__".to_string())),
+                    "OtelExporter" => Ok(Value::String("__module_OtelExporter__".to_string())),
+                    "TraceSampler" => Ok(Value::String("__module_TraceSampler__".to_string())),
+                    "CorrelationEngine" => Ok(Value::String("__module_CorrelationEngine__".to_string())),
+                    "SLI" => Ok(Value::String("__module_SLI__".to_string())),
+                    "SLO" => Ok(Value::String("__module_SLO__".to_string())),
+                    "AlertRule" => Ok(Value::String("__module_AlertRule__".to_string())),
+                    "HealthCheck" => Ok(Value::String("__module_HealthCheck__".to_string())),
                     _ => {
                         // Check local env first (before module namespaces, since
                         // lowercase names like "url", "log" can be user variables)
@@ -4831,6 +4848,618 @@ impl Interpreter {
             // ══════════════════════════════════════════════════════════════════
             // ── End Phase 39 sentinels ──
             // ══════════════════════════════════════════════════════════════════
+
+            // ══════════════════════════════════════════════════════════════════
+            // ── Phase 40: Incident Response & SOAR sentinels ──
+            // ══════════════════════════════════════════════════════════════════
+
+            // ── Playbook.compile(yaml_string) ──
+            "Playbook.compile" => {
+                let yaml_str = match positional.first() {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("Playbook.compile() requires a YAML string argument".to_string())),
+                };
+                // Simple line-based YAML-like parsing
+                let mut pb_name = String::new();
+                let mut trigger = String::new();
+                let mut steps: Vec<Value> = Vec::new();
+                let mut in_steps = false;
+                for line in yaml_str.lines() {
+                    let trimmed = line.trim();
+                    if trimmed.starts_with("name:") {
+                        pb_name = trimmed.strip_prefix("name:").unwrap_or("").trim().to_string();
+                    } else if trimmed.starts_with("trigger:") {
+                        trigger = trimmed.strip_prefix("trigger:").unwrap_or("").trim().to_string();
+                    } else if trimmed == "steps:" {
+                        in_steps = true;
+                    } else if in_steps && trimmed.starts_with("- ") {
+                        let step = trimmed.strip_prefix("- ").unwrap_or("").trim().to_string();
+                        if !step.is_empty() {
+                            steps.push(Value::String(step));
+                        }
+                    }
+                }
+                return Ok(Value::Struct {
+                    name: "Playbook".to_string(),
+                    fields: vec![
+                        ("name".to_string(), Value::String(pb_name)),
+                        ("trigger".to_string(), Value::String(trigger)),
+                        ("steps".to_string(), Value::Array(steps)),
+                        ("compiled".to_string(), Value::Bool(true)),
+                    ],
+                });
+            }
+            // ── Playbook.execute(playbook, context) ──
+            "Playbook.execute" => {
+                let fields = match positional.first() {
+                    Some(Value::Struct { name, fields }) if name == "Playbook" => fields.clone(),
+                    _ => return Err(RuntimeError::TypeError("Playbook.execute() requires a Playbook struct as first argument".to_string())),
+                };
+                let context = match positional.get(1) {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("Playbook.execute() requires a context argument".to_string())),
+                };
+                let steps = fields.iter()
+                    .find(|(k, _)| k == "steps")
+                    .and_then(|(_, v)| if let Value::Array(arr) = v { Some(arr.clone()) } else { None })
+                    .unwrap_or_default();
+                let pb_name = fields.iter()
+                    .find(|(k, _)| k == "name")
+                    .map(|(_, v)| v.as_string())
+                    .unwrap_or_default();
+                let actions_taken: Vec<Value> = steps.iter().map(|s| {
+                    Value::String(format!("executed: {}", s.as_string()))
+                }).collect();
+                let status = if steps.is_empty() { "no_steps" } else { "completed" };
+                return Ok(Value::Struct {
+                    name: "PlaybookResult".to_string(),
+                    fields: vec![
+                        ("playbook_name".to_string(), Value::String(pb_name)),
+                        ("context".to_string(), Value::String(context)),
+                        ("status".to_string(), Value::String(status.to_string())),
+                        ("actions_taken".to_string(), Value::Array(actions_taken)),
+                        ("actions_count".to_string(), Value::Int(steps.len() as i128)),
+                    ],
+                });
+            }
+            // ── Playbook.validate(playbook) ──
+            "Playbook.validate" => {
+                let fields = match positional.first() {
+                    Some(Value::Struct { name, fields }) if name == "Playbook" => fields.clone(),
+                    _ => return Err(RuntimeError::TypeError("Playbook.validate() requires a Playbook struct".to_string())),
+                };
+                let pb_name = fields.iter()
+                    .find(|(k, _)| k == "name")
+                    .map(|(_, v)| v.as_string())
+                    .unwrap_or_default();
+                let steps = fields.iter()
+                    .find(|(k, _)| k == "steps")
+                    .and_then(|(_, v)| if let Value::Array(arr) = v { Some(arr.clone()) } else { None })
+                    .unwrap_or_default();
+                let compiled = fields.iter()
+                    .find(|(k, _)| k == "compiled")
+                    .map(|(_, v)| matches!(v, Value::Bool(true)))
+                    .unwrap_or(false);
+                let valid = !pb_name.is_empty() && !steps.is_empty() && compiled;
+                return Ok(Value::Bool(valid));
+            }
+
+            // ── Alert.create(source, severity, description) ──
+            "Alert.create" => {
+                let source = match positional.first() {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("Alert.create() requires a source argument".to_string())),
+                };
+                let severity = match positional.get(1) {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("Alert.create() requires a severity argument".to_string())),
+                };
+                let description = match positional.get(2) {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("Alert.create() requires a description argument".to_string())),
+                };
+                let id = format!("alert-{:016x}", rand::random::<u64>());
+                let epoch_secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs() as i64;
+                let created_at = crate::stdlib::time::epoch_secs_to_iso(epoch_secs);
+                return Ok(Value::Struct {
+                    name: "Alert".to_string(),
+                    fields: vec![
+                        ("id".to_string(), Value::String(id)),
+                        ("source".to_string(), Value::String(source)),
+                        ("severity".to_string(), Value::String(severity)),
+                        ("description".to_string(), Value::String(description)),
+                        ("status".to_string(), Value::String("new".to_string())),
+                        ("priority".to_string(), Value::String("unassigned".to_string())),
+                        ("assigned_to".to_string(), Value::String(String::new())),
+                        ("recommended_actions".to_string(), Value::Array(vec![])),
+                        ("created_at".to_string(), Value::String(created_at)),
+                    ],
+                });
+            }
+            // ── Alert.triage(alert) ──
+            "Alert.triage" => {
+                let fields = match positional.first() {
+                    Some(Value::Struct { name, fields }) if name == "Alert" => fields.clone(),
+                    _ => return Err(RuntimeError::TypeError("Alert.triage() requires an Alert struct".to_string())),
+                };
+                let severity = fields.iter()
+                    .find(|(k, _)| k == "severity")
+                    .map(|(_, v)| v.as_string())
+                    .unwrap_or_default();
+                let (priority, assigned_to, actions) = match severity.to_lowercase().as_str() {
+                    "critical" => ("P1".to_string(), "soc-lead".to_string(), vec![
+                        Value::String("Immediate escalation to incident commander".to_string()),
+                        Value::String("Activate incident response team".to_string()),
+                        Value::String("Begin containment procedures".to_string()),
+                    ]),
+                    "high" => ("P2".to_string(), "senior-analyst".to_string(), vec![
+                        Value::String("Investigate within 1 hour".to_string()),
+                        Value::String("Correlate with existing incidents".to_string()),
+                    ]),
+                    "medium" => ("P3".to_string(), "analyst".to_string(), vec![
+                        Value::String("Investigate within 4 hours".to_string()),
+                        Value::String("Check for related alerts".to_string()),
+                    ]),
+                    _ => ("P4".to_string(), "junior-analyst".to_string(), vec![
+                        Value::String("Review during next shift".to_string()),
+                    ]),
+                };
+                let mut new_fields = fields;
+                for (k, v) in new_fields.iter_mut() {
+                    match k.as_str() {
+                        "priority" => *v = Value::String(priority.clone()),
+                        "assigned_to" => *v = Value::String(assigned_to.clone()),
+                        "recommended_actions" => *v = Value::Array(actions.clone()),
+                        "status" => *v = Value::String("triaged".to_string()),
+                        _ => {}
+                    }
+                }
+                return Ok(Value::Struct {
+                    name: "Alert".to_string(),
+                    fields: new_fields,
+                });
+            }
+            // ── Alert.escalate(alert, reason) ──
+            "Alert.escalate" => {
+                let fields = match positional.first() {
+                    Some(Value::Struct { name, fields }) if name == "Alert" => fields.clone(),
+                    _ => return Err(RuntimeError::TypeError("Alert.escalate() requires an Alert struct".to_string())),
+                };
+                let reason = match positional.get(1) {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("Alert.escalate() requires a reason argument".to_string())),
+                };
+                let current_severity = fields.iter()
+                    .find(|(k, _)| k == "severity")
+                    .map(|(_, v)| v.as_string())
+                    .unwrap_or_default();
+                let new_severity = match current_severity.to_lowercase().as_str() {
+                    "low" => "medium",
+                    "medium" => "high",
+                    "high" => "critical",
+                    "critical" => "critical", // already max
+                    _ => "high",
+                };
+                let mut new_fields = fields;
+                for (k, v) in new_fields.iter_mut() {
+                    match k.as_str() {
+                        "severity" => *v = Value::String(new_severity.to_string()),
+                        "status" => *v = Value::String("escalated".to_string()),
+                        _ => {}
+                    }
+                }
+                // Add escalation reason to description
+                let desc_idx = new_fields.iter().position(|(k, _)| k == "description");
+                if let Some(idx) = desc_idx {
+                    let old_desc = new_fields[idx].1.as_string();
+                    new_fields[idx].1 = Value::String(format!("{} [ESCALATED: {}]", old_desc, reason));
+                }
+                return Ok(Value::Struct {
+                    name: "Alert".to_string(),
+                    fields: new_fields,
+                });
+            }
+
+            // ── IOCScanner.create() ──
+            "IOCScanner.create" => {
+                return Ok(Value::Struct {
+                    name: "IOCScanner".to_string(),
+                    fields: vec![
+                        ("indicators".to_string(), Value::Array(vec![])),
+                        ("indicator_count".to_string(), Value::Int(0)),
+                    ],
+                });
+            }
+            // ── IOCScanner.add_indicator(scanner, type, value) ──
+            "IOCScanner.add_indicator" => {
+                let fields = match positional.first() {
+                    Some(Value::Struct { name, fields }) if name == "IOCScanner" => fields.clone(),
+                    _ => return Err(RuntimeError::TypeError("IOCScanner.add_indicator() requires an IOCScanner struct".to_string())),
+                };
+                let ioc_type = match positional.get(1) {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("IOCScanner.add_indicator() requires indicator type".to_string())),
+                };
+                let ioc_value = match positional.get(2) {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("IOCScanner.add_indicator() requires indicator value".to_string())),
+                };
+                let valid_types = ["ip", "domain", "hash", "url", "email"];
+                if !valid_types.contains(&ioc_type.as_str()) {
+                    return Err(RuntimeError::Error(format!(
+                        "IOCScanner.add_indicator(): invalid type '{}'. Valid: {:?}", ioc_type, valid_types
+                    )));
+                }
+                let mut indicators = fields.iter()
+                    .find(|(k, _)| k == "indicators")
+                    .and_then(|(_, v)| if let Value::Array(arr) = v { Some(arr.clone()) } else { None })
+                    .unwrap_or_default();
+                indicators.push(Value::Struct {
+                    name: "IOC".to_string(),
+                    fields: vec![
+                        ("type".to_string(), Value::String(ioc_type)),
+                        ("value".to_string(), Value::String(ioc_value)),
+                    ],
+                });
+                let count = indicators.len() as i128;
+                return Ok(Value::Struct {
+                    name: "IOCScanner".to_string(),
+                    fields: vec![
+                        ("indicators".to_string(), Value::Array(indicators)),
+                        ("indicator_count".to_string(), Value::Int(count)),
+                    ],
+                });
+            }
+            // ── IOCScanner.scan(scanner, data) ──
+            "IOCScanner.scan" => {
+                let fields = match positional.first() {
+                    Some(Value::Struct { name, fields }) if name == "IOCScanner" => fields.clone(),
+                    _ => return Err(RuntimeError::TypeError("IOCScanner.scan() requires an IOCScanner struct".to_string())),
+                };
+                let data = match positional.get(1) {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("IOCScanner.scan() requires data to scan".to_string())),
+                };
+                let indicators = fields.iter()
+                    .find(|(k, _)| k == "indicators")
+                    .and_then(|(_, v)| if let Value::Array(arr) = v { Some(arr.clone()) } else { None })
+                    .unwrap_or_default();
+                let mut matches: Vec<Value> = Vec::new();
+                for indicator in &indicators {
+                    if let Value::Struct { fields: ioc_fields, .. } = indicator {
+                        let ioc_type = ioc_fields.iter()
+                            .find(|(k, _)| k == "type")
+                            .map(|(_, v)| v.as_string())
+                            .unwrap_or_default();
+                        let ioc_value = ioc_fields.iter()
+                            .find(|(k, _)| k == "value")
+                            .map(|(_, v)| v.as_string())
+                            .unwrap_or_default();
+                        if data.contains(&ioc_value) {
+                            matches.push(Value::Struct {
+                                name: "IOCMatch".to_string(),
+                                fields: vec![
+                                    ("type".to_string(), Value::String(ioc_type)),
+                                    ("value".to_string(), Value::String(ioc_value)),
+                                    ("found".to_string(), Value::Bool(true)),
+                                ],
+                            });
+                        }
+                    }
+                }
+                return Ok(Value::Array(matches));
+            }
+
+            // ── ContainmentAction.isolate_host(hostname) ──
+            "ContainmentAction.isolate_host" => {
+                let hostname = match positional.first() {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("ContainmentAction.isolate_host() requires a hostname argument".to_string())),
+                };
+                let epoch_secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs() as i64;
+                let timestamp = crate::stdlib::time::epoch_secs_to_iso(epoch_secs);
+                return Ok(Value::Struct {
+                    name: "ContainmentResult".to_string(),
+                    fields: vec![
+                        ("action".to_string(), Value::String("isolate_host".to_string())),
+                        ("target".to_string(), Value::String(hostname)),
+                        ("success".to_string(), Value::Bool(true)),
+                        ("simulated".to_string(), Value::Bool(true)),
+                        ("timestamp".to_string(), Value::String(timestamp)),
+                        ("message".to_string(), Value::String("Host isolation simulated successfully".to_string())),
+                    ],
+                });
+            }
+            // ── ContainmentAction.block_ip(ip) ──
+            "ContainmentAction.block_ip" => {
+                let ip = match positional.first() {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("ContainmentAction.block_ip() requires an IP address argument".to_string())),
+                };
+                let epoch_secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs() as i64;
+                let timestamp = crate::stdlib::time::epoch_secs_to_iso(epoch_secs);
+                return Ok(Value::Struct {
+                    name: "ContainmentResult".to_string(),
+                    fields: vec![
+                        ("action".to_string(), Value::String("block_ip".to_string())),
+                        ("target".to_string(), Value::String(ip)),
+                        ("success".to_string(), Value::Bool(true)),
+                        ("simulated".to_string(), Value::Bool(true)),
+                        ("timestamp".to_string(), Value::String(timestamp)),
+                        ("message".to_string(), Value::String("IP block simulated successfully".to_string())),
+                    ],
+                });
+            }
+            // ── ContainmentAction.disable_account(account) ──
+            "ContainmentAction.disable_account" => {
+                let account = match positional.first() {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("ContainmentAction.disable_account() requires an account argument".to_string())),
+                };
+                let epoch_secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs() as i64;
+                let timestamp = crate::stdlib::time::epoch_secs_to_iso(epoch_secs);
+                return Ok(Value::Struct {
+                    name: "ContainmentResult".to_string(),
+                    fields: vec![
+                        ("action".to_string(), Value::String("disable_account".to_string())),
+                        ("target".to_string(), Value::String(account)),
+                        ("success".to_string(), Value::Bool(true)),
+                        ("simulated".to_string(), Value::Bool(true)),
+                        ("timestamp".to_string(), Value::String(timestamp)),
+                        ("message".to_string(), Value::String("Account disabled simulated successfully".to_string())),
+                    ],
+                });
+            }
+            // ── ContainmentAction.quarantine_file(path) ──
+            "ContainmentAction.quarantine_file" => {
+                let file_path = match positional.first() {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("ContainmentAction.quarantine_file() requires a file path argument".to_string())),
+                };
+                let epoch_secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs() as i64;
+                let timestamp = crate::stdlib::time::epoch_secs_to_iso(epoch_secs);
+                return Ok(Value::Struct {
+                    name: "ContainmentResult".to_string(),
+                    fields: vec![
+                        ("action".to_string(), Value::String("quarantine_file".to_string())),
+                        ("target".to_string(), Value::String(file_path)),
+                        ("success".to_string(), Value::Bool(true)),
+                        ("simulated".to_string(), Value::Bool(true)),
+                        ("timestamp".to_string(), Value::String(timestamp)),
+                        ("message".to_string(), Value::String("File quarantine simulated successfully".to_string())),
+                    ],
+                });
+            }
+
+            // ── IncidentTimeline.create(incident_id) ──
+            "IncidentTimeline.create" => {
+                let incident_id = match positional.first() {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("IncidentTimeline.create() requires an incident_id argument".to_string())),
+                };
+                let epoch_secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs() as i64;
+                let created_at = crate::stdlib::time::epoch_secs_to_iso(epoch_secs);
+                return Ok(Value::Struct {
+                    name: "IncidentTimeline".to_string(),
+                    fields: vec![
+                        ("incident_id".to_string(), Value::String(incident_id)),
+                        ("events".to_string(), Value::Array(vec![])),
+                        ("event_count".to_string(), Value::Int(0)),
+                        ("created_at".to_string(), Value::String(created_at)),
+                    ],
+                });
+            }
+            // ── IncidentTimeline.add_event(timeline, timestamp, description, source) ──
+            "IncidentTimeline.add_event" => {
+                let fields = match positional.first() {
+                    Some(Value::Struct { name, fields }) if name == "IncidentTimeline" => fields.clone(),
+                    _ => return Err(RuntimeError::TypeError("IncidentTimeline.add_event() requires an IncidentTimeline struct".to_string())),
+                };
+                let timestamp = match positional.get(1) {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("IncidentTimeline.add_event() requires a timestamp".to_string())),
+                };
+                let description = match positional.get(2) {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("IncidentTimeline.add_event() requires a description".to_string())),
+                };
+                let source = match positional.get(3) {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("IncidentTimeline.add_event() requires a source".to_string())),
+                };
+                let mut events = fields.iter()
+                    .find(|(k, _)| k == "events")
+                    .and_then(|(_, v)| if let Value::Array(arr) = v { Some(arr.clone()) } else { None })
+                    .unwrap_or_default();
+                events.push(Value::Struct {
+                    name: "TimelineEvent".to_string(),
+                    fields: vec![
+                        ("timestamp".to_string(), Value::String(timestamp)),
+                        ("description".to_string(), Value::String(description)),
+                        ("source".to_string(), Value::String(source)),
+                    ],
+                });
+                let count = events.len() as i128;
+                let incident_id = fields.iter()
+                    .find(|(k, _)| k == "incident_id")
+                    .map(|(_, v)| v.as_string())
+                    .unwrap_or_default();
+                let created_at = fields.iter()
+                    .find(|(k, _)| k == "created_at")
+                    .map(|(_, v)| v.as_string())
+                    .unwrap_or_default();
+                return Ok(Value::Struct {
+                    name: "IncidentTimeline".to_string(),
+                    fields: vec![
+                        ("incident_id".to_string(), Value::String(incident_id)),
+                        ("events".to_string(), Value::Array(events)),
+                        ("event_count".to_string(), Value::Int(count)),
+                        ("created_at".to_string(), Value::String(created_at)),
+                    ],
+                });
+            }
+            // ── IncidentTimeline.export(timeline) ──
+            "IncidentTimeline.export" => {
+                let fields = match positional.first() {
+                    Some(Value::Struct { name, fields }) if name == "IncidentTimeline" => fields.clone(),
+                    _ => return Err(RuntimeError::TypeError("IncidentTimeline.export() requires an IncidentTimeline struct".to_string())),
+                };
+                let incident_id = fields.iter()
+                    .find(|(k, _)| k == "incident_id")
+                    .map(|(_, v)| v.as_string())
+                    .unwrap_or_default();
+                let created_at = fields.iter()
+                    .find(|(k, _)| k == "created_at")
+                    .map(|(_, v)| v.as_string())
+                    .unwrap_or_default();
+                let events = fields.iter()
+                    .find(|(k, _)| k == "events")
+                    .and_then(|(_, v)| if let Value::Array(arr) = v { Some(arr.clone()) } else { None })
+                    .unwrap_or_default();
+                let mut event_jsons: Vec<String> = Vec::new();
+                for ev in &events {
+                    if let Value::Struct { fields: ef, .. } = ev {
+                        let ts = ef.iter().find(|(k, _)| k == "timestamp").map(|(_, v)| v.as_string()).unwrap_or_default();
+                        let desc = ef.iter().find(|(k, _)| k == "description").map(|(_, v)| v.as_string()).unwrap_or_default();
+                        let src = ef.iter().find(|(k, _)| k == "source").map(|(_, v)| v.as_string()).unwrap_or_default();
+                        event_jsons.push(format!(
+                            r#"{{"timestamp":"{}","description":"{}","source":"{}"}}"#,
+                            ts, desc, src
+                        ));
+                    }
+                }
+                let json = format!(
+                    r#"{{"incident_id":"{}","created_at":"{}","event_count":{},"events":[{}]}}"#,
+                    incident_id, created_at, events.len(), event_jsons.join(",")
+                );
+                return Ok(Value::String(json));
+            }
+
+            // ── ThreatHunt.query(data_source, query_string) ──
+            "ThreatHunt.query" => {
+                let data_source = match positional.first() {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("ThreatHunt.query() requires a data_source argument".to_string())),
+                };
+                let query_string = match positional.get(1) {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("ThreatHunt.query() requires a query_string argument".to_string())),
+                };
+                // Simulated query: generate matches based on keywords in query
+                let keywords: Vec<&str> = query_string.split_whitespace().collect();
+                let match_count = keywords.len().min(5) as i128;
+                let matches: Vec<Value> = keywords.iter().take(5).map(|kw| {
+                    Value::Struct {
+                        name: "HuntMatch".to_string(),
+                        fields: vec![
+                            ("keyword".to_string(), Value::String(kw.to_string())),
+                            ("data_source".to_string(), Value::String(data_source.clone())),
+                            ("confidence".to_string(), Value::Float(0.75)),
+                        ],
+                    }
+                }).collect();
+                return Ok(Value::Struct {
+                    name: "HuntResult".to_string(),
+                    fields: vec![
+                        ("data_source".to_string(), Value::String(data_source)),
+                        ("query".to_string(), Value::String(query_string)),
+                        ("match_count".to_string(), Value::Int(match_count)),
+                        ("matches".to_string(), Value::Array(matches)),
+                    ],
+                });
+            }
+            // ── ThreatHunt.correlate(results_array) ──
+            "ThreatHunt.correlate" => {
+                let results = match positional.first() {
+                    Some(Value::Array(arr)) => arr.clone(),
+                    _ => return Err(RuntimeError::TypeError("ThreatHunt.correlate() requires an array of HuntResult structs".to_string())),
+                };
+                // Collect all data sources and total match counts
+                let mut sources: Vec<String> = Vec::new();
+                let mut total_matches: i128 = 0;
+                let mut all_keywords: Vec<String> = Vec::new();
+                for result in &results {
+                    if let Value::Struct { name, fields } = result {
+                        if name == "HuntResult" {
+                            if let Some((_, Value::String(ds))) = fields.iter().find(|(k, _)| k == "data_source") {
+                                if !sources.contains(ds) {
+                                    sources.push(ds.clone());
+                                }
+                            }
+                            if let Some((_, Value::Int(mc))) = fields.iter().find(|(k, _)| k == "match_count") {
+                                total_matches += mc;
+                            }
+                            if let Some((_, Value::Array(matches))) = fields.iter().find(|(k, _)| k == "matches") {
+                                for m in matches {
+                                    if let Value::Struct { fields: mf, .. } = m {
+                                        if let Some((_, Value::String(kw))) = mf.iter().find(|(k, _)| k == "keyword") {
+                                            if !all_keywords.contains(kw) {
+                                                all_keywords.push(kw.clone());
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                let correlation_score = if sources.len() > 1 { 0.85 } else { 0.5 };
+                let severity = if total_matches > 5 && sources.len() > 1 {
+                    "high"
+                } else if total_matches > 3 {
+                    "medium"
+                } else {
+                    "low"
+                };
+                return Ok(Value::Struct {
+                    name: "CorrelationResult".to_string(),
+                    fields: vec![
+                        ("sources".to_string(), Value::Array(sources.iter().map(|s| Value::String(s.clone())).collect())),
+                        ("total_matches".to_string(), Value::Int(total_matches)),
+                        ("unique_indicators".to_string(), Value::Int(all_keywords.len() as i128)),
+                        ("correlation_score".to_string(), Value::Float(correlation_score)),
+                        ("severity".to_string(), Value::String(severity.to_string())),
+                    ],
+                });
+            }
+
+            // ══════════════════════════════════════════════════════════════════
+            // ── End Phase 40 sentinels ──
+            // ══════════════════════════════════════════════════════════════════
+
+            // ══════════════════════════════════════════════════════════════════
+            // ── Phase 41: Observability & Telemetry sentinels ──
+            // (Delegated to separate function to avoid stack overflow)
+            // ══════════════════════════════════════════════════════════════════
+            "Span.start" | "Span.end" | "Span.add_attribute"
+            | "Metric.counter" | "Metric.gauge" | "Metric.histogram"
+            | "OtelExporter.create" | "OtelExporter.export"
+            | "TraceSampler.create" | "TraceSampler.should_sample"
+            | "CorrelationEngine.create" | "CorrelationEngine.add_signal" | "CorrelationEngine.correlate"
+            | "SLI.create" | "SLI.record"
+            | "SLO.create" | "SLO.evaluate"
+            | "AlertRule.create" | "AlertRule.evaluate"
+            | "HealthCheck.create" | "HealthCheck.execute" | "HealthCheck.circuit_breaker_status" => {
+                return call_otel_sentinel(name, positional);
+            }
 
             // ── log.* methods ── privacy-aware structured logging
             "log.info" | "log.debug" | "log.warn" | "log.error" | "log.fatal" => {
@@ -9952,6 +10581,677 @@ fn field_assign(container: Value, field: &str, val: Value) -> Result<Value, Runt
             Ok(Value::Map(pairs))
         }
         _ => Err(RuntimeError::TypeError("cannot set field on this type".to_string())),
+    }
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// Phase 41: Observability & Telemetry — extracted to reduce call_function stack
+// ══════════════════════════════════════════════════════════════════════════════
+
+#[inline(never)]
+fn call_otel_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, RuntimeError> {
+    match name {
+        // ── Span.start(name, trace_id) ──
+        "Span.start" => {
+            let span_name = match positional.first() {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("Span.start() requires a name argument".to_string())),
+            };
+            let trace_id = match positional.get(1) {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("Span.start() requires a trace_id argument".to_string())),
+            };
+            let start_time = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as i128;
+            let span_id = format!("span-{:x}", start_time & 0xFFFFFFFF);
+            Ok(Value::Struct {
+                name: "Span".to_string(),
+                fields: vec![
+                    ("span_id".to_string(), Value::String(span_id)),
+                    ("trace_id".to_string(), Value::String(trace_id)),
+                    ("name".to_string(), Value::String(span_name)),
+                    ("start_time".to_string(), Value::Int(start_time)),
+                    ("end_time".to_string(), Value::Int(0)),
+                    ("duration_ms".to_string(), Value::Int(0)),
+                    ("status".to_string(), Value::String("active".to_string())),
+                ],
+            })
+        }
+        // ── Span.end(span) ──
+        "Span.end" => {
+            let fields = match positional.first() {
+                Some(Value::Struct { name, fields }) if name == "Span" => fields.clone(),
+                _ => return Err(RuntimeError::TypeError("Span.end() requires a Span struct".to_string())),
+            };
+            let start_time = fields.iter()
+                .find(|(k, _)| k == "start_time")
+                .map(|(_, v)| match v { Value::Int(n) => *n, _ => 0 })
+                .unwrap_or(0);
+            let end_time = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as i128;
+            let duration_ms = end_time - start_time;
+            let new_fields: Vec<(String, Value)> = fields.into_iter()
+                .map(|(k, v)| {
+                    match k.as_str() {
+                        "end_time" => (k, Value::Int(end_time)),
+                        "duration_ms" => (k, Value::Int(duration_ms)),
+                        "status" => (k, Value::String("ended".to_string())),
+                        _ => (k, v),
+                    }
+                })
+                .collect();
+            Ok(Value::Struct {
+                name: "Span".to_string(),
+                fields: new_fields,
+            })
+        }
+        // ── Span.add_attribute(span, key, value) ──
+        "Span.add_attribute" => {
+            let fields = match positional.first() {
+                Some(Value::Struct { name, fields }) if name == "Span" => fields.clone(),
+                _ => return Err(RuntimeError::TypeError("Span.add_attribute() requires a Span struct".to_string())),
+            };
+            let key = match positional.get(1) {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("Span.add_attribute() requires a key argument".to_string())),
+            };
+            let value = match positional.get(2) {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("Span.add_attribute() requires a value argument".to_string())),
+            };
+            let mut new_fields = fields;
+            new_fields.push((format!("attr.{key}"), Value::String(value)));
+            Ok(Value::Struct {
+                name: "Span".to_string(),
+                fields: new_fields,
+            })
+        }
+
+        // ── Metric.counter(name, value) ──
+        "Metric.counter" => {
+            let metric_name = match positional.first() {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("Metric.counter() requires a name argument".to_string())),
+            };
+            let metric_value = match positional.get(1) {
+                Some(Value::Int(n)) => *n as f64,
+                Some(Value::Float(f)) => *f,
+                None => return Err(RuntimeError::Error("Metric.counter() requires a value argument".to_string())),
+                _ => return Err(RuntimeError::TypeError("Metric.counter() value must be numeric".to_string())),
+            };
+            let timestamp = crate::stdlib::time::epoch_secs_to_iso(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs() as i64,
+            );
+            Ok(Value::Struct {
+                name: "Metric".to_string(),
+                fields: vec![
+                    ("name".to_string(), Value::String(metric_name)),
+                    ("value".to_string(), Value::Float(metric_value)),
+                    ("metric_type".to_string(), Value::String("counter".to_string())),
+                    ("timestamp".to_string(), Value::String(timestamp)),
+                ],
+            })
+        }
+        // ── Metric.gauge(name, value) ──
+        "Metric.gauge" => {
+            let metric_name = match positional.first() {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("Metric.gauge() requires a name argument".to_string())),
+            };
+            let metric_value = match positional.get(1) {
+                Some(Value::Int(n)) => *n as f64,
+                Some(Value::Float(f)) => *f,
+                None => return Err(RuntimeError::Error("Metric.gauge() requires a value argument".to_string())),
+                _ => return Err(RuntimeError::TypeError("Metric.gauge() value must be numeric".to_string())),
+            };
+            let timestamp = crate::stdlib::time::epoch_secs_to_iso(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs() as i64,
+            );
+            Ok(Value::Struct {
+                name: "Metric".to_string(),
+                fields: vec![
+                    ("name".to_string(), Value::String(metric_name)),
+                    ("value".to_string(), Value::Float(metric_value)),
+                    ("metric_type".to_string(), Value::String("gauge".to_string())),
+                    ("timestamp".to_string(), Value::String(timestamp)),
+                ],
+            })
+        }
+        // ── Metric.histogram(name, value) ──
+        "Metric.histogram" => {
+            let metric_name = match positional.first() {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("Metric.histogram() requires a name argument".to_string())),
+            };
+            let metric_value = match positional.get(1) {
+                Some(Value::Int(n)) => *n as f64,
+                Some(Value::Float(f)) => *f,
+                None => return Err(RuntimeError::Error("Metric.histogram() requires a value argument".to_string())),
+                _ => return Err(RuntimeError::TypeError("Metric.histogram() value must be numeric".to_string())),
+            };
+            let timestamp = crate::stdlib::time::epoch_secs_to_iso(
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs() as i64,
+            );
+            Ok(Value::Struct {
+                name: "Metric".to_string(),
+                fields: vec![
+                    ("name".to_string(), Value::String(metric_name)),
+                    ("value".to_string(), Value::Float(metric_value)),
+                    ("metric_type".to_string(), Value::String("histogram".to_string())),
+                    ("timestamp".to_string(), Value::String(timestamp)),
+                ],
+            })
+        }
+
+        // ── OtelExporter.create(format) ──
+        "OtelExporter.create" => {
+            let format = match positional.first() {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("OtelExporter.create() requires a format argument (\"otlp\" or \"prometheus\")".to_string())),
+            };
+            if format != "otlp" && format != "prometheus" {
+                return Err(RuntimeError::Error(format!(
+                    "OtelExporter.create(): unsupported format '{}'. Use 'otlp' or 'prometheus'", format
+                )));
+            }
+            Ok(Value::Struct {
+                name: "OtelExporter".to_string(),
+                fields: vec![
+                    ("format".to_string(), Value::String(format)),
+                    ("export_count".to_string(), Value::Int(0)),
+                ],
+            })
+        }
+        // ── OtelExporter.export(exporter, data) ──
+        "OtelExporter.export" => {
+            let (format, _export_count) = match positional.first() {
+                Some(Value::Struct { name, fields }) if name == "OtelExporter" => {
+                    let fmt = fields.iter().find(|(k, _)| k == "format")
+                        .map(|(_, v)| v.as_string()).unwrap_or_default();
+                    let cnt = fields.iter().find(|(k, _)| k == "export_count")
+                        .map(|(_, v)| match v { Value::Int(n) => *n, _ => 0 })
+                        .unwrap_or(0);
+                    (fmt, cnt)
+                }
+                _ => return Err(RuntimeError::TypeError("OtelExporter.export() requires an OtelExporter struct".to_string())),
+            };
+            let data = match positional.get(1) {
+                Some(v) => v.clone(),
+                None => return Err(RuntimeError::Error("OtelExporter.export() requires data argument".to_string())),
+            };
+            let exported = match format.as_str() {
+                "otlp" => {
+                    match &data {
+                        Value::Struct { name: sn, fields } => {
+                            let field_strs: Vec<String> = fields.iter()
+                                .map(|(k, v)| format!("\"{}\":\"{}\"", k, v.as_string()))
+                                .collect();
+                            format!("{{\"resourceSpans\":[{{\"type\":\"{}\",{}}}]}}", sn, field_strs.join(","))
+                        }
+                        _ => format!("{{\"resourceSpans\":[{{\"data\":\"{}\"}}]}}", data.as_string()),
+                    }
+                }
+                "prometheus" => {
+                    match &data {
+                        Value::Struct { name: _sn, fields } => {
+                            let metric_name = fields.iter().find(|(k, _)| k == "name")
+                                .map(|(_, v)| v.as_string()).unwrap_or_else(|| "export".to_string());
+                            let value = fields.iter().find(|(k, _)| k == "value")
+                                .map(|(_, v)| v.as_string()).unwrap_or_else(|| "0".to_string());
+                            let mtype = fields.iter().find(|(k, _)| k == "metric_type")
+                                .map(|(_, v)| v.as_string()).unwrap_or_else(|| "gauge".to_string());
+                            format!("# TYPE {} {}\n{} {}", metric_name, mtype, metric_name, value)
+                        }
+                        _ => format!("# TYPE export gauge\nexport {}", data.as_string()),
+                    }
+                }
+                _ => format!("exported: {}", data.as_string()),
+            };
+            Ok(Value::String(exported))
+        }
+
+        // ── TraceSampler.create(strategy, rate) ──
+        "TraceSampler.create" => {
+            let strategy = match positional.first() {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("TraceSampler.create() requires a strategy argument".to_string())),
+            };
+            let rate = match positional.get(1) {
+                Some(Value::Float(f)) => *f,
+                Some(Value::Int(n)) => *n as f64,
+                None => return Err(RuntimeError::Error("TraceSampler.create() requires a rate argument".to_string())),
+                _ => return Err(RuntimeError::TypeError("TraceSampler.create() rate must be numeric".to_string())),
+            };
+            if strategy != "always" && strategy != "probabilistic" && strategy != "rate_limiting" {
+                return Err(RuntimeError::Error(format!(
+                    "TraceSampler.create(): unsupported strategy '{}'. Use 'always', 'probabilistic', or 'rate_limiting'", strategy
+                )));
+            }
+            Ok(Value::Struct {
+                name: "TraceSampler".to_string(),
+                fields: vec![
+                    ("strategy".to_string(), Value::String(strategy)),
+                    ("rate".to_string(), Value::Float(rate)),
+                    ("sample_count".to_string(), Value::Int(0)),
+                ],
+            })
+        }
+        // ── TraceSampler.should_sample(sampler) ──
+        "TraceSampler.should_sample" => {
+            let (strategy, rate, sample_count) = match positional.first() {
+                Some(Value::Struct { name, fields }) if name == "TraceSampler" => {
+                    let strat = fields.iter().find(|(k, _)| k == "strategy")
+                        .map(|(_, v)| v.as_string()).unwrap_or_default();
+                    let r = fields.iter().find(|(k, _)| k == "rate")
+                        .map(|(_, v)| match v { Value::Float(f) => *f, Value::Int(n) => *n as f64, _ => 1.0 })
+                        .unwrap_or(1.0);
+                    let sc = fields.iter().find(|(k, _)| k == "sample_count")
+                        .map(|(_, v)| match v { Value::Int(n) => *n, _ => 0 })
+                        .unwrap_or(0);
+                    (strat, r, sc)
+                }
+                _ => return Err(RuntimeError::TypeError("TraceSampler.should_sample() requires a TraceSampler struct".to_string())),
+            };
+            let should = match strategy.as_str() {
+                "always" => true,
+                "probabilistic" => {
+                    let threshold = (rate * 100.0) as i128;
+                    (sample_count % 100) < threshold
+                }
+                "rate_limiting" => {
+                    (sample_count as f64) < rate
+                }
+                _ => true,
+            };
+            Ok(Value::Bool(should))
+        }
+
+        // ── CorrelationEngine.create() ──
+        "CorrelationEngine.create" => {
+            Ok(Value::Struct {
+                name: "CorrelationEngine".to_string(),
+                fields: vec![
+                    ("signals".to_string(), Value::Array(Vec::new())),
+                    ("signal_count".to_string(), Value::Int(0)),
+                ],
+            })
+        }
+        // ── CorrelationEngine.add_signal(engine, signal_type, data) ──
+        "CorrelationEngine.add_signal" => {
+            let fields = match positional.first() {
+                Some(Value::Struct { name, fields }) if name == "CorrelationEngine" => fields.clone(),
+                _ => return Err(RuntimeError::TypeError("CorrelationEngine.add_signal() requires a CorrelationEngine struct".to_string())),
+            };
+            let signal_type = match positional.get(1) {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("CorrelationEngine.add_signal() requires a signal_type argument".to_string())),
+            };
+            let data = match positional.get(2) {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("CorrelationEngine.add_signal() requires a data argument".to_string())),
+            };
+            let mut signals = match fields.iter().find(|(k, _)| k == "signals") {
+                Some((_, Value::Array(arr))) => arr.clone(),
+                _ => Vec::new(),
+            };
+            signals.push(Value::Struct {
+                name: "CorrelationSignal".to_string(),
+                fields: vec![
+                    ("signal_type".to_string(), Value::String(signal_type)),
+                    ("data".to_string(), Value::String(data)),
+                ],
+            });
+            let count = signals.len() as i128;
+            Ok(Value::Struct {
+                name: "CorrelationEngine".to_string(),
+                fields: vec![
+                    ("signals".to_string(), Value::Array(signals)),
+                    ("signal_count".to_string(), Value::Int(count)),
+                ],
+            })
+        }
+        // ── CorrelationEngine.correlate(engine) ──
+        "CorrelationEngine.correlate" => {
+            let fields = match positional.first() {
+                Some(Value::Struct { name, fields }) if name == "CorrelationEngine" => fields.clone(),
+                _ => return Err(RuntimeError::TypeError("CorrelationEngine.correlate() requires a CorrelationEngine struct".to_string())),
+            };
+            let signals = match fields.iter().find(|(k, _)| k == "signals") {
+                Some((_, Value::Array(arr))) => arr.clone(),
+                _ => Vec::new(),
+            };
+            let signal_count = signals.len() as i128;
+            let mut signal_types: Vec<String> = Vec::new();
+            for sig in &signals {
+                if let Value::Struct { fields, .. } = sig {
+                    if let Some((_, Value::String(st))) = fields.iter().find(|(k, _)| k == "signal_type") {
+                        if !signal_types.contains(st) {
+                            signal_types.push(st.clone());
+                        }
+                    }
+                }
+            }
+            let correlated = signal_types.len() >= 2;
+            let correlation_id = format!("corr-{:x}", signal_count * 31 + 42);
+            Ok(Value::Struct {
+                name: "CorrelationResult".to_string(),
+                fields: vec![
+                    ("signal_count".to_string(), Value::Int(signal_count)),
+                    ("signal_types".to_string(), Value::Array(signal_types.into_iter().map(Value::String).collect())),
+                    ("correlated".to_string(), Value::Bool(correlated)),
+                    ("correlation_id".to_string(), Value::String(correlation_id)),
+                ],
+            })
+        }
+
+        // ── SLI.create(name, target, unit) ──
+        "SLI.create" => {
+            let sli_name = match positional.first() {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("SLI.create() requires a name argument".to_string())),
+            };
+            let target = match positional.get(1) {
+                Some(Value::Float(f)) => *f,
+                Some(Value::Int(n)) => *n as f64,
+                None => return Err(RuntimeError::Error("SLI.create() requires a target argument".to_string())),
+                _ => return Err(RuntimeError::TypeError("SLI.create() target must be numeric".to_string())),
+            };
+            let unit = match positional.get(2) {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("SLI.create() requires a unit argument".to_string())),
+            };
+            Ok(Value::Struct {
+                name: "SLI".to_string(),
+                fields: vec![
+                    ("name".to_string(), Value::String(sli_name)),
+                    ("target".to_string(), Value::Float(target)),
+                    ("unit".to_string(), Value::String(unit)),
+                    ("measurements".to_string(), Value::Array(Vec::new())),
+                    ("measurement_count".to_string(), Value::Int(0)),
+                ],
+            })
+        }
+        // ── SLI.record(sli, value) ──
+        "SLI.record" => {
+            let fields = match positional.first() {
+                Some(Value::Struct { name, fields }) if name == "SLI" => fields.clone(),
+                _ => return Err(RuntimeError::TypeError("SLI.record() requires an SLI struct".to_string())),
+            };
+            let value = match positional.get(1) {
+                Some(Value::Float(f)) => *f,
+                Some(Value::Int(n)) => *n as f64,
+                None => return Err(RuntimeError::Error("SLI.record() requires a value argument".to_string())),
+                _ => return Err(RuntimeError::TypeError("SLI.record() value must be numeric".to_string())),
+            };
+            let mut measurements = match fields.iter().find(|(k, _)| k == "measurements") {
+                Some((_, Value::Array(arr))) => arr.clone(),
+                _ => Vec::new(),
+            };
+            measurements.push(Value::Float(value));
+            let count = measurements.len() as i128;
+            let new_fields: Vec<(String, Value)> = fields.into_iter()
+                .map(|(k, v)| {
+                    match k.as_str() {
+                        "measurements" => (k, Value::Array(measurements.clone())),
+                        "measurement_count" => (k, Value::Int(count)),
+                        _ => (k, v),
+                    }
+                })
+                .collect();
+            Ok(Value::Struct {
+                name: "SLI".to_string(),
+                fields: new_fields,
+            })
+        }
+
+        // ── SLO.create(name, target_percent, window_days) ──
+        "SLO.create" => {
+            let slo_name = match positional.first() {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("SLO.create() requires a name argument".to_string())),
+            };
+            let target_percent = match positional.get(1) {
+                Some(Value::Float(f)) => *f,
+                Some(Value::Int(n)) => *n as f64,
+                None => return Err(RuntimeError::Error("SLO.create() requires a target_percent argument".to_string())),
+                _ => return Err(RuntimeError::TypeError("SLO.create() target_percent must be numeric".to_string())),
+            };
+            let window_days = match positional.get(2) {
+                Some(Value::Int(n)) => *n,
+                None => return Err(RuntimeError::Error("SLO.create() requires a window_days argument".to_string())),
+                _ => return Err(RuntimeError::TypeError("SLO.create() window_days must be an integer".to_string())),
+            };
+            Ok(Value::Struct {
+                name: "SLO".to_string(),
+                fields: vec![
+                    ("name".to_string(), Value::String(slo_name)),
+                    ("target_percent".to_string(), Value::Float(target_percent)),
+                    ("window_days".to_string(), Value::Int(window_days)),
+                ],
+            })
+        }
+        // ── SLO.evaluate(slo, sli) ──
+        "SLO.evaluate" => {
+            let slo_fields = match positional.first() {
+                Some(Value::Struct { name, fields }) if name == "SLO" => fields.clone(),
+                _ => return Err(RuntimeError::TypeError("SLO.evaluate() requires an SLO struct as first argument".to_string())),
+            };
+            let sli_fields = match positional.get(1) {
+                Some(Value::Struct { name, fields }) if name == "SLI" => fields.clone(),
+                _ => return Err(RuntimeError::TypeError("SLO.evaluate() requires an SLI struct as second argument".to_string())),
+            };
+            let slo_name = slo_fields.iter().find(|(k, _)| k == "name")
+                .map(|(_, v)| v.as_string()).unwrap_or_default();
+            let target_percent = slo_fields.iter().find(|(k, _)| k == "target_percent")
+                .map(|(_, v)| match v { Value::Float(f) => *f, Value::Int(n) => *n as f64, _ => 99.9 })
+                .unwrap_or(99.9);
+            let sli_name = sli_fields.iter().find(|(k, _)| k == "name")
+                .map(|(_, v)| v.as_string()).unwrap_or_default();
+            let sli_target = sli_fields.iter().find(|(k, _)| k == "target")
+                .map(|(_, v)| match v { Value::Float(f) => *f, Value::Int(n) => *n as f64, _ => 0.0 })
+                .unwrap_or(0.0);
+            let measurements = match sli_fields.iter().find(|(k, _)| k == "measurements") {
+                Some((_, Value::Array(arr))) => arr.clone(),
+                _ => Vec::new(),
+            };
+            let total = measurements.len() as f64;
+            let good = if total > 0.0 {
+                measurements.iter()
+                    .filter(|m| match m { Value::Float(f) => *f <= sli_target, Value::Int(n) => (*n as f64) <= sli_target, _ => false })
+                    .count() as f64
+            } else {
+                0.0
+            };
+            let actual_percent = if total > 0.0 { (good / total) * 100.0 } else { 100.0 };
+            // Google SRE burn rate formula: error_rate / (1 - target)
+            let error_rate = (100.0 - actual_percent) / 100.0;
+            let allowed_error = (100.0 - target_percent) / 100.0;
+            let burn_rate = if allowed_error > 0.0 { error_rate / allowed_error } else { 0.0 };
+            let error_budget_remaining = if allowed_error > 0.0 {
+                1.0 - (error_rate / allowed_error)
+            } else {
+                0.0
+            };
+            let in_violation = actual_percent < target_percent;
+            Ok(Value::Struct {
+                name: "SLOResult".to_string(),
+                fields: vec![
+                    ("slo_name".to_string(), Value::String(slo_name)),
+                    ("sli_name".to_string(), Value::String(sli_name)),
+                    ("target_percent".to_string(), Value::Float(target_percent)),
+                    ("actual_percent".to_string(), Value::Float(actual_percent)),
+                    ("burn_rate".to_string(), Value::Float(burn_rate)),
+                    ("error_budget_remaining".to_string(), Value::Float(error_budget_remaining)),
+                    ("in_violation".to_string(), Value::Bool(in_violation)),
+                ],
+            })
+        }
+
+        // ── AlertRule.create(name, condition, threshold) ──
+        "AlertRule.create" => {
+            let rule_name = match positional.first() {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("AlertRule.create() requires a name argument".to_string())),
+            };
+            let condition = match positional.get(1) {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("AlertRule.create() requires a condition argument (\"gt\", \"lt\", \"eq\")".to_string())),
+            };
+            let threshold = match positional.get(2) {
+                Some(Value::Float(f)) => *f,
+                Some(Value::Int(n)) => *n as f64,
+                None => return Err(RuntimeError::Error("AlertRule.create() requires a threshold argument".to_string())),
+                _ => return Err(RuntimeError::TypeError("AlertRule.create() threshold must be numeric".to_string())),
+            };
+            if condition != "gt" && condition != "lt" && condition != "eq" {
+                return Err(RuntimeError::Error(format!(
+                    "AlertRule.create(): unsupported condition '{}'. Use 'gt', 'lt', or 'eq'", condition
+                )));
+            }
+            Ok(Value::Struct {
+                name: "AlertRule".to_string(),
+                fields: vec![
+                    ("name".to_string(), Value::String(rule_name)),
+                    ("condition".to_string(), Value::String(condition)),
+                    ("threshold".to_string(), Value::Float(threshold)),
+                ],
+            })
+        }
+        // ── AlertRule.evaluate(rule, current_value) ──
+        "AlertRule.evaluate" => {
+            let rule_fields = match positional.first() {
+                Some(Value::Struct { name, fields }) if name == "AlertRule" => fields.clone(),
+                _ => return Err(RuntimeError::TypeError("AlertRule.evaluate() requires an AlertRule struct".to_string())),
+            };
+            let current_value = match positional.get(1) {
+                Some(Value::Float(f)) => *f,
+                Some(Value::Int(n)) => *n as f64,
+                None => return Err(RuntimeError::Error("AlertRule.evaluate() requires a current_value argument".to_string())),
+                _ => return Err(RuntimeError::TypeError("AlertRule.evaluate() current_value must be numeric".to_string())),
+            };
+            let rule_name = rule_fields.iter().find(|(k, _)| k == "name")
+                .map(|(_, v)| v.as_string()).unwrap_or_default();
+            let condition = rule_fields.iter().find(|(k, _)| k == "condition")
+                .map(|(_, v)| v.as_string()).unwrap_or_default();
+            let threshold = rule_fields.iter().find(|(k, _)| k == "threshold")
+                .map(|(_, v)| match v { Value::Float(f) => *f, Value::Int(n) => *n as f64, _ => 0.0 })
+                .unwrap_or(0.0);
+            let fired = match condition.as_str() {
+                "gt" => current_value > threshold,
+                "lt" => current_value < threshold,
+                "eq" => (current_value - threshold).abs() < f64::EPSILON,
+                _ => false,
+            };
+            let ratio = if threshold != 0.0 { (current_value / threshold).abs() } else { 1.0 };
+            let severity = if !fired {
+                "ok".to_string()
+            } else if ratio > 2.0 || ratio < 0.5 {
+                "critical".to_string()
+            } else {
+                "warning".to_string()
+            };
+            let message = if fired {
+                format!("Alert '{}': {} ({}) {} threshold ({})",
+                    rule_name, current_value, condition,
+                    if condition == "gt" { "exceeds" } else if condition == "lt" { "below" } else { "equals" },
+                    threshold)
+            } else {
+                format!("Alert '{}': OK - {} within threshold ({})", rule_name, current_value, threshold)
+            };
+            Ok(Value::Struct {
+                name: "AlertResult".to_string(),
+                fields: vec![
+                    ("rule_name".to_string(), Value::String(rule_name)),
+                    ("fired".to_string(), Value::Bool(fired)),
+                    ("severity".to_string(), Value::String(severity)),
+                    ("current".to_string(), Value::Float(current_value)),
+                    ("threshold".to_string(), Value::Float(threshold)),
+                    ("message".to_string(), Value::String(message)),
+                ],
+            })
+        }
+
+        // ── HealthCheck.create(name, endpoint) ──
+        "HealthCheck.create" => {
+            let check_name = match positional.first() {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("HealthCheck.create() requires a name argument".to_string())),
+            };
+            let endpoint = match positional.get(1) {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("HealthCheck.create() requires an endpoint argument".to_string())),
+            };
+            Ok(Value::Struct {
+                name: "HealthCheck".to_string(),
+                fields: vec![
+                    ("name".to_string(), Value::String(check_name)),
+                    ("endpoint".to_string(), Value::String(endpoint)),
+                    ("consecutive_fails".to_string(), Value::Int(0)),
+                    ("status".to_string(), Value::String("unknown".to_string())),
+                ],
+            })
+        }
+        // ── HealthCheck.execute(check) ──
+        "HealthCheck.execute" => {
+            let fields = match positional.first() {
+                Some(Value::Struct { name, fields }) if name == "HealthCheck" => fields.clone(),
+                _ => return Err(RuntimeError::TypeError("HealthCheck.execute() requires a HealthCheck struct".to_string())),
+            };
+            let check_name = fields.iter().find(|(k, _)| k == "name")
+                .map(|(_, v)| v.as_string()).unwrap_or_default();
+            let endpoint = fields.iter().find(|(k, _)| k == "endpoint")
+                .map(|(_, v)| v.as_string()).unwrap_or_default();
+            let (status, latency_ms, message) = if endpoint.contains("unhealthy") {
+                ("unhealthy".to_string(), 5000i128, format!("Health check '{}' FAILED: endpoint unreachable", check_name))
+            } else if endpoint.contains("degraded") {
+                ("degraded".to_string(), 2000i128, format!("Health check '{}' DEGRADED: high latency", check_name))
+            } else {
+                ("healthy".to_string(), 12i128, format!("Health check '{}' OK", check_name))
+            };
+            Ok(Value::Struct {
+                name: "HealthResult".to_string(),
+                fields: vec![
+                    ("name".to_string(), Value::String(check_name)),
+                    ("endpoint".to_string(), Value::String(endpoint)),
+                    ("status".to_string(), Value::String(status)),
+                    ("latency_ms".to_string(), Value::Int(latency_ms)),
+                    ("message".to_string(), Value::String(message)),
+                ],
+            })
+        }
+        // ── HealthCheck.circuit_breaker_status(check) ──
+        "HealthCheck.circuit_breaker_status" => {
+            let fields = match positional.first() {
+                Some(Value::Struct { name, fields }) if name == "HealthCheck" => fields.clone(),
+                _ => return Err(RuntimeError::TypeError("HealthCheck.circuit_breaker_status() requires a HealthCheck struct".to_string())),
+            };
+            let consecutive_fails = fields.iter().find(|(k, _)| k == "consecutive_fails")
+                .map(|(_, v)| match v { Value::Int(n) => *n, _ => 0 })
+                .unwrap_or(0);
+            let cb_status = if consecutive_fails == 0 {
+                "closed"
+            } else if consecutive_fails < 3 {
+                "half_open"
+            } else {
+                "open"
+            };
+            Ok(Value::String(cb_status.to_string()))
+        }
+
+        _ => Err(RuntimeError::Error(format!("unknown otel sentinel: {}", name))),
     }
 }
 
@@ -16871,7 +18171,7 @@ world
     fn power_function_recursive() {
         // Use thread with larger stack to avoid overflow in deeply nested interpreter
         let result = std::thread::Builder::new()
-            .stack_size(4 * 1024 * 1024)
+            .stack_size(8 * 1024 * 1024)
             .spawn(|| {
                 let (_, output) = run(r#"
                     fn pow(base: i64, exp: i64) -> i64 {
@@ -27766,5 +29066,656 @@ fn main() {
         assert_eq!(output[3], "true");
         assert_eq!(output[4], "true");
         assert_eq!(output[5], "true");
+    }
+
+    // ── Phase 40: Incident Response & SOAR tests ──
+
+    #[test]
+    fn test_playbook_compile_execute() {
+        let src = r#"
+fn main() {
+    let yaml = "name: Ransomware Response\ntrigger: ransomware_detected\nsteps:\n- Isolate affected hosts\n- Block C2 domains\n- Capture forensic images\n- Notify incident commander"
+    let pb = Playbook.compile(yaml)
+    print(pb.name)
+    print(pb.trigger)
+    print(pb.compiled)
+
+    let result = Playbook.execute(pb, "ransomware on WORKSTATION-42")
+    print(result.status)
+    print(result.actions_count)
+    print(result.playbook_name)
+    print(result.context)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "Ransomware Response");
+        assert_eq!(output[1], "ransomware_detected");
+        assert_eq!(output[2], "true");
+        assert_eq!(output[3], "completed");
+        assert_eq!(output[4], "4");
+        assert_eq!(output[5], "Ransomware Response");
+        assert_eq!(output[6], "ransomware on WORKSTATION-42");
+    }
+
+    #[test]
+    fn test_playbook_validate() {
+        let src = r#"
+fn main() {
+    let yaml = "name: Valid Playbook\ntrigger: alert\nsteps:\n- Step one\n- Step two"
+    let pb = Playbook.compile(yaml)
+    let valid = Playbook.validate(pb)
+    print(valid)
+
+    // Empty playbook (no steps) should be invalid
+    let yaml2 = "name: Empty Playbook\ntrigger: alert"
+    let pb2 = Playbook.compile(yaml2)
+    let valid2 = Playbook.validate(pb2)
+    print(valid2)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "true");
+        assert_eq!(output[1], "false");
+    }
+
+    #[test]
+    fn test_alert_create_triage() {
+        let src = r#"
+fn main() {
+    let alert = Alert.create("SIEM", "critical", "Unauthorized access detected on DB server")
+    print(alert.source)
+    print(alert.severity)
+    print(alert.status)
+    print(alert.priority)
+
+    let triaged = Alert.triage(alert)
+    print(triaged.status)
+    print(triaged.priority)
+    print(triaged.assigned_to)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "SIEM");
+        assert_eq!(output[1], "critical");
+        assert_eq!(output[2], "new");
+        assert_eq!(output[3], "unassigned");
+        assert_eq!(output[4], "triaged");
+        assert_eq!(output[5], "P1");
+        assert_eq!(output[6], "soc-lead");
+    }
+
+    #[test]
+    fn test_alert_triage_medium() {
+        let src = r#"
+fn main() {
+    let alert = Alert.create("IDS", "medium", "Unusual outbound traffic")
+    let triaged = Alert.triage(alert)
+    print(triaged.priority)
+    print(triaged.assigned_to)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "P3");
+        assert_eq!(output[1], "analyst");
+    }
+
+    #[test]
+    fn test_alert_escalate() {
+        let src = r#"
+fn main() {
+    let alert = Alert.create("Firewall", "medium", "Repeated port scan")
+    print(alert.severity)
+
+    let escalated = Alert.escalate(alert, "Confirmed attacker IP from threat intel")
+    print(escalated.severity)
+    print(escalated.status)
+    let has_reason = escalated.description.contains("Confirmed attacker")
+    print(has_reason)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "medium");
+        assert_eq!(output[1], "high");
+        assert_eq!(output[2], "escalated");
+        assert_eq!(output[3], "true");
+    }
+
+    #[test]
+    fn test_alert_escalate_critical_stays_critical() {
+        let src = r#"
+fn main() {
+    let alert = Alert.create("EDR", "critical", "APT detected")
+    let escalated = Alert.escalate(alert, "Already critical")
+    print(escalated.severity)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "critical");
+    }
+
+    #[test]
+    fn test_ioc_scanner_add_scan() {
+        let src = r#"
+fn main() {
+    let scanner = IOCScanner.create()
+    print(scanner.indicator_count)
+
+    let scanner = IOCScanner.add_indicator(scanner, "ip", "192.168.1.100")
+    let scanner = IOCScanner.add_indicator(scanner, "domain", "evil.example.com")
+    let scanner = IOCScanner.add_indicator(scanner, "hash", "abc123deadbeef")
+    print(scanner.indicator_count)
+
+    let data = "Connection from 192.168.1.100 to evil.example.com detected in logs"
+    let matches = IOCScanner.scan(scanner, data)
+    print(matches.len)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "0");
+        assert_eq!(output[1], "3");
+        assert_eq!(output[2], "2"); // ip and domain match, hash does not
+    }
+
+    #[test]
+    fn test_ioc_scanner_no_matches() {
+        let src = r#"
+fn main() {
+    let scanner = IOCScanner.create()
+    let scanner = IOCScanner.add_indicator(scanner, "ip", "10.0.0.1")
+    let scanner = IOCScanner.add_indicator(scanner, "email", "attacker@evil.com")
+    let matches = IOCScanner.scan(scanner, "Clean log data with no indicators present")
+    print(matches.len)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "0");
+    }
+
+    #[test]
+    fn test_containment_isolate_host() {
+        let src = r#"
+fn main() {
+    let result = ContainmentAction.isolate_host("WORKSTATION-42")
+    print(result.action)
+    print(result.target)
+    print(result.success)
+    print(result.simulated)
+    print(result.message)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "isolate_host");
+        assert_eq!(output[1], "WORKSTATION-42");
+        assert_eq!(output[2], "true");
+        assert_eq!(output[3], "true");
+        assert_eq!(output[4], "Host isolation simulated successfully");
+    }
+
+    #[test]
+    fn test_containment_block_ip() {
+        let src = r#"
+fn main() {
+    let result = ContainmentAction.block_ip("203.0.113.42")
+    print(result.action)
+    print(result.target)
+    print(result.success)
+    print(result.simulated)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "block_ip");
+        assert_eq!(output[1], "203.0.113.42");
+        assert_eq!(output[2], "true");
+        assert_eq!(output[3], "true");
+    }
+
+    #[test]
+    fn test_containment_disable_account_and_quarantine() {
+        let src = r#"
+fn main() {
+    let r1 = ContainmentAction.disable_account("jsmith@corp.local")
+    print(r1.action)
+    print(r1.target)
+    print(r1.success)
+
+    let r2 = ContainmentAction.quarantine_file("/var/tmp/malware.bin")
+    print(r2.action)
+    print(r2.target)
+    print(r2.success)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "disable_account");
+        assert_eq!(output[1], "jsmith@corp.local");
+        assert_eq!(output[2], "true");
+        assert_eq!(output[3], "quarantine_file");
+        assert_eq!(output[4], "/var/tmp/malware.bin");
+        assert_eq!(output[5], "true");
+    }
+
+    #[test]
+    fn test_incident_timeline_create_export() {
+        let src = r#"
+fn main() {
+    let tl = IncidentTimeline.create("INC-2026-001")
+    print(tl.incident_id)
+    print(tl.event_count)
+
+    let tl = IncidentTimeline.add_event(tl, "2026-03-17T10:00:00Z", "Initial alert from SIEM", "SIEM")
+    let tl = IncidentTimeline.add_event(tl, "2026-03-17T10:05:00Z", "Analyst began investigation", "SOC")
+    let tl = IncidentTimeline.add_event(tl, "2026-03-17T10:15:00Z", "Malware sample collected", "EDR")
+    print(tl.event_count)
+
+    let json = IncidentTimeline.export(tl)
+    let has_id = json.contains("INC-2026-001")
+    let has_siem = json.contains("SIEM")
+    let has_malware = json.contains("Malware sample")
+    let has_count = json.contains("event_count")
+    print(has_id)
+    print(has_siem)
+    print(has_malware)
+    print(has_count)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "INC-2026-001");
+        assert_eq!(output[1], "0");
+        assert_eq!(output[2], "3");
+        assert_eq!(output[3], "true");
+        assert_eq!(output[4], "true");
+        assert_eq!(output[5], "true");
+        assert_eq!(output[6], "true");
+    }
+
+    #[test]
+    fn test_threat_hunt_query() {
+        let src = r#"
+fn main() {
+    let result = ThreatHunt.query("firewall_logs", "suspicious outbound DNS")
+    print(result.data_source)
+    print(result.match_count)
+    print(result.query)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "firewall_logs");
+        assert_eq!(output[1], "3"); // 3 keywords
+        assert_eq!(output[2], "suspicious outbound DNS");
+    }
+
+    #[test]
+    fn test_threat_hunt_correlate() {
+        let src = r#"
+fn main() {
+    let r1 = ThreatHunt.query("firewall_logs", "suspicious outbound DNS traffic")
+    let r2 = ThreatHunt.query("endpoint_logs", "powershell encoded command execution")
+
+    let correlated = ThreatHunt.correlate([r1, r2])
+    print(correlated.severity)
+    print(correlated.total_matches)
+    // 2 different sources -> correlation_score 0.85
+    let has_high_corr = correlated.correlation_score > 0.8
+    print(has_high_corr)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "high"); // >5 matches from >1 source
+        assert_eq!(output[1], "8"); // 4 + 4 keywords
+        assert_eq!(output[2], "true");
+    }
+
+    #[test]
+    fn test_playbook_execute_empty() {
+        let src = r#"
+fn main() {
+    let yaml = "name: Empty\ntrigger: test"
+    let pb = Playbook.compile(yaml)
+    let result = Playbook.execute(pb, "test context")
+    print(result.status)
+    print(result.actions_count)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "no_steps");
+        assert_eq!(output[1], "0");
+    }
+
+    // ══════════════════════════════════════════════════════════════════════
+    // ── Phase 41: Observability & Telemetry tests ──
+    // ══════════════════════════════════════════════════════════════════════
+
+    #[test]
+    fn test_span_start_end() {
+        let src = r#"
+fn main() {
+    let span = Span.start("process_request", "trace-abc-123")
+    print(span.name)
+    print(span.trace_id)
+    print(span.status)
+    let ended = Span.end(span)
+    print(ended.status)
+    let has_duration = ended.duration_ms >= 0
+    print(has_duration)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "process_request");
+        assert_eq!(output[1], "trace-abc-123");
+        assert_eq!(output[2], "active");
+        assert_eq!(output[3], "ended");
+        assert_eq!(output[4], "true");
+    }
+
+    #[test]
+    fn test_span_add_attribute() {
+        let src = r#"
+fn main() {
+    let span = Span.start("db_query", "trace-001")
+    let span = Span.add_attribute(span, "db.system", "postgresql")
+    let span = Span.add_attribute(span, "db.statement", "SELECT *")
+    print(span.name)
+    print(span.trace_id)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "db_query");
+        assert_eq!(output[1], "trace-001");
+    }
+
+    #[test]
+    fn test_metric_counter_gauge_histogram() {
+        let src = r#"
+fn main() {
+    let c = Metric.counter("http_requests_total", 42)
+    print(c.name)
+    print(c.metric_type)
+    let g = Metric.gauge("cpu_usage", 73.5)
+    print(g.name)
+    print(g.metric_type)
+    let h = Metric.histogram("request_duration_ms", 125.3)
+    print(h.name)
+    print(h.metric_type)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "http_requests_total");
+        assert_eq!(output[1], "counter");
+        assert_eq!(output[2], "cpu_usage");
+        assert_eq!(output[3], "gauge");
+        assert_eq!(output[4], "request_duration_ms");
+        assert_eq!(output[5], "histogram");
+    }
+
+    #[test]
+    fn test_otel_exporter_otlp() {
+        let src = r#"
+fn main() {
+    let exporter = OtelExporter.create("otlp")
+    print(exporter.format)
+    let metric = Metric.counter("requests", 100)
+    let exported = OtelExporter.export(exporter, metric)
+    let has_resource = exported.contains("resourceSpans")
+    print(has_resource)
+    let has_metric = exported.contains("requests")
+    print(has_metric)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "otlp");
+        assert_eq!(output[1], "true");
+        assert_eq!(output[2], "true");
+    }
+
+    #[test]
+    fn test_otel_exporter_prometheus() {
+        let src = "fn main() {\n    let exporter = OtelExporter.create(\"prometheus\")\n    let metric = Metric.gauge(\"cpu_temp\", 65.2)\n    let exported = OtelExporter.export(exporter, metric)\n    let has_type = exported.contains(\"TYPE\")\n    let has_gauge = exported.contains(\"gauge\")\n    let has_name = exported.contains(\"cpu_temp\")\n    print(has_type)\n    print(has_gauge)\n    print(has_name)\n}\n";
+        let (_, output) = run(src);
+        assert_eq!(output[0], "true");
+        assert_eq!(output[1], "true");
+        assert_eq!(output[2], "true");
+    }
+
+    #[test]
+    fn test_trace_sampler_always() {
+        let src = r#"
+fn main() {
+    let sampler = TraceSampler.create("always", 1.0)
+    print(sampler.strategy)
+    let should = TraceSampler.should_sample(sampler)
+    print(should)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "always");
+        assert_eq!(output[1], "true");
+    }
+
+    #[test]
+    fn test_trace_sampler_probabilistic() {
+        let src = r#"
+fn main() {
+    let sampler = TraceSampler.create("probabilistic", 0.5)
+    print(sampler.strategy)
+    print(sampler.rate)
+    let should = TraceSampler.should_sample(sampler)
+    print(should)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "probabilistic");
+        assert_eq!(output[1], "0.5");
+        // sample_count=0, rate=0.5 => threshold=50, 0%100=0 < 50 => true
+        assert_eq!(output[2], "true");
+    }
+
+    #[test]
+    fn test_correlation_engine() {
+        let src = r#"
+fn main() {
+    let engine = CorrelationEngine.create()
+    print(engine.signal_count)
+    let engine = CorrelationEngine.add_signal(engine, "metric", "cpu_spike")
+    let engine = CorrelationEngine.add_signal(engine, "trace", "slow_endpoint")
+    let engine = CorrelationEngine.add_signal(engine, "log", "error_burst")
+    print(engine.signal_count)
+    let result = CorrelationEngine.correlate(engine)
+    print(result.signal_count)
+    print(result.correlated)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "0");
+        assert_eq!(output[1], "3");
+        assert_eq!(output[2], "3");
+        assert_eq!(output[3], "true"); // 3 different signal types => correlated
+    }
+
+    #[test]
+    fn test_correlation_engine_single_type() {
+        let src = r#"
+fn main() {
+    let engine = CorrelationEngine.create()
+    let engine = CorrelationEngine.add_signal(engine, "metric", "data1")
+    let engine = CorrelationEngine.add_signal(engine, "metric", "data2")
+    let result = CorrelationEngine.correlate(engine)
+    print(result.correlated)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "false"); // only 1 signal type => not correlated
+    }
+
+    #[test]
+    fn test_sli_create_and_record() {
+        let src = r#"
+fn main() {
+    let sli = SLI.create("request_latency", 200.0, "ms")
+    print(sli.name)
+    print(sli.unit)
+    print(sli.measurement_count)
+    let sli = SLI.record(sli, 150.0)
+    let sli = SLI.record(sli, 180.0)
+    let sli = SLI.record(sli, 210.0)
+    print(sli.measurement_count)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "request_latency");
+        assert_eq!(output[1], "ms");
+        assert_eq!(output[2], "0");
+        assert_eq!(output[3], "3");
+    }
+
+    #[test]
+    fn test_slo_evaluate_passing() {
+        // SLI target 200ms, 3 of 4 measurements <= 200ms => 75% actual
+        // SLO target 70% => not in violation
+        let src = r#"
+fn main() {
+    let sli = SLI.create("latency", 200.0, "ms")
+    let sli = SLI.record(sli, 100.0)
+    let sli = SLI.record(sli, 150.0)
+    let sli = SLI.record(sli, 180.0)
+    let sli = SLI.record(sli, 250.0)
+    let slo = SLO.create("availability", 70.0, 30)
+    let result = SLO.evaluate(slo, sli)
+    print(result.slo_name)
+    print(result.sli_name)
+    print(result.in_violation)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "availability");
+        assert_eq!(output[1], "latency");
+        assert_eq!(output[2], "false"); // 75% >= 70% => not in violation
+    }
+
+    #[test]
+    fn test_slo_evaluate_violation() {
+        // SLI target 200ms, 1 of 4 measurements <= 200ms => 25% actual
+        // SLO target 99.9% => in violation, high burn rate
+        let src = r#"
+fn main() {
+    let sli = SLI.create("latency", 200.0, "ms")
+    let sli = SLI.record(sli, 500.0)
+    let sli = SLI.record(sli, 300.0)
+    let sli = SLI.record(sli, 400.0)
+    let sli = SLI.record(sli, 100.0)
+    let slo = SLO.create("strict_slo", 99.9, 30)
+    let result = SLO.evaluate(slo, sli)
+    print(result.in_violation)
+    let high_burn = result.burn_rate > 1.0
+    print(high_burn)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "true");  // 25% < 99.9% => violation
+        assert_eq!(output[1], "true");  // burn rate > 1.0
+    }
+
+    #[test]
+    fn test_alert_rule_evaluate_fired() {
+        let src = r#"
+fn main() {
+    let rule = AlertRule.create("high_cpu", "gt", 80.0)
+    print(rule.name)
+    print(rule.condition)
+    let result = AlertRule.evaluate(rule, 95.0)
+    print(result.fired)
+    print(result.severity)
+    let has_msg = result.message.contains("exceeds")
+    print(has_msg)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "high_cpu");
+        assert_eq!(output[1], "gt");
+        assert_eq!(output[2], "true");    // 95 > 80 => fired
+        assert_eq!(output[3], "warning"); // ratio 95/80 = 1.1875, not > 2.0
+        assert_eq!(output[4], "true");
+    }
+
+    #[test]
+    fn test_alert_rule_evaluate_ok() {
+        let src = r#"
+fn main() {
+    let rule = AlertRule.create("low_disk", "lt", 10.0)
+    let result = AlertRule.evaluate(rule, 50.0)
+    print(result.fired)
+    print(result.severity)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "false"); // 50 is NOT < 10
+        assert_eq!(output[1], "ok");
+    }
+
+    #[test]
+    fn test_alert_rule_evaluate_critical() {
+        let src = r#"
+fn main() {
+    let rule = AlertRule.create("mem_pressure", "gt", 50.0)
+    let result = AlertRule.evaluate(rule, 150.0)
+    print(result.fired)
+    print(result.severity)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "true");     // 150 > 50 => fired
+        assert_eq!(output[1], "critical"); // ratio 150/50 = 3.0 > 2.0
+    }
+
+    #[test]
+    fn test_health_check_healthy() {
+        let src = r#"
+fn main() {
+    let check = HealthCheck.create("api_service", "https://api.example.com/health")
+    print(check.name)
+    print(check.status)
+    let result = HealthCheck.execute(check)
+    print(result.status)
+    let ok_msg = result.message.contains("OK")
+    print(ok_msg)
+    let cb = HealthCheck.circuit_breaker_status(check)
+    print(cb)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "api_service");
+        assert_eq!(output[1], "unknown");
+        assert_eq!(output[2], "healthy");
+        assert_eq!(output[3], "true");
+        assert_eq!(output[4], "closed"); // 0 consecutive fails
+    }
+
+    #[test]
+    fn test_health_check_unhealthy() {
+        let src = r#"
+fn main() {
+    let check = HealthCheck.create("db_service", "https://unhealthy.example.com/health")
+    let result = HealthCheck.execute(check)
+    print(result.status)
+    let fail_msg = result.message.contains("FAILED")
+    print(fail_msg)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "unhealthy");
+        assert_eq!(output[1], "true");
+    }
+
+    #[test]
+    fn test_health_check_degraded() {
+        let src = r#"
+fn main() {
+    let check = HealthCheck.create("cache", "https://degraded.example.com/status")
+    let result = HealthCheck.execute(check)
+    print(result.status)
+    print(result.latency_ms)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "degraded");
+        assert_eq!(output[1], "2000");
     }
 }

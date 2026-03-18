@@ -47,3 +47,4 @@ pub mod nis2_pass;
 pub mod safety_pass;
 pub mod sast_pass;
 pub mod detection_pass;
+pub mod otel_pass;
