@@ -1125,7 +1125,7 @@ fn real_main() -> anyhow::Result<()> {
                     _ => println!("Audit log empty (no transfers recorded in this session)"),
                 }
             }
-            if let Some(ref path) = save {
+            if let Some(path) = &save {
                 let result = nixe::stdlib::transfer::dispatch("audit_save", vec![Value::String(path.display().to_string())]);
                 match result {
                     Some(Ok(_)) => println!("Audit log saved to: {}", path.display()),

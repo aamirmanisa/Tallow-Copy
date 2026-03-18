@@ -1115,3 +1115,742 @@ impl AntiDetect {
     /// Check for WebRTC IP leaks.
     fn webrtc_leak_check() -> WebRtcLeakResult { }
 }
+
+// ── Phase 64: Enterprise Browser Features ──────────────────────────────
+
+/// BLAKE3-chained audit log for all browser operations.
+/// Provides tamper-evident logging with cryptographic chain integrity.
+/// Uses a global append-only log — all entries are linked by BLAKE3 hashes.
+struct BrowserAudit {
+    // Module sentinel — static methods only
+}
+
+/// Single audit log entry with chain hash.
+struct AuditEntry {
+    index:       i64,
+    timestamp:   String,
+    action:      String,
+    url:         String,
+    legal_basis: String,
+    details:     String,
+    prev_hash:   String,
+    entry_hash:  String,
+}
+
+/// Result of verifying the audit chain integrity.
+struct AuditVerification {
+    chain_intact: bool,
+    entries:      i64,
+}
+
+/// Exported audit log (JSON or text format).
+struct AuditExport {
+    format:  String,
+    entries: []AuditEntry?,  // present for JSON format
+    text:    String?,        // present for text format
+    count:   i64,
+}
+
+/// Compliance report for a specific jurisdiction.
+struct ComplianceReport {
+    jurisdiction:   String,
+    total_entries:  i64,
+    status:         String,    // "compliant" | "non_compliant" | "unknown"
+    recommendation: String,
+}
+
+impl BrowserAudit {
+    /// Log a browser operation to the BLAKE3-chained audit log.
+    /// Each entry's hash includes the previous entry's hash, forming a tamper-evident chain.
+    fn log(action: String, url: String, legal_basis: String = "public_data", details: String = "") -> AuditEntry { }
+
+    /// Verify the integrity of the entire audit chain.
+    /// Returns whether all BLAKE3 hashes are consistent.
+    fn verify() -> AuditVerification { }
+
+    /// Export all audit log entries in the specified format.
+    /// format: "json" (default) or "text"
+    fn export(format: String = "json") -> AuditExport { }
+
+    /// Generate a compliance report for a specific jurisdiction.
+    /// jurisdiction: "eu", "us", "uk", etc.
+    fn compliance_report(jurisdiction: String = "eu") -> ComplianceReport { }
+}
+
+/// Runtime rate limiting per domain.
+/// Prevents overloading target servers by enforcing configurable request rates.
+struct DomainRateLimiter {
+    domains:      Map<String, RateConfig>,
+    domain_count: i64,
+}
+
+/// Rate configuration for a single domain.
+struct RateConfig {
+    rate:             f64,
+    last_request_ms:  i64,
+}
+
+/// Result of a rate limit check.
+struct RateLimitResult {
+    allowed:      bool,
+    wait_ms:      i64,
+    domain:       String,
+    current_rate: f64,
+}
+
+/// Per-domain rate statistics.
+struct DomainRateStats {
+    domain:      String,
+    rate:        f64,
+    interval_ms: i64,
+}
+
+/// Aggregate rate limiter statistics.
+struct RateLimiterStats {
+    domains:      []DomainRateStats,
+    domain_count: i64,
+}
+
+impl DomainRateLimiter {
+    /// Create an empty rate limiter with no domain configurations.
+    fn create() -> DomainRateLimiter { }
+
+    /// Set the request rate for a specific domain.
+    /// requests_per_second: maximum requests per second for this domain.
+    fn set_rate(limiter: DomainRateLimiter, domain: String, requests_per_second: f64) -> DomainRateLimiter { }
+
+    /// Check if a request to a domain is currently allowed.
+    /// Returns allowed status and wait time if rate-limited.
+    fn check(limiter: DomainRateLimiter, domain: String) -> RateLimitResult { }
+
+    /// Get per-domain rate statistics.
+    fn get_stats(limiter: DomainRateLimiter) -> RateLimiterStats { }
+}
+
+/// Session affinity for multi-step browser workflows.
+/// Binds proxy, user-agent, and fingerprint to a single session identity.
+struct StickySession {
+    session_id:     String,
+    proxy:          String,
+    user_agent:     String,
+    fingerprint_id: String,
+    cookies_hash:   String,
+    created_at:     String,
+    requests_count: i64,
+    last_used:      String,
+}
+
+/// Session validation result.
+struct SessionValidation {
+    valid:                  bool,
+    proxy_consistent:       bool,
+    ua_consistent:          bool,
+    fingerprint_consistent: bool,
+}
+
+impl StickySession {
+    /// Create a new sticky session binding proxy, user-agent, and fingerprint.
+    fn create(proxy: String, user_agent: String = "nixe/0.1", fingerprint_id: String = "default") -> StickySession { }
+
+    /// Validate that a session's identity parameters are all consistent.
+    fn validate(session: StickySession) -> SessionValidation { }
+
+    /// Extend a session with additional cookies (immutable update).
+    fn extend(session: StickySession, extra_cookies: String) -> StickySession { }
+}
+
+/// Process isolation per job or tenant.
+/// Each sandbox gets its own temp directory and simulated process boundary.
+struct BrowserSandbox {
+    job_id:        String,
+    user_data_dir: String,
+    process_id:    i64,
+    isolated:      bool,
+    destroyed:     bool,
+}
+
+/// Result of destroying a sandbox.
+struct SandboxDestroyed {
+    destroyed:      bool,
+    data_wiped:     bool,
+    process_killed: bool,
+}
+
+/// Result of checking sandbox isolation.
+struct IsolationCheck {
+    isolated:          bool,
+    no_cookie_leakage: bool,
+    separate_process:  bool,
+}
+
+impl BrowserIsolation {
+    /// Create an isolated sandbox for a browser job.
+    fn create_sandbox(job_id: String = "job-0") -> BrowserSandbox { }
+
+    /// Destroy a sandbox, wiping all data and killing the process.
+    fn destroy_sandbox(sandbox: BrowserSandbox) -> SandboxDestroyed { }
+
+    /// Check that a sandbox is properly isolated.
+    fn check_isolation(sandbox: BrowserSandbox) -> IsolationCheck { }
+}
+
+/// Webhook notifications for browser automation events.
+struct BrowserWebhook {
+    // Module sentinel — static methods only
+}
+
+/// Webhook configuration.
+struct WebhookConfig {
+    url:    String,
+    events: []String,
+    secret: String,
+    active: bool,
+}
+
+/// Result of firing a webhook.
+struct WebhookFired {
+    fired:     bool,
+    event:     String,
+    timestamp: String,
+    signature: String,   // HMAC-BLAKE3 signature
+}
+
+/// Result of testing a webhook endpoint.
+struct WebhookTestResult {
+    success:     bool,
+    url:         String,
+    status_code: i64,
+    latency_ms:  i64,
+}
+
+impl BrowserWebhook {
+    /// Configure a webhook endpoint for browser events.
+    /// events: "job_started", "job_completed", "job_failed", "rate_limited",
+    ///         "pii_detected", "tos_changed", "screenshot_captured"
+    fn config(url: String, events: []String = ["job_completed"], secret: String = "webhook-secret") -> WebhookConfig { }
+
+    /// Fire a webhook notification for a specific event.
+    /// Returns the fired status and HMAC-BLAKE3 signature.
+    fn fire(config: WebhookConfig, event: String, payload: String = "") -> WebhookFired { }
+
+    /// Send a test ping to the webhook endpoint.
+    fn test(config: WebhookConfig) -> WebhookTestResult { }
+}
+
+/// Screenshot storage with content-addressed paths and retention policies.
+struct ScreenshotArchive {
+    base_dir:       String,
+    retention_days: i64,
+    entries:        []ScreenshotEntry,
+    total_size:     i64,
+}
+
+/// Metadata for a stored screenshot.
+struct ScreenshotEntry {
+    url:        String,
+    path:       String,
+    hash:       String,
+    size:       i64,
+    timestamp:  String,
+    expires_at: String,
+}
+
+/// Result of storing a screenshot.
+struct ScreenshotStored {
+    stored:     bool,
+    path:       String,
+    hash:       String,
+    size:       i64,
+    expires_at: String,
+}
+
+/// Result of purging expired screenshots.
+struct PurgeResult {
+    purged_count: i64,
+    bytes_freed:  i64,
+}
+
+impl ScreenshotArchive {
+    /// Create a screenshot archive with a base directory and retention period.
+    fn create(base_dir: String = "/tmp/nixe-screenshots", retention_days: i64 = 30) -> ScreenshotArchive { }
+
+    /// Store a screenshot (base64-encoded) for a URL.
+    /// Path: {base_dir}/{BLAKE3(url)[0:8]}/{timestamp}.png
+    fn store(archive: ScreenshotArchive, url: String, screenshot_data_b64: String) -> ScreenshotStored { }
+
+    /// Purge all expired screenshots from the archive.
+    fn purge(archive: ScreenshotArchive) -> PurgeResult { }
+
+    /// List all stored screenshots with metadata.
+    fn list(archive: ScreenshotArchive) -> []ScreenshotEntry { }
+}
+
+/// Jurisdiction-aware robots.txt compliance auditing.
+/// Provides both technical robots.txt parsing and legal analysis per jurisdiction.
+struct RobotsTxtAudit {
+    // Module sentinel — static methods only
+}
+
+/// robots.txt check result.
+struct RobotsTxtResult {
+    url:           String,
+    user_agent:    String,
+    allowed:       bool,
+    crawl_delay_s: i64,
+    sitemap_urls:  []String,
+}
+
+/// Jurisdiction-specific robots.txt legal analysis.
+struct JurisdictionReport {
+    url:                String,
+    jurisdiction:       String,
+    robots_respected:   bool,
+    legal_status:       String,   // "advisory" | "non_binding" | "unknown"
+    recommendation:     String,
+    case_law_reference: String,
+}
+
+impl RobotsTxtAudit {
+    /// Check if a URL is allowed by robots.txt for a given user agent.
+    fn check(url: String, user_agent: String = "nixe/0.1") -> RobotsTxtResult { }
+
+    /// Generate a jurisdiction-specific legal analysis of robots.txt compliance.
+    /// Includes case law references:
+    ///   "eu": "CNIL treats robots.txt as LIA evidence (2023)"
+    ///   "us": "hiQ v. LinkedIn — robots.txt not binding under CFAA (9th Cir. 2022)"
+    ///   "uk": "No specific case law — follow EU guidance"
+    ///   "au": "Privacy Act 1988 — treat as EU equivalent"
+    fn jurisdiction_report(url: String, jurisdiction: String = "eu") -> JurisdictionReport { }
+}
+
+/// BLAKE3-based content deduplication registry.
+/// Tracks content hashes to detect and count duplicate content.
+struct ContentDedup {
+    hashes:          Map<String, String>,
+    total_checked:   i64,
+    unique_count:    i64,
+    duplicate_count: i64,
+}
+
+/// Result of checking content for duplication.
+struct DedupResult {
+    is_duplicate: bool,
+    hash:         String,
+    first_seen:   String,
+}
+
+/// Deduplication statistics.
+struct DedupStats {
+    total_checked:   i64,
+    unique_count:    i64,
+    duplicate_count: i64,
+    dedup_rate:      f64,
+}
+
+impl ContentDedup {
+    /// Create an empty deduplication registry.
+    fn create() -> ContentDedup { }
+
+    /// Check if content already exists in the registry (does NOT add it).
+    fn check(registry: ContentDedup, content: String) -> DedupResult { }
+
+    /// Add content to the registry (immutable update). Tracks duplicates.
+    fn add(registry: ContentDedup, content: String) -> ContentDedup { }
+
+    /// Get deduplication statistics.
+    fn stats(registry: ContentDedup) -> DedupStats { }
+}
+
+/// Memory scrubbing after sensitive page visits.
+/// Ensures no residual data remains in browser state after processing sensitive content.
+struct MemoryScrub {
+    // Module sentinel — static methods only
+}
+
+/// Result of scrubbing a page.
+struct ScrubResult {
+    scrubbed:           bool,
+    page_url:           String,
+    navigated_to_blank: bool,
+    cookies_cleared:    bool,
+    storage_cleared:    bool,
+}
+
+/// Result of scrubbing an entire session.
+struct SessionScrubResult {
+    scrubbed:       bool,
+    session_id:     String,
+    process_killed: bool,
+}
+
+/// Scrub policy based on sensitivity level.
+struct ScrubPolicy {
+    level:   String,
+    actions: []String,
+}
+
+impl MemoryScrub {
+    /// Scrub all browser state after visiting a page.
+    /// Navigates to about:blank, clears cookies, clears storage.
+    fn scrub_page(page_url: String) -> ScrubResult { }
+
+    /// Scrub an entire browser session, killing the process.
+    fn scrub_session(session_id: String) -> SessionScrubResult { }
+
+    /// Get the scrub policy for a given sensitivity level.
+    /// "standard": clear cookies + local storage
+    /// "sensitive": navigate blank + clear all storage + clear cache
+    /// "critical": all of sensitive + kill process + wipe user data dir
+    fn policy(sensitivity_level: String = "standard") -> ScrubPolicy { }
+}
+
+// ── Phase 65: Enterprise Browser Features Batch 2 ──────────────────────
+
+/// PII tier classification following GDPR Art.9 categories.
+/// Classifies text into 5 tiers:
+///   T1 (Special category Art.9): health, religion, political, biometric, sexual orientation, ethnicity
+///   T2 (Sensitive PII): SSN, passport, financial accounts, tax IDs
+///   T3 (Standard PII): email, phone, name, physical address
+///   T4 (Pseudonymous): UUID, hex hashes, device IDs
+///   T5 (Non-PII): everything else
+struct PiiClassifier {
+    // Module sentinel — static methods only
+}
+
+struct PiiClassification {
+    tier:               String,    // "T1" .. "T5"
+    categories:         []String,  // detected PII categories
+    pii_count:          i32,       // number of PII elements found
+    highest_risk:       String,    // "critical" | "high" | "medium" | "low" | "none"
+    requires_art9_basis: bool,     // true if Art.9 legal basis needed
+}
+
+struct PiiScanResult {
+    tier:          String,
+    redacted_text: String,
+    detections:    []PiiDetection,
+}
+
+struct PiiDetection {
+    detection_type: String,
+    value_preview:  String,
+    position:       i32,
+    tier:           String,
+}
+
+struct PiiPolicy {
+    allowed_bases:        []String,
+    requires_dpa:         bool,
+    requires_art9_consent: bool,
+    max_retention_days:   i32,
+}
+
+impl PiiClassifier {
+    /// Classify text into a PII tier (T1-T5).
+    fn classify(text: String) -> PiiClassification { }
+
+    /// Scan text, classify PII, and return redacted version with detections.
+    fn scan_and_classify(text: String) -> PiiScanResult { }
+
+    /// Get the GDPR policy requirements for a given tier.
+    fn policy(tier: String) -> PiiPolicy { }
+}
+
+/// Terms of Service change detection and monitoring.
+/// Snapshots ToS content, detects changes, and flags significant modifications
+/// (e.g., new restrictions on scraping or automated access).
+struct TosMonitor {
+    // Module sentinel — static methods only
+}
+
+struct TosSnapshot {
+    url:          String,
+    content_hash: String,   // BLAKE3 hash
+    word_count:   i32,
+    snapshot_at:  String,   // ISO 8601 timestamp
+}
+
+struct TosComparison {
+    changed:            bool,
+    hash_changed:       bool,
+    word_count_delta:   i32,
+    significant_change: bool,   // >5% word change OR restrictive keywords added
+}
+
+struct TosWatch {
+    url:              String,
+    legal_basis_ref:  String,
+    monitoring:       bool,
+    check_interval:   String,
+}
+
+impl TosMonitor {
+    /// Take a snapshot of ToS content for later comparison.
+    fn snapshot(url: String, content: String) -> TosSnapshot { }
+
+    /// Compare a previous snapshot with new content.
+    /// Detects significant changes: >5% word delta or restrictive keywords
+    /// ("prohibit", "restrict", "automated", "scraping", "crawling", "bot", "data collection").
+    fn compare(old_snapshot: TosSnapshot, new_content: String) -> TosComparison { }
+
+    /// Start monitoring a ToS URL for changes.
+    fn watch(url: String, legal_basis_ref: String = "public_data") -> TosWatch { }
+}
+
+/// Data Processing Agreement generator.
+/// Creates structured DPA documents from @legal metadata.
+/// Output is GDPR-compliant and includes standard security measures.
+struct DpaGenerator {
+    // Module sentinel — static methods only
+}
+
+struct DataProcessingAgreement {
+    version:             String,
+    parties:             DpaParties,
+    data_categories:     []String,
+    processing_purposes: []String,
+    legal_basis:         String,
+    retention:           String,
+    jurisdiction:        []String,
+    sub_processors:      []String,
+    security_measures:   []String,
+    data_subject_rights: DataSubjectRights,
+    generated_at:        String,
+    nixe_version:        String,
+}
+
+struct DpaParties {
+    controller: String,
+    processor:  String,
+}
+
+struct DataSubjectRights {
+    access:      bool,
+    erasure:     bool,
+    portability: bool,
+}
+
+struct DpaValidation {
+    valid:          bool,
+    missing_fields: []String,
+    gdpr_compliant: bool,
+}
+
+impl DpaGenerator {
+    /// Generate a DPA from data categories, purposes, retention, jurisdictions, and sub-processors.
+    fn generate(data_categories: []String, purposes: []String, retention_days: i32, jurisdictions: []String, sub_processors: []String) -> DataProcessingAgreement { }
+
+    /// Convert a DPA to human-readable text.
+    fn to_text(dpa: DataProcessingAgreement) -> String { }
+
+    /// Validate a DPA has all required fields.
+    fn validate(dpa: DataProcessingAgreement) -> DpaValidation { }
+}
+
+/// Data quality scoring for extracted data.
+/// Measures completeness, confidence, and overall quality.
+struct DataQuality {
+    // Module sentinel — static methods only
+}
+
+struct DataQualityScore {
+    completeness:    f64,    // 0.0 to 1.0 — ratio of non-empty fields
+    freshness_hours: f64,
+    confidence:      String, // "high" | "medium" | "low"
+    overall:         f64,    // weighted: completeness*0.6 + confidence*0.4
+}
+
+struct SchemaValidation {
+    valid:           bool,
+    missing_fields:  []String,
+    extra_fields:    []String,
+    type_mismatches: []TypeMismatch,
+}
+
+struct TypeMismatch {
+    field:    String,
+    expected: String,
+    actual:   String,
+}
+
+impl DataQuality {
+    /// Score data quality against expected fields.
+    fn score(data: Map<String, String>, expected_fields: []String) -> DataQualityScore { }
+
+    /// Validate data against a schema (field names and types).
+    fn validate_schema(data: Map<String, String>, schema: Map<String, String>) -> SchemaValidation { }
+}
+
+/// Secure credential management with in-memory encryption.
+/// Passwords are AES-256-GCM encrypted and zero-wiped on delete.
+/// NEVER logged, NEVER in audit trails.
+struct CredentialVault {
+    // Module sentinel — static methods only
+}
+
+struct CredentialStoreResult {
+    stored:    bool,
+    name:      String,
+    encrypted: bool,
+}
+
+struct Credential {
+    name:     String,
+    username: String,
+    password: String,
+}
+
+struct CredentialDeleteResult {
+    deleted:     bool,
+    zero_wiped:  bool,
+}
+
+struct CredentialRotateResult {
+    rotated:    bool,
+    old_wiped:  bool,
+}
+
+impl CredentialVault {
+    /// Store a credential (encrypted in memory, never logged).
+    fn store(name: String, username: String, password: String) -> CredentialStoreResult { }
+
+    /// Retrieve a credential (decrypted on access).
+    fn get(name: String) -> Credential { }
+
+    /// Delete a credential (zero-wipes memory before removal).
+    fn delete(name: String) -> CredentialDeleteResult { }
+
+    /// List credential names only (NO passwords, NO usernames).
+    fn list() -> []String { }
+
+    /// Rotate a credential's password (zero-wipes old, encrypts new).
+    fn rotate(name: String, new_password: String) -> CredentialRotateResult { }
+}
+
+/// Geographic proxy routing.
+/// Routes requests through proxies matching the target jurisdiction.
+struct GeoProxy {
+    // Module sentinel — static methods only
+}
+
+struct GeoProxyPool {
+    proxies: []GeoProxyEntry,
+    count:   i32,
+    active:  bool,
+}
+
+struct GeoProxyEntry {
+    url:     String,
+    country: String,
+}
+
+struct GeoProxyRoute {
+    selected_proxy:     String,
+    country:            String,
+    latency_estimate_ms: i32,
+}
+
+struct GeoProxyStat {
+    country: String,
+    count:   i32,
+    healthy: bool,
+}
+
+impl GeoProxy {
+    /// Create a proxy pool from an array of {url, country} entries.
+    fn create(proxies_with_geo: []GeoProxyEntry) -> GeoProxyPool { }
+
+    /// Route a request through a proxy matching the jurisdiction.
+    fn route(pool: GeoProxyPool, target_url: String, jurisdiction: String = "any") -> GeoProxyRoute { }
+
+    /// Add a proxy to an existing pool.
+    fn add(pool: GeoProxyPool, proxy_url: String, country: String) -> GeoProxyPool { }
+
+    /// Get per-country proxy statistics.
+    fn stats(pool: GeoProxyPool) -> []GeoProxyStat { }
+}
+
+/// Priority job queue with retry and dead letter queue (DLQ).
+/// In-memory, suitable for single-process deployment.
+/// Priority: critical=0, high=1, normal=2, low=3. Dequeue returns lowest first.
+struct BrowserJobQueue {
+    // Module sentinel — static methods only
+}
+
+struct BrowserJob {
+    id:          i32,
+    name:        String,
+    priority:    i32,
+    url:         String,
+    retry_count: i32,
+    status:      String,
+}
+
+struct DequeueResult {
+    job:   BrowserJob?,
+    queue: BrowserJobQueue,
+}
+
+struct QueueStatus {
+    pending:           i32,
+    active:            i32,
+    completed:         i32,
+    failed:            i32,
+    dead_letter_count: i32,
+}
+
+impl BrowserJobQueue {
+    /// Create an empty job queue.
+    fn create() -> BrowserJobQueue { }
+
+    /// Enqueue a job with name, priority, URL, and optional config.
+    fn enqueue(queue: BrowserJobQueue, job_name: String, priority: String, url: String, config: String?) -> BrowserJobQueue { }
+
+    /// Dequeue the highest-priority job.
+    fn dequeue(queue: BrowserJobQueue) -> DequeueResult { }
+
+    /// Re-enqueue a job by ID with incremented retry count.
+    fn retry(queue: BrowserJobQueue, job_id: i32) -> BrowserJobQueue { }
+
+    /// Move a job to the dead letter queue with a reason.
+    fn dead_letter(queue: BrowserJobQueue, job_id: i32, reason: String) -> BrowserJobQueue { }
+
+    /// Get queue status (pending, active, completed, failed, DLQ counts).
+    fn status(queue: BrowserJobQueue) -> QueueStatus { }
+}
+
+/// Health monitoring for browser pool operations.
+/// Records events, computes summaries, and exports Prometheus metrics.
+struct BrowserHealthMetrics {
+    // Module sentinel — static methods only
+}
+
+struct HealthEvent {
+    event_type:  String,
+    domain:      String,
+    duration_ms: i32,
+    success:     bool,
+}
+
+struct HealthSummary {
+    total_requests:   i32,
+    success_rate:     f64,
+    avg_duration_ms:  f64,
+    p95_duration_ms:  f64,
+    errors_by_type:   Map<String, i32>,
+    domains_accessed: []String,
+}
+
+impl BrowserHealthMetrics {
+    /// Create an empty metrics store.
+    fn create() -> BrowserHealthMetrics { }
+
+    /// Record a health event (event type, domain, duration, success).
+    fn record(metrics: BrowserHealthMetrics, event_type: String, domain: String, duration_ms: i32, success: bool) -> BrowserHealthMetrics { }
+
+    /// Compute summary statistics from recorded events.
+    fn summary(metrics: BrowserHealthMetrics) -> HealthSummary { }
+
+    /// Export metrics in Prometheus exposition format.
+    fn prometheus(metrics: BrowserHealthMetrics) -> String { }
+}
