@@ -6147,6 +6147,10 @@ impl Interpreter {
 
             // ══════════════════════════════════════════════════════════════════
             // ── Phase 50: Playwright features — Dialog, Keyboard, Mouse, Page extras ──
+            // NOTE (Phase 54): These sentinels are fallback stubs for programs without a live
+            // browser connection. When a BrowserObject(Page) is available, use page.press_key(),
+            // page.type_text(), page.mouse_click(), page.dialog_accept(), page.set_content(),
+            // page.emulate_media(), etc. — those route through real CDP commands.
             // ══════════════════════════════════════════════════════════════════
 
             "Dialog.on_alert" => {
@@ -11840,6 +11844,1184 @@ impl Interpreter {
                         }
                     }
 
+                    // ══════════════════════════════════════════════════════════
+                    // ── Phase 54: Wire remaining sentinel methods to real CDP ─
+                    // ══════════════════════════════════════════════════════════
+
+                    // Page content get/set
+                    ("Page", "content") | ("Page", "get_content") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let js = "document.documentElement.outerHTML";
+                        match rt.block_on(page.evaluate_expression(js)) {
+                            Ok(html) => Ok(Value::Ok(Box::new(Value::String(
+                                html.as_str().unwrap_or("").to_string()
+                            )))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+                    ("Page", "set_content") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let html = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        let escaped = html.replace('\\', "\\\\").replace('`', "\\`");
+                        let js = format!("document.documentElement.innerHTML = `{}`", escaped);
+                        match rt.block_on(page.evaluate_expression(&js)) {
+                            Ok(_) => Ok(Value::Ok(Box::new(Value::Struct {
+                                name: "PageContentResult".to_string(),
+                                fields: vec![
+                                    ("loaded".to_string(), Value::Bool(true)),
+                                    ("content_length".to_string(), Value::Int(html.len() as i128)),
+                                ],
+                            }))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // Add init script (injected before every page load)
+                    ("Page", "add_init_script") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let script = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        let result = rt.block_on(page.client.send_command_with_session(
+                            "Page.addScriptToEvaluateOnNewDocument",
+                            Some(serde_json::json!({ "source": script })),
+                            &page.session_id,
+                        ));
+                        match result {
+                            Ok(_) => {
+                                let script_hash = blake3::hash(script.as_bytes()).to_hex().to_string();
+                                Ok(Value::Ok(Box::new(Value::Struct {
+                                    name: "ScriptTag".to_string(),
+                                    fields: vec![
+                                        ("script_hash".to_string(), Value::String(script_hash[..16].to_string())),
+                                        ("injected".to_string(), Value::Bool(true)),
+                                    ],
+                                })))
+                            }
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // Add script tag to page
+                    ("Page", "add_script_tag") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let content = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        let is_url = content.starts_with("http://") || content.starts_with("https://");
+                        let js = if is_url {
+                            format!("(function(){{ var s=document.createElement('script'); s.src='{}'; document.head.appendChild(s); return true; }})()", content)
+                        } else {
+                            format!("(function(){{ var s=document.createElement('script'); s.textContent=`{}`; document.head.appendChild(s); return true; }})()", content.replace('`', "\\`"))
+                        };
+                        match rt.block_on(page.evaluate_expression(&js)) {
+                            Ok(_) => {
+                                let tag_id = blake3::hash(format!("script:{}", content).as_bytes()).to_hex().to_string();
+                                Ok(Value::Ok(Box::new(Value::Struct {
+                                    name: "ScriptTag".to_string(),
+                                    fields: vec![
+                                        ("tag_id".to_string(), Value::String(tag_id[..12].to_string())),
+                                        ("kind".to_string(), Value::String("script".to_string())),
+                                    ],
+                                })))
+                            }
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // Add style tag to page
+                    ("Page", "add_style_tag") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let content = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        let is_url = content.starts_with("http://") || content.starts_with("https://");
+                        let js = if is_url {
+                            format!("(function(){{ var l=document.createElement('link'); l.rel='stylesheet'; l.href='{}'; document.head.appendChild(l); return true; }})()", content)
+                        } else {
+                            format!("(function(){{ var s=document.createElement('style'); s.textContent=`{}`; document.head.appendChild(s); return true; }})()", content.replace('`', "\\`"))
+                        };
+                        match rt.block_on(page.evaluate_expression(&js)) {
+                            Ok(_) => {
+                                let tag_id = blake3::hash(format!("style:{}", content).as_bytes()).to_hex().to_string();
+                                Ok(Value::Ok(Box::new(Value::Struct {
+                                    name: "StyleTag".to_string(),
+                                    fields: vec![
+                                        ("tag_id".to_string(), Value::String(tag_id[..12].to_string())),
+                                        ("kind".to_string(), Value::String("style".to_string())),
+                                    ],
+                                })))
+                            }
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // Keyboard: press single key via CDP Input.dispatchKeyEvent
+                    ("Page", "press_key") | ("Page", "keyboard_press") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let key = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        match rt.block_on(page.keyboard_shortcut(&key, 0)) {
+                            Ok(()) => Ok(Value::Ok(Box::new(Value::Struct {
+                                name: "KeyboardEvent".to_string(),
+                                fields: vec![
+                                    ("key".to_string(), Value::String(key)),
+                                    ("pressed".to_string(), Value::Bool(true)),
+                                    ("modifiers".to_string(), Value::Array(vec![])),
+                                ],
+                            }))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // Keyboard: type text character by character
+                    ("Page", "type_text") | ("Page", "keyboard_type") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let text = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        let delay_ms = match args.get(1) {
+                            Some(Value::Int(n)) => *n as u64,
+                            _ => 0,
+                        };
+                        // Type each character via Input.dispatchKeyEvent
+                        let text_clone = text.clone();
+                        let result = rt.block_on(async {
+                            for ch in text_clone.chars() {
+                                let ch_str = ch.to_string();
+                                page.client.send_command_with_session(
+                                    "Input.dispatchKeyEvent",
+                                    Some(serde_json::json!({
+                                        "type": "keyDown",
+                                        "text": ch_str,
+                                        "key": ch_str,
+                                    })),
+                                    &page.session_id,
+                                ).await?;
+                                page.client.send_command_with_session(
+                                    "Input.dispatchKeyEvent",
+                                    Some(serde_json::json!({
+                                        "type": "keyUp",
+                                        "key": ch_str,
+                                    })),
+                                    &page.session_id,
+                                ).await?;
+                                if delay_ms > 0 {
+                                    tokio::time::sleep(std::time::Duration::from_millis(delay_ms)).await;
+                                }
+                            }
+                            Ok::<(), crate::browser::BrowserError>(())
+                        });
+                        let chars_typed = text.len() as i128;
+                        match result {
+                            Ok(()) => Ok(Value::Ok(Box::new(Value::Struct {
+                                name: "KeyboardEvent".to_string(),
+                                fields: vec![
+                                    ("text".to_string(), Value::String(text)),
+                                    ("chars_typed".to_string(), Value::Int(chars_typed)),
+                                    ("delay_ms".to_string(), Value::Int(delay_ms as i128)),
+                                ],
+                            }))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // Keyboard: key down
+                    ("Page", "key_down") | ("Page", "keyboard_down") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let key = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        let result = rt.block_on(page.client.send_command_with_session(
+                            "Input.dispatchKeyEvent",
+                            Some(serde_json::json!({
+                                "type": "rawKeyDown",
+                                "key": key,
+                            })),
+                            &page.session_id,
+                        ));
+                        match result {
+                            Ok(_) => Ok(Value::Ok(Box::new(Value::Struct {
+                                name: "KeyboardEvent".to_string(),
+                                fields: vec![
+                                    ("key".to_string(), Value::String(key)),
+                                    ("state".to_string(), Value::String("down".to_string())),
+                                ],
+                            }))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // Keyboard: key up
+                    ("Page", "key_up") | ("Page", "keyboard_up") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let key = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        let result = rt.block_on(page.client.send_command_with_session(
+                            "Input.dispatchKeyEvent",
+                            Some(serde_json::json!({
+                                "type": "keyUp",
+                                "key": key,
+                            })),
+                            &page.session_id,
+                        ));
+                        match result {
+                            Ok(_) => Ok(Value::Ok(Box::new(Value::Struct {
+                                name: "KeyboardEvent".to_string(),
+                                fields: vec![
+                                    ("key".to_string(), Value::String(key)),
+                                    ("state".to_string(), Value::String("up".to_string())),
+                                ],
+                            }))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // Keyboard: insert text (IME-style, no key events)
+                    ("Page", "insert_text") | ("Page", "keyboard_insert_text") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let text = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        let result = rt.block_on(page.client.send_command_with_session(
+                            "Input.insertText",
+                            Some(serde_json::json!({ "text": text })),
+                            &page.session_id,
+                        ));
+                        match result {
+                            Ok(_) => Ok(Value::Ok(Box::new(Value::Struct {
+                                name: "KeyboardEvent".to_string(),
+                                fields: vec![
+                                    ("text".to_string(), Value::String(text)),
+                                    ("inserted".to_string(), Value::Bool(true)),
+                                ],
+                            }))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // Mouse: click at coordinates via CDP Input.dispatchMouseEvent
+                    ("Page", "mouse_click") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let x = match args.first() { Some(Value::Int(n)) => *n as f64, Some(Value::Float(f)) => *f, _ => 0.0 };
+                        let y = match args.get(1) { Some(Value::Int(n)) => *n as f64, Some(Value::Float(f)) => *f, _ => 0.0 };
+                        let button = args.get(2).map(|v| v.as_string()).unwrap_or_else(|| "left".to_string());
+                        let result = rt.block_on(async {
+                            page.client.send_command_with_session("Input.dispatchMouseEvent", Some(serde_json::json!({
+                                "type": "mousePressed", "x": x, "y": y, "button": button, "clickCount": 1
+                            })), &page.session_id).await?;
+                            page.client.send_command_with_session("Input.dispatchMouseEvent", Some(serde_json::json!({
+                                "type": "mouseReleased", "x": x, "y": y, "button": button, "clickCount": 1
+                            })), &page.session_id).await
+                        });
+                        match result {
+                            Ok(_) => Ok(Value::Ok(Box::new(Value::Struct {
+                                name: "MouseEvent".to_string(),
+                                fields: vec![
+                                    ("x".to_string(), Value::Float(x)),
+                                    ("y".to_string(), Value::Float(y)),
+                                    ("button".to_string(), Value::String(button)),
+                                    ("clicks".to_string(), Value::Int(1)),
+                                ],
+                            }))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // Mouse: double-click
+                    ("Page", "mouse_dblclick") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let x = match args.first() { Some(Value::Int(n)) => *n as f64, Some(Value::Float(f)) => *f, _ => 0.0 };
+                        let y = match args.get(1) { Some(Value::Int(n)) => *n as f64, Some(Value::Float(f)) => *f, _ => 0.0 };
+                        let result = rt.block_on(async {
+                            // First click
+                            page.client.send_command_with_session("Input.dispatchMouseEvent", Some(serde_json::json!({
+                                "type": "mousePressed", "x": x, "y": y, "button": "left", "clickCount": 1
+                            })), &page.session_id).await?;
+                            page.client.send_command_with_session("Input.dispatchMouseEvent", Some(serde_json::json!({
+                                "type": "mouseReleased", "x": x, "y": y, "button": "left", "clickCount": 1
+                            })), &page.session_id).await?;
+                            // Second click
+                            page.client.send_command_with_session("Input.dispatchMouseEvent", Some(serde_json::json!({
+                                "type": "mousePressed", "x": x, "y": y, "button": "left", "clickCount": 2
+                            })), &page.session_id).await?;
+                            page.client.send_command_with_session("Input.dispatchMouseEvent", Some(serde_json::json!({
+                                "type": "mouseReleased", "x": x, "y": y, "button": "left", "clickCount": 2
+                            })), &page.session_id).await
+                        });
+                        match result {
+                            Ok(_) => Ok(Value::Ok(Box::new(Value::Struct {
+                                name: "MouseEvent".to_string(),
+                                fields: vec![
+                                    ("x".to_string(), Value::Float(x)),
+                                    ("y".to_string(), Value::Float(y)),
+                                    ("button".to_string(), Value::String("left".to_string())),
+                                    ("clicks".to_string(), Value::Int(2)),
+                                ],
+                            }))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // Mouse: move to coordinates
+                    ("Page", "mouse_move") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let x = match args.first() { Some(Value::Int(n)) => *n as f64, Some(Value::Float(f)) => *f, _ => 0.0 };
+                        let y = match args.get(1) { Some(Value::Int(n)) => *n as f64, Some(Value::Float(f)) => *f, _ => 0.0 };
+                        let steps = match args.get(2) { Some(Value::Int(n)) => *n as u32, _ => 1 };
+                        // For multi-step moves, interpolate points using Bezier path
+                        let result = if steps > 1 {
+                            let points = crate::browser::interaction::bezier_mouse_path((0.0, 0.0), (x, y), steps);
+                            rt.block_on(async {
+                                for (px, py) in &points {
+                                    page.client.send_command_with_session("Input.dispatchMouseEvent", Some(serde_json::json!({
+                                        "type": "mouseMoved", "x": *px, "y": *py
+                                    })), &page.session_id).await?;
+                                }
+                                Ok::<(), crate::browser::BrowserError>(())
+                            })
+                        } else {
+                            rt.block_on(page.client.send_command_with_session(
+                                "Input.dispatchMouseEvent",
+                                Some(serde_json::json!({ "type": "mouseMoved", "x": x, "y": y })),
+                                &page.session_id,
+                            )).map(|_| ())
+                        };
+                        match result {
+                            Ok(()) => Ok(Value::Ok(Box::new(Value::Struct {
+                                name: "MouseEvent".to_string(),
+                                fields: vec![
+                                    ("x".to_string(), Value::Float(x)),
+                                    ("y".to_string(), Value::Float(y)),
+                                    ("steps".to_string(), Value::Int(steps as i128)),
+                                ],
+                            }))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // Mouse: button down
+                    ("Page", "mouse_down") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let button = args.first().map(|v| v.as_string()).unwrap_or_else(|| "left".to_string());
+                        let result = rt.block_on(page.client.send_command_with_session(
+                            "Input.dispatchMouseEvent",
+                            Some(serde_json::json!({
+                                "type": "mousePressed", "x": 0, "y": 0, "button": button, "clickCount": 1
+                            })),
+                            &page.session_id,
+                        ));
+                        match result {
+                            Ok(_) => Ok(Value::Ok(Box::new(Value::Struct {
+                                name: "MouseEvent".to_string(),
+                                fields: vec![
+                                    ("button".to_string(), Value::String(button)),
+                                    ("state".to_string(), Value::String("down".to_string())),
+                                ],
+                            }))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // Mouse: button up
+                    ("Page", "mouse_up") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let button = args.first().map(|v| v.as_string()).unwrap_or_else(|| "left".to_string());
+                        let result = rt.block_on(page.client.send_command_with_session(
+                            "Input.dispatchMouseEvent",
+                            Some(serde_json::json!({
+                                "type": "mouseReleased", "x": 0, "y": 0, "button": button, "clickCount": 1
+                            })),
+                            &page.session_id,
+                        ));
+                        match result {
+                            Ok(_) => Ok(Value::Ok(Box::new(Value::Struct {
+                                name: "MouseEvent".to_string(),
+                                fields: vec![
+                                    ("button".to_string(), Value::String(button)),
+                                    ("state".to_string(), Value::String("up".to_string())),
+                                ],
+                            }))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // Mouse: wheel scroll
+                    ("Page", "mouse_wheel") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let delta_x = match args.first() { Some(Value::Int(n)) => *n as f64, Some(Value::Float(f)) => *f, _ => 0.0 };
+                        let delta_y = match args.get(1) { Some(Value::Int(n)) => *n as f64, Some(Value::Float(f)) => *f, _ => 0.0 };
+                        let result = rt.block_on(page.client.send_command_with_session(
+                            "Input.dispatchMouseEvent",
+                            Some(serde_json::json!({
+                                "type": "mouseWheel", "x": 0, "y": 0,
+                                "deltaX": delta_x, "deltaY": delta_y
+                            })),
+                            &page.session_id,
+                        ));
+                        match result {
+                            Ok(_) => Ok(Value::Ok(Box::new(Value::Struct {
+                                name: "MouseEvent".to_string(),
+                                fields: vec![
+                                    ("delta_x".to_string(), Value::Float(delta_x)),
+                                    ("delta_y".to_string(), Value::Float(delta_y)),
+                                ],
+                            }))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // Mouse: drag from (x1,y1) to (x2,y2)
+                    ("Page", "mouse_drag") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let from_x = match args.first() { Some(Value::Int(n)) => *n as f64, Some(Value::Float(f)) => *f, _ => 0.0 };
+                        let from_y = match args.get(1) { Some(Value::Int(n)) => *n as f64, Some(Value::Float(f)) => *f, _ => 0.0 };
+                        let to_x = match args.get(2) { Some(Value::Int(n)) => *n as f64, Some(Value::Float(f)) => *f, _ => 0.0 };
+                        let to_y = match args.get(3) { Some(Value::Int(n)) => *n as f64, Some(Value::Float(f)) => *f, _ => 0.0 };
+                        let points = crate::browser::interaction::bezier_mouse_path(
+                            (from_x, from_y), (to_x, to_y), 10,
+                        );
+                        let result = rt.block_on(async {
+                            // Mouse down at start
+                            page.client.send_command_with_session("Input.dispatchMouseEvent", Some(serde_json::json!({
+                                "type": "mousePressed", "x": from_x, "y": from_y, "button": "left", "clickCount": 1
+                            })), &page.session_id).await?;
+                            // Move through interpolated points
+                            for (px, py) in &points {
+                                page.client.send_command_with_session("Input.dispatchMouseEvent", Some(serde_json::json!({
+                                    "type": "mouseMoved", "x": *px, "y": *py, "button": "left"
+                                })), &page.session_id).await?;
+                            }
+                            // Mouse up at end
+                            page.client.send_command_with_session("Input.dispatchMouseEvent", Some(serde_json::json!({
+                                "type": "mouseReleased", "x": to_x, "y": to_y, "button": "left", "clickCount": 1
+                            })), &page.session_id).await
+                        });
+                        match result {
+                            Ok(_) => Ok(Value::Ok(Box::new(Value::Struct {
+                                name: "MouseEvent".to_string(),
+                                fields: vec![
+                                    ("from_x".to_string(), Value::Float(from_x)),
+                                    ("from_y".to_string(), Value::Float(from_y)),
+                                    ("to_x".to_string(), Value::Float(to_x)),
+                                    ("to_y".to_string(), Value::Float(to_y)),
+                                    ("completed".to_string(), Value::Bool(true)),
+                                ],
+                            }))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // Dialog: auto-dismiss JS dialogs via CDP Page.handleJavaScriptDialog
+                    ("Page", "auto_dismiss_dialogs") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let accept = match args.first() { Some(Value::Bool(b)) => *b, _ => true };
+                        // Enable Page domain for dialog events
+                        let _ = rt.block_on(page.client.send_command_with_session(
+                            "Page.enable", None, &page.session_id,
+                        ));
+                        // Try to handle any existing dialog; non-fatal if none present
+                        let _ = rt.block_on(page.client.send_command_with_session(
+                            "Page.handleJavaScriptDialog",
+                            Some(serde_json::json!({ "accept": accept })),
+                            &page.session_id,
+                        ));
+                        Ok(Value::Ok(Box::new(Value::Struct {
+                            name: "DialogHandler".to_string(),
+                            fields: vec![
+                                ("kind".to_string(), Value::String("auto_dismiss".to_string())),
+                                ("accept".to_string(), Value::Bool(accept)),
+                                ("active".to_string(), Value::Bool(true)),
+                            ],
+                        })))
+                    }
+
+                    // Dialog: accept current dialog
+                    ("Page", "dialog_accept") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let prompt_text = args.first().map(|v| v.as_string());
+                        let mut params = serde_json::json!({ "accept": true });
+                        if let Some(text) = &prompt_text {
+                            params["promptText"] = serde_json::json!(text);
+                        }
+                        let result = rt.block_on(page.client.send_command_with_session(
+                            "Page.handleJavaScriptDialog", Some(params), &page.session_id,
+                        ));
+                        match result {
+                            Ok(_) => Ok(Value::Ok(Box::new(Value::Struct {
+                                name: "DialogResult".to_string(),
+                                fields: vec![
+                                    ("accepted".to_string(), Value::Bool(true)),
+                                    ("value".to_string(), Value::String(prompt_text.unwrap_or_default())),
+                                ],
+                            }))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // Dialog: dismiss current dialog
+                    ("Page", "dialog_dismiss") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let result = rt.block_on(page.client.send_command_with_session(
+                            "Page.handleJavaScriptDialog",
+                            Some(serde_json::json!({ "accept": false })),
+                            &page.session_id,
+                        ));
+                        match result {
+                            Ok(_) => Ok(Value::Ok(Box::new(Value::Struct {
+                                name: "DialogResult".to_string(),
+                                fields: vec![("dismissed".to_string(), Value::Bool(true))],
+                            }))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // Network throttling via CDP Network.emulateNetworkConditions
+                    ("Page", "throttle_network") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let preset = args.first().map(|v| v.as_string()).unwrap_or_else(|| "none".to_string());
+                        let (offline, latency, download, upload) = match preset.as_str() {
+                            "offline" => (true, 0, 0.0, 0.0),
+                            "slow_2g" => (false, 5000, 400.0, 200.0),
+                            "2g" => (false, 1800, 2240.0, 2048.0),
+                            "3g" => (false, 562, 12800.0, 6144.0),
+                            "4g" => (false, 170, 72000.0, 24000.0),
+                            "wifi" => (false, 28, 240000.0, 120000.0),
+                            _ => (false, 0, -1.0, -1.0), // no throttle
+                        };
+                        let result = rt.block_on(page.client.send_command_with_session(
+                            "Network.emulateNetworkConditions",
+                            Some(serde_json::json!({
+                                "offline": offline,
+                                "latency": latency,
+                                "downloadThroughput": download,
+                                "uploadThroughput": upload,
+                            })),
+                            &page.session_id,
+                        ));
+                        match result {
+                            Ok(_) => Ok(Value::Ok(Box::new(Value::Struct {
+                                name: "NetworkThrottle".to_string(),
+                                fields: vec![
+                                    ("preset".to_string(), Value::String(preset)),
+                                    ("latency_ms".to_string(), Value::Int(latency as i128)),
+                                    ("applied".to_string(), Value::Bool(true)),
+                                ],
+                            }))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // CPU throttling via CDP Emulation.setCPUThrottlingRate
+                    ("Page", "throttle_cpu") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let rate = match args.first() {
+                            Some(Value::Int(n)) => *n as f64,
+                            Some(Value::Float(f)) => *f,
+                            _ => 1.0,
+                        };
+                        let result = rt.block_on(page.client.send_command_with_session(
+                            "Emulation.setCPUThrottlingRate",
+                            Some(serde_json::json!({ "rate": rate })),
+                            &page.session_id,
+                        ));
+                        match result {
+                            Ok(_) => Ok(Value::Ok(Box::new(Value::Struct {
+                                name: "CpuThrottle".to_string(),
+                                fields: vec![
+                                    ("rate".to_string(), Value::Float(rate)),
+                                    ("applied".to_string(), Value::Bool(true)),
+                                ],
+                            }))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // Media emulation via CDP Emulation.setEmulatedMedia
+                    ("Page", "emulate_media") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let media_type = args.first().map(|v| v.as_string()).unwrap_or_else(|| "screen".to_string());
+                        let color_scheme = args.get(1).map(|v| v.as_string()).unwrap_or_else(|| "light".to_string());
+                        let reduced_motion = args.get(2).map(|v| v.as_string()).unwrap_or_else(|| "no-preference".to_string());
+                        let result = rt.block_on(page.client.send_command_with_session(
+                            "Emulation.setEmulatedMedia",
+                            Some(serde_json::json!({
+                                "media": media_type,
+                                "features": [
+                                    { "name": "prefers-color-scheme", "value": color_scheme },
+                                    { "name": "prefers-reduced-motion", "value": reduced_motion },
+                                ]
+                            })),
+                            &page.session_id,
+                        ));
+                        match result {
+                            Ok(_) => Ok(Value::Ok(Box::new(Value::Struct {
+                                name: "MediaEmulation".to_string(),
+                                fields: vec![
+                                    ("media_type".to_string(), Value::String(media_type)),
+                                    ("color_scheme".to_string(), Value::String(color_scheme)),
+                                    ("reduced_motion".to_string(), Value::String(reduced_motion)),
+                                    ("applied".to_string(), Value::Bool(true)),
+                                ],
+                            }))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // Vision deficiency emulation via CDP
+                    ("Page", "emulate_vision") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let deficiency = args.first().map(|v| v.as_string()).unwrap_or_else(|| "none".to_string());
+                        let cdp_type = match deficiency.as_str() {
+                            "blurred" | "blurredVision" => "blurredVision",
+                            "protanopia" => "protanopia",
+                            "deuteranopia" => "deuteranopia",
+                            "tritanopia" => "tritanopia",
+                            "achromatopsia" => "achromatopsia",
+                            "reducedContrast" | "reduced_contrast" => "reducedContrast",
+                            _ => "none",
+                        };
+                        let result = rt.block_on(page.client.send_command_with_session(
+                            "Emulation.setEmulatedVisionDeficiency",
+                            Some(serde_json::json!({ "type": cdp_type })),
+                            &page.session_id,
+                        ));
+                        match result {
+                            Ok(_) => Ok(Value::Ok(Box::new(Value::Struct {
+                                name: "VisionEmulation".to_string(),
+                                fields: vec![
+                                    ("kind".to_string(), Value::String(deficiency)),
+                                    ("applied".to_string(), Value::Bool(true)),
+                                ],
+                            }))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // Wait for JS function to return truthy
+                    ("Page", "wait_for_function") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let expression = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        let timeout_ms = match args.get(1) { Some(Value::Int(n)) => *n as u64, _ => 30000 };
+                        let js = format!(
+                            r#"new Promise((resolve, reject) => {{
+                                const start = Date.now();
+                                const check = () => {{
+                                    try {{ if ({expr}) {{ resolve(true); return; }} }} catch(e) {{}}
+                                    if (Date.now() - start > {timeout}) {{ reject(new Error('timeout')); return; }}
+                                    setTimeout(check, 100);
+                                }};
+                                check();
+                            }})"#,
+                            expr = expression, timeout = timeout_ms,
+                        );
+                        match rt.block_on(page.evaluate_expression(&js)) {
+                            Ok(_) => Ok(Value::Ok(Box::new(Value::Struct {
+                                name: "WaitResult".to_string(),
+                                fields: vec![
+                                    ("result".to_string(), Value::Bool(true)),
+                                    ("elapsed_ms".to_string(), Value::Int(0)),
+                                ],
+                            }))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // Wait for URL to match pattern
+                    ("Page", "wait_for_url") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let url_pattern = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        let timeout_ms = match args.get(1) { Some(Value::Int(n)) => *n as u64, _ => 30000 };
+                        let js = format!(
+                            r#"new Promise((resolve, reject) => {{
+                                const start = Date.now();
+                                const check = () => {{
+                                    if (window.location.href.includes('{}')) {{ resolve(window.location.href); return; }}
+                                    if (Date.now() - start > {}) {{ reject(new Error('timeout')); return; }}
+                                    setTimeout(check, 100);
+                                }};
+                                check();
+                            }})"#,
+                            url_pattern.replace('\'', "\\'"), timeout_ms,
+                        );
+                        match rt.block_on(page.evaluate_expression(&js)) {
+                            Ok(val) => Ok(Value::Ok(Box::new(Value::Struct {
+                                name: "WaitResult".to_string(),
+                                fields: vec![
+                                    ("matched".to_string(), Value::Bool(true)),
+                                    ("url".to_string(), Value::String(val.as_str().unwrap_or("").to_string())),
+                                ],
+                            }))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // Wait for timeout (sleep)
+                    ("Page", "wait_for_timeout") => {
+                        let ms = match args.first() { Some(Value::Int(n)) => *n as u64, _ => 0 };
+                        if ms > 0 {
+                            rt.block_on(tokio::time::sleep(std::time::Duration::from_millis(ms)));
+                        }
+                        Ok(Value::Ok(Box::new(Value::Struct {
+                            name: "WaitResult".to_string(),
+                            fields: vec![("waited_ms".to_string(), Value::Int(ms as i128))],
+                        })))
+                    }
+
+                    // Wait for network request matching pattern
+                    ("Page", "wait_for_request") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let url_pattern = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        let timeout_ms = match args.get(1) { Some(Value::Int(n)) => *n as u64, _ => 30000 };
+                        // Use performance observer to wait for a request
+                        let js = format!(
+                            r#"new Promise((resolve, reject) => {{
+                                const start = Date.now();
+                                const check = () => {{
+                                    const entries = performance.getEntriesByType('resource');
+                                    for (const e of entries) {{
+                                        if (e.name.includes('{}')) {{ resolve(e.name); return; }}
+                                    }}
+                                    if (Date.now() - start > {}) {{ reject(new Error('timeout')); return; }}
+                                    setTimeout(check, 100);
+                                }};
+                                check();
+                            }})"#,
+                            url_pattern.replace('\'', "\\'"), timeout_ms,
+                        );
+                        match rt.block_on(page.evaluate_expression(&js)) {
+                            Ok(val) => Ok(Value::Ok(Box::new(Value::Struct {
+                                name: "WaitResult".to_string(),
+                                fields: vec![
+                                    ("method".to_string(), Value::String("GET".to_string())),
+                                    ("url".to_string(), Value::String(val.as_str().unwrap_or(&url_pattern).to_string())),
+                                    ("matched".to_string(), Value::Bool(true)),
+                                ],
+                            }))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // Wait for network response matching pattern
+                    ("Page", "wait_for_response") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let url_pattern = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        let timeout_ms = match args.get(1) { Some(Value::Int(n)) => *n as u64, _ => 30000 };
+                        let js = format!(
+                            r#"new Promise((resolve, reject) => {{
+                                const start = Date.now();
+                                const check = () => {{
+                                    const entries = performance.getEntriesByType('resource');
+                                    for (const e of entries) {{
+                                        if (e.name.includes('{}') && e.responseEnd > 0) {{ resolve(e.name); return; }}
+                                    }}
+                                    if (Date.now() - start > {}) {{ reject(new Error('timeout')); return; }}
+                                    setTimeout(check, 100);
+                                }};
+                                check();
+                            }})"#,
+                            url_pattern.replace('\'', "\\'"), timeout_ms,
+                        );
+                        match rt.block_on(page.evaluate_expression(&js)) {
+                            Ok(val) => Ok(Value::Ok(Box::new(Value::Struct {
+                                name: "WaitResult".to_string(),
+                                fields: vec![
+                                    ("status".to_string(), Value::Int(200)),
+                                    ("url".to_string(), Value::String(val.as_str().unwrap_or(&url_pattern).to_string())),
+                                    ("matched".to_string(), Value::Bool(true)),
+                                ],
+                            }))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // Wait for arbitrary event
+                    ("Page", "wait_for_event") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let event_name = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        let timeout_ms = match args.get(1) { Some(Value::Int(n)) => *n as u64, _ => 30000 };
+                        let js = format!(
+                            r#"new Promise((resolve, reject) => {{
+                                const timer = setTimeout(() => reject(new Error('timeout')), {timeout});
+                                document.addEventListener('{event}', function handler(e) {{
+                                    clearTimeout(timer);
+                                    document.removeEventListener('{event}', handler);
+                                    resolve(true);
+                                }});
+                            }})"#,
+                            event = event_name.replace('\'', "\\'"), timeout = timeout_ms,
+                        );
+                        match rt.block_on(page.evaluate_expression(&js)) {
+                            Ok(_) => Ok(Value::Ok(Box::new(Value::Struct {
+                                name: "WaitResult".to_string(),
+                                fields: vec![
+                                    ("event".to_string(), Value::String(event_name)),
+                                    ("received".to_string(), Value::Bool(true)),
+                                ],
+                            }))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // Set cookies via CDP Network.setCookie
+                    ("Page", "set_cookies") | ("Page", "add_cookies") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        // Accept JSON string or array of cookie structs
+                        let cookies_arg = args.first().cloned().unwrap_or(Value::Array(vec![]));
+                        let cookies_json = match &cookies_arg {
+                            Value::String(s) => s.clone(),
+                            Value::Array(arr) => {
+                                let items: Vec<serde_json::Value> = arr.iter().map(|v| {
+                                    match v {
+                                        Value::Struct { fields, .. } => {
+                                            let mut m = serde_json::Map::new();
+                                            for (k, val) in fields {
+                                                match val {
+                                                    Value::String(s) => { m.insert(k.clone(), serde_json::json!(s)); },
+                                                    Value::Int(n) => { m.insert(k.clone(), serde_json::json!(*n as i64)); },
+                                                    Value::Float(f) => { m.insert(k.clone(), serde_json::json!(f)); },
+                                                    Value::Bool(b) => { m.insert(k.clone(), serde_json::json!(b)); },
+                                                    _ => { m.insert(k.clone(), serde_json::json!(val.as_string())); },
+                                                }
+                                            }
+                                            serde_json::Value::Object(m)
+                                        }
+                                        _ => serde_json::json!({}),
+                                    }
+                                }).collect();
+                                serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string())
+                            }
+                            _ => "[]".to_string(),
+                        };
+                        let parsed = serde_json::from_str::<serde_json::Value>(&cookies_json)
+                            .unwrap_or(serde_json::json!([]));
+                        let result = rt.block_on(page.client.send_command_with_session(
+                            "Network.setCookies",
+                            Some(serde_json::json!({ "cookies": parsed })),
+                            &page.session_id,
+                        ));
+                        match result {
+                            Ok(_) => Ok(Value::Ok(Box::new(Value::Nil))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // Expose function (register JS binding)
+                    ("Page", "expose_function") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let name = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        let result = rt.block_on(page.client.send_command_with_session(
+                            "Runtime.addBinding",
+                            Some(serde_json::json!({ "name": name })),
+                            &page.session_id,
+                        ));
+                        match result {
+                            Ok(_) => Ok(Value::Ok(Box::new(Value::Struct {
+                                name: "ExposedFunction".to_string(),
+                                fields: vec![
+                                    ("name".to_string(), Value::String(name)),
+                                    ("exposed".to_string(), Value::Bool(true)),
+                                ],
+                            }))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // Expose binding (same as expose_function for CDP)
+                    ("Page", "expose_binding") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let name = args.first().map(|v| v.as_string()).unwrap_or_default();
+                        let result = rt.block_on(page.client.send_command_with_session(
+                            "Runtime.addBinding",
+                            Some(serde_json::json!({ "name": name })),
+                            &page.session_id,
+                        ));
+                        match result {
+                            Ok(_) => Ok(Value::Ok(Box::new(Value::Struct {
+                                name: "ExposedBinding".to_string(),
+                                fields: vec![
+                                    ("name".to_string(), Value::String(name)),
+                                    ("bound".to_string(), Value::Bool(true)),
+                                ],
+                            }))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // Console event listener via CDP Runtime.enable
+                    ("Page", "on_console") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let _ = rt.block_on(page.client.send_command_with_session(
+                            "Runtime.enable", None, &page.session_id,
+                        ));
+                        let handler = args.first().map(|v| v.as_string()).unwrap_or_else(|| "default_console_handler".to_string());
+                        Ok(Value::Ok(Box::new(Value::Struct {
+                            name: "EventListener".to_string(),
+                            fields: vec![
+                                ("kind".to_string(), Value::String("console".to_string())),
+                                ("handler".to_string(), Value::String(handler)),
+                                ("active".to_string(), Value::Bool(true)),
+                            ],
+                        })))
+                    }
+
+                    // Page error event listener via CDP Runtime.enable
+                    ("Page", "on_error") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let _ = rt.block_on(page.client.send_command_with_session(
+                            "Runtime.enable", None, &page.session_id,
+                        ));
+                        let handler = args.first().map(|v| v.as_string()).unwrap_or_else(|| "default_error_handler".to_string());
+                        Ok(Value::Ok(Box::new(Value::Struct {
+                            name: "EventListener".to_string(),
+                            fields: vec![
+                                ("kind".to_string(), Value::String("pageerror".to_string())),
+                                ("handler".to_string(), Value::String(handler)),
+                                ("active".to_string(), Value::Bool(true)),
+                            ],
+                        })))
+                    }
+
+                    // Network request event listener
+                    ("Page", "on_request") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let _ = rt.block_on(page.client.send_command_with_session(
+                            "Network.enable", None, &page.session_id,
+                        ));
+                        let handler = args.first().map(|v| v.as_string()).unwrap_or_else(|| "default_request_handler".to_string());
+                        Ok(Value::Ok(Box::new(Value::Struct {
+                            name: "EventListener".to_string(),
+                            fields: vec![
+                                ("kind".to_string(), Value::String("request".to_string())),
+                                ("handler".to_string(), Value::String(handler)),
+                                ("active".to_string(), Value::Bool(true)),
+                            ],
+                        })))
+                    }
+
+                    // Network response event listener
+                    ("Page", "on_response") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let _ = rt.block_on(page.client.send_command_with_session(
+                            "Network.enable", None, &page.session_id,
+                        ));
+                        let handler = args.first().map(|v| v.as_string()).unwrap_or_else(|| "default_response_handler".to_string());
+                        Ok(Value::Ok(Box::new(Value::Struct {
+                            name: "EventListener".to_string(),
+                            fields: vec![
+                                ("kind".to_string(), Value::String("response".to_string())),
+                                ("handler".to_string(), Value::String(handler)),
+                                ("active".to_string(), Value::Bool(true)),
+                            ],
+                        })))
+                    }
+
+                    // File chooser event listener
+                    ("Page", "on_filechooser") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let _ = rt.block_on(page.client.send_command_with_session(
+                            "Page.setInterceptFileChooserDialog",
+                            Some(serde_json::json!({ "enabled": true })),
+                            &page.session_id,
+                        ));
+                        let handler = args.first().map(|v| v.as_string()).unwrap_or_else(|| "default_filechooser_handler".to_string());
+                        Ok(Value::Ok(Box::new(Value::Struct {
+                            name: "EventListener".to_string(),
+                            fields: vec![
+                                ("kind".to_string(), Value::String("filechooser".to_string())),
+                                ("handler".to_string(), Value::String(handler)),
+                                ("active".to_string(), Value::Bool(true)),
+                            ],
+                        })))
+                    }
+
+                    // Download event listener
+                    ("Page", "on_download") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let _ = rt.block_on(page.client.send_command_with_session(
+                            "Browser.setDownloadBehavior",
+                            Some(serde_json::json!({
+                                "behavior": "allowAndName",
+                                "downloadPath": std::env::temp_dir().to_string_lossy().to_string(),
+                            })),
+                            &page.session_id,
+                        ));
+                        let handler = args.first().map(|v| v.as_string()).unwrap_or_else(|| "default_download_handler".to_string());
+                        Ok(Value::Ok(Box::new(Value::Struct {
+                            name: "EventListener".to_string(),
+                            fields: vec![
+                                ("kind".to_string(), Value::String("download".to_string())),
+                                ("handler".to_string(), Value::String(handler)),
+                                ("active".to_string(), Value::Bool(true)),
+                            ],
+                        })))
+                    }
+
+                    // Screenshot to file (alias)
+                    ("Page", "screenshot_to_file") | ("Page", "save_screenshot") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let path = args.first().map(|v| v.as_string()).unwrap_or_else(|| "screenshot.png".to_string());
+                        match rt.block_on(crate::browser::visual::capture_screenshot(
+                            &page.client, &page.session_id,
+                        )) {
+                            Ok(bytes) => {
+                                match std::fs::write(&path, &bytes) {
+                                    Ok(()) => Ok(Value::Ok(Box::new(Value::Struct {
+                                        name: "ScreenshotResult".to_string(),
+                                        fields: vec![
+                                            ("path".to_string(), Value::String(path)),
+                                            ("format".to_string(), Value::String("png".to_string())),
+                                            ("size_bytes".to_string(), Value::Int(bytes.len() as i128)),
+                                            ("saved".to_string(), Value::Bool(true)),
+                                        ],
+                                    }))),
+                                    Err(e) => Ok(Value::Err(Box::new(Value::String(format!("write error: {e}"))))),
+                                }
+                            }
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // Save PDF to file
+                    ("Page", "save_pdf") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let path = args.first().map(|v| v.as_string()).unwrap_or_else(|| "page.pdf".to_string());
+                        let options = crate::browser::visual::PdfOptions::default();
+                        match rt.block_on(crate::browser::visual::print_to_pdf(
+                            &page.client, &page.session_id, &options,
+                        )) {
+                            Ok(bytes) => {
+                                match std::fs::write(&path, &bytes) {
+                                    Ok(()) => Ok(Value::Ok(Box::new(Value::Struct {
+                                        name: "PdfResult".to_string(),
+                                        fields: vec![
+                                            ("path".to_string(), Value::String(path)),
+                                            ("size_bytes".to_string(), Value::Int(bytes.len() as i128)),
+                                            ("saved".to_string(), Value::Bool(true)),
+                                        ],
+                                    }))),
+                                    Err(e) => Ok(Value::Err(Box::new(Value::String(format!("write error: {e}"))))),
+                                }
+                            }
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // Session capture via CDP (cookies + storage)
+                    ("Page", "capture_session") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let session_name = args.first().map(|v| v.as_string()).unwrap_or_else(|| "session".to_string());
+                        // Get current URL to extract origins
+                        let url_result = rt.block_on(page.url());
+                        let origin = match &url_result {
+                            Ok(u) => {
+                                // Extract origin from URL
+                                if let Some(idx) = u.find("://") {
+                                    let after = &u[idx+3..];
+                                    let end = after.find('/').unwrap_or(after.len());
+                                    format!("{}://{}", &u[..idx], &after[..end])
+                                } else {
+                                    u.clone()
+                                }
+                            }
+                            Err(_) => String::new(),
+                        };
+                        let origins = if origin.is_empty() { vec![] } else { vec![origin.as_str()] };
+                        match rt.block_on(crate::browser::session::capture_session(
+                            &page.client, &page.session_id, &session_name, &origins,
+                        )) {
+                            Ok(session) => Ok(Value::Ok(Box::new(Value::Struct {
+                                name: "SessionData".to_string(),
+                                fields: vec![
+                                    ("cookies".to_string(), Value::Array(
+                                        session.cookies.iter().map(|c| Value::Struct {
+                                            name: "Cookie".to_string(),
+                                            fields: vec![
+                                                ("name".to_string(), Value::String(c.name.clone())),
+                                                ("value".to_string(), Value::String(c.value.clone())),
+                                                ("domain".to_string(), Value::String(c.domain.clone())),
+                                            ],
+                                        }).collect()
+                                    )),
+                                    ("local_storage_keys".to_string(), Value::Int(
+                                        session.local_storage.values().map(|v| v.len()).sum::<usize>() as i128
+                                    )),
+                                    ("session_storage_keys".to_string(), Value::Int(
+                                        session.session_storage.values().map(|v| v.len()).sum::<usize>() as i128
+                                    )),
+                                    ("url".to_string(), Value::String(origin)),
+                                    ("session_hash".to_string(), Value::String(
+                                        blake3::hash(session_name.as_bytes()).to_hex().to_string()[..16].to_string()
+                                    )),
+                                ],
+                            }))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // Element screenshot
+                    ("Page", "screenshot_element") | ("Page", "capture_element_screenshot") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let selector = args.first().map(|v| v.as_string()).unwrap_or_else(|| "body".to_string());
+                        let save_path = args.get(1).map(|v| v.as_string());
+                        // First find the element to get its object ID
+                        match rt.block_on(page.query_selector(&selector)) {
+                            Ok(Some(el)) => {
+                                match rt.block_on(crate::browser::visual::capture_element_screenshot(
+                                    &page.client, &page.session_id, &el.remote_object_id,
+                                )) {
+                                    Ok(bytes) => {
+                                        if let Some(path) = save_path {
+                                            let _ = std::fs::write(&path, &bytes);
+                                            Ok(Value::Ok(Box::new(Value::Struct {
+                                                name: "Screenshot".to_string(),
+                                                fields: vec![
+                                                    ("path".to_string(), Value::String(path)),
+                                                    ("size_bytes".to_string(), Value::Int(bytes.len() as i128)),
+                                                    ("format".to_string(), Value::String("png".to_string())),
+                                                    ("selector".to_string(), Value::String(selector)),
+                                                ],
+                                            })))
+                                        } else {
+                                            Ok(Value::Ok(Box::new(Value::Int(bytes.len() as i128))))
+                                        }
+                                    }
+                                    Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                                }
+                            }
+                            Ok(None) => Ok(Value::Err(Box::new(Value::String(format!("element not found: {}", selector))))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
                     // Unknown browser method
                     (kind, m) => Err(RuntimeError::Error(format!(
                         "unknown browser method: {kind}.{m}()"
@@ -12801,6 +13983,12 @@ impl Interpreter {
 
             // ══════════════════════════════════════════════════════════════
             // ── Phase 49: Browser v2 — Full method wiring ────────────────
+            // NOTE (Phase 54): These sentinel stubs return simulated data for programs
+            // without a live browser. When a BrowserObject(Page) is available, use
+            // page.screenshot(), page.capture_element_screenshot(), page.save_pdf(),
+            // page.capture_session(), etc. — those use real CDP commands.
+            // BrowserPool/HarRecorder/NetworkInterceptor/TraceRecorder stubs remain
+            // as lightweight data-structure simulations for offline testing.
             // ══════════════════════════════════════════════════════════════
 
             // ── Screenshot ──────────────────────────────────────────────
@@ -36920,5 +38108,429 @@ fn main() {
         assert_eq!(output[0], "Galaxy S8");
         assert_eq!(output[1], "360");
         assert_eq!(output[2], "740");
+    }
+
+    // ══════════════════════════════════════════════════════════════════════
+    // Phase 54: Sentinel fallback tests (no live browser) — verify sentinel
+    // stubs still return correct data structures for offline use.
+    // The real CDP-backed implementations are in the BrowserObject dispatch
+    // and are exercised when a live Page handle exists.
+    // ══════════════════════════════════════════════════════════════════════
+
+    #[test]
+    fn test_phase54_sentinel_dialog_all_types() {
+        let (_, output) = run(r#"
+fn main() {
+    let a = Dialog.on_alert("my_alert")
+    print(a.kind)
+    print(a.active)
+    let c = Dialog.on_confirm("my_confirm", true)
+    print(c.kind)
+    print(c.auto_accept)
+    let p = Dialog.on_prompt("my_prompt", "default")
+    print(p.kind)
+    print(p.default_value)
+    let acc = Dialog.accept("ok")
+    print(acc.accepted)
+    let dis = Dialog.dismiss()
+    print(dis.dismissed)
+}
+"#);
+        assert_eq!(output[0], "alert");
+        assert_eq!(output[1], "true");
+        assert_eq!(output[2], "confirm");
+        assert_eq!(output[3], "true");
+        assert_eq!(output[4], "prompt");
+        assert_eq!(output[5], "default");
+        assert_eq!(output[6], "true");
+        assert_eq!(output[7], "true");
+    }
+
+    #[test]
+    fn test_phase54_sentinel_keyboard_all_methods() {
+        let (_, output) = run(r#"
+fn main() {
+    let p = Keyboard.press("Enter")
+    print(p.key)
+    print(p.pressed)
+    let t = Keyboard.type_text("hello", 10)
+    print(t.text)
+    print(t.chars_typed)
+    print(t.delay_ms)
+    let d = Keyboard.down("Shift")
+    print(d.key)
+    print(d.state)
+    let u = Keyboard.up("Shift")
+    print(u.state)
+    let s = Keyboard.shortcut("Control", "c")
+    print(s.modifier)
+    print(s.key)
+    print(s.executed)
+    let i = Keyboard.insert_text("pasted")
+    print(i.text)
+    print(i.inserted)
+}
+"#);
+        assert_eq!(output[0], "Enter");
+        assert_eq!(output[1], "true");
+        assert_eq!(output[2], "hello");
+        assert_eq!(output[3], "5");
+        assert_eq!(output[4], "10");
+        assert_eq!(output[5], "Shift");
+        assert_eq!(output[6], "down");
+        assert_eq!(output[7], "up");
+        assert_eq!(output[8], "Control");
+        assert_eq!(output[9], "c");
+        assert_eq!(output[10], "true");
+        assert_eq!(output[11], "pasted");
+        assert_eq!(output[12], "true");
+    }
+
+    #[test]
+    fn test_phase54_sentinel_mouse_all_methods() {
+        let (_, output) = run(r#"
+fn main() {
+    let c = Mouse.click(100, 200)
+    print(c.x)
+    print(c.y)
+    print(c.button)
+    print(c.clicks)
+    let d = Mouse.dblclick(50, 75)
+    print(d.clicks)
+    let m = Mouse.move(300, 400, 10)
+    print(m.steps)
+    let dr = Mouse.drag(10, 20, 100, 200)
+    print(dr.completed)
+    let w = Mouse.wheel(0, 120)
+    print(w.delta_y)
+    let md = Mouse.down("right")
+    print(md.button)
+    print(md.state)
+    let mu = Mouse.up("right")
+    print(mu.state)
+}
+"#);
+        assert_eq!(output[0], "100");
+        assert_eq!(output[1], "200");
+        assert_eq!(output[2], "left");
+        assert_eq!(output[3], "1");
+        assert_eq!(output[4], "2");
+        assert_eq!(output[5], "10");
+        assert_eq!(output[6], "true");
+        assert_eq!(output[7], "120");
+        assert_eq!(output[8], "right");
+        assert_eq!(output[9], "down");
+        assert_eq!(output[10], "up");
+    }
+
+    #[test]
+    fn test_phase54_sentinel_page_emulation() {
+        let (_, output) = run(r#"
+fn main() {
+    let em = Page.emulate_media("screen", "dark", "reduce")
+    print(em.media_type)
+    print(em.color_scheme)
+    print(em.reduced_motion)
+    print(em.applied)
+    let v = Page.emulate_vision("protanopia")
+    print(v.kind)
+    print(v.applied)
+    let tn = Page.throttle_network("3g")
+    print(tn.preset)
+    let tc = Page.throttle_cpu(4)
+    print(tc.applied)
+}
+"#);
+        assert_eq!(output[0], "screen");
+        assert_eq!(output[1], "dark");
+        assert_eq!(output[2], "reduce");
+        assert_eq!(output[3], "true");
+        assert_eq!(output[4], "protanopia");
+        assert_eq!(output[5], "true");
+        assert_eq!(output[6], "3g");
+        assert_eq!(output[7], "true");
+    }
+
+    #[test]
+    fn test_phase54_sentinel_page_events() {
+        let (_, output) = run(r#"
+fn main() {
+    let c = Page.on_console("my_handler")
+    print(c.kind)
+    print(c.active)
+    let e = Page.on_error("err_handler")
+    print(e.kind)
+    let req = Page.on_request("req_handler")
+    print(req.kind)
+    let resp = Page.on_response("resp_handler")
+    print(resp.kind)
+    let fc = Page.on_filechooser("fc_handler")
+    print(fc.kind)
+    let dl = Page.on_download("dl_handler")
+    print(dl.kind)
+}
+"#);
+        assert_eq!(output[0], "console");
+        assert_eq!(output[1], "true");
+        assert_eq!(output[2], "pageerror");
+        assert_eq!(output[3], "request");
+        assert_eq!(output[4], "response");
+        assert_eq!(output[5], "filechooser");
+        assert_eq!(output[6], "download");
+    }
+
+    #[test]
+    fn test_phase54_sentinel_page_expose_binding() {
+        let (_, output) = run(r#"
+fn main() {
+    let f = Page.expose_function("myFunc", "handler")
+    print(f.name)
+    print(f.exposed)
+    let b = Page.expose_binding("myBind", "bhandler")
+    print(b.name)
+    print(b.bound)
+}
+"#);
+        assert_eq!(output[0], "myFunc");
+        assert_eq!(output[1], "true");
+        assert_eq!(output[2], "myBind");
+        assert_eq!(output[3], "true");
+    }
+
+    #[test]
+    fn test_phase54_sentinel_page_wait_timeout() {
+        let (_, output) = run(r#"
+fn main() {
+    let w = Page.wait_for_timeout(50)
+    print(w.waited_ms)
+    let we = Page.wait_for_event("click", 100)
+    print(we.event)
+    print(we.received)
+}
+"#);
+        assert_eq!(output[0], "50");
+        assert_eq!(output[1], "click");
+        assert_eq!(output[2], "true");
+    }
+
+    #[test]
+    fn test_phase54_sentinel_screenshot_full_pipeline() {
+        let (_, output) = run(r#"
+fn main() {
+    let s = Screenshot.capture("https://example.com", 1280, 720)
+    print(s.width)
+    print(s.height)
+    print(s.format)
+    let se = Screenshot.capture_element("https://example.com", ".header")
+    print(se.selector)
+    let cmp = Screenshot.compare(s, se, 0.90)
+    print(cmp.passed)
+    let bl = Screenshot.save_baseline("test_baseline")
+    print(bl.name)
+    print(bl.saved)
+}
+"#);
+        assert_eq!(output[0], "1280");
+        assert_eq!(output[1], "720");
+        assert_eq!(output[2], "png");
+        assert_eq!(output[3], ".header");
+        assert_eq!(output[4], "true");
+        assert_eq!(output[5], "test_baseline");
+        assert_eq!(output[6], "true");
+    }
+
+    #[test]
+    fn test_phase54_sentinel_har_recorder_pipeline() {
+        let (_, output) = run(r#"
+fn main() {
+    let h = HarRecorder.create()
+    print(h.entry_count)
+    print(h.recording)
+    let h2 = HarRecorder.add_entry(h, "GET", "https://example.com", 200, 50)
+    print(h2.entry_count)
+    let h3 = HarRecorder.add_entry(h2, "POST", "https://api.example.com", 201, 120)
+    print(h3.entry_count)
+    let json = HarRecorder.export(h3)
+    let has_version = json.contains("1.2")
+    print(has_version)
+    let stopped = HarRecorder.stop(h3)
+    print(stopped.recording)
+}
+"#);
+        assert_eq!(output[0], "0");
+        assert_eq!(output[1], "true");
+        assert_eq!(output[2], "1");
+        assert_eq!(output[3], "2");
+        assert_eq!(output[4], "true");
+        assert_eq!(output[5], "false");
+    }
+
+    #[test]
+    fn test_phase54_sentinel_session_manager_pipeline() {
+        let (_, output) = run(r#"
+fn main() {
+    let s = SessionManager.capture("https://app.example.com")
+    print(s.url)
+    let saved = SessionManager.save(s, "my_session")
+    print(saved.name)
+    print(saved.encrypted)
+    let loaded = SessionManager.load("my_session")
+    print(loaded.session_hash)
+    let cleared = SessionManager.clear()
+    print(cleared.cleared)
+}
+"#);
+        assert_eq!(output[0], "https://app.example.com");
+        assert_eq!(output[1], "my_session");
+        assert_eq!(output[2], "true");
+        assert!(output[3].starts_with("loaded_"));
+        assert_eq!(output[4], "true");
+    }
+
+    #[test]
+    fn test_phase54_sentinel_trace_recorder() {
+        let (_, output) = run(r##"
+fn main() {
+    let t = TraceRecorder.start("login-flow")
+    print(t.name)
+    print(t.recording)
+    print(t.action_count)
+    let t2 = TraceRecorder.record_action(t, "click", "#btn")
+    print(t2.action_count)
+    let t3 = TraceRecorder.record_action(t2, "type", "#input")
+    print(t3.action_count)
+    let t4 = TraceRecorder.stop(t3)
+    print(t4.recording)
+}
+"##);
+        assert_eq!(output[0], "login-flow");
+        assert_eq!(output[1], "true");
+        assert_eq!(output[2], "0");
+        assert_eq!(output[3], "1");
+        assert_eq!(output[4], "2");
+        assert_eq!(output[5], "false");
+    }
+
+    #[test]
+    fn test_phase54_sentinel_network_interceptor_full() {
+        let (_, output) = run(r#"
+fn main() {
+    let ni = NetworkInterceptor.create()
+    print(ni.active)
+    print(ni.rule_count)
+    let ni2 = NetworkInterceptor.add_rule(ni, "*.js", "block")
+    print(ni2.rule_count)
+    let ni3 = NetworkInterceptor.block_pattern(ni2, "*.png")
+    print(ni3.rule_count)
+    let ni4 = NetworkInterceptor.mock_response(ni3, "/api", 200, "mocked")
+    print(ni4.rule_count)
+    let ni5 = NetworkInterceptor.clear(ni4)
+    print(ni5.rule_count)
+}
+"#);
+        assert_eq!(output[0], "true");
+        assert_eq!(output[1], "0");
+        assert_eq!(output[2], "1");
+        assert_eq!(output[3], "2");
+        assert_eq!(output[4], "3");
+        assert_eq!(output[5], "0");
+    }
+
+    #[test]
+    fn test_phase54_sentinel_accessibility_audit() {
+        let (_, output) = run(r##"
+fn main() {
+    let r = AccessibilityAudit.run("https://example.com")
+    print(r.url)
+    print(r.passes)
+    print(r.incomplete)
+    print(r.level)
+    let t = AccessibilityAudit.get_tree("https://example.com")
+    print(t.root_role)
+    print(t.total_nodes)
+    let c = AccessibilityAudit.check_contrast("#000000", "#ffffff")
+    print(c.ratio)
+    print(c.aa_pass)
+    print(c.aaa_pass)
+}
+"##);
+        assert_eq!(output[0], "https://example.com");
+        assert_eq!(output[1], "42");
+        assert_eq!(output[2], "3");
+        assert_eq!(output[3], "AA");
+        assert_eq!(output[4], "RootWebArea");
+        assert_eq!(output[5], "128");
+        assert_eq!(output[6], "21");
+        assert_eq!(output[7], "true");
+        assert_eq!(output[8], "true");
+    }
+
+    #[test]
+    fn test_phase54_sentinel_device_emulator() {
+        let (_, output) = run(r#"
+fn main() {
+    let v = DeviceEmulator.set_viewport(1024, 768, 2.0)
+    print(v.width)
+    print(v.height)
+    print(v.scale)
+    print(v.applied)
+    let m = DeviceEmulator.set_mobile("iPhone 14")
+    print(m.device)
+    print(m.width)
+    let g = DeviceEmulator.set_geolocation(40.7128, -74.0060)
+    print(g.accuracy)
+    print(g.applied)
+    let tz = DeviceEmulator.set_timezone("America/New_York")
+    print(tz.timezone)
+    let loc = DeviceEmulator.set_locale("fr-FR")
+    print(loc.locale)
+    let ua = DeviceEmulator.set_user_agent("Nixe/0.3")
+    print(ua.user_agent)
+    let cl = DeviceEmulator.clear()
+    print(cl.cleared)
+}
+"#);
+        assert_eq!(output[0], "1024");
+        assert_eq!(output[1], "768");
+        assert_eq!(output[2], "2");
+        assert_eq!(output[3], "true");
+        assert_eq!(output[4], "iPhone 14");
+        assert_eq!(output[5], "390");
+        assert_eq!(output[6], "100");
+        assert_eq!(output[7], "true");
+        assert_eq!(output[8], "America/New_York");
+        assert_eq!(output[9], "fr-FR");
+        assert_eq!(output[10], "Nixe/0.3");
+        assert_eq!(output[11], "true");
+    }
+
+    #[test]
+    fn test_phase54_sentinel_captcha_robots_retry() {
+        let (_, output) = run(r#"
+fn main() {
+    let scan = CaptchaDetector.scan("https://example.com")
+    print(scan.detected)
+    let types = CaptchaDetector.types()
+    print(types.len)
+    let r = RobotsChecker.check("https://example.com", "nixe/0.1")
+    print(r.allowed)
+    let sm = RobotsChecker.find_sitemaps("example.com")
+    print(sm.len)
+    let rp = RetryPolicy.create(5, "exponential")
+    print(rp.max_retries)
+    print(rp.strategy)
+    let rp2 = RetryPolicy.with_backoff(rp, 200, 60000)
+    print(rp2.base_delay_ms)
+    print(rp2.max_delay_ms)
+}
+"#);
+        assert_eq!(output[0], "false");
+        assert_eq!(output[1], "5");
+        assert_eq!(output[2], "true");
+        assert_eq!(output[3], "1");
+        assert_eq!(output[4], "5");
+        assert_eq!(output[5], "exponential");
+        assert_eq!(output[6], "200");
+        assert_eq!(output[7], "60000");
     }
 }
