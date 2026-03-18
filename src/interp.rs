@@ -1301,6 +1301,12 @@ impl Interpreter {
                     "AiInferenceLog" => Ok(Value::String("__module_AiInferenceLog__".to_string())),
                     "HumanApproval" => Ok(Value::String("__module_HumanApproval__".to_string())),
                     "ModelProvenance" => Ok(Value::String("__module_ModelProvenance__".to_string())),
+                    "Vrf" => Ok(Value::String("__module_Vrf__".to_string())),
+                    "SecretSharing" => Ok(Value::String("__module_SecretSharing__".to_string())),
+                    "Fpe" => Ok(Value::String("__module_Fpe__".to_string())),
+                    "Bls" => Ok(Value::String("__module_Bls__".to_string())),
+                    "Oprf" => Ok(Value::String("__module_Oprf__".to_string())),
+                    "DoubleRatchet" => Ok(Value::String("__module_DoubleRatchet__".to_string())),
                     _ => {
                         // Check local env first (before module namespaces, since
                         // lowercase names like "url", "log" can be user variables)
@@ -3792,6 +3798,100 @@ impl Interpreter {
                     get("deployer"), get("created_at"), get("attestation"), get("attested_at")
                 );
                 return Ok(Value::String(json));
+            }
+            // ── Vrf.* methods (Phase 34-01) ──
+            "Vrf.generate_keypair" | "Vrf.prove" | "Vrf.verify" => {
+                let fn_name = name.strip_prefix("Vrf.").unwrap();
+                let dispatch_name = format!("vrf_{fn_name}");
+                let result = crate::stdlib::crypto::dispatch(&dispatch_name, positional.clone());
+                match result {
+                    Some(Ok(v)) => return Ok(v),
+                    Some(Err(e)) => return Err(RuntimeError::Error(e)),
+                    None => return Err(RuntimeError::Error(format!("{name} dispatch failed"))),
+                }
+            }
+            // ── SecretSharing.* methods (Phase 34-01) ──
+            "SecretSharing.split" => {
+                let result = crate::stdlib::crypto::dispatch("shamir_split", positional.clone());
+                match result {
+                    Some(Ok(v)) => return Ok(v),
+                    Some(Err(e)) => return Err(RuntimeError::Error(e)),
+                    None => return Err(RuntimeError::Error("SecretSharing.split dispatch failed".into())),
+                }
+            }
+            "SecretSharing.reconstruct" => {
+                let result = crate::stdlib::crypto::dispatch("shamir_reconstruct", positional.clone());
+                match result {
+                    Some(Ok(v)) => return Ok(v),
+                    Some(Err(e)) => return Err(RuntimeError::Error(e)),
+                    None => return Err(RuntimeError::Error("SecretSharing.reconstruct dispatch failed".into())),
+                }
+            }
+            "SecretSharing.feldman_split" => {
+                let result = crate::stdlib::crypto::dispatch("feldman_split", positional.clone());
+                match result {
+                    Some(Ok(v)) => return Ok(v),
+                    Some(Err(e)) => return Err(RuntimeError::Error(e)),
+                    None => return Err(RuntimeError::Error("SecretSharing.feldman_split dispatch failed".into())),
+                }
+            }
+            "SecretSharing.feldman_verify" => {
+                let result = crate::stdlib::crypto::dispatch("feldman_verify", positional.clone());
+                match result {
+                    Some(Ok(v)) => return Ok(v),
+                    Some(Err(e)) => return Err(RuntimeError::Error(e)),
+                    None => return Err(RuntimeError::Error("SecretSharing.feldman_verify dispatch failed".into())),
+                }
+            }
+            // ── Fpe.* methods (Phase 34-02) ──
+            "Fpe.tokenize" => {
+                let result = crate::stdlib::crypto::dispatch("fpe_tokenize", positional.clone());
+                match result {
+                    Some(Ok(v)) => return Ok(v),
+                    Some(Err(e)) => return Err(RuntimeError::Error(e)),
+                    None => return Err(RuntimeError::Error("Fpe.tokenize dispatch failed".into())),
+                }
+            }
+            "Fpe.detokenize" => {
+                let result = crate::stdlib::crypto::dispatch("fpe_detokenize", positional.clone());
+                match result {
+                    Some(Ok(v)) => return Ok(v),
+                    Some(Err(e)) => return Err(RuntimeError::Error(e)),
+                    None => return Err(RuntimeError::Error("Fpe.detokenize dispatch failed".into())),
+                }
+            }
+            // ── Bls.* methods (Phase 34-02) ──
+            "Bls.generate_keypair" | "Bls.sign" | "Bls.verify" | "Bls.aggregate" | "Bls.aggregate_verify" => {
+                let fn_name = name.strip_prefix("Bls.").unwrap();
+                let dispatch_name = format!("bls_{fn_name}");
+                let result = crate::stdlib::crypto::dispatch(&dispatch_name, positional.clone());
+                match result {
+                    Some(Ok(v)) => return Ok(v),
+                    Some(Err(e)) => return Err(RuntimeError::Error(e)),
+                    None => return Err(RuntimeError::Error(format!("{name} dispatch failed"))),
+                }
+            }
+            // ── Oprf.* methods (Phase 34-03) ──
+            "Oprf.setup" | "Oprf.blind" | "Oprf.evaluate" | "Oprf.finalize" => {
+                let fn_name = name.strip_prefix("Oprf.").unwrap();
+                let dispatch_name = format!("oprf_{fn_name}");
+                let result = crate::stdlib::crypto::dispatch(&dispatch_name, positional.clone());
+                match result {
+                    Some(Ok(v)) => return Ok(v),
+                    Some(Err(e)) => return Err(RuntimeError::Error(e)),
+                    None => return Err(RuntimeError::Error(format!("{name} dispatch failed"))),
+                }
+            }
+            // ── DoubleRatchet.* methods (Phase 34-03) ──
+            "DoubleRatchet.init" | "DoubleRatchet.send" | "DoubleRatchet.receive" | "DoubleRatchet.ratchet" => {
+                let fn_name = name.strip_prefix("DoubleRatchet.").unwrap();
+                let dispatch_name = format!("double_ratchet_{fn_name}");
+                let result = crate::stdlib::crypto::dispatch(&dispatch_name, positional.clone());
+                match result {
+                    Some(Ok(v)) => return Ok(v),
+                    Some(Err(e)) => return Err(RuntimeError::Error(e)),
+                    None => return Err(RuntimeError::Error(format!("{name} dispatch failed"))),
+                }
             }
             // ── log.* methods ── privacy-aware structured logging
             "log.info" | "log.debug" | "log.warn" | "log.error" | "log.fatal" => {

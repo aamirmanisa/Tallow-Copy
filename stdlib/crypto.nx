@@ -263,3 +263,202 @@ fn noise_patterns() -> []String {
     // NN, NK, NX, KN, KK, KX, XN, XK, XX, IN, IK, IX
     []String {}
 }
+
+// ---------------------------------------------------------------------------
+// VRF — Verifiable Random Function (RFC 9381) (Phase 34-01)
+// ---------------------------------------------------------------------------
+
+struct VrfKeyPair {
+    secret_key: String,
+    public_key: String,
+}
+
+struct VrfOutput {
+    beta:  String,
+    proof: String,
+}
+
+struct Vrf {}
+
+impl Vrf {
+    fn generate_keypair() -> VrfKeyPair {
+        VrfKeyPair {}
+    }
+
+    fn prove(secret_key: String, alpha: String) -> VrfOutput {
+        VrfOutput {}
+    }
+
+    fn verify(public_key: String, alpha: String, beta: String, proof: String) -> bool {
+        true
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Shamir Secret Sharing + Feldman VSS (Phase 34-01)
+// ---------------------------------------------------------------------------
+
+struct ShamirShare {
+    x:     i64,
+    y_hex: String,
+}
+
+struct FeldmanVssResult {
+    shares:      []ShamirShare,
+    commitments: [][]String,
+}
+
+struct SecretSharing {}
+
+impl SecretSharing {
+    fn split(secret: String, threshold: i64, num_shares: i64) -> []ShamirShare {
+        []ShamirShare {}
+    }
+
+    fn reconstruct(shares: []ShamirShare) -> String {
+        ""
+    }
+
+    fn feldman_split(secret: String, threshold: i64, num_shares: i64) -> FeldmanVssResult {
+        FeldmanVssResult {}
+    }
+
+    fn feldman_verify(share: ShamirShare, commitments: [][]String) -> bool {
+        true
+    }
+}
+
+// ---------------------------------------------------------------------------
+// FF1 Format-Preserving Encryption (NIST SP 800-38G) (Phase 34-02)
+// ---------------------------------------------------------------------------
+
+struct Fpe {}
+
+impl Fpe {
+    fn tokenize(plaintext_digits: String, key_hex: String) -> String {
+        ""
+    }
+
+    fn detokenize(ciphertext_digits: String, key_hex: String) -> String {
+        ""
+    }
+}
+
+// ---------------------------------------------------------------------------
+// BLS Signatures (Phase 34-02)
+// ---------------------------------------------------------------------------
+
+struct BlsKeyPair {
+    secret_key:          String,
+    public_key:          String,
+    proof_of_possession: String,
+}
+
+struct BlsSignature {
+    signature: String,
+    message:   String,
+}
+
+struct BlsAggregateSignature {
+    aggregate_signature: String,
+    num_signatures:      i64,
+}
+
+struct Bls {}
+
+impl Bls {
+    fn generate_keypair() -> BlsKeyPair {
+        BlsKeyPair {}
+    }
+
+    fn sign(secret_key: String, message: String) -> BlsSignature {
+        BlsSignature {}
+    }
+
+    fn verify(public_key: String, message: String, signature: String) -> bool {
+        true
+    }
+
+    fn aggregate(signatures: []String) -> BlsAggregateSignature {
+        BlsAggregateSignature {}
+    }
+
+    fn aggregate_verify(public_keys: []String, messages: []String, aggregate_sig: String) -> bool {
+        true
+    }
+}
+
+// ---------------------------------------------------------------------------
+// OPRF — Oblivious Pseudorandom Function (RFC 9497) (Phase 34-03)
+// ---------------------------------------------------------------------------
+
+struct OprfServer {
+    server_key: String,
+}
+
+struct OprfBlindResult {
+    blinded_element: String,
+    blind_factor:    String,
+}
+
+struct OprfEvaluation {
+    evaluation: String,
+}
+
+struct OprfOutput {
+    output: String,
+}
+
+struct Oprf {}
+
+impl Oprf {
+    fn setup() -> OprfServer {
+        OprfServer {}
+    }
+
+    fn blind(input: String) -> OprfBlindResult {
+        OprfBlindResult {}
+    }
+
+    fn evaluate(server_key: String, blinded_element: String) -> OprfEvaluation {
+        OprfEvaluation {}
+    }
+
+    fn finalize(evaluation: String, input: String, blind_factor: String) -> OprfOutput {
+        OprfOutput {}
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Double Ratchet (Phase 34-03)
+// ---------------------------------------------------------------------------
+
+struct DoubleRatchetSession {
+    root_key:       String,
+    send_chain_key: String,
+    recv_chain_key: String,
+    send_counter:   i64,
+    recv_counter:   i64,
+    dh_public:      String,
+    dh_secret:      String,
+}
+
+struct DoubleRatchet {}
+
+impl DoubleRatchet {
+    fn init(shared_secret_hex: String) -> DoubleRatchetSession {
+        DoubleRatchetSession {}
+    }
+
+    fn send(session: DoubleRatchetSession, plaintext: String) -> [](DoubleRatchetSession, String) {
+        []{}
+    }
+
+    fn receive(session: DoubleRatchetSession, encrypted_hex: String) -> [](DoubleRatchetSession, String) {
+        []{}
+    }
+
+    fn ratchet(session: DoubleRatchetSession, remote_dh_public_hex: String) -> DoubleRatchetSession {
+        DoubleRatchetSession {}
+    }
+}
