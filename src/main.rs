@@ -31,6 +31,7 @@ use nixe::mpc_pass::MpcPass;
 use nixe::nis2_pass::Nis2Pass;
 use nixe::safety_pass::SafetyPass;
 use nixe::sast_pass::SastPass;
+use nixe::detection_pass::DetectionPass;
 use nixe::smt_export;
 
 #[derive(Parser)]
@@ -123,6 +124,10 @@ enum Command {
         /// Run SAST taint analysis and output SARIF report
         #[arg(long)]
         sast: bool,
+
+        /// Show detection engineering coverage report
+        #[arg(long)]
+        detection_coverage: bool,
     },
     /// Run static application security testing (SAST taint analysis)
     Sast {
@@ -642,6 +647,9 @@ fn real_main() -> anyhow::Result<()> {
             // ── Phase 24: SAST Taint Analysis Pass ──────────────────
             let sast_diags = SastPass::new(&program).check();
 
+            // ── Phase 25: Detection Engineering Pass ─────────────────
+            let detection_diags = DetectionPass::new(&program).check();
+
             // ── Collect all diagnostics ──────────────────────────────
             let mut all_diags = nixe::error::Diagnostics::new();
             for d in typeck_diags.items {
@@ -722,6 +730,9 @@ fn real_main() -> anyhow::Result<()> {
             for d in sast_diags.items {
                 all_diags.push(d);
             }
+            for d in detection_diags.items {
+                all_diags.push(d);
+            }
 
             // ── Report ───────────────────────────────────────────────
             if !all_diags.items.is_empty() {
@@ -733,8 +744,10 @@ fn real_main() -> anyhow::Result<()> {
             let warnings = all_diags.warning_count();
 
             match &cli.command {
-                Command::Audit { format, jurisdiction, cra, nis2, dora, ai_act, supply_chain, sast, .. } => {
-                    if *sast {
+                Command::Audit { format, jurisdiction, cra, nis2, dora, ai_act, supply_chain, sast, detection_coverage, .. } => {
+                    if *detection_coverage {
+                        run_detection_coverage_audit(&program, format);
+                    } else if *sast {
                         run_sast_report(&program, format);
                     } else if *supply_chain {
                         run_supply_chain_audit_cmd(
@@ -2010,6 +2023,69 @@ fn run_sast_report(program: &nixe::ast::Program, format: &str) {
 
     if errors > 0 {
         std::process::exit(1);
+    }
+}
+
+// ── Detection Coverage Audit ──────────────────────────────────────────────
+fn run_detection_coverage_audit(program: &nixe::ast::Program, format: &str) {
+    use nixe::ast::*;
+
+    let mut detection_fns: Vec<(String, bool, Option<String>)> = Vec::new(); // (name, has_test_coverage, detection_id)
+    let mut total_fns = 0usize;
+
+    for item in &program.items {
+        if let Item::Fn(f) = item {
+            total_fns += 1;
+            for ann in &f.annotations {
+                if ann.name == "detection" {
+                    let detection_id = ann.args.iter()
+                        .find(|a| a.name == "detection_id")
+                        .map(|a| match &a.value {
+                            Expr { kind: ExprKind::StringLit(s), .. } => s.clone(),
+                            other => format!("{:?}", other),
+                        });
+                    let has_test_coverage = ann.args.iter()
+                        .any(|a| a.name == "test_coverage");
+                    detection_fns.push((f.name.clone(), has_test_coverage, detection_id));
+                }
+            }
+        }
+    }
+
+    if format == "json" {
+        let entries: Vec<String> = detection_fns.iter().map(|(name, tested, id)| {
+            format!(
+                "    {{\"function\": \"{}\", \"detection_id\": {}, \"test_coverage\": {}}}",
+                name,
+                id.as_ref().map(|s| format!("\"{}\"", s)).unwrap_or("null".to_string()),
+                tested
+            )
+        }).collect();
+        println!("{{");
+        println!("  \"detection_functions\": {},", detection_fns.len());
+        println!("  \"total_functions\": {},", total_fns);
+        println!("  \"coverage_pct\": {:.1},", if total_fns > 0 { detection_fns.len() as f64 / total_fns as f64 * 100.0 } else { 0.0 });
+        println!("  \"entries\": [\n{}\n  ]", entries.join(",\n"));
+        println!("}}");
+    } else {
+        println!("=== Nixe Detection Coverage Report ===");
+        println!();
+        if detection_fns.is_empty() {
+            println!("  No @detection-annotated functions found.");
+        } else {
+            for (name, tested, id) in &detection_fns {
+                let id_str = id.as_deref().unwrap_or("MISSING");
+                let test_icon = if *tested { "YES" } else { "NO " };
+                println!("  [{test_icon}] {name} (id: {id_str})");
+            }
+        }
+        println!();
+        let covered = detection_fns.iter().filter(|(_, t, _)| *t).count();
+        println!(
+            "Detection coverage: {}/{} functions annotated, {}/{} with test_coverage",
+            detection_fns.len(), total_fns,
+            covered, detection_fns.len()
+        );
     }
 }
 

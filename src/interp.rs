@@ -1307,6 +1307,24 @@ impl Interpreter {
                     "Bls" => Ok(Value::String("__module_Bls__".to_string())),
                     "Oprf" => Ok(Value::String("__module_Oprf__".to_string())),
                     "DoubleRatchet" => Ok(Value::String("__module_DoubleRatchet__".to_string())),
+                    // Phase 38: Digital Forensics & STIX Types sentinels
+                    "EvidenceChain" => Ok(Value::String("__module_EvidenceChain__".to_string())),
+                    "MemoryDump" => Ok(Value::String("__module_MemoryDump__".to_string())),
+                    "DiskImage" => Ok(Value::String("__module_DiskImage__".to_string())),
+                    "FileCarver" => Ok(Value::String("__module_FileCarver__".to_string())),
+                    "NetworkCapture" => Ok(Value::String("__module_NetworkCapture__".to_string())),
+                    "VolatileData" => Ok(Value::String("__module_VolatileData__".to_string())),
+                    "StixBundle" => Ok(Value::String("__module_StixBundle__".to_string())),
+                    "AttackTechnique" => Ok(Value::String("__module_AttackTechnique__".to_string())),
+                    // Phase 39: Threat Hunting & Detection Engineering sentinels
+                    "YaraRule" => Ok(Value::String("__module_YaraRule__".to_string())),
+                    "SigmaRule" => Ok(Value::String("__module_SigmaRule__".to_string())),
+                    "HuntHypothesis" => Ok(Value::String("__module_HuntHypothesis__".to_string())),
+                    "LogQuery" => Ok(Value::String("__module_LogQuery__".to_string())),
+                    "AnomalyDetector" => Ok(Value::String("__module_AnomalyDetector__".to_string())),
+                    "BehaviorChain" => Ok(Value::String("__module_BehaviorChain__".to_string())),
+                    "ThreatModel" => Ok(Value::String("__module_ThreatModel__".to_string())),
+                    "HuntNotebook" => Ok(Value::String("__module_HuntNotebook__".to_string())),
                     _ => {
                         // Check local env first (before module namespaces, since
                         // lowercase names like "url", "log" can be user variables)
@@ -1347,6 +1365,7 @@ impl Interpreter {
                                 "net" => Ok(Value::String("__module_net__".to_string())),
                                 "crypto" => Ok(Value::String("__module_crypto__".to_string())),
                                 "osint" => Ok(Value::String("__module_osint__".to_string())),
+                                "forensics" => Ok(Value::String("__module_forensics__".to_string())),
                                 _ => Err(RuntimeError::UndefinedVar(name.clone())),
                             }
                         }
@@ -3893,6 +3912,926 @@ impl Interpreter {
                     None => return Err(RuntimeError::Error(format!("{name} dispatch failed"))),
                 }
             }
+            // ══════════════════════════════════════════════════════════════════
+            // ── Phase 38: Digital Forensics & STIX Types ──
+            // ══════════════════════════════════════════════════════════════════
+
+            // ── EvidenceChain.* ──
+            "EvidenceChain.create" | "EvidenceChain.add_evidence"
+            | "EvidenceChain.verify" | "EvidenceChain.export" => {
+                let result = crate::stdlib::forensics::dispatch(name, positional.clone());
+                match result {
+                    Some(Ok(v)) => return Ok(v),
+                    Some(Err(e)) => return Err(RuntimeError::Error(e)),
+                    None => return Err(RuntimeError::Error(format!("{name} dispatch failed"))),
+                }
+            }
+            // ── MemoryDump.* ──
+            "MemoryDump.parse" => {
+                let result = crate::stdlib::forensics::dispatch(name, positional.clone());
+                match result {
+                    Some(Ok(v)) => return Ok(v),
+                    Some(Err(e)) => return Err(RuntimeError::Error(e)),
+                    None => return Err(RuntimeError::Error(format!("{name} dispatch failed"))),
+                }
+            }
+            // ── DiskImage.* ──
+            "DiskImage.mount" => {
+                let result = crate::stdlib::forensics::dispatch(name, positional.clone());
+                match result {
+                    Some(Ok(v)) => return Ok(v),
+                    Some(Err(e)) => return Err(RuntimeError::Error(e)),
+                    None => return Err(RuntimeError::Error(format!("{name} dispatch failed"))),
+                }
+            }
+            // ── FileCarver.* ──
+            "FileCarver.scan" => {
+                let result = crate::stdlib::forensics::dispatch(name, positional.clone());
+                match result {
+                    Some(Ok(v)) => return Ok(v),
+                    Some(Err(e)) => return Err(RuntimeError::Error(e)),
+                    None => return Err(RuntimeError::Error(format!("{name} dispatch failed"))),
+                }
+            }
+            // ── NetworkCapture.* ──
+            "NetworkCapture.reconstruct" => {
+                let result = crate::stdlib::forensics::dispatch(name, positional.clone());
+                match result {
+                    Some(Ok(v)) => return Ok(v),
+                    Some(Err(e)) => return Err(RuntimeError::Error(e)),
+                    None => return Err(RuntimeError::Error(format!("{name} dispatch failed"))),
+                }
+            }
+            // ── VolatileData.* ──
+            "VolatileData.collect" => {
+                let result = crate::stdlib::forensics::dispatch(name, positional.clone());
+                match result {
+                    Some(Ok(v)) => return Ok(v),
+                    Some(Err(e)) => return Err(RuntimeError::Error(e)),
+                    None => return Err(RuntimeError::Error(format!("{name} dispatch failed"))),
+                }
+            }
+            // ── StixBundle.* ──
+            "StixBundle.create" | "StixBundle.add_object" | "StixBundle.export" => {
+                let result = crate::stdlib::forensics::dispatch(name, positional.clone());
+                match result {
+                    Some(Ok(v)) => return Ok(v),
+                    Some(Err(e)) => return Err(RuntimeError::Error(e)),
+                    None => return Err(RuntimeError::Error(format!("{name} dispatch failed"))),
+                }
+            }
+            // ── AttackTechnique.* ──
+            "AttackTechnique.lookup" => {
+                let result = crate::stdlib::forensics::dispatch(name, positional.clone());
+                match result {
+                    Some(Ok(v)) => return Ok(v),
+                    Some(Err(e)) => return Err(RuntimeError::Error(e)),
+                    None => return Err(RuntimeError::Error(format!("{name} dispatch failed"))),
+                }
+            }
+            // ══════════════════════════════════════════════════════════════════
+            // ── Phase 39: Threat Hunting & Detection Engineering sentinels ──
+            // ══════════════════════════════════════════════════════════════════
+
+            // ── YaraRule.compile(rule_string) ──
+            "YaraRule.compile" => {
+                let rule_str = match positional.first() {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("YaraRule.compile() requires a rule string argument".to_string())),
+                };
+                // Extract rule name from the rule string (look for "rule <name>")
+                let rule_name = rule_str
+                    .lines()
+                    .find(|l| l.trim().starts_with("rule "))
+                    .and_then(|l| l.trim().strip_prefix("rule "))
+                    .map(|s| s.split_whitespace().next().unwrap_or("unknown"))
+                    .unwrap_or("unknown")
+                    .to_string();
+                // Count patterns (look for lines with '$' or pattern lines with '= "')
+                let patterns_count = rule_str
+                    .lines()
+                    .filter(|l| {
+                        let trimmed = l.trim();
+                        trimmed.starts_with('$') || (trimmed.contains("= \"") && !trimmed.starts_with("rule ") && !trimmed.starts_with("condition"))
+                    })
+                    .count() as i128;
+                return Ok(Value::Struct {
+                    name: "YaraRule".to_string(),
+                    fields: vec![
+                        ("rule_name".to_string(), Value::String(rule_name)),
+                        ("patterns_count".to_string(), Value::Int(patterns_count)),
+                        ("source".to_string(), Value::String(rule_str)),
+                        ("compiled".to_string(), Value::Bool(true)),
+                    ],
+                });
+            }
+            // ── YaraRule.scan(rule, data) ──
+            "YaraRule.scan" => {
+                let (rule_source, _rule_name) = match positional.first() {
+                    Some(Value::Struct { name, fields }) if name == "YaraRule" => {
+                        let src = fields.iter().find(|(k, _)| k == "source")
+                            .map(|(_, v)| v.as_string()).unwrap_or_default();
+                        let rn = fields.iter().find(|(k, _)| k == "rule_name")
+                            .map(|(_, v)| v.as_string()).unwrap_or_default();
+                        (src, rn)
+                    }
+                    _ => return Err(RuntimeError::TypeError("YaraRule.scan() requires a YaraRule struct as first argument".to_string())),
+                };
+                let data = match positional.get(1) {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("YaraRule.scan() requires data as second argument".to_string())),
+                };
+                // Simulate YARA scanning: extract pattern strings and check via contains
+                let mut matches = Vec::new();
+                for line in rule_source.lines() {
+                    let trimmed = line.trim();
+                    if trimmed.starts_with('$') || (trimmed.contains("= \"") && !trimmed.starts_with("rule ") && !trimmed.starts_with("condition")) {
+                        // Parse pattern: $name = "value" or name = "value"
+                        if let Some(eq_pos) = trimmed.find('=') {
+                            let pat_name = trimmed[..eq_pos].trim().to_string();
+                            let pat_value_raw = trimmed[eq_pos + 1..].trim();
+                            // Strip quotes
+                            let pat_value = pat_value_raw.trim_matches('"').trim_matches('\'');
+                            if data.contains(pat_value) {
+                                matches.push(Value::Struct {
+                                    name: "YaraMatch".to_string(),
+                                    fields: vec![
+                                        ("pattern_name".to_string(), Value::String(pat_name)),
+                                        ("matched_data".to_string(), Value::String(pat_value.to_string())),
+                                        ("offset".to_string(), Value::Int(data.find(pat_value).unwrap_or(0) as i128)),
+                                    ],
+                                });
+                            }
+                        }
+                    }
+                }
+                return Ok(Value::Array(matches));
+            }
+            // ── YaraRule.match_count(result) ──
+            "YaraRule.match_count" => {
+                let count = match positional.first() {
+                    Some(Value::Array(arr)) => arr.len() as i128,
+                    _ => return Err(RuntimeError::TypeError("YaraRule.match_count() requires a scan result array".to_string())),
+                };
+                return Ok(Value::Int(count));
+            }
+
+            // ── SigmaRule.parse(yaml_string) ──
+            "SigmaRule.parse" => {
+                let yaml_str = match positional.first() {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("SigmaRule.parse() requires a YAML string argument".to_string())),
+                };
+                // Parse key fields from YAML-like format
+                let get_yaml_field = |field: &str| -> String {
+                    yaml_str.lines()
+                        .find(|l| l.trim().starts_with(&format!("{field}:")))
+                        .map(|l| l.split_once(':').map(|(_, v)| v.trim().to_string()).unwrap_or_default())
+                        .unwrap_or_default()
+                };
+                let title = get_yaml_field("title");
+                let status = get_yaml_field("status");
+                let level = get_yaml_field("level");
+                let logsource = get_yaml_field("logsource");
+                // Count detection conditions
+                let has_detection = yaml_str.lines()
+                    .any(|l| l.trim().starts_with("detection:"));
+                return Ok(Value::Struct {
+                    name: "SigmaRule".to_string(),
+                    fields: vec![
+                        ("title".to_string(), Value::String(title)),
+                        ("status".to_string(), Value::String(status)),
+                        ("level".to_string(), Value::String(level)),
+                        ("logsource".to_string(), Value::String(logsource)),
+                        ("has_detection".to_string(), Value::Bool(has_detection)),
+                        ("source".to_string(), Value::String(yaml_str)),
+                        ("valid".to_string(), Value::Bool(true)),
+                    ],
+                });
+            }
+            // ── SigmaRule.emit(rule, target) ──
+            "SigmaRule.emit" => {
+                let (title, source) = match positional.first() {
+                    Some(Value::Struct { name, fields }) if name == "SigmaRule" => {
+                        let t = fields.iter().find(|(k, _)| k == "title")
+                            .map(|(_, v)| v.as_string()).unwrap_or_default();
+                        let s = fields.iter().find(|(k, _)| k == "source")
+                            .map(|(_, v)| v.as_string()).unwrap_or_default();
+                        (t, s)
+                    }
+                    _ => return Err(RuntimeError::TypeError("SigmaRule.emit() requires a SigmaRule struct as first argument".to_string())),
+                };
+                let target = match positional.get(1) {
+                    Some(v) => v.as_string().to_lowercase(),
+                    None => return Err(RuntimeError::Error("SigmaRule.emit() requires a target string (splunk, elastic, sentinel)".to_string())),
+                };
+                // Extract detection keywords from source
+                let mut keywords: Vec<String> = Vec::new();
+                let mut in_detection = false;
+                for line in source.lines() {
+                    let trimmed = line.trim();
+                    // Check indentation: top-level keys have no leading whitespace
+                    let indent = line.len() - line.trim_start().len();
+                    if trimmed.starts_with("detection:") {
+                        in_detection = true;
+                        continue;
+                    }
+                    if in_detection {
+                        // Stop at next top-level key (no indentation, ends with colon)
+                        if indent == 0 && !trimmed.is_empty() && trimmed.ends_with(':') {
+                            in_detection = false;
+                            continue;
+                        }
+                        if !trimmed.is_empty() && !trimmed.starts_with('#')
+                            && !trimmed.starts_with("condition:")
+                        {
+                            // Extract string values after "- " or skip sub-key labels
+                            if let Some(stripped) = trimmed.strip_prefix("- ") {
+                                let val = stripped.trim_matches('\'').trim_matches('"').to_string();
+                                if !val.is_empty() {
+                                    keywords.push(val);
+                                }
+                            } else if trimmed.ends_with(':') {
+                                // Sub-key like "selection:" — skip
+                                continue;
+                            } else if let Some((_, v)) = trimmed.split_once(": ") {
+                                let val = v.trim_matches('\'').trim_matches('"').to_string();
+                                if !val.is_empty() {
+                                    keywords.push(val);
+                                }
+                            }
+                        }
+                    }
+                }
+                let query = match target.as_str() {
+                    "splunk" => {
+                        // Splunk SPL
+                        let search_terms: Vec<String> = keywords.iter()
+                            .map(|k| format!("\"{}\"", k))
+                            .collect();
+                        if search_terms.is_empty() {
+                            format!("index=* sourcetype=* | search title=\"{}\"", title)
+                        } else {
+                            format!("index=* sourcetype=* {} | stats count by source", search_terms.join(" OR "))
+                        }
+                    }
+                    "elastic" => {
+                        // Elasticsearch / KQL
+                        let search_terms: Vec<String> = keywords.iter()
+                            .map(|k| format!("\"{}\"", k))
+                            .collect();
+                        if search_terms.is_empty() {
+                            format!("event.kind:alert AND rule.name:\"{}\"", title)
+                        } else {
+                            format!("({})", search_terms.join(" OR "))
+                        }
+                    }
+                    "sentinel" => {
+                        // Microsoft Sentinel KQL
+                        let where_clauses: Vec<String> = keywords.iter()
+                            .map(|k| format!("contains \"{}\"", k))
+                            .collect();
+                        if where_clauses.is_empty() {
+                            format!("SecurityEvent | where EventID == 4688 | project TimeGenerated, Computer")
+                        } else {
+                            format!("SecurityEvent | where {}", where_clauses.join(" or "))
+                        }
+                    }
+                    other => {
+                        return Err(RuntimeError::Error(format!(
+                            "SigmaRule.emit(): unsupported target '{}'. Use 'splunk', 'elastic', or 'sentinel'", other
+                        )));
+                    }
+                };
+                return Ok(Value::String(query));
+            }
+            // ── SigmaRule.validate(rule) ──
+            "SigmaRule.validate" => {
+                let valid = match positional.first() {
+                    Some(Value::Struct { name, fields }) if name == "SigmaRule" => {
+                        // A rule is valid if it has a title and has_detection
+                        let has_title = fields.iter()
+                            .find(|(k, _)| k == "title")
+                            .map(|(_, v)| !v.as_string().is_empty())
+                            .unwrap_or(false);
+                        let has_detection = fields.iter()
+                            .find(|(k, _)| k == "has_detection")
+                            .map(|(_, v)| matches!(v, Value::Bool(true)))
+                            .unwrap_or(false);
+                        has_title && has_detection
+                    }
+                    _ => return Err(RuntimeError::TypeError("SigmaRule.validate() requires a SigmaRule struct".to_string())),
+                };
+                return Ok(Value::Bool(valid));
+            }
+
+            // ── HuntHypothesis.create(name, description) ──
+            "HuntHypothesis.create" => {
+                let hyp_name = match positional.first() {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("HuntHypothesis.create() requires a name argument".to_string())),
+                };
+                let description = positional.get(1)
+                    .map(|v| v.as_string())
+                    .unwrap_or_default();
+                let id = format!("hunt-{:016x}", rand::random::<u64>());
+                let epoch_secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs() as i64;
+                let created = crate::stdlib::time::epoch_secs_to_iso(epoch_secs);
+                return Ok(Value::Struct {
+                    name: "HuntHypothesis".to_string(),
+                    fields: vec![
+                        ("id".to_string(), Value::String(id)),
+                        ("name".to_string(), Value::String(hyp_name)),
+                        ("description".to_string(), Value::String(description)),
+                        ("status".to_string(), Value::String("draft".to_string())),
+                        ("confidence".to_string(), Value::Float(0.0)),
+                        ("evidence".to_string(), Value::Array(vec![])),
+                        ("mitre_tactics".to_string(), Value::Array(vec![])),
+                        ("created".to_string(), Value::String(created)),
+                    ],
+                });
+            }
+            // ── HuntHypothesis.set_field(hyp, field, value) ──
+            "HuntHypothesis.set_field" => {
+                let fields = match positional.first() {
+                    Some(Value::Struct { name, fields }) if name == "HuntHypothesis" => fields.clone(),
+                    _ => return Err(RuntimeError::TypeError("HuntHypothesis.set_field() requires a HuntHypothesis struct".to_string())),
+                };
+                let field_name = match positional.get(1) {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("HuntHypothesis.set_field() requires field name".to_string())),
+                };
+                let new_value = match positional.get(2) {
+                    Some(v) => v.clone(),
+                    None => return Err(RuntimeError::Error("HuntHypothesis.set_field() requires a value".to_string())),
+                };
+                let valid_fields = ["name", "description", "status", "confidence", "evidence", "mitre_tactics"];
+                if !valid_fields.contains(&field_name.as_str()) && field_name != "id" && field_name != "created" {
+                    return Err(RuntimeError::Error(format!(
+                        "HuntHypothesis has no field '{}'. Valid: {:?}", field_name, valid_fields
+                    )));
+                }
+                let mut new_fields = fields;
+                for (k, v) in &mut new_fields {
+                    if k == &field_name {
+                        *v = new_value.clone();
+                        break;
+                    }
+                }
+                return Ok(Value::Struct {
+                    name: "HuntHypothesis".to_string(),
+                    fields: new_fields,
+                });
+            }
+            // ── HuntHypothesis.test(hyp, evidence) ──
+            "HuntHypothesis.test" => {
+                let fields = match positional.first() {
+                    Some(Value::Struct { name, fields }) if name == "HuntHypothesis" => fields.clone(),
+                    _ => return Err(RuntimeError::TypeError("HuntHypothesis.test() requires a HuntHypothesis struct".to_string())),
+                };
+                let evidence = match positional.get(1) {
+                    Some(v) => v.clone(),
+                    None => Value::Array(vec![]),
+                };
+                let hyp_name = fields.iter()
+                    .find(|(k, _)| k == "name")
+                    .map(|(_, v)| v.as_string())
+                    .unwrap_or_default();
+                // Determine status based on evidence
+                let evidence_count = match &evidence {
+                    Value::Array(arr) => arr.len(),
+                    _ => 1,
+                };
+                let status = if evidence_count > 0 { "confirmed" } else { "unconfirmed" };
+                let confidence = if evidence_count > 3 { 0.9 } else if evidence_count > 0 { 0.5 } else { 0.1 };
+                return Ok(Value::Struct {
+                    name: "HuntResult".to_string(),
+                    fields: vec![
+                        ("hypothesis".to_string(), Value::String(hyp_name)),
+                        ("status".to_string(), Value::String(status.to_string())),
+                        ("confidence".to_string(), Value::Float(confidence)),
+                        ("evidence_count".to_string(), Value::Int(evidence_count as i128)),
+                    ],
+                });
+            }
+
+            // ── LogQuery.create(source, query_string) ──
+            "LogQuery.create" => {
+                let source = match positional.first() {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("LogQuery.create() requires a source argument".to_string())),
+                };
+                let query_string = match positional.get(1) {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("LogQuery.create() requires a query string argument".to_string())),
+                };
+                return Ok(Value::Struct {
+                    name: "LogQuery".to_string(),
+                    fields: vec![
+                        ("source".to_string(), Value::String(source)),
+                        ("query".to_string(), Value::String(query_string)),
+                        ("executed".to_string(), Value::Bool(false)),
+                    ],
+                });
+            }
+            // ── LogQuery.execute(query) ──
+            "LogQuery.execute" => {
+                let (source, query) = match positional.first() {
+                    Some(Value::Struct { name, fields }) if name == "LogQuery" => {
+                        let s = fields.iter().find(|(k, _)| k == "source")
+                            .map(|(_, v)| v.as_string()).unwrap_or_default();
+                        let q = fields.iter().find(|(k, _)| k == "query")
+                            .map(|(_, v)| v.as_string()).unwrap_or_default();
+                        (s, q)
+                    }
+                    _ => return Err(RuntimeError::TypeError("LogQuery.execute() requires a LogQuery struct".to_string())),
+                };
+                // Simulated execution — return a result struct with match count
+                // In real impl this would query actual log sources
+                let simulated_matches = if query.contains('*') { 42 } else { 7 };
+                let epoch_secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs() as i64;
+                let timestamp = crate::stdlib::time::epoch_secs_to_iso(epoch_secs);
+                return Ok(Value::Struct {
+                    name: "LogQueryResult".to_string(),
+                    fields: vec![
+                        ("source".to_string(), Value::String(source)),
+                        ("query".to_string(), Value::String(query)),
+                        ("matches".to_string(), Value::Int(simulated_matches)),
+                        ("executed_at".to_string(), Value::String(timestamp)),
+                        ("success".to_string(), Value::Bool(true)),
+                    ],
+                });
+            }
+
+            // ── AnomalyDetector.create(method) ──
+            "AnomalyDetector.create" => {
+                let method = match positional.first() {
+                    Some(v) => {
+                        let m = v.as_string().to_lowercase();
+                        if m != "zscore" && m != "iqr" {
+                            return Err(RuntimeError::Error(format!(
+                                "AnomalyDetector.create(): unknown method '{}'. Use 'zscore' or 'iqr'", m
+                            )));
+                        }
+                        m
+                    }
+                    None => return Err(RuntimeError::Error("AnomalyDetector.create() requires a method argument ('zscore' or 'iqr')".to_string())),
+                };
+                return Ok(Value::Struct {
+                    name: "AnomalyDetector".to_string(),
+                    fields: vec![
+                        ("method".to_string(), Value::String(method)),
+                        ("datapoints".to_string(), Value::Array(vec![])),
+                    ],
+                });
+            }
+            // ── AnomalyDetector.add_datapoint(detector, value) ──
+            "AnomalyDetector.add_datapoint" => {
+                let fields = match positional.first() {
+                    Some(Value::Struct { name, fields }) if name == "AnomalyDetector" => fields.clone(),
+                    _ => return Err(RuntimeError::TypeError("AnomalyDetector.add_datapoint() requires an AnomalyDetector struct".to_string())),
+                };
+                let value = match positional.get(1) {
+                    Some(v) => v.clone(),
+                    None => return Err(RuntimeError::Error("AnomalyDetector.add_datapoint() requires a value".to_string())),
+                };
+                let mut new_fields = fields;
+                for (k, v) in &mut new_fields {
+                    if k == "datapoints" {
+                        if let Value::Array(arr) = v {
+                            arr.push(value.clone());
+                        }
+                        break;
+                    }
+                }
+                return Ok(Value::Struct {
+                    name: "AnomalyDetector".to_string(),
+                    fields: new_fields,
+                });
+            }
+            // ── AnomalyDetector.detect(detector, value) ──
+            "AnomalyDetector.detect" => {
+                let fields = match positional.first() {
+                    Some(Value::Struct { name, fields }) if name == "AnomalyDetector" => fields.clone(),
+                    _ => return Err(RuntimeError::TypeError("AnomalyDetector.detect() requires an AnomalyDetector struct".to_string())),
+                };
+                let test_value = match positional.get(1) {
+                    Some(Value::Float(f)) => *f,
+                    Some(Value::Int(i)) => *i as f64,
+                    Some(v) => v.as_string().parse::<f64>().unwrap_or(0.0),
+                    None => return Err(RuntimeError::Error("AnomalyDetector.detect() requires a value to test".to_string())),
+                };
+                let method = fields.iter()
+                    .find(|(k, _)| k == "method")
+                    .map(|(_, v)| v.as_string())
+                    .unwrap_or_else(|| "zscore".to_string());
+                let datapoints: Vec<f64> = fields.iter()
+                    .find(|(k, _)| k == "datapoints")
+                    .and_then(|(_, v)| if let Value::Array(arr) = v { Some(arr) } else { None })
+                    .map(|arr| arr.iter().map(|v| match v {
+                        Value::Float(f) => *f,
+                        Value::Int(i) => *i as f64,
+                        _ => 0.0,
+                    }).collect())
+                    .unwrap_or_default();
+
+                if datapoints.len() < 2 {
+                    return Ok(Value::Bool(false)); // not enough data to detect anomalies
+                }
+
+                let is_anomaly = match method.as_str() {
+                    "zscore" => {
+                        let n = datapoints.len() as f64;
+                        let mean = datapoints.iter().sum::<f64>() / n;
+                        let variance = datapoints.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / n;
+                        let stddev = variance.sqrt();
+                        if stddev == 0.0 { false } else {
+                            let z = (test_value - mean).abs() / stddev;
+                            z > 2.0
+                        }
+                    }
+                    "iqr" => {
+                        let mut sorted = datapoints.clone();
+                        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                        let n = sorted.len();
+                        let q1 = sorted[n / 4];
+                        let q3 = sorted[3 * n / 4];
+                        let iqr = q3 - q1;
+                        let lower = q1 - 1.5 * iqr;
+                        let upper = q3 + 1.5 * iqr;
+                        test_value < lower || test_value > upper
+                    }
+                    _ => false,
+                };
+                return Ok(Value::Bool(is_anomaly));
+            }
+            // ── AnomalyDetector.threshold(detector) ──
+            "AnomalyDetector.threshold" => {
+                let fields = match positional.first() {
+                    Some(Value::Struct { name, fields }) if name == "AnomalyDetector" => fields.clone(),
+                    _ => return Err(RuntimeError::TypeError("AnomalyDetector.threshold() requires an AnomalyDetector struct".to_string())),
+                };
+                let method = fields.iter()
+                    .find(|(k, _)| k == "method")
+                    .map(|(_, v)| v.as_string())
+                    .unwrap_or_else(|| "zscore".to_string());
+                let datapoints: Vec<f64> = fields.iter()
+                    .find(|(k, _)| k == "datapoints")
+                    .and_then(|(_, v)| if let Value::Array(arr) = v { Some(arr) } else { None })
+                    .map(|arr| arr.iter().map(|v| match v {
+                        Value::Float(f) => *f,
+                        Value::Int(i) => *i as f64,
+                        _ => 0.0,
+                    }).collect())
+                    .unwrap_or_default();
+
+                if datapoints.len() < 2 {
+                    return Ok(Value::Float(0.0));
+                }
+
+                let threshold = match method.as_str() {
+                    "zscore" => {
+                        let n = datapoints.len() as f64;
+                        let mean = datapoints.iter().sum::<f64>() / n;
+                        let variance = datapoints.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / n;
+                        let stddev = variance.sqrt();
+                        mean + 2.0 * stddev
+                    }
+                    "iqr" => {
+                        let mut sorted = datapoints.clone();
+                        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                        let n = sorted.len();
+                        let q3 = sorted[3 * n / 4];
+                        let q1 = sorted[n / 4];
+                        let iqr = q3 - q1;
+                        q3 + 1.5 * iqr
+                    }
+                    _ => 0.0,
+                };
+                return Ok(Value::Float(threshold));
+            }
+
+            // ── BehaviorChain.create(name) ──
+            "BehaviorChain.create" => {
+                let chain_name = match positional.first() {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("BehaviorChain.create() requires a name argument".to_string())),
+                };
+                return Ok(Value::Struct {
+                    name: "BehaviorChain".to_string(),
+                    fields: vec![
+                        ("name".to_string(), Value::String(chain_name)),
+                        ("events".to_string(), Value::Array(vec![])),
+                        ("event_count".to_string(), Value::Int(0)),
+                    ],
+                });
+            }
+            // ── BehaviorChain.add_event(chain, event_type, timestamp) ──
+            "BehaviorChain.add_event" => {
+                let fields = match positional.first() {
+                    Some(Value::Struct { name, fields }) if name == "BehaviorChain" => fields.clone(),
+                    _ => return Err(RuntimeError::TypeError("BehaviorChain.add_event() requires a BehaviorChain struct".to_string())),
+                };
+                let event_type = match positional.get(1) {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("BehaviorChain.add_event() requires event_type".to_string())),
+                };
+                let timestamp = match positional.get(2) {
+                    Some(v) => v.as_string(),
+                    None => {
+                        let epoch_secs = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .unwrap_or_default()
+                            .as_secs() as i64;
+                        crate::stdlib::time::epoch_secs_to_iso(epoch_secs)
+                    }
+                };
+                let event = Value::Struct {
+                    name: "ChainEvent".to_string(),
+                    fields: vec![
+                        ("event_type".to_string(), Value::String(event_type)),
+                        ("timestamp".to_string(), Value::String(timestamp)),
+                    ],
+                };
+                let mut new_fields = fields;
+                let mut new_count = 0i128;
+                for (k, v) in &mut new_fields {
+                    if k == "events" {
+                        if let Value::Array(arr) = v {
+                            arr.push(event.clone());
+                            new_count = arr.len() as i128;
+                        }
+                    }
+                }
+                for (k, v) in &mut new_fields {
+                    if k == "event_count" {
+                        *v = Value::Int(new_count);
+                    }
+                }
+                return Ok(Value::Struct {
+                    name: "BehaviorChain".to_string(),
+                    fields: new_fields,
+                });
+            }
+            // ── BehaviorChain.matches_pattern(chain, pattern) ──
+            "BehaviorChain.matches_pattern" => {
+                let fields = match positional.first() {
+                    Some(Value::Struct { name, fields }) if name == "BehaviorChain" => fields.clone(),
+                    _ => return Err(RuntimeError::TypeError("BehaviorChain.matches_pattern() requires a BehaviorChain struct".to_string())),
+                };
+                let pattern = match positional.get(1) {
+                    Some(Value::Array(arr)) => arr.iter().map(|v| v.as_string()).collect::<Vec<_>>(),
+                    Some(v) => vec![v.as_string()],
+                    None => return Err(RuntimeError::Error("BehaviorChain.matches_pattern() requires a pattern".to_string())),
+                };
+                // Get event types in order
+                let event_types: Vec<String> = fields.iter()
+                    .find(|(k, _)| k == "events")
+                    .and_then(|(_, v)| if let Value::Array(arr) = v { Some(arr) } else { None })
+                    .map(|arr| arr.iter().filter_map(|ev| {
+                        if let Value::Struct { fields, .. } = ev {
+                            fields.iter().find(|(k, _)| k == "event_type").map(|(_, v)| v.as_string())
+                        } else {
+                            None
+                        }
+                    }).collect())
+                    .unwrap_or_default();
+                // Subsequence matching: check if pattern appears as subsequence
+                let mut pat_idx = 0;
+                for et in &event_types {
+                    if pat_idx < pattern.len() && et == &pattern[pat_idx] {
+                        pat_idx += 1;
+                    }
+                }
+                let matches = pat_idx == pattern.len();
+                return Ok(Value::Bool(matches));
+            }
+
+            // ── ThreatModel.create(system_name) ──
+            "ThreatModel.create" => {
+                let system_name = match positional.first() {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("ThreatModel.create() requires a system name argument".to_string())),
+                };
+                return Ok(Value::Struct {
+                    name: "ThreatModel".to_string(),
+                    fields: vec![
+                        ("system_name".to_string(), Value::String(system_name)),
+                        ("threats".to_string(), Value::Array(vec![])),
+                        ("threat_count".to_string(), Value::Int(0)),
+                    ],
+                });
+            }
+            // ── ThreatModel.add_threat(model, category, description) ──
+            "ThreatModel.add_threat" => {
+                let fields = match positional.first() {
+                    Some(Value::Struct { name, fields }) if name == "ThreatModel" => fields.clone(),
+                    _ => return Err(RuntimeError::TypeError("ThreatModel.add_threat() requires a ThreatModel struct".to_string())),
+                };
+                let category = match positional.get(1) {
+                    Some(v) => {
+                        let c = v.as_string().to_uppercase();
+                        let valid = ["S", "T", "R", "I", "D", "E"];
+                        if !valid.contains(&c.as_str()) {
+                            return Err(RuntimeError::Error(format!(
+                                "ThreatModel.add_threat(): invalid STRIDE category '{}'. Use S, T, R, I, D, or E", c
+                            )));
+                        }
+                        c
+                    }
+                    None => return Err(RuntimeError::Error("ThreatModel.add_threat() requires a STRIDE category".to_string())),
+                };
+                let description = match positional.get(2) {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("ThreatModel.add_threat() requires a description".to_string())),
+                };
+                let category_name = match category.as_str() {
+                    "S" => "Spoofing",
+                    "T" => "Tampering",
+                    "R" => "Repudiation",
+                    "I" => "Information Disclosure",
+                    "D" => "Denial of Service",
+                    "E" => "Elevation of Privilege",
+                    _ => "Unknown",
+                };
+                let threat = Value::Struct {
+                    name: "Threat".to_string(),
+                    fields: vec![
+                        ("category".to_string(), Value::String(category.clone())),
+                        ("category_name".to_string(), Value::String(category_name.to_string())),
+                        ("description".to_string(), Value::String(description)),
+                    ],
+                };
+                let mut new_fields = fields;
+                let mut new_count = 0i128;
+                for (k, v) in &mut new_fields {
+                    if k == "threats" {
+                        if let Value::Array(arr) = v {
+                            arr.push(threat.clone());
+                            new_count = arr.len() as i128;
+                        }
+                    }
+                }
+                for (k, v) in &mut new_fields {
+                    if k == "threat_count" {
+                        *v = Value::Int(new_count);
+                    }
+                }
+                return Ok(Value::Struct {
+                    name: "ThreatModel".to_string(),
+                    fields: new_fields,
+                });
+            }
+            // ── ThreatModel.analyze(model) ──
+            "ThreatModel.analyze" => {
+                let fields = match positional.first() {
+                    Some(Value::Struct { name, fields }) if name == "ThreatModel" => fields.clone(),
+                    _ => return Err(RuntimeError::TypeError("ThreatModel.analyze() requires a ThreatModel struct".to_string())),
+                };
+                let system_name = fields.iter()
+                    .find(|(k, _)| k == "system_name")
+                    .map(|(_, v)| v.as_string())
+                    .unwrap_or_default();
+                let threats = fields.iter()
+                    .find(|(k, _)| k == "threats")
+                    .and_then(|(_, v)| if let Value::Array(arr) = v { Some(arr.clone()) } else { None })
+                    .unwrap_or_default();
+                let threat_count = threats.len() as i128;
+                // Count categories covered
+                let mut categories_covered: Vec<String> = Vec::new();
+                for t in &threats {
+                    if let Value::Struct { fields, .. } = t {
+                        if let Some((_, Value::String(cat))) = fields.iter().find(|(k, _)| k == "category") {
+                            if !categories_covered.contains(cat) {
+                                categories_covered.push(cat.clone());
+                            }
+                        }
+                    }
+                }
+                let stride_coverage = categories_covered.len() as f64 / 6.0;
+                let risk_level = if stride_coverage >= 0.8 { "comprehensive" }
+                    else if stride_coverage >= 0.5 { "moderate" }
+                    else { "incomplete" };
+                return Ok(Value::Struct {
+                    name: "ThreatAnalysis".to_string(),
+                    fields: vec![
+                        ("system_name".to_string(), Value::String(system_name)),
+                        ("threat_count".to_string(), Value::Int(threat_count)),
+                        ("categories_covered".to_string(), Value::Int(categories_covered.len() as i128)),
+                        ("stride_coverage".to_string(), Value::Float(stride_coverage)),
+                        ("risk_level".to_string(), Value::String(risk_level.to_string())),
+                        ("threats".to_string(), Value::Array(threats)),
+                    ],
+                });
+            }
+
+            // ── HuntNotebook.create(title) ──
+            "HuntNotebook.create" => {
+                let title = match positional.first() {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("HuntNotebook.create() requires a title argument".to_string())),
+                };
+                let id = format!("notebook-{:016x}", rand::random::<u64>());
+                let epoch_secs = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs() as i64;
+                let created = crate::stdlib::time::epoch_secs_to_iso(epoch_secs);
+                return Ok(Value::Struct {
+                    name: "HuntNotebook".to_string(),
+                    fields: vec![
+                        ("id".to_string(), Value::String(id)),
+                        ("title".to_string(), Value::String(title)),
+                        ("status".to_string(), Value::String("open".to_string())),
+                        ("findings".to_string(), Value::Array(vec![])),
+                        ("conclusion".to_string(), Value::Nil),
+                        ("created".to_string(), Value::String(created)),
+                    ],
+                });
+            }
+            // ── HuntNotebook.add_finding(notebook, finding) ──
+            "HuntNotebook.add_finding" => {
+                let fields = match positional.first() {
+                    Some(Value::Struct { name, fields }) if name == "HuntNotebook" => fields.clone(),
+                    _ => return Err(RuntimeError::TypeError("HuntNotebook.add_finding() requires a HuntNotebook struct".to_string())),
+                };
+                let finding = match positional.get(1) {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("HuntNotebook.add_finding() requires a finding string".to_string())),
+                };
+                let mut new_fields = fields;
+                for (k, v) in &mut new_fields {
+                    if k == "findings" {
+                        if let Value::Array(arr) = v {
+                            arr.push(Value::String(finding.clone()));
+                        }
+                    }
+                }
+                return Ok(Value::Struct {
+                    name: "HuntNotebook".to_string(),
+                    fields: new_fields,
+                });
+            }
+            // ── HuntNotebook.conclude(notebook, conclusion) ──
+            "HuntNotebook.conclude" => {
+                let fields = match positional.first() {
+                    Some(Value::Struct { name, fields }) if name == "HuntNotebook" => fields.clone(),
+                    _ => return Err(RuntimeError::TypeError("HuntNotebook.conclude() requires a HuntNotebook struct".to_string())),
+                };
+                let conclusion = match positional.get(1) {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("HuntNotebook.conclude() requires a conclusion string".to_string())),
+                };
+                let mut new_fields = fields;
+                for (k, v) in &mut new_fields {
+                    if k == "conclusion" {
+                        *v = Value::String(conclusion.clone());
+                    } else if k == "status" {
+                        *v = Value::String("closed".to_string());
+                    }
+                }
+                // Build report string
+                let title = new_fields.iter()
+                    .find(|(k, _)| k == "title")
+                    .map(|(_, v)| v.as_string())
+                    .unwrap_or_default();
+                let findings: Vec<String> = new_fields.iter()
+                    .find(|(k, _)| k == "findings")
+                    .and_then(|(_, v)| if let Value::Array(arr) = v { Some(arr) } else { None })
+                    .map(|arr| arr.iter().map(|v| v.as_string()).collect())
+                    .unwrap_or_default();
+                let report = format!(
+                    "Hunt Report: {}\nFindings ({}):\n{}\nConclusion: {}",
+                    title,
+                    findings.len(),
+                    findings.iter().enumerate()
+                        .map(|(i, f)| format!("  {}. {}", i + 1, f))
+                        .collect::<Vec<_>>()
+                        .join("\n"),
+                    conclusion
+                );
+                return Ok(Value::Struct {
+                    name: "HuntReport".to_string(),
+                    fields: vec![
+                        ("title".to_string(), Value::String(title)),
+                        ("status".to_string(), Value::String("closed".to_string())),
+                        ("findings_count".to_string(), Value::Int(findings.len() as i128)),
+                        ("conclusion".to_string(), Value::String(conclusion)),
+                        ("report".to_string(), Value::String(report)),
+                    ],
+                });
+            }
+
+            // ══════════════════════════════════════════════════════════════════
+            // ── End Phase 39 sentinels ──
+            // ══════════════════════════════════════════════════════════════════
+
             // ── log.* methods ── privacy-aware structured logging
             "log.info" | "log.debug" | "log.warn" | "log.error" | "log.fatal" => {
                 let level = name.split('.').nth(1).unwrap_or("info").to_uppercase();
@@ -26288,5 +27227,544 @@ fn main() {
         assert!(output[0].contains("model-export-test"));
         assert!(output[0].contains("wikipedia-2026"));
         assert!(output[0].contains("attestation"));
+    }
+
+    // ══════════════════════════════════════════════════════════════════════
+    // ── Phase 39: Threat Hunting & Detection Engineering tests ──
+    // ══════════════════════════════════════════════════════════════════════
+
+    #[test]
+    fn test_yara_rule_compile_scan() {
+        // Avoid $ and { in Nixe strings — use pa/pb pattern names and no braces
+        let src = concat!(
+            "fn main() \\{\n",
+            "    let rule = YaraRule.compile(\"rule test_rule\\n  strings:\\n    pa = \\\"malware\\\"\\n    pb = \\\"payload\\\"\\n  condition:\\n    any of them\")\n",
+            "    print(rule.rule_name)\n",
+            "    print(rule.patterns_count)\n",
+            "    print(rule.compiled)\n",
+            "    let result = YaraRule.scan(rule, \"this contains malware and payload strings\")\n",
+            "    let count = YaraRule.match_count(result)\n",
+            "    print(count)\n",
+            "\\}\n",
+        );
+        // Build Nixe source properly: the concat is the Nixe source with escaped chars
+        // We need literal Nixe source, so build it in Rust
+        let src = "fn main() {\n    let rule = YaraRule.compile(\"rule test_rule\\n  strings:\\n    pa = \\\"malware\\\"\\n    pb = \\\"payload\\\"\\n  condition:\\n    any of them\")\n    print(rule.rule_name)\n    print(rule.patterns_count)\n    print(rule.compiled)\n    let result = YaraRule.scan(rule, \"this contains malware and payload strings\")\n    let count = YaraRule.match_count(result)\n    print(count)\n}\n";
+        let (_, output) = run(src);
+        assert_eq!(output[0], "test_rule");
+        assert_eq!(output[1], "2");
+        assert_eq!(output[2], "true");
+        assert_eq!(output[3], "2"); // both patterns found
+    }
+
+    #[test]
+    fn test_yara_rule_no_match() {
+        let src = "fn main() {\n    let rule = YaraRule.compile(\"rule empty_rule\\n  strings:\\n    pa = \\\"notfound\\\"\\n  condition:\\n    any of them\")\n    let result = YaraRule.scan(rule, \"clean data here\")\n    let count = YaraRule.match_count(result)\n    print(count)\n}\n";
+        let (_, output) = run(src);
+        assert_eq!(output[0], "0");
+    }
+
+    #[test]
+    fn test_sigma_rule_emit_splunk() {
+        let sigma_yaml = "title: Suspicious Process Creation\nstatus: stable\nlevel: high\nlogsource: windows\ndetection:\n  selection:\n    - powershell.exe\n    - cmd.exe\n  condition: selection";
+        let src = format!(
+            "fn main() {{\n    let rule = SigmaRule.parse(\"{}\")\n    print(rule.title)\n    print(rule.level)\n    let valid = SigmaRule.validate(rule)\n    print(valid)\n    let splunk_query = SigmaRule.emit(rule, \"splunk\")\n    print(splunk_query)\n}}\n",
+            sigma_yaml.replace('"', "\\\"").replace('\n', "\\n")
+        );
+        let (_, output) = run(&src);
+        assert_eq!(output[0], "Suspicious Process Creation");
+        assert_eq!(output[1], "high");
+        assert_eq!(output[2], "true");
+        assert!(output[3].contains("powershell.exe"));
+        assert!(output[3].contains("OR"));
+    }
+
+    #[test]
+    fn test_sigma_rule_emit_elastic() {
+        let sigma_yaml = "title: Lateral Movement\nstatus: test\nlevel: medium\nlogsource: sysmon\ndetection:\n  selection:\n    - psexec\n  condition: selection";
+        let src = format!(
+            "fn main() {{\n    let rule = SigmaRule.parse(\"{}\")\n    let elastic_query = SigmaRule.emit(rule, \"elastic\")\n    print(elastic_query)\n}}\n",
+            sigma_yaml.replace('"', "\\\"").replace('\n', "\\n")
+        );
+        let (_, output) = run(&src);
+        assert!(output[0].contains("psexec"));
+    }
+
+    #[test]
+    fn test_sigma_rule_emit_sentinel() {
+        let sigma_yaml = "title: Privilege Escalation\nstatus: stable\nlevel: critical\nlogsource: windows\ndetection:\n  selection:\n    - mimikatz\n  condition: selection";
+        let src = format!(
+            "fn main() {{\n    let rule = SigmaRule.parse(\"{}\")\n    let sentinel_query = SigmaRule.emit(rule, \"sentinel\")\n    print(sentinel_query)\n}}\n",
+            sigma_yaml.replace('"', "\\\"").replace('\n', "\\n")
+        );
+        let (_, output) = run(&src);
+        assert!(output[0].contains("mimikatz"));
+        assert!(output[0].contains("SecurityEvent"));
+    }
+
+    #[test]
+    fn test_hunt_hypothesis_workflow() {
+        let src = r#"
+fn main() {
+    let hyp = HuntHypothesis.create("APT Activity", "Detecting APT lateral movement")
+    print(hyp.name)
+    print(hyp.status)
+
+    let hyp = HuntHypothesis.set_field(hyp, "confidence", 0.7)
+    print(hyp.confidence)
+
+    let evidence = ["suspicious_login", "unusual_process", "data_exfil", "c2_beacon"]
+    let result = HuntHypothesis.test(hyp, evidence)
+    print(result.status)
+    print(result.evidence_count)
+    print(result.confidence)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "APT Activity");
+        assert_eq!(output[1], "draft");
+        assert_eq!(output[2], "0.7");
+        assert_eq!(output[3], "confirmed");
+        assert_eq!(output[4], "4");
+        assert_eq!(output[5], "0.9"); // >3 evidence items = 0.9 confidence
+    }
+
+    #[test]
+    fn test_log_query_create_execute() {
+        let src = r#"
+fn main() {
+    let query = LogQuery.create("syslog", "process.name:powershell*")
+    print(query.source)
+    print(query.query)
+
+    let result = LogQuery.execute(query)
+    print(result.success)
+    print(result.matches)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "syslog");
+        assert_eq!(output[1], "process.name:powershell*");
+        assert_eq!(output[2], "true");
+        assert_eq!(output[3], "42"); // wildcard query gets 42 simulated matches
+    }
+
+    #[test]
+    fn test_anomaly_detector_zscore() {
+        let src = r#"
+fn main() {
+    let det = AnomalyDetector.create("zscore")
+    // Add normal datapoints around 10.0
+    let det = AnomalyDetector.add_datapoint(det, 10.0)
+    let det = AnomalyDetector.add_datapoint(det, 10.5)
+    let det = AnomalyDetector.add_datapoint(det, 9.5)
+    let det = AnomalyDetector.add_datapoint(det, 10.2)
+    let det = AnomalyDetector.add_datapoint(det, 9.8)
+    let det = AnomalyDetector.add_datapoint(det, 10.1)
+    let det = AnomalyDetector.add_datapoint(det, 9.9)
+    let det = AnomalyDetector.add_datapoint(det, 10.3)
+
+    // Normal value — should NOT be anomaly
+    let normal = AnomalyDetector.detect(det, 10.0)
+    print(normal)
+
+    // Extreme value — should be anomaly
+    let anomaly = AnomalyDetector.detect(det, 50.0)
+    print(anomaly)
+
+    let thresh = AnomalyDetector.threshold(det)
+    // threshold should be mean + 2*stddev, around 10.5-11.0
+    let above_ten = thresh > 10.0
+    print(above_ten)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "false"); // 10.0 is normal
+        assert_eq!(output[1], "true");  // 50.0 is anomalous
+        assert_eq!(output[2], "true");  // threshold > 10
+    }
+
+    #[test]
+    fn test_anomaly_detector_iqr() {
+        let src = r#"
+fn main() {
+    let det = AnomalyDetector.create("iqr")
+    let det = AnomalyDetector.add_datapoint(det, 1.0)
+    let det = AnomalyDetector.add_datapoint(det, 2.0)
+    let det = AnomalyDetector.add_datapoint(det, 3.0)
+    let det = AnomalyDetector.add_datapoint(det, 4.0)
+    let det = AnomalyDetector.add_datapoint(det, 5.0)
+    let det = AnomalyDetector.add_datapoint(det, 6.0)
+    let det = AnomalyDetector.add_datapoint(det, 7.0)
+    let det = AnomalyDetector.add_datapoint(det, 8.0)
+
+    // Normal value — should not be anomaly
+    let normal = AnomalyDetector.detect(det, 4.0)
+    print(normal)
+
+    // Extreme outlier — should be anomaly
+    let anomaly = AnomalyDetector.detect(det, 100.0)
+    print(anomaly)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "false"); // 4.0 is within IQR bounds
+        assert_eq!(output[1], "true");  // 100.0 is way outside
+    }
+
+    #[test]
+    fn test_behavior_chain_pattern() {
+        let src = r#"
+fn main() {
+    let chain = BehaviorChain.create("lateral_movement")
+    let chain = BehaviorChain.add_event(chain, "login", "2026-01-01T00:00:00Z")
+    let chain = BehaviorChain.add_event(chain, "recon", "2026-01-01T00:05:00Z")
+    let chain = BehaviorChain.add_event(chain, "exploit", "2026-01-01T00:10:00Z")
+    let chain = BehaviorChain.add_event(chain, "exfil", "2026-01-01T00:15:00Z")
+    print(chain.event_count)
+
+    // Pattern matches as subsequence
+    let pattern = ["login", "exploit", "exfil"]
+    let matches = BehaviorChain.matches_pattern(chain, pattern)
+    print(matches)
+
+    // Non-matching pattern
+    let bad_pattern = ["exfil", "login"]
+    let no_match = BehaviorChain.matches_pattern(chain, bad_pattern)
+    print(no_match)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "4");
+        assert_eq!(output[1], "true");  // subsequence matches
+        assert_eq!(output[2], "false"); // wrong order does not match
+    }
+
+    #[test]
+    fn test_threat_model_stride() {
+        let src = r#"
+fn main() {
+    let model = ThreatModel.create("Payment Gateway")
+    let model = ThreatModel.add_threat(model, "S", "Attacker impersonates legitimate user")
+    let model = ThreatModel.add_threat(model, "T", "Man-in-the-middle modifies transaction")
+    let model = ThreatModel.add_threat(model, "R", "User denies making purchase")
+    let model = ThreatModel.add_threat(model, "I", "Credit card data leaked")
+    let model = ThreatModel.add_threat(model, "D", "DDoS attack on payment endpoint")
+    let model = ThreatModel.add_threat(model, "E", "Privilege escalation to admin")
+
+    print(model.threat_count)
+
+    let analysis = ThreatModel.analyze(model)
+    print(analysis.system_name)
+    print(analysis.threat_count)
+    print(analysis.categories_covered)
+    print(analysis.risk_level)
+    print(analysis.stride_coverage)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "6");
+        assert_eq!(output[1], "Payment Gateway");
+        assert_eq!(output[2], "6");
+        assert_eq!(output[3], "6");  // all 6 STRIDE categories
+        assert_eq!(output[4], "comprehensive"); // 6/6 = 1.0 >= 0.8
+        assert_eq!(output[5], "1"); // 6/6 = 1.0
+    }
+
+    #[test]
+    fn test_threat_model_partial_coverage() {
+        let src = r#"
+fn main() {
+    let model = ThreatModel.create("Simple API")
+    let model = ThreatModel.add_threat(model, "S", "Auth bypass")
+    let model = ThreatModel.add_threat(model, "I", "Data leak")
+
+    let analysis = ThreatModel.analyze(model)
+    print(analysis.risk_level)
+    print(analysis.categories_covered)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "incomplete"); // 2/6 < 0.5
+        assert_eq!(output[1], "2");
+    }
+
+    #[test]
+    fn test_hunt_notebook_lifecycle() {
+        let src = r#"
+fn main() {
+    let nb = HuntNotebook.create("APT Investigation Q1 2026")
+    print(nb.title)
+    print(nb.status)
+
+    let nb = HuntNotebook.add_finding(nb, "Suspicious DNS queries to known C2 domains")
+    let nb = HuntNotebook.add_finding(nb, "Unusual outbound traffic at 3AM")
+    let nb = HuntNotebook.add_finding(nb, "Lateral movement via PsExec detected")
+
+    let report = HuntNotebook.conclude(nb, "APT group confirmed - initiated containment")
+    print(report.status)
+    print(report.findings_count)
+    print(report.conclusion)
+    // Verify report text contains key info
+    let has_title = report.report
+    print(has_title)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "APT Investigation Q1 2026");
+        assert_eq!(output[1], "open");
+        assert_eq!(output[2], "closed");
+        assert_eq!(output[3], "3");
+        assert_eq!(output[4], "APT group confirmed - initiated containment");
+        assert!(output[5].contains("APT Investigation Q1 2026"));
+        assert!(output[5].contains("Suspicious DNS"));
+        assert!(output[5].contains("containment"));
+    }
+
+    #[test]
+    fn test_sigma_rule_validate_invalid() {
+        let src = r#"
+fn main() {
+    // Rule without detection section
+    let rule = SigmaRule.parse("title: Missing Detection\nstatus: test\nlevel: low\nlogsource: generic")
+    let valid = SigmaRule.validate(rule)
+    print(valid)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "false"); // no detection section
+    }
+
+    #[test]
+    fn test_log_query_no_wildcard() {
+        let src = r#"
+fn main() {
+    let query = LogQuery.create("firewall", "src_ip:10.0.0.1")
+    let result = LogQuery.execute(query)
+    print(result.matches)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "7"); // no wildcard gets 7 simulated matches
+    }
+
+    // ── Phase 38: Digital Forensics & STIX Types integration tests ──
+
+    #[test]
+    fn test_forensics_evidence_chain_create_add_verify() {
+        let src = r#"
+fn main() {
+    let chain = EvidenceChain.create("CASE-2026-001")
+    print(chain.case_id)
+    print(chain.entry_count)
+    let chain = EvidenceChain.add_evidence(chain, "Hard drive image", "abc123")
+    print(chain.entry_count)
+    let chain = EvidenceChain.add_evidence(chain, "Memory dump", "def456")
+    print(chain.entry_count)
+    let valid = EvidenceChain.verify(chain)
+    print(valid)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "CASE-2026-001");
+        assert_eq!(output[1], "0");
+        assert_eq!(output[2], "1");
+        assert_eq!(output[3], "2");
+        assert_eq!(output[4], "true");
+    }
+
+    #[test]
+    fn test_forensics_evidence_chain_export_json() {
+        let src = r#"
+fn main() {
+    let chain = EvidenceChain.create("EXPORT-TEST")
+    let chain = EvidenceChain.add_evidence(chain, "Log file", "loghash")
+    let json = EvidenceChain.export(chain)
+    let has_case = json.contains("EXPORT-TEST")
+    let has_log = json.contains("Log file")
+    print(has_case)
+    print(has_log)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "true");
+        assert_eq!(output[1], "true");
+    }
+
+    #[test]
+    fn test_forensics_memory_dump_parse() {
+        let src = r#"
+fn main() {
+    let dump = MemoryDump.parse("MZ header PE data HTTP request SSH session ELF binary")
+    print(dump.size)
+    let headers = dump.headers
+    print(headers.len)
+}
+"#;
+        let (_, output) = run(src);
+        let size: i32 = output[0].parse().unwrap();
+        assert!(size > 40, "size should reflect input length, got {size}");
+        assert!(output[1].parse::<i32>().unwrap() >= 3, "should detect at least 3 header types");
+    }
+
+    #[test]
+    fn test_forensics_disk_image_mount() {
+        let src = r#"
+fn main() {
+    let img = DiskImage.mount("/evidence/disk.e01")
+    print(img.format)
+    print(img.path)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "EnCase (E01)");
+        assert_eq!(output[1], "/evidence/disk.e01");
+    }
+
+    #[test]
+    fn test_forensics_file_carver_scan() {
+        let src = r#"
+fn main() {
+    let files = FileCarver.scan("%PDF-1.4 document content MZ executable")
+    print(files.len)
+}
+"#;
+        let (_, output) = run(src);
+        let count: i32 = output[0].parse().unwrap();
+        assert!(count >= 2, "should find at least PDF and MZ; found {count}");
+    }
+
+    #[test]
+    fn test_forensics_network_capture_reconstruct() {
+        let src = r#"
+fn main() {
+    let cap = NetworkCapture.reconstruct("TCP 192.168.1.1 10.0.0.1 HTTP request DNS query")
+    print(cap.protocols.len)
+    print(cap.packets)
+}
+"#;
+        let (_, output) = run(src);
+        let proto_count: i32 = output[0].parse().unwrap();
+        assert!(proto_count >= 3, "should detect TCP, HTTP, DNS; found {proto_count}");
+        let packets: i32 = output[1].parse().unwrap();
+        assert!(packets > 0, "should have nonzero packet count");
+    }
+
+    #[test]
+    fn test_forensics_volatile_data_collect() {
+        let src = r#"
+fn main() {
+    let vol = VolatileData.collect()
+    let procs = vol.processes
+    print(procs.len)
+    let conns = vol.network_connections
+    print(conns.len)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "3");
+        assert_eq!(output[1], "2");
+    }
+
+    #[test]
+    fn test_forensics_stix_bundle_create_export() {
+        let src = r#"
+fn main() {
+    let bundle = StixBundle.create()
+    print(bundle.spec_version)
+    let json = StixBundle.export(bundle)
+    let has_bundle = json.contains("bundle")
+    let has_version = json.contains("2.1")
+    print(has_bundle)
+    print(has_version)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "2.1");
+        assert_eq!(output[1], "true");
+        assert_eq!(output[2], "true");
+    }
+
+    #[test]
+    fn test_forensics_stix_bundle_add_object_and_export() {
+        let src = r#"
+fn main() {
+    let bundle = StixBundle.create()
+    let bundle = StixBundle.add_object(bundle, "threat-actor", {})
+    let bundle = StixBundle.add_object(bundle, "malware", {})
+    print(bundle.objects.len)
+    let json = StixBundle.export(bundle)
+    let has_threat = json.contains("threat-actor")
+    let has_malware = json.contains("malware")
+    print(has_threat)
+    print(has_malware)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "2");
+        assert_eq!(output[1], "true");
+        assert_eq!(output[2], "true");
+    }
+
+    #[test]
+    fn test_forensics_attack_technique_lookup() {
+        let src = r#"
+fn main() {
+    let tech = AttackTechnique.lookup("T1059")
+    print(tech.name)
+    print(tech.tactic)
+    let tech2 = AttackTechnique.lookup("T1566")
+    print(tech2.name)
+    print(tech2.tactic)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "Command and Scripting Interpreter");
+        assert_eq!(output[1], "Execution");
+        assert_eq!(output[2], "Phishing");
+        assert_eq!(output[3], "Initial Access");
+    }
+
+    #[test]
+    fn test_forensics_attack_technique_lookup_unknown() {
+        let src = r#"
+fn main() {
+    let tech = AttackTechnique.lookup("T9999")
+    print(tech.name)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "Unknown Technique");
+    }
+
+    #[test]
+    fn test_forensics_evidence_chain_full_workflow() {
+        let src = r#"
+fn main() {
+    let chain = EvidenceChain.create("INCIDENT-2026-042")
+    let chain = EvidenceChain.add_evidence(chain, "Disk image", "sha256:aabb")
+    let chain = EvidenceChain.add_evidence(chain, "Memory capture", "sha256:ccdd")
+    let chain = EvidenceChain.add_evidence(chain, "Network pcap", "sha256:eeff")
+    print(chain.entry_count)
+    let valid = EvidenceChain.verify(chain)
+    print(valid)
+    let json = EvidenceChain.export(chain)
+    let has_incident = json.contains("INCIDENT-2026-042")
+    let has_disk = json.contains("Disk image")
+    let has_mem = json.contains("Memory capture")
+    let has_pcap = json.contains("Network pcap")
+    print(has_incident)
+    print(has_disk)
+    print(has_mem)
+    print(has_pcap)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "3");
+        assert_eq!(output[1], "true");
+        assert_eq!(output[2], "true");
+        assert_eq!(output[3], "true");
+        assert_eq!(output[4], "true");
+        assert_eq!(output[5], "true");
     }
 }

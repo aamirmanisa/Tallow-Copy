@@ -11,6 +11,7 @@ pub type StdlibResult = Result<Value, String>;
 pub mod compress;
 pub mod crypto;
 pub mod env;
+pub mod forensics;
 pub mod fs;
 pub mod html;
 pub mod http;
@@ -36,6 +37,7 @@ pub fn dispatch(module: &str, function: &str, args: Vec<Value>) -> Option<Stdlib
         "compress" => compress::dispatch(function, args),
         "crypto" => crypto::dispatch(function, args),
         "env" => env::dispatch(function, args),
+        "forensics" => forensics::dispatch(function, args),
         "fs" => fs::dispatch(function, args),
         "html" => html::dispatch(function, args),
         "http" => http::dispatch(function, args),
@@ -51,6 +53,12 @@ pub fn dispatch(module: &str, function: &str, args: Vec<Value>) -> Option<Stdlib
         | "IntelGraph" | "IntelReport" | "Scanner" | "ScanScope"
         | "IOCEnrichment" | "WebArchive" | "ScanDB" => {
             osint::dispatch(&format!("{module}.{function}"), args)
+        }
+        // Phase 38: Digital Forensics & STIX type namespaces
+        "EvidenceChain" | "MemoryDump" | "DiskImage" | "FileCarver"
+        | "NetworkCapture" | "VolatileData" | "StixBundle"
+        | "AttackTechnique" => {
+            forensics::dispatch(&format!("{module}.{function}"), args)
         }
         "process" => process::dispatch(function, args),
         "rand" => rand::dispatch(function, args),
@@ -91,6 +99,12 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
             | "ScanScope" | "ScanResult"
             | "IOCEnrichment" | "EnrichmentResult" | "WebArchive" | "Snapshot" | "ScanDB" | "ScanRecord" => {
                 osint::dispatch_method(object, method, args)
+            }
+            // Phase 38: Digital Forensics struct types
+            "EvidenceChain" | "EvidenceEntry" | "MemoryDump" | "DiskImage"
+            | "CarvedFile" | "NetworkCapture" | "VolatileData" | "StixBundle"
+            | "StixObject" | "AttackTechnique" | "Connection" | "ProcessInfo" => {
+                forensics::dispatch_method(object, method, args)
             }
             "MeshNode" | "PeerInfo" => mesh::dispatch_method(object, method, args),
             "GrpcServer" => net::dispatch_method(object, method, args),
