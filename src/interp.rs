@@ -1466,6 +1466,37 @@ impl Interpreter {
                     "RobotsTxtAudit" => Ok(Value::String("__module_RobotsTxtAudit__".to_string())),
                     "ContentDedup" => Ok(Value::String("__module_ContentDedup__".to_string())),
                     "MemoryScrub" => Ok(Value::String("__module_MemoryScrub__".to_string())),
+                    // Phase 66: Enterprise CLI sentinels
+                    "ExitCode" => {
+                        return Ok(Value::Struct {
+                            name: "ExitCode".to_string(),
+                            fields: vec![
+                                ("SUCCESS".to_string(), Value::Int(0)),
+                                ("COMPILE_ERROR".to_string(), Value::Int(1)),
+                                ("LEGAL_VIOLATION".to_string(), Value::Int(2)),
+                                ("PRIVACY_VIOLATION".to_string(), Value::Int(3)),
+                                ("PERMISSION_VIOLATION".to_string(), Value::Int(4)),
+                                ("IO_ERROR".to_string(), Value::Int(5)),
+                                ("DEPENDENCY_ERROR".to_string(), Value::Int(6)),
+                                ("NETWORK_ERROR".to_string(), Value::Int(7)),
+                                ("ICE".to_string(), Value::Int(8)),
+                                ("USAGE_ERROR".to_string(), Value::Int(64)),
+                                ("INTERRUPTED".to_string(), Value::Int(130)),
+                            ],
+                        });
+                    }
+                    "DiagnosticOutput" => {
+                        return Ok(Value::Struct {
+                            name: "DiagnosticOutput".to_string(),
+                            fields: vec![
+                                ("format".to_string(), Value::String("text".to_string())),
+                                ("file".to_string(), Value::String("".to_string())),
+                                ("errors".to_string(), Value::Int(0)),
+                                ("warnings".to_string(), Value::Int(0)),
+                                ("diagnostics".to_string(), Value::Array(vec![])),
+                            ],
+                        });
+                    }
                     // Phase 65: Enterprise browser features batch 2 sentinels
                     "PiiClassifier" => Ok(Value::String("__module_PiiClassifier__".to_string())),
                     "TosMonitor" => Ok(Value::String("__module_TosMonitor__".to_string())),

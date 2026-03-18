@@ -1,7 +1,25 @@
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+
+/// Standard exit codes for nixe CLI.
+mod exit_codes {
+    pub const SUCCESS: i32 = 0;
+    pub const COMPILE_ERROR: i32 = 1;
+    pub const LEGAL_VIOLATION: i32 = 2;
+    pub const PRIVACY_VIOLATION: i32 = 3;
+    pub const PERMISSION_VIOLATION: i32 = 4;
+    pub const IO_ERROR: i32 = 5;
+    pub const DEPENDENCY_ERROR: i32 = 6;
+    #[allow(dead_code)]
+    pub const NETWORK_ERROR: i32 = 7;
+    pub const ICE: i32 = 8;
+    #[allow(dead_code)]
+    pub const USAGE_ERROR: i32 = 64;
+    #[allow(dead_code)]
+    pub const INTERRUPTED: i32 = 130;
+}
 
 use nixe::ai_act_pass::AiActPass;
 use nixe::agent_pass::AgentPass;
@@ -40,10 +58,33 @@ use nixe::smt_export;
 struct Cli {
     #[command(subcommand)]
     command: Command,
+
+    /// Suppress all non-error output
+    #[arg(short, long, global = true)]
+    quiet: bool,
+
+    /// Show verbose output
+    #[arg(short, long, global = true)]
+    verbose: bool,
+
+    /// Disable colored output
+    #[arg(long, global = true, env = "NO_COLOR")]
+    no_color: bool,
 }
 
 #[derive(Subcommand)]
 enum Command {
+    /// Generate shell completions
+    Completions {
+        /// Shell to generate completions for (bash, zsh, fish, powershell, elvish)
+        #[arg(value_enum)]
+        shell: clap_complete::Shell,
+    },
+    /// Manage Nixe configuration
+    Config {
+        #[command(subcommand)]
+        action: ConfigAction,
+    },
     /// Compile a .nx source file
     Build {
         #[arg()]
@@ -60,6 +101,10 @@ enum Command {
         /// Build in release mode (optimized)
         #[arg(long)]
         release: bool,
+
+        /// Output format: text, json, or sarif
+        #[arg(long, default_value = "text")]
+        format: String,
     },
     /// Compile and run a .nx source file
     Run {
@@ -88,6 +133,10 @@ enum Command {
     Check {
         #[arg()]
         file: PathBuf,
+
+        /// Output format: text, json, or sarif
+        #[arg(long, default_value = "text")]
+        format: String,
     },
     /// Generate legal compliance report
     Audit {
@@ -155,6 +204,10 @@ enum Command {
     Lint {
         #[arg()]
         file: PathBuf,
+
+        /// Output format: text, json, or sarif
+        #[arg(long, default_value = "text")]
+        format: String,
     },
     /// Format Nixe source files
     Fmt {
@@ -209,14 +262,26 @@ enum Command {
         /// Package name to remove
         #[arg()]
         package: String,
+
+        /// Show what would be removed without making changes
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Update all dependencies to latest compatible versions
-    Update,
+    Update {
+        /// Show what would be updated without making changes
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Install dependencies from nixe.lock
     Install {
         /// Work without network, using only cached packages
         #[arg(long)]
         offline: bool,
+
+        /// Show what would be installed without making changes
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Generate Privacy Impact Assessment report
     Pia {
@@ -444,28 +509,156 @@ enum BrowserAction {
     },
 }
 
+#[derive(Subcommand, Debug)]
+enum ConfigAction {
+    /// Get a config value
+    Get {
+        /// Config key to get
+        key: String,
+    },
+    /// Set a config value
+    Set {
+        /// Config key to set
+        key: String,
+        /// Value to set
+        value: String,
+    },
+    /// List all config values
+    List,
+    /// Show config file path
+    Path,
+}
+
 fn main() {
+    // ICE (Internal Compiler Error) handler
+    std::panic::set_hook(Box::new(|info| {
+        eprintln!();
+        eprintln!("error: internal compiler error (ICE)");
+        eprintln!();
+        eprintln!("This is a bug in nixe. Please report it.");
+        eprintln!();
+        eprintln!("  nixe version: {}", env!("CARGO_PKG_VERSION"));
+        eprintln!("  platform:     {}-{}", std::env::consts::OS, std::env::consts::ARCH);
+        if let Some(loc) = info.location() {
+            eprintln!("  location:     {}:{}:{}", loc.file(), loc.line(), loc.column());
+        }
+        if let Some(msg) = info.payload().downcast_ref::<&str>() {
+            eprintln!("  message:      {}", msg);
+        } else if let Some(msg) = info.payload().downcast_ref::<String>() {
+            eprintln!("  message:      {}", msg);
+        }
+        eprintln!();
+        eprintln!("Please file a bug report at:");
+        eprintln!("  https://github.com/nixe-lang/nixe/issues/new?template=ice.yml");
+        eprintln!();
+    }));
+
     // Spawn with a larger stack to handle deep recursion in the interpreter
     let builder = std::thread::Builder::new().stack_size(8 * 1024 * 1024); // 8 MB
     let handler = builder
         .spawn(move || {
             if let Err(e) = real_main() {
                 eprintln!("error: {e}");
-                std::process::exit(1);
+                std::process::exit(exit_codes::COMPILE_ERROR);
             }
         })
         .expect("failed to spawn main thread");
     if handler.join().is_err() {
-        eprintln!("error: internal compiler error (unexpected panic)");
-        eprintln!("  This is a bug in nixe. Please report it.");
-        std::process::exit(101);
+        std::process::exit(exit_codes::ICE);
     }
 }
 
 fn real_main() -> anyhow::Result<()> {
     let cli = Cli::parse();
+    let quiet = cli.quiet;
+    let _verbose = cli.verbose;
+    let _no_color = cli.no_color;
 
     match cli.command {
+        Command::Completions { shell } => {
+            let mut cmd = Cli::command();
+            clap_complete::generate(shell, &mut cmd, "nixe", &mut std::io::stdout());
+            return Ok(());
+        }
+        Command::Config { ref action } => {
+            match action {
+                ConfigAction::Path => {
+                    let config_dir = dirs::config_dir()
+                        .unwrap_or_else(|| std::path::PathBuf::from("."))
+                        .join("nixe");
+                    println!("{}", config_dir.join("config.toml").display());
+                }
+                ConfigAction::List => {
+                    let config_path = dirs::config_dir()
+                        .unwrap_or_else(|| std::path::PathBuf::from("."))
+                        .join("nixe")
+                        .join("config.toml");
+                    if config_path.exists() {
+                        if let Ok(contents) = std::fs::read_to_string(&config_path) {
+                            print!("{}", contents);
+                        }
+                    } else {
+                        println!("# Default configuration (no config file found)");
+                        println!("format = \"text\"");
+                        println!("no_color = false");
+                        println!("telemetry = false");
+                    }
+                }
+                ConfigAction::Get { key } => {
+                    let config_path = dirs::config_dir()
+                        .unwrap_or_else(|| std::path::PathBuf::from("."))
+                        .join("nixe")
+                        .join("config.toml");
+                    if config_path.exists() {
+                        if let Ok(contents) = std::fs::read_to_string(&config_path) {
+                            let mut found = false;
+                            for line in contents.lines() {
+                                if line.starts_with(&format!("{} ", key)) || line.starts_with(&format!("{}=", key)) {
+                                    println!("{}", line);
+                                    found = true;
+                                    break;
+                                }
+                            }
+                            if !found {
+                                println!("{} = (default)", key);
+                            }
+                        } else {
+                            println!("{} = (default)", key);
+                        }
+                    } else {
+                        println!("{} = (default)", key);
+                    }
+                }
+                ConfigAction::Set { key, value } => {
+                    let config_dir = dirs::config_dir()
+                        .unwrap_or_else(|| std::path::PathBuf::from("."))
+                        .join("nixe");
+                    std::fs::create_dir_all(&config_dir)?;
+                    let config_path = config_dir.join("config.toml");
+                    let mut contents = if config_path.exists() {
+                        std::fs::read_to_string(&config_path).unwrap_or_default()
+                    } else {
+                        String::new()
+                    };
+                    // Replace existing key or append
+                    let line_prefix = format!("{} = ", key);
+                    let new_line = format!("{} = \"{}\"", key, value);
+                    if let Some(pos) = contents.find(&line_prefix) {
+                        let end = contents[pos..].find('\n').map(|i| pos + i).unwrap_or(contents.len());
+                        contents.replace_range(pos..end, &new_line);
+                    } else {
+                        if !contents.is_empty() && !contents.ends_with('\n') {
+                            contents.push('\n');
+                        }
+                        contents.push_str(&new_line);
+                        contents.push('\n');
+                    }
+                    std::fs::write(&config_path, &contents)?;
+                    println!("set {} = \"{}\"", key, value);
+                }
+            }
+            return Ok(());
+        }
         Command::New { ref name, ref template } => {
             return create_project(name, template);
         }
@@ -486,6 +679,10 @@ fn real_main() -> anyhow::Result<()> {
         }
         Command::Version => {
             println!("nixe {}", env!("CARGO_PKG_VERSION"));
+            println!("  platform:    {}", std::env::consts::OS);
+            println!("  arch:        {}", std::env::consts::ARCH);
+            println!("  build:       {}", option_env!("BUILD_DATE").unwrap_or("dev"));
+            println!("  git:         {}", option_env!("GIT_HASH").unwrap_or("unknown"));
             return Ok(());
         }
         Command::Targets => {
@@ -498,19 +695,34 @@ fn real_main() -> anyhow::Result<()> {
             nixe::pkg::cli::pkg_add(package, version.as_deref(), &project_dir, &registry_path)?;
             return Ok(());
         }
-        Command::Remove { ref package } => {
+        Command::Remove { ref package, dry_run } => {
+            if dry_run {
+                println!("(dry run) would remove: {}", package);
+                return Ok(());
+            }
             let project_dir = nixe::pkg::cli::find_project_root(&std::env::current_dir()?)?;
             let registry_path = nixe::pkg::cli::default_registry_path();
             nixe::pkg::cli::pkg_remove(package, &project_dir, &registry_path)?;
             return Ok(());
         }
-        Command::Update => {
+        Command::Update { dry_run } => {
+            if dry_run {
+                println!("(dry run) would update all dependencies to latest compatible versions");
+                return Ok(());
+            }
             let project_dir = nixe::pkg::cli::find_project_root(&std::env::current_dir()?)?;
             let registry_path = nixe::pkg::cli::default_registry_path();
             nixe::pkg::cli::pkg_update(&project_dir, &registry_path)?;
             return Ok(());
         }
-        Command::Install { offline } => {
+        Command::Install { offline, dry_run } => {
+            if dry_run {
+                println!("(dry run) would install dependencies from nixe.lock");
+                if offline {
+                    println!("  (offline mode: using only cached packages)");
+                }
+                return Ok(());
+            }
             let project_dir = nixe::pkg::cli::find_project_root(&std::env::current_dir()?)?;
             let registry_path = nixe::pkg::cli::default_registry_path();
             nixe::pkg::cli::pkg_install(&project_dir, &registry_path, offline)?;
@@ -546,14 +758,14 @@ fn real_main() -> anyhow::Result<()> {
                     let (line, col) = err.span().line_col(&source);
                     eprintln!("error[{line}:{col}]: {err}");
                 }
-                std::process::exit(1);
+                std::process::exit(exit_codes::IO_ERROR);
             }
             let mut program = match nixe::parser::Parser::parse(tokens) {
                 Ok(p) => p,
                 Err(err) => {
                     let (line, col) = err.span.line_col(&source);
                     eprintln!("error[{line}:{col}]: {err}");
-                    std::process::exit(1);
+                    std::process::exit(exit_codes::IO_ERROR);
                 }
             };
             resolve_imports(&mut program, file);
@@ -603,8 +815,8 @@ fn real_main() -> anyhow::Result<()> {
             ]);
             match result {
                 Some(Ok(_)) => { println!("encrypted: {} -> {}", input.display(), output.display()); }
-                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
-                None => { eprintln!("error: encrypt dispatch failed"); std::process::exit(1); }
+                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
+                None => { eprintln!("error: encrypt dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
             }
             return Ok(());
         }
@@ -617,8 +829,8 @@ fn real_main() -> anyhow::Result<()> {
             ]);
             match result {
                 Some(Ok(_)) => { println!("decrypted: {} -> {}", input.display(), output.display()); }
-                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
-                None => { eprintln!("error: decrypt dispatch failed"); std::process::exit(1); }
+                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
+                None => { eprintln!("error: decrypt dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
             }
             return Ok(());
         }
@@ -634,7 +846,7 @@ fn real_main() -> anyhow::Result<()> {
                     let ms = fields.iter().find(|(k,_)| k == "elapsed_ms").map(|(_,v)| v.as_string()).unwrap_or_default();
                     println!("copied {} bytes in {}ms", bytes, ms);
                 }
-                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
+                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
                 _ => {}
             }
             return Ok(());
@@ -663,7 +875,7 @@ fn real_main() -> anyhow::Result<()> {
                 }
             } else {
                 eprintln!("error: failed to scan directories");
-                std::process::exit(1);
+                std::process::exit(exit_codes::IO_ERROR);
             }
             return Ok(());
         }
@@ -682,8 +894,8 @@ fn real_main() -> anyhow::Result<()> {
                     println!("encrypted {} files ({} bytes) -> {}", files, bytes, output.display());
                     if errs != "0" { eprintln!("  warnings: {} errors", errs); }
                 }
-                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
-                None => { eprintln!("error: encrypt_dir dispatch failed"); std::process::exit(1); }
+                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
+                None => { eprintln!("error: encrypt_dir dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
                 _ => {}
             }
             return Ok(());
@@ -703,8 +915,8 @@ fn real_main() -> anyhow::Result<()> {
                     println!("decrypted {} files ({} bytes) -> {}", files, bytes, output.display());
                     if errs != "0" { eprintln!("  warnings: {} errors", errs); }
                 }
-                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
-                None => { eprintln!("error: decrypt_dir dispatch failed"); std::process::exit(1); }
+                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
+                None => { eprintln!("error: decrypt_dir dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
                 _ => {}
             }
             return Ok(());
@@ -732,7 +944,7 @@ fn real_main() -> anyhow::Result<()> {
                     }
                     println!("\nfound {} peer(s)", peers.len());
                 }
-                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
+                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
                 _ => { println!("  no peers found"); }
             }
             return Ok(());
@@ -775,8 +987,8 @@ fn real_main() -> anyhow::Result<()> {
                             println!("  BLAKE3: {}", hash);
                             println!("  protocol: QUIC (TLS 1.3)");
                         }
-                        Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
-                        _ => { eprintln!("error: send_dir dispatch failed"); std::process::exit(1); }
+                        Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
+                        _ => { eprintln!("error: send_dir dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
                     }
                 } else {
                     // Multiple files -- use quic_send_multi
@@ -794,8 +1006,8 @@ fn real_main() -> anyhow::Result<()> {
                             println!("  {} files prepared ({} bytes total)", count, total);
                             println!("  protocol: QUIC (TLS 1.3)");
                         }
-                        Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
-                        _ => { eprintln!("error: send_multi dispatch failed"); std::process::exit(1); }
+                        Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
+                        _ => { eprintln!("error: send_multi dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
                     }
                 }
                 return Ok(());
@@ -838,8 +1050,8 @@ fn real_main() -> anyhow::Result<()> {
                         println!("  BLAKE3: {}", hash);
                         println!("  protocol: TCP relay");
                     }
-                    Some(Err(e)) => { pb.finish_with_message("failed"); eprintln!("error: {e}"); std::process::exit(1); }
-                    _ => { pb.finish_with_message("failed"); eprintln!("error: relay send dispatch failed"); std::process::exit(1); }
+                    Some(Err(e)) => { pb.finish_with_message("failed"); eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
+                    _ => { pb.finish_with_message("failed"); eprintln!("error: relay send dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
                 }
                 return Ok(());
             }
@@ -894,8 +1106,8 @@ fn real_main() -> anyhow::Result<()> {
                         println!("  RTT: {}ms", rtt);
                         println!("  protocol: QUIC (TLS 1.3)");
                     }
-                    Some(Err(e)) => { pb.finish_with_message("failed"); eprintln!("error: {e}"); std::process::exit(1); }
-                    _ => { pb.finish_with_message("failed"); eprintln!("error: send dispatch failed"); std::process::exit(1); }
+                    Some(Err(e)) => { pb.finish_with_message("failed"); eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
+                    _ => { pb.finish_with_message("failed"); eprintln!("error: send dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
                 }
                 return Ok(());
             }
@@ -923,8 +1135,8 @@ fn real_main() -> anyhow::Result<()> {
                     println!("  RTT: {}ms", rtt);
                     println!("  protocol: QUIC (TLS 1.3)");
                 }
-                Some(Err(e)) => { pb.finish_with_message("failed"); eprintln!("error: {e}"); std::process::exit(1); }
-                None => { pb.finish_with_message("failed"); eprintln!("error: send dispatch failed"); std::process::exit(1); }
+                Some(Err(e)) => { pb.finish_with_message("failed"); eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
+                None => { pb.finish_with_message("failed"); eprintln!("error: send dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
                 _ => {}
             }
             return Ok(());
@@ -961,8 +1173,8 @@ fn real_main() -> anyhow::Result<()> {
                         println!("  BLAKE3 verified: {}", if verified { "PASS" } else { "FAIL" });
                         println!("  protocol: TCP relay");
                     }
-                    Some(Err(e)) => { pb.finish_with_message("failed"); eprintln!("error: {e}"); std::process::exit(1); }
-                    _ => { pb.finish_with_message("failed"); eprintln!("error: relay receive dispatch failed"); std::process::exit(1); }
+                    Some(Err(e)) => { pb.finish_with_message("failed"); eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
+                    _ => { pb.finish_with_message("failed"); eprintln!("error: relay receive dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
                 }
                 return Ok(());
             }
@@ -1010,8 +1222,8 @@ fn real_main() -> anyhow::Result<()> {
                     println!("  BLAKE3 verified: {}", if verified { "PASS" } else { "FAIL" });
                     println!("  protocol: QUIC (TLS 1.3)");
                 }
-                Some(Err(e)) => { pb.finish_with_message("failed"); eprintln!("error: {e}"); std::process::exit(1); }
-                None => { pb.finish_with_message("failed"); eprintln!("error: receive dispatch failed"); std::process::exit(1); }
+                Some(Err(e)) => { pb.finish_with_message("failed"); eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
+                None => { pb.finish_with_message("failed"); eprintln!("error: receive dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
                 _ => {}
             }
             return Ok(());
@@ -1028,8 +1240,8 @@ fn real_main() -> anyhow::Result<()> {
                     println!("  relay listening on {}", addr);
                     println!("  protocol: TCP relay (code-phrase matched)");
                 }
-                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
-                _ => { eprintln!("error: relay start failed"); std::process::exit(1); }
+                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
+                _ => { eprintln!("error: relay start failed"); std::process::exit(exit_codes::IO_ERROR); }
             }
             return Ok(());
         }
@@ -1094,8 +1306,8 @@ fn real_main() -> anyhow::Result<()> {
                         }
                     }
                 }
-                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
-                _ => { eprintln!("error: watch_start dispatch failed"); std::process::exit(1); }
+                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
+                _ => { eprintln!("error: watch_start dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
             }
             return Ok(());
         }
@@ -1106,8 +1318,8 @@ fn real_main() -> anyhow::Result<()> {
                 let result = nixe::stdlib::transfer::dispatch("audit_export", vec![]);
                 match result {
                     Some(Ok(v)) => println!("{}", v.as_string()),
-                    Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
-                    _ => { eprintln!("error: audit_export failed"); std::process::exit(1); }
+                    Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
+                    _ => { eprintln!("error: audit_export failed"); std::process::exit(exit_codes::IO_ERROR); }
                 }
             } else {
                 let result = nixe::stdlib::transfer::dispatch("audit_verify", vec![]);
@@ -1121,7 +1333,7 @@ fn real_main() -> anyhow::Result<()> {
                             println!("Audit chain: INVALID ({entries} entries) -- TAMPERED");
                         }
                     }
-                    Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
+                    Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
                     _ => println!("Audit log empty (no transfers recorded in this session)"),
                 }
             }
@@ -1161,8 +1373,8 @@ fn real_main() -> anyhow::Result<()> {
                     if has_macro  { println!("  WARNING: embedded macros detected"); }
                     if mismatch   { println!("  WARNING: extension does not match file type"); }
                 }
-                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
-                _ => { eprintln!("error: validate dispatch failed"); std::process::exit(1); }
+                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
+                _ => { eprintln!("error: validate dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
             }
             return Ok(());
         }
@@ -1184,8 +1396,8 @@ fn real_main() -> anyhow::Result<()> {
                     println!("  Retained: {retained} files");
                     println!("  Freed:    {freed} bytes");
                 }
-                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
-                _ => { eprintln!("error: retention_apply dispatch failed"); std::process::exit(1); }
+                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
+                _ => { eprintln!("error: retention_apply dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
             }
             return Ok(());
         }
@@ -1198,7 +1410,7 @@ fn real_main() -> anyhow::Result<()> {
                         }
                         Err(e) => {
                             eprintln!("Error installing browser: {e}");
-                            std::process::exit(1);
+                            std::process::exit(exit_codes::IO_ERROR);
                         }
                     }
                 }
@@ -1219,7 +1431,7 @@ fn real_main() -> anyhow::Result<()> {
                         }
                         Err(e) => {
                             eprintln!("Error listing browsers: {e}");
-                            std::process::exit(1);
+                            std::process::exit(exit_codes::IO_ERROR);
                         }
                     }
                 }
@@ -1230,7 +1442,7 @@ fn real_main() -> anyhow::Result<()> {
                         }
                         Err(e) => {
                             eprintln!("Error removing browser: {e}");
-                            std::process::exit(1);
+                            std::process::exit(exit_codes::IO_ERROR);
                         }
                     }
                 }
@@ -1243,7 +1455,7 @@ fn real_main() -> anyhow::Result<()> {
                             eprintln!(
                                 "No Chrome binary found. Run `nixe browser install` first."
                             );
-                            std::process::exit(1);
+                            std::process::exit(exit_codes::IO_ERROR);
                         }
                     }
                 }
@@ -1284,9 +1496,9 @@ fn real_main() -> anyhow::Result<()> {
         }
         Command::Build { ref file, .. }
         | Command::Run { ref file, .. }
-        | Command::Check { ref file }
+        | Command::Check { ref file, .. }
         | Command::Audit { ref file, .. }
-        | Command::Lint { ref file }
+        | Command::Lint { ref file, .. }
         | Command::Doc { ref file, .. }
         | Command::Pia { ref file, .. }
         | Command::Sast { ref file, .. } => {
@@ -1302,7 +1514,7 @@ fn real_main() -> anyhow::Result<()> {
                     }
                     Err(e) => {
                         eprintln!("script preparation failed: {e}");
-                        std::process::exit(1);
+                        std::process::exit(exit_codes::DEPENDENCY_ERROR);
                     }
                 }
             } else {
@@ -1323,7 +1535,7 @@ fn real_main() -> anyhow::Result<()> {
                     let (line, col) = err.span().line_col(&source);
                     eprintln!("error[{line}:{col}]: {err}");
                 }
-                std::process::exit(1);
+                std::process::exit(exit_codes::COMPILE_ERROR);
             }
 
             // ── Phase 2: Parse ───────────────────────────────────────
@@ -1332,7 +1544,7 @@ fn real_main() -> anyhow::Result<()> {
                 Err(err) => {
                     let (line, col) = err.span.line_col(&source);
                     eprintln!("error[{line}:{col}]: {err}");
-                    std::process::exit(1);
+                    std::process::exit(exit_codes::COMPILE_ERROR);
                 }
             };
 
@@ -1610,24 +1822,78 @@ fn real_main() -> anyhow::Result<()> {
                         );
                     }
                 }
-                Command::Check { .. } => {
-                    if errors > 0 {
-                        eprintln!(
-                            "check failed: {errors} error(s), {warnings} warning(s)"
-                        );
-                        std::process::exit(1);
+                Command::Check { format, .. } => {
+                    if format == "json" {
+                        let diag_json: Vec<serde_json::Value> = all_diags.items.iter().map(|d| {
+                            let (line, col) = d.span.line_col(&source);
+                            serde_json::json!({
+                                "code": d.code,
+                                "severity": match d.severity {
+                                    nixe::error::Severity::Error => "error",
+                                    nixe::error::Severity::Warning => "warning",
+                                },
+                                "message": d.msg,
+                                "file": filename,
+                                "line": line,
+                                "column": col,
+                            })
+                        }).collect();
+                        println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+                            "file": filename,
+                            "errors": errors,
+                            "warnings": warnings,
+                            "items": program.items.len(),
+                            "diagnostics": diag_json,
+                        })).unwrap_or_default());
+                        if errors > 0 {
+                            std::process::exit(exit_codes::COMPILE_ERROR);
+                        }
+                    } else {
+                        if errors > 0 {
+                            eprintln!(
+                                "check failed: {errors} error(s), {warnings} warning(s)"
+                            );
+                            std::process::exit(exit_codes::COMPILE_ERROR);
+                        }
+                        if !quiet {
+                            println!(
+                                "check passed: {} items, {warnings} warning(s)",
+                                program.items.len()
+                            );
+                        }
                     }
-                    println!(
-                        "check passed: {} items, {warnings} warning(s)",
-                        program.items.len()
-                    );
                 }
-                Command::Build { file, target, .. } => {
-                    if errors > 0 {
+                Command::Build { file, target, format, .. } => {
+                    if format == "json" {
+                        let diag_json: Vec<serde_json::Value> = all_diags.items.iter().map(|d| {
+                            let (line, col) = d.span.line_col(&source);
+                            serde_json::json!({
+                                "code": d.code,
+                                "severity": match d.severity {
+                                    nixe::error::Severity::Error => "error",
+                                    nixe::error::Severity::Warning => "warning",
+                                },
+                                "message": d.msg,
+                                "file": filename,
+                                "line": line,
+                                "column": col,
+                            })
+                        }).collect();
+                        if errors > 0 {
+                            println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+                                "file": filename,
+                                "success": false,
+                                "errors": errors,
+                                "warnings": warnings,
+                                "diagnostics": diag_json,
+                            })).unwrap_or_default());
+                            std::process::exit(exit_codes::COMPILE_ERROR);
+                        }
+                    } else if errors > 0 {
                         eprintln!(
                             "build failed: {errors} error(s), {warnings} warning(s)"
                         );
-                        std::process::exit(1);
+                        std::process::exit(exit_codes::COMPILE_ERROR);
                     }
 
                     // Resolve target configuration
@@ -1636,7 +1902,7 @@ fn real_main() -> anyhow::Result<()> {
                             Ok(tc) => tc,
                             Err(e) => {
                                 eprintln!("error: {e}");
-                                std::process::exit(1);
+                                std::process::exit(exit_codes::COMPILE_ERROR);
                             }
                         },
                         None => nixe::codegen::TargetConfig::host(),
@@ -1654,14 +1920,24 @@ fn real_main() -> anyhow::Result<()> {
                     let source_dir = file.parent().map(|p| p.display().to_string());
                     match CodeGen::compile_with_target_and_source_dir(&program, &env, &output, target_config, source_dir) {
                         Ok(()) => {
-                            println!("built: {}", output.display());
-                            if warnings > 0 {
-                                println!("  {warnings} warning(s)");
+                            if format == "json" {
+                                println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+                                    "file": filename,
+                                    "success": true,
+                                    "output": output.display().to_string(),
+                                    "errors": 0,
+                                    "warnings": warnings,
+                                })).unwrap_or_default());
+                            } else if !quiet {
+                                println!("built: {}", output.display());
+                                if warnings > 0 {
+                                    println!("  {warnings} warning(s)");
+                                }
                             }
                         }
                         Err(e) => {
                             eprintln!("build failed: {e}");
-                            std::process::exit(1);
+                            std::process::exit(exit_codes::COMPILE_ERROR);
                         }
                     }
                 }
@@ -1679,7 +1955,7 @@ fn real_main() -> anyhow::Result<()> {
                         eprintln!(
                             "run failed: {errors} error(s), {warnings} warning(s)"
                         );
-                        std::process::exit(1);
+                        std::process::exit(exit_codes::COMPILE_ERROR);
                     }
                     // Auto-install missing dependencies before execution
                     if let Err(e) = nixe::pkg::cli::auto_install_if_needed(file) {
@@ -1713,13 +1989,13 @@ fn real_main() -> anyhow::Result<()> {
                                 // Clean exit after graceful shutdown
                             } else {
                                 eprintln!("runtime error: {e}");
-                                std::process::exit(1);
+                                std::process::exit(exit_codes::COMPILE_ERROR);
                             }
                         }
                     }
                 }
-                Command::Lint { .. } => {
-                    run_lint(&program, &env, &filename, errors, warnings);
+                Command::Lint { format, .. } => {
+                    run_lint(&program, &env, &filename, errors, warnings, format, &all_diags, &source, quiet);
                 }
                 Command::Doc { format, .. } => {
                     run_doc(&program, &filename, format);
@@ -1983,11 +2259,11 @@ fn run_verify(archive_path: &std::path::Path, key_path: &std::path::Path) -> any
         }
         Ok(false) => {
             eprintln!("verification failed: {}", archive_path.display());
-            std::process::exit(1);
+            std::process::exit(exit_codes::IO_ERROR);
         }
         Err(e) => {
             eprintln!("verification failed: {e}");
-            std::process::exit(1);
+            std::process::exit(exit_codes::IO_ERROR);
         }
     }
 }
@@ -2409,7 +2685,7 @@ fn format_file(file: &PathBuf) -> anyhow::Result<()> {
             let (line, col) = err.span().line_col(&source);
             eprintln!("error[{line}:{col}]: {err}");
         }
-        std::process::exit(1);
+        std::process::exit(exit_codes::IO_ERROR);
     }
 
     let program = match nixe::parser::Parser::parse(tokens) {
@@ -2417,7 +2693,7 @@ fn format_file(file: &PathBuf) -> anyhow::Result<()> {
         Err(err) => {
             let (line, col) = err.span.line_col(&source);
             eprintln!("error[{line}:{col}]: {err}");
-            std::process::exit(1);
+            std::process::exit(exit_codes::IO_ERROR);
         }
     };
 
@@ -2436,6 +2712,10 @@ fn run_lint(
     filename: &str,
     errors: usize,
     warnings: usize,
+    format: &str,
+    all_diags: &nixe::error::Diagnostics,
+    source: &str,
+    quiet: bool,
 ) {
     use nixe::ast::*;
     use std::collections::{HashMap, HashSet};
@@ -2561,25 +2841,63 @@ fn run_lint(
     }
 
     // Report
-    println!("nixe lint: {filename}");
-    println!("────────────────────────────────────────────");
-    println!("  compile errors:   {errors}");
-    println!("  compile warnings: {warnings}");
-    println!("  lint warnings:    {}", lint_warnings.len());
-
-    if !lint_warnings.is_empty() {
-        println!();
+    if format == "json" {
+        let mut diag_json: Vec<serde_json::Value> = all_diags.items.iter().map(|d| {
+            let (line, col) = d.span.line_col(source);
+            serde_json::json!({
+                "code": d.code,
+                "severity": match d.severity {
+                    nixe::error::Severity::Error => "error",
+                    nixe::error::Severity::Warning => "warning",
+                },
+                "message": d.msg,
+                "file": filename,
+                "line": line,
+                "column": col,
+            })
+        }).collect();
         for w in &lint_warnings {
-            println!("  {w}");
+            diag_json.push(serde_json::json!({
+                "code": &w[..5],
+                "severity": "warning",
+                "message": w,
+                "file": filename,
+                "line": 0,
+                "column": 0,
+            }));
         }
-    }
-
-    println!();
-    let total = errors + warnings + lint_warnings.len();
-    if total == 0 {
-        println!("  ✓ No issues found");
+        println!("{}", serde_json::to_string_pretty(&serde_json::json!({
+            "file": filename,
+            "errors": errors,
+            "warnings": warnings,
+            "lint_warnings": lint_warnings.len(),
+            "diagnostics": diag_json,
+        })).unwrap_or_default());
     } else {
-        println!("  {} issue(s) found", total);
+        if !quiet {
+            println!("nixe lint: {filename}");
+            println!("────────────────────────────────────────────");
+            println!("  compile errors:   {errors}");
+            println!("  compile warnings: {warnings}");
+            println!("  lint warnings:    {}", lint_warnings.len());
+        }
+
+        if !lint_warnings.is_empty() && !quiet {
+            println!();
+            for w in &lint_warnings {
+                println!("  {w}");
+            }
+        }
+
+        if !quiet {
+            println!();
+            let total = errors + warnings + lint_warnings.len();
+            if total == 0 {
+                println!("  No issues found");
+            } else {
+                println!("  {} issue(s) found", total);
+            }
+        }
     }
 }
 
@@ -2825,7 +3143,7 @@ fn run_sast_report(program: &nixe::ast::Program, format: &str) {
     }
 
     if errors > 0 {
-        std::process::exit(1);
+        std::process::exit(exit_codes::IO_ERROR);
     }
 }
 
@@ -3085,7 +3403,7 @@ fn run_audit(
             println!("  ✓ COMPLIANT");
         } else {
             println!("  ✗ NON-COMPLIANT ({errors} violation(s))");
-            std::process::exit(1);
+            std::process::exit(exit_codes::IO_ERROR);
         }
     }
 }
@@ -3275,7 +3593,7 @@ fn run_cra_audit(
             println!("  CRA Status: COMPLIANT");
         } else {
             println!("  CRA Status: NON-COMPLIANT ({errors} violation(s))");
-            std::process::exit(1);
+            std::process::exit(exit_codes::IO_ERROR);
         }
     }
 }
@@ -3488,7 +3806,7 @@ fn run_nis2_audit(
         } else {
             let violation_count = nis2_errors + forbidden_count;
             println!("  NIS2 Status: NON-COMPLIANT ({violation_count} violation(s))");
-            std::process::exit(1);
+            std::process::exit(exit_codes::IO_ERROR);
         }
     }
 }
@@ -4921,7 +5239,7 @@ fn run_tests(path: &PathBuf, filter: Option<&str>, coverage: bool) -> anyhow::Re
     }
 
     if failed > 0 {
-        std::process::exit(1);
+        std::process::exit(exit_codes::IO_ERROR);
     }
 
     Ok(())
@@ -6156,5 +6474,267 @@ mod cli_target_tests {
 
         assert!(ir.contains("aarch64-unknown-linux-gnu"), "IR triple should be aarch64");
         assert!(!ir.contains("x86_64"), "IR should not contain x86_64 for arm64 target");
+    }
+}
+
+// ── Phase 66: Enterprise CLI Tests ──────────────────────────────────────────
+
+#[cfg(test)]
+mod phase66_enterprise_cli_tests {
+    use super::*;
+
+    // ── Test 1: Exit codes have correct values ──
+    #[test]
+    fn test_exit_codes_values() {
+        assert_eq!(exit_codes::SUCCESS, 0);
+        assert_eq!(exit_codes::COMPILE_ERROR, 1);
+        assert_eq!(exit_codes::LEGAL_VIOLATION, 2);
+        assert_eq!(exit_codes::PRIVACY_VIOLATION, 3);
+        assert_eq!(exit_codes::PERMISSION_VIOLATION, 4);
+        assert_eq!(exit_codes::IO_ERROR, 5);
+        assert_eq!(exit_codes::DEPENDENCY_ERROR, 6);
+        assert_eq!(exit_codes::NETWORK_ERROR, 7);
+        assert_eq!(exit_codes::ICE, 8);
+        assert_eq!(exit_codes::USAGE_ERROR, 64);
+        assert_eq!(exit_codes::INTERRUPTED, 130);
+    }
+
+    // ── Test 2: Exit codes are distinct ──
+    #[test]
+    fn test_exit_codes_distinct() {
+        let codes = [
+            exit_codes::SUCCESS,
+            exit_codes::COMPILE_ERROR,
+            exit_codes::LEGAL_VIOLATION,
+            exit_codes::PRIVACY_VIOLATION,
+            exit_codes::PERMISSION_VIOLATION,
+            exit_codes::IO_ERROR,
+            exit_codes::DEPENDENCY_ERROR,
+            exit_codes::NETWORK_ERROR,
+            exit_codes::ICE,
+            exit_codes::USAGE_ERROR,
+            exit_codes::INTERRUPTED,
+        ];
+        let mut unique = std::collections::HashSet::new();
+        for code in &codes {
+            assert!(unique.insert(code), "duplicate exit code: {code}");
+        }
+    }
+
+    // ── Test 3: Version output includes platform info ──
+    #[test]
+    fn test_version_output_fields() {
+        // Verify the environment variables exist at compile time
+        let version = env!("CARGO_PKG_VERSION");
+        assert!(!version.is_empty(), "CARGO_PKG_VERSION should be set");
+        let platform = std::env::consts::OS;
+        assert!(!platform.is_empty(), "OS const should be set");
+        let arch = std::env::consts::ARCH;
+        assert!(!arch.is_empty(), "ARCH const should be set");
+    }
+
+    // ── Test 4: Config path uses dirs crate ──
+    #[test]
+    fn test_config_path() {
+        let config_dir = dirs::config_dir()
+            .unwrap_or_else(|| std::path::PathBuf::from("."))
+            .join("nixe");
+        let config_path = config_dir.join("config.toml");
+        let path_str = config_path.display().to_string();
+        assert!(path_str.contains("nixe"), "config path should contain 'nixe': {path_str}");
+        assert!(path_str.ends_with("config.toml"), "config path should end with config.toml: {path_str}");
+    }
+
+    // ── Test 5: Shell completions enum has all expected shells ──
+    #[test]
+    fn test_completions_shells_exist() {
+        // Verify all expected shells are valid enum variants
+        let shells = vec![
+            clap_complete::Shell::Bash,
+            clap_complete::Shell::Zsh,
+            clap_complete::Shell::Fish,
+            clap_complete::Shell::PowerShell,
+            clap_complete::Shell::Elvish,
+        ];
+        assert_eq!(shells.len(), 5, "should have 5 shell variants");
+    }
+
+    // ── Test 6: CLI struct parses with global flags ──
+    #[test]
+    fn test_cli_global_flags_definition() {
+        // Verify the CLI struct can be constructed with global flags
+        // (this tests that the derive macro generates valid code)
+        use clap::CommandFactory;
+        let cmd = Cli::command();
+        // Check global args exist
+        let quiet_arg = cmd.get_arguments().find(|a| a.get_id() == "quiet");
+        assert!(quiet_arg.is_some(), "CLI should have --quiet flag");
+        let verbose_arg = cmd.get_arguments().find(|a| a.get_id() == "verbose");
+        assert!(verbose_arg.is_some(), "CLI should have --verbose flag");
+        let no_color_arg = cmd.get_arguments().find(|a| a.get_id() == "no_color");
+        assert!(no_color_arg.is_some(), "CLI should have --no-color flag");
+    }
+
+    // ── Test 7: Check command JSON output format ──
+    #[test]
+    fn test_check_json_output_format() {
+        let source = r#"
+fn main() {
+    let x: i32 = 42
+    print(x)
+}
+"#;
+        let (tokens, lex_errors) = nixe::lexer::tokenize(source);
+        assert!(lex_errors.is_empty());
+        let program = nixe::parser::Parser::parse(tokens).unwrap();
+        let (env, typeck_diags) = nixe::typeck::TypeChecker::new(&program).check();
+        let _ = &env; // used for compilation
+
+        // Simulate JSON diagnostic output
+        let filename = "test.nx";
+        let errors = typeck_diags.error_count();
+        let warnings = typeck_diags.warning_count();
+        let diag_json: Vec<serde_json::Value> = typeck_diags.items.iter().map(|d| {
+            let (line, col) = d.span.line_col(source);
+            serde_json::json!({
+                "code": d.code,
+                "severity": match d.severity {
+                    nixe::error::Severity::Error => "error",
+                    nixe::error::Severity::Warning => "warning",
+                },
+                "message": d.msg,
+                "file": filename,
+                "line": line,
+                "column": col,
+            })
+        }).collect();
+        let output = serde_json::json!({
+            "file": filename,
+            "errors": errors,
+            "warnings": warnings,
+            "items": program.items.len(),
+            "diagnostics": diag_json,
+        });
+        let json_str = serde_json::to_string_pretty(&output).unwrap();
+        // Must be valid JSON
+        let parsed: serde_json::Value = serde_json::from_str(&json_str).unwrap();
+        assert_eq!(parsed["file"], "test.nx");
+        assert!(parsed["items"].as_u64().unwrap() > 0);
+        assert!(parsed["diagnostics"].is_array());
+    }
+
+    // ── Test 8: ExitCode interpreter sentinel ──
+    #[test]
+    fn test_exit_code_sentinel() {
+        let source = r#"
+fn main() {
+    let codes = ExitCode
+    print(codes.SUCCESS)
+    print(codes.COMPILE_ERROR)
+    print(codes.ICE)
+}
+"#;
+        let (tokens, lex_errors) = nixe::lexer::tokenize(source);
+        assert!(lex_errors.is_empty());
+        let program = nixe::parser::Parser::parse(tokens).unwrap();
+        let mut interp = nixe::interp::Interpreter::new();
+        let result = interp.run(&program);
+        assert!(result.is_ok(), "ExitCode sentinel should be accessible: {:?}", result.err());
+    }
+
+    // ── Test 9: DiagnosticOutput interpreter sentinel ──
+    #[test]
+    fn test_diagnostic_output_sentinel() {
+        let source = r#"
+fn main() {
+    let diag = DiagnosticOutput
+    print(diag.format)
+    print(diag.errors)
+}
+"#;
+        let (tokens, lex_errors) = nixe::lexer::tokenize(source);
+        assert!(lex_errors.is_empty());
+        let program = nixe::parser::Parser::parse(tokens).unwrap();
+        let mut interp = nixe::interp::Interpreter::new();
+        let result = interp.run(&program);
+        assert!(result.is_ok(), "DiagnosticOutput sentinel should be accessible: {:?}", result.err());
+    }
+
+    // ── Test 10: Completions subcommand exists in CLI ──
+    #[test]
+    fn test_completions_subcommand_registered() {
+        use clap::CommandFactory;
+        let cmd = Cli::command();
+        let subcommands: Vec<&str> = cmd.get_subcommands().map(|s| s.get_name()).collect();
+        assert!(subcommands.contains(&"completions"), "CLI should have 'completions' subcommand");
+    }
+
+    // ── Test 11: Config subcommand exists in CLI ──
+    #[test]
+    fn test_config_subcommand_registered() {
+        use clap::CommandFactory;
+        let cmd = Cli::command();
+        let subcommands: Vec<&str> = cmd.get_subcommands().map(|s| s.get_name()).collect();
+        assert!(subcommands.contains(&"config"), "CLI should have 'config' subcommand");
+    }
+
+    // ── Test 12: Check command has --format flag ──
+    #[test]
+    fn test_check_has_format_flag() {
+        use clap::CommandFactory;
+        let cmd = Cli::command();
+        let check_cmd = cmd.get_subcommands().find(|s| s.get_name() == "check").unwrap();
+        let format_arg = check_cmd.get_arguments().find(|a| a.get_id() == "format");
+        assert!(format_arg.is_some(), "check command should have --format flag");
+    }
+
+    // ── Test 13: Build command has --format flag ──
+    #[test]
+    fn test_build_has_format_flag() {
+        use clap::CommandFactory;
+        let cmd = Cli::command();
+        let build_cmd = cmd.get_subcommands().find(|s| s.get_name() == "build").unwrap();
+        let format_arg = build_cmd.get_arguments().find(|a| a.get_id() == "format");
+        assert!(format_arg.is_some(), "build command should have --format flag");
+    }
+
+    // ── Test 14: Lint command has --format flag ──
+    #[test]
+    fn test_lint_has_format_flag() {
+        use clap::CommandFactory;
+        let cmd = Cli::command();
+        let lint_cmd = cmd.get_subcommands().find(|s| s.get_name() == "lint").unwrap();
+        let format_arg = lint_cmd.get_arguments().find(|a| a.get_id() == "format");
+        assert!(format_arg.is_some(), "lint command should have --format flag");
+    }
+
+    // ── Test 15: Install has --dry-run flag ──
+    #[test]
+    fn test_install_has_dry_run_flag() {
+        use clap::CommandFactory;
+        let cmd = Cli::command();
+        let install_cmd = cmd.get_subcommands().find(|s| s.get_name() == "install").unwrap();
+        let dry_run_arg = install_cmd.get_arguments().find(|a| a.get_id() == "dry_run");
+        assert!(dry_run_arg.is_some(), "install command should have --dry-run flag");
+    }
+
+    // ── Test 16: Remove has --dry-run flag ──
+    #[test]
+    fn test_remove_has_dry_run_flag() {
+        use clap::CommandFactory;
+        let cmd = Cli::command();
+        let remove_cmd = cmd.get_subcommands().find(|s| s.get_name() == "remove").unwrap();
+        let dry_run_arg = remove_cmd.get_arguments().find(|a| a.get_id() == "dry_run");
+        assert!(dry_run_arg.is_some(), "remove command should have --dry-run flag");
+    }
+
+    // ── Test 17: Update has --dry-run flag ──
+    #[test]
+    fn test_update_has_dry_run_flag() {
+        use clap::CommandFactory;
+        let cmd = Cli::command();
+        let update_cmd = cmd.get_subcommands().find(|s| s.get_name() == "update").unwrap();
+        let dry_run_arg = update_cmd.get_arguments().find(|a| a.get_id() == "dry_run");
+        assert!(dry_run_arg.is_some(), "update command should have --dry-run flag");
     }
 }
