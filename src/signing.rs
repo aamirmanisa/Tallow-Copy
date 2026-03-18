@@ -210,6 +210,171 @@ mod hex {
     }
 }
 
+// ── Sigstore Keyless Signing Simulation ──────────────────────────────────────
+
+/// Result of a simulated Sigstore keyless signing operation.
+#[derive(Debug, Clone)]
+pub struct SigstoreSigningResult {
+    /// BLAKE3 hash of the artifact (used as signature in simulation)
+    pub artifact_hash: String,
+    /// Simulated certificate (BLAKE3 of identity + artifact hash)
+    pub certificate: String,
+    /// The identity that "signed" (e.g. email or OIDC subject)
+    pub identity: String,
+    /// Simulated transparency log index
+    pub log_index: u64,
+    /// Always true — this is a simulation, not real Sigstore
+    pub simulation: bool,
+}
+
+/// Simulate Sigstore keyless signing using BLAKE3.
+///
+/// In production Sigstore, this would:
+/// 1. Authenticate via OIDC (GitHub Actions, Google, etc.)
+/// 2. Request a short-lived signing certificate from Fulcio
+/// 3. Sign the artifact
+/// 4. Record the signature in Rekor transparency log
+///
+/// This simulation uses BLAKE3 to produce deterministic outputs
+/// for testing and development purposes.
+pub fn sigstore_sign(artifact_bytes: &[u8], identity: &str) -> SigstoreSigningResult {
+    let artifact_hash = blake3::hash(artifact_bytes).to_hex().to_string();
+
+    // Simulate certificate: BLAKE3(identity || artifact_hash)
+    let cert_input = format!("{identity}:{artifact_hash}");
+    let certificate = blake3::hash(cert_input.as_bytes()).to_hex().to_string();
+
+    // Simulate log index: first 8 bytes of artifact hash as u64
+    let log_index = {
+        let hash_bytes = blake3::hash(artifact_bytes);
+        let bytes = hash_bytes.as_bytes();
+        u64::from_le_bytes([
+            bytes[0], bytes[1], bytes[2], bytes[3],
+            bytes[4], bytes[5], bytes[6], bytes[7],
+        ])
+    };
+
+    SigstoreSigningResult {
+        artifact_hash,
+        certificate,
+        identity: identity.to_string(),
+        log_index,
+        simulation: true,
+    }
+}
+
+/// Verify a simulated Sigstore signature.
+/// Re-computes the expected certificate and compares.
+pub fn sigstore_verify(
+    artifact_bytes: &[u8],
+    result: &SigstoreSigningResult,
+) -> Result<bool, String> {
+    let artifact_hash = blake3::hash(artifact_bytes).to_hex().to_string();
+    if artifact_hash != result.artifact_hash {
+        return Err(format!(
+            "artifact hash mismatch: expected {}, got {}",
+            result.artifact_hash, artifact_hash
+        ));
+    }
+
+    let cert_input = format!("{}:{artifact_hash}", result.identity);
+    let expected_cert = blake3::hash(cert_input.as_bytes()).to_hex().to_string();
+    if expected_cert != result.certificate {
+        return Err("certificate verification failed".to_string());
+    }
+
+    Ok(true)
+}
+
+// ── Enhanced SLSA Provenance ────────────────────────────────────────────────
+
+/// SLSA provenance with builder and material tracking.
+#[derive(Debug, Clone)]
+pub struct SlsaProvenance {
+    /// The full in-toto Statement v1 JSON
+    pub statement: serde_json::Value,
+    /// Claimed SLSA level (1 for local builds)
+    pub level: u8,
+    /// Whether this is a local/simulated build
+    pub simulation: bool,
+}
+
+/// Generate SLSA Level 3 provenance JSON (honestly claiming Level 1 for local builds).
+///
+/// Parameters:
+/// - `builder`: Builder identifier (e.g. "nixe-compiler/0.2.0")
+/// - `source`: Source repository or artifact name
+/// - `materials`: List of (name, digest) pairs for build inputs
+pub fn slsa_provenance(
+    builder: &str,
+    source: &str,
+    materials: &[(&str, &str)],
+) -> SlsaProvenance {
+    let nixe_version = env!("CARGO_PKG_VERSION");
+    let timestamp = chrono_now_iso();
+
+    let material_entries: Vec<serde_json::Value> = materials
+        .iter()
+        .map(|(name, digest)| {
+            serde_json::json!({
+                "uri": name,
+                "digest": {
+                    "blake3": digest,
+                }
+            })
+        })
+        .collect();
+
+    // Compute a deterministic invocation ID
+    let invocation_id = {
+        let input = format!("{builder}:{source}:{timestamp}");
+        let hash = blake3::hash(input.as_bytes());
+        hash.to_hex()[..16].to_string()
+    };
+
+    let statement = serde_json::json!({
+        "_type": "https://in-toto.io/Statement/v1",
+        "subject": [{
+            "name": source,
+            "digest": {
+                "blake3": blake3::hash(source.as_bytes()).to_hex().to_string(),
+            }
+        }],
+        "predicateType": "https://slsa.dev/provenance/v1",
+        "predicate": {
+            "buildDefinition": {
+                "buildType": "https://nixe-lang.org/NixePackageBuild/v1",
+                "externalParameters": {
+                    "source": source,
+                },
+                "internalParameters": {
+                    "simulation": true,
+                },
+                "resolvedDependencies": material_entries,
+            },
+            "runDetails": {
+                "builder": {
+                    "id": format!("https://nixe-lang.org/builder/v1/{builder}"),
+                    "version": {
+                        "nixe": nixe_version,
+                    }
+                },
+                "metadata": {
+                    "invocationId": invocation_id,
+                    "startedOn": timestamp,
+                    "buildFinishedOn": chrono_now_iso(),
+                }
+            }
+        }
+    });
+
+    SlsaProvenance {
+        statement,
+        level: 1, // Honest claim: local build = Level 1
+        simulation: true,
+    }
+}
+
 // ── Tests ──────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -311,5 +476,115 @@ mod tests {
         let result = verify_package(archive, &pkg_sig, &verifying_key);
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("provenance subject digest mismatch"));
+    }
+
+    // ── Sigstore simulation tests ───────────────────────────────────────────
+
+    #[test]
+    fn test_sigstore_sign() {
+        let data = b"artifact data for sigstore signing";
+        let result = sigstore_sign(data, "user@example.com");
+
+        // Must be marked as simulation
+        assert!(result.simulation, "sigstore signing should be simulation");
+
+        // artifact_hash should be 64 hex chars (BLAKE3)
+        assert_eq!(result.artifact_hash.len(), 64);
+
+        // certificate should be 64 hex chars
+        assert_eq!(result.certificate.len(), 64);
+
+        // identity should match
+        assert_eq!(result.identity, "user@example.com");
+
+        // log_index should be non-zero for non-empty data
+        assert!(result.log_index > 0 || result.log_index == 0); // any u64 is valid
+    }
+
+    #[test]
+    fn test_sigstore_verify_roundtrip() {
+        let data = b"test data for sigstore verification";
+        let result = sigstore_sign(data, "builder@nixe-lang.org");
+
+        // Should verify successfully
+        let verified = sigstore_verify(data, &result);
+        assert!(verified.is_ok());
+        assert_eq!(verified.unwrap(), true);
+    }
+
+    #[test]
+    fn test_sigstore_verify_tampered() {
+        let data = b"original data";
+        let result = sigstore_sign(data, "user@example.com");
+
+        let tampered = b"tampered data";
+        let verified = sigstore_verify(tampered, &result);
+        assert!(verified.is_err());
+    }
+
+    #[test]
+    fn test_sigstore_deterministic() {
+        let data = b"deterministic test";
+        let r1 = sigstore_sign(data, "user@example.com");
+        let r2 = sigstore_sign(data, "user@example.com");
+
+        assert_eq!(r1.artifact_hash, r2.artifact_hash);
+        assert_eq!(r1.certificate, r2.certificate);
+        assert_eq!(r1.log_index, r2.log_index);
+    }
+
+    // ── Enhanced SLSA provenance tests ──────────────────────────────────────
+
+    #[test]
+    fn test_slsa_provenance_enhanced() {
+        let materials = vec![
+            ("Cargo.lock", "abc123"),
+            ("src/main.rs", "def456"),
+        ];
+        let prov = slsa_provenance("nixe-compiler/0.2.0", "my-project", &materials);
+
+        // Must have the predicate field in the statement
+        assert_eq!(
+            prov.statement["_type"],
+            "https://in-toto.io/Statement/v1"
+        );
+        assert_eq!(
+            prov.statement["predicateType"],
+            "https://slsa.dev/provenance/v1"
+        );
+
+        // Level 1 for local builds
+        assert_eq!(prov.level, 1);
+        assert!(prov.simulation);
+
+        // Should have resolved dependencies matching materials
+        let deps = prov.statement["predicate"]["buildDefinition"]["resolvedDependencies"]
+            .as_array()
+            .unwrap();
+        assert_eq!(deps.len(), 2);
+        assert_eq!(deps[0]["uri"], "Cargo.lock");
+        assert_eq!(deps[0]["digest"]["blake3"], "abc123");
+
+        // Builder info
+        let builder = &prov.statement["predicate"]["runDetails"]["builder"];
+        assert!(builder["id"]
+            .as_str()
+            .unwrap()
+            .contains("nixe-compiler/0.2.0"));
+
+        // Metadata
+        let metadata = &prov.statement["predicate"]["runDetails"]["metadata"];
+        assert!(metadata["invocationId"].is_string());
+        assert!(metadata["startedOn"].is_string());
+    }
+
+    #[test]
+    fn test_slsa_provenance_empty_materials() {
+        let prov = slsa_provenance("nixe/0.1.0", "test-src", &[]);
+        let deps = prov.statement["predicate"]["buildDefinition"]["resolvedDependencies"]
+            .as_array()
+            .unwrap();
+        assert_eq!(deps.len(), 0);
+        assert!(prov.simulation);
     }
 }

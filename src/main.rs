@@ -30,6 +30,7 @@ use nixe::hw_safety_pass::HwSafetyPass;
 use nixe::mpc_pass::MpcPass;
 use nixe::nis2_pass::Nis2Pass;
 use nixe::safety_pass::SafetyPass;
+use nixe::sast_pass::SastPass;
 use nixe::smt_export;
 
 #[derive(Parser)]
@@ -114,6 +115,23 @@ enum Command {
         /// Generate EU AI Act (Regulation 2024/1689) compliance report
         #[arg(long)]
         ai_act: bool,
+
+        /// Run supply-chain integrity audit (SBOM, signing, key pinning, SLSA)
+        #[arg(long)]
+        supply_chain: bool,
+
+        /// Run SAST taint analysis and output SARIF report
+        #[arg(long)]
+        sast: bool,
+    },
+    /// Run static application security testing (SAST taint analysis)
+    Sast {
+        #[arg()]
+        file: PathBuf,
+
+        /// Output format: text or sarif
+        #[arg(long, default_value = "text")]
+        format: String,
     },
     /// Create a new Nixe project
     New {
@@ -470,7 +488,8 @@ fn real_main() -> anyhow::Result<()> {
         | Command::Audit { ref file, .. }
         | Command::Lint { ref file }
         | Command::Doc { ref file, .. }
-        | Command::Pia { ref file, .. } => {
+        | Command::Pia { ref file, .. }
+        | Command::Sast { ref file, .. } => {
             // Script runner: if --script flag or auto-detected inline deps,
             // prepare a temp project with dependencies installed
             let script_file: Option<PathBuf>;
@@ -620,6 +639,9 @@ fn real_main() -> anyhow::Result<()> {
             // ── Phase 23: Safety Pass ────────────────────────────────
             let safety_diags = SafetyPass::new(&program).check();
 
+            // ── Phase 24: SAST Taint Analysis Pass ──────────────────
+            let sast_diags = SastPass::new(&program).check();
+
             // ── Collect all diagnostics ──────────────────────────────
             let mut all_diags = nixe::error::Diagnostics::new();
             for d in typeck_diags.items {
@@ -697,6 +719,9 @@ fn real_main() -> anyhow::Result<()> {
             for d in safety_diags.items {
                 all_diags.push(d);
             }
+            for d in sast_diags.items {
+                all_diags.push(d);
+            }
 
             // ── Report ───────────────────────────────────────────────
             if !all_diags.items.is_empty() {
@@ -708,8 +733,19 @@ fn real_main() -> anyhow::Result<()> {
             let warnings = all_diags.warning_count();
 
             match &cli.command {
-                Command::Audit { format, jurisdiction, cra, nis2, dora, ai_act, .. } => {
-                    if *cra {
+                Command::Audit { format, jurisdiction, cra, nis2, dora, ai_act, supply_chain, sast, .. } => {
+                    if *sast {
+                        run_sast_report(&program, format);
+                    } else if *supply_chain {
+                        run_supply_chain_audit_cmd(
+                            &program,
+                            &filename,
+                            format,
+                            errors,
+                            warnings,
+                            file,
+                        );
+                    } else if *cra {
                         run_cra_audit(
                             &program,
                             &filename,
@@ -875,6 +911,9 @@ fn real_main() -> anyhow::Result<()> {
                 Command::Pia { format, .. } => {
                     let report = generate_pia_report(&program, &env, &filename);
                     print_pia_report(&report, format);
+                }
+                Command::Sast { format, .. } => {
+                    run_sast_report(&program, format);
                 }
                 _ => unreachable!(),
             }
@@ -1937,6 +1976,43 @@ struct AuditEntry {
     browser_operations: Vec<String>,
 }
 
+fn run_sast_report(program: &nixe::ast::Program, format: &str) {
+    let pass = nixe::sast_pass::SastPass::new(program);
+    let (diags, findings) = pass.check_with_findings();
+
+    let errors = diags.error_count();
+    let warnings = diags.warning_count();
+
+    if format == "sarif" || format == "json" {
+        let sarif = nixe::sast_pass::generate_sarif(&findings);
+        println!("{sarif}");
+    } else {
+        println!("=== Nixe SAST Taint Analysis Report ===");
+        println!();
+        if findings.is_empty() {
+            println!("No taint-flow vulnerabilities detected.");
+        } else {
+            for f in &findings {
+                let icon = if f.level == "error" { "ERROR" } else { "WARN " };
+                print!("  [{icon}] {}: {}", f.rule_id, f.message);
+                if let Some(ref cwe) = f.cwe_id {
+                    print!(" ({cwe})");
+                }
+                println!();
+            }
+        }
+        println!();
+        println!(
+            "SAST complete: {errors} error(s), {warnings} warning(s), {} finding(s)",
+            findings.len()
+        );
+    }
+
+    if errors > 0 {
+        std::process::exit(1);
+    }
+}
+
 fn run_audit(
     program: &nixe::ast::Program,
     env: &nixe::typeck::TypeEnv,
@@ -2963,6 +3039,83 @@ fn run_ai_act_audit(
 
         println!("  EU AI Act Compliance: {checks_pass}/{checks_total} checks passed");
         println!("  Status: {overall_status}");
+    }
+}
+
+// ── nixe audit --supply-chain ────────────────────────────────────────────────
+
+fn run_supply_chain_audit_cmd(
+    program: &nixe::ast::Program,
+    filename: &str,
+    format: &str,
+    errors: usize,
+    warnings: usize,
+    file: &std::path::Path,
+) {
+    use nixe::sbom;
+    use nixe::supply_chain;
+
+    // Determine project directory
+    let project_dir = file
+        .parent()
+        .unwrap_or_else(|| std::path::Path::new("."))
+        .to_path_buf();
+
+    // Create a key pin store (empty for now — future: read from nixe.toml or .nixe-pins)
+    let pin_store = supply_chain::KeyPinStore::new();
+
+    // Run the supply-chain audit
+    let report = supply_chain::run_supply_chain_audit(&project_dir, &pin_store);
+
+    // Also scan for crypto usage and generate CBOM info
+    let crypto_usages = sbom::scan_crypto_usage(program);
+
+    if format == "json" {
+        let mut json_report = report.to_json();
+        // Add crypto inventory to the JSON report
+        let crypto_entries: Vec<serde_json::Value> = crypto_usages
+            .iter()
+            .map(|cu| {
+                serde_json::json!({
+                    "algorithm": cu.algorithm,
+                    "category": cu.category,
+                    "post_quantum": cu.post_quantum,
+                    "source": cu.source,
+                })
+            })
+            .collect();
+        json_report["crypto_inventory"] = serde_json::json!(crypto_entries);
+        json_report["compiler_diagnostics"] = serde_json::json!({
+            "errors": errors,
+            "warnings": warnings,
+        });
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&json_report).unwrap_or_default()
+        );
+    } else {
+        // Text output
+        println!("nixe audit --supply-chain: {filename}");
+        print!("{}", report.to_text());
+
+        // Crypto inventory
+        if !crypto_usages.is_empty() {
+            println!("  Cryptographic Inventory (CBOM):");
+            println!("  ────────────────────────────────────────────────────────");
+            for cu in &crypto_usages {
+                let pqc_tag = if cu.post_quantum { " [PQC]" } else { "" };
+                println!(
+                    "    {:<25} {:<20} {}{}",
+                    cu.algorithm, cu.category, cu.source, pqc_tag
+                );
+            }
+            println!();
+        }
+
+        // Compiler diagnostics summary
+        if errors > 0 || warnings > 0 {
+            println!("  Compiler diagnostics: {errors} error(s), {warnings} warning(s)");
+        }
     }
 }
 

@@ -416,6 +416,489 @@ pub fn generate_sbom(
     Ok(generate_cyclonedx(&all_components, project_name, project_version))
 }
 
+// ── SPDX 3.0 JSON-LD ────────────────────────────────────────────────────────
+
+/// Generate an SPDX 3.0 JSON-LD SBOM from components.
+///
+/// SPDX 3.0 uses a different structure from SPDX 2.3:
+/// - `spdxVersion`: "3.0"
+/// - Uses `@context` for JSON-LD
+/// - `spdxDocument` with `rootElement`, `element`, `creationInfo`
+pub fn generate_spdx3(
+    components: &[SbomComponent],
+    project_name: &str,
+    project_version: &str,
+) -> Value {
+    let nixe_version = env!("CARGO_PKG_VERSION");
+    let timestamp = iso8601_now();
+
+    // Build a deterministic document ID
+    let doc_id = {
+        let input = format!("spdx3-{project_name}-{project_version}-{nixe_version}");
+        let hash = blake3::hash(input.as_bytes());
+        let hex = hash.to_hex();
+        format!("urn:spdx:nixe:{}", &hex[..16])
+    };
+
+    // Build elements array (each component is a Package element)
+    let elements: Vec<Value> = components
+        .iter()
+        .enumerate()
+        .map(|(i, c)| {
+            let spdx_id = format!("SPDXRef-Package-{}", i + 1);
+            let mut element = json!({
+                "@type": "Package",
+                "spdxId": spdx_id,
+                "name": c.name,
+                "packageVersion": c.version,
+                "downloadLocation": "NOASSERTION",
+                "packageUrl": c.purl,
+            });
+            if !c.hash_sha256.is_empty() {
+                element["verifiedUsing"] = json!([{
+                    "@type": "Hash",
+                    "algorithm": "sha256",
+                    "hashValue": c.hash_sha256,
+                }]);
+            }
+            element
+        })
+        .collect();
+
+    json!({
+        "@context": "https://spdx.github.io/spdx-spec/v3.0/model/jsonld-context.json",
+        "spdxVersion": "3.0",
+        "spdxId": doc_id,
+        "creationInfo": {
+            "specVersion": "3.0.0",
+            "created": timestamp,
+            "createdBy": [format!("Tool: nixe-{nixe_version}")],
+            "profile": ["core", "software"],
+        },
+        "name": format!("{project_name}-{project_version}-sbom"),
+        "rootElement": format!("SPDXRef-{project_name}"),
+        "element": elements,
+        "dataLicense": "CC0-1.0",
+    })
+}
+
+// ── Cryptographic BOM (CBOM) ────────────────────────────────────────────────
+
+/// A crypto algorithm usage entry for the CBOM.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CryptoUsage {
+    /// Algorithm name (e.g. "ML-KEM-768", "AES-256-GCM", "Argon2id")
+    pub algorithm: String,
+    /// Category: "key-exchange", "encryption", "signing", "hashing", "password-hashing"
+    pub category: String,
+    /// Whether this is a post-quantum algorithm
+    pub post_quantum: bool,
+    /// Source location or module where the usage was found
+    pub source: String,
+}
+
+/// Scan AST import declarations and method calls for crypto algorithm usage.
+///
+/// Looks for:
+/// - Imports of `nixe.crypto`
+/// - Method calls: `.encrypt()`, `.decrypt()`, `.hash()`, `.sign()`, `.verify()`
+/// - Algorithm name literals in annotation args and call args
+pub fn scan_crypto_usage(program: &crate::ast::Program) -> Vec<CryptoUsage> {
+    let mut usages = Vec::new();
+
+    // Track whether crypto module is imported
+    let mut has_crypto_import = false;
+
+    for item in &program.items {
+        match item {
+            crate::ast::Item::Import(import) => {
+                let path_str = import.path.join(".");
+                if path_str.contains("crypto") {
+                    has_crypto_import = true;
+                }
+            }
+            crate::ast::Item::Fn(f) => {
+                // Scan function body for crypto method calls
+                scan_fn_for_crypto(&f.name, &f.body.stmts, &mut usages);
+
+                // Scan annotations for algorithm references
+                for ann in &f.annotations {
+                    for arg in &ann.args {
+                        scan_expr_for_algo(&f.name, &arg.value, &mut usages);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    // If crypto module is imported, note the default algorithms
+    if has_crypto_import {
+        let defaults = [
+            ("ML-KEM-768", "key-exchange", true),
+            ("ML-DSA", "signing", true),
+            ("BLAKE3", "hashing", false),
+            ("Argon2id", "password-hashing", false),
+        ];
+        for (algo, cat, pqc) in &defaults {
+            if !usages.iter().any(|u| u.algorithm == *algo) {
+                usages.push(CryptoUsage {
+                    algorithm: algo.to_string(),
+                    category: cat.to_string(),
+                    post_quantum: *pqc,
+                    source: "nixe.crypto (import)".to_string(),
+                });
+            }
+        }
+    }
+
+    // Deduplicate
+    usages.sort_by(|a, b| a.algorithm.cmp(&b.algorithm));
+    usages.dedup_by(|a, b| a.algorithm == b.algorithm && a.category == b.category);
+
+    usages
+}
+
+/// Recursively scan statements for crypto method calls.
+fn scan_fn_for_crypto(
+    fn_name: &str,
+    stmts: &[crate::ast::Stmt],
+    usages: &mut Vec<CryptoUsage>,
+) {
+    for stmt in stmts {
+        scan_stmt_for_crypto(fn_name, &stmt.kind, usages);
+    }
+}
+
+fn scan_stmt_for_crypto(
+    fn_name: &str,
+    kind: &crate::ast::StmtKind,
+    usages: &mut Vec<CryptoUsage>,
+) {
+    match kind {
+        crate::ast::StmtKind::Let { value, .. } | crate::ast::StmtKind::Var { value, .. } => {
+            scan_expr_for_crypto(fn_name, value, usages);
+        }
+        crate::ast::StmtKind::Expr { expr } => {
+            scan_expr_for_crypto(fn_name, expr, usages);
+        }
+        crate::ast::StmtKind::Return(Some(expr)) => {
+            scan_expr_for_crypto(fn_name, expr, usages);
+        }
+        crate::ast::StmtKind::For { iter, body, .. } => {
+            scan_expr_for_crypto(fn_name, iter, usages);
+            scan_fn_for_crypto(fn_name, &body.stmts, usages);
+        }
+        _ => {}
+    }
+}
+
+fn scan_expr_for_crypto(
+    fn_name: &str,
+    expr: &crate::ast::Expr,
+    usages: &mut Vec<CryptoUsage>,
+) {
+    match &expr.kind {
+        crate::ast::ExprKind::MethodCall {
+            object,
+            method,
+            args,
+        } => {
+            let source = format!("fn {fn_name}");
+            match method.as_str() {
+                "encrypt" => {
+                    let algo = extract_algo_arg(args).unwrap_or("ML-KEM-768".to_string());
+                    let pqc = is_pqc_algo(&algo);
+                    usages.push(CryptoUsage {
+                        algorithm: algo,
+                        category: "encryption".to_string(),
+                        post_quantum: pqc,
+                        source: source.clone(),
+                    });
+                }
+                "decrypt" => {
+                    let algo = extract_algo_arg(args).unwrap_or("ML-KEM-768".to_string());
+                    let pqc = is_pqc_algo(&algo);
+                    usages.push(CryptoUsage {
+                        algorithm: algo,
+                        category: "encryption".to_string(),
+                        post_quantum: pqc,
+                        source: source.clone(),
+                    });
+                }
+                "hash" => {
+                    let algo = extract_algo_arg(args).unwrap_or("BLAKE3".to_string());
+                    let cat = if is_password_hash(&algo) {
+                        "password-hashing"
+                    } else {
+                        "hashing"
+                    };
+                    usages.push(CryptoUsage {
+                        algorithm: algo,
+                        category: cat.to_string(),
+                        post_quantum: false,
+                        source: source.clone(),
+                    });
+                }
+                "sign" | "verify" => {
+                    let algo = extract_algo_arg(args).unwrap_or("ML-DSA".to_string());
+                    let pqc = is_pqc_algo(&algo);
+                    usages.push(CryptoUsage {
+                        algorithm: algo,
+                        category: "signing".to_string(),
+                        post_quantum: pqc,
+                        source: source.clone(),
+                    });
+                }
+                _ => {}
+            }
+            scan_expr_for_crypto(fn_name, object, usages);
+            for arg in args {
+                scan_expr_for_crypto(fn_name, &arg.value, usages);
+            }
+        }
+        crate::ast::ExprKind::Call { callee, args } => {
+            // Check for KeyPair.generate(), TLSConn.connect(), etc.
+            if let crate::ast::ExprKind::FieldAccess { object: _, field } = &callee.kind {
+                let source = format!("fn {fn_name}");
+                match field.as_str() {
+                    "generate" => {
+                        let algo =
+                            extract_algo_arg(args).unwrap_or("ML-KEM-768".to_string());
+                        let pqc = is_pqc_algo(&algo);
+                        usages.push(CryptoUsage {
+                            algorithm: algo,
+                            category: "key-exchange".to_string(),
+                            post_quantum: pqc,
+                            source,
+                        });
+                    }
+                    "connect" => {
+                        usages.push(CryptoUsage {
+                            algorithm: "TLS-1.3-hybrid".to_string(),
+                            category: "key-exchange".to_string(),
+                            post_quantum: true,
+                            source,
+                        });
+                    }
+                    _ => {}
+                }
+            }
+            scan_expr_for_crypto(fn_name, callee, usages);
+            for arg in args {
+                scan_expr_for_crypto(fn_name, &arg.value, usages);
+            }
+        }
+        crate::ast::ExprKind::Block(block) => {
+            scan_fn_for_crypto(fn_name, &block.stmts, usages);
+        }
+        crate::ast::ExprKind::If {
+            condition,
+            then_block,
+            else_branch,
+        } => {
+            scan_expr_for_crypto(fn_name, condition, usages);
+            scan_fn_for_crypto(fn_name, &then_block.stmts, usages);
+            if let Some(eb) = else_branch {
+                match eb {
+                    crate::ast::ElseBranch::ElseIf(expr) => {
+                        scan_expr_for_crypto(fn_name, expr, usages);
+                    }
+                    crate::ast::ElseBranch::Block(block) => {
+                        scan_fn_for_crypto(fn_name, &block.stmts, usages);
+                    }
+                }
+            }
+        }
+        crate::ast::ExprKind::Assign { target, value } => {
+            scan_expr_for_crypto(fn_name, target, usages);
+            scan_expr_for_crypto(fn_name, value, usages);
+        }
+        crate::ast::ExprKind::Try(inner) | crate::ast::ExprKind::Await(inner) => {
+            scan_expr_for_crypto(fn_name, inner, usages);
+        }
+        _ => {}
+    }
+}
+
+/// Extract the `algo` named argument from a call arg list.
+fn extract_algo_arg(args: &[crate::ast::CallArg]) -> Option<String> {
+    for arg in args {
+        if arg.name.as_deref() == Some("algo") {
+            if let crate::ast::ExprKind::DotIdent(name) = &arg.value.kind {
+                return Some(normalize_algo_name(name));
+            }
+            if let crate::ast::ExprKind::Ident(name) = &arg.value.kind {
+                return Some(normalize_algo_name(name));
+            }
+        }
+    }
+    None
+}
+
+/// Scan an expression for algorithm name references (used in annotations).
+fn scan_expr_for_algo(
+    fn_name: &str,
+    expr: &crate::ast::Expr,
+    usages: &mut Vec<CryptoUsage>,
+) {
+    if let crate::ast::ExprKind::DotIdent(name) = &expr.kind {
+        let algo = normalize_algo_name(name);
+        if is_known_algo(&algo) {
+            let cat = categorize_algo(&algo);
+            let pqc = is_pqc_algo(&algo);
+            usages.push(CryptoUsage {
+                algorithm: algo,
+                category: cat.to_string(),
+                post_quantum: pqc,
+                source: format!("fn {fn_name} (annotation)"),
+            });
+        }
+    }
+}
+
+fn normalize_algo_name(name: &str) -> String {
+    match name {
+        "ml_kem_768" => "ML-KEM-768".to_string(),
+        "ml_kem_1024" => "ML-KEM-1024".to_string(),
+        "ml_dsa" => "ML-DSA".to_string(),
+        "aes_256_gcm" => "AES-256-GCM".to_string(),
+        "aes_256" => "AES-256".to_string(),
+        "chacha20_poly" | "chacha20_poly1305" => "ChaCha20-Poly1305".to_string(),
+        "hybrid" => "Hybrid-X25519-ML-KEM".to_string(),
+        "argon2id" => "Argon2id".to_string(),
+        "bcrypt" => "bcrypt".to_string(),
+        "scrypt" => "scrypt".to_string(),
+        "blake3" => "BLAKE3".to_string(),
+        "sha3_256" => "SHA3-256".to_string(),
+        "sha2_256" => "SHA2-256".to_string(),
+        "ed25519" => "Ed25519".to_string(),
+        "x25519" => "X25519".to_string(),
+        other => other.to_uppercase(),
+    }
+}
+
+fn is_pqc_algo(algo: &str) -> bool {
+    matches!(
+        algo,
+        "ML-KEM-768"
+            | "ML-KEM-1024"
+            | "ML-DSA"
+            | "Hybrid-X25519-ML-KEM"
+            | "TLS-1.3-hybrid"
+    )
+}
+
+fn is_password_hash(algo: &str) -> bool {
+    matches!(algo, "Argon2id" | "bcrypt" | "scrypt")
+}
+
+fn is_known_algo(algo: &str) -> bool {
+    matches!(
+        algo,
+        "ML-KEM-768"
+            | "ML-KEM-1024"
+            | "ML-DSA"
+            | "AES-256-GCM"
+            | "AES-256"
+            | "ChaCha20-Poly1305"
+            | "Hybrid-X25519-ML-KEM"
+            | "Argon2id"
+            | "bcrypt"
+            | "scrypt"
+            | "BLAKE3"
+            | "SHA3-256"
+            | "SHA2-256"
+            | "Ed25519"
+            | "X25519"
+    )
+}
+
+fn categorize_algo(algo: &str) -> &'static str {
+    match algo {
+        "ML-KEM-768" | "ML-KEM-1024" | "X25519" | "Hybrid-X25519-ML-KEM" => "key-exchange",
+        "AES-256-GCM" | "AES-256" | "ChaCha20-Poly1305" => "encryption",
+        "ML-DSA" | "Ed25519" => "signing",
+        "Argon2id" | "bcrypt" | "scrypt" => "password-hashing",
+        "BLAKE3" | "SHA3-256" | "SHA2-256" => "hashing",
+        _ => "unknown",
+    }
+}
+
+/// Generate a Cryptographic Bill of Materials (CBOM) in CycloneDX 1.5+ format.
+///
+/// Lists all cryptographic algorithms discovered in the Nixe program.
+pub fn generate_cbom(
+    crypto_usages: &[CryptoUsage],
+    project_name: &str,
+    project_version: &str,
+) -> Value {
+    let nixe_version = env!("CARGO_PKG_VERSION");
+
+    let components: Vec<Value> = crypto_usages
+        .iter()
+        .enumerate()
+        .map(|(i, cu)| {
+            json!({
+                "type": "cryptographic-asset",
+                "bom-ref": format!("crypto-{}", i + 1),
+                "name": cu.algorithm,
+                "properties": [
+                    {
+                        "name": "category",
+                        "value": cu.category,
+                    },
+                    {
+                        "name": "post-quantum",
+                        "value": cu.post_quantum.to_string(),
+                    },
+                    {
+                        "name": "source",
+                        "value": cu.source,
+                    }
+                ],
+            })
+        })
+        .collect();
+
+    let pqc_count = crypto_usages.iter().filter(|u| u.post_quantum).count();
+    let classical_count = crypto_usages.len() - pqc_count;
+
+    json!({
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.5",
+        "version": 1,
+        "serialNumber": format!("urn:nixe:cbom:{project_name}:{project_version}"),
+        "metadata": {
+            "tools": [{
+                "vendor": "nixe-lang",
+                "name": "nixe",
+                "version": nixe_version,
+            }],
+            "component": {
+                "type": "application",
+                "name": project_name,
+                "version": project_version,
+            },
+            "properties": [
+                {
+                    "name": "cbom:type",
+                    "value": "cryptographic-bill-of-materials",
+                },
+                {
+                    "name": "cbom:pqc_count",
+                    "value": pqc_count.to_string(),
+                },
+                {
+                    "name": "cbom:classical_count",
+                    "value": classical_count.to_string(),
+                }
+            ],
+        },
+        "components": components,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -634,5 +1117,118 @@ dependencies = []
         assert_eq!(v["ratings"][0]["severity"], "critical");
         assert_eq!(v["analysis"]["state"], "not_affected");
         assert_eq!(v["affects"][0]["ref"], "pkg:cargo/adler2@2.0.1");
+    }
+
+    // ── SPDX 3.0 tests ─────────────────────────────────────────────────────
+
+    #[test]
+    fn test_spdx3_output() {
+        let components = parse_cargo_lock(SAMPLE_CARGO_LOCK);
+        let spdx3 = generate_spdx3(&components, "test-project", "1.0.0");
+
+        // Must have spdxVersion "3.0"
+        assert_eq!(spdx3["spdxVersion"], "3.0");
+        assert_eq!(spdx3["dataLicense"], "CC0-1.0");
+
+        // JSON-LD context
+        let ctx = spdx3["@context"].as_str().unwrap();
+        assert!(ctx.contains("spdx"), "should have SPDX JSON-LD context");
+
+        // creationInfo
+        assert_eq!(spdx3["creationInfo"]["specVersion"], "3.0.0");
+        assert!(spdx3["creationInfo"]["created"].is_string());
+
+        // element array (packages)
+        let elements = spdx3["element"].as_array().unwrap();
+        assert!(elements.len() >= 2);
+        assert_eq!(elements[0]["@type"], "Package");
+        assert!(elements[0]["spdxId"].as_str().unwrap().starts_with("SPDXRef-"));
+        assert!(elements[0]["name"].is_string());
+        assert!(elements[0]["packageVersion"].is_string());
+    }
+
+    // ── CBOM tests ──────────────────────────────────────────────────────────
+
+    #[test]
+    fn test_cbom_crypto_inventory() {
+        let usages = vec![
+            CryptoUsage {
+                algorithm: "ML-KEM-768".to_string(),
+                category: "key-exchange".to_string(),
+                post_quantum: true,
+                source: "fn collect".to_string(),
+            },
+            CryptoUsage {
+                algorithm: "AES-256-GCM".to_string(),
+                category: "encryption".to_string(),
+                post_quantum: false,
+                source: "fn encrypt_data".to_string(),
+            },
+            CryptoUsage {
+                algorithm: "BLAKE3".to_string(),
+                category: "hashing".to_string(),
+                post_quantum: false,
+                source: "fn hash_input".to_string(),
+            },
+        ];
+
+        let cbom = generate_cbom(&usages, "test-project", "1.0.0");
+
+        // Must have bomFormat
+        assert_eq!(cbom["bomFormat"], "CycloneDX");
+        assert_eq!(cbom["specVersion"], "1.5");
+
+        // Components
+        let components = cbom["components"].as_array().unwrap();
+        assert_eq!(components.len(), 3);
+
+        // First component is ML-KEM-768
+        assert_eq!(components[0]["name"], "ML-KEM-768");
+        assert_eq!(components[0]["type"], "cryptographic-asset");
+
+        // PQC/classical counts in metadata
+        let props = cbom["metadata"]["properties"].as_array().unwrap();
+        let pqc_prop = props.iter().find(|p| p["name"] == "cbom:pqc_count").unwrap();
+        assert_eq!(pqc_prop["value"], "1");
+        let classical_prop = props.iter().find(|p| p["name"] == "cbom:classical_count").unwrap();
+        assert_eq!(classical_prop["value"], "2");
+    }
+
+    #[test]
+    fn test_cbom_empty() {
+        let cbom = generate_cbom(&[], "empty-project", "0.1.0");
+        assert_eq!(cbom["bomFormat"], "CycloneDX");
+        let components = cbom["components"].as_array().unwrap();
+        assert_eq!(components.len(), 0);
+    }
+
+    // ── Crypto scanning tests ───────────────────────────────────────────────
+
+    #[test]
+    fn test_normalize_algo_names() {
+        assert_eq!(normalize_algo_name("ml_kem_768"), "ML-KEM-768");
+        assert_eq!(normalize_algo_name("aes_256_gcm"), "AES-256-GCM");
+        assert_eq!(normalize_algo_name("argon2id"), "Argon2id");
+        assert_eq!(normalize_algo_name("ed25519"), "Ed25519");
+        assert_eq!(normalize_algo_name("blake3"), "BLAKE3");
+        assert_eq!(normalize_algo_name("unknown_algo"), "UNKNOWN_ALGO");
+    }
+
+    #[test]
+    fn test_algo_classification() {
+        assert!(is_pqc_algo("ML-KEM-768"));
+        assert!(is_pqc_algo("ML-DSA"));
+        assert!(!is_pqc_algo("AES-256-GCM"));
+        assert!(!is_pqc_algo("Ed25519"));
+
+        assert!(is_password_hash("Argon2id"));
+        assert!(is_password_hash("bcrypt"));
+        assert!(!is_password_hash("BLAKE3"));
+
+        assert_eq!(categorize_algo("ML-KEM-768"), "key-exchange");
+        assert_eq!(categorize_algo("AES-256-GCM"), "encryption");
+        assert_eq!(categorize_algo("Ed25519"), "signing");
+        assert_eq!(categorize_algo("Argon2id"), "password-hashing");
+        assert_eq!(categorize_algo("BLAKE3"), "hashing");
     }
 }
