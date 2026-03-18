@@ -159,3 +159,139 @@ impl Element {
         // Runtime: checks element bounding box and visibility via CDP
     }
 }
+
+// ── Browser v2 — Performance & Privacy Upgrade ──────────────────
+
+/// Isolated browser context with per-proxy identity.
+struct BrowserContext {
+    context_id: String,
+    proxy:      String,
+    timezone:   String,
+    locale:     String,
+    isolated:   bool,
+    pages_count: i32,
+}
+
+/// Create an isolated browser context.
+fn browser_context_create(proxy: String, timezone: String, locale: String) -> BrowserContext {
+    // native: creates CDP BrowserContext with proxy isolation
+}
+
+/// Web crawler with sitemap and link-following strategies.
+struct Crawler {
+    seed_url:      String,
+    sitemap_url:   String,
+    strategy:      String,
+    max_depth:     i32,
+    max_pages:     i32,
+    pages_crawled: i32,
+    rate_limit_ms: i32,
+}
+
+/// Create a crawler from a sitemap.
+fn crawler_from_sitemap(url: String) -> Crawler {
+    // native: discovers and parses sitemap.xml
+}
+
+/// Create a crawler that follows links from a seed URL.
+fn crawler_from_links(url: String, max_depth: i32) -> Crawler {
+    // native: BFS link-following crawler
+}
+
+/// Content-addressed page cache with BLAKE3 hashing.
+struct PageCache {
+    max_age_seconds: i64,
+    max_size_mb:     i64,
+    entries:         i32,
+    hits:            i32,
+    misses:          i32,
+    keyed_by:        String,
+}
+
+/// Create a page cache.
+fn page_cache_create(max_age_seconds: i64, max_size_mb: i64) -> PageCache {
+    // native: initializes cache with content-addressed storage
+}
+
+/// Content fingerprint for deduplication and similarity detection.
+struct ContentFingerprint {
+    hash:        String,
+    word_count:  i32,
+    text_length: i32,
+}
+
+/// Create a fingerprint from text content.
+fn content_fingerprint_from_text(text: String) -> ContentFingerprint {
+    // native: BLAKE3-based SimHash fingerprinting
+}
+
+/// Compare two fingerprints for similarity (0.0 to 1.0).
+fn content_fingerprint_similarity(a: ContentFingerprint, b: ContentFingerprint) -> f64 {
+    // native: Hamming distance on hash bits
+}
+
+/// Extracted structured data from a web page.
+struct StructuredData {
+    json_ld:     []String,
+    open_graph:  Map<String, String>,
+    has_json_ld: bool,
+}
+
+/// Extract structured data (JSON-LD, OpenGraph) from HTML.
+fn structured_data_extract(html: String) -> StructuredData {
+    // native: parses script[type="application/ld+json"] and meta[property^="og:"]
+}
+
+// ── Page v2 methods ─────────────────────────────────────────────
+
+/// Extract all matching elements' text in ONE CDP call (batch mode).
+fn page_extract_all_text(selector: String) -> []String {
+    // native: single Runtime.evaluate returning all texts
+}
+
+/// Extract all matching elements with attributes in ONE CDP call.
+fn page_extract_all_attrs(selector: String, attrs: []String) -> []Map<String, String> {
+    // native: single Runtime.evaluate returning all attribute maps
+}
+
+/// Block non-essential resources for maximum speed.
+fn page_block_non_essential() -> Result<()> {
+    // native: Fetch.enable blocking images, fonts, CSS, media
+}
+
+/// Wait until DOM is stable (no mutations for quiesce_ms).
+fn page_wait_for_stable(timeout_ms: i64, quiesce_ms: i64) -> Result<()> {
+    // native: MutationObserver-based stability detection
+}
+
+/// Detect pagination pattern on the current page.
+fn page_detect_pagination() -> PaginationInfo? {
+    // native: detects numbered, next_button, load_more, infinite_scroll
+}
+
+/// Handle cookie consent banners automatically.
+fn page_handle_cookie_consent(strategy: String) -> bool {
+    // native: clicks accept/reject/dismiss on consent banners
+}
+
+/// Extract structured data from current page.
+fn page_structured_data() -> StructuredData {
+    // native: JSON-LD + OpenGraph extraction
+}
+
+/// Capture DOM snapshot (compact format for full-page extraction).
+fn page_capture_dom_snapshot() -> String {
+    // native: CDP DOMSnapshot.captureSnapshot
+}
+
+/// Get page text with PII automatically redacted.
+fn page_text_redacted() -> String {
+    // native: text extraction with email/phone/SSN/CC/IP redaction
+}
+
+/// Pagination info detected from a page.
+struct PaginationInfo {
+    strategy:    String,
+    next_url:    String?,
+    total_links: i32,
+}

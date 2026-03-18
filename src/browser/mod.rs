@@ -17,6 +17,7 @@ pub mod interaction;
 pub mod network;
 pub mod page;
 pub mod pool;
+pub mod privacy;
 pub mod process;
 pub mod retry;
 pub mod robots;
@@ -25,19 +26,19 @@ pub mod stealth;
 pub mod trace;
 pub mod visual;
 
-pub use cdp::CdpClient;
+pub use cdp::{CdpClient, TransportMode};
 pub use download::{
     ensure_browser_available, find_installed_chrome, install_browser, list_installed,
     remove_version,
 };
-pub use element::{ElementHandle, ShadowRoot};
+pub use element::{ElementChain, ElementHandle, ShadowRoot};
 pub use error::{BrowserError, NavigationError};
 pub use frame::FrameInfo;
 pub use interaction::{
     bezier_mouse_path, gaussian_keystroke_delay, ClickOptions, MouseButton, SelectBy,
     MODIFIER_ALT, MODIFIER_CTRL, MODIFIER_META, MODIFIER_SHIFT,
 };
-pub use page::{NavigationResult, Page, WaitUntil};
+pub use page::{CookieConsentStrategy, NavigationResult, Page, PaginationInfo, WaitUntil};
 pub use process::{BrowserConfig, BrowserProcess};
 pub use retry::{retry_with_backoff, BackoffStrategy, RetryConfig};
 pub use network::{
@@ -68,6 +69,10 @@ pub use accessibility::{
     AXNode, AXProperty, AXValue, WcagAuditResult, WcagViolation, ConsentBannerInfo,
     get_accessibility_tree, query_accessibility_node, run_wcag_audit,
     detect_consent_banner, accept_consent, reject_tracking_cookies, impact_weight,
+};
+pub use privacy::{
+    scan_and_redact, ContentFingerprint, PiiScanResult, PiiType,
+    RetentionEntry, RetentionRegistry,
 };
 pub use trace::{TraceRecorder, TraceAction, TraceNetworkEvent, open_trace_viewer};
 pub use visual::{

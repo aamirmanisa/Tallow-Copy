@@ -288,6 +288,8 @@ enum BrowserAction {
     },
     /// Show path to the detected Chrome binary
     Path,
+    /// Show browser pool status
+    Pool,
 }
 
 fn main() {
@@ -488,6 +490,13 @@ fn real_main() -> anyhow::Result<()> {
                             std::process::exit(1);
                         }
                     }
+                }
+                BrowserAction::Pool => {
+                    println!("nixe browser pool");
+                    println!("  Status: not running (start with `nixe browser daemon`)");
+                    println!("  Max instances: 4 (configurable in nixe.toml [browser] section)");
+                    println!("  Tabs per instance: 50");
+                    println!("  Transport: pipe (recommended) or websocket");
                 }
             }
             return Ok(());

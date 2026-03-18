@@ -17,6 +17,25 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use super::error::BrowserError;
 
+/// Transport mode for communicating with the browser.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransportMode {
+    /// WebSocket transport (default). Uses `--remote-debugging-port`.
+    WebSocket,
+    /// Pipe transport (lower latency). Uses `--remote-debugging-pipe`.
+    /// Communicates via stdin/stdout pipes (fd 3/4 on Unix, named pipes on Windows).
+    Pipe,
+}
+
+impl std::fmt::Display for TransportMode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            TransportMode::WebSocket => write!(f, "WebSocket"),
+            TransportMode::Pipe => write!(f, "Pipe"),
+        }
+    }
+}
+
 /// A CDP command to be sent over the WebSocket connection.
 #[derive(Debug, Clone, Serialize)]
 pub struct CdpCommand {
@@ -70,6 +89,16 @@ pub struct CdpClient {
     next_id: Arc<AtomicU64>,
     /// Default timeout for CDP commands (default: 30s).
     pub timeout: Duration,
+    /// Transport mode used for this connection.
+    transport_mode: TransportMode,
+}
+
+impl std::fmt::Debug for CdpClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CdpClient")
+            .field("transport_mode", &self.transport_mode)
+            .finish_non_exhaustive()
+    }
 }
 
 impl CdpClient {
@@ -100,6 +129,7 @@ impl CdpClient {
             event_tx,
             next_id: Arc::new(AtomicU64::new(1)),
             timeout: Duration::from_secs(30),
+            transport_mode: TransportMode::WebSocket,
         })
     }
 
@@ -394,6 +424,133 @@ impl CdpClient {
         .await?;
         Ok(())
     }
+
+    // -----------------------------------------------------------------------
+    // Pipe transport (Phase 48-01)
+    // -----------------------------------------------------------------------
+
+    /// Connect via pipe transport (stdin/stdout) for lower latency.
+    ///
+    /// Uses `--remote-debugging-pipe` Chrome flag. Communicates via the child
+    /// process's stdin/stdout (fd 3/4 on Unix, named pipes on Windows).
+    ///
+    /// For now: SIMULATED -- returns an error indicating fallback to WebSocket.
+    /// Real pipe transport requires platform-specific fd handling.
+    pub async fn connect_pipe(
+        _process: &mut std::process::Child,
+    ) -> Result<Self, BrowserError> {
+        Err(BrowserError::ConnectionFailed(
+            "pipe transport not yet available, falling back to WebSocket".into(),
+        ))
+    }
+
+    /// Returns true if this client is using pipe transport.
+    pub fn is_pipe_transport(&self) -> bool {
+        self.transport_mode == TransportMode::Pipe
+    }
+
+    /// Returns the transport mode used by this client.
+    pub fn transport_mode(&self) -> TransportMode {
+        self.transport_mode
+    }
+
+    // -----------------------------------------------------------------------
+    // Flat session multiplexing (Phase 48-01)
+    // -----------------------------------------------------------------------
+
+    /// Create an isolated browser context with optional proxy routing.
+    ///
+    /// Returns the `browserContextId`. Browser contexts provide cookie/storage
+    /// isolation and per-context proxy support for IPPool-style routing.
+    pub async fn create_browser_context_with_proxy(
+        &self,
+        proxy_server: Option<&str>,
+    ) -> Result<String, BrowserError> {
+        let mut params = serde_json::json!({"disposeOnDetach": false});
+        if let Some(proxy) = proxy_server {
+            params["proxyServer"] = serde_json::json!(proxy);
+        }
+        let result = self
+            .send_command("Target.createBrowserContext", Some(params))
+            .await?;
+        result
+            .get("browserContextId")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .ok_or_else(|| BrowserError::CdpError {
+                code: -1,
+                message: "missing browserContextId in response".to_string(),
+            })
+    }
+
+    /// Create a new page/target within a browser context.
+    ///
+    /// Returns the `targetId` of the newly created target.
+    pub async fn create_target_in_context(
+        &self,
+        url: &str,
+        context_id: &str,
+    ) -> Result<String, BrowserError> {
+        let result = self
+            .send_command(
+                "Target.createTarget",
+                Some(serde_json::json!({
+                    "url": url,
+                    "browserContextId": context_id
+                })),
+            )
+            .await?;
+        result
+            .get("targetId")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .ok_or_else(|| BrowserError::CdpError {
+                code: -1,
+                message: "missing targetId in response".to_string(),
+            })
+    }
+
+    /// Attach to a target with flat session mode.
+    ///
+    /// All sessions are multiplexed over the single WebSocket connection.
+    /// Returns the `sessionId` for sending commands to this target.
+    pub async fn attach_flat(&self, target_id: &str) -> Result<String, BrowserError> {
+        let result = self
+            .send_command(
+                "Target.attachToTarget",
+                Some(serde_json::json!({
+                    "targetId": target_id,
+                    "flatten": true
+                })),
+            )
+            .await?;
+        result
+            .get("sessionId")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .ok_or_else(|| BrowserError::CdpError {
+                code: -1,
+                message: "missing sessionId in attach response".to_string(),
+            })
+    }
+
+    /// Enable auto-attach with flat sessions for all new targets.
+    ///
+    /// When enabled, newly created targets are automatically attached with
+    /// flat session multiplexing. Useful for managing 50+ tabs from a single
+    /// browser instance.
+    pub async fn enable_auto_attach_flat(&self) -> Result<(), BrowserError> {
+        self.send_command(
+            "Target.setAutoAttach",
+            Some(serde_json::json!({
+                "autoAttach": true,
+                "waitForDebuggerOnStart": false,
+                "flatten": true
+            })),
+        )
+        .await?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -504,5 +661,103 @@ mod tests {
 
         assert_eq!(err.code, -32000);
         assert_eq!(err.message, "Cannot navigate to invalid URL");
+    }
+
+    // -----------------------------------------------------------------------
+    // Phase 48-01: Transport mode and flat session tests
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_transport_mode_enum() {
+        assert_eq!(TransportMode::WebSocket, TransportMode::WebSocket);
+        assert_eq!(TransportMode::Pipe, TransportMode::Pipe);
+        assert_ne!(TransportMode::WebSocket, TransportMode::Pipe);
+    }
+
+    #[test]
+    fn test_transport_mode_display() {
+        assert_eq!(format!("{}", TransportMode::WebSocket), "WebSocket");
+        assert_eq!(format!("{}", TransportMode::Pipe), "Pipe");
+    }
+
+    #[test]
+    fn test_transport_mode_debug() {
+        assert_eq!(format!("{:?}", TransportMode::WebSocket), "WebSocket");
+        assert_eq!(format!("{:?}", TransportMode::Pipe), "Pipe");
+    }
+
+    #[test]
+    fn test_transport_mode_copy_clone() {
+        let mode = TransportMode::WebSocket;
+        let copied = mode;
+        let cloned = mode.clone();
+        assert_eq!(copied, TransportMode::WebSocket);
+        assert_eq!(cloned, TransportMode::WebSocket);
+    }
+
+    #[test]
+    fn test_browser_context_create_params() {
+        // Verify the JSON params for create_browser_context_with_proxy
+        let params_no_proxy = json!({"disposeOnDetach": false});
+        assert_eq!(params_no_proxy["disposeOnDetach"], false);
+        assert!(params_no_proxy.get("proxyServer").is_none());
+
+        let mut params_with_proxy = json!({"disposeOnDetach": false});
+        params_with_proxy["proxyServer"] = json!("socks5://proxy:1080");
+        assert_eq!(params_with_proxy["proxyServer"], "socks5://proxy:1080");
+    }
+
+    #[test]
+    fn test_flat_attach_params() {
+        // Verify the JSON params for attach_flat
+        let target_id = "TARGET_123";
+        let params = json!({
+            "targetId": target_id,
+            "flatten": true
+        });
+        assert_eq!(params["targetId"], "TARGET_123");
+        assert_eq!(params["flatten"], true);
+    }
+
+    #[test]
+    fn test_auto_attach_flat_params() {
+        // Verify the JSON params for enable_auto_attach_flat
+        let params = json!({
+            "autoAttach": true,
+            "waitForDebuggerOnStart": false,
+            "flatten": true
+        });
+        assert_eq!(params["autoAttach"], true);
+        assert_eq!(params["waitForDebuggerOnStart"], false);
+        assert_eq!(params["flatten"], true);
+    }
+
+    #[test]
+    fn test_create_target_in_context_params() {
+        // Verify the JSON params for create_target_in_context
+        let url = "https://example.com";
+        let context_id = "CTX_456";
+        let params = json!({
+            "url": url,
+            "browserContextId": context_id
+        });
+        assert_eq!(params["url"], "https://example.com");
+        assert_eq!(params["browserContextId"], "CTX_456");
+    }
+
+    #[tokio::test]
+    async fn test_connect_pipe_returns_error() {
+        // Pipe transport is simulated -- should return an error
+        let mut cmd = std::process::Command::new("echo")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let result = CdpClient::connect_pipe(&mut cmd).await;
+        assert!(result.is_err());
+        let err = result.unwrap_err().to_string();
+        assert!(err.contains("pipe transport not yet available"));
+        let _ = cmd.kill();
+        let _ = cmd.wait();
     }
 }

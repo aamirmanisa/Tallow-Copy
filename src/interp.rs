@@ -1372,6 +1372,12 @@ impl Interpreter {
                     "MixChannel" => Ok(Value::String("__module_MixChannel__".to_string())),
                     "Rosenpass" => Ok(Value::String("__module_Rosenpass__".to_string())),
                     "MlsGroup" => Ok(Value::String("__module_MlsGroup__".to_string())),
+                    // Phase 48: Browser v2 — Performance & Privacy sentinels
+                    "BrowserContext" => Ok(Value::String("__module_BrowserContext__".to_string())),
+                    "Crawler" => Ok(Value::String("__module_Crawler__".to_string())),
+                    "PageCache" => Ok(Value::String("__module_PageCache__".to_string())),
+                    "ContentFingerprint" => Ok(Value::String("__module_ContentFingerprint__".to_string())),
+                    "StructuredData" => Ok(Value::String("__module_StructuredData__".to_string())),
                     // Phase 42: Container & Cloud Security sentinels
                     "IacScanner" => Ok(Value::String("__module_IacScanner__".to_string())),
                     "CloudPolicy" => Ok(Value::String("__module_CloudPolicy__".to_string())),
@@ -5818,6 +5824,171 @@ impl Interpreter {
                     ],
                 });
             }
+
+            // ══════════════════════════════════════════════════════════════════
+            // ── Phase 48: Browser v2 — Performance & Privacy sentinels ──
+            // ══════════════════════════════════════════════════════════════════
+
+            // ── BrowserContext.create(proxy?, timezone?, locale?) ──
+            "BrowserContext.create" => {
+                let proxy = positional.first().map(|v| v.as_string()).unwrap_or_default();
+                let timezone = positional.get(1).map(|v| v.as_string()).unwrap_or_else(|| "UTC".to_string());
+                let locale = positional.get(2).map(|v| v.as_string()).unwrap_or_else(|| "en-US".to_string());
+                let context_id = blake3::hash(format!("ctx:{}:{}:{}", proxy, timezone, std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis()).as_bytes()).to_hex().to_string();
+                return Ok(Value::Struct {
+                    name: "BrowserContext".to_string(),
+                    fields: vec![
+                        ("context_id".into(), Value::String(context_id)),
+                        ("proxy".into(), Value::String(proxy)),
+                        ("timezone".into(), Value::String(timezone)),
+                        ("locale".into(), Value::String(locale)),
+                        ("isolated".into(), Value::Bool(true)),
+                        ("pages_count".into(), Value::Int(0)),
+                    ],
+                });
+            }
+
+            // ── Crawler.from_sitemap(url) ──
+            "Crawler.from_sitemap" => {
+                let url = match positional.first() {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("Crawler.from_sitemap requires URL".into())),
+                };
+                let sitemap_url = if url.ends_with("/sitemap.xml") { url.clone() } else { format!("{}/sitemap.xml", url.trim_end_matches('/')) };
+                return Ok(Value::Struct {
+                    name: "Crawler".to_string(),
+                    fields: vec![
+                        ("seed_url".into(), Value::String(url)),
+                        ("sitemap_url".into(), Value::String(sitemap_url)),
+                        ("strategy".into(), Value::String("sitemap".into())),
+                        ("max_depth".into(), Value::Int(3)),
+                        ("max_pages".into(), Value::Int(1000)),
+                        ("pages_crawled".into(), Value::Int(0)),
+                        ("rate_limit_ms".into(), Value::Int(500)),
+                    ],
+                });
+            }
+
+            // ── Crawler.from_links(url, max_depth?) ──
+            "Crawler.from_links" => {
+                let url = match positional.first() {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("Crawler.from_links requires seed URL".into())),
+                };
+                let max_depth = positional.get(1).and_then(|v| if let Value::Int(n) = v { Some(*n) } else { None }).unwrap_or(3);
+                return Ok(Value::Struct {
+                    name: "Crawler".to_string(),
+                    fields: vec![
+                        ("seed_url".into(), Value::String(url)),
+                        ("sitemap_url".into(), Value::String(String::new())),
+                        ("strategy".into(), Value::String("link_follow".into())),
+                        ("max_depth".into(), Value::Int(max_depth)),
+                        ("max_pages".into(), Value::Int(1000)),
+                        ("pages_crawled".into(), Value::Int(0)),
+                        ("rate_limit_ms".into(), Value::Int(500)),
+                    ],
+                });
+            }
+
+            // ── PageCache.create(max_age_seconds?, max_size_mb?) ──
+            "PageCache.create" => {
+                let max_age_seconds = positional.first().and_then(|v| if let Value::Int(n) = v { Some(*n) } else { None }).unwrap_or(3600);
+                let max_size_mb = positional.get(1).and_then(|v| if let Value::Int(n) = v { Some(*n) } else { None }).unwrap_or(1024);
+                return Ok(Value::Struct {
+                    name: "PageCache".to_string(),
+                    fields: vec![
+                        ("max_age_seconds".into(), Value::Int(max_age_seconds)),
+                        ("max_size_mb".into(), Value::Int(max_size_mb)),
+                        ("entries".into(), Value::Int(0)),
+                        ("hits".into(), Value::Int(0)),
+                        ("misses".into(), Value::Int(0)),
+                        ("keyed_by".into(), Value::String("content_hash".into())),
+                    ],
+                });
+            }
+
+            // ── ContentFingerprint.from_text(text) ──
+            "ContentFingerprint.from_text" => {
+                let text = match positional.first() {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("ContentFingerprint.from_text requires text".into())),
+                };
+                let hash = blake3::hash(text.as_bytes()).to_hex().to_string();
+                let word_count = text.split_whitespace().count() as i128;
+                return Ok(Value::Struct {
+                    name: "ContentFingerprint".to_string(),
+                    fields: vec![
+                        ("hash".into(), Value::String(hash[..16].to_string())),
+                        ("word_count".into(), Value::Int(word_count)),
+                        ("text_length".into(), Value::Int(text.len() as i128)),
+                    ],
+                });
+            }
+
+            // ── ContentFingerprint.similarity(fp1, fp2) ──
+            "ContentFingerprint.similarity" => {
+                let fp1 = match positional.first() {
+                    Some(Value::Struct { name, fields }) if name == "ContentFingerprint" => fields.clone(),
+                    _ => return Err(RuntimeError::Error("ContentFingerprint.similarity requires two fingerprints".into())),
+                };
+                let fp2 = match positional.get(1) {
+                    Some(Value::Struct { name, fields }) if name == "ContentFingerprint" => fields.clone(),
+                    _ => return Err(RuntimeError::Error("ContentFingerprint.similarity requires second fingerprint".into())),
+                };
+                let h1 = fp1.iter().find(|(k, _)| k == "hash").map(|(_, v)| v.as_string()).unwrap_or_default();
+                let h2 = fp2.iter().find(|(k, _)| k == "hash").map(|(_, v)| v.as_string()).unwrap_or_default();
+                let matching = h1.chars().zip(h2.chars()).filter(|(a, b)| a == b).count() as f64;
+                let total = h1.len().max(h2.len()).max(1) as f64;
+                let sim = matching / total;
+                return Ok(Value::Float(sim));
+            }
+
+            // ── StructuredData.extract(html) ──
+            "StructuredData.extract" => {
+                let html = match positional.first() {
+                    Some(v) => v.as_string(),
+                    None => return Err(RuntimeError::Error("StructuredData.extract requires HTML string".into())),
+                };
+                // Extract JSON-LD
+                let mut json_ld = Vec::new();
+                let mut search_from = 0;
+                while let Some(start) = html[search_from..].find("application/ld+json") {
+                    let abs_start = search_from + start;
+                    if let Some(script_end) = html[abs_start..].find("</script>") {
+                        let content_start = html[abs_start..abs_start + script_end].find('>').map(|p| abs_start + p + 1).unwrap_or(abs_start);
+                        let content = &html[content_start..abs_start + script_end];
+                        json_ld.push(Value::String(content.trim().to_string()));
+                    }
+                    search_from = abs_start + 20;
+                }
+                // Extract OpenGraph meta tags
+                let mut og_tags = Vec::new();
+                let lower = html.to_lowercase();
+                for pattern in &["og:title", "og:description", "og:image", "og:url", "og:type", "og:site_name"] {
+                    if let Some(pos) = lower.find(pattern) {
+                        if let Some(content_pos) = html[pos..].find("content=") {
+                            let val_start = pos + content_pos + 9; // skip content="
+                            if val_start < html.len() {
+                                let quote_char = html.as_bytes().get(val_start - 1).copied().unwrap_or(b'"');
+                                if let Some(end) = html[val_start..].find(|c: char| c as u8 == quote_char) {
+                                    og_tags.push((pattern.to_string(), Value::String(html[val_start..val_start + end].to_string())));
+                                }
+                            }
+                        }
+                    }
+                }
+                let has_json_ld = !json_ld.is_empty();
+                return Ok(Value::Struct {
+                    name: "StructuredData".to_string(),
+                    fields: vec![
+                        ("json_ld".into(), Value::Array(json_ld)),
+                        ("open_graph".into(), Value::Struct { name: "OpenGraph".to_string(), fields: og_tags }),
+                        ("has_json_ld".into(), Value::Bool(has_json_ld)),
+                    ],
+                });
+            }
+
+            // ── End Phase 48 sentinels ──
 
             // ── Browser builtins ──
             "Browser.launch" => {
@@ -32852,5 +33023,202 @@ fn main() {
         let (_, output) = run(src);
         assert_eq!(output[0], "hybrid");
         assert_eq!(output[1], "true");
+    }
+
+    // ══════════════════════════════════════════════════════════════════════
+    // ── Phase 48: Browser v2 — Performance & Privacy tests ──
+    // ══════════════════════════════════════════════════════════════════════
+
+    #[test]
+    fn test_browser_context_create() {
+        let (_, output) = run(r#"
+fn main() {
+    let ctx = BrowserContext.create()
+    print(ctx.timezone)
+    print(ctx.locale)
+    print(ctx.isolated)
+    print(ctx.pages_count)
+}
+"#);
+        assert_eq!(output[0], "UTC");
+        assert_eq!(output[1], "en-US");
+        assert_eq!(output[2], "true");
+        assert_eq!(output[3], "0");
+    }
+
+    #[test]
+    fn test_browser_context_with_proxy() {
+        let (_, output) = run(r#"
+fn main() {
+    let ctx = BrowserContext.create("socks5://proxy.example.com:1080", "America/New_York", "fr-FR")
+    print(ctx.proxy)
+    print(ctx.timezone)
+    print(ctx.locale)
+    print(ctx.isolated)
+}
+"#);
+        assert_eq!(output[0], "socks5://proxy.example.com:1080");
+        assert_eq!(output[1], "America/New_York");
+        assert_eq!(output[2], "fr-FR");
+        assert_eq!(output[3], "true");
+    }
+
+    #[test]
+    fn test_crawler_from_sitemap() {
+        let (_, output) = run(r#"
+fn main() {
+    let c = Crawler.from_sitemap("https://example.com")
+    print(c.seed_url)
+    print(c.sitemap_url)
+    print(c.strategy)
+    print(c.max_depth)
+    print(c.max_pages)
+    print(c.pages_crawled)
+    print(c.rate_limit_ms)
+}
+"#);
+        assert_eq!(output[0], "https://example.com");
+        assert_eq!(output[1], "https://example.com/sitemap.xml");
+        assert_eq!(output[2], "sitemap");
+        assert_eq!(output[3], "3");
+        assert_eq!(output[4], "1000");
+        assert_eq!(output[5], "0");
+        assert_eq!(output[6], "500");
+    }
+
+    #[test]
+    fn test_crawler_from_links() {
+        let (_, output) = run(r#"
+fn main() {
+    let c = Crawler.from_links("https://example.com", 5)
+    print(c.seed_url)
+    print(c.strategy)
+    print(c.max_depth)
+    print(c.sitemap_url)
+}
+"#);
+        assert_eq!(output[0], "https://example.com");
+        assert_eq!(output[1], "link_follow");
+        assert_eq!(output[2], "5");
+        assert_eq!(output[3], "");
+    }
+
+    #[test]
+    fn test_page_cache_create() {
+        let (_, output) = run(r#"
+fn main() {
+    let cache = PageCache.create(7200, 2048)
+    print(cache.max_age_seconds)
+    print(cache.max_size_mb)
+    print(cache.entries)
+    print(cache.hits)
+    print(cache.misses)
+    print(cache.keyed_by)
+}
+"#);
+        assert_eq!(output[0], "7200");
+        assert_eq!(output[1], "2048");
+        assert_eq!(output[2], "0");
+        assert_eq!(output[3], "0");
+        assert_eq!(output[4], "0");
+        assert_eq!(output[5], "content_hash");
+    }
+
+    #[test]
+    fn test_page_cache_create_defaults() {
+        let (_, output) = run(r#"
+fn main() {
+    let cache = PageCache.create()
+    print(cache.max_age_seconds)
+    print(cache.max_size_mb)
+}
+"#);
+        assert_eq!(output[0], "3600");
+        assert_eq!(output[1], "1024");
+    }
+
+    #[test]
+    fn test_content_fingerprint_from_text() {
+        let (_, output) = run(r#"
+fn main() {
+    let fp = ContentFingerprint.from_text("hello world this is a test")
+    print(fp.word_count)
+    print(fp.text_length)
+    print(len(fp.hash) > 0)
+}
+"#);
+        assert_eq!(output[0], "6");
+        assert_eq!(output[1], "26");
+        assert_eq!(output[2], "true");
+    }
+
+    #[test]
+    fn test_content_fingerprint_similarity_same() {
+        let (_, output) = run(r#"
+fn main() {
+    let fp1 = ContentFingerprint.from_text("hello world")
+    let fp2 = ContentFingerprint.from_text("hello world")
+    let sim = ContentFingerprint.similarity(fp1, fp2)
+    print(sim)
+}
+"#);
+        assert_eq!(output[0], "1");
+    }
+
+    #[test]
+    fn test_content_fingerprint_similarity_different() {
+        let (_, output) = run(r#"
+fn main() {
+    let fp1 = ContentFingerprint.from_text("hello world")
+    let fp2 = ContentFingerprint.from_text("completely different text entirely")
+    let sim = ContentFingerprint.similarity(fp1, fp2)
+    print(sim < 1.0)
+}
+"#);
+        assert_eq!(output[0], "true");
+    }
+
+    #[test]
+    fn test_structured_data_extract_json_ld() {
+        let src = "fn main() {\n    let html = \"<html><head><script type='application/ld+json'>Product Data</script></head></html>\"\n    let sd = StructuredData.extract(html)\n    print(sd.has_json_ld)\n    print(len(sd.json_ld))\n}\n";
+        let (_, output) = run(src);
+        assert_eq!(output[0], "true");
+        assert_eq!(output[1], "1");
+    }
+
+    #[test]
+    fn test_structured_data_extract_empty() {
+        let (_, output) = run(r#"
+fn main() {
+    let html = "<html><body><p>No structured data here</p></body></html>"
+    let sd = StructuredData.extract(html)
+    print(sd.has_json_ld)
+    print(len(sd.json_ld))
+}
+"#);
+        assert_eq!(output[0], "false");
+        assert_eq!(output[1], "0");
+    }
+
+    #[test]
+    fn test_crawler_from_sitemap_with_trailing_slash() {
+        let (_, output) = run(r#"
+fn main() {
+    let c = Crawler.from_sitemap("https://example.com/")
+    print(c.sitemap_url)
+}
+"#);
+        assert_eq!(output[0], "https://example.com/sitemap.xml");
+    }
+
+    #[test]
+    fn test_crawler_from_sitemap_already_has_sitemap() {
+        let (_, output) = run(r#"
+fn main() {
+    let c = Crawler.from_sitemap("https://example.com/sitemap.xml")
+    print(c.sitemap_url)
+}
+"#);
+        assert_eq!(output[0], "https://example.com/sitemap.xml");
     }
 }

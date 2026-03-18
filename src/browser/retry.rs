@@ -119,6 +119,7 @@ pub fn is_retryable(err: &BrowserError) -> bool {
         BrowserError::CaptchaError(_) => false,
         BrowserError::CaptchaSolveTimeout => false,
         BrowserError::CaptchaNotFound => false,
+        BrowserError::ActionFailed(_) => false,
     }
 }
 

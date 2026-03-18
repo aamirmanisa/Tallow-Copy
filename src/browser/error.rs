@@ -110,6 +110,10 @@ pub enum BrowserError {
     /// No CAPTCHA detected on the page.
     #[error("captcha not found on page")]
     CaptchaNotFound,
+
+    /// A browser action failed (e.g., DOM snapshot, batch extraction).
+    #[error("action failed: {0}")]
+    ActionFailed(String),
 }
 
 /// Typed navigation error variants mapping Chrome net:: errors.

@@ -469,6 +469,91 @@ impl BrowserPool {
         result
     }
 
+    // -----------------------------------------------------------------------
+    // Flat session management (Phase 48-01)
+    // -----------------------------------------------------------------------
+
+    /// Create multiple tabs (flat sessions) within a single browser instance.
+    ///
+    /// Instead of launching N browser processes, creates N targets within
+    /// a single browser. Each target gets its own flat CDP session multiplexed
+    /// over one WebSocket connection. Supports 50+ tabs per browser.
+    ///
+    /// Returns a Vec of `(session_id, target_id)` pairs.
+    pub async fn create_flat_sessions(
+        &self,
+        count: usize,
+        context_id: Option<&str>,
+    ) -> Result<Vec<(String, String)>, BrowserError> {
+        if count == 0 {
+            return Ok(Vec::new());
+        }
+
+        let instances = self.instances.lock().await;
+        let active_inst = instances
+            .iter()
+            .find_map(|slot| slot.as_ref())
+            .ok_or_else(|| {
+                BrowserError::PoolError(
+                    "no browser instances available for flat sessions".to_string(),
+                )
+            })?;
+
+        let client = active_inst.client.clone();
+        drop(instances);
+
+        client.enable_auto_attach_flat().await?;
+
+        let mut sessions = Vec::with_capacity(count);
+        for _ in 0..count {
+            let target_id = if let Some(ctx) = context_id {
+                client
+                    .create_target_in_context("about:blank", ctx)
+                    .await?
+            } else {
+                let result = client
+                    .send_command(
+                        "Target.createTarget",
+                        Some(serde_json::json!({"url": "about:blank"})),
+                    )
+                    .await?;
+                result
+                    .get("targetId")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string()
+            };
+
+            let session_id = client.attach_flat(&target_id).await?;
+            sessions.push((session_id, target_id));
+        }
+
+        Ok(sessions)
+    }
+
+    /// Create an isolated browser context with optional proxy for flat sessions.
+    ///
+    /// This combines `create_browser_context_with_proxy` with the pool's
+    /// first available browser instance.
+    pub async fn create_isolated_context(
+        &self,
+        proxy_server: Option<&str>,
+    ) -> Result<String, BrowserError> {
+        let instances = self.instances.lock().await;
+        let active_inst = instances
+            .iter()
+            .find_map(|slot| slot.as_ref())
+            .ok_or_else(|| {
+                BrowserError::PoolError(
+                    "no browser instances available for context creation".to_string(),
+                )
+            })?;
+        let client = active_inst.client.clone();
+        drop(instances);
+
+        client.create_browser_context_with_proxy(proxy_server).await
+    }
+
     /// Launch a new browser instance for the given pool index.
     ///
     /// Applies proxy routing if proxies are configured.
@@ -830,5 +915,52 @@ mod tests {
         assert_eq!(proxies[0 % 1], "http://only:8080");
         assert_eq!(proxies[1 % 1], "http://only:8080");
         assert_eq!(proxies[99 % 1], "http://only:8080");
+    }
+
+    // -----------------------------------------------------------------------
+    // Phase 48-01: Flat session management tests
+    // -----------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn test_create_flat_sessions_zero_count() {
+        let config = PoolConfig::default();
+        let pool = BrowserPool::new(config).await.unwrap();
+        let result = pool.create_flat_sessions(0, None).await;
+        assert!(result.is_ok());
+        assert!(result.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_create_flat_sessions_no_instances_errors() {
+        let config = PoolConfig::default();
+        let pool = BrowserPool::new(config).await.unwrap();
+        let result = pool.create_flat_sessions(5, None).await;
+        assert!(result.is_err());
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("no browser instances available"));
+    }
+
+    #[tokio::test]
+    async fn test_create_isolated_context_no_instances_errors() {
+        let config = PoolConfig::default();
+        let pool = BrowserPool::new(config).await.unwrap();
+        let result = pool.create_isolated_context(None).await;
+        assert!(result.is_err());
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("no browser instances available"));
+    }
+
+    #[tokio::test]
+    async fn test_create_isolated_context_with_proxy_no_instances() {
+        let config = PoolConfig::default();
+        let pool = BrowserPool::new(config).await.unwrap();
+        let result = pool
+            .create_isolated_context(Some("socks5://proxy:1080"))
+            .await;
+        assert!(result.is_err());
     }
 }

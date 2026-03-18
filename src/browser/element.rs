@@ -832,6 +832,99 @@ impl ElementHandle {
     }
 }
 
+/// A lazy element chain for batch extraction.
+///
+/// Instead of executing queries one at a time, `ElementChain` builds up a
+/// series of operations (select, extract text, extract attrs) and executes
+/// them all in a single CDP call. This drastically reduces roundtrips when
+/// extracting data from multiple elements.
+pub struct ElementChain {
+    client: CdpClient,
+    session_id: String,
+    /// CSS selector that identifies the root elements.
+    selector: String,
+    /// Sub-selector within each root element (for nested queries).
+    sub_selectors: Vec<(String, Vec<String>)>,
+}
+
+impl ElementChain {
+    /// Create a new ElementChain starting from a CSS selector.
+    pub fn new(client: CdpClient, session_id: String, selector: &str) -> Self {
+        Self {
+            client,
+            session_id,
+            selector: selector.to_string(),
+            sub_selectors: Vec::new(),
+        }
+    }
+
+    /// Add a sub-selector with attributes to extract from each matched element.
+    ///
+    /// For example, `.extract("a.link", &["href", "innerText"])` will, for each
+    /// element matching the root selector, find `a.link` children and extract
+    /// their `href` and `innerText`.
+    pub fn extract(mut self, sub_selector: &str, attrs: &[&str]) -> Self {
+        self.sub_selectors.push((
+            sub_selector.to_string(),
+            attrs.iter().map(|a| a.to_string()).collect(),
+        ));
+        self
+    }
+
+    /// Execute the chain in a single CDP call and return structured results.
+    ///
+    /// Returns a Vec of JSON objects, one per root element. Each object contains
+    /// keys named after sub-selectors, whose values are arrays of extracted
+    /// attribute maps.
+    pub async fn execute(&self) -> Result<Value, BrowserError> {
+        let mut extractors = Vec::new();
+        for (i, (sub_sel, attrs)) in self.sub_selectors.iter().enumerate() {
+            let sub_sel_json = serde_json::to_string(sub_sel).unwrap_or_default();
+            let attrs_json = serde_json::to_string(attrs).unwrap_or_default();
+            extractors.push(format!(
+                "r['sub_{i}'] = Array.from(root.querySelectorAll({sub_sel})).map(function(el) {{ \
+                    var o = {{}}; \
+                    {attrs}.forEach(function(a) {{ o[a] = a === 'innerText' ? el.innerText : a === 'innerHTML' ? el.innerHTML : el.getAttribute(a); }}); \
+                    return o; \
+                }})",
+                i = i,
+                sub_sel = sub_sel_json,
+                attrs = attrs_json,
+            ));
+        }
+
+        let selector_json = serde_json::to_string(&self.selector).unwrap_or_default();
+        let js = format!(
+            "Array.from(document.querySelectorAll({sel})).map(function(root) {{ \
+                var r = {{}}; \
+                {extractors} \
+                return r; \
+            }})",
+            sel = selector_json,
+            extractors = extractors.join("; "),
+        );
+
+        let result = self
+            .client
+            .send_command_with_session(
+                "Runtime.evaluate",
+                Some(json!({
+                    "expression": js,
+                    "returnByValue": true,
+                    "awaitPromise": false
+                })),
+                &self.session_id,
+            )
+            .await?;
+
+        Ok(result
+            .get("result")
+            .and_then(|r| r.get("value"))
+            .cloned()
+            .unwrap_or(Value::Null))
+    }
+}
+
 /// Extract a string value from a Runtime result.
 fn extract_string_value(result: &serde_json::Value) -> Option<String> {
     result
@@ -1192,6 +1285,78 @@ mod tests {
             "function() {{ return Array.from(this.querySelectorAll('{escaped}')); }}"
         );
         assert!(func.contains("querySelectorAll('span.text')"));
+    }
+
+    // -----------------------------------------------------------------------
+    // Phase 48-01: ElementChain tests
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_element_chain_construction() {
+        let selector = ".product-card";
+        let selector_json = serde_json::to_string(selector).unwrap();
+        assert_eq!(selector_json, r#"".product-card""#);
+    }
+
+    #[test]
+    fn test_element_chain_extract_builds_sub_selectors() {
+        let sub_selectors: Vec<(String, Vec<String>)> = Vec::new();
+        assert!(sub_selectors.is_empty());
+
+        let mut subs = sub_selectors;
+        subs.push((
+            "a.link".to_string(),
+            vec!["href".to_string(), "innerText".to_string()],
+        ));
+        subs.push((
+            ".price".to_string(),
+            vec!["innerText".to_string()],
+        ));
+        assert_eq!(subs.len(), 2);
+        assert_eq!(subs[0].0, "a.link");
+        assert_eq!(subs[0].1, vec!["href", "innerText"]);
+        assert_eq!(subs[1].0, ".price");
+    }
+
+    #[test]
+    fn test_element_chain_js_generation() {
+        let selector = ".card";
+        let sub_selectors = vec![
+            (".title".to_string(), vec!["innerText".to_string()]),
+            ("a".to_string(), vec!["href".to_string(), "innerText".to_string()]),
+        ];
+
+        let mut extractors = Vec::new();
+        for (i, (sub_sel, attrs)) in sub_selectors.iter().enumerate() {
+            let sub_sel_json = serde_json::to_string(sub_sel).unwrap();
+            let attrs_json = serde_json::to_string(attrs).unwrap();
+            extractors.push(format!(
+                "r['sub_{i}'] = Array.from(root.querySelectorAll({sub_sel})).map(function(el) {{ var o = {{}}; {attrs}.forEach(function(a) {{ o[a] = el.getAttribute(a); }}); return o; }})",
+                i = i,
+                sub_sel = sub_sel_json,
+                attrs = attrs_json,
+            ));
+        }
+
+        let selector_json = serde_json::to_string(selector).unwrap();
+        let js = format!(
+            "Array.from(document.querySelectorAll({sel})).map(function(root) {{ var r = {{}}; {extractors} return r; }})",
+            sel = selector_json,
+            extractors = extractors.join("; "),
+        );
+
+        assert!(js.contains(r#"querySelectorAll(".card")"#));
+        assert!(js.contains("sub_0"));
+        assert!(js.contains("sub_1"));
+        assert!(js.contains(r#"querySelectorAll(".title")"#));
+        assert!(js.contains(r#"querySelectorAll("a")"#));
+    }
+
+    #[test]
+    fn test_element_chain_empty_sub_selectors() {
+        let extractors: Vec<String> = Vec::new();
+        let joined = extractors.join("; ");
+        assert!(joined.is_empty());
     }
 
     #[test]

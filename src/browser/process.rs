@@ -41,6 +41,54 @@ pub struct BrowserConfig {
     pub stealth: bool,
 }
 
+impl BrowserConfig {
+    /// Performance-optimized Chrome flags for headless scraping.
+    ///
+    /// Returns a list of 22 flags that disable unnecessary Chrome features
+    /// for maximum performance when doing data extraction.
+    pub fn performance_flags() -> Vec<String> {
+        vec![
+            "--disable-gpu".into(),
+            "--disable-gpu-sandbox".into(),
+            "--disable-software-rasterizer".into(),
+            "--disable-extensions".into(),
+            "--disable-background-networking".into(),
+            "--disable-default-apps".into(),
+            "--disable-sync".into(),
+            "--disable-translate".into(),
+            "--no-first-run".into(),
+            "--disable-component-update".into(),
+            "--disable-domain-reliability".into(),
+            "--disable-client-side-phishing-detection".into(),
+            "--disable-ipc-flooding-protection".into(),
+            "--disable-hang-monitor".into(),
+            "--disable-prompt-on-repost".into(),
+            "--disable-background-timer-throttling".into(),
+            "--disable-renderer-backgrounding".into(),
+            "--disable-backgrounding-occluded-windows".into(),
+            "--force-color-profile=srgb".into(),
+            "--metrics-recording-only".into(),
+            "--mute-audio".into(),
+            "--password-store=basic".into(),
+        ]
+    }
+
+    /// Maximum performance flags (more aggressive, may affect some sites).
+    ///
+    /// Includes all `performance_flags()` plus additional flags that disable
+    /// site isolation and limit renderer processes. Use when maximum throughput
+    /// is needed and page fidelity is less important.
+    pub fn max_performance_flags() -> Vec<String> {
+        let mut flags = Self::performance_flags();
+        flags.extend([
+            "--disable-features=AudioServiceOutOfProcess,IsolateOrigins,site-per-process".into(),
+            "--renderer-process-limit=5".into(),
+            "--js-flags=--max-old-space-size=512".into(),
+        ]);
+        flags
+    }
+}
+
 impl Default for BrowserConfig {
     fn default() -> Self {
         Self {
@@ -512,5 +560,75 @@ mod tests {
             assert!(d.to_string_lossy().contains("nixe"));
             assert!(d.to_string_lossy().contains("browsers"));
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // Phase 48-01: Performance flags tests
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_performance_flags_count() {
+        let flags = BrowserConfig::performance_flags();
+        assert!(
+            flags.len() >= 20,
+            "performance_flags should have at least 20 flags, got {}",
+            flags.len()
+        );
+    }
+
+    #[test]
+    fn test_performance_flags_content() {
+        let flags = BrowserConfig::performance_flags();
+        assert!(flags.contains(&"--disable-gpu".to_string()));
+        assert!(flags.contains(&"--disable-extensions".to_string()));
+        assert!(flags.contains(&"--no-first-run".to_string()));
+        assert!(flags.contains(&"--mute-audio".to_string()));
+        assert!(flags.contains(&"--disable-background-networking".to_string()));
+        assert!(flags.contains(&"--disable-background-timer-throttling".to_string()));
+        assert!(flags.contains(&"--disable-renderer-backgrounding".to_string()));
+        assert!(flags.contains(&"--disable-backgrounding-occluded-windows".to_string()));
+        assert!(flags.contains(&"--metrics-recording-only".to_string()));
+        assert!(flags.contains(&"--password-store=basic".to_string()));
+    }
+
+    #[test]
+    fn test_performance_flags_no_duplicates() {
+        let flags = BrowserConfig::performance_flags();
+        let mut seen = std::collections::HashSet::new();
+        for flag in &flags {
+            assert!(seen.insert(flag), "duplicate flag: {flag}");
+        }
+    }
+
+    #[test]
+    fn test_max_performance_flags_extends_performance_flags() {
+        let perf_flags = BrowserConfig::performance_flags();
+        let max_flags = BrowserConfig::max_performance_flags();
+        assert!(max_flags.len() > perf_flags.len());
+        for flag in &perf_flags {
+            assert!(
+                max_flags.contains(flag),
+                "max_performance_flags missing: {flag}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_max_performance_flags_extra_content() {
+        let max_flags = BrowserConfig::max_performance_flags();
+        let has_disable_features = max_flags.iter().any(|f| f.contains("--disable-features="));
+        assert!(has_disable_features, "max_performance_flags should include --disable-features");
+        assert!(max_flags.contains(&"--renderer-process-limit=5".to_string()));
+        assert!(max_flags.contains(&"--js-flags=--max-old-space-size=512".to_string()));
+    }
+
+    #[test]
+    fn test_max_performance_flags_count() {
+        let flags = BrowserConfig::max_performance_flags();
+        assert!(
+            flags.len() >= 23,
+            "max_performance_flags should have at least 23 flags, got {}",
+            flags.len()
+        );
     }
 }

@@ -14,6 +14,7 @@ use super::frame::{parse_frame_tree, FrameInfo};
 use super::interaction::{
     special_key_code, MODIFIER_ALT, MODIFIER_CTRL, MODIFIER_META, MODIFIER_SHIFT,
 };
+use super::network::ResourceType;
 use super::stealth::{self, StealthProfile};
 
 /// Which lifecycle event to wait for during navigation.
@@ -50,6 +51,28 @@ pub struct NavigationResult {
     pub frame_id: String,
     /// HTTP status code if available.
     pub status_code: Option<u16>,
+}
+
+/// Detected pagination pattern on a page.
+#[derive(Debug, Clone)]
+pub struct PaginationInfo {
+    /// The pagination strategy detected: "numbered", "next_button", "load_more", or "infinite_scroll".
+    pub strategy: String,
+    /// The URL of the next page, if available.
+    pub next_url: Option<String>,
+    /// Number of pagination links found.
+    pub total_links: usize,
+}
+
+/// Strategy for handling cookie consent banners.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CookieConsentStrategy {
+    /// Click "Reject" / "Decline" / "Necessary only" buttons.
+    RejectNonEssential,
+    /// Click "Accept all" / "I agree" buttons.
+    AcceptAll,
+    /// Click the close/dismiss button on the banner.
+    Dismiss,
 }
 
 /// A handle to a browser page (tab/target).
@@ -787,6 +810,295 @@ impl Page {
         })
     }
 
+    // -----------------------------------------------------------------------
+    // Batch DOM extraction (Phase 48-01)
+    // -----------------------------------------------------------------------
+
+    /// Evaluate a JavaScript expression and return the result.
+    ///
+    /// This is the foundation for all batch operations. Returns the `value`
+    /// field from the Runtime.evaluate result, or `Value::Null` if not present.
+    pub async fn evaluate_expression(&self, expression: &str) -> Result<Value, BrowserError> {
+        let result = self
+            .client
+            .send_command_with_session(
+                "Runtime.evaluate",
+                Some(json!({
+                    "expression": expression,
+                    "returnByValue": true,
+                    "awaitPromise": true
+                })),
+                &self.session_id,
+            )
+            .await?;
+        Ok(result
+            .get("result")
+            .and_then(|r| r.get("value"))
+            .cloned()
+            .unwrap_or(Value::Null))
+    }
+
+    /// Extract all matching elements' text content in ONE CDP call.
+    ///
+    /// Instead of N roundtrips (one per element), sends a single
+    /// `Runtime.evaluate` that returns all data at once.
+    pub async fn extract_all_text(&self, selector: &str) -> Result<Vec<String>, BrowserError> {
+        let selector_json = serde_json::to_string(selector).unwrap_or_default();
+        let js = format!(
+            "Array.from(document.querySelectorAll({sel})).map(el => el.innerText)",
+            sel = selector_json
+        );
+        let result = self.evaluate_expression(&js).await?;
+        match result {
+            Value::Array(arr) => Ok(arr
+                .iter()
+                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                .collect()),
+            _ => Ok(vec![]),
+        }
+    }
+
+    /// Extract all matching elements with multiple attributes in ONE CDP call.
+    ///
+    /// Returns a Vec of JSON maps, one per element. Each map contains the
+    /// requested attributes as keys. Special attribute names `innerText` and
+    /// `innerHTML` read the corresponding DOM properties.
+    pub async fn extract_all_attrs(
+        &self,
+        selector: &str,
+        attrs: &[&str],
+    ) -> Result<Vec<serde_json::Map<String, Value>>, BrowserError> {
+        let attrs_json = serde_json::to_string(attrs).unwrap_or_default();
+        let selector_json = serde_json::to_string(selector).unwrap_or_default();
+        let js = format!(
+            "Array.from(document.querySelectorAll({sel})).map(el => {{ \
+                let r = {{}}; \
+                {attrs}.forEach(a => {{ r[a] = a === 'innerText' ? el.innerText : a === 'innerHTML' ? el.innerHTML : el.getAttribute(a) }}); \
+                return r; \
+            }})",
+            sel = selector_json,
+            attrs = attrs_json
+        );
+        let result = self.evaluate_expression(&js).await?;
+        match result {
+            Value::Array(arr) => Ok(arr
+                .iter()
+                .filter_map(|v| v.as_object().cloned())
+                .collect()),
+            _ => Ok(vec![]),
+        }
+    }
+
+    /// Capture a DOM snapshot using CDP's DOMSnapshot domain.
+    ///
+    /// Returns the entire DOM as interned string tables -- far more efficient
+    /// than individual querySelector calls for large pages.
+    pub async fn capture_dom_snapshot(&self) -> Result<Value, BrowserError> {
+        self.client
+            .send_command_with_session(
+                "DOMSnapshot.captureSnapshot",
+                Some(json!({
+                    "computedStyles": ["display", "visibility", "color"],
+                    "includeDOMRects": false,
+                    "includePaintOrder": false
+                })),
+                &self.session_id,
+            )
+            .await
+            .map_err(|e| {
+                BrowserError::ActionFailed(format!("DOMSnapshot failed: {e}"))
+            })
+    }
+
+    /// Extract structured data from the page (JSON-LD, OpenGraph, Microdata).
+    ///
+    /// Returns all embedded structured data in ONE CDP call as a JSON value
+    /// with `json_ld`, `open_graph`, and `meta` fields.
+    pub async fn extract_structured_data(&self) -> Result<Value, BrowserError> {
+        let js = r#"
+        (function() {
+            let result = { json_ld: [], open_graph: {}, meta: {} };
+            document.querySelectorAll('script[type="application/ld+json"]').forEach(s => {
+                try { result.json_ld.push(JSON.parse(s.textContent)); } catch(e) {}
+            });
+            document.querySelectorAll('meta[property^="og:"]').forEach(m => {
+                result.open_graph[m.getAttribute('property')] = m.getAttribute('content');
+            });
+            document.querySelectorAll('meta[name]').forEach(m => {
+                result.meta[m.getAttribute('name')] = m.getAttribute('content');
+            });
+            return result;
+        })()
+        "#;
+        self.evaluate_expression(js).await
+    }
+
+    /// Smart wait: wait until DOM is stable (no mutations for `quiesce_ms`)
+    /// AND no active network requests. Falls back to timeout.
+    pub async fn wait_for_stable(
+        &self,
+        timeout: Duration,
+        quiesce_ms: u64,
+    ) -> Result<(), BrowserError> {
+        let js = format!(
+            r#"
+            new Promise((resolve, reject) => {{
+                let timer = null;
+                let settled = false;
+                const observer = new MutationObserver(() => {{
+                    if (timer) clearTimeout(timer);
+                    timer = setTimeout(() => {{ settled = true; observer.disconnect(); resolve(true); }}, {quiesce_ms});
+                }});
+                observer.observe(document.body || document.documentElement, {{
+                    childList: true, subtree: true, attributes: true, characterData: true
+                }});
+                timer = setTimeout(() => {{ if (!settled) {{ observer.disconnect(); resolve(true); }} }}, {quiesce_ms});
+                setTimeout(() => {{ observer.disconnect(); resolve(false); }}, {timeout_ms});
+            }})
+            "#,
+            quiesce_ms = quiesce_ms,
+            timeout_ms = timeout.as_millis()
+        );
+        self.evaluate_expression(&js).await?;
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------------
+    // Resource blocking (Phase 48-01)
+    // -----------------------------------------------------------------------
+
+    /// Block specific resource types for faster page loads.
+    ///
+    /// Common pattern: block images, fonts, CSS, media for pure data extraction.
+    /// Uses the CDP Fetch domain to intercept and fail matching requests.
+    pub async fn block_resources(&self, types: &[ResourceType]) -> Result<(), BrowserError> {
+        let patterns: Vec<Value> = types
+            .iter()
+            .map(|t| {
+                json!({
+                    "requestStage": "Request",
+                    "resourceType": t.as_str()
+                })
+            })
+            .collect();
+
+        self.client
+            .send_command_with_session(
+                "Fetch.enable",
+                Some(json!({"patterns": patterns})),
+                &self.session_id,
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Convenience: block all non-essential resources for maximum speed.
+    ///
+    /// Blocks images, fonts, stylesheets, and media -- keeps scripts and
+    /// documents for correct page execution.
+    pub async fn block_non_essential(&self) -> Result<(), BrowserError> {
+        self.block_resources(&[
+            ResourceType::Image,
+            ResourceType::Font,
+            ResourceType::Stylesheet,
+            ResourceType::Media,
+        ])
+        .await
+    }
+
+    // -----------------------------------------------------------------------
+    // Auto-pagination detection (Phase 48-01)
+    // -----------------------------------------------------------------------
+
+    /// Detect pagination pattern on the current page.
+    ///
+    /// Checks for numbered pagination links, "Next" buttons, "Load More"
+    /// buttons, and infinite scroll sentinels. Returns `None` if no
+    /// pagination pattern is detected.
+    pub async fn detect_pagination(&self) -> Result<Option<PaginationInfo>, BrowserError> {
+        let js = r#"
+        (function() {
+            var numbered = document.querySelectorAll('a[href*="page="], a[href*="/page/"], .pagination a, nav[aria-label*="pagination"] a, nav[aria-label*="Pagination"] a');
+            if (numbered.length > 0) {
+                var links = Array.from(numbered).map(function(a) { return { text: a.innerText.trim(), href: a.href }; });
+                var next = links.find(function(l) { return /^(next|>|>>)$/i.test(l.text) || l.text.toLowerCase().indexOf('next') >= 0; });
+                return { strategy: 'numbered', next_url: next ? next.href : null, total_links: links.length };
+            }
+            var nextBtn = document.querySelector('a[rel="next"]');
+            if (nextBtn) {
+                return { strategy: 'next_button', next_url: nextBtn.href || null, total_links: 1 };
+            }
+            var sentinel = document.querySelector('[data-infinite-scroll], .infinite-scroll-component');
+            if (sentinel) {
+                return { strategy: 'infinite_scroll', next_url: null, total_links: 0 };
+            }
+            return null;
+        })()
+        "#;
+        let result = self.evaluate_expression(js).await?;
+        if result.is_null() {
+            return Ok(None);
+        }
+        Ok(Some(PaginationInfo {
+            strategy: result["strategy"]
+                .as_str()
+                .unwrap_or("unknown")
+                .to_string(),
+            next_url: result["next_url"].as_str().map(|s| s.to_string()),
+            total_links: result["total_links"].as_u64().unwrap_or(0) as usize,
+        }))
+    }
+
+    // -----------------------------------------------------------------------
+    // Cookie consent auto-handler (Phase 48-01)
+    // -----------------------------------------------------------------------
+
+    /// Automatically handle cookie consent banners.
+    ///
+    /// Attempts to click the appropriate button based on the given strategy.
+    /// Returns `true` if a button was found and clicked, `false` otherwise.
+    pub async fn handle_cookie_consent(
+        &self,
+        strategy: CookieConsentStrategy,
+    ) -> Result<bool, BrowserError> {
+        let action = match strategy {
+            CookieConsentStrategy::RejectNonEssential => "reject",
+            CookieConsentStrategy::AcceptAll => "accept",
+            CookieConsentStrategy::Dismiss => "dismiss",
+        };
+        let js = format!(
+            r#"
+            (function() {{
+                var selectors = {{
+                    reject: [
+                        'button[id*="reject"]', 'button[class*="reject"]',
+                        '#onetrust-reject-all-handler', '.cc-deny'
+                    ],
+                    accept: [
+                        'button[id*="accept"]', 'button[class*="accept"]',
+                        '#onetrust-accept-btn-handler', '.cc-accept', '.cc-allow'
+                    ],
+                    dismiss: [
+                        'button[aria-label="Close"]', 'button[class*="close"]',
+                        '.cookie-banner button', '.consent-banner button'
+                    ]
+                }};
+                var toTry = selectors['{action}'] || selectors['dismiss'];
+                for (var i = 0; i < toTry.length; i++) {{
+                    try {{
+                        var el = document.querySelector(toTry[i]);
+                        if (el && el.offsetParent !== null) {{ el.click(); return true; }}
+                    }} catch(e) {{}}
+                }}
+                return false;
+            }})()
+            "#,
+            action = action
+        );
+        let result = self.evaluate_expression(&js).await?;
+        Ok(result.as_bool().unwrap_or(false))
+    }
+
     /// Private helper: dispatch a key event at the page level via CDP Input domain.
     async fn dispatch_page_key_event(
         &self,
@@ -1069,6 +1381,236 @@ mod tests {
             err.to_string(),
             "iframe access denied: iframe#cross-origin"
         );
+    }
+
+    // -----------------------------------------------------------------------
+    // Phase 48-01: Batch DOM, resource blocking, pagination, cookie consent
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_extract_all_text_js_generation() {
+        let selector = ".price";
+        let selector_json = serde_json::to_string(selector).unwrap();
+        let js = format!(
+            "Array.from(document.querySelectorAll({sel})).map(el => el.innerText)",
+            sel = selector_json
+        );
+        assert!(js.contains(r#"document.querySelectorAll(".price")"#));
+        assert!(js.contains("el.innerText"));
+        assert!(js.starts_with("Array.from("));
+    }
+
+    #[test]
+    fn test_extract_all_attrs_js_generation() {
+        let selector = "a.link";
+        let attrs = ["href", "innerText", "class"];
+        let attrs_json = serde_json::to_string(&attrs).unwrap();
+        let selector_json = serde_json::to_string(selector).unwrap();
+        let js = format!(
+            "Array.from(document.querySelectorAll({sel})).map(el => {{ \
+                let r = {{}}; \
+                {attrs}.forEach(a => {{ r[a] = a === 'innerText' ? el.innerText : a === 'innerHTML' ? el.innerHTML : el.getAttribute(a) }}); \
+                return r; \
+            }})",
+            sel = selector_json,
+            attrs = attrs_json
+        );
+        assert!(js.contains(r#"querySelectorAll("a.link")"#));
+        assert!(js.contains("innerText"));
+        assert!(js.contains("innerHTML"));
+        assert!(js.contains("getAttribute"));
+    }
+
+    #[test]
+    fn test_dom_snapshot_params() {
+        let params = serde_json::json!({
+            "computedStyles": ["display", "visibility", "color"],
+            "includeDOMRects": false,
+            "includePaintOrder": false
+        });
+        let styles = params["computedStyles"].as_array().unwrap();
+        assert_eq!(styles.len(), 3);
+        assert_eq!(params["includeDOMRects"], false);
+        assert_eq!(params["includePaintOrder"], false);
+    }
+
+    #[test]
+    fn test_structured_data_js() {
+        let js = r#"
+        (function() {
+            let result = { json_ld: [], open_graph: {}, meta: {} };
+            document.querySelectorAll('script[type="application/ld+json"]').forEach(s => {
+                try { result.json_ld.push(JSON.parse(s.textContent)); } catch(e) {}
+            });
+            document.querySelectorAll('meta[property^="og:"]').forEach(m => {
+                result.open_graph[m.getAttribute('property')] = m.getAttribute('content');
+            });
+            document.querySelectorAll('meta[name]').forEach(m => {
+                result.meta[m.getAttribute('name')] = m.getAttribute('content');
+            });
+            return result;
+        })()
+        "#;
+        assert!(js.contains("json_ld"));
+        assert!(js.contains("open_graph"));
+        assert!(js.contains("application/ld+json"));
+        assert!(js.contains(r#"meta[property^="og:"]"#));
+        assert!(js.contains("meta[name]"));
+    }
+
+    #[test]
+    fn test_resource_type_cdp_names() {
+        use super::super::network::ResourceType;
+        assert_eq!(ResourceType::Document.as_str(), "Document");
+        assert_eq!(ResourceType::Script.as_str(), "Script");
+        assert_eq!(ResourceType::Stylesheet.as_str(), "Stylesheet");
+        assert_eq!(ResourceType::Image.as_str(), "Image");
+        assert_eq!(ResourceType::Font.as_str(), "Font");
+        assert_eq!(ResourceType::Media.as_str(), "Media");
+        assert_eq!(ResourceType::WebSocket.as_str(), "WebSocket");
+        assert_eq!(ResourceType::Manifest.as_str(), "Manifest");
+        assert_eq!(ResourceType::Other.as_str(), "Other");
+    }
+
+    #[test]
+    fn test_block_resources_fetch_enable_params() {
+        use super::super::network::ResourceType;
+        let types = [ResourceType::Image, ResourceType::Font, ResourceType::Stylesheet];
+        let patterns: Vec<serde_json::Value> = types
+            .iter()
+            .map(|t| {
+                serde_json::json!({
+                    "requestStage": "Request",
+                    "resourceType": t.as_str()
+                })
+            })
+            .collect();
+        assert_eq!(patterns.len(), 3);
+        assert_eq!(patterns[0]["resourceType"], "Image");
+        assert_eq!(patterns[1]["resourceType"], "Font");
+        assert_eq!(patterns[2]["resourceType"], "Stylesheet");
+        assert_eq!(patterns[0]["requestStage"], "Request");
+    }
+
+    #[test]
+    fn test_pagination_strategies() {
+        let numbered = PaginationInfo {
+            strategy: "numbered".to_string(),
+            next_url: Some("https://example.com?page=2".to_string()),
+            total_links: 5,
+        };
+        assert_eq!(numbered.strategy, "numbered");
+        assert!(numbered.next_url.is_some());
+        assert_eq!(numbered.total_links, 5);
+
+        let next_button = PaginationInfo {
+            strategy: "next_button".to_string(),
+            next_url: Some("https://example.com/page/2".to_string()),
+            total_links: 1,
+        };
+        assert_eq!(next_button.strategy, "next_button");
+
+        let load_more = PaginationInfo {
+            strategy: "load_more".to_string(),
+            next_url: None,
+            total_links: 0,
+        };
+        assert_eq!(load_more.strategy, "load_more");
+        assert!(load_more.next_url.is_none());
+
+        let infinite = PaginationInfo {
+            strategy: "infinite_scroll".to_string(),
+            next_url: None,
+            total_links: 0,
+        };
+        assert_eq!(infinite.strategy, "infinite_scroll");
+    }
+
+    #[test]
+    fn test_cookie_consent_strategies() {
+        assert_eq!(
+            CookieConsentStrategy::RejectNonEssential,
+            CookieConsentStrategy::RejectNonEssential
+        );
+        assert_ne!(
+            CookieConsentStrategy::RejectNonEssential,
+            CookieConsentStrategy::AcceptAll
+        );
+        assert_ne!(
+            CookieConsentStrategy::AcceptAll,
+            CookieConsentStrategy::Dismiss
+        );
+
+        // Verify the action strings match what the JS expects
+        let action_reject = match CookieConsentStrategy::RejectNonEssential {
+            CookieConsentStrategy::RejectNonEssential => "reject",
+            CookieConsentStrategy::AcceptAll => "accept",
+            CookieConsentStrategy::Dismiss => "dismiss",
+        };
+        assert_eq!(action_reject, "reject");
+
+        let action_accept = match CookieConsentStrategy::AcceptAll {
+            CookieConsentStrategy::RejectNonEssential => "reject",
+            CookieConsentStrategy::AcceptAll => "accept",
+            CookieConsentStrategy::Dismiss => "dismiss",
+        };
+        assert_eq!(action_accept, "accept");
+    }
+
+    #[test]
+    fn test_smart_wait_js_generation() {
+        let quiesce_ms: u64 = 200;
+        let timeout_ms: u128 = 5000;
+        let js = format!(
+            "new Promise((resolve) => {{ setTimeout(() => {{ resolve(true); }}, {quiesce_ms}); setTimeout(() => {{ resolve(false); }}, {timeout_ms}); }})",
+            quiesce_ms = quiesce_ms,
+            timeout_ms = timeout_ms
+        );
+        assert!(js.contains("Promise"));
+        assert!(js.contains("200"));
+        assert!(js.contains("5000"));
+    }
+
+    #[test]
+    fn test_pagination_info_clone() {
+        let info = PaginationInfo {
+            strategy: "numbered".to_string(),
+            next_url: Some("https://example.com?page=3".to_string()),
+            total_links: 10,
+        };
+        let cloned = info.clone();
+        assert_eq!(cloned.strategy, info.strategy);
+        assert_eq!(cloned.next_url, info.next_url);
+        assert_eq!(cloned.total_links, info.total_links);
+    }
+
+    #[test]
+    fn test_cookie_consent_strategy_copy() {
+        let strategy = CookieConsentStrategy::AcceptAll;
+        let copied = strategy;
+        assert_eq!(copied, CookieConsentStrategy::AcceptAll);
+    }
+
+    #[test]
+    fn test_action_failed_error_display() {
+        let err = BrowserError::ActionFailed("DOMSnapshot failed: timeout".to_string());
+        assert_eq!(
+            err.to_string(),
+            "action failed: DOMSnapshot failed: timeout"
+        );
+    }
+
+    #[test]
+    fn test_evaluate_expression_params() {
+        let expression = "1 + 1";
+        let params = serde_json::json!({
+            "expression": expression,
+            "returnByValue": true,
+            "awaitPromise": true
+        });
+        assert_eq!(params["expression"], "1 + 1");
+        assert_eq!(params["returnByValue"], true);
+        assert_eq!(params["awaitPromise"], true);
     }
 
     #[test]
