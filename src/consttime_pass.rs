@@ -425,11 +425,16 @@ impl<'a> ConstTimePass<'a> {
 
 /// Scan LLVM IR text for non-constant-time branches (`br i1`) inside a named
 /// function.  Returns a list of warning strings for each branch found.
+/// Matches both quoted (`@"nixe.fn_name"`) and unquoted (`@nixe.fn_name`) forms.
 pub fn ir_verify_constant_time(ir_text: &str, fn_name: &str) -> Vec<String> {
     let mut warnings = Vec::new();
     let mut in_function = false;
+    let quoted_pattern = format!("@\"nixe.{fn_name}\"");
+    let unquoted_pattern = format!("@nixe.{fn_name}(");
     for (i, line) in ir_text.lines().enumerate() {
-        if line.contains(&format!("@\"nixe.{fn_name}\"")) && line.starts_with("define") {
+        if line.starts_with("define")
+            && (line.contains(&quoted_pattern) || line.contains(&unquoted_pattern))
+        {
             in_function = true;
             continue;
         }

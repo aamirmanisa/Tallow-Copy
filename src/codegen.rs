@@ -320,6 +320,12 @@ pub struct CodeGen<'a> {
 
     // Current function's return type (for coercing ret values)
     current_fn_ret: Option<LLType>,
+
+    // Whether the current function has @constant_time annotation
+    in_ct_function: bool,
+
+    // Set of function names that have @constant_time annotation (for post-emission IR scan)
+    ct_functions: Vec<String>,
 }
 
 impl<'a> CodeGen<'a> {
@@ -364,6 +370,8 @@ impl<'a> CodeGen<'a> {
             source_dir: None,
             rand_seeded: false,
             current_fn_ret: None,
+            in_ct_function: false,
+            ct_functions: Vec::new(),
         }
     }
 
@@ -919,6 +927,19 @@ void nixe_async_runtime_shutdown(void) {}
         // Hardening attributes
         ir.push_str("\n; Hardening attributes\n");
         ir.push_str("attributes #0 = { sspstrong uwtable \"target-cpu\"=\"x86-64\" }\n");
+        // Constant-time attribute group: optnone prevents LLVM from reintroducing branches
+        if !self.ct_functions.is_empty() {
+            ir.push_str("attributes #1 = { optnone noinline sspstrong uwtable \"target-cpu\"=\"x86-64\" }\n");
+        }
+
+        // Post-emission constant-time IR verification
+        for fn_name in &self.ct_functions.clone() {
+            let warnings = crate::consttime_pass::ir_verify_constant_time(&ir, fn_name);
+            for w in warnings {
+                eprintln!("{}", w);
+            }
+        }
+
         ir.push_str("\n!llvm.module.flags = !{!0, !1, !2}\n");
         ir.push_str("!0 = !{i32 8, !\"cf-protection-return\", i32 1}\n");
         ir.push_str("!1 = !{i32 8, !\"cf-protection-branch\", i32 1}\n");
@@ -1484,12 +1505,20 @@ void nixe_async_runtime_shutdown(void) {}
         self.variable_is_array.clear();
         self.variable_array_element_type.clear();
 
+        // Detect @constant_time annotation
+        let is_ct = func.annotations.iter().any(|a| a.name == "constant_time");
+        self.in_ct_function = is_ct;
+        if is_ct {
+            self.ct_functions.push(func.name.clone());
+        }
+
         let sig = self.functions.get(&func.name).cloned().unwrap();
         self.current_fn_ret = Some(sig.ret.clone());
 
-        // Function signature
+        // Function signature — CT functions use #1 (optnone noinline) instead of #0
         let ret_ir = sig.ret.to_ir();
         let mangled = mangle_name(&func.name);
+        let attr_group = if is_ct { "#1" } else { "#0" };
 
         let params_ir: Vec<String> = sig
             .params
@@ -1499,12 +1528,12 @@ void nixe_async_runtime_shutdown(void) {}
 
         if sig.ret == LLType::Void {
             self.body.push_str(&format!(
-                "define void @{mangled}({}) #0 {{\n",
+                "define void @{mangled}({}) {attr_group} {{\n",
                 params_ir.join(", ")
             ));
         } else {
             self.body.push_str(&format!(
-                "define {ret_ir} @{mangled}({}) #0 {{\n",
+                "define {ret_ir} @{mangled}({}) {attr_group} {{\n",
                 params_ir.join(", ")
             ));
         }
@@ -1565,6 +1594,7 @@ void nixe_async_runtime_shutdown(void) {}
 
         self.body.push_str("}\n\n");
         self.current_fn_ret = None;
+        self.in_ct_function = false;
         Ok(())
     }
 
@@ -4523,6 +4553,43 @@ void nixe_async_runtime_shutdown(void) {}
         then_block: &Block,
         else_branch: Option<&ElseBranch>,
     ) -> Result<LLValue, String> {
+        // Constant-time select path: when in a @constant_time function and
+        // both branches are simple expression blocks (no control flow), emit
+        // both paths unconditionally and use `select` instead of `br i1`.
+        if self.in_ct_function {
+            if let Some(ElseBranch::Block(else_block)) = else_branch {
+                let then_is_simple = then_block.stmts.len() == 1
+                    && matches!(&then_block.stmts[0].kind, StmtKind::Expr { .. });
+                let else_is_simple = else_block.stmts.len() == 1
+                    && matches!(&else_block.stmts[0].kind, StmtKind::Expr { .. });
+
+                if then_is_simple && else_is_simple {
+                    let cond = self.emit_expr(condition)?;
+                    let cond_i1 = self.coerce_to_i1(&cond)?;
+
+                    // Evaluate both branches unconditionally (no branch)
+                    let then_val = self.emit_block(then_block)?;
+                    let then_result = then_val.unwrap_or(LLValue::new("0".into(), LLType::I64));
+
+                    let else_val = self.emit_block(else_block)?;
+                    let else_result = else_val.unwrap_or(LLValue::new("0".into(), LLType::I64));
+
+                    if then_result.ty == else_result.ty && then_result.ty != LLType::Void {
+                        let sel = self.fresh_reg();
+                        self.emit_line(&format!(
+                            "{sel} = select i1 {cond_i1}, {} {}, {} {}",
+                            then_result.ty.to_ir(),
+                            then_result.reg,
+                            else_result.ty.to_ir(),
+                            else_result.reg
+                        ));
+                        return Ok(LLValue::new(sel, then_result.ty));
+                    }
+                    // Types don't match or void — fall through to branch-based codegen below
+                }
+            }
+        }
+
         let cond = self.emit_expr(condition)?;
         let cond_i1 = self.coerce_to_i1(&cond)?;
 
@@ -18525,5 +18592,80 @@ fn main() {
         assert!(ir.contains("@nixe.ch"), "should have ch helper function");
         // Verify the IR is substantial (1256 lines of Nixe should produce significant IR)
         assert!(ir.len() > 10000, "IR should be substantial for 1256-line program, got {} bytes", ir.len());
+    }
+
+    // ── Constant-time codegen tests (Phase 35-03) ───────────────────────────
+
+    #[test]
+    fn test_ct_function_has_optnone() {
+        let ir = compile_to_ir(r#"
+            @constant_time
+            fn ct_add(a: i64, b: i64) -> i64 {
+                a + b
+            }
+            fn main() {
+                let x = ct_add(1, 2)
+                print(x)
+            }
+        "#);
+        // CT function should use attribute group #1 (optnone noinline)
+        assert!(ir.contains("#1"), "CT function should reference attribute group #1");
+        assert!(ir.contains("optnone"), "CT attribute group should contain optnone");
+        assert!(ir.contains("noinline"), "CT attribute group should contain noinline");
+        // Verify the CT function define uses #1
+        assert!(
+            ir.contains("@nixe.ct_add(i64 %param.a, i64 %param.b) #1"),
+            "CT function define should use #1 attribute group"
+        );
+    }
+
+    #[test]
+    fn test_non_ct_function_no_optnone_on_define() {
+        let ir = compile_to_ir(r#"
+            fn normal_add(a: i64, b: i64) -> i64 {
+                a + b
+            }
+            fn main() {
+                let x = normal_add(1, 2)
+                print(x)
+            }
+        "#);
+        // Normal function should use #0, not #1
+        assert!(
+            ir.contains("@nixe.normal_add(i64 %param.a, i64 %param.b) #0"),
+            "non-CT function should use #0 attribute group"
+        );
+        // Should NOT have the optnone attribute group at all
+        assert!(
+            !ir.contains("attributes #1"),
+            "no CT functions means no #1 attribute group should be emitted"
+        );
+    }
+
+    #[test]
+    fn test_ct_function_emits_select() {
+        let ir = compile_to_ir(r#"
+            @constant_time
+            fn ct_pick(flag: bool, a: i64, b: i64) -> i64 {
+                if flag {
+                    a
+                } else {
+                    b
+                }
+            }
+            fn main() {
+                let x = ct_pick(true, 10, 20)
+                print(x)
+            }
+        "#);
+        // CT if/else with simple expressions should emit select, not br i1
+        assert!(
+            ir.contains("select i1"),
+            "CT function with simple if/else should emit select i1, got:\n{}",
+            ir.lines()
+                .filter(|l| l.contains("nixe.ct_pick") || l.contains("select") || l.contains("br i1"))
+                .collect::<Vec<_>>()
+                .join("\n")
+        );
     }
 }
