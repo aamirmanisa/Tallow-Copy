@@ -8,6 +8,7 @@
 //! - E1201: secret-dependent match on tainted value
 //! - E1202: secret-dependent loop bound (while/for on tainted value)
 //! - E1203: secret-dependent memory access (index by tainted value)
+//! - E1204: secret-dependent division/modulo (KyberSlash-class timing)
 //! - W1200: function has secret params but no @constant_time annotation
 
 use std::collections::{HashMap, HashSet};
@@ -291,7 +292,19 @@ impl<'a> ConstTimePass<'a> {
                 self.check_expr(object, tainted, fn_name);
                 self.check_expr(index, tainted, fn_name);
             }
-            ExprKind::Binary { left, right, .. } => {
+            ExprKind::Binary { op, left, right } => {
+                // E1204: secret-dependent division/modulo (KyberSlash-class)
+                if matches!(op, BinOp::Div | BinOp::Mod) {
+                    if Self::expr_references_tainted(left, tainted)
+                        || Self::expr_references_tainted(right, tainted)
+                    {
+                        self.diags.push(Diagnostic::error(
+                            "E1204",
+                            format!("secret-dependent division/modulo in function `{fn_name}` (KyberSlash-class timing vulnerability)"),
+                            expr.span,
+                        ));
+                    }
+                }
                 self.check_expr(left, tainted, fn_name);
                 self.check_expr(right, tainted, fn_name);
             }
@@ -406,6 +419,31 @@ impl<'a> ConstTimePass<'a> {
             _ => false,
         }
     }
+}
+
+// ── IR Verification Helper ───────────────────────────────────────────────────
+
+/// Scan LLVM IR text for non-constant-time branches (`br i1`) inside a named
+/// function.  Returns a list of warning strings for each branch found.
+pub fn ir_verify_constant_time(ir_text: &str, fn_name: &str) -> Vec<String> {
+    let mut warnings = Vec::new();
+    let mut in_function = false;
+    for (i, line) in ir_text.lines().enumerate() {
+        if line.contains(&format!("@\"nixe.{fn_name}\"")) && line.starts_with("define") {
+            in_function = true;
+            continue;
+        }
+        if in_function && line.starts_with('}') {
+            break;
+        }
+        if in_function && line.trim_start().starts_with("br i1") {
+            warnings.push(format!(
+                "W1201: non-constant-time branch at IR line {} in function `{fn_name}`",
+                i + 1
+            ));
+        }
+    }
+    warnings
 }
 
 // ── Tests ────────────────────────────────────────────────────────────────────
@@ -628,6 +666,121 @@ fn missing_annotation(pw: Password) -> String {
             diags.items.iter().any(|d| d.code == "W1200"),
             "expected W1200 warning, got: {:?}",
             diags.items
+        );
+    }
+
+    // ── E1204 KyberSlash tests ───────────────────────────────────────────
+
+    #[test]
+    fn test_e1204_division_on_secret() {
+        let diags = run_consttime_pass(
+            r#"
+type SecretI32 = secret i32
+
+@constant_time
+fn f(x: SecretI32) -> i32 {
+    x / 3329
+}
+"#,
+        );
+        assert!(
+            diags.items.iter().any(|d| d.code == "E1204"),
+            "expected E1204 for secret-dependent division, got: {:?}",
+            diags.items
+        );
+    }
+
+    #[test]
+    fn test_e1204_modulo_on_secret() {
+        let diags = run_consttime_pass(
+            r#"
+type SecretI32 = secret i32
+
+@constant_time
+fn f(x: SecretI32) -> i32 {
+    x % 256
+}
+"#,
+        );
+        assert!(
+            diags.items.iter().any(|d| d.code == "E1204"),
+            "expected E1204 for secret-dependent modulo, got: {:?}",
+            diags.items
+        );
+    }
+
+    #[test]
+    fn test_e1204_no_error_on_non_secret_div() {
+        let diags = run_consttime_pass(
+            r#"
+@constant_time
+fn f(x: i32) -> i32 {
+    x / 2
+}
+"#,
+        );
+        assert!(
+            !diags.items.iter().any(|d| d.code == "E1204"),
+            "expected no E1204 for non-secret division, got: {:?}",
+            diags.items
+        );
+    }
+
+    #[test]
+    fn test_e1204_taint_through_division() {
+        let diags = run_consttime_pass(
+            r#"
+type SecretI32 = secret i32
+
+@constant_time
+fn f(x: SecretI32) -> i32 {
+    let y = x + 1
+    y / 3
+}
+"#,
+        );
+        assert!(
+            diags.items.iter().any(|d| d.code == "E1204"),
+            "expected E1204 via taint propagation through division, got: {:?}",
+            diags.items
+        );
+    }
+
+    // ── IR verification tests ────────────────────────────────────────────
+
+    #[test]
+    fn test_ir_verify_detects_branch() {
+        let ir = r#"
+define i32 @"nixe.check_key"() {
+entry:
+  %cmp = icmp eq i32 %0, %1
+  br i1 %cmp, label %then, label %else
+then:
+  ret i32 1
+else:
+  ret i32 0
+}
+"#;
+        let warnings = super::ir_verify_constant_time(ir, "check_key");
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("W1201"));
+        assert!(warnings[0].contains("check_key"));
+    }
+
+    #[test]
+    fn test_ir_verify_clean_function() {
+        let ir = r#"
+define i32 @"nixe.safe_add"() {
+entry:
+  %sum = add i32 %0, %1
+  ret i32 %sum
+}
+"#;
+        let warnings = super::ir_verify_constant_time(ir, "safe_add");
+        assert!(
+            warnings.is_empty(),
+            "expected no warnings for branch-free function, got: {:?}",
+            warnings
         );
     }
 }

@@ -462,3 +462,67 @@ impl DoubleRatchet {
         DoubleRatchetSession {}
     }
 }
+
+// ---------------------------------------------------------------------------
+// HACL*-shaped FFI bindings (Phase 35-02)
+// Verified low-level crypto primitives mirroring HACL* interfaces
+// All inputs/outputs are hex-encoded strings
+// ---------------------------------------------------------------------------
+
+fn hacl_chacha20_encrypt(key_hex: String, nonce_hex: String, plaintext_hex: String) -> String {
+    // ChaCha20-Poly1305 AEAD encryption. 32-byte key, 12-byte nonce.
+    // Returns ciphertext || 16-byte Poly1305 tag as hex.
+    ""
+}
+
+fn hacl_aes_gcm_encrypt(key_hex: String, nonce_hex: String, plaintext_hex: String) -> String {
+    // AES-256-GCM AEAD encryption. 32-byte key, 12-byte nonce.
+    // Returns ciphertext || 16-byte GCM tag as hex.
+    ""
+}
+
+fn hacl_aes_gcm_decrypt(key_hex: String, nonce_hex: String, ciphertext_hex: String) -> String {
+    // AES-256-GCM AEAD decryption. Inverse of hacl_aes_gcm_encrypt.
+    // Returns plaintext hex on success.
+    ""
+}
+
+fn hacl_curve25519_scalarmult(secret_hex: String, public_hex: String) -> String {
+    // Curve25519 scalar multiplication (Diffie-Hellman).
+    // Both inputs are 32 bytes. Returns 32-byte shared secret hex.
+    ""
+}
+
+fn hacl_ed25519_sign(secret_key_hex: String, message_hex: String) -> String {
+    // Ed25519 signature. 32-byte secret key, arbitrary message.
+    // Returns 64-byte signature hex.
+    ""
+}
+
+fn hacl_ed25519_verify(public_key_hex: String, message_hex: String, signature_hex: String) -> bool {
+    // Ed25519 signature verification.
+    // Returns true if signature is valid for the given message and public key.
+    true
+}
+
+fn hacl_sha256(data_hex: String) -> String {
+    // SHA-256 hash. Returns 32-byte digest hex.
+    ""
+}
+
+fn hacl_sha3_256(data_hex: String) -> String {
+    // SHA3-256 (Keccak) hash. Returns 32-byte digest hex.
+    ""
+}
+
+fn hacl_hkdf_expand(prk_hex: String, info_hex: String, length: i64) -> String {
+    // HKDF-Expand (RFC 5869) with SHA-256. PRK >= 32 bytes.
+    // Returns output key material of the specified length as hex.
+    ""
+}
+
+fn hacl_poly1305_mac(key_hex: String, message_hex: String) -> String {
+    // Poly1305-style MAC (BLAKE3 keyed). 32-byte key.
+    // Returns 16-byte authentication tag hex.
+    ""
+}

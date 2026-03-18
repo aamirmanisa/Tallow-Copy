@@ -113,6 +113,17 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "double_ratchet_send" => Some(crypto_double_ratchet_send(&args)),
         "double_ratchet_receive" => Some(crypto_double_ratchet_receive(&args)),
         "double_ratchet_ratchet" => Some(crypto_double_ratchet_ratchet(&args)),
+        // HACL*-shaped FFI bindings (Phase 35-02)
+        "hacl_chacha20_encrypt" => Some(crypto_hacl_chacha20_encrypt(&args)),
+        "hacl_aes_gcm_encrypt" => Some(crypto_hacl_aes_gcm_encrypt(&args)),
+        "hacl_aes_gcm_decrypt" => Some(crypto_hacl_aes_gcm_decrypt(&args)),
+        "hacl_curve25519_scalarmult" => Some(crypto_hacl_curve25519_scalarmult(&args)),
+        "hacl_ed25519_sign" => Some(crypto_hacl_ed25519_sign(&args)),
+        "hacl_ed25519_verify" => Some(crypto_hacl_ed25519_verify(&args)),
+        "hacl_sha256" => Some(crypto_hacl_sha256(&args)),
+        "hacl_sha3_256" => Some(crypto_hacl_sha3_256(&args)),
+        "hacl_hkdf_expand" => Some(crypto_hacl_hkdf_expand(&args)),
+        "hacl_poly1305_mac" => Some(crypto_hacl_poly1305_mac(&args)),
         _ => None,
     }
 }
@@ -3906,6 +3917,324 @@ fn crypto_double_ratchet_ratchet(args: &[Value]) -> StdlibResult {
     })
 }
 
+// ---------------------------------------------------------------------------
+// HACL*-shaped FFI bindings (Phase 35-02)
+// ---------------------------------------------------------------------------
+
+/// hacl_chacha20_encrypt(key_hex, nonce_hex, plaintext_hex) -> ciphertext+tag hex
+fn crypto_hacl_chacha20_encrypt(args: &[Value]) -> StdlibResult {
+    use chacha20poly1305::{ChaCha20Poly1305, aead::{Aead, KeyInit}};
+
+    let key_hex = match get_string_arg(args, 0) {
+        Some(s) => s,
+        None => return Err("crypto.hacl_chacha20_encrypt expects (key_hex, nonce_hex, plaintext_hex)".into()),
+    };
+    let nonce_hex = match get_string_arg(args, 1) {
+        Some(s) => s,
+        None => return Err("crypto.hacl_chacha20_encrypt: missing nonce_hex".into()),
+    };
+    let plaintext_hex = match get_string_arg(args, 2) {
+        Some(s) => s,
+        None => return Err("crypto.hacl_chacha20_encrypt: missing plaintext_hex".into()),
+    };
+
+    let key_bytes = hex_decode(&key_hex)?;
+    if key_bytes.len() != 32 {
+        return Err(format!("crypto.hacl_chacha20_encrypt: key must be 32 bytes, got {}", key_bytes.len()));
+    }
+    let nonce_bytes = hex_decode(&nonce_hex)?;
+    if nonce_bytes.len() != 12 {
+        return Err(format!("crypto.hacl_chacha20_encrypt: nonce must be 12 bytes, got {}", nonce_bytes.len()));
+    }
+    let plaintext = hex_decode(&plaintext_hex)?;
+
+    let key = chacha20poly1305::Key::from_slice(&key_bytes);
+    let cipher = ChaCha20Poly1305::new(key);
+    let nonce = chacha20poly1305::Nonce::from_slice(&nonce_bytes);
+
+    let ciphertext = cipher
+        .encrypt(nonce, plaintext.as_ref())
+        .map_err(|e| format!("crypto.hacl_chacha20_encrypt: encryption failed: {e}"))?;
+
+    Ok(Value::String(hex_encode(&ciphertext)))
+}
+
+/// hacl_aes_gcm_encrypt(key_hex, nonce_hex, plaintext_hex) -> ciphertext+tag hex
+fn crypto_hacl_aes_gcm_encrypt(args: &[Value]) -> StdlibResult {
+    use aes_gcm::{Aes256Gcm, aead::{Aead, KeyInit}};
+
+    let key_hex = match get_string_arg(args, 0) {
+        Some(s) => s,
+        None => return Err("crypto.hacl_aes_gcm_encrypt expects (key_hex, nonce_hex, plaintext_hex)".into()),
+    };
+    let nonce_hex = match get_string_arg(args, 1) {
+        Some(s) => s,
+        None => return Err("crypto.hacl_aes_gcm_encrypt: missing nonce_hex".into()),
+    };
+    let plaintext_hex = match get_string_arg(args, 2) {
+        Some(s) => s,
+        None => return Err("crypto.hacl_aes_gcm_encrypt: missing plaintext_hex".into()),
+    };
+
+    let key_bytes = hex_decode(&key_hex)?;
+    if key_bytes.len() != 32 {
+        return Err(format!("crypto.hacl_aes_gcm_encrypt: key must be 32 bytes, got {}", key_bytes.len()));
+    }
+    let nonce_bytes = hex_decode(&nonce_hex)?;
+    if nonce_bytes.len() != 12 {
+        return Err(format!("crypto.hacl_aes_gcm_encrypt: nonce must be 12 bytes, got {}", nonce_bytes.len()));
+    }
+    let plaintext = hex_decode(&plaintext_hex)?;
+
+    let key = aes_gcm::Key::<Aes256Gcm>::from_slice(&key_bytes);
+    let cipher = Aes256Gcm::new(key);
+    let nonce = aes_gcm::Nonce::from_slice(&nonce_bytes);
+
+    let ciphertext = cipher
+        .encrypt(nonce, plaintext.as_ref())
+        .map_err(|e| format!("crypto.hacl_aes_gcm_encrypt: encryption failed: {e}"))?;
+
+    Ok(Value::String(hex_encode(&ciphertext)))
+}
+
+/// hacl_aes_gcm_decrypt(key_hex, nonce_hex, ciphertext_hex) -> plaintext hex
+fn crypto_hacl_aes_gcm_decrypt(args: &[Value]) -> StdlibResult {
+    use aes_gcm::{Aes256Gcm, aead::{Aead, KeyInit}};
+
+    let key_hex = match get_string_arg(args, 0) {
+        Some(s) => s,
+        None => return Err("crypto.hacl_aes_gcm_decrypt expects (key_hex, nonce_hex, ciphertext_hex)".into()),
+    };
+    let nonce_hex = match get_string_arg(args, 1) {
+        Some(s) => s,
+        None => return Err("crypto.hacl_aes_gcm_decrypt: missing nonce_hex".into()),
+    };
+    let ciphertext_hex = match get_string_arg(args, 2) {
+        Some(s) => s,
+        None => return Err("crypto.hacl_aes_gcm_decrypt: missing ciphertext_hex".into()),
+    };
+
+    let key_bytes = hex_decode(&key_hex)?;
+    if key_bytes.len() != 32 {
+        return Err(format!("crypto.hacl_aes_gcm_decrypt: key must be 32 bytes, got {}", key_bytes.len()));
+    }
+    let nonce_bytes = hex_decode(&nonce_hex)?;
+    if nonce_bytes.len() != 12 {
+        return Err(format!("crypto.hacl_aes_gcm_decrypt: nonce must be 12 bytes, got {}", nonce_bytes.len()));
+    }
+    let ciphertext = hex_decode(&ciphertext_hex)?;
+
+    let key = aes_gcm::Key::<Aes256Gcm>::from_slice(&key_bytes);
+    let cipher = Aes256Gcm::new(key);
+    let nonce = aes_gcm::Nonce::from_slice(&nonce_bytes);
+
+    let plaintext = cipher
+        .decrypt(nonce, ciphertext.as_ref())
+        .map_err(|e| format!("crypto.hacl_aes_gcm_decrypt: decryption failed: {e}"))?;
+
+    Ok(Value::String(hex_encode(&plaintext)))
+}
+
+/// hacl_curve25519_scalarmult(secret_hex, public_hex) -> shared_secret hex
+fn crypto_hacl_curve25519_scalarmult(args: &[Value]) -> StdlibResult {
+    use x25519_dalek::{StaticSecret, PublicKey};
+
+    let secret_hex = match get_string_arg(args, 0) {
+        Some(s) => s,
+        None => return Err("crypto.hacl_curve25519_scalarmult expects (secret_hex, public_hex)".into()),
+    };
+    let public_hex = match get_string_arg(args, 1) {
+        Some(s) => s,
+        None => return Err("crypto.hacl_curve25519_scalarmult: missing public_hex".into()),
+    };
+
+    let secret_bytes = hex_decode(&secret_hex)?;
+    if secret_bytes.len() != 32 {
+        return Err(format!("crypto.hacl_curve25519_scalarmult: secret must be 32 bytes, got {}", secret_bytes.len()));
+    }
+    let public_bytes = hex_decode(&public_hex)?;
+    if public_bytes.len() != 32 {
+        return Err(format!("crypto.hacl_curve25519_scalarmult: public must be 32 bytes, got {}", public_bytes.len()));
+    }
+
+    let mut secret_arr = [0u8; 32];
+    secret_arr.copy_from_slice(&secret_bytes);
+    let mut public_arr = [0u8; 32];
+    public_arr.copy_from_slice(&public_bytes);
+
+    let secret = StaticSecret::from(secret_arr);
+    let public = PublicKey::from(public_arr);
+    let shared = secret.diffie_hellman(&public);
+
+    Ok(Value::String(hex_encode(shared.as_bytes())))
+}
+
+/// hacl_ed25519_sign(secret_key_hex, message_hex) -> 64-byte signature hex
+fn crypto_hacl_ed25519_sign(args: &[Value]) -> StdlibResult {
+    use ed25519_dalek::{Signer, SigningKey};
+
+    let secret_hex = match get_string_arg(args, 0) {
+        Some(s) => s,
+        None => return Err("crypto.hacl_ed25519_sign expects (secret_key_hex, message_hex)".into()),
+    };
+    let message_hex = match get_string_arg(args, 1) {
+        Some(s) => s,
+        None => return Err("crypto.hacl_ed25519_sign: missing message_hex".into()),
+    };
+
+    let key_bytes = hex_decode(&secret_hex)?;
+    if key_bytes.len() != 32 {
+        return Err(format!("crypto.hacl_ed25519_sign: secret key must be 32 bytes, got {}", key_bytes.len()));
+    }
+    let message = hex_decode(&message_hex)?;
+
+    let mut key_arr = [0u8; 32];
+    key_arr.copy_from_slice(&key_bytes);
+    let signing_key = SigningKey::from_bytes(&key_arr);
+    let signature = signing_key.sign(&message);
+
+    Ok(Value::String(hex_encode(&signature.to_bytes())))
+}
+
+/// hacl_ed25519_verify(public_key_hex, message_hex, signature_hex) -> bool
+fn crypto_hacl_ed25519_verify(args: &[Value]) -> StdlibResult {
+    use ed25519_dalek::{Signature, Verifier, VerifyingKey};
+
+    let public_hex = match get_string_arg(args, 0) {
+        Some(s) => s,
+        None => return Err("crypto.hacl_ed25519_verify expects (public_key_hex, message_hex, signature_hex)".into()),
+    };
+    let message_hex = match get_string_arg(args, 1) {
+        Some(s) => s,
+        None => return Err("crypto.hacl_ed25519_verify: missing message_hex".into()),
+    };
+    let signature_hex = match get_string_arg(args, 2) {
+        Some(s) => s,
+        None => return Err("crypto.hacl_ed25519_verify: missing signature_hex".into()),
+    };
+
+    let pub_bytes = hex_decode(&public_hex)?;
+    if pub_bytes.len() != 32 {
+        return Err(format!("crypto.hacl_ed25519_verify: public key must be 32 bytes, got {}", pub_bytes.len()));
+    }
+    let message = hex_decode(&message_hex)?;
+    let sig_bytes = hex_decode(&signature_hex)?;
+    if sig_bytes.len() != 64 {
+        return Err(format!("crypto.hacl_ed25519_verify: signature must be 64 bytes, got {}", sig_bytes.len()));
+    }
+
+    let mut pub_arr = [0u8; 32];
+    pub_arr.copy_from_slice(&pub_bytes);
+    let verifying_key = match VerifyingKey::from_bytes(&pub_arr) {
+        Ok(k) => k,
+        Err(e) => return Err(format!("crypto.hacl_ed25519_verify: invalid public key: {e}")),
+    };
+
+    let mut sig_arr = [0u8; 64];
+    sig_arr.copy_from_slice(&sig_bytes);
+    let signature = Signature::from_bytes(&sig_arr);
+
+    Ok(Value::Bool(verifying_key.verify(&message, &signature).is_ok()))
+}
+
+/// hacl_sha256(data_hex) -> 32-byte digest hex
+fn crypto_hacl_sha256(args: &[Value]) -> StdlibResult {
+    use sha2::Digest as Sha2Digest;
+
+    let data_hex = match get_string_arg(args, 0) {
+        Some(s) => s,
+        None => return Err("crypto.hacl_sha256 expects (data_hex)".into()),
+    };
+
+    let data = hex_decode(&data_hex)?;
+    let result = sha2::Sha256::digest(&data);
+    Ok(Value::String(hex_encode(&result)))
+}
+
+/// hacl_sha3_256(data_hex) -> 32-byte digest hex
+fn crypto_hacl_sha3_256(args: &[Value]) -> StdlibResult {
+    use sha3::Digest as Sha3Digest;
+
+    let data_hex = match get_string_arg(args, 0) {
+        Some(s) => s,
+        None => return Err("crypto.hacl_sha3_256 expects (data_hex)".into()),
+    };
+
+    let data = hex_decode(&data_hex)?;
+    let result = sha3::Sha3_256::digest(&data);
+    Ok(Value::String(hex_encode(&result)))
+}
+
+/// hacl_hkdf_expand(prk_hex, info_hex, length_int) -> output key material hex
+fn crypto_hacl_hkdf_expand(args: &[Value]) -> StdlibResult {
+    let prk_hex = match get_string_arg(args, 0) {
+        Some(s) => s,
+        None => return Err("crypto.hacl_hkdf_expand expects (prk_hex, info_hex, length)".into()),
+    };
+    let info_hex = match get_string_arg(args, 1) {
+        Some(s) => s,
+        None => return Err("crypto.hacl_hkdf_expand: missing info_hex".into()),
+    };
+    let length = match get_int_arg(args, 2) {
+        Some(n) => n as usize,
+        None => return Err("crypto.hacl_hkdf_expand: missing length argument".into()),
+    };
+
+    let prk = hex_decode(&prk_hex)?;
+    let info = hex_decode(&info_hex)?;
+
+    if prk.len() < 32 {
+        return Err(format!(
+            "crypto.hacl_hkdf_expand: PRK must be at least 32 bytes, got {}",
+            prk.len()
+        ));
+    }
+    if length > 255 * 32 {
+        return Err(format!(
+            "crypto.hacl_hkdf_expand: output length {} exceeds maximum {}",
+            length,
+            255 * 32
+        ));
+    }
+
+    let hk = hkdf::Hkdf::<sha2::Sha256>::from_prk(&prk)
+        .map_err(|e| format!("crypto.hacl_hkdf_expand: invalid PRK: {e}"))?;
+    let mut okm = vec![0u8; length];
+    hk.expand(&info, &mut okm)
+        .map_err(|e| format!("crypto.hacl_hkdf_expand: expand failed: {e}"))?;
+
+    Ok(Value::String(hex_encode(&okm)))
+}
+
+/// hacl_poly1305_mac(key_hex, message_hex) -> 16-byte tag hex (BLAKE3 keyed MAC)
+fn crypto_hacl_poly1305_mac(args: &[Value]) -> StdlibResult {
+    let key_hex = match get_string_arg(args, 0) {
+        Some(s) => s,
+        None => return Err("crypto.hacl_poly1305_mac expects (key_hex, message_hex)".into()),
+    };
+    let message_hex = match get_string_arg(args, 1) {
+        Some(s) => s,
+        None => return Err("crypto.hacl_poly1305_mac: missing message_hex".into()),
+    };
+
+    let key_bytes = hex_decode(&key_hex)?;
+    if key_bytes.len() != 32 {
+        return Err(format!(
+            "crypto.hacl_poly1305_mac: key must be 32 bytes, got {}",
+            key_bytes.len()
+        ));
+    }
+    let message = hex_decode(&message_hex)?;
+
+    let mut key_arr = [0u8; 32];
+    key_arr.copy_from_slice(&key_bytes);
+    let mut hasher = blake3::Hasher::new_keyed(&key_arr);
+    hasher.update(&message);
+    let hash = hasher.finalize();
+    // Return first 16 bytes as tag (Poly1305-compatible size)
+    Ok(Value::String(hex_encode(&hash.as_bytes()[..16])))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -6063,6 +6392,86 @@ mod tests {
         assert_eq!(slhdsa_sig_size("shake_192s"), 16224);
         assert_eq!(slhdsa_sig_size("shake_128f"), 17088);
         assert_eq!(slhdsa_sig_size("shake_128s"), 7856);
+    }
+
+    // -----------------------------------------------------------------------
+    // HACL*-shaped FFI tests (Phase 35-02)
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn test_hacl_sha256_known_vector() {
+        // SHA-256 of empty input is a well-known test vector
+        let result = crypto_hacl_sha256(&[Value::String("".into())]);
+        assert!(result.is_ok(), "hacl_sha256 failed: {:?}", result);
+        match result.unwrap() {
+            Value::String(s) => {
+                assert_eq!(
+                    s,
+                    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+                    "SHA-256 of empty bytes should match NIST vector"
+                );
+            }
+            other => panic!("expected String, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_hacl_ed25519_roundtrip() {
+        // Generate a deterministic keypair from known 32 bytes
+        use ed25519_dalek::SigningKey;
+        let secret_bytes = [0x42u8; 32];
+        let signing_key = SigningKey::from_bytes(&secret_bytes);
+        let verifying_key = signing_key.verifying_key();
+        let secret_hex = hex_encode(&secret_bytes);
+        let public_hex = hex_encode(verifying_key.as_bytes());
+        let message_hex = hex_encode(b"hello");
+
+        // Sign
+        let sig_result = crypto_hacl_ed25519_sign(&[
+            Value::String(secret_hex),
+            Value::String(message_hex.clone()),
+        ]);
+        assert!(sig_result.is_ok(), "hacl_ed25519_sign failed: {:?}", sig_result);
+        let sig_hex = match sig_result.unwrap() {
+            Value::String(s) => s,
+            other => panic!("expected String, got {other:?}"),
+        };
+        assert_eq!(sig_hex.len(), 128, "Ed25519 signature should be 128 hex chars (64 bytes)");
+
+        // Verify
+        let verify_result = crypto_hacl_ed25519_verify(&[
+            Value::String(public_hex),
+            Value::String(message_hex),
+            Value::String(sig_hex),
+        ]);
+        assert!(verify_result.is_ok(), "hacl_ed25519_verify failed: {:?}", verify_result);
+        match verify_result.unwrap() {
+            Value::Bool(true) => {}
+            other => panic!("expected Bool(true), got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_hacl_chacha20_encrypt() {
+        // 32-byte key (all zeros), 12-byte nonce (all zeros), plaintext "hello world"
+        let key_hex = "00".repeat(32);
+        let nonce_hex = "00".repeat(12);
+        let plaintext_hex = hex_encode(b"hello world");
+
+        let result = crypto_hacl_chacha20_encrypt(&[
+            Value::String(key_hex),
+            Value::String(nonce_hex),
+            Value::String(plaintext_hex),
+        ]);
+        assert!(result.is_ok(), "hacl_chacha20_encrypt failed: {:?}", result);
+        match result.unwrap() {
+            Value::String(ct) => {
+                // 11 bytes plaintext + 16 bytes Poly1305 tag = 27 bytes = 54 hex chars
+                assert_eq!(ct.len(), 54, "ciphertext+tag should be 54 hex chars, got {}", ct.len());
+                assert!(!ct.is_empty(), "ciphertext should not be empty");
+            }
+            other => panic!("expected String, got {other:?}"),
+        }
     }
 }
 
