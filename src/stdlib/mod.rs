@@ -25,6 +25,7 @@ pub mod process;
 pub mod rand;
 pub mod regex;
 pub mod time;
+pub mod transfer;
 pub mod url;
 
 /// Dispatch a stdlib function call by module and function name.
@@ -64,6 +65,19 @@ pub fn dispatch(module: &str, function: &str, args: Vec<Value>) -> Option<Stdlib
         "rand" => rand::dispatch(function, args),
         "regex" => regex::dispatch(function, args),
         "time" => time::dispatch(function, args),
+        "transfer" => transfer::dispatch(function, args),
+        // Phase 55: NixeTransfer type namespaces route through transfer dispatch
+        "Transfer" | "FileCopy" | "FileVault" | "DeltaSync" | "Compress" => {
+            transfer::dispatch(&format!("{module}.{function}"), args)
+        }
+        // Phase 56: NixeTransfer Network type namespaces
+        "TransferSession" | "TransferStream" | "ErasureCode" | "NetworkPath" => {
+            transfer::dispatch(&format!("{module}.{function}"), args)
+        }
+        // Phase 57: Peer/Swarm/DHT/Manifest type namespaces
+        "Peer" | "Swarm" | "Dht" | "Manifest" => {
+            transfer::dispatch(&format!("{module}.{function}"), args)
+        }
         "url" => url::dispatch(function, args),
         _ => None,
     }
@@ -105,6 +119,23 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
             | "CarvedFile" | "NetworkCapture" | "VolatileData" | "StixBundle"
             | "StixObject" | "AttackTechnique" | "Connection" | "ProcessInfo" => {
                 forensics::dispatch_method(object, method, args)
+            }
+            // Phase 55: NixeTransfer struct types
+            "ChunkInfo" | "FileEntry" | "DeltaResult" | "CopyStats"
+            | "EncryptResult" | "DecryptResult" | "CompressibilityResult"
+            | "ManifestInfo" => {
+                transfer::dispatch_method(object, method, args)
+            }
+            // Phase 56: NixeTransfer Network struct types
+            "TransferSession" | "TransferStream" | "TransferProgress"
+            | "ErasureEncoded" | "ErasureDecoded" | "ErasureStatus"
+            | "NetworkPath" | "PathEstimate" => {
+                transfer::dispatch_method(object, method, args)
+            }
+            // Phase 57: Peer/Swarm/DHT struct types
+            "Peer" | "AnnounceResult" | "Swarm" | "SwarmStatus" | "Schedule"
+            | "Assignment" | "DhtNode" | "DhtAnnounce" | "DhtLookup" => {
+                transfer::dispatch_method(object, method, args)
             }
             "MeshNode" | "PeerInfo" => mesh::dispatch_method(object, method, args),
             "GrpcServer" => net::dispatch_method(object, method, args),

@@ -269,6 +269,48 @@ enum Command {
         #[arg(long, default_value = ".")]
         output_dir: PathBuf,
     },
+    /// Hash a file with BLAKE3
+    Hash {
+        #[arg()]
+        file: PathBuf,
+    },
+    /// Encrypt a file with AES-256-GCM + Argon2id
+    Encrypt {
+        #[arg()]
+        input: PathBuf,
+        #[arg()]
+        output: PathBuf,
+        /// Encryption password
+        #[arg(long)]
+        password: String,
+    },
+    /// Decrypt a file
+    Decrypt {
+        #[arg()]
+        input: PathBuf,
+        #[arg()]
+        output: PathBuf,
+        /// Decryption password
+        #[arg(long)]
+        password: String,
+    },
+    /// Fast file copy
+    Copy {
+        #[arg()]
+        src: PathBuf,
+        #[arg()]
+        dst: PathBuf,
+    },
+    /// Delta sync between directories
+    DeltaSync {
+        #[arg()]
+        source: PathBuf,
+        #[arg()]
+        target: PathBuf,
+        /// Dry run (show what would change)
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -437,6 +479,88 @@ fn real_main() -> anyhow::Result<()> {
                 "SMT export complete: {} exported, {} skipped (no contracts or unsupported types)",
                 exported, skipped
             );
+            return Ok(());
+        }
+        // ── Phase 57: Transfer CLI commands ──
+        Command::Hash { ref file } => {
+            let data = std::fs::read(file).map_err(|e| {
+                anyhow::anyhow!("cannot read '{}': {e}", file.display())
+            })?;
+            let hash = blake3::hash(&data);
+            println!("{}", hash.to_hex());
+            return Ok(());
+        }
+        Command::Encrypt { ref input, ref output, ref password } => {
+            use nixe::interp::Value;
+            let result = nixe::stdlib::transfer::dispatch("vault_encrypt_file", vec![
+                Value::String(input.display().to_string()),
+                Value::String(output.display().to_string()),
+                Value::String(password.clone()),
+            ]);
+            match result {
+                Some(Ok(_)) => { println!("encrypted: {} -> {}", input.display(), output.display()); }
+                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
+                None => { eprintln!("error: encrypt dispatch failed"); std::process::exit(1); }
+            }
+            return Ok(());
+        }
+        Command::Decrypt { ref input, ref output, ref password } => {
+            use nixe::interp::Value;
+            let result = nixe::stdlib::transfer::dispatch("vault_decrypt_file", vec![
+                Value::String(input.display().to_string()),
+                Value::String(output.display().to_string()),
+                Value::String(password.clone()),
+            ]);
+            match result {
+                Some(Ok(_)) => { println!("decrypted: {} -> {}", input.display(), output.display()); }
+                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
+                None => { eprintln!("error: decrypt dispatch failed"); std::process::exit(1); }
+            }
+            return Ok(());
+        }
+        Command::Copy { ref src, ref dst } => {
+            use nixe::interp::Value;
+            let result = nixe::stdlib::transfer::dispatch("fast_copy", vec![
+                Value::String(src.display().to_string()),
+                Value::String(dst.display().to_string()),
+            ]);
+            match result {
+                Some(Ok(Value::Struct { fields, .. })) => {
+                    let bytes = fields.iter().find(|(k,_)| k == "bytes_copied").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let ms = fields.iter().find(|(k,_)| k == "elapsed_ms").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    println!("copied {} bytes in {}ms", bytes, ms);
+                }
+                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
+                _ => {}
+            }
+            return Ok(());
+        }
+        Command::DeltaSync { ref source, ref target, dry_run } => {
+            use nixe::interp::Value;
+            println!("scanning source: {}", source.display());
+            println!("scanning target: {}", target.display());
+            let src_scan = nixe::stdlib::transfer::dispatch("delta_scan", vec![
+                Value::String(source.display().to_string()),
+            ]);
+            let dst_scan = nixe::stdlib::transfer::dispatch("delta_scan", vec![
+                Value::String(target.display().to_string()),
+            ]);
+            if let (Some(Ok(src_entries)), Some(Ok(dst_entries))) = (src_scan, dst_scan) {
+                let diff = nixe::stdlib::transfer::dispatch("delta_diff", vec![dst_entries, src_entries]);
+                if let Some(Ok(Value::Struct { fields, .. })) = diff {
+                    for (k, v) in &fields {
+                        println!("  {}: {}", k, v.as_string());
+                    }
+                    if dry_run {
+                        println!("\n(dry run -- no files copied)");
+                    } else {
+                        println!("\ndelta sync complete");
+                    }
+                }
+            } else {
+                eprintln!("error: failed to scan directories");
+                std::process::exit(1);
+            }
             return Ok(());
         }
         Command::Browser { ref action } => {

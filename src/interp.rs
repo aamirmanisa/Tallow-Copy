@@ -1403,6 +1403,22 @@ impl Interpreter {
                     "Device" => Ok(Value::String("__module_Device__".to_string())),
                     "StealthProfile" => Ok(Value::String("__module_StealthProfile__".to_string())),
                     "AntiDetect" => Ok(Value::String("__module_AntiDetect__".to_string())),
+                    // Phase 55: NixeTransfer sentinels
+                    "Transfer" => Ok(Value::String("__module_Transfer__".to_string())),
+                    "FileCopy" => Ok(Value::String("__module_FileCopy__".to_string())),
+                    "FileVault" => Ok(Value::String("__module_FileVault__".to_string())),
+                    "DeltaSync" => Ok(Value::String("__module_DeltaSync__".to_string())),
+                    "Compress" => Ok(Value::String("__module_Compress__".to_string())),
+                    // Phase 56: NixeTransfer Network sentinels
+                    "TransferSession" => Ok(Value::String("__module_TransferSession__".to_string())),
+                    "TransferStream" => Ok(Value::String("__module_TransferStream__".to_string())),
+                    "ErasureCode" => Ok(Value::String("__module_ErasureCode__".to_string())),
+                    "NetworkPath" => Ok(Value::String("__module_NetworkPath__".to_string())),
+                    // Phase 57: NixeTransfer Advanced sentinels
+                    "Peer" => Ok(Value::String("__module_Peer__".to_string())),
+                    "Swarm" => Ok(Value::String("__module_Swarm__".to_string())),
+                    "Dht" => Ok(Value::String("__module_Dht__".to_string())),
+                    "Manifest" => Ok(Value::String("__module_Manifest__".to_string())),
                     // Phase 42: Container & Cloud Security sentinels
                     "IacScanner" => Ok(Value::String("__module_IacScanner__".to_string())),
                     "CloudPolicy" => Ok(Value::String("__module_CloudPolicy__".to_string())),
@@ -5653,6 +5669,28 @@ impl Interpreter {
                 return call_pec_sentinel(name, positional);
             }
             // ── End Phase 45+46 sentinels ──
+
+            // ══════════════════════════════════════════════════════════════════
+            // ── Phase 55: NixeTransfer sentinels ──
+            // ══════════════════════════════════════════════════════════════════
+            "Transfer.hash" | "Transfer.chunk" | "Transfer.tree_hash" | "Transfer.manifest"
+            | "FileCopy.copy" | "FileCopy.copy_dir"
+            | "FileVault.encrypt" | "FileVault.decrypt"
+            | "FileVault.encrypt_text" | "FileVault.decrypt_text"
+            | "DeltaSync.scan" | "DeltaSync.diff"
+            | "Compress.compress" | "Compress.decompress" | "Compress.detect" => {
+                return call_transfer_sentinel(name, positional);
+            }
+            // ── End Phase 55 sentinels ──
+
+            // ── Phase 56: NixeTransfer Network sentinels ──
+            "TransferSession.send" | "TransferSession.receive" | "TransferSession.status"
+            | "TransferStream.create" | "TransferStream.write" | "TransferStream.close"
+            | "ErasureCode.encode" | "ErasureCode.decode" | "ErasureCode.status"
+            | "NetworkPath.discover" | "NetworkPath.estimate" => {
+                return call_transfer_sentinel(name, positional);
+            }
+            // ── End Phase 56 sentinels ──
 
             // ── log.* methods ── privacy-aware structured logging
             "log.info" | "log.debug" | "log.warn" | "log.error" | "log.fatal" => {
@@ -16938,6 +16976,198 @@ fn extract_mls_group(positional: &[Value]) -> Result<(String, i32, Vec<Value>), 
             Ok((group_id, epoch, members))
         }
         _ => Err(RuntimeError::TypeError("requires an MlsGroup struct as first argument".into())),
+    }
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// ── Phase 55: NixeTransfer sentinels ──
+// ══════════════════════════════════════════════════════════════════════════════
+
+#[inline(never)]
+fn call_transfer_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, RuntimeError> {
+    match name {
+        // ── Transfer.hash(path) ──
+        "Transfer.hash" => {
+            let result = crate::stdlib::transfer::dispatch("file_hash", positional);
+            match result {
+                Some(Ok(v)) => Ok(v),
+                Some(Err(e)) => Err(RuntimeError::Error(e)),
+                None => Err(RuntimeError::Error("Transfer.hash: dispatch failed".into())),
+            }
+        }
+        // ── Transfer.chunk(path, chunk_size?) ──
+        "Transfer.chunk" => {
+            let result = crate::stdlib::transfer::dispatch("chunk_file", positional);
+            match result {
+                Some(Ok(v)) => Ok(v),
+                Some(Err(e)) => Err(RuntimeError::Error(e)),
+                None => Err(RuntimeError::Error("Transfer.chunk: dispatch failed".into())),
+            }
+        }
+        // ── Transfer.tree_hash(chunks) ──
+        "Transfer.tree_hash" => {
+            // Extract hash strings from array of ChunkInfo structs or plain strings
+            let hashes: Vec<Value> = match positional.first() {
+                Some(Value::Array(arr)) => {
+                    arr.iter()
+                        .map(|v| match v {
+                            Value::Struct { fields, .. } => {
+                                let hash = fields
+                                    .iter()
+                                    .find(|(k, _)| k == "hash")
+                                    .map(|(_, v)| v.as_string())
+                                    .unwrap_or_default();
+                                Value::String(hash)
+                            }
+                            other => Value::String(other.as_string()),
+                        })
+                        .collect()
+                }
+                _ => {
+                    return Err(RuntimeError::Error(
+                        "Transfer.tree_hash: requires array argument".into(),
+                    ))
+                }
+            };
+            let result =
+                crate::stdlib::transfer::dispatch("tree_hash", vec![Value::Array(hashes)]);
+            match result {
+                Some(Ok(v)) => Ok(v),
+                Some(Err(e)) => Err(RuntimeError::Error(e)),
+                None => Err(RuntimeError::Error("Transfer.tree_hash: dispatch failed".into())),
+            }
+        }
+        // ── Transfer.manifest(root_hash, size, chunks) ──
+        "Transfer.manifest" => {
+            let result = crate::stdlib::transfer::dispatch("create_manifest", positional);
+            match result {
+                Some(Ok(v)) => Ok(v),
+                Some(Err(e)) => Err(RuntimeError::Error(e)),
+                None => Err(RuntimeError::Error("Transfer.manifest: dispatch failed".into())),
+            }
+        }
+
+        // ── FileCopy.copy(src, dst) ──
+        "FileCopy.copy" => {
+            let result = crate::stdlib::transfer::dispatch("fast_copy", positional);
+            match result {
+                Some(Ok(v)) => Ok(v),
+                Some(Err(e)) => Err(RuntimeError::Error(e)),
+                None => Err(RuntimeError::Error("FileCopy.copy: dispatch failed".into())),
+            }
+        }
+        // ── FileCopy.copy_dir(src, dst) ──
+        "FileCopy.copy_dir" => {
+            let result = crate::stdlib::transfer::dispatch("fast_copy_dir", positional);
+            match result {
+                Some(Ok(v)) => Ok(v),
+                Some(Err(e)) => Err(RuntimeError::Error(e)),
+                None => Err(RuntimeError::Error("FileCopy.copy_dir: dispatch failed".into())),
+            }
+        }
+
+        // ── FileVault.encrypt(input, output, password) ──
+        "FileVault.encrypt" => {
+            let result = crate::stdlib::transfer::dispatch("vault_encrypt_file", positional);
+            match result {
+                Some(Ok(v)) => Ok(v),
+                Some(Err(e)) => Err(RuntimeError::Error(e)),
+                None => Err(RuntimeError::Error("FileVault.encrypt: dispatch failed".into())),
+            }
+        }
+        // ── FileVault.decrypt(input, output, password) ──
+        "FileVault.decrypt" => {
+            let result = crate::stdlib::transfer::dispatch("vault_decrypt_file", positional);
+            match result {
+                Some(Ok(v)) => Ok(v),
+                Some(Err(e)) => Err(RuntimeError::Error(e)),
+                None => Err(RuntimeError::Error("FileVault.decrypt: dispatch failed".into())),
+            }
+        }
+        // ── FileVault.encrypt_text(text, password) ──
+        "FileVault.encrypt_text" => {
+            let result = crate::stdlib::transfer::dispatch("vault_encrypt_bytes", positional);
+            match result {
+                Some(Ok(v)) => Ok(v),
+                Some(Err(e)) => Err(RuntimeError::Error(e)),
+                None => Err(RuntimeError::Error("FileVault.encrypt_text: dispatch failed".into())),
+            }
+        }
+        // ── FileVault.decrypt_text(encrypted, password) ──
+        "FileVault.decrypt_text" => {
+            let result = crate::stdlib::transfer::dispatch("vault_decrypt_bytes", positional);
+            match result {
+                Some(Ok(v)) => Ok(v),
+                Some(Err(e)) => Err(RuntimeError::Error(e)),
+                None => Err(RuntimeError::Error("FileVault.decrypt_text: dispatch failed".into())),
+            }
+        }
+
+        // ── DeltaSync.scan(dir_path) ──
+        "DeltaSync.scan" => {
+            let result = crate::stdlib::transfer::dispatch("delta_scan", positional);
+            match result {
+                Some(Ok(v)) => Ok(v),
+                Some(Err(e)) => Err(RuntimeError::Error(e)),
+                None => Err(RuntimeError::Error("DeltaSync.scan: dispatch failed".into())),
+            }
+        }
+        // ── DeltaSync.diff(old_scan, new_scan) ──
+        "DeltaSync.diff" => {
+            let result = crate::stdlib::transfer::dispatch("delta_diff", positional);
+            match result {
+                Some(Ok(v)) => Ok(v),
+                Some(Err(e)) => Err(RuntimeError::Error(e)),
+                None => Err(RuntimeError::Error("DeltaSync.diff: dispatch failed".into())),
+            }
+        }
+
+        // ── Compress.compress(data, algo?, level?) ──
+        "Compress.compress" => {
+            let result = crate::stdlib::transfer::dispatch("compress", positional);
+            match result {
+                Some(Ok(v)) => Ok(v),
+                Some(Err(e)) => Err(RuntimeError::Error(e)),
+                None => Err(RuntimeError::Error("Compress.compress: dispatch failed".into())),
+            }
+        }
+        // ── Compress.decompress(data, algo?) ──
+        "Compress.decompress" => {
+            let result = crate::stdlib::transfer::dispatch("decompress", positional);
+            match result {
+                Some(Ok(v)) => Ok(v),
+                Some(Err(e)) => Err(RuntimeError::Error(e)),
+                None => Err(RuntimeError::Error("Compress.decompress: dispatch failed".into())),
+            }
+        }
+        // ── Compress.detect(data) ──
+        "Compress.detect" => {
+            let result = crate::stdlib::transfer::dispatch("detect_compressibility", positional);
+            match result {
+                Some(Ok(v)) => Ok(v),
+                Some(Err(e)) => Err(RuntimeError::Error(e)),
+                None => Err(RuntimeError::Error("Compress.detect: dispatch failed".into())),
+            }
+        }
+
+
+        // Phase 56: Network Transfer Protocol
+        "TransferSession.send" => { match crate::stdlib::transfer::dispatch("transfer_send", positional) { Some(Ok(v)) => Ok(v), Some(Err(e)) => Err(RuntimeError::Error(e)), None => Err(RuntimeError::Error("TransferSession.send: dispatch failed".into())) } }
+        "TransferSession.receive" => { match crate::stdlib::transfer::dispatch("transfer_receive", positional) { Some(Ok(v)) => Ok(v), Some(Err(e)) => Err(RuntimeError::Error(e)), None => Err(RuntimeError::Error("TransferSession.receive: dispatch failed".into())) } }
+        "TransferSession.status" => { match crate::stdlib::transfer::dispatch("transfer_status", positional) { Some(Ok(v)) => Ok(v), Some(Err(e)) => Err(RuntimeError::Error(e)), None => Err(RuntimeError::Error("TransferSession.status: dispatch failed".into())) } }
+        "TransferStream.create" => { match crate::stdlib::transfer::dispatch("stream_create", positional) { Some(Ok(v)) => Ok(v), Some(Err(e)) => Err(RuntimeError::Error(e)), None => Err(RuntimeError::Error("TransferStream.create: dispatch failed".into())) } }
+        "TransferStream.write" => { match crate::stdlib::transfer::dispatch("stream_write", positional) { Some(Ok(v)) => Ok(v), Some(Err(e)) => Err(RuntimeError::Error(e)), None => Err(RuntimeError::Error("TransferStream.write: dispatch failed".into())) } }
+        "TransferStream.close" => { match crate::stdlib::transfer::dispatch("stream_close", positional) { Some(Ok(v)) => Ok(v), Some(Err(e)) => Err(RuntimeError::Error(e)), None => Err(RuntimeError::Error("TransferStream.close: dispatch failed".into())) } }
+        "ErasureCode.encode" => { match crate::stdlib::transfer::dispatch("erasure_encode", positional) { Some(Ok(v)) => Ok(v), Some(Err(e)) => Err(RuntimeError::Error(e)), None => Err(RuntimeError::Error("ErasureCode.encode: dispatch failed".into())) } }
+        "ErasureCode.decode" => { match crate::stdlib::transfer::dispatch("erasure_decode", positional) { Some(Ok(v)) => Ok(v), Some(Err(e)) => Err(RuntimeError::Error(e)), None => Err(RuntimeError::Error("ErasureCode.decode: dispatch failed".into())) } }
+        "ErasureCode.status" => { match crate::stdlib::transfer::dispatch("erasure_status", positional) { Some(Ok(v)) => Ok(v), Some(Err(e)) => Err(RuntimeError::Error(e)), None => Err(RuntimeError::Error("ErasureCode.status: dispatch failed".into())) } }
+        "NetworkPath.discover" => { match crate::stdlib::transfer::dispatch("paths_discover", positional) { Some(Ok(v)) => Ok(v), Some(Err(e)) => Err(RuntimeError::Error(e)), None => Err(RuntimeError::Error("NetworkPath.discover: dispatch failed".into())) } }
+        "NetworkPath.estimate" => { match crate::stdlib::transfer::dispatch("paths_estimate", positional) { Some(Ok(v)) => Ok(v), Some(Err(e)) => Err(RuntimeError::Error(e)), None => Err(RuntimeError::Error("NetworkPath.estimate: dispatch failed".into())) } }
+
+        _ => Err(RuntimeError::Error(format!(
+            "unknown transfer sentinel: {}",
+            name
+        ))),
     }
 }
 
@@ -38533,4 +38763,187 @@ fn main() {
         assert_eq!(output[6], "200");
         assert_eq!(output[7], "60000");
     }
+
+    // ══════════════════════════════════════════════════════════════════
+    // Phase 55: NixeTransfer sentinel tests
+    // ══════════════════════════════════════════════════════════════════
+
+    #[test]
+    fn test_phase55_transfer_hash() {
+        // Create a temp file, hash it via Transfer.hash, verify non-empty hex
+        let dir = tempfile::TempDir::new().unwrap();
+        let file_path = dir.path().join("test_hash.txt");
+        std::fs::write(&file_path, "hello transfer hash").unwrap();
+        let path_str = file_path.to_string_lossy().to_string().replace('\\', "/");
+        let src = format!(r#"
+fn main() {{
+    let h = Transfer.hash("{path_str}")
+    let long_enough = h.len() == 64
+    print(long_enough)
+    print(h)
+}}
+"#);
+        let (_, output) = run(&src);
+        assert_eq!(output[0], "true");
+        // Verify it's a valid 64-char hex string
+        assert_eq!(output[1].len(), 64);
+        assert!(output[1].chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn test_phase55_file_vault_encrypt_decrypt() {
+        let (_, output) = run(r#"
+fn main() {
+    let encrypted = FileVault.encrypt_text("secret data 123", "mypassword")
+    let has_data = encrypted.len() > 0
+    print(has_data)
+    let decrypted = FileVault.decrypt_text(encrypted, "mypassword")
+    print(decrypted)
+}
+"#);
+        assert_eq!(output[0], "true");
+        assert_eq!(output[1], "secret data 123");
+    }
+
+    #[test]
+    fn test_phase55_delta_sync_scan() {
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::write(dir.path().join("a.txt"), "hello").unwrap();
+        std::fs::write(dir.path().join("b.txt"), "world").unwrap();
+        let dir_str = dir.path().to_string_lossy().to_string().replace('\\', "/");
+        let src = format!(r#"
+fn main() {{
+    let entries = DeltaSync.scan("{dir_str}")
+    print(entries.len)
+}}
+"#);
+        let (_, output) = run(&src);
+        assert_eq!(output[0], "2");
+    }
+
+    #[test]
+    fn test_phase55_compress_roundtrip() {
+        let (_, output) = run(r#"
+fn main() {
+    let original = "Hello NixeTransfer compression test data!!"
+    let compressed = Compress.compress(original, "zstd", 3)
+    let has_data = compressed.len() > 0
+    print(has_data)
+    let decompressed = Compress.decompress(compressed, "zstd")
+    print(decompressed)
+    let result = Compress.detect("aaaaaaaaaaaaaaaaaaa")
+    print(result.compressible)
+}
+"#);
+        assert_eq!(output[0], "true");
+        assert_eq!(output[1], "Hello NixeTransfer compression test data!!");
+        assert_eq!(output[2], "true");
+    }
+
+    #[test]
+    fn test_transfer_session_send() {
+        let (_, output) = run(r#"
+fn main() {
+    let session = TransferSession.send("hello world data", "192.168.1.1", true)
+    print(session.status)
+    print(session.encrypt)
+    print(session.total_size)
+    print(session.root_hash.len)
+}
+"#);
+        assert_eq!(output[0], "ready");
+        assert_eq!(output[1], "true");
+        assert_eq!(output[2], "16");
+        assert_eq!(output[3], "64");
+    }
+
+    #[test]
+    fn test_erasure_code_encode_decode() {
+        let (_, output) = run(r#"
+fn main() {
+    let encoded = ErasureCode.encode("test erasure data", 0.5)
+    print(encoded.k)
+    print(encoded.systematic)
+    let status = ErasureCode.status(encoded, 1)
+    print(status.decodable)
+    let decoded = ErasureCode.decode(encoded)
+    print(type_of(decoded))
+}
+"#);
+        assert_eq!(output[0], "1");
+        assert_eq!(output[1], "true");
+        assert_eq!(output[2], "true");
+        assert_eq!(output[3], "Ok");
+    }
+
+
+    #[test]
+    fn test_phase57_swarm_create() {
+        let (_, output) = run(r#"
+fn main() {
+    let swarm = Swarm.create("abc123")
+    print(swarm.root_hash)
+    let status = Swarm.status(swarm)
+    print(status.peer_count)
+    print(status.active)
+}
+"#);
+        assert_eq!(output[0], "abc123");
+        assert_eq!(output[1], "0");
+        assert_eq!(output[2], "false");
+    }
+
+    #[test]
+    fn test_phase57_peer_create_announce() {
+        let (_, output) = run(r#"
+fn main() {
+    let peer = Peer.create("10.0.0.1", 6881)
+    print(peer.address)
+    let ann = Peer.announce(peer, "root_hash_xyz")
+    print(ann.announced)
+    print(ann.root_hash)
+}
+"#);
+        assert_eq!(output[0], "10.0.0.1");
+        assert_eq!(output[1], "true");
+        assert_eq!(output[2], "root_hash_xyz");
+    }
+
+    #[test]
+    fn test_phase57_dht_lookup() {
+        let (_, output) = run(r#"
+fn main() {
+    let dht = Dht.create("my-node")
+    let ann = Dht.announce(dht, "file-key", "peer-data")
+    print(ann.stored)
+    print(ann.key)
+    let lookup = Dht.lookup(dht, "file-key")
+    print(lookup.found)
+    print(lookup.key)
+}
+"#);
+        assert_eq!(output[0], "true");
+        assert_eq!(output[1], "file-key");
+        assert_eq!(output[2], "true");
+        assert_eq!(output[3], "file-key");
+    }
+
+    #[test]
+    fn test_phase57_manifest_url_roundtrip() {
+        let (_, output) = run(r#"
+fn main() {
+    let json = "hello-manifest"
+    let url = Manifest.to_url(json)
+    print(url)
+    let decoded = Manifest.from_url(url)
+    print(decoded)
+    let qr = Manifest.to_qr(json)
+    print(qr)
+}
+"#);
+        assert!(output[0].starts_with("nixe://transfer/"), "URL prefix: {}", output[0]);
+        assert_eq!(output[1], "hello-manifest");
+        assert!(output[2].starts_with("QR[nixe://transfer/"), "QR prefix: {}", output[2]);
+    }
+
 }

@@ -1,0 +1,445 @@
+// nixe.transfer — BLAKE3 Bao chunking, delta sync, file vault, fast copy
+
+// ── Chunk Info ──
+
+struct ChunkInfo {
+    index: i64,
+    offset: i64,
+    size: i64,
+    hash: String,
+}
+
+// ── File Entry (for delta scan) ──
+
+struct FileEntry {
+    path: String,
+    size: i64,
+    hash: String,
+    modified_epoch: i64,
+}
+
+// ── Delta Result ──
+
+struct DeltaResult {
+    added: []String,
+    removed: []String,
+    modified: []String,
+    unchanged: i64,
+    total_changed_bytes: i64,
+}
+
+// ── Copy Stats ──
+
+struct CopyStats {
+    files_copied: i64 = 0,
+    dirs_created: i64 = 0,
+    bytes_copied: i64,
+    elapsed_ms: i64,
+    throughput_mbps: f64 = 0.0,
+}
+
+// ── Vault Results ──
+
+struct EncryptResult {
+    input_size: i64,
+    output_size: i64,
+    encrypted: bool,
+    algo: String,
+}
+
+struct DecryptResult {
+    output_size: i64,
+    decrypted: bool,
+}
+
+// ── Compressibility ──
+
+struct CompressibilityResult {
+    entropy: f64,
+    compressible: bool,
+    recommended_algo: String,
+}
+
+// ── Manifest ──
+
+struct ManifestInfo {
+    root_hash: String,
+    size: i64,
+    chunk_count: i64,
+    timestamp: i64,
+}
+
+// ══════════════════════════════════════════════════════════════════
+// Transfer — BLAKE3 hashing and Bao chunking
+// ══════════════════════════════════════════════════════════════════
+
+/// Hash an entire file with BLAKE3 (streaming, 64KB buffer)
+fn Transfer.hash(path: String) -> String {
+    // native: BLAKE3 file hash → hex string
+}
+
+/// Split file into chunks and compute per-chunk BLAKE3 hashes
+fn Transfer.chunk(path: String, chunk_size: i64 = 262144) -> []ChunkInfo {
+    // native: chunk file, return array of ChunkInfo
+}
+
+/// Build binary Merkle tree from chunk hashes → root hash
+fn Transfer.tree_hash(chunks: []ChunkInfo) -> String {
+    // native: binary Merkle tree → root hex hash
+}
+
+/// Create a transfer manifest (JSON) for verification
+fn Transfer.manifest(root_hash: String, size: i64, chunks: []ChunkInfo) -> String {
+    // native: JSON manifest string
+}
+
+// ══════════════════════════════════════════════════════════════════
+// FileCopy — OS-optimized file and directory copy
+// ══════════════════════════════════════════════════════════════════
+
+/// Copy a single file (uses OS copy_file_range/sendfile when available)
+fn FileCopy.copy(src: String, dst: String) -> CopyStats {
+    // native: fast single-file copy
+}
+
+/// Copy an entire directory recursively
+fn FileCopy.copy_dir(src: String, dst: String) -> CopyStats {
+    // native: recursive directory copy
+}
+
+// ══════════════════════════════════════════════════════════════════
+// FileVault — AES-256-GCM file encryption with Argon2id key derivation
+// ══════════════════════════════════════════════════════════════════
+
+/// Encrypt a file to .nixv vault format
+fn FileVault.encrypt(input: String, output: String, password: String) -> EncryptResult {
+    // native: Argon2id + AES-256-GCM → NIXV file
+}
+
+/// Decrypt a .nixv vault file
+fn FileVault.decrypt(input: String, output: String, password: String) -> DecryptResult {
+    // native: decrypt NIXV file → plaintext
+}
+
+/// Encrypt a text string, return hex-encoded ciphertext
+fn FileVault.encrypt_text(text: String, password: String) -> String {
+    // native: Argon2id + AES-256-GCM → hex
+}
+
+/// Decrypt hex-encoded ciphertext to plaintext string
+fn FileVault.decrypt_text(encrypted: String, password: String) -> String {
+    // native: decrypt hex → plaintext
+}
+
+// ══════════════════════════════════════════════════════════════════
+// DeltaSync — Directory scanning and diff computation
+// ══════════════════════════════════════════════════════════════════
+
+/// Scan a directory recursively, BLAKE3-hash each file
+fn DeltaSync.scan(dir_path: String) -> []FileEntry {
+    // native: recursive directory scan with BLAKE3 hashes
+}
+
+/// Compare two scans and compute the delta
+fn DeltaSync.diff(old_scan: []FileEntry, new_scan: []FileEntry) -> DeltaResult {
+    // native: hash-based diff → added/removed/modified
+}
+
+// ══════════════════════════════════════════════════════════════════
+// Compress — zstd compression with compressibility detection
+// ══════════════════════════════════════════════════════════════════
+
+/// Compress data with specified algorithm (default: zstd level 3)
+fn Compress.compress(data: String, algo: String = "zstd", level: i64 = 3) -> String {
+    // native: compress → hex string
+}
+
+/// Decompress hex-encoded compressed data
+fn Compress.decompress(data: String, algo: String = "zstd") -> String {
+    // native: decompress hex → plaintext
+}
+
+/// Detect data compressibility via Shannon entropy
+fn Compress.detect(data: String) -> CompressibilityResult {
+    // native: entropy analysis → recommendation
+}
+
+// ══════════════════════════════════════════════════════════════════
+// Phase 56: Network Transfer Protocol — QUIC-based transfer types
+// ══════════════════════════════════════════════════════════════════
+
+// ── Transfer Session ──
+
+struct TransferSession {
+    session_id: String,
+    root_hash: String,
+    total_size: i64,
+    chunk_count: i64,
+    chunk_hashes: []String,
+    status: String,
+    encrypt: bool,
+    recipient: String,
+    created_at: String,
+}
+
+struct TransferProgress {
+    bytes_transferred: i64,
+    bytes_total: i64,
+    percent: f64,
+    chunks_done: i64,
+    chunks_total: i64,
+    elapsed_ms: i64,
+    throughput_mbps: f64,
+    status: String,
+}
+
+/// Create a send session: BLAKE3 hash, chunk data, build Merkle tree
+fn TransferSession.send(data: String, recipient: String, encrypt: bool = true) -> TransferSession {
+    // native: create TransferManifest with BLAKE3 chunks + tree hash
+}
+
+/// Create a receive session from a manifest (JSON or TransferSession struct)
+fn TransferSession.receive(manifest: String) -> TransferSession {
+    // native: parse manifest, create receive session
+}
+
+/// Get transfer progress/status for a session
+fn TransferSession.status(session: TransferSession) -> TransferProgress {
+    // native: query session state → progress struct
+}
+
+// ── Transfer Stream (QUIC multi-stream) ──
+
+struct TransferStream {
+    stream_id: String,
+    session_id: String,
+    stream_type: String,
+    bytes_sent: i64,
+    open: bool,
+}
+
+/// Create a new stream for a session
+fn TransferStream.create(session_id: String, stream_type: String = "reliable") -> TransferStream {
+    // native: "reliable" (ordered) or "unreliable" (datagrams)
+}
+
+/// Write data to a stream (immutable update, returns new stream)
+fn TransferStream.write(stream: TransferStream, data: String) -> TransferStream {
+    // native: increment bytes_sent by data length
+}
+
+/// Close a stream
+fn TransferStream.close(stream: TransferStream) -> TransferStream {
+    // native: set open = false
+}
+
+// ── Erasure Coding (RaptorQ-simulated via BLAKE3) ──
+
+struct ErasureEncoded {
+    k: i64,
+    n: i64,
+    symbols: []String,
+    overhead: f64,
+    systematic: bool,
+    data_size: i64,
+}
+
+struct ErasureDecoded {
+    k: i64,
+    symbols_used: i64,
+    decoded: bool,
+    symbols: []String,
+}
+
+struct ErasureStatus {
+    k: i64,
+    n: i64,
+    received: i64,
+    decodable: bool,
+    deficit: i64,
+    recovery_percent: f64,
+}
+
+/// Encode data with erasure coding (simulated RaptorQ)
+fn ErasureCode.encode(data: String, overhead: f64 = 0.5) -> ErasureEncoded {
+    // native: split into k source symbols, generate n = ceil(k*(1+overhead)) symbols
+}
+
+/// Decode from received symbols (need >= k to succeed)
+fn ErasureCode.decode(symbols: []String, k: i64) -> Result<ErasureDecoded> {
+    // native: if len(symbols) >= k → Ok(decoded), else Err
+}
+
+/// Check erasure coding status (decodable, deficit, recovery percent)
+fn ErasureCode.status(encoded: ErasureEncoded, received: i64) -> ErasureStatus {
+    // native: compute decodability metrics
+}
+
+// ── Multi-Path Discovery ──
+
+struct NetworkPath {
+    name: String,
+    ip: String,
+    is_loopback: bool,
+    is_up: bool,
+    estimated_bandwidth_mbps: f64,
+}
+
+struct PathEstimate {
+    total_bandwidth_mbps: f64,
+    path_count: i64,
+    recommended_streams_per_path: i64,
+    total_recommended_streams: i64,
+}
+
+/// Discover local network interfaces
+fn NetworkPath.discover() -> []NetworkPath {
+    // native: enumerate interfaces, return array of NetworkPath
+}
+
+/// Estimate aggregate bandwidth across paths
+fn NetworkPath.estimate(paths: []NetworkPath) -> PathEstimate {
+    // native: sum bandwidths, recommend stream count
+}
+
+// ══════════════════════════════════════════════════════════════════
+// Phase 57: Multi-peer Swarm, DHT discovery, Transfer Manifest
+// ══════════════════════════════════════════════════════════════════
+
+// ── Peer ──
+
+struct Peer {
+    peer_id: String,
+    address: String,
+    port: i64,
+    connected: bool,
+    bandwidth_mbps: i64,
+    latency_ms: i64,
+    chunks_served: i64,
+}
+
+struct AnnounceResult {
+    peer_id: String,
+    root_hash: String,
+    announced: bool,
+    ttl_seconds: i64,
+}
+
+/// Create a peer descriptor
+fn Peer.create(address: String, port: i64) -> Peer {
+    // native: BLAKE3(address:port) as peer_id
+}
+
+/// Announce peer availability for a root hash
+fn Peer.announce(peer: Peer, root_hash: String) -> AnnounceResult {
+    // native: simulated DHT announce
+}
+
+// ── Swarm ──
+
+struct Swarm {
+    swarm_id: String,
+    root_hash: String,
+    peers: []Peer,
+    active_downloads: i64,
+    bytes_per_second: i64,
+}
+
+struct SwarmStatus {
+    peer_count: i64,
+    total_bandwidth_mbps: i64,
+    active: bool,
+    root_hash: String,
+}
+
+struct Assignment {
+    peer_id: String,
+    chunk_indices: []i64,
+}
+
+struct Schedule {
+    assignments: []Assignment,
+    strategy: String,
+}
+
+/// Create a new swarm for a given root hash
+fn Swarm.create(root_hash: String) -> Swarm {
+    // native: BLAKE3("swarm:"+root_hash) as swarm_id
+}
+
+/// Add a peer to a swarm (immutable update)
+fn Swarm.add_peer(swarm: Swarm, peer: Peer) -> Swarm {
+    // native: append peer, recalculate bandwidth
+}
+
+/// Remove a peer from a swarm by peer_id
+fn Swarm.remove_peer(swarm: Swarm, peer_id: String) -> Swarm {
+    // native: filter by peer_id, recalculate bandwidth
+}
+
+/// Get swarm status summary
+fn Swarm.status(swarm: Swarm) -> SwarmStatus {
+    // native: peer count, total bandwidth, active flag
+}
+
+/// Schedule chunk assignments across peers (round-robin)
+fn Swarm.schedule(swarm: Swarm, chunks_needed: []i64) -> Schedule {
+    // native: round-robin distribution
+}
+
+// ── DHT (simulated Kademlia) ──
+
+struct DhtNode {
+    node_id: String,
+    routing_table_size: i64,
+    stored_keys: i64,
+    address: String,
+    port: i64,
+}
+
+struct DhtAnnounce {
+    key: String,
+    stored: bool,
+    replicas: i64,
+    ttl_seconds: i64,
+}
+
+struct DhtLookup {
+    key: String,
+    found: bool,
+    value: String,
+    hops: i64,
+    latency_ms: i64,
+}
+
+/// Create a simulated Kademlia DHT node
+fn Dht.create(node_id: String) -> DhtNode {
+    // native: BLAKE3(node_id) as node_id
+}
+
+/// Store a key-value pair in the DHT
+fn Dht.announce(dht: DhtNode, key: String, value: String) -> DhtAnnounce {
+    // native: simulated DHT store
+}
+
+/// Look up a key in the DHT
+fn Dht.lookup(dht: DhtNode, key: String) -> DhtLookup {
+    // native: simulated DHT lookup
+}
+
+// ── Manifest URL / QR ──
+
+/// Encode a manifest JSON to a nixe:// transfer URL
+fn Manifest.to_url(manifest_json: String) -> String {
+    // native: base64url encode -> "nixe://transfer/{base64}"
+}
+
+/// Decode a nixe:// transfer URL back to manifest JSON
+fn Manifest.from_url(url: String) -> String {
+    // native: extract base64, decode -> JSON
+}
+
+/// Generate a text QR code representation for a manifest
+fn Manifest.to_qr(manifest_json: String) -> String {
+    // native: "QR[nixe://transfer/{short_hash}...] ({byte_count} bytes)"
+}
