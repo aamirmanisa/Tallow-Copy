@@ -311,6 +311,28 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Encrypt an entire directory with AES-256-GCM + Argon2id
+    EncryptDir {
+        #[arg()]
+        input: PathBuf,
+        #[arg()]
+        output: PathBuf,
+        /// Encryption password
+        #[arg(long)]
+        password: String,
+    },
+    /// Decrypt an entire directory
+    DecryptDir {
+        #[arg()]
+        input: PathBuf,
+        #[arg()]
+        output: PathBuf,
+        /// Decryption password
+        #[arg(long)]
+        password: String,
+    },
+    /// Discover peers on local network
+    Discover,
 }
 
 #[derive(Subcommand, Debug)]
@@ -560,6 +582,76 @@ fn real_main() -> anyhow::Result<()> {
             } else {
                 eprintln!("error: failed to scan directories");
                 std::process::exit(1);
+            }
+            return Ok(());
+        }
+        Command::EncryptDir { ref input, ref output, ref password } => {
+            use nixe::interp::Value;
+            let result = nixe::stdlib::transfer::dispatch("vault_encrypt_dir", vec![
+                Value::String(input.display().to_string()),
+                Value::String(output.display().to_string()),
+                Value::String(password.clone()),
+            ]);
+            match result {
+                Some(Ok(Value::Struct { fields, .. })) => {
+                    let files = fields.iter().find(|(k,_)| k == "files_encrypted").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let bytes = fields.iter().find(|(k,_)| k == "total_bytes").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let errs = fields.iter().find(|(k,_)| k == "errors").map(|(_,v)| v.as_string()).unwrap_or_else(|| "0".into());
+                    println!("encrypted {} files ({} bytes) -> {}", files, bytes, output.display());
+                    if errs != "0" { eprintln!("  warnings: {} errors", errs); }
+                }
+                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
+                None => { eprintln!("error: encrypt_dir dispatch failed"); std::process::exit(1); }
+                _ => {}
+            }
+            return Ok(());
+        }
+        Command::DecryptDir { ref input, ref output, ref password } => {
+            use nixe::interp::Value;
+            let result = nixe::stdlib::transfer::dispatch("vault_decrypt_dir", vec![
+                Value::String(input.display().to_string()),
+                Value::String(output.display().to_string()),
+                Value::String(password.clone()),
+            ]);
+            match result {
+                Some(Ok(Value::Struct { fields, .. })) => {
+                    let files = fields.iter().find(|(k,_)| k == "files_decrypted").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let bytes = fields.iter().find(|(k,_)| k == "total_bytes").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let errs = fields.iter().find(|(k,_)| k == "errors").map(|(_,v)| v.as_string()).unwrap_or_else(|| "0".into());
+                    println!("decrypted {} files ({} bytes) -> {}", files, bytes, output.display());
+                    if errs != "0" { eprintln!("  warnings: {} errors", errs); }
+                }
+                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
+                None => { eprintln!("error: decrypt_dir dispatch failed"); std::process::exit(1); }
+                _ => {}
+            }
+            return Ok(());
+        }
+        Command::Discover => {
+            use nixe::interp::Value;
+            println!("discovering peers on local network...");
+            let result = nixe::stdlib::transfer::dispatch("lan_discover", vec![]);
+            match result {
+                Some(Ok(Value::Array(peers))) => {
+                    if peers.is_empty() {
+                        println!("  no peers found");
+                    } else {
+                        for peer in &peers {
+                            if let Value::Struct { fields, .. } = peer {
+                                let ip = fields.iter().find(|(k,_)| k == "ip").map(|(_,v)| v.as_string()).unwrap_or_default();
+                                let host = fields.iter().find(|(k,_)| k == "hostname").map(|(_,v)| v.as_string()).unwrap_or_default();
+                                let port = fields.iter().find(|(k,_)| k == "port").map(|(_,v)| v.as_string()).unwrap_or_default();
+                                let is_self = fields.iter().find(|(k,_)| k == "self_node")
+                                    .and_then(|(_,v)| if let Value::Bool(b) = v { Some(*b) } else { None }).unwrap_or(false);
+                                let tag = if is_self { " (self)" } else { "" };
+                                println!("  {}:{} [{}]{}", ip, port, host, tag);
+                            }
+                        }
+                    }
+                    println!("\nfound {} peer(s)", peers.len());
+                }
+                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
+                _ => { println!("  no peers found"); }
             }
             return Ok(());
         }

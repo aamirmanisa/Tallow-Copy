@@ -1419,6 +1419,14 @@ impl Interpreter {
                     "Swarm" => Ok(Value::String("__module_Swarm__".to_string())),
                     "Dht" => Ok(Value::String("__module_Dht__".to_string())),
                     "Manifest" => Ok(Value::String("__module_Manifest__".to_string())),
+                    // Phase 58: Progress, Checkpoint, Bandwidth, LAN, DirVault sentinels
+                    "ProgressTracker" => Ok(Value::String("__module_ProgressTracker__".to_string())),
+                    "Checkpoint" => Ok(Value::String("__module_Checkpoint__".to_string())),
+                    "BandwidthLimit" => Ok(Value::String("__module_BandwidthLimit__".to_string())),
+                    "LanDiscovery" => Ok(Value::String("__module_LanDiscovery__".to_string())),
+                    "FileVaultDir" => Ok(Value::String("__module_FileVaultDir__".to_string())),
+                    "Mmap" => Ok(Value::String("__module_Mmap__".to_string())),
+                    "Lz4" => Ok(Value::String("__module_Lz4__".to_string())),
                     // Phase 42: Container & Cloud Security sentinels
                     "IacScanner" => Ok(Value::String("__module_IacScanner__".to_string())),
                     "CloudPolicy" => Ok(Value::String("__module_CloudPolicy__".to_string())),
@@ -5691,6 +5699,19 @@ impl Interpreter {
                 return call_transfer_sentinel(name, positional);
             }
             // ── End Phase 56 sentinels ──
+
+            // ── Phase 58: NixeTransfer Real sentinels ──
+            "ProgressTracker.create" | "ProgressTracker.update"
+            | "Checkpoint.save" | "Checkpoint.load" | "Checkpoint.delete"
+            | "BandwidthLimit.create" | "BandwidthLimit.throttle"
+            | "LanDiscovery.discover"
+            | "FileCopy.copy_metadata"
+            | "FileVault.encrypt_dir" | "FileVault.decrypt_dir"
+            | "Mmap.read"
+            | "Lz4.compress" | "Lz4.decompress" => {
+                return call_transfer_sentinel(name, positional);
+            }
+            // ── End Phase 58 sentinels ──
 
             // ── log.* methods ── privacy-aware structured logging
             "log.info" | "log.debug" | "log.warn" | "log.error" | "log.fatal" => {
@@ -17163,6 +17184,22 @@ fn call_transfer_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, R
         "ErasureCode.status" => { match crate::stdlib::transfer::dispatch("erasure_status", positional) { Some(Ok(v)) => Ok(v), Some(Err(e)) => Err(RuntimeError::Error(e)), None => Err(RuntimeError::Error("ErasureCode.status: dispatch failed".into())) } }
         "NetworkPath.discover" => { match crate::stdlib::transfer::dispatch("paths_discover", positional) { Some(Ok(v)) => Ok(v), Some(Err(e)) => Err(RuntimeError::Error(e)), None => Err(RuntimeError::Error("NetworkPath.discover: dispatch failed".into())) } }
         "NetworkPath.estimate" => { match crate::stdlib::transfer::dispatch("paths_estimate", positional) { Some(Ok(v)) => Ok(v), Some(Err(e)) => Err(RuntimeError::Error(e)), None => Err(RuntimeError::Error("NetworkPath.estimate: dispatch failed".into())) } }
+
+        // Phase 58: Real transfer — progress, checkpoints, bandwidth, dir encryption
+        "ProgressTracker.create" => { match crate::stdlib::transfer::dispatch("progress_create", positional) { Some(Ok(v)) => Ok(v), Some(Err(e)) => Err(RuntimeError::Error(e)), None => Err(RuntimeError::Error("ProgressTracker.create: dispatch failed".into())) } }
+        "ProgressTracker.update" => { match crate::stdlib::transfer::dispatch("progress_update", positional) { Some(Ok(v)) => Ok(v), Some(Err(e)) => Err(RuntimeError::Error(e)), None => Err(RuntimeError::Error("ProgressTracker.update: dispatch failed".into())) } }
+        "Checkpoint.save" => { match crate::stdlib::transfer::dispatch("checkpoint_save", positional) { Some(Ok(v)) => Ok(v), Some(Err(e)) => Err(RuntimeError::Error(e)), None => Err(RuntimeError::Error("Checkpoint.save: dispatch failed".into())) } }
+        "Checkpoint.load" => { match crate::stdlib::transfer::dispatch("checkpoint_load", positional) { Some(Ok(v)) => Ok(v), Some(Err(e)) => Err(RuntimeError::Error(e)), None => Err(RuntimeError::Error("Checkpoint.load: dispatch failed".into())) } }
+        "Checkpoint.delete" => { match crate::stdlib::transfer::dispatch("checkpoint_delete", positional) { Some(Ok(v)) => Ok(v), Some(Err(e)) => Err(RuntimeError::Error(e)), None => Err(RuntimeError::Error("Checkpoint.delete: dispatch failed".into())) } }
+        "BandwidthLimit.create" => { match crate::stdlib::transfer::dispatch("bandwidth_limit", positional) { Some(Ok(v)) => Ok(v), Some(Err(e)) => Err(RuntimeError::Error(e)), None => Err(RuntimeError::Error("BandwidthLimit.create: dispatch failed".into())) } }
+        "BandwidthLimit.throttle" => { match crate::stdlib::transfer::dispatch("bandwidth_throttle", positional) { Some(Ok(v)) => Ok(v), Some(Err(e)) => Err(RuntimeError::Error(e)), None => Err(RuntimeError::Error("BandwidthLimit.throttle: dispatch failed".into())) } }
+        "LanDiscovery.discover" => { match crate::stdlib::transfer::dispatch("lan_discover", positional) { Some(Ok(v)) => Ok(v), Some(Err(e)) => Err(RuntimeError::Error(e)), None => Err(RuntimeError::Error("LanDiscovery.discover: dispatch failed".into())) } }
+        "FileCopy.copy_metadata" => { match crate::stdlib::transfer::dispatch("copy_with_metadata", positional) { Some(Ok(v)) => Ok(v), Some(Err(e)) => Err(RuntimeError::Error(e)), None => Err(RuntimeError::Error("FileCopy.copy_metadata: dispatch failed".into())) } }
+        "FileVault.encrypt_dir" => { match crate::stdlib::transfer::dispatch("vault_encrypt_dir", positional) { Some(Ok(v)) => Ok(v), Some(Err(e)) => Err(RuntimeError::Error(e)), None => Err(RuntimeError::Error("FileVault.encrypt_dir: dispatch failed".into())) } }
+        "FileVault.decrypt_dir" => { match crate::stdlib::transfer::dispatch("vault_decrypt_dir", positional) { Some(Ok(v)) => Ok(v), Some(Err(e)) => Err(RuntimeError::Error(e)), None => Err(RuntimeError::Error("FileVault.decrypt_dir: dispatch failed".into())) } }
+        "Mmap.read" => { match crate::stdlib::transfer::dispatch("mmap_read", positional) { Some(Ok(v)) => Ok(v), Some(Err(e)) => Err(RuntimeError::Error(e)), None => Err(RuntimeError::Error("Mmap.read: dispatch failed".into())) } }
+        "Lz4.compress" => { match crate::stdlib::transfer::dispatch("lz4_compress", positional) { Some(Ok(v)) => Ok(v), Some(Err(e)) => Err(RuntimeError::Error(e)), None => Err(RuntimeError::Error("Lz4.compress: dispatch failed".into())) } }
+        "Lz4.decompress" => { match crate::stdlib::transfer::dispatch("lz4_decompress", positional) { Some(Ok(v)) => Ok(v), Some(Err(e)) => Err(RuntimeError::Error(e)), None => Err(RuntimeError::Error("Lz4.decompress: dispatch failed".into())) } }
 
         _ => Err(RuntimeError::Error(format!(
             "unknown transfer sentinel: {}",
@@ -38864,16 +38901,18 @@ fn main() {
     let encoded = ErasureCode.encode("test erasure data", 0.5)
     print(encoded.k)
     print(encoded.systematic)
-    let status = ErasureCode.status(encoded, 1)
+    print(encoded.codec)
+    let status = ErasureCode.status(encoded, 10)
     print(status.decodable)
     let decoded = ErasureCode.decode(encoded)
     print(type_of(decoded))
 }
 "#);
-        assert_eq!(output[0], "1");
+        assert_eq!(output[0], "10"); // real reed-solomon-simd: 10 data shards
         assert_eq!(output[1], "true");
-        assert_eq!(output[2], "true");
-        assert_eq!(output[3], "Ok");
+        assert_eq!(output[2], "reed-solomon-simd");
+        assert_eq!(output[3], "true"); // 10 received >= 10 needed
+        assert_eq!(output[4], "Ok");
     }
 
 
@@ -38944,6 +38983,87 @@ fn main() {
         assert!(output[0].starts_with("nixe://transfer/"), "URL prefix: {}", output[0]);
         assert_eq!(output[1], "hello-manifest");
         assert!(output[2].starts_with("QR[nixe://transfer/"), "QR prefix: {}", output[2]);
+    }
+
+    // ── Phase 58: NixeTransfer Real tests ──
+
+    #[test]
+    fn test_phase58_progress_tracker() {
+        let (_, output) = run(r#"
+fn main() {
+    let tracker = ProgressTracker.create(1000, "upload")
+    print(tracker.total)
+    print(tracker.label)
+    print(tracker.percent)
+    let updated = ProgressTracker.update(tracker, 250)
+    print(updated.current)
+    print(updated.percent)
+}
+"#);
+        assert_eq!(output[0], "1000");
+        assert_eq!(output[1], "upload");
+        assert_eq!(output[2], "0");
+        assert_eq!(output[3], "250");
+        assert_eq!(output[4], "25");
+    }
+
+    #[test]
+    fn test_phase58_bandwidth_limit() {
+        let (_, output) = run(r#"
+fn main() {
+    let limit = BandwidthLimit.create(100.0)
+    print(limit.limit_mbps)
+    print(limit.bytes_per_sec)
+    print(limit.active)
+}
+"#);
+        assert_eq!(output[0], "100");
+        assert_eq!(output[1], "12500000");
+        assert_eq!(output[2], "true");
+    }
+
+    #[test]
+    fn test_phase58_lan_discover() {
+        let (_, output) = run(r#"
+fn main() {
+    let peers = LanDiscovery.discover()
+    print(type_of(peers))
+    print(peers.len >= 1)
+}
+"#);
+        assert_eq!(output[0], "Array");
+        assert_eq!(output[1], "true");
+    }
+
+    #[test]
+    fn test_phase58_lz4_roundtrip() {
+        let (_, output) = run(r#"
+fn main() {
+    let compressed = Lz4.compress("hello from nixe transfer lz4")
+    print(compressed.algo)
+    let original = Lz4.decompress(compressed.data)
+    print(original)
+}
+"#);
+        assert_eq!(output[0], "lz4");
+        assert_eq!(output[1], "hello from nixe transfer lz4");
+    }
+
+    #[test]
+    fn test_phase58_erasure_real_codec() {
+        let (_, output) = run(r#"
+fn main() {
+    let encoded = ErasureCode.encode("real erasure coding test data with reed-solomon-simd", 0.5)
+    print(encoded.codec)
+    print(encoded.systematic)
+    let k = encoded.k
+    let n = encoded.n
+    print(n > k)
+}
+"#);
+        assert_eq!(output[0], "reed-solomon-simd");
+        assert_eq!(output[1], "true");
+        assert_eq!(output[2], "true");
     }
 
 }

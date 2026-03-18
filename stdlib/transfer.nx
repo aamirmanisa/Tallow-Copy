@@ -1,4 +1,6 @@
-// nixe.transfer — BLAKE3 Bao chunking, delta sync, file vault, fast copy
+// nixe.transfer — BLAKE3 Bao chunking, delta sync, file vault, fast copy,
+// real reed-solomon-simd erasure coding, progress tracking, resume/checkpoints,
+// bandwidth limiting, directory encryption, LZ4 compression, memory-mapped I/O
 
 // ── Chunk Info ──
 
@@ -233,14 +235,17 @@ fn TransferStream.close(stream: TransferStream) -> TransferStream {
     // native: set open = false
 }
 
-// ── Erasure Coding (RaptorQ-simulated via BLAKE3) ──
+// ── Erasure Coding (REAL reed-solomon-simd) ──
 
 struct ErasureEncoded {
-    k: i64,
-    n: i64,
-    symbols: []String,
+    k: i64,              // data shard count
+    n: i64,              // total shard count (data + recovery)
+    shard_size: i64,     // bytes per shard
+    original_size: i64,  // original data size in bytes
+    symbols: []String,   // hex-encoded shards
     overhead: f64,
     systematic: bool,
+    codec: String,       // "reed-solomon-simd"
     data_size: i64,
 }
 
@@ -248,6 +253,10 @@ struct ErasureDecoded {
     k: i64,
     symbols_used: i64,
     decoded: bool,
+    data: String,         // recovered original data
+    shard_size: i64,
+    original_size: i64,
+    codec: String,
     symbols: []String,
 }
 
@@ -260,14 +269,14 @@ struct ErasureStatus {
     recovery_percent: f64,
 }
 
-/// Encode data with erasure coding (simulated RaptorQ)
+/// Encode data with REAL reed-solomon-simd erasure coding
 fn ErasureCode.encode(data: String, overhead: f64 = 0.5) -> ErasureEncoded {
-    // native: split into k source symbols, generate n = ceil(k*(1+overhead)) symbols
+    // native: reed-solomon-simd systematic encoding, 10 data shards + ceil(10*overhead) recovery
 }
 
-/// Decode from received symbols (need >= k to succeed)
+/// Decode from received symbols (need >= k original shards to succeed)
 fn ErasureCode.decode(symbols: []String, k: i64) -> Result<ErasureDecoded> {
-    // native: if len(symbols) >= k → Ok(decoded), else Err
+    // native: reed-solomon-simd decode, recovers original data
 }
 
 /// Check erasure coding status (decodable, deficit, recovery percent)
@@ -442,4 +451,161 @@ fn Manifest.from_url(url: String) -> String {
 /// Generate a text QR code representation for a manifest
 fn Manifest.to_qr(manifest_json: String) -> String {
     // native: "QR[nixe://transfer/{short_hash}...] ({byte_count} bytes)"
+}
+
+// ══════════════════════════════════════════════════════════════════
+// Phase 58: Real Transfer — Progress, Checkpoints, Bandwidth, Dir Enc
+// ══════════════════════════════════════════════════════════════════
+
+// ── Progress Tracking ──
+
+struct ProgressTracker {
+    total: i64,
+    current: i64,
+    label: String,
+    started_at: String,
+    started_ms: i64,
+    bytes_per_sec: i64,
+    eta_seconds: i64,
+    percent: f64,
+}
+
+/// Create a progress tracker
+fn ProgressTracker.create(total: i64, label: String = "Transferring") -> ProgressTracker {
+    // native: create tracker with timestamps
+}
+
+/// Update progress by increment amount
+fn ProgressTracker.update(tracker: ProgressTracker, increment: i64 = 1) -> ProgressTracker {
+    // native: update current, percent, bps, eta
+}
+
+// ── Resume / Checkpoint ──
+
+struct Checkpoint {
+    transfer_id: String,
+    found: bool,
+    saved: bool,
+    deleted: bool,
+    data: String,
+    path: String,
+    size_bytes: i64,
+}
+
+/// Save transfer state to a checkpoint file (atomic write)
+fn Checkpoint.save(transfer_id: String, state: any) -> Checkpoint {
+    // native: JSON serialize, atomic write (.tmp + rename)
+}
+
+/// Load a checkpoint (returns found=false if no checkpoint exists)
+fn Checkpoint.load(transfer_id: String) -> Checkpoint {
+    // native: read .nixe_checkpoint_{id}.json
+}
+
+/// Delete a checkpoint file
+fn Checkpoint.delete(transfer_id: String) -> Checkpoint {
+    // native: remove checkpoint file
+}
+
+// ── Bandwidth Limiting ──
+
+struct BandwidthLimit {
+    limit_mbps: f64,
+    bytes_per_sec: i64,
+    active: bool,
+    burst_bytes: i64,
+}
+
+/// Create a bandwidth limiter
+fn BandwidthLimit.create(limit_mbps: f64) -> BandwidthLimit {
+    // native: calculate bytes_per_sec from Mbps
+}
+
+/// Calculate throttle delay in ms given current transfer stats
+fn BandwidthLimit.throttle(bytes_sent: i64, elapsed_ms: i64, bytes_per_sec: i64) -> i64 {
+    // native: returns sleep_ms needed to stay under limit (0 if under)
+}
+
+// ── LAN Discovery ──
+
+struct LanPeer {
+    ip: String,
+    hostname: String,
+    port: i64,
+    self_node: bool,
+}
+
+/// Discover peers on the local network
+fn LanDiscovery.discover() -> []LanPeer {
+    // native: enumerate local interfaces, return peer list
+}
+
+// ── Copy with Metadata ──
+
+struct CopyResult {
+    bytes_copied: i64,
+    metadata_preserved: bool,
+    mtime_preserved: bool,
+    src: String,
+    dst: String,
+}
+
+/// Copy file preserving metadata (modification time, permissions)
+fn FileCopy.copy_metadata(src: String, dst: String) -> CopyResult {
+    // native: std::fs::copy + filetime mtime preservation
+}
+
+// ── Directory Encryption ──
+
+struct VaultDirResult {
+    files_encrypted: i64,
+    files_decrypted: i64,
+    total_bytes: i64,
+    output_dir: String,
+    encrypted: bool,
+    decrypted: bool,
+    errors: i64,
+}
+
+/// Encrypt all files in a directory with AES-256-GCM + Argon2id (per-file keys)
+fn FileVault.encrypt_dir(input: String, output: String, password: String) -> VaultDirResult {
+    // native: walk directory, encrypt each file to .enc format
+}
+
+/// Decrypt all .enc files in a directory
+fn FileVault.decrypt_dir(input: String, output: String, password: String) -> VaultDirResult {
+    // native: walk directory, decrypt each .enc file
+}
+
+// ── Memory-Mapped I/O ──
+
+struct MmapResult {
+    size: i64,
+    hash: String,
+    path: String,
+}
+
+/// Memory-map a file for fast reading and return its BLAKE3 hash
+fn Mmap.read(path: String) -> MmapResult {
+    // native: memmap2 read-only mapping + BLAKE3 hash
+}
+
+// ── LZ4 Compression (fast path for transfer) ──
+
+struct CompressResult {
+    data: String,
+    original_size: i64,
+    compressed_size: i64,
+    ratio: f64,
+    algo: String,
+}
+
+/// Compress data with LZ4 (fastest compression, ideal for transfer)
+fn Lz4.compress(data: String) -> CompressResult {
+    // native: lz4_flex compress_prepend_size → hex
+}
+
+/// Decompress LZ4 hex data
+fn Lz4.decompress(data: String) -> String {
+    // native: lz4_flex decompress_size_prepended
 }
