@@ -1438,6 +1438,14 @@ impl Interpreter {
                     "ParallelConfig" => Ok(Value::String("__module_ParallelConfig__".to_string())),
                     "BandwidthConfig" => Ok(Value::String("__module_BandwidthConfig__".to_string())),
                     "WatchSession" => Ok(Value::String("__module_WatchSession__".to_string())),
+                    // Phase 62: Signed manifests, audit log, expiring transfers, retention, file validation, crypto config
+                    "SignedManifest" => Ok(Value::String("__module_SignedManifest__".to_string())),
+                    "TransferReceipt" => Ok(Value::String("__module_TransferReceipt__".to_string())),
+                    "AuditLog" => Ok(Value::String("__module_AuditLog__".to_string())),
+                    "ExpiringTransfer" => Ok(Value::String("__module_ExpiringTransfer__".to_string())),
+                    "RetentionPolicy" => Ok(Value::String("__module_RetentionPolicy__".to_string())),
+                    "FileValidator" => Ok(Value::String("__module_FileValidator__".to_string())),
+                    "CryptoConfig" => Ok(Value::String("__module_CryptoConfig__".to_string())),
                     // Phase 42: Container & Cloud Security sentinels
                     "IacScanner" => Ok(Value::String("__module_IacScanner__".to_string())),
                     "CloudPolicy" => Ok(Value::String("__module_CloudPolicy__".to_string())),
@@ -5749,6 +5757,29 @@ impl Interpreter {
                 return call_phase61_sentinel(name, positional);
             }
             // ── End Phase 61 sentinels ──
+
+            // ── Phase 62: Signed manifests, audit log, expiring transfers, retention, file validation, crypto config ──
+            "SignedManifest.create" | "SignedManifest.verify"
+            | "TransferReceipt.create"
+            | "AuditLog.log" | "AuditLog.verify" | "AuditLog.export" | "AuditLog.save"
+            | "ExpiringTransfer.create" | "ExpiringTransfer.check"
+            | "RetentionPolicy.create" | "RetentionPolicy.apply"
+            | "FileValidator.validate" | "FileValidator.allowlist"
+            | "CryptoConfig.get" => {
+                return call_phase62_sentinel(name, positional);
+            }
+            // ── End Phase 62 sentinels ──
+
+            // ── Phase 63: mTLS, key rotation, RBAC, webhooks, scheduling, AV scanning ──
+            "MtlsAuth.config"
+            | "KeyRotation.schedule" | "KeyRotation.check_rotation" | "KeyRotation.rotate"
+            | "Rbac.create_user" | "Rbac.check"
+            | "Webhook.config" | "Webhook.fire"
+            | "TransferSchedule.create" | "TransferSchedule.check"
+            | "AvScanner.scan" | "AvScanner.yara" => {
+                return call_phase63_sentinel(name, positional);
+            }
+            // ── End Phase 63 sentinels ──
 
             // ── log.* methods ── privacy-aware structured logging
             "log.info" | "log.debug" | "log.warn" | "log.error" | "log.fatal" => {
@@ -17295,6 +17326,59 @@ fn call_phase61_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, Ru
         _ => return Err(RuntimeError::Error(format!("unknown Phase 61 method: {name}"))),
     };
     match crate::stdlib::transfer_net::dispatch(dispatch_fn, positional) {
+        Some(Ok(v)) => Ok(v),
+        Some(Err(e)) => Err(RuntimeError::Error(e)),
+        None => Err(RuntimeError::Error(format!("{name}: dispatch failed"))),
+    }
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// ── Phase 62: Signed manifests, audit log, expiring transfers, retention,
+//    file validation, crypto config sentinels
+// ══════════════════════════════════════════════════════════════════════════════
+
+fn call_phase62_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, RuntimeError> {
+    let dispatch_fn = match name {
+        "SignedManifest.create" => "signed_manifest",
+        "SignedManifest.verify" => "verify_manifest",
+        "TransferReceipt.create" => "transfer_receipt",
+        "AuditLog.log" => "audit_log",
+        "AuditLog.verify" => "audit_verify",
+        "AuditLog.export" => "audit_export",
+        "AuditLog.save" => "audit_save",
+        "ExpiringTransfer.create" => "transfer_expire",
+        "ExpiringTransfer.check" => "transfer_check_expiry",
+        "RetentionPolicy.create" => "retention_policy",
+        "RetentionPolicy.apply" => "retention_apply",
+        "FileValidator.validate" => "validate_file_type",
+        "FileValidator.allowlist" => "validate_allowlist",
+        "CryptoConfig.get" => "crypto_config",
+        _ => return Err(RuntimeError::Error(format!("unknown Phase 62 method: {name}"))),
+    };
+    match crate::stdlib::transfer::dispatch(dispatch_fn, positional) {
+        Some(Ok(v)) => Ok(v),
+        Some(Err(e)) => Err(RuntimeError::Error(e)),
+        None => Err(RuntimeError::Error(format!("{name}: dispatch failed"))),
+    }
+}
+
+fn call_phase63_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, RuntimeError> {
+    let dispatch_fn = match name {
+        "MtlsAuth.config" => "mtls_config",
+        "KeyRotation.schedule" => "key_rotation_schedule",
+        "KeyRotation.check_rotation" => "key_rotation_check",
+        "KeyRotation.rotate" => "key_rotate",
+        "Rbac.create_user" => "rbac_create_user",
+        "Rbac.check" => "rbac_check",
+        "Webhook.config" => "webhook_config",
+        "Webhook.fire" => "webhook_fire",
+        "TransferSchedule.create" => "schedule_create",
+        "TransferSchedule.check" => "schedule_check",
+        "AvScanner.scan" => "av_scan",
+        "AvScanner.yara" => "yara_scan",
+        _ => return Err(RuntimeError::Error(format!("unknown Phase 63 method: {name}"))),
+    };
+    match crate::stdlib::transfer::dispatch(dispatch_fn, positional) {
         Some(Ok(v)) => Ok(v),
         Some(Err(e)) => Err(RuntimeError::Error(e)),
         None => Err(RuntimeError::Error(format!("{name}: dispatch failed"))),
@@ -39157,6 +39241,161 @@ fn main() {
         assert_eq!(output[0], "reed-solomon-simd");
         assert_eq!(output[1], "true");
         assert_eq!(output[2], "true");
+    }
+
+    // ══════════════════════════════════════════════════════════════════
+    // Phase 62: Signed manifests, audit log, expiring transfers,
+    //           retention, file validation, crypto config sentinels
+    // ══════════════════════════════════════════════════════════════════
+
+    #[test]
+    fn test_phase62_signed_manifest() {
+        let (_, output) = run(r#"
+fn main() {
+    let manifest = SignedManifest.create("[\"file.txt\"]", "alice")
+    print(manifest.signed)
+    print(manifest.sender)
+    print(manifest.signature.len == 64)
+    let verify = SignedManifest.verify(manifest.manifest, manifest.signature, "alice")
+    print(verify.valid)
+    print(verify.signature_match)
+}
+"#);
+        assert_eq!(output[0], "true");
+        assert_eq!(output[1], "alice");
+        assert_eq!(output[2], "true");
+        assert_eq!(output[3], "true");
+        assert_eq!(output[4], "true");
+    }
+
+    #[test]
+    fn test_phase62_transfer_receipt() {
+        let (_, output) = run(r#"
+fn main() {
+    let receipt = TransferReceipt.create("abc123", "bob")
+    print(receipt.file_hash)
+    print(receipt.receiver)
+    print(receipt.non_repudiation)
+    print(receipt.receipt_hash.len == 64)
+}
+"#);
+        assert_eq!(output[0], "abc123");
+        assert_eq!(output[1], "bob");
+        assert_eq!(output[2], "true");
+        assert_eq!(output[3], "true");
+    }
+
+    #[test]
+    fn test_phase62_audit_log() {
+        let (_, output) = run(r#"
+fn main() {
+    let e1 = AuditLog.log("upload", "test.txt")
+    print(e1.action)
+    print(e1.details)
+    print(e1.entry_hash.len == 64)
+    let verify = AuditLog.verify()
+    print(verify.valid)
+    print(verify.chain_intact)
+}
+"#);
+        assert_eq!(output[0], "upload");
+        assert_eq!(output[1], "test.txt");
+        assert_eq!(output[2], "true");
+        assert_eq!(output[3], "true");
+        assert_eq!(output[4], "true");
+    }
+
+    #[test]
+    fn test_phase62_expiring_transfer() {
+        let (_, output) = run(r#"
+fn main() {
+    let token = ExpiringTransfer.create("tx-100", 5, 24)
+    print(token.transfer_id)
+    print(token.max_downloads)
+    print(token.downloads_remaining)
+    print(token.expired)
+    let check = ExpiringTransfer.check(token)
+    print(check.expired)
+    print(check.time_expired)
+    print(check.downloads_exhausted)
+}
+"#);
+        assert_eq!(output[0], "tx-100");
+        assert_eq!(output[1], "5");
+        assert_eq!(output[2], "5");
+        assert_eq!(output[3], "false");
+        assert_eq!(output[4], "false");
+        assert_eq!(output[5], "false");
+        assert_eq!(output[6], "false");
+    }
+
+    #[test]
+    fn test_phase62_retention_policy() {
+        let (_, output) = run(r#"
+fn main() {
+    let policy = RetentionPolicy.create(90, "gdpr")
+    print(policy.name)
+    print(policy.retain_days)
+    print(policy.auto_delete)
+    print(policy.legal_hold)
+}
+"#);
+        assert_eq!(output[0], "gdpr");
+        assert_eq!(output[1], "90");
+        assert_eq!(output[2], "true");
+        assert_eq!(output[3], "false");
+    }
+
+    #[test]
+    fn test_phase62_crypto_config() {
+        let (_, output) = run(r#"
+fn main() {
+    let cfg = CryptoConfig.get("cnsa2")
+    print(cfg.key_exchange)
+    print(cfg.signature)
+    print(cfg.hash)
+    print(cfg.cnsa2_compliant)
+    print(cfg.post_quantum)
+    let std = CryptoConfig.get("standard")
+    print(std.key_exchange)
+    print(std.hash)
+    print(std.cnsa2_compliant)
+}
+"#);
+        assert_eq!(output[0], "ML-KEM-1024");
+        assert_eq!(output[1], "ML-DSA-87");
+        assert_eq!(output[2], "SHA-384");
+        assert_eq!(output[3], "true");
+        assert_eq!(output[4], "true");
+        assert_eq!(output[5], "ML-KEM-768");
+        assert_eq!(output[6], "BLAKE3");
+        assert_eq!(output[7], "false");
+    }
+
+    #[test]
+    fn test_phase62_file_validator() {
+        let dir = tempfile::TempDir::new().unwrap();
+        // Create a PNG file with magic bytes
+        let png_path = dir.path().join("test.png");
+        let mut png_data = vec![0x89u8, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        png_data.extend_from_slice(&[0u8; 100]);
+        std::fs::write(&png_path, &png_data).unwrap();
+        let png_str = png_path.to_string_lossy().to_string().replace('\\', "/");
+
+        let src = format!(r#"
+fn main() {{
+    let v = FileValidator.validate("{png_str}")
+    print(v.detected_type)
+    print(v.mime)
+    print(v.safe)
+    print(v.executable)
+}}
+"#);
+        let (_, output) = run(&src);
+        assert_eq!(output[0], "png");
+        assert_eq!(output[1], "image/png");
+        assert_eq!(output[2], "true");
+        assert_eq!(output[3], "false");
     }
 
 }

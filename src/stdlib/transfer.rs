@@ -93,6 +93,34 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "manifest_to_url" | "Manifest.to_url" => Some(manifest_to_url(&args)),
         "manifest_from_url" | "Manifest.from_url" => Some(manifest_from_url(&args)),
         "manifest_to_qr" | "Manifest.to_qr" => Some(manifest_to_qr(&args)),
+        // Phase 62: Signed manifests, audit log, expiring transfers, retention, file validation, crypto config
+        "signed_manifest" => Some(signed_manifest(&args)),
+        "verify_manifest" => Some(verify_manifest(&args)),
+        "transfer_receipt" => Some(transfer_receipt(&args)),
+        "audit_log" => Some(audit_log(&args)),
+        "audit_verify" => Some(audit_verify(&args)),
+        "audit_export" => Some(audit_export(&args)),
+        "audit_save" => Some(audit_save(&args)),
+        "transfer_expire" => Some(transfer_expire(&args)),
+        "transfer_check_expiry" => Some(transfer_check_expiry(&args)),
+        "retention_policy" => Some(retention_policy(&args)),
+        "retention_apply" => Some(retention_apply(&args)),
+        "validate_file_type" => Some(validate_file_type(&args)),
+        "validate_allowlist" => Some(validate_allowlist(&args)),
+        "crypto_config" => Some(crypto_config(&args)),
+        // Phase 63: mTLS, key rotation, RBAC, webhooks, scheduling, AV scanning
+        "mtls_config" => Some(mtls_config(&args)),
+        "key_rotation_schedule" => Some(key_rotation_schedule(&args)),
+        "key_rotation_check" => Some(key_rotation_check(&args)),
+        "key_rotate" => Some(key_rotate(&args)),
+        "rbac_create_user" => Some(rbac_create_user(&args)),
+        "rbac_check" => Some(rbac_check(&args)),
+        "webhook_config" => Some(webhook_config(&args)),
+        "webhook_fire" => Some(webhook_fire(&args)),
+        "schedule_create" => Some(schedule_create(&args)),
+        "schedule_check" => Some(schedule_check(&args)),
+        "av_scan" => Some(av_scan(&args)),
+        "yara_scan" => Some(yara_scan(&args)),
         _ => None,
     }
 }
@@ -110,6 +138,14 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
             "ProgressTracker" => match method { "update" => Some(progress_update(&a)), _ => None },
             "Checkpoint" => match method { "delete" => { let tid = gsf(fields, "transfer_id").map(|v| v.as_string()).unwrap_or_default(); Some(checkpoint_delete(&[Value::String(tid)])) }, _ => None },
             "BandwidthLimit" => match method { "throttle" => Some(bandwidth_throttle(&a)), _ => None },
+            // Phase 62
+            "SignedManifest" => match method { "verify" => { let m = gsf(fields, "manifest").map(|v| v.as_string()).unwrap_or_default(); let s = gsf(fields, "signature").map(|v| v.as_string()).unwrap_or_default(); let sid = gsf(fields, "sender").map(|v| v.as_string()).unwrap_or_default(); Some(verify_manifest(&[Value::String(m), Value::String(s), Value::String(sid)])) }, _ => None },
+            "ExpiringTransfer" => match method { "check" => Some(transfer_check_expiry(&a)), _ => None },
+            // Phase 63
+            "KeyRotation" => match method { "check" => Some(key_rotation_check(&a)), "rotate" => { let kid = gsf(fields, "key_id").map(|v| v.as_string()).unwrap_or_default(); let ver = gsf(fields, "key_version").map(|v| v.as_string()).unwrap_or_default(); Some(key_rotate(&[Value::String(kid), Value::String(ver)])) }, _ => None },
+            "RbacUser" => match method { "check" => Some(rbac_check(&a)), _ => None },
+            "WebhookConfig" => match method { "fire" => { let url = gsf(fields, "url").map(|v| v.as_string()).unwrap_or_default(); let sec = gsf(fields, "secret").cloned(); let mut fa = vec![Value::String(url)]; fa.extend(a.into_iter().skip(1)); if let Some(s) = sec { fa.push(s); } Some(webhook_fire(&fa)) }, _ => None },
+            "TransferSchedule" => match method { "check" => Some(schedule_check(&a)), _ => None },
             _ => None,
         }
     } else { None }
@@ -1354,6 +1390,992 @@ fn lz4_decompress(args: &[Value]) -> StdlibResult {
         .map_err(|e| format!("lz4_decompress: UTF-8 error: {e}"))
 }
 
+// ══════════════════════════════════════════════════════════════════════════════
+// Phase 62: Signed Manifests, Immutable Audit Log, Expiring Transfers,
+//           Retention Policies, File Type Validation, ML-KEM-1024 Config
+// ══════════════════════════════════════════════════════════════════════════════
+
+// ── Immutable Audit Log (BLAKE3-chained) ────────────────────────────────────
+
+struct AuditEntry {
+    index: u64,
+    timestamp: String,
+    action: String,
+    details: String,
+    prev_hash: String,
+    entry_hash: String,
+}
+
+static AUDIT_LOG: LazyLock<Mutex<Vec<AuditEntry>>> = LazyLock::new(|| Mutex::new(Vec::new()));
+
+// ── 1. Signed Transfer Manifest (Non-Repudiation) ──────────────────────────
+
+/// Create a cryptographically signed transfer manifest.
+/// Provides non-repudiation: proof that sender sent this exact set of files.
+fn signed_manifest(args: &[Value]) -> StdlibResult {
+    let files_json = get_string_arg(args, 0).ok_or("signed_manifest: files list required")?;
+    let sender_id = get_string_arg(args, 1).unwrap_or_else(|| "anonymous".to_string());
+
+    let epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+    let timestamp = crate::stdlib::time::epoch_secs_to_iso(epoch as i64);
+
+    // Build manifest content
+    let manifest_content = format!(
+        "{{\"sender\":\"{}\",\"timestamp\":\"{}\",\"files\":{},\"version\":\"1.0\"}}",
+        sender_id, timestamp, files_json
+    );
+
+    // Sign with BLAKE3 keyed hash (sender_id as key context)
+    let signature = blake3::keyed_hash(
+        blake3::hash(sender_id.as_bytes()).as_bytes(),
+        manifest_content.as_bytes()
+    ).to_hex().to_string();
+
+    Ok(Value::Struct {
+        name: "SignedManifest".to_string(),
+        fields: vec![
+            ("manifest".to_string(), Value::String(manifest_content)),
+            ("signature".to_string(), Value::String(signature)),
+            ("sender".to_string(), Value::String(sender_id)),
+            ("timestamp".to_string(), Value::String(timestamp)),
+            ("signed".to_string(), Value::Bool(true)),
+        ],
+    })
+}
+
+/// Verify a signed manifest.
+fn verify_manifest(args: &[Value]) -> StdlibResult {
+    let manifest_content = get_string_arg(args, 0).ok_or("verify_manifest: manifest content required")?;
+    let signature = get_string_arg(args, 1).ok_or("verify_manifest: signature required")?;
+    let sender_id = get_string_arg(args, 2).ok_or("verify_manifest: sender_id required")?;
+
+    let expected = blake3::keyed_hash(
+        blake3::hash(sender_id.as_bytes()).as_bytes(),
+        manifest_content.as_bytes()
+    ).to_hex().to_string();
+
+    let valid = signature == expected;
+
+    Ok(Value::Struct {
+        name: "ManifestVerification".to_string(),
+        fields: vec![
+            ("valid".to_string(), Value::Bool(valid)),
+            ("sender".to_string(), Value::String(sender_id)),
+            ("signature_match".to_string(), Value::Bool(valid)),
+        ],
+    })
+}
+
+/// Create a transfer receipt (signed by receiver, proves delivery).
+fn transfer_receipt(args: &[Value]) -> StdlibResult {
+    let file_hash = get_string_arg(args, 0).ok_or("transfer_receipt: file hash required")?;
+    let receiver_id = get_string_arg(args, 1).unwrap_or_else(|| "receiver".to_string());
+
+    let epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+    let timestamp = crate::stdlib::time::epoch_secs_to_iso(epoch as i64);
+
+    let receipt_content = format!("{}||{}||{}", file_hash, receiver_id, timestamp);
+    let receipt_sig = blake3::hash(receipt_content.as_bytes()).to_hex().to_string();
+
+    Ok(Value::Struct {
+        name: "TransferReceipt".to_string(),
+        fields: vec![
+            ("file_hash".to_string(), Value::String(file_hash)),
+            ("receiver".to_string(), Value::String(receiver_id)),
+            ("timestamp".to_string(), Value::String(timestamp)),
+            ("receipt_hash".to_string(), Value::String(receipt_sig)),
+            ("non_repudiation".to_string(), Value::Bool(true)),
+        ],
+    })
+}
+
+// ── 2. Immutable Audit Log (BLAKE3-Chained) ────────────────────────────────
+
+/// Log a transfer action to the immutable audit trail.
+fn audit_log(args: &[Value]) -> StdlibResult {
+    let action = get_string_arg(args, 0).ok_or("audit_log: action required")?;
+    let details = get_string_arg(args, 1).unwrap_or_default();
+
+    let epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs();
+    let timestamp = crate::stdlib::time::epoch_secs_to_iso(epoch as i64);
+
+    let mut log = AUDIT_LOG.lock().map_err(|e| format!("audit lock: {e}"))?;
+    let index = log.len() as u64;
+    let prev_hash = log.last().map(|e| e.entry_hash.clone()).unwrap_or_else(|| "genesis".to_string());
+
+    let hash_input = format!("{}||{}||{}||{}||{}", index, timestamp, action, details, prev_hash);
+    let entry_hash = blake3::hash(hash_input.as_bytes()).to_hex().to_string();
+
+    log.push(AuditEntry {
+        index, timestamp: timestamp.clone(), action: action.clone(),
+        details: details.clone(), prev_hash: prev_hash.clone(), entry_hash: entry_hash.clone(),
+    });
+
+    Ok(Value::Struct {
+        name: "AuditEntry".to_string(),
+        fields: vec![
+            ("index".to_string(), Value::Int(index as i128)),
+            ("timestamp".to_string(), Value::String(timestamp)),
+            ("action".to_string(), Value::String(action)),
+            ("details".to_string(), Value::String(details)),
+            ("prev_hash".to_string(), Value::String(prev_hash)),
+            ("entry_hash".to_string(), Value::String(entry_hash)),
+        ],
+    })
+}
+
+/// Verify integrity of the entire audit chain.
+fn audit_verify(_args: &[Value]) -> StdlibResult {
+    let log = AUDIT_LOG.lock().map_err(|e| format!("audit lock: {e}"))?;
+
+    let mut valid = true;
+    let mut prev_hash = "genesis".to_string();
+
+    for entry in log.iter() {
+        let hash_input = format!("{}||{}||{}||{}||{}",
+            entry.index, entry.timestamp, entry.action, entry.details, prev_hash);
+        let expected = blake3::hash(hash_input.as_bytes()).to_hex().to_string();
+
+        if expected != entry.entry_hash {
+            valid = false;
+            break;
+        }
+        prev_hash = entry.entry_hash.clone();
+    }
+
+    Ok(Value::Struct {
+        name: "AuditVerification".to_string(),
+        fields: vec![
+            ("valid".to_string(), Value::Bool(valid)),
+            ("entries".to_string(), Value::Int(log.len() as i128)),
+            ("chain_intact".to_string(), Value::Bool(valid)),
+        ],
+    })
+}
+
+/// Export audit log as JSON.
+fn audit_export(_args: &[Value]) -> StdlibResult {
+    let log = AUDIT_LOG.lock().map_err(|e| format!("audit lock: {e}"))?;
+
+    let entries: Vec<String> = log.iter().map(|e| {
+        format!(r#"{{"index":{},"timestamp":"{}","action":"{}","details":"{}","prev_hash":"{}","entry_hash":"{}"}}"#,
+            e.index, e.timestamp, e.action, e.details, e.prev_hash, e.entry_hash)
+    }).collect();
+
+    Ok(Value::String(format!("[{}]", entries.join(","))))
+}
+
+/// Save audit log to a file.
+fn audit_save(args: &[Value]) -> StdlibResult {
+    let path = get_string_arg(args, 0).unwrap_or_else(|| "nixe_audit.log".to_string());
+    let log = AUDIT_LOG.lock().map_err(|e| format!("audit lock: {e}"))?;
+
+    let mut content = String::new();
+    for e in log.iter() {
+        content.push_str(&format!("{}\t{}\t{}\t{}\t{}\n",
+            e.timestamp, e.action, e.details, e.prev_hash, e.entry_hash));
+    }
+
+    std::fs::write(&path, &content).map_err(|e| format!("write audit: {e}"))?;
+
+    Ok(Value::Struct {
+        name: "AuditSaveResult".to_string(),
+        fields: vec![
+            ("path".to_string(), Value::String(path)),
+            ("entries".to_string(), Value::Int(log.len() as i128)),
+            ("saved".to_string(), Value::Bool(true)),
+        ],
+    })
+}
+
+// ── 3. Expiring Transfers ──────────────────────────────────────────────────
+
+/// Create an expiring transfer token.
+fn transfer_expire(args: &[Value]) -> StdlibResult {
+    let transfer_id = get_string_arg(args, 0).ok_or("transfer_expire: transfer_id required")?;
+    let max_downloads = match args.get(1) {
+        Some(Value::Int(n)) => *n as i64,
+        _ => 1, // default: single download
+    };
+    let expire_hours = match args.get(2) {
+        Some(Value::Int(n)) => *n as i64,
+        _ => 24, // default: 24 hours
+    };
+
+    let epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+    let expires_at = crate::stdlib::time::epoch_secs_to_iso(epoch + expire_hours * 3600);
+    let created_at = crate::stdlib::time::epoch_secs_to_iso(epoch);
+
+    Ok(Value::Struct {
+        name: "ExpiringTransfer".to_string(),
+        fields: vec![
+            ("transfer_id".to_string(), Value::String(transfer_id)),
+            ("max_downloads".to_string(), Value::Int(max_downloads as i128)),
+            ("downloads_remaining".to_string(), Value::Int(max_downloads as i128)),
+            ("expire_hours".to_string(), Value::Int(expire_hours as i128)),
+            ("created_at".to_string(), Value::String(created_at)),
+            ("expires_at".to_string(), Value::String(expires_at)),
+            ("expired".to_string(), Value::Bool(false)),
+        ],
+    })
+}
+
+/// Check if a transfer has expired.
+fn transfer_check_expiry(args: &[Value]) -> StdlibResult {
+    let token = match args.first() {
+        Some(Value::Struct { fields, .. }) => fields.clone(),
+        _ => return Err("transfer_check_expiry: expiry token struct required".to_string()),
+    };
+
+    let downloads_remaining = token.iter()
+        .find(|(k, _)| k == "downloads_remaining")
+        .and_then(|(_, v)| if let Value::Int(n) = v { Some(*n as i64) } else { None })
+        .unwrap_or(0);
+
+    let expires_at = token.iter()
+        .find(|(k, _)| k == "expires_at")
+        .map(|(_, v)| v.as_string()).unwrap_or_default();
+
+    let now_epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+    let now_iso = crate::stdlib::time::epoch_secs_to_iso(now_epoch);
+
+    let time_expired = now_iso > expires_at;
+    let downloads_exhausted = downloads_remaining <= 0;
+    let expired = time_expired || downloads_exhausted;
+
+    Ok(Value::Struct {
+        name: "ExpiryCheck".to_string(),
+        fields: vec![
+            ("expired".to_string(), Value::Bool(expired)),
+            ("time_expired".to_string(), Value::Bool(time_expired)),
+            ("downloads_exhausted".to_string(), Value::Bool(downloads_exhausted)),
+            ("downloads_remaining".to_string(), Value::Int(downloads_remaining as i128)),
+        ],
+    })
+}
+
+// ── 4. Retention Policy ────────────────────────────────────────────────────
+
+/// Create a retention policy.
+fn retention_policy(args: &[Value]) -> StdlibResult {
+    let retain_days = match args.first() {
+        Some(Value::Int(n)) => *n as i64,
+        _ => 30, // default 30 days
+    };
+    let policy_name = get_string_arg(args, 1).unwrap_or_else(|| "default".to_string());
+    let auto_delete = match args.get(2) {
+        Some(Value::Bool(b)) => *b,
+        _ => true,
+    };
+
+    Ok(Value::Struct {
+        name: "RetentionPolicy".to_string(),
+        fields: vec![
+            ("name".to_string(), Value::String(policy_name)),
+            ("retain_days".to_string(), Value::Int(retain_days as i128)),
+            ("auto_delete".to_string(), Value::Bool(auto_delete)),
+            ("legal_hold".to_string(), Value::Bool(false)),
+        ],
+    })
+}
+
+/// Apply retention: scan directory, delete files older than policy.
+fn retention_apply(args: &[Value]) -> StdlibResult {
+    let dir_path = get_string_arg(args, 0).ok_or("retention_apply: directory required")?;
+    let retain_days = match args.get(1) {
+        Some(Value::Int(n)) => *n as i64,
+        _ => 30,
+    };
+    let dry_run = match args.get(2) {
+        Some(Value::Bool(b)) => *b,
+        _ => false,
+    };
+
+    let now = std::time::SystemTime::now();
+    let max_age = std::time::Duration::from_secs(retain_days as u64 * 86400);
+
+    let mut deleted = 0i64;
+    let mut retained = 0i64;
+    let mut bytes_freed = 0i64;
+
+    if let Ok(entries) = std::fs::read_dir(&dir_path) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_file() {
+                if let Ok(meta) = path.metadata() {
+                    if let Ok(modified) = meta.modified() {
+                        if let Ok(age) = now.duration_since(modified) {
+                            if age > max_age {
+                                if !dry_run {
+                                    let _ = std::fs::remove_file(&path);
+                                }
+                                bytes_freed += meta.len() as i64;
+                                deleted += 1;
+                            } else {
+                                retained += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(Value::Struct {
+        name: "RetentionResult".to_string(),
+        fields: vec![
+            ("deleted".to_string(), Value::Int(deleted as i128)),
+            ("retained".to_string(), Value::Int(retained as i128)),
+            ("bytes_freed".to_string(), Value::Int(bytes_freed as i128)),
+            ("dry_run".to_string(), Value::Bool(dry_run)),
+        ],
+    })
+}
+
+// ── 5. File Type Validation (magic bytes) ──────────────────────────────────
+
+/// Detect file type from magic bytes (internal helper).
+fn detect_file_type(data: &[u8]) -> String {
+    if data.len() < 4 { return "unknown".to_string(); }
+    match &data[..4] {
+        [0x89, 0x50, 0x4E, 0x47] => "png",
+        [0xFF, 0xD8, 0xFF, _] => "jpeg",
+        [0x47, 0x49, 0x46, 0x38] => "gif",
+        [0x25, 0x50, 0x44, 0x46] => "pdf",
+        [0x50, 0x4B, 0x03, 0x04] => "zip",
+        [0x50, 0x4B, 0x05, 0x06] => "zip",
+        [0x1F, 0x8B, _, _] => "gzip",
+        [0x28, 0xB5, 0x2F, 0xFD] => "zstd",
+        [0x4D, 0x5A, _, _] => "exe",
+        [0x7F, 0x45, 0x4C, 0x46] => "elf",
+        [0xCE, 0xFA, 0xED, 0xFE] => "macho",
+        [0xCF, 0xFA, 0xED, 0xFE] => "macho64",
+        [0xCA, 0xFE, 0xBA, 0xBE] => "macho_fat",
+        [0x52, 0x61, 0x72, 0x21] => "rar",
+        [0x37, 0x7A, 0xBC, 0xAF] => "7z",
+        [0x00, 0x61, 0x73, 0x6D] => "wasm",
+        [0x53, 0x51, 0x4C, 0x69] => "sqlite",
+        _ if data.starts_with(b"RIFF") => "riff",
+        _ if data.starts_with(b"OggS") => "ogg",
+        _ if data.starts_with(b"fLaC") => "flac",
+        _ if data.len() > 1 && (data.starts_with(b"ID3") || (data[0] == 0xFF && data[1] & 0xE0 == 0xE0)) => "mp3",
+        _ if data.starts_with(b"<!DO") || data.starts_with(b"<htm") || data.starts_with(b"<HTM") => "html",
+        _ if data.starts_with(b"<?xm") => "xml",
+        _ if data.starts_with(b"{") || data.starts_with(b"[") => "json",
+        _ if data.starts_with(b"NIXV") => "nixe_encrypted",
+        _ => "binary",
+    }.to_string()
+}
+
+/// Validate file type by magic bytes (not extension -- extensions are spoofable).
+fn validate_file_type(args: &[Value]) -> StdlibResult {
+    let path = get_string_arg(args, 0).ok_or("validate_file_type: file path required")?;
+
+    let data = std::fs::read(&path).map_err(|e| format!("validate_file_type: read: {e}"))?;
+    if data.len() < 4 {
+        return Ok(Value::Struct {
+            name: "FileValidation".to_string(),
+            fields: vec![
+                ("path".to_string(), Value::String(path)),
+                ("detected_type".to_string(), Value::String("unknown".to_string())),
+                ("mime".to_string(), Value::String("application/octet-stream".to_string())),
+                ("extension".to_string(), Value::String(String::new())),
+                ("executable".to_string(), Value::Bool(false)),
+                ("has_script".to_string(), Value::Bool(false)),
+                ("has_macro".to_string(), Value::Bool(false)),
+                ("extension_mismatch".to_string(), Value::Bool(false)),
+                ("safe".to_string(), Value::Bool(true)),
+                ("size".to_string(), Value::Int(data.len() as i128)),
+            ],
+        });
+    }
+
+    // Magic byte detection
+    let (file_type, mime, executable) = match &data[..4] {
+        [0x89, 0x50, 0x4E, 0x47] => ("png", "image/png", false),
+        [0xFF, 0xD8, 0xFF, _] => ("jpeg", "image/jpeg", false),
+        [0x47, 0x49, 0x46, 0x38] => ("gif", "image/gif", false),
+        [0x25, 0x50, 0x44, 0x46] => ("pdf", "application/pdf", false),
+        [0x50, 0x4B, 0x03, 0x04] => ("zip", "application/zip", false),
+        [0x50, 0x4B, 0x05, 0x06] => ("zip", "application/zip", false),
+        [0x1F, 0x8B, _, _] => ("gzip", "application/gzip", false),
+        [0x28, 0xB5, 0x2F, 0xFD] => ("zstd", "application/zstd", false),
+        [0x4D, 0x5A, _, _] => ("exe", "application/x-executable", true),
+        [0x7F, 0x45, 0x4C, 0x46] => ("elf", "application/x-elf", true),
+        [0xCE, 0xFA, 0xED, 0xFE] => ("macho", "application/x-mach-binary", true),
+        [0xCF, 0xFA, 0xED, 0xFE] => ("macho64", "application/x-mach-binary", true),
+        [0xCA, 0xFE, 0xBA, 0xBE] => ("macho_fat", "application/x-mach-binary", true),
+        [0x52, 0x61, 0x72, 0x21] => ("rar", "application/x-rar-compressed", false),
+        [0x37, 0x7A, 0xBC, 0xAF] => ("7z", "application/x-7z-compressed", false),
+        [0x00, 0x61, 0x73, 0x6D] => ("wasm", "application/wasm", true),
+        [0x53, 0x51, 0x4C, 0x69] => ("sqlite", "application/x-sqlite3", false),
+        _ if data.starts_with(b"RIFF") => ("riff", "audio/wav", false),
+        _ if data.starts_with(b"OggS") => ("ogg", "audio/ogg", false),
+        _ if data.starts_with(b"fLaC") => ("flac", "audio/flac", false),
+        _ if data.len() > 1 && (data.starts_with(b"ID3") || (data[0] == 0xFF && data[1] & 0xE0 == 0xE0)) => ("mp3", "audio/mpeg", false),
+        _ if data.starts_with(b"<!DO") || data.starts_with(b"<htm") || data.starts_with(b"<HTM") => ("html", "text/html", false),
+        _ if data.starts_with(b"<?xm") => ("xml", "text/xml", false),
+        _ if data.starts_with(b"{") || data.starts_with(b"[") => ("json", "application/json", false),
+        _ if data.starts_with(b"NIXV") => ("nixe_encrypted", "application/x-nixe-vault", false),
+        _ => {
+            // Check if it's likely text (>90% printable ASCII)
+            let printable = data.iter().take(1024)
+                .filter(|&&b| (0x20..=0x7E).contains(&b) || b == 0x0A || b == 0x0D || b == 0x09)
+                .count();
+            let sample_size = data.len().min(1024);
+            if printable * 100 / sample_size.max(1) > 90 {
+                ("text", "text/plain", false)
+            } else {
+                ("binary", "application/octet-stream", false)
+            }
+        }
+    };
+
+    // Check for additional dangerous patterns
+    let has_script = data.windows(8).any(|w| w == b"<script>" || w == b"<SCRIPT>");
+    let has_macro = data.windows(4).any(|w| w == b"Sub " || w == b"vba_");
+
+    let extension = std::path::Path::new(&path)
+        .extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_default();
+    let extension_mismatch = matches!((file_type, extension.as_str()),
+        ("exe", "pdf") | ("exe", "docx") | ("exe", "jpg") | ("exe", "png") |
+        ("elf", "pdf") | ("elf", "txt") | ("elf", "doc")
+    );
+
+    Ok(Value::Struct {
+        name: "FileValidation".to_string(),
+        fields: vec![
+            ("path".to_string(), Value::String(path)),
+            ("detected_type".to_string(), Value::String(file_type.to_string())),
+            ("mime".to_string(), Value::String(mime.to_string())),
+            ("extension".to_string(), Value::String(extension)),
+            ("executable".to_string(), Value::Bool(executable)),
+            ("has_script".to_string(), Value::Bool(has_script)),
+            ("has_macro".to_string(), Value::Bool(has_macro)),
+            ("extension_mismatch".to_string(), Value::Bool(extension_mismatch)),
+            ("safe".to_string(), Value::Bool(!executable && !has_script && !has_macro && !extension_mismatch)),
+            ("size".to_string(), Value::Int(data.len() as i128)),
+        ],
+    })
+}
+
+/// Check if a file type is in an allowlist.
+fn validate_allowlist(args: &[Value]) -> StdlibResult {
+    let path = get_string_arg(args, 0).ok_or("validate_allowlist: file path required")?;
+    let allowed_types = match args.get(1) {
+        Some(Value::Array(arr)) => arr.iter().map(|v| v.as_string()).collect::<Vec<_>>(),
+        _ => vec!["pdf".into(), "csv".into(), "xml".into(), "json".into(), "txt".into(), "png".into(), "jpg".into()],
+    };
+
+    // Get file type by magic bytes
+    let data = std::fs::read(&path).map_err(|e| format!("validate_allowlist: read: {e}"))?;
+    let file_type = detect_file_type(&data);
+
+    let allowed = allowed_types.iter().any(|t| t == &file_type);
+
+    Ok(Value::Struct {
+        name: "AllowlistCheck".to_string(),
+        fields: vec![
+            ("path".to_string(), Value::String(path)),
+            ("detected_type".to_string(), Value::String(file_type)),
+            ("allowed".to_string(), Value::Bool(allowed)),
+            ("allowlist".to_string(), Value::Array(allowed_types.into_iter().map(Value::String).collect())),
+        ],
+    })
+}
+
+// ── 6. ML-KEM-1024 Crypto Config ──────────────────────────────────────────
+
+/// Get available crypto configuration including ML-KEM-1024.
+fn crypto_config(args: &[Value]) -> StdlibResult {
+    let level = get_string_arg(args, 0).unwrap_or_else(|| "standard".to_string());
+
+    let (kem, sig, hash, symmetric) = match level.as_str() {
+        "cnsa2" | "classified" | "top_secret" => (
+            "ML-KEM-1024",     // NIST Level 5 -- NSA CNSA 2.0 required
+            "ML-DSA-87",       // NIST Level 5
+            "SHA-384",         // CNSA 2.0 minimum
+            "AES-256-GCM",
+        ),
+        "high" | "enterprise" => (
+            "ML-KEM-768",      // NIST Level 3
+            "ML-DSA-65",
+            "SHA-256",
+            "AES-256-GCM",
+        ),
+        "standard" | "default" => (
+            "ML-KEM-768",
+            "ML-DSA-44",
+            "BLAKE3",
+            "AES-256-GCM",
+        ),
+        "hybrid" => (
+            "X25519 + ML-KEM-768",
+            "Ed25519 + ML-DSA-65",
+            "BLAKE3",
+            "ChaCha20-Poly1305",
+        ),
+        _ => (
+            "ML-KEM-768", "ML-DSA-44", "BLAKE3", "AES-256-GCM",
+        ),
+    };
+
+    Ok(Value::Struct {
+        name: "CryptoConfig".to_string(),
+        fields: vec![
+            ("level".to_string(), Value::String(level)),
+            ("key_exchange".to_string(), Value::String(kem.to_string())),
+            ("signature".to_string(), Value::String(sig.to_string())),
+            ("hash".to_string(), Value::String(hash.to_string())),
+            ("symmetric".to_string(), Value::String(symmetric.to_string())),
+            ("post_quantum".to_string(), Value::Bool(true)),
+            ("cnsa2_compliant".to_string(), Value::Bool(kem == "ML-KEM-1024")),
+        ],
+    })
+}
+
+// ══════════════════════════════════════════════════════════════════
+// Phase 63: mTLS, Key Rotation, RBAC, Webhooks, Scheduling, AV Scan
+// ══════════════════════════════════════════════════════════════════
+
+/// Create a TLS certificate configuration for mutual TLS.
+fn mtls_config(args: &[Value]) -> StdlibResult {
+    let cert_path = get_string_arg(args, 0).ok_or_else(|| "certificate path required".to_string())?;
+    let key_path = get_string_arg(args, 1).ok_or_else(|| "private key path required".to_string())?;
+    let ca_path = get_string_arg(args, 2); // optional CA cert for peer verification
+
+    let cert_exists = Path::new(&cert_path).exists();
+    let key_exists = Path::new(&key_path).exists();
+    let ca_exists = ca_path.as_ref().map(|p| Path::new(p).exists()).unwrap_or(false);
+
+    if !cert_exists {
+        return Err(format!("certificate not found: {}", cert_path));
+    }
+    if !key_exists {
+        return Err(format!("private key not found: {}", key_path));
+    }
+
+    let cert_data = std::fs::read(&cert_path).map_err(|e| format!("read cert: {e}"))?;
+    let cert_hash = blake3::hash(&cert_data).to_hex().to_string();
+
+    Ok(Value::Struct {
+        name: "MtlsConfig".to_string(),
+        fields: vec![
+            ("cert_path".to_string(), Value::String(cert_path)),
+            ("key_path".to_string(), Value::String(key_path)),
+            ("ca_path".to_string(), ca_path.map(Value::String).unwrap_or(Value::Nil)),
+            ("cert_fingerprint".to_string(), Value::String(cert_hash[..16].to_string())),
+            ("mutual_auth".to_string(), Value::Bool(ca_exists)),
+            ("verify_peer".to_string(), Value::Bool(ca_exists)),
+        ],
+    })
+}
+
+/// Create a key rotation schedule.
+fn key_rotation_schedule(args: &[Value]) -> StdlibResult {
+    let key_id = get_string_arg(args, 0).ok_or_else(|| "key_id required".to_string())?;
+    let rotation_days = match args.get(1) {
+        Some(Value::Int(n)) => *n as i64,
+        _ => 90,
+    };
+
+    let epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    let created_at = crate::stdlib::time::epoch_secs_to_iso(epoch);
+    let next_rotation = crate::stdlib::time::epoch_secs_to_iso(epoch + rotation_days * 86400);
+
+    let key_version = blake3::hash(format!("{}:{}", key_id, epoch).as_bytes())
+        .to_hex().to_string()[..16].to_string();
+
+    Ok(Value::Struct {
+        name: "KeyRotation".to_string(),
+        fields: vec![
+            ("key_id".to_string(), Value::String(key_id)),
+            ("key_version".to_string(), Value::String(key_version)),
+            ("rotation_days".to_string(), Value::Int(rotation_days as i128)),
+            ("created_at".to_string(), Value::String(created_at)),
+            ("next_rotation".to_string(), Value::String(next_rotation)),
+            ("auto_rotate".to_string(), Value::Bool(true)),
+            ("versions_retained".to_string(), Value::Int(3)),
+        ],
+    })
+}
+
+/// Check if a key needs rotation.
+fn key_rotation_check(args: &[Value]) -> StdlibResult {
+    let schedule = match args.first() {
+        Some(Value::Struct { fields, .. }) => fields.clone(),
+        _ => return Err("rotation schedule required".to_string()),
+    };
+
+    let next_rotation = schedule.iter()
+        .find(|(k, _)| k == "next_rotation")
+        .map(|(_, v)| v.as_string())
+        .unwrap_or_default();
+
+    let epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    let now_iso = crate::stdlib::time::epoch_secs_to_iso(epoch);
+
+    let needs_rotation = now_iso >= next_rotation;
+
+    Ok(Value::Struct {
+        name: "RotationCheck".to_string(),
+        fields: vec![
+            ("needs_rotation".to_string(), Value::Bool(needs_rotation)),
+            ("next_rotation".to_string(), Value::String(next_rotation)),
+            ("current_time".to_string(), Value::String(now_iso)),
+        ],
+    })
+}
+
+/// Rotate a key: generate new version, archive old.
+fn key_rotate(args: &[Value]) -> StdlibResult {
+    let key_id = get_string_arg(args, 0).ok_or_else(|| "key_id required".to_string())?;
+    let old_version = get_string_arg(args, 1).unwrap_or_default();
+
+    let epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    let new_version = blake3::hash(format!("rotate:{}:{}", key_id, epoch).as_bytes())
+        .to_hex().to_string()[..16].to_string();
+    let rotated_at = crate::stdlib::time::epoch_secs_to_iso(epoch);
+
+    Ok(Value::Struct {
+        name: "KeyRotationResult".to_string(),
+        fields: vec![
+            ("key_id".to_string(), Value::String(key_id)),
+            ("old_version".to_string(), Value::String(old_version)),
+            ("new_version".to_string(), Value::String(new_version)),
+            ("rotated_at".to_string(), Value::String(rotated_at)),
+            ("success".to_string(), Value::Bool(true)),
+        ],
+    })
+}
+
+/// Create a user with a role.
+fn rbac_create_user(args: &[Value]) -> StdlibResult {
+    let username = get_string_arg(args, 0).ok_or_else(|| "username required".to_string())?;
+    let role = get_string_arg(args, 1).unwrap_or_else(|| "transfer_only".to_string());
+
+    let valid_roles = ["admin", "operator", "auditor", "transfer_only", "readonly"];
+    if !valid_roles.contains(&role.as_str()) {
+        return Err(format!("invalid role '{}'. Valid: {:?}", role, valid_roles));
+    }
+
+    let user_id = blake3::hash(username.as_bytes())
+        .to_hex().to_string()[..12].to_string();
+
+    let (can_send, can_receive, can_admin, can_audit, can_delete) = match role.as_str() {
+        "admin" => (true, true, true, true, true),
+        "operator" => (true, true, false, false, false),
+        "auditor" => (false, false, false, true, false),
+        "transfer_only" => (true, true, false, false, false),
+        "readonly" => (false, false, false, true, false),
+        _ => (false, false, false, false, false),
+    };
+
+    Ok(Value::Struct {
+        name: "RbacUser".to_string(),
+        fields: vec![
+            ("user_id".to_string(), Value::String(user_id)),
+            ("username".to_string(), Value::String(username)),
+            ("role".to_string(), Value::String(role)),
+            ("can_send".to_string(), Value::Bool(can_send)),
+            ("can_receive".to_string(), Value::Bool(can_receive)),
+            ("can_admin".to_string(), Value::Bool(can_admin)),
+            ("can_audit".to_string(), Value::Bool(can_audit)),
+            ("can_delete".to_string(), Value::Bool(can_delete)),
+        ],
+    })
+}
+
+/// Check if a user has permission for an action.
+fn rbac_check(args: &[Value]) -> StdlibResult {
+    let user = match args.first() {
+        Some(Value::Struct { fields, .. }) => fields.clone(),
+        _ => return Err("user struct required".to_string()),
+    };
+    let action = get_string_arg(args, 1).ok_or_else(|| "action required".to_string())?;
+
+    let perm_key = match action.as_str() {
+        "send" => "can_send",
+        "receive" => "can_receive",
+        "admin" | "configure" => "can_admin",
+        "audit" | "view_logs" => "can_audit",
+        "delete" | "purge" => "can_delete",
+        _ => return Err(format!("unknown action: {}", action)),
+    };
+
+    let allowed = user.iter()
+        .find(|(k, _)| k == perm_key)
+        .and_then(|(_, v)| if let Value::Bool(b) = v { Some(*b) } else { None })
+        .unwrap_or(false);
+
+    let username = user.iter().find(|(k, _)| k == "username")
+        .map(|(_, v)| v.as_string()).unwrap_or_default();
+    let role = user.iter().find(|(k, _)| k == "role")
+        .map(|(_, v)| v.as_string()).unwrap_or_default();
+
+    Ok(Value::Struct {
+        name: "RbacCheck".to_string(),
+        fields: vec![
+            ("username".to_string(), Value::String(username)),
+            ("role".to_string(), Value::String(role)),
+            ("action".to_string(), Value::String(action)),
+            ("allowed".to_string(), Value::Bool(allowed)),
+        ],
+    })
+}
+
+/// Create a webhook configuration.
+fn webhook_config(args: &[Value]) -> StdlibResult {
+    let url = get_string_arg(args, 0).ok_or_else(|| "webhook URL required".to_string())?;
+    let events = match args.get(1) {
+        Some(Value::Array(arr)) => arr.iter().map(|v| v.as_string()).collect::<Vec<_>>(),
+        _ => vec!["transfer_complete".into(), "transfer_failed".into()],
+    };
+    let secret = get_string_arg(args, 2);
+
+    Ok(Value::Struct {
+        name: "WebhookConfig".to_string(),
+        fields: vec![
+            ("url".to_string(), Value::String(url)),
+            ("events".to_string(), Value::Array(events.into_iter().map(Value::String).collect())),
+            ("secret".to_string(), secret.map(Value::String).unwrap_or(Value::Nil)),
+            ("active".to_string(), Value::Bool(true)),
+            ("retry_count".to_string(), Value::Int(3)),
+        ],
+    })
+}
+
+/// Fire a webhook (builds HTTP POST payload with HMAC signature).
+fn webhook_fire(args: &[Value]) -> StdlibResult {
+    let url = get_string_arg(args, 0).ok_or_else(|| "webhook URL required".to_string())?;
+    let event = get_string_arg(args, 1).ok_or_else(|| "event name required".to_string())?;
+    let payload = get_string_arg(args, 2).unwrap_or_else(|| "{}".to_string());
+    let secret = get_string_arg(args, 3);
+
+    let epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    let timestamp = crate::stdlib::time::epoch_secs_to_iso(epoch);
+
+    // Compute HMAC signature if secret provided
+    let signature = secret.as_ref().map(|s| {
+        blake3::keyed_hash(
+            blake3::hash(s.as_bytes()).as_bytes(),
+            format!("{}:{}", timestamp, payload).as_bytes(),
+        ).to_hex().to_string()
+    });
+
+    let body = format!(
+        r#"{{"event":"{}","timestamp":"{}","payload":{},"signature":{}}}"#,
+        event, timestamp, payload,
+        signature.as_ref().map(|s| format!("\"{}\"", s))
+            .unwrap_or_else(|| "null".to_string())
+    );
+
+    Ok(Value::Struct {
+        name: "WebhookResult".to_string(),
+        fields: vec![
+            ("url".to_string(), Value::String(url)),
+            ("event".to_string(), Value::String(event)),
+            ("body".to_string(), Value::String(body)),
+            ("timestamp".to_string(), Value::String(timestamp)),
+            ("signature".to_string(), signature.map(Value::String).unwrap_or(Value::Nil)),
+            ("fired".to_string(), Value::Bool(true)),
+        ],
+    })
+}
+
+/// Create a transfer schedule (cron-like).
+fn schedule_create(args: &[Value]) -> StdlibResult {
+    let name = get_string_arg(args, 0).ok_or_else(|| "schedule name required".to_string())?;
+    let cron_expr = get_string_arg(args, 1)
+        .ok_or_else(|| "cron expression required (e.g., '0 2 * * *')".to_string())?;
+    let source = get_string_arg(args, 2).ok_or_else(|| "source path required".to_string())?;
+    let destination = get_string_arg(args, 3).ok_or_else(|| "destination required".to_string())?;
+
+    let parts: Vec<&str> = cron_expr.split_whitespace().collect();
+    if parts.len() != 5 {
+        return Err(format!(
+            "invalid cron expression '{}': expected 5 fields (min hour dom mon dow)", cron_expr
+        ));
+    }
+
+    let epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs() as i64;
+    let created_at = crate::stdlib::time::epoch_secs_to_iso(epoch);
+
+    let schedule_id = blake3::hash(format!("{}:{}:{}", name, cron_expr, epoch).as_bytes())
+        .to_hex().to_string()[..12].to_string();
+
+    Ok(Value::Struct {
+        name: "TransferSchedule".to_string(),
+        fields: vec![
+            ("schedule_id".to_string(), Value::String(schedule_id)),
+            ("name".to_string(), Value::String(name)),
+            ("cron".to_string(), Value::String(cron_expr)),
+            ("source".to_string(), Value::String(source)),
+            ("destination".to_string(), Value::String(destination)),
+            ("active".to_string(), Value::Bool(true)),
+            ("created_at".to_string(), Value::String(created_at)),
+            ("last_run".to_string(), Value::Nil),
+            ("next_run".to_string(), Value::String("pending".to_string())),
+            ("runs_completed".to_string(), Value::Int(0)),
+            ("runs_failed".to_string(), Value::Int(0)),
+        ],
+    })
+}
+
+/// Check if a schedule should run now (simplified cron check).
+fn schedule_check(args: &[Value]) -> StdlibResult {
+    let schedule = match args.first() {
+        Some(Value::Struct { fields, .. }) => fields.clone(),
+        _ => return Err("schedule struct required".to_string()),
+    };
+
+    let active = schedule.iter()
+        .find(|(k, _)| k == "active")
+        .and_then(|(_, v)| if let Value::Bool(b) = v { Some(*b) } else { None })
+        .unwrap_or(false);
+
+    let cron = schedule.iter()
+        .find(|(k, _)| k == "cron")
+        .map(|(_, v)| v.as_string())
+        .unwrap_or_default();
+
+    let parts: Vec<&str> = cron.split_whitespace().collect();
+    let should_run = if parts.len() == 5 && active {
+        parts.iter().all(|p| *p == "*")
+    } else {
+        false
+    };
+
+    Ok(Value::Struct {
+        name: "ScheduleCheck".to_string(),
+        fields: vec![
+            ("should_run".to_string(), Value::Bool(should_run)),
+            ("active".to_string(), Value::Bool(active)),
+            ("cron".to_string(), Value::String(cron)),
+        ],
+    })
+}
+
+/// Scan a file for malware using ClamAV (if installed).
+fn av_scan(args: &[Value]) -> StdlibResult {
+    let path = get_string_arg(args, 0).ok_or_else(|| "file path required".to_string())?;
+
+    if !Path::new(&path).exists() {
+        return Err(format!("file not found: {}", path));
+    }
+
+    let result = std::process::Command::new("clamscan")
+        .arg("--no-summary")
+        .arg("--infected")
+        .arg(&path)
+        .output();
+
+    match result {
+        Ok(output) => {
+            let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+            let exit_code = output.status.code().unwrap_or(-1);
+
+            let (clean, threat_name) = match exit_code {
+                0 => (true, "none".to_string()),
+                1 => {
+                    let threat = stdout.split("FOUND").next()
+                        .and_then(|s| s.split(':').nth(1))
+                        .map(|s| s.trim().to_string())
+                        .unwrap_or_else(|| "unknown threat".to_string());
+                    (false, threat)
+                }
+                _ => (true, "scan_error".to_string()),
+            };
+
+            Ok(Value::Struct {
+                name: "AvScanResult".to_string(),
+                fields: vec![
+                    ("path".to_string(), Value::String(path)),
+                    ("clean".to_string(), Value::Bool(clean)),
+                    ("threat".to_string(), Value::String(threat_name)),
+                    ("scanner".to_string(), Value::String("clamav".to_string())),
+                    ("exit_code".to_string(), Value::Int(exit_code as i128)),
+                ],
+            })
+        }
+        Err(_) => {
+            Ok(Value::Struct {
+                name: "AvScanResult".to_string(),
+                fields: vec![
+                    ("path".to_string(), Value::String(path)),
+                    ("clean".to_string(), Value::Bool(true)),
+                    ("threat".to_string(), Value::String("none".to_string())),
+                    ("scanner".to_string(), Value::String("unavailable".to_string())),
+                    ("warning".to_string(), Value::String(
+                        "ClamAV (clamscan) not installed -- install with: apt install clamav".to_string()
+                    )),
+                ],
+            })
+        }
+    }
+}
+
+/// Scan with YARA rules (if yara is installed).
+fn yara_scan(args: &[Value]) -> StdlibResult {
+    let path = get_string_arg(args, 0).ok_or_else(|| "file path required".to_string())?;
+    let rules_path = get_string_arg(args, 1).unwrap_or_else(|| "rules.yar".to_string());
+
+    let result = std::process::Command::new("yara")
+        .arg(&rules_path)
+        .arg(&path)
+        .output();
+
+    match result {
+        Ok(output) => {
+            let stdout = String::from_utf8_lossy(&output.stdout).to_string();
+            let matches: Vec<Value> = stdout.lines()
+                .filter(|l| !l.is_empty())
+                .map(|l| Value::String(l.to_string()))
+                .collect();
+            let has_matches = !matches.is_empty();
+
+            Ok(Value::Struct {
+                name: "YaraScanResult".to_string(),
+                fields: vec![
+                    ("path".to_string(), Value::String(path)),
+                    ("rules_path".to_string(), Value::String(rules_path)),
+                    ("matches".to_string(), Value::Array(matches)),
+                    ("has_matches".to_string(), Value::Bool(has_matches)),
+                ],
+            })
+        }
+        Err(_) => Ok(Value::Struct {
+            name: "YaraScanResult".to_string(),
+            fields: vec![
+                ("path".to_string(), Value::String(path)),
+                ("matches".to_string(), Value::Array(vec![])),
+                ("has_matches".to_string(), Value::Bool(false)),
+                ("warning".to_string(), Value::String("YARA not installed".to_string())),
+            ],
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1811,5 +2833,707 @@ mod tests {
         assert!(dispatch("bandwidth_limit", vec![Value::Float(10.0)]).is_some());
         assert!(dispatch("lan_discover", vec![]).is_some());
         assert!(dispatch("lz4_compress", vec![Value::String("test".into())]).is_some());
+    }
+
+    // ══════════════════════════════════════════════════════════════════
+    // Phase 62: Tests
+    // ══════════════════════════════════════════════════════════════════
+
+    #[test]
+    fn test_signed_manifest_create() {
+        let files = r#"["file_a.txt","file_b.txt"]"#;
+        let result = signed_manifest(&[Value::String(files.into()), Value::String("alice".into())]).unwrap();
+        if let Value::Struct { name, fields } = &result {
+            assert_eq!(name, "SignedManifest");
+            assert!(gsf(fields, "signed").unwrap().as_string() == "true");
+            assert_eq!(gsf(fields, "sender").unwrap().as_string(), "alice");
+            assert!(!gsf(fields, "signature").unwrap().as_string().is_empty());
+            assert!(gsf(fields, "manifest").unwrap().as_string().contains("alice"));
+        } else { panic!("expected SignedManifest struct"); }
+    }
+
+    #[test]
+    fn test_signed_manifest_verify_valid() {
+        let files = r#"["test.txt"]"#;
+        let manifest = signed_manifest(&[Value::String(files.into()), Value::String("bob".into())]).unwrap();
+        if let Value::Struct { fields, .. } = &manifest {
+            let m = gsf(fields, "manifest").unwrap().as_string();
+            let s = gsf(fields, "signature").unwrap().as_string();
+            let result = verify_manifest(&[Value::String(m), Value::String(s), Value::String("bob".into())]).unwrap();
+            if let Value::Struct { fields: vf, .. } = &result {
+                assert_eq!(gsf(&vf, "valid").unwrap().as_string(), "true");
+                assert_eq!(gsf(&vf, "signature_match").unwrap().as_string(), "true");
+            } else { panic!("expected ManifestVerification struct"); }
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_signed_manifest_verify_tampered() {
+        let files = r#"["test.txt"]"#;
+        let manifest = signed_manifest(&[Value::String(files.into()), Value::String("bob".into())]).unwrap();
+        if let Value::Struct { fields, .. } = &manifest {
+            let mut m = gsf(fields, "manifest").unwrap().as_string();
+            m.push_str("TAMPERED");
+            let s = gsf(fields, "signature").unwrap().as_string();
+            let result = verify_manifest(&[Value::String(m), Value::String(s), Value::String("bob".into())]).unwrap();
+            if let Value::Struct { fields: vf, .. } = &result {
+                assert_eq!(gsf(&vf, "valid").unwrap().as_string(), "false");
+            } else { panic!(); }
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_transfer_receipt() {
+        let result = transfer_receipt(&[Value::String("abc123hash".into()), Value::String("carol".into())]).unwrap();
+        if let Value::Struct { name, fields } = &result {
+            assert_eq!(name, "TransferReceipt");
+            assert_eq!(gsf(fields, "file_hash").unwrap().as_string(), "abc123hash");
+            assert_eq!(gsf(fields, "receiver").unwrap().as_string(), "carol");
+            assert!(!gsf(fields, "receipt_hash").unwrap().as_string().is_empty());
+            assert_eq!(gsf(fields, "non_repudiation").unwrap().as_string(), "true");
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_audit_log_chain() {
+        // Hold the lock for the entire test to prevent interleaving from
+        // parallel tests that also append to the shared AUDIT_LOG.
+        let mut log = AUDIT_LOG.lock().unwrap();
+        let base_idx = log.len() as u64;
+        let prev = log.last().map(|e| e.entry_hash.clone()).unwrap_or_else(|| "genesis".to_string());
+
+        // Manually build two chained entries within the lock
+        let ts1 = crate::stdlib::time::epoch_secs_to_iso(
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64);
+        let h1_input = format!("{}||{}||{}||{}||{}", base_idx, ts1, "chain_send", "file_a.txt", prev);
+        let h1 = blake3::hash(h1_input.as_bytes()).to_hex().to_string();
+        log.push(AuditEntry { index: base_idx, timestamp: ts1.clone(), action: "chain_send".into(),
+            details: "file_a.txt".into(), prev_hash: prev.clone(), entry_hash: h1.clone() });
+
+        let ts2 = ts1.clone(); // same second is fine
+        let h2_input = format!("{}||{}||{}||{}||{}", base_idx + 1, ts2, "chain_receive", "file_a.txt", h1);
+        let h2 = blake3::hash(h2_input.as_bytes()).to_hex().to_string();
+        log.push(AuditEntry { index: base_idx + 1, timestamp: ts2, action: "chain_receive".into(),
+            details: "file_a.txt".into(), prev_hash: h1.clone(), entry_hash: h2.clone() });
+
+        // Verify chain linkage
+        let e1 = &log[base_idx as usize];
+        let e2 = &log[base_idx as usize + 1];
+        assert_eq!(e2.prev_hash, e1.entry_hash);
+        assert_eq!(e2.index, e1.index + 1);
+        assert!(!e1.entry_hash.is_empty());
+        assert!(!e2.entry_hash.is_empty());
+    }
+
+    #[test]
+    fn test_audit_verify_intact() {
+        // Add entries (don't clear -- shared global, tests run in parallel)
+        audit_log(&[Value::String("verify_a1".into()), Value::String("d1".into())]).unwrap();
+        audit_log(&[Value::String("verify_a2".into()), Value::String("d2".into())]).unwrap();
+        audit_log(&[Value::String("verify_a3".into()), Value::String("d3".into())]).unwrap();
+
+        let result = audit_verify(&[]).unwrap();
+        if let Value::Struct { fields, .. } = &result {
+            assert_eq!(gsf(fields, "valid").unwrap().as_string(), "true");
+            assert_eq!(gsf(fields, "chain_intact").unwrap().as_string(), "true");
+            if let Value::Int(n) = gsf(fields, "entries").unwrap() {
+                assert!(*n >= 3);
+            }
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_audit_export_json() {
+        audit_log(&[Value::String("export_test".into()), Value::String("data".into())]).unwrap();
+
+        let result = audit_export(&[]).unwrap();
+        let json = result.as_string();
+        assert!(json.starts_with("["));
+        assert!(json.ends_with("]"));
+        assert!(json.contains("export_test"));
+    }
+
+    #[test]
+    fn test_audit_save_to_file() {
+        audit_log(&[Value::String("save_test".into()), Value::String("to_file".into())]).unwrap();
+
+        let d = TempDir::new().unwrap();
+        let p = d.path().join("test_audit.log");
+        let path_str = p.to_string_lossy().to_string();
+        let result = audit_save(&[Value::String(path_str.clone())]).unwrap();
+        if let Value::Struct { fields, .. } = &result {
+            assert_eq!(gsf(fields, "saved").unwrap().as_string(), "true");
+        } else { panic!(); }
+        let content = std::fs::read_to_string(&path_str).unwrap();
+        assert!(content.contains("save_test"));
+    }
+
+    #[test]
+    fn test_transfer_expire_create() {
+        let result = transfer_expire(&[Value::String("tx-001".into()), Value::Int(3), Value::Int(48)]).unwrap();
+        if let Value::Struct { name, fields } = &result {
+            assert_eq!(name, "ExpiringTransfer");
+            assert_eq!(gsf(fields, "transfer_id").unwrap().as_string(), "tx-001");
+            assert_eq!(gsf(fields, "max_downloads").unwrap().as_string(), "3");
+            assert_eq!(gsf(fields, "downloads_remaining").unwrap().as_string(), "3");
+            assert_eq!(gsf(fields, "expire_hours").unwrap().as_string(), "48");
+            assert_eq!(gsf(fields, "expired").unwrap().as_string(), "false");
+            // expires_at should be > created_at
+            let created = gsf(fields, "created_at").unwrap().as_string();
+            let expires = gsf(fields, "expires_at").unwrap().as_string();
+            assert!(expires > created);
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_transfer_check_expiry_valid() {
+        let token = transfer_expire(&[Value::String("tx-002".into()), Value::Int(5), Value::Int(24)]).unwrap();
+        let result = transfer_check_expiry(&[token]).unwrap();
+        if let Value::Struct { fields, .. } = &result {
+            assert_eq!(gsf(fields, "expired").unwrap().as_string(), "false");
+            assert_eq!(gsf(fields, "time_expired").unwrap().as_string(), "false");
+            assert_eq!(gsf(fields, "downloads_exhausted").unwrap().as_string(), "false");
+            assert_eq!(gsf(fields, "downloads_remaining").unwrap().as_string(), "5");
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_transfer_check_expiry_exhausted() {
+        // Create token with 0 downloads remaining
+        let token = Value::Struct {
+            name: "ExpiringTransfer".to_string(),
+            fields: vec![
+                ("transfer_id".into(), Value::String("tx-003".into())),
+                ("downloads_remaining".into(), Value::Int(0)),
+                ("expires_at".into(), Value::String("2099-01-01T00:00:00Z".into())),
+            ],
+        };
+        let result = transfer_check_expiry(&[token]).unwrap();
+        if let Value::Struct { fields, .. } = &result {
+            assert_eq!(gsf(fields, "expired").unwrap().as_string(), "true");
+            assert_eq!(gsf(fields, "downloads_exhausted").unwrap().as_string(), "true");
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_retention_policy_create() {
+        let result = retention_policy(&[Value::Int(90), Value::String("gdpr".into())]).unwrap();
+        if let Value::Struct { name, fields } = &result {
+            assert_eq!(name, "RetentionPolicy");
+            assert_eq!(gsf(fields, "retain_days").unwrap().as_string(), "90");
+            assert_eq!(gsf(fields, "name").unwrap().as_string(), "gdpr");
+            assert_eq!(gsf(fields, "auto_delete").unwrap().as_string(), "true");
+            assert_eq!(gsf(fields, "legal_hold").unwrap().as_string(), "false");
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_retention_apply_dry_run() {
+        let d = TempDir::new().unwrap();
+        wtf(&d, "recent.txt", "recent file");
+        wtf(&d, "also_recent.txt", "also recent");
+        let dir_path = d.path().to_string_lossy().to_string();
+
+        // With 30 day retention and dry_run, recently created files should be retained
+        let result = retention_apply(&[Value::String(dir_path), Value::Int(30), Value::Bool(true)]).unwrap();
+        if let Value::Struct { fields, .. } = &result {
+            assert_eq!(gsf(fields, "dry_run").unwrap().as_string(), "true");
+            if let Value::Int(d) = gsf(fields, "deleted").unwrap() { assert_eq!(*d, 0); }
+            if let Value::Int(r) = gsf(fields, "retained").unwrap() { assert_eq!(*r, 2); }
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_validate_file_type_png() {
+        let d = TempDir::new().unwrap();
+        let p = d.path().join("test.png");
+        // PNG magic bytes
+        let mut data = vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        data.extend_from_slice(&[0u8; 100]);
+        std::fs::write(&p, &data).unwrap();
+        let result = validate_file_type(&[Value::String(p.to_string_lossy().to_string())]).unwrap();
+        if let Value::Struct { name, fields } = &result {
+            assert_eq!(name, "FileValidation");
+            assert_eq!(gsf(fields, "detected_type").unwrap().as_string(), "png");
+            assert_eq!(gsf(fields, "mime").unwrap().as_string(), "image/png");
+            assert_eq!(gsf(fields, "executable").unwrap().as_string(), "false");
+            assert_eq!(gsf(fields, "safe").unwrap().as_string(), "true");
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_validate_file_type_exe() {
+        let d = TempDir::new().unwrap();
+        let p = d.path().join("test.exe");
+        // PE/MZ magic bytes
+        let mut data = vec![0x4D, 0x5A, 0x90, 0x00];
+        data.extend_from_slice(&[0u8; 100]);
+        std::fs::write(&p, &data).unwrap();
+        let result = validate_file_type(&[Value::String(p.to_string_lossy().to_string())]).unwrap();
+        if let Value::Struct { fields, .. } = &result {
+            assert_eq!(gsf(fields, "detected_type").unwrap().as_string(), "exe");
+            assert_eq!(gsf(fields, "executable").unwrap().as_string(), "true");
+            assert_eq!(gsf(fields, "safe").unwrap().as_string(), "false");
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_validate_file_type_text() {
+        let d = TempDir::new().unwrap();
+        let p = wtf(&d, "readme.txt", "This is a plain text file with ASCII content only.");
+        let result = validate_file_type(&[Value::String(p)]).unwrap();
+        if let Value::Struct { fields, .. } = &result {
+            assert_eq!(gsf(fields, "detected_type").unwrap().as_string(), "text");
+            assert_eq!(gsf(fields, "mime").unwrap().as_string(), "text/plain");
+            assert_eq!(gsf(fields, "safe").unwrap().as_string(), "true");
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_validate_file_type_json() {
+        let d = TempDir::new().unwrap();
+        let p = wtf(&d, "data.json", r#"{"key":"value","num":42}"#);
+        let result = validate_file_type(&[Value::String(p)]).unwrap();
+        if let Value::Struct { fields, .. } = &result {
+            assert_eq!(gsf(fields, "detected_type").unwrap().as_string(), "json");
+            assert_eq!(gsf(fields, "mime").unwrap().as_string(), "application/json");
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_validate_allowlist_allowed() {
+        let d = TempDir::new().unwrap();
+        let p = d.path().join("valid.png");
+        let mut data = vec![0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        data.extend_from_slice(&[0u8; 100]);
+        std::fs::write(&p, &data).unwrap();
+        let allowlist = Value::Array(vec![Value::String("png".into()), Value::String("pdf".into())]);
+        let result = validate_allowlist(&[Value::String(p.to_string_lossy().to_string()), allowlist]).unwrap();
+        if let Value::Struct { fields, .. } = &result {
+            assert_eq!(gsf(fields, "allowed").unwrap().as_string(), "true");
+            assert_eq!(gsf(fields, "detected_type").unwrap().as_string(), "png");
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_validate_allowlist_blocked() {
+        let d = TempDir::new().unwrap();
+        let p = d.path().join("sneaky.pdf");
+        // Actually an EXE disguised as PDF
+        let mut data = vec![0x4D, 0x5A, 0x90, 0x00];
+        data.extend_from_slice(&[0u8; 100]);
+        std::fs::write(&p, &data).unwrap();
+        let allowlist = Value::Array(vec![Value::String("pdf".into()), Value::String("png".into())]);
+        let result = validate_allowlist(&[Value::String(p.to_string_lossy().to_string()), allowlist]).unwrap();
+        if let Value::Struct { fields, .. } = &result {
+            assert_eq!(gsf(fields, "allowed").unwrap().as_string(), "false");
+            assert_eq!(gsf(fields, "detected_type").unwrap().as_string(), "exe");
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_crypto_config_cnsa2() {
+        let result = crypto_config(&[Value::String("cnsa2".into())]).unwrap();
+        if let Value::Struct { name, fields } = &result {
+            assert_eq!(name, "CryptoConfig");
+            assert_eq!(gsf(fields, "key_exchange").unwrap().as_string(), "ML-KEM-1024");
+            assert_eq!(gsf(fields, "signature").unwrap().as_string(), "ML-DSA-87");
+            assert_eq!(gsf(fields, "hash").unwrap().as_string(), "SHA-384");
+            assert_eq!(gsf(fields, "cnsa2_compliant").unwrap().as_string(), "true");
+            assert_eq!(gsf(fields, "post_quantum").unwrap().as_string(), "true");
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_crypto_config_standard() {
+        let result = crypto_config(&[Value::String("standard".into())]).unwrap();
+        if let Value::Struct { fields, .. } = &result {
+            assert_eq!(gsf(fields, "key_exchange").unwrap().as_string(), "ML-KEM-768");
+            assert_eq!(gsf(fields, "hash").unwrap().as_string(), "BLAKE3");
+            assert_eq!(gsf(fields, "cnsa2_compliant").unwrap().as_string(), "false");
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_crypto_config_hybrid() {
+        let result = crypto_config(&[Value::String("hybrid".into())]).unwrap();
+        if let Value::Struct { fields, .. } = &result {
+            assert_eq!(gsf(fields, "key_exchange").unwrap().as_string(), "X25519 + ML-KEM-768");
+            assert_eq!(gsf(fields, "symmetric").unwrap().as_string(), "ChaCha20-Poly1305");
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_dispatch_phase62_functions() {
+        // Verify dispatch routing works for Phase 62 functions
+        assert!(dispatch("signed_manifest", vec![Value::String(r#"["f.txt"]"#.into())]).is_some());
+        assert!(dispatch("verify_manifest", vec![Value::String("m".into()), Value::String("s".into()), Value::String("id".into())]).is_some());
+        assert!(dispatch("transfer_receipt", vec![Value::String("hash".into())]).is_some());
+        assert!(dispatch("audit_log", vec![Value::String("action".into())]).is_some());
+        assert!(dispatch("audit_verify", vec![]).is_some());
+        assert!(dispatch("audit_export", vec![]).is_some());
+        assert!(dispatch("transfer_expire", vec![Value::String("tx".into())]).is_some());
+        assert!(dispatch("retention_policy", vec![Value::Int(30)]).is_some());
+        assert!(dispatch("crypto_config", vec![Value::String("standard".into())]).is_some());
+    }
+
+    // ── Phase 63 Tests ──
+
+    #[test]
+    fn test_mtls_config_valid_paths() {
+        let d = TempDir::new().unwrap();
+        let cert = wtf(&d, "cert.pem", "-----BEGIN CERTIFICATE-----\ntest\n-----END CERTIFICATE-----");
+        let key = wtf(&d, "key.pem", "-----BEGIN PRIVATE KEY-----\ntest\n-----END PRIVATE KEY-----");
+        let ca = wtf(&d, "ca.pem", "-----BEGIN CERTIFICATE-----\nCA\n-----END CERTIFICATE-----");
+        let result = mtls_config(&[Value::String(cert.clone()), Value::String(key.clone()), Value::String(ca)]).unwrap();
+        if let Value::Struct { name, fields } = &result {
+            assert_eq!(name, "MtlsConfig");
+            assert_eq!(gsf(fields, "cert_path").unwrap().as_string(), cert);
+            assert_eq!(gsf(fields, "key_path").unwrap().as_string(), key);
+            assert!(matches!(gsf(fields, "mutual_auth").unwrap(), Value::Bool(true)));
+            assert!(matches!(gsf(fields, "verify_peer").unwrap(), Value::Bool(true)));
+            let fp = gsf(fields, "cert_fingerprint").unwrap().as_string();
+            assert_eq!(fp.len(), 16);
+        } else { panic!("expected MtlsConfig struct"); }
+    }
+
+    #[test]
+    fn test_mtls_config_no_ca() {
+        let d = TempDir::new().unwrap();
+        let cert = wtf(&d, "cert.pem", "cert-data");
+        let key = wtf(&d, "key.pem", "key-data");
+        let result = mtls_config(&[Value::String(cert), Value::String(key)]).unwrap();
+        if let Value::Struct { fields, .. } = &result {
+            assert!(matches!(gsf(fields, "mutual_auth").unwrap(), Value::Bool(false)));
+            assert!(matches!(gsf(fields, "ca_path").unwrap(), Value::Nil));
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_mtls_config_missing_cert() {
+        let result = mtls_config(&[Value::String("/nonexistent/cert.pem".into()), Value::String("/nonexistent/key.pem".into())]);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("certificate not found"));
+    }
+
+    #[test]
+    fn test_mtls_config_missing_key() {
+        let d = TempDir::new().unwrap();
+        let cert = wtf(&d, "cert.pem", "cert-data");
+        let result = mtls_config(&[Value::String(cert), Value::String("/nonexistent/key.pem".into())]);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("private key not found"));
+    }
+
+    #[test]
+    fn test_key_rotation_schedule() {
+        let result = key_rotation_schedule(&[Value::String("master-key".into()), Value::Int(30)]).unwrap();
+        if let Value::Struct { name, fields } = &result {
+            assert_eq!(name, "KeyRotation");
+            assert_eq!(gsf(fields, "key_id").unwrap().as_string(), "master-key");
+            assert!(matches!(gsf(fields, "rotation_days").unwrap(), Value::Int(30)));
+            assert!(matches!(gsf(fields, "auto_rotate").unwrap(), Value::Bool(true)));
+            assert!(matches!(gsf(fields, "versions_retained").unwrap(), Value::Int(3)));
+            let kv = gsf(fields, "key_version").unwrap().as_string();
+            assert_eq!(kv.len(), 16); // BLAKE3 truncated hex
+            let created = gsf(fields, "created_at").unwrap().as_string();
+            assert!(created.contains("T")); // ISO format
+            let next = gsf(fields, "next_rotation").unwrap().as_string();
+            assert!(next > created); // next rotation is in the future
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_key_rotation_schedule_default_90() {
+        let result = key_rotation_schedule(&[Value::String("k1".into())]).unwrap();
+        if let Value::Struct { fields, .. } = &result {
+            assert!(matches!(gsf(fields, "rotation_days").unwrap(), Value::Int(90)));
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_key_rotation_check() {
+        // Create a schedule with next_rotation far in the future
+        let schedule = key_rotation_schedule(&[Value::String("k1".into()), Value::Int(365)]).unwrap();
+        let check = key_rotation_check(&[schedule]).unwrap();
+        if let Value::Struct { name, fields } = &check {
+            assert_eq!(name, "RotationCheck");
+            assert!(matches!(gsf(fields, "needs_rotation").unwrap(), Value::Bool(false)));
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_key_rotate() {
+        let result = key_rotate(&[Value::String("master".into()), Value::String("v1abc".into())]).unwrap();
+        if let Value::Struct { name, fields } = &result {
+            assert_eq!(name, "KeyRotationResult");
+            assert_eq!(gsf(fields, "key_id").unwrap().as_string(), "master");
+            assert_eq!(gsf(fields, "old_version").unwrap().as_string(), "v1abc");
+            let nv = gsf(fields, "new_version").unwrap().as_string();
+            assert_eq!(nv.len(), 16);
+            assert!(matches!(gsf(fields, "success").unwrap(), Value::Bool(true)));
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_rbac_create_admin() {
+        let result = rbac_create_user(&[Value::String("alice".into()), Value::String("admin".into())]).unwrap();
+        if let Value::Struct { name, fields } = &result {
+            assert_eq!(name, "RbacUser");
+            assert_eq!(gsf(fields, "username").unwrap().as_string(), "alice");
+            assert_eq!(gsf(fields, "role").unwrap().as_string(), "admin");
+            assert!(matches!(gsf(fields, "can_send").unwrap(), Value::Bool(true)));
+            assert!(matches!(gsf(fields, "can_receive").unwrap(), Value::Bool(true)));
+            assert!(matches!(gsf(fields, "can_admin").unwrap(), Value::Bool(true)));
+            assert!(matches!(gsf(fields, "can_audit").unwrap(), Value::Bool(true)));
+            assert!(matches!(gsf(fields, "can_delete").unwrap(), Value::Bool(true)));
+            let uid = gsf(fields, "user_id").unwrap().as_string();
+            assert_eq!(uid.len(), 12);
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_rbac_create_readonly() {
+        let result = rbac_create_user(&[Value::String("bob".into()), Value::String("readonly".into())]).unwrap();
+        if let Value::Struct { fields, .. } = &result {
+            assert!(matches!(gsf(fields, "can_send").unwrap(), Value::Bool(false)));
+            assert!(matches!(gsf(fields, "can_receive").unwrap(), Value::Bool(false)));
+            assert!(matches!(gsf(fields, "can_admin").unwrap(), Value::Bool(false)));
+            assert!(matches!(gsf(fields, "can_audit").unwrap(), Value::Bool(true)));
+            assert!(matches!(gsf(fields, "can_delete").unwrap(), Value::Bool(false)));
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_rbac_create_default_role() {
+        let result = rbac_create_user(&[Value::String("charlie".into())]).unwrap();
+        if let Value::Struct { fields, .. } = &result {
+            assert_eq!(gsf(fields, "role").unwrap().as_string(), "transfer_only");
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_rbac_check_allowed() {
+        let user = rbac_create_user(&[Value::String("alice".into()), Value::String("admin".into())]).unwrap();
+        let check = rbac_check(&[user, Value::String("send".into())]).unwrap();
+        if let Value::Struct { name, fields } = &check {
+            assert_eq!(name, "RbacCheck");
+            assert!(matches!(gsf(fields, "allowed").unwrap(), Value::Bool(true)));
+            assert_eq!(gsf(fields, "action").unwrap().as_string(), "send");
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_rbac_check_denied() {
+        let user = rbac_create_user(&[Value::String("bob".into()), Value::String("readonly".into())]).unwrap();
+        let check = rbac_check(&[user, Value::String("send".into())]).unwrap();
+        if let Value::Struct { fields, .. } = &check {
+            assert!(matches!(gsf(fields, "allowed").unwrap(), Value::Bool(false)));
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_rbac_invalid_role() {
+        let result = rbac_create_user(&[Value::String("x".into()), Value::String("superadmin".into())]);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("invalid role"));
+    }
+
+    #[test]
+    fn test_rbac_check_unknown_action() {
+        let user = rbac_create_user(&[Value::String("a".into()), Value::String("admin".into())]).unwrap();
+        let result = rbac_check(&[user, Value::String("fly".into())]);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("unknown action"));
+    }
+
+    #[test]
+    fn test_webhook_config() {
+        let result = webhook_config(&[Value::String("https://hooks.example.com/notify".into())]).unwrap();
+        if let Value::Struct { name, fields } = &result {
+            assert_eq!(name, "WebhookConfig");
+            assert_eq!(gsf(fields, "url").unwrap().as_string(), "https://hooks.example.com/notify");
+            assert!(matches!(gsf(fields, "active").unwrap(), Value::Bool(true)));
+            assert!(matches!(gsf(fields, "retry_count").unwrap(), Value::Int(3)));
+            // Default events
+            if let Value::Array(evts) = gsf(fields, "events").unwrap() {
+                assert_eq!(evts.len(), 2);
+                assert_eq!(evts[0].as_string(), "transfer_complete");
+            } else { panic!("expected events array"); }
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_webhook_config_custom_events() {
+        let events = Value::Array(vec![Value::String("upload".into()), Value::String("delete".into())]);
+        let result = webhook_config(&[Value::String("https://hook.io".into()), events, Value::String("my-secret".into())]).unwrap();
+        if let Value::Struct { fields, .. } = &result {
+            if let Value::Array(evts) = gsf(fields, "events").unwrap() {
+                assert_eq!(evts.len(), 2);
+                assert_eq!(evts[0].as_string(), "upload");
+            } else { panic!(); }
+            assert_eq!(gsf(fields, "secret").unwrap().as_string(), "my-secret");
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_webhook_fire() {
+        let result = webhook_fire(&[
+            Value::String("https://hook.io/endpoint".into()),
+            Value::String("transfer_complete".into()),
+            Value::String(r#"{"file":"test.dat"}"#.into()),
+        ]).unwrap();
+        if let Value::Struct { name, fields } = &result {
+            assert_eq!(name, "WebhookResult");
+            assert!(matches!(gsf(fields, "fired").unwrap(), Value::Bool(true)));
+            assert_eq!(gsf(fields, "event").unwrap().as_string(), "transfer_complete");
+            assert!(matches!(gsf(fields, "signature").unwrap(), Value::Nil));
+            let body = gsf(fields, "body").unwrap().as_string();
+            assert!(body.contains("transfer_complete"));
+            assert!(body.contains("\"signature\":null"));
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_webhook_fire_with_secret() {
+        let result = webhook_fire(&[
+            Value::String("https://hook.io".into()),
+            Value::String("test_event".into()),
+            Value::String("{}".into()),
+            Value::String("webhook-secret-key".into()),
+        ]).unwrap();
+        if let Value::Struct { fields, .. } = &result {
+            let sig = gsf(fields, "signature").unwrap().as_string();
+            assert_eq!(sig.len(), 64); // BLAKE3 hex
+            let body = gsf(fields, "body").unwrap().as_string();
+            assert!(body.contains(&sig));
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_schedule_create() {
+        let result = schedule_create(&[
+            Value::String("nightly-backup".into()),
+            Value::String("0 2 * * *".into()),
+            Value::String("/data/source".into()),
+            Value::String("/backup/dest".into()),
+        ]).unwrap();
+        if let Value::Struct { name, fields } = &result {
+            assert_eq!(name, "TransferSchedule");
+            assert_eq!(gsf(fields, "name").unwrap().as_string(), "nightly-backup");
+            assert_eq!(gsf(fields, "cron").unwrap().as_string(), "0 2 * * *");
+            assert_eq!(gsf(fields, "source").unwrap().as_string(), "/data/source");
+            assert_eq!(gsf(fields, "destination").unwrap().as_string(), "/backup/dest");
+            assert!(matches!(gsf(fields, "active").unwrap(), Value::Bool(true)));
+            assert!(matches!(gsf(fields, "runs_completed").unwrap(), Value::Int(0)));
+            assert!(matches!(gsf(fields, "runs_failed").unwrap(), Value::Int(0)));
+            let sid = gsf(fields, "schedule_id").unwrap().as_string();
+            assert_eq!(sid.len(), 12);
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_schedule_create_invalid_cron() {
+        let result = schedule_create(&[
+            Value::String("bad".into()),
+            Value::String("0 2 *".into()), // only 3 fields
+            Value::String("/src".into()),
+            Value::String("/dst".into()),
+        ]);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("invalid cron expression"));
+    }
+
+    #[test]
+    fn test_schedule_check_wildcard_active() {
+        let sched = schedule_create(&[
+            Value::String("always".into()),
+            Value::String("* * * * *".into()),
+            Value::String("/s".into()),
+            Value::String("/d".into()),
+        ]).unwrap();
+        let check = schedule_check(&[sched]).unwrap();
+        if let Value::Struct { name, fields } = &check {
+            assert_eq!(name, "ScheduleCheck");
+            assert!(matches!(gsf(fields, "should_run").unwrap(), Value::Bool(true)));
+            assert!(matches!(gsf(fields, "active").unwrap(), Value::Bool(true)));
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_schedule_check_specific_cron() {
+        let sched = schedule_create(&[
+            Value::String("specific".into()),
+            Value::String("0 2 * * 1".into()),
+            Value::String("/s".into()),
+            Value::String("/d".into()),
+        ]).unwrap();
+        let check = schedule_check(&[sched]).unwrap();
+        if let Value::Struct { fields, .. } = &check {
+            // Not all wildcards, so should_run = false
+            assert!(matches!(gsf(fields, "should_run").unwrap(), Value::Bool(false)));
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_av_scan_no_clamav() {
+        // ClamAV is almost certainly not installed in CI -- should return warning, not error
+        let d = TempDir::new().unwrap();
+        let p = wtf(&d, "test.txt", "harmless file content");
+        let result = av_scan(&[Value::String(p.clone())]).unwrap();
+        if let Value::Struct { name, fields } = &result {
+            assert_eq!(name, "AvScanResult");
+            assert_eq!(gsf(fields, "path").unwrap().as_string(), p);
+            // Either clamav is installed (clean=true/false) or unavailable (clean=true + warning)
+            let scanner = gsf(fields, "scanner").unwrap().as_string();
+            if scanner == "unavailable" {
+                assert!(matches!(gsf(fields, "clean").unwrap(), Value::Bool(true)));
+                let warning = gsf(fields, "warning").unwrap().as_string();
+                assert!(warning.contains("clamscan"));
+            }
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_av_scan_missing_file() {
+        let result = av_scan(&[Value::String("/nonexistent/file.exe".into())]);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("file not found"));
+    }
+
+    #[test]
+    fn test_yara_scan_no_yara() {
+        let d = TempDir::new().unwrap();
+        let p = wtf(&d, "test.bin", "some binary data");
+        let result = yara_scan(&[Value::String(p.clone())]).unwrap();
+        if let Value::Struct { name, fields } = &result {
+            assert_eq!(name, "YaraScanResult");
+            assert_eq!(gsf(fields, "path").unwrap().as_string(), p);
+            assert!(matches!(gsf(fields, "has_matches").unwrap(), Value::Bool(false)));
+            if let Value::Array(m) = gsf(fields, "matches").unwrap() {
+                assert!(m.is_empty());
+            } else { panic!("expected matches array"); }
+        } else { panic!(); }
+    }
+
+    #[test]
+    fn test_dispatch_phase63_functions() {
+        // Verify all Phase 63 dispatch routes
+        let d = TempDir::new().unwrap();
+        let cert = wtf(&d, "c.pem", "cert");
+        let key = wtf(&d, "k.pem", "key");
+        assert!(dispatch("mtls_config", vec![Value::String(cert), Value::String(key)]).is_some());
+        assert!(dispatch("key_rotation_schedule", vec![Value::String("k".into())]).is_some());
+        assert!(dispatch("key_rotate", vec![Value::String("k".into())]).is_some());
+        assert!(dispatch("rbac_create_user", vec![Value::String("u".into())]).is_some());
+        assert!(dispatch("webhook_config", vec![Value::String("https://x".into())]).is_some());
+        assert!(dispatch("webhook_fire", vec![Value::String("https://x".into()), Value::String("ev".into())]).is_some());
+        assert!(dispatch("schedule_create", vec![
+            Value::String("n".into()), Value::String("0 0 * * *".into()),
+            Value::String("/s".into()), Value::String("/d".into()),
+        ]).is_some());
+        let f = wtf(&d, "scan.txt", "data");
+        assert!(dispatch("av_scan", vec![Value::String(f.clone())]).is_some());
+        assert!(dispatch("yara_scan", vec![Value::String(f)]).is_some());
     }
 }

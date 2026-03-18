@@ -390,6 +390,31 @@ enum Command {
         #[arg(long)]
         to: Option<String>,
     },
+    /// Show transfer audit log
+    AuditTransfers {
+        /// Export format: text or json
+        #[arg(long, default_value = "text")]
+        format: String,
+        /// Save to file
+        #[arg(long)]
+        save: Option<PathBuf>,
+    },
+    /// Validate a file's type by magic bytes
+    ValidateFile {
+        #[arg()]
+        file: PathBuf,
+    },
+    /// Apply retention policy to a directory
+    Retain {
+        #[arg()]
+        dir: PathBuf,
+        /// Days to retain
+        #[arg(long, default_value = "30")]
+        days: u64,
+        /// Dry run (don't actually delete)
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -1071,6 +1096,96 @@ fn real_main() -> anyhow::Result<()> {
                 }
                 Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
                 _ => { eprintln!("error: watch_start dispatch failed"); std::process::exit(1); }
+            }
+            return Ok(());
+        }
+        // ── Phase 62: Audit transfers, validate file, retention ──
+        Command::AuditTransfers { ref format, ref save } => {
+            use nixe::interp::Value;
+            if format == "json" {
+                let result = nixe::stdlib::transfer::dispatch("audit_export", vec![]);
+                match result {
+                    Some(Ok(v)) => println!("{}", v.as_string()),
+                    Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
+                    _ => { eprintln!("error: audit_export failed"); std::process::exit(1); }
+                }
+            } else {
+                let result = nixe::stdlib::transfer::dispatch("audit_verify", vec![]);
+                match result {
+                    Some(Ok(Value::Struct { ref fields, .. })) => {
+                        let entries = fields.iter().find(|(k,_)| k == "entries").map(|(_,v)| v.as_string()).unwrap_or_default();
+                        let valid = fields.iter().find(|(k,_)| k == "valid").and_then(|(_,v)| if let Value::Bool(b) = v { Some(*b) } else { None }).unwrap_or(false);
+                        if valid {
+                            println!("Audit chain: VALID ({entries} entries)");
+                        } else {
+                            println!("Audit chain: INVALID ({entries} entries) -- TAMPERED");
+                        }
+                    }
+                    Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
+                    _ => println!("Audit log empty (no transfers recorded in this session)"),
+                }
+            }
+            if let Some(ref path) = save {
+                let result = nixe::stdlib::transfer::dispatch("audit_save", vec![Value::String(path.display().to_string())]);
+                match result {
+                    Some(Ok(_)) => println!("Audit log saved to: {}", path.display()),
+                    Some(Err(e)) => eprintln!("warning: save failed: {e}"),
+                    _ => eprintln!("warning: audit_save dispatch failed"),
+                }
+            }
+            return Ok(());
+        }
+        Command::ValidateFile { ref file } => {
+            use nixe::interp::Value;
+            let result = nixe::stdlib::transfer::dispatch("validate_file_type", vec![Value::String(file.display().to_string())]);
+            match result {
+                Some(Ok(Value::Struct { ref fields, .. })) => {
+                    let detected = fields.iter().find(|(k,_)| k == "detected_type").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let mime = fields.iter().find(|(k,_)| k == "mime").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let ext = fields.iter().find(|(k,_)| k == "extension").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let safe = fields.iter().find(|(k,_)| k == "safe").and_then(|(_,v)| if let Value::Bool(b) = v { Some(*b) } else { None }).unwrap_or(false);
+                    let executable = fields.iter().find(|(k,_)| k == "executable").and_then(|(_,v)| if let Value::Bool(b) = v { Some(*b) } else { None }).unwrap_or(false);
+                    let has_script = fields.iter().find(|(k,_)| k == "has_script").and_then(|(_,v)| if let Value::Bool(b) = v { Some(*b) } else { None }).unwrap_or(false);
+                    let has_macro = fields.iter().find(|(k,_)| k == "has_macro").and_then(|(_,v)| if let Value::Bool(b) = v { Some(*b) } else { None }).unwrap_or(false);
+                    let mismatch = fields.iter().find(|(k,_)| k == "extension_mismatch").and_then(|(_,v)| if let Value::Bool(b) = v { Some(*b) } else { None }).unwrap_or(false);
+                    let size = fields.iter().find(|(k,_)| k == "size").map(|(_,v)| v.as_string()).unwrap_or_default();
+
+                    println!("File:       {}", file.display());
+                    println!("Type:       {detected}");
+                    println!("MIME:       {mime}");
+                    println!("Extension:  {ext}");
+                    println!("Size:       {size} bytes");
+                    println!("Safe:       {}", if safe { "YES" } else { "NO" });
+                    if executable { println!("  WARNING: executable binary detected"); }
+                    if has_script { println!("  WARNING: embedded script tags detected"); }
+                    if has_macro  { println!("  WARNING: embedded macros detected"); }
+                    if mismatch   { println!("  WARNING: extension does not match file type"); }
+                }
+                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
+                _ => { eprintln!("error: validate dispatch failed"); std::process::exit(1); }
+            }
+            return Ok(());
+        }
+        Command::Retain { ref dir, days, dry_run } => {
+            use nixe::interp::Value;
+            let label = if dry_run { "DRY RUN: " } else { "" };
+            println!("{label}Applying {days}-day retention to: {}", dir.display());
+            let result = nixe::stdlib::transfer::dispatch("retention_apply", vec![
+                Value::String(dir.display().to_string()),
+                Value::Int(days as i128),
+                Value::Bool(dry_run),
+            ]);
+            match result {
+                Some(Ok(Value::Struct { ref fields, .. })) => {
+                    let deleted = fields.iter().find(|(k,_)| k == "deleted").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let retained = fields.iter().find(|(k,_)| k == "retained").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let freed = fields.iter().find(|(k,_)| k == "bytes_freed").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    println!("  Deleted:  {deleted} files");
+                    println!("  Retained: {retained} files");
+                    println!("  Freed:    {freed} bytes");
+                }
+                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
+                _ => { eprintln!("error: retention_apply dispatch failed"); std::process::exit(1); }
             }
             return Ok(());
         }

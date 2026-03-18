@@ -928,3 +928,382 @@ fn WatchSession.start(dir: String, interval_ms: i64 = 1000) -> WatchSession {
 fn WatchSession.check(session: WatchSession) -> WatchChanges {
     // native: re-scan directory, compare BLAKE3 hashes, report added/removed/modified
 }
+
+// ══════════════════════════════════════════════════════════════════
+// Phase 62: Signed Manifests, Immutable Audit Log, Expiring Transfers,
+//           Retention Policies, File Type Validation, ML-KEM-1024 Config
+// ══════════════════════════════════════════════════════════════════
+
+// ── Signed Manifest (Non-Repudiation) ──
+
+struct SignedManifest {
+    manifest: String,
+    signature: String,
+    sender: String,
+    timestamp: String,
+    signed: bool,
+}
+
+struct ManifestVerification {
+    valid: bool,
+    sender: String,
+    signature_match: bool,
+}
+
+struct TransferReceipt {
+    file_hash: String,
+    receiver: String,
+    timestamp: String,
+    receipt_hash: String,
+    non_repudiation: bool,
+}
+
+/// Create a cryptographically signed transfer manifest (BLAKE3 keyed hash)
+fn SignedManifest.create(files_json: String, sender_id: String = "anonymous") -> SignedManifest {
+    // native: BLAKE3 keyed hash signature over manifest JSON
+}
+
+/// Verify a signed manifest's integrity
+fn SignedManifest.verify(manifest: String, signature: String, sender_id: String) -> ManifestVerification {
+    // native: recompute BLAKE3 keyed hash, compare
+}
+
+/// Create a transfer receipt (non-repudiation proof of delivery)
+fn TransferReceipt.create(file_hash: String, receiver_id: String = "receiver") -> TransferReceipt {
+    // native: BLAKE3 hash of (file_hash || receiver_id || timestamp)
+}
+
+// ── Immutable Audit Log (BLAKE3-chained) ──
+
+struct AuditEntry {
+    index: i64,
+    timestamp: String,
+    action: String,
+    details: String,
+    prev_hash: String,
+    entry_hash: String,
+}
+
+struct AuditVerification {
+    valid: bool,
+    entries: i64,
+    chain_intact: bool,
+}
+
+struct AuditSaveResult {
+    path: String,
+    entries: i64,
+    saved: bool,
+}
+
+/// Log a transfer action to the immutable audit trail
+fn AuditLog.log(action: String, details: String = "") -> AuditEntry {
+    // native: BLAKE3-chained append to global audit log
+}
+
+/// Verify integrity of the entire audit chain
+fn AuditLog.verify() -> AuditVerification {
+    // native: walk chain, verify each entry's hash
+}
+
+/// Export the audit log as JSON
+fn AuditLog.export() -> String {
+    // native: serialize all entries to JSON array
+}
+
+/// Save audit log to a file
+fn AuditLog.save(path: String = "nixe_audit.log") -> AuditSaveResult {
+    // native: write TSV to file
+}
+
+// ── Expiring Transfers ──
+
+struct ExpiringTransfer {
+    transfer_id: String,
+    max_downloads: i64,
+    downloads_remaining: i64,
+    expire_hours: i64,
+    created_at: String,
+    expires_at: String,
+    expired: bool,
+}
+
+struct ExpiryCheck {
+    expired: bool,
+    time_expired: bool,
+    downloads_exhausted: bool,
+    downloads_remaining: i64,
+}
+
+/// Create an expiring transfer token
+fn ExpiringTransfer.create(transfer_id: String, max_downloads: i64 = 1, expire_hours: i64 = 24) -> ExpiringTransfer {
+    // native: compute expires_at from current time + hours
+}
+
+/// Check if a transfer has expired (time or download count)
+fn ExpiringTransfer.check(token: ExpiringTransfer) -> ExpiryCheck {
+    // native: compare current time to expires_at, check downloads_remaining
+}
+
+// ── Retention Policy ──
+
+struct RetentionPolicy {
+    name: String,
+    retain_days: i64,
+    auto_delete: bool,
+    legal_hold: bool,
+}
+
+struct RetentionResult {
+    deleted: i64,
+    retained: i64,
+    bytes_freed: i64,
+    dry_run: bool,
+}
+
+/// Create a retention policy
+fn RetentionPolicy.create(retain_days: i64 = 30, name: String = "default", auto_delete: bool = true) -> RetentionPolicy {
+    // native: create policy struct
+}
+
+/// Apply retention policy to a directory (delete files older than retain_days)
+fn RetentionPolicy.apply(dir: String, retain_days: i64 = 30, dry_run: bool = false) -> RetentionResult {
+    // native: scan directory, delete/count expired files
+}
+
+// ── File Type Validation (magic bytes) ──
+
+struct FileValidation {
+    path: String,
+    detected_type: String,
+    mime: String,
+    extension: String,
+    executable: bool,
+    has_script: bool,
+    has_macro: bool,
+    extension_mismatch: bool,
+    safe: bool,
+    size: i64,
+}
+
+struct AllowlistCheck {
+    path: String,
+    detected_type: String,
+    allowed: bool,
+    allowlist: []String,
+}
+
+/// Validate file type by magic bytes (not extension)
+fn FileValidator.validate(path: String) -> FileValidation {
+    // native: read first bytes, detect type, check for executables/scripts/macros
+}
+
+/// Check if a file's type is in an allowlist
+fn FileValidator.allowlist(path: String, allowed_types: []String = ["pdf","csv","xml","json","txt","png","jpg"]) -> AllowlistCheck {
+    // native: detect type by magic bytes, check against allowlist
+}
+
+// ── ML-KEM-1024 Crypto Config ──
+
+struct CryptoConfig {
+    level: String,
+    key_exchange: String,
+    signature: String,
+    hash: String,
+    symmetric: String,
+    post_quantum: bool,
+    cnsa2_compliant: bool,
+}
+
+/// Get crypto configuration for a security level
+/// Levels: "standard", "high"/"enterprise", "cnsa2"/"classified"/"top_secret", "hybrid"
+fn CryptoConfig.get(level: String = "standard") -> CryptoConfig {
+    // native: return algorithm suite for the given security level
+    // cnsa2/classified/top_secret → ML-KEM-1024, ML-DSA-87, SHA-384
+    // high/enterprise → ML-KEM-768, ML-DSA-65, SHA-256
+    // standard → ML-KEM-768, ML-DSA-44, BLAKE3
+    // hybrid → X25519+ML-KEM-768, Ed25519+ML-DSA-65, BLAKE3, ChaCha20-Poly1305
+}
+
+// ══════════════════════════════════════════════════════════════════
+// Phase 63: mTLS Certificate Auth, Key Rotation, RBAC, Webhooks,
+//           Transfer Scheduling, AV Scanning
+// ══════════════════════════════════════════════════════════════════
+
+// ── mTLS Configuration ──
+
+struct MtlsConfig {
+    cert_path: String,
+    key_path: String,
+    ca_path: String,
+    cert_fingerprint: String,
+    mutual_auth: bool,
+    verify_peer: bool,
+}
+
+/// Create a mutual TLS configuration for authenticated transfers.
+/// If ca_path is provided and exists, mutual_auth and verify_peer are enabled.
+fn MtlsAuth.config(cert_path: String, key_path: String, ca_path: String = "") -> MtlsConfig {
+    // native: verify cert/key exist, compute BLAKE3 fingerprint
+}
+
+// ── Key Rotation ──
+
+struct KeyRotation {
+    key_id: String,
+    key_version: String,
+    rotation_days: i64,
+    created_at: String,
+    next_rotation: String,
+    auto_rotate: bool,
+    versions_retained: i64,
+}
+
+struct RotationCheck {
+    needs_rotation: bool,
+    next_rotation: String,
+    current_time: String,
+}
+
+struct KeyRotationResult {
+    key_id: String,
+    old_version: String,
+    new_version: String,
+    rotated_at: String,
+    success: bool,
+}
+
+/// Create a key rotation schedule (default: 90 days, PCI DSS standard).
+fn KeyRotation.schedule(key_id: String, rotation_days: i64 = 90) -> KeyRotation {
+    // native: BLAKE3-based key version, ISO timestamps
+}
+
+/// Check if a key needs rotation based on its schedule.
+fn KeyRotation.check_rotation(schedule: KeyRotation) -> RotationCheck {
+    // native: compare current time vs next_rotation
+}
+
+/// Rotate a key: generate new version, archive old.
+fn KeyRotation.rotate(key_id: String, old_version: String = "") -> KeyRotationResult {
+    // native: BLAKE3-based new version id
+}
+
+// ── RBAC (Role-Based Access Control) ──
+
+struct RbacUser {
+    user_id: String,
+    username: String,
+    role: String,
+    can_send: bool,
+    can_receive: bool,
+    can_admin: bool,
+    can_audit: bool,
+    can_delete: bool,
+}
+
+struct RbacCheck {
+    username: String,
+    role: String,
+    action: String,
+    allowed: bool,
+}
+
+/// Create a user with a role. Valid roles: admin, operator, auditor, transfer_only, readonly.
+fn Rbac.create_user(username: String, role: String = "transfer_only") -> RbacUser {
+    // native: BLAKE3 user_id, role-based permission matrix
+}
+
+/// Check if a user has permission for an action (send, receive, admin, audit, delete).
+fn Rbac.check(user: RbacUser, action: String) -> RbacCheck {
+    // native: lookup permission flag by action
+}
+
+// ── Webhook Notifications ──
+
+struct WebhookConfig {
+    url: String,
+    events: []String,
+    secret: String,
+    active: bool,
+    retry_count: i64,
+}
+
+struct WebhookResult {
+    url: String,
+    event: String,
+    body: String,
+    timestamp: String,
+    signature: String,
+    fired: bool,
+}
+
+/// Create a webhook configuration for transfer event notifications.
+fn Webhook.config(url: String, events: []String = [], secret: String = "") -> WebhookConfig {
+    // native: default events: transfer_complete, transfer_failed
+}
+
+/// Fire a webhook event (builds JSON payload with optional HMAC-BLAKE3 signature).
+fn Webhook.fire(url: String, event: String, payload: String = "{}", secret: String = "") -> WebhookResult {
+    // native: BLAKE3 keyed hash signature if secret provided
+}
+
+// ── Transfer Scheduling ──
+
+struct TransferSchedule {
+    schedule_id: String,
+    name: String,
+    cron: String,
+    source: String,
+    destination: String,
+    active: bool,
+    created_at: String,
+    last_run: String,
+    next_run: String,
+    runs_completed: i64,
+    runs_failed: i64,
+}
+
+struct ScheduleCheck {
+    should_run: bool,
+    active: bool,
+    cron: String,
+}
+
+/// Create a transfer schedule with a cron expression (5 fields: min hour dom mon dow).
+fn TransferSchedule.create(name: String, cron: String, source: String, destination: String) -> TransferSchedule {
+    // native: validate cron format, generate schedule_id
+}
+
+/// Check if a schedule should run now.
+fn TransferSchedule.check(schedule: TransferSchedule) -> ScheduleCheck {
+    // native: simplified cron matching (all-wildcard = always due)
+}
+
+// ── AV Scanning ──
+
+struct AvScanResult {
+    path: String,
+    clean: bool,
+    threat: String,
+    scanner: String,
+    exit_code: i64,
+    warning: String,
+}
+
+struct YaraScanResult {
+    path: String,
+    rules_path: String,
+    matches: []String,
+    has_matches: bool,
+    warning: String,
+}
+
+/// Scan a file for malware using ClamAV (graceful degradation if not installed).
+fn AvScanner.scan(path: String) -> AvScanResult {
+    // native: shells out to clamscan, returns warning if unavailable
+}
+
+/// Scan a file with YARA rules (graceful degradation if not installed).
+fn AvScanner.yara(path: String, rules_path: String = "rules.yar") -> YaraScanResult {
+    // native: shells out to yara, returns warning if unavailable
+}
