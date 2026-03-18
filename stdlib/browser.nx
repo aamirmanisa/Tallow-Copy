@@ -295,3 +295,823 @@ struct PaginationInfo {
     next_url:    String?,
     total_links: i32,
 }
+
+// ── Phase 50: Playwright Features ──────────────────────────────────────
+
+/// Dialog handling for alert, confirm, and prompt browser dialogs.
+struct Dialog {
+    // Module sentinel
+}
+
+impl Dialog {
+    /// Register a handler for alert() dialogs.
+    fn on_alert(handler_name: String) -> DialogHandler {
+        // native: Page.javascriptDialogOpening CDP event
+    }
+
+    /// Register a handler for confirm() dialogs.
+    fn on_confirm(handler_name: String, auto_accept: bool = true) -> DialogHandler {
+        // native: Page.javascriptDialogOpening with confirm type
+    }
+
+    /// Register a handler for prompt() dialogs.
+    fn on_prompt(handler_name: String, default_value: String = "") -> DialogHandler {
+        // native: Page.javascriptDialogOpening with prompt type
+    }
+
+    /// Accept a dialog, optionally providing a prompt value.
+    fn accept(value: String = "") -> DialogResult {
+        // native: Page.handleJavaScriptDialog accept=true
+    }
+
+    /// Dismiss (cancel) a dialog.
+    fn dismiss() -> DialogResult {
+        // native: Page.handleJavaScriptDialog accept=false
+    }
+}
+
+struct DialogHandler {
+    kind:          String,
+    handler:       String,
+    active:        bool,
+    auto_accept:   bool?,
+    default_value: String?,
+}
+
+struct DialogResult {
+    accepted:  bool?,
+    dismissed: bool?,
+    value:     String?,
+}
+
+/// Page-level keyboard input control.
+struct Keyboard {
+    // Module sentinel
+}
+
+impl Keyboard {
+    /// Press a key (keydown + keyup).
+    fn press(key: String) -> KeyboardEvent { }
+
+    /// Type text character by character with optional delay.
+    fn type_text(text: String, delay_ms: i64 = 0) -> KeyboardEvent { }
+
+    /// Hold a key down.
+    fn down(key: String) -> KeyboardEvent { }
+
+    /// Release a key.
+    fn up(key: String) -> KeyboardEvent { }
+
+    /// Execute a keyboard shortcut (modifier + key).
+    fn shortcut(modifier: String, key: String) -> KeyboardEvent { }
+
+    /// Insert text without key events (like clipboard paste).
+    fn insert_text(text: String) -> KeyboardEvent { }
+}
+
+struct KeyboardEvent {
+    key:         String?,
+    text:        String?,
+    pressed:     bool?,
+    state:       String?,
+    modifier:    String?,
+    modifiers:   []String?,
+    chars_typed: i64?,
+    delay_ms:    i64?,
+    executed:    bool?,
+    inserted:    bool?,
+}
+
+/// Page-level mouse input control.
+struct Mouse {
+    // Module sentinel
+}
+
+impl Mouse {
+    /// Click at coordinates.
+    fn click(x: i64, y: i64) -> MouseEvent { }
+
+    /// Double-click at coordinates.
+    fn dblclick(x: i64, y: i64) -> MouseEvent { }
+
+    /// Move mouse to coordinates with optional intermediate steps.
+    fn move(x: i64, y: i64, steps: i64 = 1) -> MouseEvent { }
+
+    /// Press mouse button down.
+    fn down(button: String = "left") -> MouseEvent { }
+
+    /// Release mouse button.
+    fn up(button: String = "left") -> MouseEvent { }
+
+    /// Scroll wheel.
+    fn wheel(delta_x: i64, delta_y: i64) -> MouseEvent { }
+
+    /// Drag from one point to another.
+    fn drag(from_x: i64, from_y: i64, to_x: i64, to_y: i64) -> MouseEvent { }
+}
+
+struct MouseEvent {
+    x:         i64?,
+    y:         i64?,
+    button:    String?,
+    clicks:    i32?,
+    steps:     i64?,
+    state:     String?,
+    delta_x:   i64?,
+    delta_y:   i64?,
+    from_x:    i64?,
+    from_y:    i64?,
+    to_x:      i64?,
+    to_y:      i64?,
+    completed: bool?,
+}
+
+// Page content methods
+
+/// Set the page HTML content directly.
+fn page_set_content(html: String) -> PageContentResult { }
+
+/// Get the full HTML content of the page.
+fn page_content() -> String { }
+
+/// Add a script to run before page load.
+fn page_add_init_script(script: String) -> ScriptTag { }
+
+/// Inject a script tag into the page.
+fn page_add_script_tag(url_or_content: String) -> ScriptTag { }
+
+/// Inject a style tag into the page.
+fn page_add_style_tag(url_or_content: String) -> StyleTag { }
+
+struct PageContentResult {
+    loaded:         bool,
+    content_length: i64,
+}
+
+struct ScriptTag {
+    script_hash: String?,
+    tag_id:      String?,
+    injected:    bool?,
+    kind:        String?,
+}
+
+struct StyleTag {
+    tag_id: String,
+    kind:   String,
+}
+
+// Wait methods
+
+/// Wait for a JS function/expression to return truthy.
+fn page_wait_for_function(js_expression: String, timeout_ms: i64 = 30000) -> WaitResult { }
+
+/// Wait for navigation to a URL matching pattern.
+fn page_wait_for_url(url_pattern: String, timeout_ms: i64 = 30000) -> WaitResult { }
+
+/// Wait for an outgoing request matching URL pattern.
+fn page_wait_for_request(url_pattern: String, timeout_ms: i64 = 30000) -> WaitResult { }
+
+/// Wait for a response matching URL pattern.
+fn page_wait_for_response(url_pattern: String, timeout_ms: i64 = 30000) -> WaitResult { }
+
+/// Wait for a named event.
+fn page_wait_for_event(event_name: String, timeout_ms: i64 = 30000) -> WaitResult { }
+
+/// Wait for specified milliseconds (explicit sleep).
+fn page_wait_for_timeout(ms: i64) -> WaitResult { }
+
+struct WaitResult {
+    result:     bool?,
+    matched:    bool?,
+    received:   bool?,
+    elapsed_ms: i64?,
+    waited_ms:  i64?,
+    url:        String?,
+    method:     String?,
+    status:     i32?,
+    event:      String?,
+}
+
+// Expose function / binding
+
+/// Expose a Nixe function to the page's JavaScript context.
+fn page_expose_function(name: String, handler_name: String) -> ExposedFunction { }
+
+/// Expose a binding to the page (receives caller info).
+fn page_expose_binding(name: String, handler_name: String) -> ExposedBinding { }
+
+struct ExposedFunction {
+    name:    String,
+    handler: String,
+    exposed: bool,
+}
+
+struct ExposedBinding {
+    name:    String,
+    handler: String,
+    bound:   bool,
+}
+
+// Event listeners
+
+/// Listen for console messages from the page.
+fn page_on_console(handler_name: String) -> EventListener { }
+
+/// Listen for uncaught page errors.
+fn page_on_error(handler_name: String) -> EventListener { }
+
+/// Listen for outgoing network requests.
+fn page_on_request(handler_name: String) -> EventListener { }
+
+/// Listen for network responses.
+fn page_on_response(handler_name: String) -> EventListener { }
+
+/// Listen for file chooser dialogs.
+fn page_on_filechooser(handler_name: String) -> EventListener { }
+
+/// Listen for download events.
+fn page_on_download(handler_name: String) -> EventListener { }
+
+struct EventListener {
+    kind:    String,
+    handler: String,
+    active:  bool,
+}
+
+// Media & vision emulation
+
+/// Emulate CSS media type and preferences.
+fn page_emulate_media(media_type: String = "screen", color_scheme: String = "light", reduced_motion: String = "no-preference") -> MediaEmulation { }
+
+/// Emulate vision deficiency (color blindness, blur).
+/// Valid: none, blurred, protanopia, deuteranopia, tritanopia, achromatopsia
+fn page_emulate_vision(deficiency: String) -> VisionEmulation { }
+
+struct MediaEmulation {
+    media_type:     String,
+    color_scheme:   String,
+    reduced_motion: String,
+    applied:        bool,
+}
+
+struct VisionEmulation {
+    kind:    String,
+    applied: bool,
+}
+
+// Network & CPU throttling
+
+/// Throttle network to simulate connection conditions.
+/// Presets: offline, slow_2g, 2g, 3g, 4g, wifi, none
+fn page_throttle_network(preset: String) -> NetworkThrottle { }
+
+/// Throttle CPU execution speed.
+fn page_throttle_cpu(rate: f64) -> CpuThrottle { }
+
+struct NetworkThrottle {
+    preset:        String,
+    latency_ms:    i64,
+    download_kbps: i64,
+    upload_kbps:   i64,
+}
+
+struct CpuThrottle {
+    rate:    f64,
+    applied: bool,
+}
+
+// ── Phase 51: Browser Performance Stack ─────────────────────────
+
+/// Fast HTML parser for extracting data from raw HTML WITHOUT a browser.
+/// ~100x faster than browser-based extraction for static pages.
+/// For JavaScript-rendered content, use Browser.launch() + page.goto().
+struct HtmlParser {
+    // Static methods only — no instance state
+}
+
+impl HtmlParser {
+    /// Extract text content matching a CSS selector from raw HTML.
+    /// Supports tag selectors (h1, p, li), class selectors (.price),
+    /// and ID selectors (#title).
+    /// Returns an array of matching text strings with HTML tags stripped.
+    fn parse(html: String, selector: String) -> []String {
+        // native: string-based HTML parsing (no browser needed)
+    }
+
+    /// Extract all links (href attributes) from HTML.
+    /// Filters out anchor-only (#) and javascript: links.
+    fn links(html: String) -> []String {
+        // native: extracts all href values
+    }
+
+    /// Extract meta information (title, description, keywords).
+    /// Returns a struct with title, description, and keywords fields.
+    fn meta(html: String) -> HtmlMeta {
+        // native: extracts <title> and <meta> tags
+    }
+}
+
+/// Meta information extracted from HTML <head>.
+struct HtmlMeta {
+    title:       String,
+    description: String,
+    keywords:    String,
+}
+
+/// Performance configuration presets for browser automation.
+/// Controls resource blocking, wait strategies, and stealth levels.
+struct PerfConfig {
+    mode:              String,    // "fast" | "balanced" | "stealth"
+    resource_blocking: bool,      // block images/fonts/CSS for speed
+    default_wait:      String,    // "domcontentloaded" | "networkalmostidle" | "networkidle"
+}
+
+impl PerfConfig {
+    /// Create a PerfConfig with a named mode.
+    /// mode: "fast", "balanced", or "stealth"
+    fn create(mode: String = "balanced") -> PerfConfig {
+        // native: returns config struct for the specified mode
+    }
+
+    /// Fast preset: block ALL non-essential resources, DOMContentLoaded wait.
+    /// Best for scraping static content where speed matters most.
+    fn fast() -> PerfConfig {
+        // native: { mode: "fast", resource_blocking: true, default_wait: "domcontentloaded" }
+    }
+
+    /// Balanced preset: block images/fonts, NetworkAlmostIdle wait.
+    /// Good default for most scraping tasks.
+    fn balanced() -> PerfConfig {
+        // native: { mode: "balanced", resource_blocking: true, default_wait: "networkalmostidle" }
+    }
+
+    /// Stealth preset: allow ALL resources, NetworkIdle wait, full stealth profile.
+    /// Use when the target site has bot detection.
+    fn stealth() -> PerfConfig {
+        // native: { mode: "stealth", resource_blocking: false, default_wait: "networkidle" }
+    }
+}
+
+/// Persistent browser daemon for reusing browser instances across runs.
+/// Reduces cold-start latency by keeping Chrome processes warm.
+struct BrowserDaemon {
+    // Static methods only — daemon runs as a background process
+}
+
+impl BrowserDaemon {
+    /// Get the current daemon status.
+    /// Returns running state, active instance count, and socket address.
+    fn status() -> BrowserDaemonStatus {
+        // native: checks if daemon process is alive
+    }
+
+    /// Get the daemon configuration.
+    /// Returns max instances, tabs per instance, transport, and recycle threshold.
+    fn config() -> BrowserDaemonConfig {
+        // native: reads daemon config
+    }
+}
+
+/// Status of the browser daemon process.
+struct BrowserDaemonStatus {
+    running:   bool,
+    instances: i32,
+    address:   String,
+}
+
+/// Configuration for the browser daemon.
+struct BrowserDaemonConfig {
+    max_instances:    i32,     // max Chrome processes (default: 4)
+    tabs_per_instance: i32,    // tabs per Chrome process (default: 50)
+    transport:        String,  // "pipe" | "websocket" (default: "pipe")
+    recycle_after:    i32,     // recycle instance after N navigations (default: 100)
+}
+
+// ── Phase 49: Browser v2 — Full method wiring types ─────────────
+
+/// Screenshot capture and comparison.
+struct Screenshot {
+    data_base64: String,
+    width:       i64,
+    height:      i64,
+    format:      String,
+    timestamp:   String,
+    url:         String,
+    selector:    String?,
+}
+
+impl Screenshot {
+    /// Capture a full-page screenshot.
+    fn capture(url: String, width: i64 = 1920, height: i64 = 1080) -> Screenshot { }
+    /// Capture a screenshot of a specific element.
+    fn capture_element(url: String, selector: String) -> Screenshot { }
+    /// Compare two screenshots, returns match percentage.
+    fn compare(a: Screenshot, b: Screenshot, threshold: f64 = 0.95) -> ScreenshotComparison { }
+    /// Save a screenshot as a named baseline for regression testing.
+    fn save_baseline(name: String, data: Screenshot) -> ScreenshotBaseline { }
+}
+
+struct ScreenshotComparison {
+    match_percent:    f64,
+    pixels_different: i64,
+    passed:           bool,
+    threshold:        f64,
+}
+
+struct ScreenshotBaseline {
+    name:  String,
+    hash:  String,
+    saved: bool,
+}
+
+/// HAR (HTTP Archive) recorder for network traffic capture.
+struct HarRecorder {
+    entries:     []HarEntry,
+    recording:   bool,
+    format:      String,
+    entry_count: i64,
+}
+
+struct HarEntry {
+    method:      String,
+    url:         String,
+    status:      i64,
+    duration_ms: i64,
+}
+
+impl HarRecorder {
+    /// Create a new HAR recorder.
+    fn create() -> HarRecorder { }
+    /// Add a network entry to the recorder (immutable update).
+    fn add_entry(recorder: HarRecorder, method: String, url: String, status: i64, duration_ms: i64) -> HarRecorder { }
+    /// Export recorded entries as HAR 1.2 JSON.
+    fn export(recorder: HarRecorder) -> String { }
+    /// Stop recording (immutable update, sets recording: false).
+    fn stop(recorder: HarRecorder) -> HarRecorder { }
+}
+
+/// Browser instance pool for parallel automation.
+struct BrowserPool {
+    max_size:    i64,
+    max_tasks:   i64,
+    active:      i64,
+    idle:        i64,
+    crashed:     i64,
+    total_tasks: i64,
+}
+
+struct BrowserHandle {
+    instance_id: String,
+    session_id:  String,
+    proxy:       String?,
+}
+
+struct AcquireResult {
+    handle: BrowserHandle,
+    pool:   BrowserPool,
+}
+
+struct PoolStats {
+    max_size:    i64,
+    max_tasks:   i64,
+    active:      i64,
+    idle:        i64,
+    crashed:     i64,
+    total_tasks: i64,
+}
+
+struct HealthCheckResult {
+    healthy:  i64,
+    crashed:  i64,
+    recycled: i64,
+}
+
+impl BrowserPool {
+    /// Create a browser pool with max_size instances.
+    fn create(max_size: i64 = 4, max_tasks: i64 = 100) -> BrowserPool { }
+    /// Acquire a browser instance from the pool.
+    fn acquire(pool: BrowserPool) -> AcquireResult { }
+    /// Release a browser instance back to the pool.
+    fn release(pool: BrowserPool, handle: BrowserHandle) -> BrowserPool { }
+    /// Get current pool statistics.
+    fn stats(pool: BrowserPool) -> PoolStats { }
+    /// Run a health check on all pool instances.
+    fn health_check(pool: BrowserPool) -> HealthCheckResult { }
+}
+
+/// Network request interceptor for blocking, mocking, and modifying requests.
+struct NetworkInterceptor {
+    rules:      []InterceptRule,
+    active:     bool,
+    rule_count: i64,
+}
+
+struct InterceptRule {
+    pattern:     String,
+    action:      String,
+    mock_status: i64?,
+    mock_body:   String?,
+}
+
+impl NetworkInterceptor {
+    /// Create a new network interceptor.
+    fn create() -> NetworkInterceptor { }
+    /// Add a rule (pattern + action). Action: "block", "allow", "mock".
+    fn add_rule(interceptor: NetworkInterceptor, pattern: String, action: String) -> NetworkInterceptor { }
+    /// Block all requests matching a glob pattern.
+    fn block_pattern(interceptor: NetworkInterceptor, glob: String) -> NetworkInterceptor { }
+    /// Mock responses for matching requests.
+    fn mock_response(interceptor: NetworkInterceptor, pattern: String, status: i64, body: String) -> NetworkInterceptor { }
+    /// Clear all interception rules.
+    fn clear(interceptor: NetworkInterceptor) -> NetworkInterceptor { }
+}
+
+/// Trace recorder for debugging and replay of browser sessions.
+struct TraceRecorder {
+    name:         String,
+    actions:      []TraceAction,
+    screenshots:  []Screenshot,
+    network:      []HarEntry,
+    recording:    bool,
+    action_count: i64,
+}
+
+struct TraceAction {
+    action_type: String,
+    detail:      String,
+    timestamp:   String,
+}
+
+impl TraceRecorder {
+    /// Start recording a trace.
+    fn start(name: String) -> TraceRecorder { }
+    /// Record an action (click, type, navigate, etc.).
+    fn record_action(trace: TraceRecorder, action_type: String, detail: String) -> TraceRecorder { }
+    /// Stop recording.
+    fn stop(trace: TraceRecorder) -> TraceRecorder { }
+}
+
+/// Session persistence manager for cookies and storage.
+struct SessionData {
+    cookies:              []String,
+    local_storage_keys:   i64,
+    session_storage_keys: i64,
+    url:                  String,
+    session_hash:         String,
+}
+
+struct SavedSession {
+    name:      String,
+    encrypted: bool,
+    hash:      String,
+}
+
+impl SessionManager {
+    /// Capture the current session state (cookies, storage).
+    fn capture(url: String) -> SessionData { }
+    /// Save a session to encrypted storage.
+    fn save(session: SessionData, name: String) -> SavedSession { }
+    /// Load a previously saved session.
+    fn load(name: String) -> SessionData { }
+    /// Clear all saved sessions.
+    fn clear() -> SessionResult { }
+}
+
+/// Accessibility auditing tools (WCAG compliance).
+struct AccessibilityReport {
+    url:        String,
+    violations: []String,
+    passes:     i64,
+    incomplete: i64,
+    level:      String,
+}
+
+struct AccessibilityTree {
+    url:            String,
+    root_role:      String,
+    children_count: i64,
+    total_nodes:    i64,
+}
+
+struct ContrastResult {
+    foreground: String,
+    background: String,
+    ratio:      f64,
+    aa_pass:    bool,
+    aaa_pass:   bool,
+}
+
+impl AccessibilityAudit {
+    /// Run a full accessibility audit on a URL.
+    fn run(url: String) -> AccessibilityReport { }
+    /// Get the accessibility tree for a page.
+    fn get_tree(url: String) -> AccessibilityTree { }
+    /// Check color contrast ratio (WCAG AA/AAA).
+    fn check_contrast(foreground: String, background: String) -> ContrastResult { }
+}
+
+/// Device emulation for viewport, mobile, geolocation, timezone, and locale.
+struct ViewportConfig {
+    width:   i64,
+    height:  i64,
+    scale:   f64,
+    applied: bool,
+}
+
+struct MobileConfig {
+    device:     String,
+    width:      i64,
+    height:     i64,
+    scale:      f64,
+    user_agent: String,
+    applied:    bool,
+}
+
+struct GeolocationConfig {
+    lat:      f64,
+    lon:      f64,
+    accuracy: i64,
+    applied:  bool,
+}
+
+impl DeviceEmulator {
+    /// Set viewport dimensions and device pixel ratio.
+    fn set_viewport(width: i64, height: i64, scale: f64 = 1.0) -> ViewportConfig { }
+    /// Emulate a mobile device by name (iPhone 14, Pixel 7, iPad Pro).
+    fn set_mobile(device_name: String) -> MobileConfig { }
+    /// Set geolocation coordinates.
+    fn set_geolocation(lat: f64, lon: f64) -> GeolocationConfig { }
+    /// Set timezone for the browser context.
+    fn set_timezone(tz: String) -> TimezoneConfig { }
+    /// Set locale for the browser context.
+    fn set_locale(locale: String) -> LocaleConfig { }
+    /// Set a custom user agent string.
+    fn set_user_agent(ua: String) -> UserAgentConfig { }
+    /// Clear all emulation settings.
+    fn clear() -> EmulatorResult { }
+}
+
+/// CAPTCHA detection and classification.
+struct CaptchaScanResult {
+    url:          String,
+    detected:     bool,
+    captcha_type: String?,
+    confidence:   f64,
+}
+
+impl CaptchaDetector {
+    /// Scan a URL for CAPTCHA presence.
+    fn scan(url: String) -> CaptchaScanResult { }
+    /// List supported CAPTCHA types.
+    fn types() -> []String { }
+}
+
+/// robots.txt compliance checker.
+struct RobotsResult {
+    url:          String,
+    user_agent:   String,
+    allowed:      bool,
+    crawl_delay:  i64,
+    sitemap_urls: []String,
+}
+
+impl RobotsChecker {
+    /// Check if a URL is allowed by robots.txt for a given user agent.
+    fn check(url: String, user_agent: String = "nixe/0.1") -> RobotsResult { }
+    /// Find sitemap URLs for a domain.
+    fn find_sitemaps(domain: String) -> []String { }
+}
+
+/// Retry policy for robust browser automation.
+struct RetryPolicy {
+    max_retries:  i64,
+    strategy:     String,
+    base_delay_ms: i64,
+    max_delay_ms:  i64,
+}
+
+impl RetryPolicy {
+    /// Create a retry policy.
+    fn create(max_retries: i64 = 3, strategy: String = "exponential") -> RetryPolicy { }
+    /// Configure backoff timing.
+    fn with_backoff(policy: RetryPolicy, initial_ms: i64, max_ms: i64) -> RetryPolicy { }
+}
+
+// ── Phase 52: Device Profiles & Anti-Detection Suite ──────────────────
+
+/// Device profile from the 163-profile registry (matching Playwright descriptors).
+struct DeviceProfile {
+    name:                String,
+    viewport_width:      i32,
+    viewport_height:     i32,
+    device_scale_factor: f64,
+    is_mobile:           bool,
+    has_touch:           bool,
+    user_agent:          String,
+    default_browser:     String,
+}
+
+impl Device {
+    /// Get a device profile by name (case-insensitive). Returns nil if not found.
+    fn get(name: String) -> DeviceProfile? { }
+    /// List all 163 device profile names.
+    fn list() -> []String { }
+    /// List device names filtered by category: "iphone", "ipad", "pixel", "galaxy", "desktop", "mobile", "tablet".
+    fn list_category(category: String) -> []String { }
+}
+
+/// Correlated browser fingerprint profile for stealth automation.
+/// All fields are internally consistent: UA matches platform, touch points match mobile flag, etc.
+struct StealthProfile {
+    user_agent:          String,
+    platform:            String,
+    vendor:              String,
+    languages:           []String,
+    hardware_concurrency: i32,
+    device_memory:       f64,
+    max_touch_points:    i32,
+    viewport_width:      i32,
+    viewport_height:     i32,
+    device_scale_factor: f64,
+    webgl_vendor:        String,
+    webgl_renderer:      String,
+    timezone:            String,
+    locale:              String,
+    canvas_noise_seed:   i64,
+}
+
+/// Stealth profile creation, randomization, and validation.
+impl StealthProfile {
+    /// Create a named stealth profile with correlated fingerprint data.
+    /// Names: "chrome_windows", "chrome_macos", "chrome_linux", "chrome_android",
+    ///        "safari_ios", "firefox_windows", "edge_windows"
+    fn create(name: String) -> StealthProfile { }
+    /// Generate a random consistent stealth profile from built-in presets.
+    fn randomize() -> StealthProfile { }
+    /// Validate that a profile's fields are internally consistent.
+    /// Returns { consistent: bool, warnings: []String }.
+    fn validate(profile: StealthProfile) -> ValidationResult { }
+}
+
+/// Anti-detection check result.
+struct AntiDetectResult {
+    bot_detected:     bool,
+    detection_methods: []String,
+    risk_score:       f64,
+}
+
+/// Browser fingerprint with 35 fingerprint vectors.
+struct BrowserFingerprint {
+    user_agent:          String,
+    platform:            String,
+    languages:           []String,
+    color_depth:         i32,
+    screen_width:        i32,
+    screen_height:       i32,
+    timezone_offset:     i32,
+    session_storage:     bool,
+    local_storage:       bool,
+    indexed_db:          bool,
+    open_database:       bool,
+    cpu_class:           String,
+    navigator_platform:  String,
+    do_not_track:        String,
+    plugins_count:       i32,
+    canvas_hash:         String,
+    webgl_vendor:        String,
+    webgl_renderer:      String,
+    webgl_hash:          String,
+    has_lied_languages:  bool,
+    has_lied_resolution: bool,
+    has_lied_os:         bool,
+    has_lied_browser:    bool,
+    touch_support:       bool,
+    max_touch_points:    i32,
+    audio_context_hash:  String,
+    fonts_count:         i32,
+    font_list_hash:      String,
+    webrtc_leak:         bool,
+    hardware_concurrency: i32,
+    device_memory:       f64,
+    battery_charging:    bool,
+    battery_level:       f64,
+    media_devices_count: i32,
+    speech_voices_count: i32,
+    permissions_state:   String,
+}
+
+/// WebRTC leak check result.
+struct WebRtcLeakResult {
+    leak_detected: bool,
+    local_ip:      String,
+}
+
+/// Anti-detection suite for browser automation.
+impl AntiDetect {
+    /// Run anti-detection checks against a URL.
+    fn check(url: String) -> AntiDetectResult { }
+    /// Get the full browser fingerprint (35 vectors).
+    fn fingerprint() -> BrowserFingerprint { }
+    /// Check for WebRTC IP leaks.
+    fn webrtc_leak_check() -> WebRtcLeakResult { }
+}

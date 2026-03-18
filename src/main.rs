@@ -290,6 +290,12 @@ enum BrowserAction {
     Path,
     /// Show browser pool status
     Pool,
+    /// List all supported device profiles
+    Devices {
+        /// Filter by category (iphone, ipad, pixel, galaxy, desktop, mobile, tablet)
+        #[arg(long)]
+        category: Option<String>,
+    },
 }
 
 fn main() {
@@ -497,6 +503,31 @@ fn real_main() -> anyhow::Result<()> {
                     println!("  Max instances: 4 (configurable in nixe.toml [browser] section)");
                     println!("  Tabs per instance: 50");
                     println!("  Transport: pipe (recommended) or websocket");
+                }
+                BrowserAction::Devices { category } => {
+                    let devices = match category {
+                        Some(cat) => nixe::browser::devices::list_devices_by_category(cat),
+                        None => nixe::browser::devices::list_devices(),
+                    };
+                    let total = nixe::browser::devices::device_count();
+                    if let Some(cat) = category {
+                        eprintln!("Device profiles (category: {}) — {} of {} total:", cat, devices.len(), total);
+                    } else {
+                        eprintln!("All device profiles ({} total):", total);
+                    }
+                    for name in &devices {
+                        if let Some(d) = nixe::browser::devices::get_device(name) {
+                            eprintln!(
+                                "  {:<35} {:>5}x{:<5} {:.2}x  {}  {}",
+                                d.name,
+                                d.viewport_width,
+                                d.viewport_height,
+                                d.device_scale_factor,
+                                if d.is_mobile { "mobile " } else { "desktop" },
+                                d.default_browser,
+                            );
+                        }
+                    }
                 }
             }
             return Ok(());

@@ -8,11 +8,13 @@ pub mod accessibility;
 pub mod auth;
 pub mod captcha;
 pub mod cdp;
+pub mod devices;
 pub mod download;
 pub mod element;
 pub mod emulation;
 pub mod error;
 pub mod frame;
+pub mod html_parser;
 pub mod interaction;
 pub mod network;
 pub mod page;
@@ -65,6 +67,7 @@ pub use captcha::{
     CaptchaInfo, CaptchaSolverConfig, CaptchaType,
 };
 pub use stealth::StealthProfile;
+pub use devices::{DeviceDescriptor, get_device, list_devices, list_devices_by_category, device_count};
 pub use accessibility::{
     AXNode, AXProperty, AXValue, WcagAuditResult, WcagViolation, ConsentBannerInfo,
     get_accessibility_tree, query_accessibility_node, run_wcag_audit,
@@ -74,6 +77,7 @@ pub use privacy::{
     scan_and_redact, ContentFingerprint, PiiScanResult, PiiType,
     RetentionEntry, RetentionRegistry,
 };
+pub use html_parser::{HtmlParser, strip_html_tags};
 pub use trace::{TraceRecorder, TraceAction, TraceNetworkEvent, open_trace_viewer};
 pub use visual::{
     capture_screenshot, capture_viewport_screenshot, capture_element_screenshot,
