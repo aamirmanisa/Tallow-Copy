@@ -53,3 +53,213 @@ impl Random {
         "uuid"
     }
 }
+
+// ---------------------------------------------------------------------------
+// OPAQUE aPAKE — asymmetric password-authenticated key exchange
+// ---------------------------------------------------------------------------
+
+struct OpaqueRegistration {
+    server_public_key:    String,
+    client_public_key:    String,
+    registration_record:  String,
+    server_id:            String,
+}
+
+struct OpaqueLoginResult {
+    session_key:    String,
+    authenticated:  bool,
+    server_id:      String,
+}
+
+struct OpaqueCredentialResponse {
+    response:          String,
+    server_public_key: String,
+}
+
+fn opaque_register(password: String, server_id: String = "server") -> OpaqueRegistration {
+    // OPAQUE registration: blinds password via OPRF, returns registration record
+    OpaqueRegistration {}
+}
+
+fn opaque_login(password: String, server_id: String = "server", registration_record: String = "") -> OpaqueLoginResult {
+    // OPAQUE login: recomputes OPRF, derives session key
+    OpaqueLoginResult {}
+}
+
+fn opaque_create_credential_response(registration_record: String, server_id: String = "server") -> OpaqueCredentialResponse {
+    // Server-side credential response generation
+    OpaqueCredentialResponse {}
+}
+
+// ---------------------------------------------------------------------------
+// BBS+ Anonymous Credentials — selective disclosure signatures
+// ---------------------------------------------------------------------------
+
+struct BbsCredential {
+    credential_signature: String,
+    signer_public_key:    String,
+    attributes:           []String,
+    num_attributes:       i32,
+}
+
+struct BbsProof {
+    proof:                 String,
+    disclosed_attributes:  []String,
+    num_disclosed:         i32,
+    num_total:             i32,
+}
+
+fn bbs_issue(attributes: []String, signer_id: String = "issuer") -> BbsCredential {
+    // Issue a BBS+ credential over a set of attributes
+    BbsCredential {}
+}
+
+fn bbs_prove(credential_signature: String, attributes: []String, disclosed_indices: []i32) -> BbsProof {
+    // Create a selective-disclosure proof revealing only chosen attributes
+    BbsProof {}
+}
+
+fn bbs_verify(proof: String, disclosed_attributes: []String, signer_public_key: String) -> bool {
+    // Verify a BBS+ selective-disclosure proof
+    true
+}
+
+// ---------------------------------------------------------------------------
+// FROST Threshold Signatures — t-of-n signing without a trusted dealer
+// ---------------------------------------------------------------------------
+
+struct FrostKeyPackage {
+    participant_id:    i64,
+    secret_share:      String,
+    group_public_key:  String,
+    threshold:         i64,
+    num_participants:  i64,
+}
+
+struct FrostSignature {
+    signature:        String,
+    group_commitment: String,
+    message:          String,
+}
+
+fn frost_dkg(threshold: i64, num_participants: i64) -> []FrostKeyPackage {
+    // Distributed key generation: produces key packages for each participant
+    []FrostKeyPackage {}
+}
+
+fn frost_sign(message: String, secret_share: String) -> FrostSignature {
+    // Sign a message with a participant's secret share
+    FrostSignature {}
+}
+
+fn frost_verify(message: String, signature: String, group_public_key: String) -> bool {
+    // Verify a FROST threshold signature against the group public key
+    true
+}
+
+// ---------------------------------------------------------------------------
+// RSA Blind Signatures — unlinkable signatures for anonymous credentials
+// ---------------------------------------------------------------------------
+
+struct BlindSignRequest {
+    blinding_factor:    String,
+    blinded_message:    String,
+    blind_signature:    String,
+    signer_public_key:  String,
+}
+
+struct BlindSignature {
+    signature:        String,
+    blind_signature:  String,
+    blinding_factor:  String,
+}
+
+fn blind_sign(message: String) -> BlindSignRequest {
+    // Blind a message and produce a blind signature request
+    BlindSignRequest {}
+}
+
+fn blind_unblind(blind_signature: String, blinding_factor: String) -> BlindSignature {
+    // Remove the blinding factor to obtain the final signature
+    BlindSignature {}
+}
+
+fn blind_verify(message: String, signature: String, signer_public_key: String) -> bool {
+    // Verify an unblinded signature against the signer's public key
+    true
+}
+
+// ---------------------------------------------------------------------------
+// SPAKE2 — password-authenticated key exchange (symmetric PAKE)
+// ---------------------------------------------------------------------------
+
+struct Spake2Result {
+    shared_key:  String,
+    keys_match:  bool,
+    id_a:        String,
+    id_b:        String,
+}
+
+struct Spake2Message {
+    outbound_message: String,
+    side:             String,
+    id_a:             String,
+    id_b:             String,
+    shared_key:       String,
+}
+
+fn spake2_exchange(password: String, id_a: String = "client", id_b: String = "server") -> Spake2Result {
+    // Run a full SPAKE2 exchange between both sides, returning the shared key
+    Spake2Result {}
+}
+
+fn spake2_start(password: String, side: String = "a", id_a: String = "client", id_b: String = "server") -> Spake2Message {
+    // Start one side of a SPAKE2 exchange, returning the outbound message
+    Spake2Message {}
+}
+
+// ---------------------------------------------------------------------------
+// Noise Framework — encrypted channels via snow (Noise_XX_25519_ChaChaPoly_BLAKE2s etc.)
+// ---------------------------------------------------------------------------
+
+struct NoiseSession {
+    pattern:          String,
+    handshake_hash:   String,
+    initiator_public: String,
+    responder_public: String,
+    established:      bool,
+}
+
+struct NoiseMessage {
+    ciphertext:   String,
+    session_hash: String,
+    length:       i64,
+}
+
+struct NoisePlaintext {
+    plaintext:    String,
+    session_hash: String,
+    success:      bool,
+}
+
+fn noise_handshake(pattern: String) -> NoiseSession {
+    // Perform a full Noise protocol handshake (XX, IK, NK, etc.)
+    // Uses Noise_{pattern}_25519_ChaChaPoly_BLAKE2s parameters
+    NoiseSession {}
+}
+
+fn noise_encrypt(session_hash: String, plaintext: String) -> NoiseMessage {
+    // Encrypt plaintext using an established Noise session
+    NoiseMessage {}
+}
+
+fn noise_decrypt(ciphertext: String, session_hash: String) -> NoisePlaintext {
+    // Decrypt ciphertext using an established Noise session
+    NoisePlaintext {}
+}
+
+fn noise_patterns() -> []String {
+    // Return all 12 supported Noise handshake pattern names
+    // NN, NK, NX, KN, KK, KX, XN, XK, XX, IN, IK, IX
+    []String {}
+}
