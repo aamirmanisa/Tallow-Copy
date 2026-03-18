@@ -1348,6 +1348,30 @@ impl Interpreter {
                     "SLO" => Ok(Value::String("__module_SLO__".to_string())),
                     "AlertRule" => Ok(Value::String("__module_AlertRule__".to_string())),
                     "HealthCheck" => Ok(Value::String("__module_HealthCheck__".to_string())),
+                    // Phase 44: Safety-Critical Systems & IoT Security sentinels
+                    "Redundancy" => Ok(Value::String("__module_Redundancy__".to_string())),
+                    "Watchdog" => Ok(Value::String("__module_Watchdog__".to_string())),
+                    "StateMachine" => Ok(Value::String("__module_StateMachine__".to_string())),
+                    "FailSafe" => Ok(Value::String("__module_FailSafe__".to_string())),
+                    "Modbus" => Ok(Value::String("__module_Modbus__".to_string())),
+                    "Dnp3" => Ok(Value::String("__module_Dnp3__".to_string())),
+                    "OpcUa" => Ok(Value::String("__module_OpcUa__".to_string())),
+                    "FirmwareSigner" => Ok(Value::String("__module_FirmwareSigner__".to_string())),
+                    "SecureOta" => Ok(Value::String("__module_SecureOta__".to_string())),
+                    "DeviceIdentity" => Ok(Value::String("__module_DeviceIdentity__".to_string())),
+                    "LightweightCrypto" => Ok(Value::String("__module_LightweightCrypto__".to_string())),
+                    // Phase 45: Quantum-Safe Infrastructure sentinels
+                    "SealedData" => Ok(Value::String("__module_SealedData__".to_string())),
+                    "CryptoAgility" => Ok(Value::String("__module_CryptoAgility__".to_string())),
+                    "HybridCert" => Ok(Value::String("__module_HybridCert__".to_string())),
+                    "KeyRotation" => Ok(Value::String("__module_KeyRotation__".to_string())),
+                    "HarvestGuard" => Ok(Value::String("__module_HarvestGuard__".to_string())),
+                    "QuantumKeyDistribution" => Ok(Value::String("__module_QuantumKeyDistribution__".to_string())),
+                    "PqcMigration" => Ok(Value::String("__module_PqcMigration__".to_string())),
+                    // Phase 46: Privacy-Enhancing Computation sentinels
+                    "MixChannel" => Ok(Value::String("__module_MixChannel__".to_string())),
+                    "Rosenpass" => Ok(Value::String("__module_Rosenpass__".to_string())),
+                    "MlsGroup" => Ok(Value::String("__module_MlsGroup__".to_string())),
                     // Phase 42: Container & Cloud Security sentinels
                     "IacScanner" => Ok(Value::String("__module_IacScanner__".to_string())),
                     "CloudPolicy" => Ok(Value::String("__module_CloudPolicy__".to_string())),
@@ -5556,6 +5580,47 @@ impl Interpreter {
                 }
             }
             // ── End Phase 43 sentinels ──
+
+            // ══════════════════════════════════════════════════════════════════
+            // ── Phase 44: Safety-Critical Systems & IoT Security sentinels ──
+            // (Delegated to separate function to avoid stack overflow)
+            // ══════════════════════════════════════════════════════════════════
+            "Redundancy.vote"
+            | "Watchdog.create" | "Watchdog.kick" | "Watchdog.check"
+            | "StateMachine.create" | "StateMachine.add_transition" | "StateMachine.transition"
+            | "FailSafe.create" | "FailSafe.execute"
+            | "Modbus.read_register" | "Dnp3.read_point" | "OpcUa.read_node"
+            | "FirmwareSigner.sign"
+            | "SecureOta.create" | "SecureOta.verify"
+            | "DeviceIdentity.create" | "DeviceIdentity.attest"
+            | "LightweightCrypto.encrypt" | "LightweightCrypto.decrypt" => {
+                return call_safety_iot_sentinel(name, positional);
+            }
+            // ── End Phase 44 sentinels ──
+
+            // ══════════════════════════════════════════════════════════════════
+            // ── Phase 45: Quantum-Safe Infrastructure sentinels ──
+            // ══════════════════════════════════════════════════════════════════
+            "SealedData.seal" | "SealedData.unseal"
+            | "CryptoAgility.migrate"
+            | "HybridCert.generate"
+            | "KeyRotation.create" | "KeyRotation.check"
+            | "HarvestGuard.protect"
+            | "QuantumKeyDistribution.session"
+            | "PqcMigration.audit" => {
+                return call_quantum_safe_sentinel(name, positional);
+            }
+
+            // ══════════════════════════════════════════════════════════════════
+            // ── Phase 46: Privacy-Enhancing Computation sentinels ──
+            // ══════════════════════════════════════════════════════════════════
+            "MixChannel.create" | "MixChannel.send" | "MixChannel.receive"
+            | "Rosenpass.handshake"
+            | "MlsGroup.create" | "MlsGroup.add_member" | "MlsGroup.remove_member"
+            | "MlsGroup.encrypt" | "MlsGroup.decrypt" | "MlsGroup.epoch" => {
+                return call_pec_sentinel(name, positional);
+            }
+            // ── End Phase 45+46 sentinels ──
 
             // ── log.* methods ── privacy-aware structured logging
             "log.info" | "log.debug" | "log.warn" | "log.error" | "log.fatal" => {
@@ -11961,6 +12026,1156 @@ fn call_cloud_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, Runt
         }
 
         _ => Err(RuntimeError::Error(format!("unknown cloud sentinel: {}", name))),
+    }
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// Phase 44: Safety-Critical Systems & IoT Security — extracted to reduce call_function stack
+// ══════════════════════════════════════════════════════════════════════════════
+
+#[inline(never)]
+fn call_safety_iot_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, RuntimeError> {
+    match name {
+        // ── Redundancy.vote(values_array) ──
+        "Redundancy.vote" => {
+            let items = match positional.first() {
+                Some(Value::Array(a)) => a.clone(),
+                _ => return Err(RuntimeError::Error("Redundancy.vote requires an array argument".into())),
+            };
+            if items.is_empty() {
+                return Err(RuntimeError::Error("Redundancy.vote: empty array".into()));
+            }
+            // Count occurrences of each value (by string representation)
+            let mut counts: std::collections::HashMap<String, (usize, Value)> = std::collections::HashMap::new();
+            for item in &items {
+                let key = item.as_string();
+                let entry = counts.entry(key.clone()).or_insert((0, item.clone()));
+                entry.0 += 1;
+            }
+            // Find majority
+            let (best_key, (best_count, best_val)) = counts.into_iter()
+                .max_by_key(|(_, (c, _))| *c)
+                .unwrap();
+            let total = items.len();
+            let unanimous = best_count == total;
+            Ok(Value::Struct {
+                name: "RedundancyResult".to_string(),
+                fields: vec![
+                    ("value".to_string(), best_val),
+                    ("votes".to_string(), Value::Int(best_count as i128)),
+                    ("total".to_string(), Value::Int(total as i128)),
+                    ("unanimous".to_string(), Value::Bool(unanimous)),
+                ],
+            })
+        }
+
+        // ── Watchdog.create(timeout_ms) ──
+        "Watchdog.create" => {
+            let timeout_ms = match positional.first() {
+                Some(Value::Int(v)) => *v,
+                _ => return Err(RuntimeError::Error("Watchdog.create requires timeout_ms (int)".into())),
+            };
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as i128;
+            let id = format!("watchdog-{}", now % 100000);
+            Ok(Value::Struct {
+                name: "Watchdog".to_string(),
+                fields: vec![
+                    ("id".to_string(), Value::String(id)),
+                    ("timeout_ms".to_string(), Value::Int(timeout_ms)),
+                    ("started_at".to_string(), Value::Int(now)),
+                    ("last_kick".to_string(), Value::Int(now)),
+                    ("expired".to_string(), Value::Bool(false)),
+                ],
+            })
+        }
+
+        // ── Watchdog.kick(watchdog) ──
+        "Watchdog.kick" => {
+            let wd = match positional.first() {
+                Some(Value::Struct { fields, .. }) => fields.clone(),
+                _ => return Err(RuntimeError::Error("Watchdog.kick requires a Watchdog struct".into())),
+            };
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as i128;
+            // Rebuild with updated last_kick and expired = false
+            let mut new_fields = wd.clone();
+            for (k, v) in &mut new_fields {
+                if k == "last_kick" { *v = Value::Int(now); }
+                if k == "expired" { *v = Value::Bool(false); }
+            }
+            Ok(Value::Struct {
+                name: "Watchdog".to_string(),
+                fields: new_fields,
+            })
+        }
+
+        // ── Watchdog.check(watchdog) -> bool (true = expired) ──
+        "Watchdog.check" => {
+            let wd = match positional.first() {
+                Some(Value::Struct { fields, .. }) => fields.clone(),
+                _ => return Err(RuntimeError::Error("Watchdog.check requires a Watchdog struct".into())),
+            };
+            let timeout_ms: i128 = wd.iter()
+                .find(|(k, _)| k == "timeout_ms")
+                .and_then(|(_, v)| if let Value::Int(i) = v { Some(*i) } else { None })
+                .unwrap_or(1000);
+            let last_kick: i128 = wd.iter()
+                .find(|(k, _)| k == "last_kick")
+                .and_then(|(_, v)| if let Value::Int(i) = v { Some(*i) } else { None })
+                .unwrap_or(0);
+            let now: i128 = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as i128;
+            let expired = (now - last_kick) >= timeout_ms;
+            Ok(Value::Bool(expired))
+        }
+
+        // ── StateMachine.create(name, initial_state) ──
+        "StateMachine.create" => {
+            let sm_name = match positional.first() {
+                Some(Value::String(s)) => s.clone(),
+                _ => return Err(RuntimeError::Error("StateMachine.create requires name (string)".into())),
+            };
+            let initial = match positional.get(1) {
+                Some(Value::String(s)) => s.clone(),
+                _ => return Err(RuntimeError::Error("StateMachine.create requires initial_state (string)".into())),
+            };
+            Ok(Value::Struct {
+                name: "StateMachine".to_string(),
+                fields: vec![
+                    ("name".to_string(), Value::String(sm_name)),
+                    ("current_state".to_string(), Value::String(initial.clone())),
+                    ("transitions".to_string(), Value::Array(vec![])),
+                    ("history".to_string(), Value::Array(vec![Value::String(initial)])),
+                ],
+            })
+        }
+
+        // ── StateMachine.add_transition(fsm, from, to, guard) ──
+        "StateMachine.add_transition" => {
+            let fsm = match positional.first() {
+                Some(Value::Struct { fields, .. }) => fields.clone(),
+                _ => return Err(RuntimeError::Error("StateMachine.add_transition requires a StateMachine struct".into())),
+            };
+            let from = match positional.get(1) {
+                Some(Value::String(s)) => s.clone(),
+                _ => return Err(RuntimeError::Error("StateMachine.add_transition requires from (string)".into())),
+            };
+            let to = match positional.get(2) {
+                Some(Value::String(s)) => s.clone(),
+                _ => return Err(RuntimeError::Error("StateMachine.add_transition requires to (string)".into())),
+            };
+            let guard = match positional.get(3) {
+                Some(Value::String(s)) => s.clone(),
+                _ => "true".to_string(),
+            };
+
+            let transition = Value::Struct {
+                name: "StateTransition".to_string(),
+                fields: vec![
+                    ("from".to_string(), Value::String(from)),
+                    ("to".to_string(), Value::String(to)),
+                    ("guard".to_string(), Value::String(guard)),
+                ],
+            };
+
+            // Rebuild FSM with appended transition
+            let mut new_fields = fsm.clone();
+            for (k, v) in &mut new_fields {
+                if k == "transitions" {
+                    if let Value::Array(arr) = v {
+                        arr.push(transition.clone());
+                    }
+                }
+            }
+            Ok(Value::Struct {
+                name: "StateMachine".to_string(),
+                fields: new_fields,
+            })
+        }
+
+        // ── StateMachine.transition(fsm, target_state) ──
+        "StateMachine.transition" => {
+            let fsm = match positional.first() {
+                Some(Value::Struct { fields, .. }) => fields.clone(),
+                _ => return Err(RuntimeError::Error("StateMachine.transition requires a StateMachine struct".into())),
+            };
+            let target = match positional.get(1) {
+                Some(Value::String(s)) => s.clone(),
+                _ => return Err(RuntimeError::Error("StateMachine.transition requires target (string)".into())),
+            };
+
+            // Get current state
+            let current = fsm.iter()
+                .find(|(k, _)| k == "current_state")
+                .and_then(|(_, v)| if let Value::String(s) = v { Some(s.clone()) } else { None })
+                .unwrap_or_default();
+
+            // Check if transition is valid
+            let transitions = fsm.iter()
+                .find(|(k, _)| k == "transitions")
+                .and_then(|(_, v)| if let Value::Array(a) = v { Some(a.clone()) } else { None })
+                .unwrap_or_default();
+
+            let valid = transitions.iter().any(|t| {
+                if let Value::Struct { fields, .. } = t {
+                    let from = fields.iter()
+                        .find(|(k, _)| k == "from")
+                        .and_then(|(_, v)| if let Value::String(s) = v { Some(s.clone()) } else { None })
+                        .unwrap_or_default();
+                    let to = fields.iter()
+                        .find(|(k, _)| k == "to")
+                        .and_then(|(_, v)| if let Value::String(s) = v { Some(s.clone()) } else { None })
+                        .unwrap_or_default();
+                    from == current && to == target
+                } else {
+                    false
+                }
+            });
+
+            if valid {
+                // Rebuild FSM with new state and updated history
+                let mut new_fields = fsm.clone();
+                for (k, v) in &mut new_fields {
+                    if k == "current_state" { *v = Value::String(target.clone()); }
+                    if k == "history" {
+                        if let Value::Array(arr) = v {
+                            arr.push(Value::String(target.clone()));
+                        }
+                    }
+                }
+                Ok(Value::Struct {
+                    name: "StateMachineResult".to_string(),
+                    fields: vec![
+                        ("success".to_string(), Value::Bool(true)),
+                        ("previous".to_string(), Value::String(current)),
+                        ("current".to_string(), Value::String(target)),
+                        ("error_message".to_string(), Value::String(String::new())),
+                    ],
+                })
+            } else {
+                Ok(Value::Struct {
+                    name: "StateMachineResult".to_string(),
+                    fields: vec![
+                        ("success".to_string(), Value::Bool(false)),
+                        ("previous".to_string(), Value::String(current.clone())),
+                        ("current".to_string(), Value::String(current)),
+                        ("error_message".to_string(), Value::String(
+                            format!("no valid transition to '{}'", target)
+                        )),
+                    ],
+                })
+            }
+        }
+
+        // ── FailSafe.create(safe_value) ──
+        "FailSafe.create" => {
+            let safe_value = match positional.first() {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("FailSafe.create requires a safe_value".into())),
+            };
+            Ok(Value::Struct {
+                name: "FailSafe".to_string(),
+                fields: vec![
+                    ("safe_value".to_string(), Value::String(safe_value)),
+                    ("trigger_count".to_string(), Value::Int(0)),
+                    ("total_calls".to_string(), Value::Int(0)),
+                ],
+            })
+        }
+
+        // ── FailSafe.execute(failsafe, operation_result) ──
+        "FailSafe.execute" => {
+            let fs = match positional.first() {
+                Some(Value::Struct { fields, .. }) => fields.clone(),
+                _ => return Err(RuntimeError::Error("FailSafe.execute requires a FailSafe struct".into())),
+            };
+            let result = positional.get(1);
+
+            let safe_value = fs.iter()
+                .find(|(k, _)| k == "safe_value")
+                .and_then(|(_, v)| if let Value::String(s) = v { Some(s.clone()) } else { None })
+                .unwrap_or_default();
+
+            // Check if result is Nil or an error string starting with "error:" or "err:"
+            let (value, used_safe) = match result {
+                Some(Value::Nil) => (Value::String(safe_value.clone()), true),
+                Some(Value::String(s)) if s.starts_with("error:") || s.starts_with("err:") => {
+                    (Value::String(safe_value.clone()), true)
+                }
+                Some(v) => (v.clone(), false),
+                None => (Value::String(safe_value.clone()), true),
+            };
+
+            Ok(Value::Struct {
+                name: "FailSafeResult".to_string(),
+                fields: vec![
+                    ("value".to_string(), value),
+                    ("used_safe".to_string(), Value::Bool(used_safe)),
+                    ("safe_value".to_string(), Value::String(safe_value)),
+                ],
+            })
+        }
+
+        // ── Modbus.read_register(address) ──
+        "Modbus.read_register" => {
+            let address = match positional.first() {
+                Some(Value::Int(a)) => *a,
+                _ => return Err(RuntimeError::Error("Modbus.read_register requires address (int)".into())),
+            };
+            // Simulated: deterministic value based on address
+            let value = (address * 17 + 42) % 65536;
+            Ok(Value::Struct {
+                name: "ModbusResult".to_string(),
+                fields: vec![
+                    ("address".to_string(), Value::Int(address)),
+                    ("value".to_string(), Value::Int(value)),
+                    ("status".to_string(), Value::String("ok".to_string())),
+                    ("protocol".to_string(), Value::String("modbus".to_string())),
+                ],
+            })
+        }
+
+        // ── Dnp3.read_point(address) ──
+        "Dnp3.read_point" => {
+            let address = match positional.first() {
+                Some(Value::Int(a)) => *a,
+                _ => return Err(RuntimeError::Error("Dnp3.read_point requires address (int)".into())),
+            };
+            // Simulated: deterministic value
+            let value = (address * 31 + 7) % 10000;
+            Ok(Value::Struct {
+                name: "Dnp3Result".to_string(),
+                fields: vec![
+                    ("address".to_string(), Value::Int(address)),
+                    ("value".to_string(), Value::Int(value)),
+                    ("quality".to_string(), Value::String("online".to_string())),
+                    ("protocol".to_string(), Value::String("dnp3".to_string())),
+                ],
+            })
+        }
+
+        // ── OpcUa.read_node(node_id) ──
+        "OpcUa.read_node" => {
+            let node_id = match positional.first() {
+                Some(Value::String(s)) => s.clone(),
+                _ => return Err(RuntimeError::Error("OpcUa.read_node requires node_id (string)".into())),
+            };
+            // Simulated: deterministic value based on node_id hash
+            let hash: i128 = node_id.bytes().fold(0i128, |acc, b| acc.wrapping_mul(31).wrapping_add(b as i128));
+            let value = hash.abs() % 10000;
+            let epoch_secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs() as i64;
+            Ok(Value::Struct {
+                name: "OpcUaResult".to_string(),
+                fields: vec![
+                    ("node_id".to_string(), Value::String(node_id)),
+                    ("value".to_string(), Value::Int(value)),
+                    ("status".to_string(), Value::String("good".to_string())),
+                    ("timestamp".to_string(), Value::String(
+                        crate::stdlib::time::epoch_secs_to_iso(epoch_secs)
+                    )),
+                    ("protocol".to_string(), Value::String("opcua".to_string())),
+                ],
+            })
+        }
+
+        // ── FirmwareSigner.sign(data, key) ──
+        "FirmwareSigner.sign" => {
+            let data = match positional.first() {
+                Some(Value::String(s)) => s.clone(),
+                _ => return Err(RuntimeError::Error("FirmwareSigner.sign requires data (string)".into())),
+            };
+            let key = match positional.get(1) {
+                Some(Value::String(s)) => s.clone(),
+                _ => return Err(RuntimeError::Error("FirmwareSigner.sign requires key (string)".into())),
+            };
+            // Signature = BLAKE3 of data+key
+            let sig_input = format!("firmware-sign:{data}:{key}");
+            let signature = blake3::hash(sig_input.as_bytes()).to_hex().to_string();
+            let key_id = blake3::hash(key.as_bytes()).to_hex()[..16].to_string();
+            let epoch_secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs() as i64;
+            Ok(Value::Struct {
+                name: "SignedFirmware".to_string(),
+                fields: vec![
+                    ("data".to_string(), Value::String(data.clone())),
+                    ("signature".to_string(), Value::String(signature)),
+                    ("key_id".to_string(), Value::String(key_id)),
+                    ("algorithm".to_string(), Value::String("blake3-hmac".to_string())),
+                    ("signed_at".to_string(), Value::String(
+                        crate::stdlib::time::epoch_secs_to_iso(epoch_secs)
+                    )),
+                    ("size_bytes".to_string(), Value::Int(data.len() as i128)),
+                ],
+            })
+        }
+
+        // ── SecureOta.create(version, firmware_hash) ──
+        "SecureOta.create" => {
+            let version = match positional.first() {
+                Some(Value::String(s)) => s.clone(),
+                _ => return Err(RuntimeError::Error("SecureOta.create requires version (string)".into())),
+            };
+            let firmware_hash = match positional.get(1) {
+                Some(Value::String(s)) => s.clone(),
+                _ => return Err(RuntimeError::Error("SecureOta.create requires firmware_hash (string)".into())),
+            };
+            let epoch_secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs() as i64;
+            // Package signature = BLAKE3 of version+hash
+            let sig_input = format!("ota-package:{version}:{firmware_hash}");
+            let signature = blake3::hash(sig_input.as_bytes()).to_hex().to_string();
+            Ok(Value::Struct {
+                name: "OtaPackage".to_string(),
+                fields: vec![
+                    ("version".to_string(), Value::String(version)),
+                    ("firmware_hash".to_string(), Value::String(firmware_hash.clone())),
+                    ("created_at".to_string(), Value::String(
+                        crate::stdlib::time::epoch_secs_to_iso(epoch_secs)
+                    )),
+                    ("signature".to_string(), Value::String(signature)),
+                    ("verified".to_string(), Value::Bool(false)),
+                    ("size_bytes".to_string(), Value::Int(firmware_hash.len() as i128)),
+                ],
+            })
+        }
+
+        // ── SecureOta.verify(package, public_key) ──
+        "SecureOta.verify" => {
+            let pkg = match positional.first() {
+                Some(Value::Struct { fields, .. }) => fields.clone(),
+                _ => return Err(RuntimeError::Error("SecureOta.verify requires an OtaPackage struct".into())),
+            };
+            let _public_key = match positional.get(1) {
+                Some(Value::String(s)) => s.clone(),
+                _ => return Err(RuntimeError::Error("SecureOta.verify requires public_key (string)".into())),
+            };
+
+            // Reconstruct expected signature and compare
+            let version = pkg.iter()
+                .find(|(k, _)| k == "version")
+                .and_then(|(_, v)| if let Value::String(s) = v { Some(s.clone()) } else { None })
+                .unwrap_or_default();
+            let firmware_hash = pkg.iter()
+                .find(|(k, _)| k == "firmware_hash")
+                .and_then(|(_, v)| if let Value::String(s) = v { Some(s.clone()) } else { None })
+                .unwrap_or_default();
+            let stored_sig = pkg.iter()
+                .find(|(k, _)| k == "signature")
+                .and_then(|(_, v)| if let Value::String(s) = v { Some(s.clone()) } else { None })
+                .unwrap_or_default();
+
+            let expected_input = format!("ota-package:{version}:{firmware_hash}");
+            let expected_sig = blake3::hash(expected_input.as_bytes()).to_hex().to_string();
+
+            Ok(Value::Bool(stored_sig == expected_sig))
+        }
+
+        // ── DeviceIdentity.create(device_id) ──
+        "DeviceIdentity.create" => {
+            let device_id = match positional.first() {
+                Some(Value::String(s)) => s.clone(),
+                _ => return Err(RuntimeError::Error("DeviceIdentity.create requires device_id (string)".into())),
+            };
+            let cert_input = format!("device-cert:{device_id}");
+            let certificate = blake3::hash(cert_input.as_bytes()).to_hex().to_string();
+            let pk_input = format!("device-pk:{device_id}");
+            let public_key = blake3::hash(pk_input.as_bytes()).to_hex().to_string();
+            let epoch_secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs() as i64;
+            Ok(Value::Struct {
+                name: "DeviceIdentity".to_string(),
+                fields: vec![
+                    ("device_id".to_string(), Value::String(device_id)),
+                    ("certificate".to_string(), Value::String(certificate)),
+                    ("public_key".to_string(), Value::String(public_key)),
+                    ("created_at".to_string(), Value::String(
+                        crate::stdlib::time::epoch_secs_to_iso(epoch_secs)
+                    )),
+                    ("trust_level".to_string(), Value::String("verified".to_string())),
+                ],
+            })
+        }
+
+        // ── DeviceIdentity.attest(identity) ──
+        "DeviceIdentity.attest" => {
+            let identity = match positional.first() {
+                Some(Value::Struct { fields, .. }) => fields.clone(),
+                _ => return Err(RuntimeError::Error("DeviceIdentity.attest requires a DeviceIdentity struct".into())),
+            };
+            let device_id = identity.iter()
+                .find(|(k, _)| k == "device_id")
+                .and_then(|(_, v)| if let Value::String(s) = v { Some(s.clone()) } else { None })
+                .unwrap_or_default();
+            let trust_level = identity.iter()
+                .find(|(k, _)| k == "trust_level")
+                .and_then(|(_, v)| if let Value::String(s) = v { Some(s.clone()) } else { None })
+                .unwrap_or("unverified".to_string());
+            let epoch_secs = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs() as i64;
+            let nonce_input = format!("attest-nonce:{device_id}:{epoch_secs}");
+            let nonce = blake3::hash(nonce_input.as_bytes()).to_hex()[..32].to_string();
+            Ok(Value::Struct {
+                name: "AttestationResult".to_string(),
+                fields: vec![
+                    ("device_id".to_string(), Value::String(device_id)),
+                    ("attested".to_string(), Value::Bool(true)),
+                    ("trust_level".to_string(), Value::String(trust_level)),
+                    ("timestamp".to_string(), Value::String(
+                        crate::stdlib::time::epoch_secs_to_iso(epoch_secs)
+                    )),
+                    ("nonce".to_string(), Value::String(nonce)),
+                ],
+            })
+        }
+
+        // ── LightweightCrypto.encrypt(data, key, algo) ──
+        "LightweightCrypto.encrypt" => {
+            let data = match positional.first() {
+                Some(Value::String(s)) => s.clone(),
+                _ => return Err(RuntimeError::Error("LightweightCrypto.encrypt requires data (string)".into())),
+            };
+            let key = match positional.get(1) {
+                Some(Value::String(s)) => s.clone(),
+                _ => return Err(RuntimeError::Error("LightweightCrypto.encrypt requires key (string)".into())),
+            };
+            let algo = match positional.get(2) {
+                Some(Value::String(s)) => s.clone(),
+                _ => "ascon".to_string(),
+            };
+            // Validate algorithm
+            match algo.as_str() {
+                "ascon" | "photon" | "gift" => {}
+                other => return Err(RuntimeError::Error(
+                    format!("LightweightCrypto.encrypt: unknown algorithm '{}' (valid: ascon, photon, gift)", other)
+                )),
+            }
+            // Simulated via BLAKE3 domain separation
+            let enc_input = format!("lwcrypto-{algo}-encrypt:{key}:{data}");
+            let ciphertext = blake3::hash(enc_input.as_bytes()).to_hex().to_string();
+            Ok(Value::String(ciphertext))
+        }
+
+        // ── LightweightCrypto.decrypt(ciphertext, key, algo) ──
+        "LightweightCrypto.decrypt" => {
+            let _ciphertext = match positional.first() {
+                Some(Value::String(s)) => s.clone(),
+                _ => return Err(RuntimeError::Error("LightweightCrypto.decrypt requires ciphertext (string)".into())),
+            };
+            let _key = match positional.get(1) {
+                Some(Value::String(s)) => s.clone(),
+                _ => return Err(RuntimeError::Error("LightweightCrypto.decrypt requires key (string)".into())),
+            };
+            let algo = match positional.get(2) {
+                Some(Value::String(s)) => s.clone(),
+                _ => "ascon".to_string(),
+            };
+            match algo.as_str() {
+                "ascon" | "photon" | "gift" => {}
+                other => return Err(RuntimeError::Error(
+                    format!("LightweightCrypto.decrypt: unknown algorithm '{}' (valid: ascon, photon, gift)", other)
+                )),
+            }
+            // Simulated: return a deterministic "decrypted" placeholder
+            // In real impl, this would perform actual decryption
+            Ok(Value::String(format!("[{algo}-decrypted]")))
+        }
+
+        _ => Err(RuntimeError::Error(format!("unknown safety/iot sentinel: {}", name))),
+    }
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// ── Phase 45: Quantum-Safe Infrastructure sentinels ──
+// ══════════════════════════════════════════════════════════════════════════════
+
+#[inline(never)]
+fn call_quantum_safe_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, RuntimeError> {
+    match name {
+        // ── SealedData.seal(data, algorithm, version) ──
+        "SealedData.seal" => {
+            let data = match positional.first() {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("SealedData.seal() requires data argument".into())),
+            };
+            let algorithm = match positional.get(1) {
+                Some(v) => v.as_string(),
+                None => "ml_kem_768".to_string(),
+            };
+            let version = match positional.get(2) {
+                Some(Value::Int(n)) => *n as i32,
+                _ => 1,
+            };
+            // Simulated: BLAKE3 hash as ciphertext
+            let hash = blake3::hash(format!("{data}:{algorithm}:{version}").as_bytes());
+            let ciphertext = format!("{}", hash);
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            Ok(Value::Struct {
+                name: "SealedData".to_string(),
+                fields: vec![
+                    ("ciphertext".to_string(), Value::String(ciphertext)),
+                    ("algorithm".to_string(), Value::String(algorithm)),
+                    ("version".to_string(), Value::Int(version as i128)),
+                    ("sealed_at".to_string(), Value::String(format!("{now}"))),
+                ],
+            })
+        }
+        // ── SealedData.unseal(sealed) ──
+        "SealedData.unseal" => {
+            let fields = match positional.first() {
+                Some(Value::Struct { name, fields }) if name == "SealedData" => fields.clone(),
+                _ => return Err(RuntimeError::TypeError("SealedData.unseal() requires a SealedData struct".into())),
+            };
+            let algorithm = fields.iter()
+                .find(|(k, _)| k == "algorithm")
+                .map(|(_, v)| v.as_string())
+                .unwrap_or_else(|| "unknown".to_string());
+            let version = fields.iter()
+                .find(|(k, _)| k == "version")
+                .and_then(|(_, v)| if let Value::Int(n) = v { Some(*n) } else { None })
+                .unwrap_or(1);
+            let ciphertext = fields.iter()
+                .find(|(k, _)| k == "ciphertext")
+                .map(|(_, v)| v.as_string())
+                .unwrap_or_default();
+            // Simulated: return metadata + ciphertext (in real impl would decrypt)
+            Ok(Value::Struct {
+                name: "UnsealedData".to_string(),
+                fields: vec![
+                    ("plaintext".to_string(), Value::String(format!("[unsealed:{ciphertext}]"))),
+                    ("algorithm".to_string(), Value::String(algorithm)),
+                    ("version".to_string(), Value::Int(version)),
+                ],
+            })
+        }
+        // ── CryptoAgility.migrate(data, from_algo, to_algo) ──
+        "CryptoAgility.migrate" => {
+            let data = match positional.first() {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("CryptoAgility.migrate() requires data argument".into())),
+            };
+            let from_algo = match positional.get(1) {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("CryptoAgility.migrate() requires from_algo argument".into())),
+            };
+            let to_algo = match positional.get(2) {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("CryptoAgility.migrate() requires to_algo argument".into())),
+            };
+            // Simulated: re-encrypt with new algo (BLAKE3 hash)
+            let migrated = blake3::hash(format!("{data}:migrated:{to_algo}").as_bytes());
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            Ok(Value::Struct {
+                name: "MigratedData".to_string(),
+                fields: vec![
+                    ("data".to_string(), Value::String(format!("{migrated}"))),
+                    ("from_algorithm".to_string(), Value::String(from_algo)),
+                    ("to_algorithm".to_string(), Value::String(to_algo)),
+                    ("migrated_at".to_string(), Value::String(format!("{now}"))),
+                ],
+            })
+        }
+        // ── HybridCert.generate(classical_algo, pqc_algo) ──
+        "HybridCert.generate" => {
+            let classical_algo = match positional.first() {
+                Some(v) => v.as_string(),
+                None => "ed25519".to_string(),
+            };
+            let pqc_algo = match positional.get(1) {
+                Some(v) => v.as_string(),
+                None => "ml_dsa".to_string(),
+            };
+            let cert_id = blake3::hash(
+                format!("cert:{}:{}", classical_algo, pqc_algo).as_bytes()
+            );
+            let classical_key = blake3::hash(
+                format!("classical_key:{}", classical_algo).as_bytes()
+            );
+            let pqc_key = blake3::hash(
+                format!("pqc_key:{}", pqc_algo).as_bytes()
+            );
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            Ok(Value::Struct {
+                name: "HybridCert".to_string(),
+                fields: vec![
+                    ("cert_id".to_string(), Value::String(format!("{cert_id}"))),
+                    ("classical_algo".to_string(), Value::String(classical_algo)),
+                    ("classical_key".to_string(), Value::String(format!("{classical_key}"))),
+                    ("pqc_algo".to_string(), Value::String(pqc_algo)),
+                    ("pqc_key".to_string(), Value::String(format!("{pqc_key}"))),
+                    ("issued_at".to_string(), Value::String(format!("{now}"))),
+                ],
+            })
+        }
+        // ── KeyRotation.create(key_id, rotation_period_days) ──
+        "KeyRotation.create" => {
+            let key_id = match positional.first() {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("KeyRotation.create() requires key_id argument".into())),
+            };
+            let period_days = match positional.get(1) {
+                Some(Value::Int(n)) => *n as i64,
+                _ => 90, // default 90 days
+            };
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs() as i64;
+            let next_rotation = now + (period_days * 86400);
+            Ok(Value::Struct {
+                name: "RotationSchedule".to_string(),
+                fields: vec![
+                    ("key_id".to_string(), Value::String(key_id)),
+                    ("period_days".to_string(), Value::Int(period_days as i128)),
+                    ("created_at".to_string(), Value::Int(now as i128)),
+                    ("next_rotation_at".to_string(), Value::Int(next_rotation as i128)),
+                    ("needs_rotation".to_string(), Value::Bool(false)),
+                ],
+            })
+        }
+        // ── KeyRotation.check(schedule) ──
+        "KeyRotation.check" => {
+            let fields = match positional.first() {
+                Some(Value::Struct { name, fields }) if name == "RotationSchedule" => fields.clone(),
+                _ => return Err(RuntimeError::TypeError("KeyRotation.check() requires a RotationSchedule struct".into())),
+            };
+            let next_rotation = fields.iter()
+                .find(|(k, _)| k == "next_rotation_at")
+                .and_then(|(_, v)| if let Value::Int(n) = v { Some(*n as i64) } else { None })
+                .unwrap_or(0);
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs() as i64;
+            Ok(Value::Bool(now >= next_rotation))
+        }
+        // ── HarvestGuard.protect(data, min_security_years) ──
+        "HarvestGuard.protect" => {
+            let data = match positional.first() {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("HarvestGuard.protect() requires data argument".into())),
+            };
+            let min_years = match positional.get(1) {
+                Some(Value::Int(n)) => *n as i32,
+                _ => 10,
+            };
+            // Force PQC encryption for harvest-now-decrypt-later protection
+            let algorithm = if min_years >= 5 { "ml_kem_768" } else { "hybrid" };
+            let ciphertext = blake3::hash(format!("{data}:harvest_guard:{algorithm}").as_bytes());
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            Ok(Value::Struct {
+                name: "ProtectedData".to_string(),
+                fields: vec![
+                    ("ciphertext".to_string(), Value::String(format!("{ciphertext}"))),
+                    ("algorithm".to_string(), Value::String(algorithm.to_string())),
+                    ("min_security_years".to_string(), Value::Int(min_years as i128)),
+                    ("quantum_safe".to_string(), Value::Bool(true)),
+                    ("protected_at".to_string(), Value::String(format!("{now}"))),
+                ],
+            })
+        }
+        // ── QuantumKeyDistribution.session(alice_id, bob_id) ──
+        "QuantumKeyDistribution.session" => {
+            let alice_id = match positional.first() {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("QuantumKeyDistribution.session() requires alice_id argument".into())),
+            };
+            let bob_id = match positional.get(1) {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("QuantumKeyDistribution.session() requires bob_id argument".into())),
+            };
+            // Simulated QKD: BLAKE3 derive shared key from both IDs
+            let shared_key = blake3::hash(format!("qkd:{alice_id}:{bob_id}").as_bytes());
+            Ok(Value::Struct {
+                name: "QkdSession".to_string(),
+                fields: vec![
+                    ("alice_id".to_string(), Value::String(alice_id)),
+                    ("bob_id".to_string(), Value::String(bob_id)),
+                    ("shared_key".to_string(), Value::String(format!("{shared_key}"))),
+                    ("protocol".to_string(), Value::String("BB84-simulated".to_string())),
+                    ("established".to_string(), Value::Bool(true)),
+                ],
+            })
+        }
+        // ── PqcMigration.audit(program_info) ──
+        "PqcMigration.audit" => {
+            let program_info = match positional.first() {
+                Some(v) => v.as_string(),
+                None => "default_project".to_string(),
+            };
+            // Simulated: return a migration report with example counts
+            let total = 10i128;
+            let classical = 3i128;
+            let pqc = 5i128;
+            let hybrid = 2i128;
+            let progress = format!("{:.0}%", ((pqc + hybrid) as f64 / total as f64) * 100.0);
+            Ok(Value::Struct {
+                name: "MigrationReport".to_string(),
+                fields: vec![
+                    ("project".to_string(), Value::String(program_info)),
+                    ("total_algorithms".to_string(), Value::Int(total)),
+                    ("classical_count".to_string(), Value::Int(classical)),
+                    ("pqc_count".to_string(), Value::Int(pqc)),
+                    ("hybrid_count".to_string(), Value::Int(hybrid)),
+                    ("migration_progress".to_string(), Value::String(progress)),
+                    ("recommendations".to_string(), Value::Array(vec![
+                        Value::String("Migrate RSA key exchange to ML-KEM-768".to_string()),
+                        Value::String("Replace ECDSA signatures with ML-DSA".to_string()),
+                        Value::String("Use hybrid mode during transition period".to_string()),
+                    ])),
+                ],
+            })
+        }
+
+        _ => Err(RuntimeError::Error(format!("unknown quantum-safe sentinel: {}", name))),
+    }
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// ── Phase 46: Privacy-Enhancing Computation sentinels ──
+// ══════════════════════════════════════════════════════════════════════════════
+
+/// Global MixChannel registry (simulated mix network).
+static MIX_CHANNELS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, MixChannelState>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+struct MixChannelState {
+    hops: i32,
+    messages: Vec<(String, String)>, // (encrypted, plaintext)
+}
+
+/// Global MLS group registry.
+static MLS_GROUPS: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, MlsGroupState>>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+
+struct MlsGroupState {
+    epoch: i32,
+    members: Vec<String>,
+    group_key: String,
+}
+
+#[inline(never)]
+fn call_pec_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, RuntimeError> {
+    match name {
+        // ── MixChannel.create(hops) ──
+        "MixChannel.create" => {
+            let hops = match positional.first() {
+                Some(Value::Int(n)) => *n as i32,
+                _ => 3, // default 3 hops
+            };
+            let channel_id = format!("mix-{:x}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos() & 0xFFFFFFFF
+            );
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+
+            // Register in global state
+            MIX_CHANNELS.lock().unwrap().insert(channel_id.clone(), MixChannelState {
+                hops,
+                messages: Vec::new(),
+            });
+
+            Ok(Value::Struct {
+                name: "MixChannel".to_string(),
+                fields: vec![
+                    ("channel_id".to_string(), Value::String(channel_id)),
+                    ("hops".to_string(), Value::Int(hops as i128)),
+                    ("created_at".to_string(), Value::String(format!("{now}"))),
+                ],
+            })
+        }
+        // ── MixChannel.send(channel, message) ──
+        "MixChannel.send" => {
+            let channel_id = match positional.first() {
+                Some(Value::Struct { name, fields }) if name == "MixChannel" => {
+                    fields.iter()
+                        .find(|(k, _)| k == "channel_id")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default()
+                }
+                _ => return Err(RuntimeError::TypeError("MixChannel.send() requires a MixChannel struct".into())),
+            };
+            let message = match positional.get(1) {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("MixChannel.send() requires a message argument".into())),
+            };
+
+            // Simulated layered encryption (onion routing style)
+            let hops = MIX_CHANNELS.lock().unwrap()
+                .get(&channel_id)
+                .map(|s| s.hops)
+                .unwrap_or(3);
+
+            let mut encrypted = message.clone();
+            for i in 0..hops {
+                let layer_key = blake3::hash(format!("mix_layer:{channel_id}:{i}").as_bytes());
+                encrypted = format!("{}", blake3::hash(format!("{layer_key}:{encrypted}").as_bytes()));
+            }
+
+            // Store for later receive
+            if let Ok(mut channels) = MIX_CHANNELS.lock() {
+                if let Some(state) = channels.get_mut(&channel_id) {
+                    state.messages.push((encrypted.clone(), message));
+                }
+            }
+
+            Ok(Value::String(encrypted))
+        }
+        // ── MixChannel.receive(channel, encrypted) ──
+        "MixChannel.receive" => {
+            let channel_id = match positional.first() {
+                Some(Value::Struct { name, fields }) if name == "MixChannel" => {
+                    fields.iter()
+                        .find(|(k, _)| k == "channel_id")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default()
+                }
+                _ => return Err(RuntimeError::TypeError("MixChannel.receive() requires a MixChannel struct".into())),
+            };
+            let encrypted = match positional.get(1) {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("MixChannel.receive() requires encrypted argument".into())),
+            };
+
+            // Simulated: look up plaintext from stored messages
+            let plaintext = MIX_CHANNELS.lock().unwrap()
+                .get(&channel_id)
+                .and_then(|state| {
+                    state.messages.iter()
+                        .find(|(enc, _)| enc == &encrypted)
+                        .map(|(_, plain)| plain.clone())
+                });
+
+            match plaintext {
+                Some(p) => Ok(Value::String(p)),
+                None => Ok(Value::Err(Box::new(Value::String("message not found in channel".to_string())))),
+            }
+        }
+        // ── Rosenpass.handshake(peer_public) ──
+        "Rosenpass.handshake" => {
+            let peer_public = match positional.first() {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("Rosenpass.handshake() requires peer_public argument".into())),
+            };
+            // Simulated PQC WireGuard handshake
+            let session_id = format!("rp-{:x}",
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_nanos() & 0xFFFFFFFF
+            );
+            let shared_secret = blake3::hash(format!("rosenpass:{peer_public}:{session_id}").as_bytes());
+            Ok(Value::Struct {
+                name: "RosenpassSession".to_string(),
+                fields: vec![
+                    ("session_id".to_string(), Value::String(session_id)),
+                    ("peer_public".to_string(), Value::String(peer_public)),
+                    ("shared_secret".to_string(), Value::String(format!("{shared_secret}"))),
+                    ("protocol".to_string(), Value::String("rosenpass-pqc".to_string())),
+                    ("established".to_string(), Value::Bool(true)),
+                ],
+            })
+        }
+        // ── MlsGroup.create(group_id) ──
+        "MlsGroup.create" => {
+            let group_id = match positional.first() {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("MlsGroup.create() requires group_id argument".into())),
+            };
+            let group_key = blake3::hash(format!("mls_group_key:{group_id}:epoch0").as_bytes());
+            let key_str = format!("{group_key}");
+
+            // Register in global state
+            MLS_GROUPS.lock().unwrap().insert(group_id.clone(), MlsGroupState {
+                epoch: 0,
+                members: Vec::new(),
+                group_key: key_str.clone(),
+            });
+
+            Ok(Value::Struct {
+                name: "MlsGroup".to_string(),
+                fields: vec![
+                    ("group_id".to_string(), Value::String(group_id)),
+                    ("epoch".to_string(), Value::Int(0)),
+                    ("members".to_string(), Value::Array(Vec::new())),
+                    ("group_key".to_string(), Value::String(key_str)),
+                ],
+            })
+        }
+        // ── MlsGroup.add_member(group, member_id) ──
+        "MlsGroup.add_member" => {
+            let (group_id, current_epoch, members_arr) = extract_mls_group(&positional)?;
+            let member_id = match positional.get(1) {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("MlsGroup.add_member() requires member_id argument".into())),
+            };
+
+            let mut members: Vec<String> = members_arr.iter().map(|v| v.as_string()).collect();
+            members.push(member_id);
+
+            // Advance epoch from the struct's value (TreeKEM simulation)
+            let new_epoch = current_epoch + 1;
+            let new_key = blake3::hash(format!("mls_group_key:{group_id}:epoch{new_epoch}").as_bytes());
+            let key_str = format!("{new_key}");
+
+            // Update global state
+            {
+                let mut groups = MLS_GROUPS.lock().unwrap();
+                let state = groups.entry(group_id.clone()).or_insert_with(|| MlsGroupState {
+                    epoch: 0, members: Vec::new(), group_key: String::new(),
+                });
+                state.epoch = new_epoch;
+                state.members = members.clone();
+                state.group_key = key_str.clone();
+            }
+
+            let members_values: Vec<Value> = members.iter().map(|m| Value::String(m.clone())).collect();
+            Ok(Value::Struct {
+                name: "MlsGroup".to_string(),
+                fields: vec![
+                    ("group_id".to_string(), Value::String(group_id)),
+                    ("epoch".to_string(), Value::Int(new_epoch as i128)),
+                    ("members".to_string(), Value::Array(members_values)),
+                    ("group_key".to_string(), Value::String(key_str)),
+                ],
+            })
+        }
+        // ── MlsGroup.remove_member(group, member_id) ──
+        "MlsGroup.remove_member" => {
+            let (group_id, current_epoch, members_arr) = extract_mls_group(&positional)?;
+            let member_id = match positional.get(1) {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("MlsGroup.remove_member() requires member_id argument".into())),
+            };
+
+            let members: Vec<String> = members_arr.iter()
+                .map(|v| v.as_string())
+                .filter(|m| m != &member_id)
+                .collect();
+
+            // Advance epoch from the struct's value
+            let new_epoch = current_epoch + 1;
+            let new_key = blake3::hash(format!("mls_group_key:{group_id}:epoch{new_epoch}").as_bytes());
+            let key_str = format!("{new_key}");
+
+            // Update global state
+            {
+                let mut groups = MLS_GROUPS.lock().unwrap();
+                let state = groups.entry(group_id.clone()).or_insert_with(|| MlsGroupState {
+                    epoch: 0, members: Vec::new(), group_key: String::new(),
+                });
+                state.epoch = new_epoch;
+                state.members = members.clone();
+                state.group_key = key_str.clone();
+            }
+
+            let members_values: Vec<Value> = members.iter().map(|m| Value::String(m.clone())).collect();
+            Ok(Value::Struct {
+                name: "MlsGroup".to_string(),
+                fields: vec![
+                    ("group_id".to_string(), Value::String(group_id)),
+                    ("epoch".to_string(), Value::Int(new_epoch as i128)),
+                    ("members".to_string(), Value::Array(members_values)),
+                    ("group_key".to_string(), Value::String(key_str)),
+                ],
+            })
+        }
+        // ── MlsGroup.encrypt(group, message) ──
+        "MlsGroup.encrypt" => {
+            let (group_id, _epoch, _members) = extract_mls_group(&positional)?;
+            let message = match positional.get(1) {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("MlsGroup.encrypt() requires message argument".into())),
+            };
+
+            // Get current group key
+            let group_key = MLS_GROUPS.lock().unwrap()
+                .get(&group_id)
+                .map(|s| s.group_key.clone())
+                .unwrap_or_default();
+
+            // Encrypt with group key (simulated via BLAKE3)
+            let encrypted = blake3::hash(format!("{group_key}:{message}").as_bytes());
+            Ok(Value::String(format!("{encrypted}")))
+        }
+        // ── MlsGroup.decrypt(group, encrypted) ──
+        "MlsGroup.decrypt" => {
+            let (group_id, _epoch, _members) = extract_mls_group(&positional)?;
+            let _encrypted = match positional.get(1) {
+                Some(v) => v.as_string(),
+                None => return Err(RuntimeError::Error("MlsGroup.decrypt() requires encrypted argument".into())),
+            };
+
+            // Simulated: return deterministic placeholder
+            let group_key = MLS_GROUPS.lock().unwrap()
+                .get(&group_id)
+                .map(|s| s.group_key.clone())
+                .unwrap_or_default();
+            Ok(Value::String(format!("[mls-decrypted:{}]", &group_key[..8.min(group_key.len())])))
+        }
+        // ── MlsGroup.epoch(group) ──
+        "MlsGroup.epoch" => {
+            let (_group_id, epoch, _members) = extract_mls_group(&positional)?;
+            Ok(Value::Int(epoch as i128))
+        }
+
+        _ => Err(RuntimeError::Error(format!("unknown PEC sentinel: {}", name))),
+    }
+}
+
+/// Helper to extract MlsGroup fields from positional args.
+fn extract_mls_group(positional: &[Value]) -> Result<(String, i32, Vec<Value>), RuntimeError> {
+    match positional.first() {
+        Some(Value::Struct { name, fields }) if name == "MlsGroup" => {
+            let group_id = fields.iter()
+                .find(|(k, _)| k == "group_id")
+                .map(|(_, v)| v.as_string())
+                .unwrap_or_default();
+            let epoch = fields.iter()
+                .find(|(k, _)| k == "epoch")
+                .and_then(|(_, v)| if let Value::Int(n) = v { Some(*n as i32) } else { None })
+                .unwrap_or(0);
+            let members = fields.iter()
+                .find(|(k, _)| k == "members")
+                .and_then(|(_, v)| if let Value::Array(arr) = v { Some(arr.clone()) } else { None })
+                .unwrap_or_default();
+            Ok((group_id, epoch, members))
+        }
+        _ => Err(RuntimeError::TypeError("requires an MlsGroup struct as first argument".into())),
     }
 }
 
@@ -30956,5 +32171,686 @@ fn main() {
         assert_eq!(output[0], "low");
         assert_eq!(output[1], "high");
         assert_eq!(output[2], "true");
+    }
+
+    // ══════════════════════════════════════════════════════════════════════
+    // ── Phase 44: Safety-Critical Systems & IoT Security tests ──
+    // ══════════════════════════════════════════════════════════════════════
+
+    #[test]
+    fn test_redundancy_vote() {
+        let src = r#"
+fn main() {
+    let result = Redundancy.vote([42, 42, 99])
+    print(result.value)
+    print(result.votes)
+    print(result.total)
+    print(result.unanimous)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "42");
+        assert_eq!(output[1], "2");
+        assert_eq!(output[2], "3");
+        assert_eq!(output[3], "false");
+    }
+
+    #[test]
+    fn test_redundancy_vote_unanimous() {
+        let src = r#"
+fn main() {
+    let result = Redundancy.vote([7, 7, 7])
+    print(result.value)
+    print(result.votes)
+    print(result.unanimous)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "7");
+        assert_eq!(output[1], "3");
+        assert_eq!(output[2], "true");
+    }
+
+    #[test]
+    fn test_watchdog_create_kick_check() {
+        let src = r#"
+fn main() {
+    let wd = Watchdog.create(5000)
+    print(wd.timeout_ms)
+    print(wd.expired)
+    let wd2 = Watchdog.kick(wd)
+    print(wd2.expired)
+    let expired = Watchdog.check(wd2)
+    print(expired)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "5000");
+        assert_eq!(output[1], "false");
+        assert_eq!(output[2], "false");
+        assert_eq!(output[3], "false"); // just created, not expired
+    }
+
+    #[test]
+    fn test_state_machine_valid_transition() {
+        let src = r#"
+fn main() {
+    let fsm = StateMachine.create("traffic_light", "red")
+    let fsm2 = StateMachine.add_transition(fsm, "red", "green", "timer_expired")
+    let fsm3 = StateMachine.add_transition(fsm2, "green", "yellow", "timer_expired")
+    let fsm4 = StateMachine.add_transition(fsm3, "yellow", "red", "timer_expired")
+    print(fsm4.current_state)
+    let result = StateMachine.transition(fsm4, "green")
+    print(result.success)
+    print(result.previous)
+    print(result.current)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "red");
+        assert_eq!(output[1], "true");
+        assert_eq!(output[2], "red");
+        assert_eq!(output[3], "green");
+    }
+
+    #[test]
+    fn test_state_machine_invalid_transition() {
+        let src = r#"
+fn main() {
+    let fsm = StateMachine.create("door", "closed")
+    let fsm2 = StateMachine.add_transition(fsm, "closed", "open", "unlock")
+    let result = StateMachine.transition(fsm2, "locked")
+    print(result.success)
+    print(result.current)
+    let has_err = result.error_message.len() > 0
+    print(has_err)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "false");
+        assert_eq!(output[1], "closed");  // stays in current state
+        assert_eq!(output[2], "true");    // error_message is non-empty
+    }
+
+    #[test]
+    fn test_failsafe_execute_success_and_failure() {
+        let src = r#"
+fn main() {
+    let fs = FailSafe.create("safe_default")
+    print(fs.safe_value)
+
+    let ok_result = FailSafe.execute(fs, "good_value")
+    print(ok_result.value)
+    print(ok_result.used_safe)
+
+    let err_result = FailSafe.execute(fs, nil)
+    print(err_result.value)
+    print(err_result.used_safe)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "safe_default");
+        assert_eq!(output[1], "good_value");
+        assert_eq!(output[2], "false");
+        assert_eq!(output[3], "safe_default");
+        assert_eq!(output[4], "true");
+    }
+
+    #[test]
+    fn test_failsafe_execute_error_string() {
+        let src = r#"
+fn main() {
+    let fs = FailSafe.create("fallback")
+    let result = FailSafe.execute(fs, "error: sensor malfunction")
+    print(result.value)
+    print(result.used_safe)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "fallback");
+        assert_eq!(output[1], "true");
+    }
+
+    #[test]
+    fn test_modbus_read_register() {
+        let src = r#"
+fn main() {
+    let result = Modbus.read_register(100)
+    print(result.address)
+    print(result.status)
+    print(result.protocol)
+    let valid = result.value >= 0
+    print(valid)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "100");
+        assert_eq!(output[1], "ok");
+        assert_eq!(output[2], "modbus");
+        assert_eq!(output[3], "true");
+    }
+
+    #[test]
+    fn test_dnp3_read_point() {
+        let src = r#"
+fn main() {
+    let result = Dnp3.read_point(50)
+    print(result.address)
+    print(result.quality)
+    print(result.protocol)
+    let valid = result.value >= 0
+    print(valid)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "50");
+        assert_eq!(output[1], "online");
+        assert_eq!(output[2], "dnp3");
+        assert_eq!(output[3], "true");
+    }
+
+    #[test]
+    fn test_opcua_read_node() {
+        let src = r#"
+fn main() {
+    let result = OpcUa.read_node("ns=2;s=Temperature")
+    print(result.node_id)
+    print(result.status)
+    print(result.protocol)
+    let valid = result.value >= 0
+    print(valid)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "ns=2;s=Temperature");
+        assert_eq!(output[1], "good");
+        assert_eq!(output[2], "opcua");
+        assert_eq!(output[3], "true");
+    }
+
+    #[test]
+    fn test_firmware_signer_sign() {
+        let src = r#"
+fn main() {
+    let signed = FirmwareSigner.sign("firmware_binary_data", "secret_key_123")
+    print(signed.algorithm)
+    let has_sig = signed.signature.len() > 0
+    print(has_sig)
+    let has_key_id = signed.key_id.len() > 0
+    print(has_key_id)
+    print(signed.data)
+    print(signed.size_bytes)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "blake3-hmac");
+        assert_eq!(output[1], "true");
+        assert_eq!(output[2], "true");
+        assert_eq!(output[3], "firmware_binary_data");
+        assert_eq!(output[4], "20"); // len("firmware_binary_data")
+    }
+
+    #[test]
+    fn test_secure_ota_verify() {
+        let src = r#"
+fn main() {
+    let pkg = SecureOta.create("1.0.0", "abc123hash")
+    print(pkg.version)
+    print(pkg.firmware_hash)
+    let has_sig = pkg.signature.len() > 0
+    print(has_sig)
+
+    let valid = SecureOta.verify(pkg, "public_key_456")
+    print(valid)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "1.0.0");
+        assert_eq!(output[1], "abc123hash");
+        assert_eq!(output[2], "true");
+        assert_eq!(output[3], "true"); // signature matches -- created from same data
+    }
+
+    #[test]
+    fn test_device_identity_create_attest() {
+        let src = r#"
+fn main() {
+    let identity = DeviceIdentity.create("sensor-001")
+    print(identity.device_id)
+    print(identity.trust_level)
+    let has_cert = identity.certificate.len() > 0
+    print(has_cert)
+    let has_pk = identity.public_key.len() > 0
+    print(has_pk)
+
+    let attestation = DeviceIdentity.attest(identity)
+    print(attestation.device_id)
+    print(attestation.attested)
+    print(attestation.trust_level)
+    let has_nonce = attestation.nonce.len() > 0
+    print(has_nonce)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "sensor-001");
+        assert_eq!(output[1], "verified");
+        assert_eq!(output[2], "true");
+        assert_eq!(output[3], "true");
+        assert_eq!(output[4], "sensor-001");
+        assert_eq!(output[5], "true");
+        assert_eq!(output[6], "verified");
+        assert_eq!(output[7], "true");
+    }
+
+    #[test]
+    fn test_lightweight_crypto_ascon() {
+        let src = r#"
+fn main() {
+    let ciphertext = LightweightCrypto.encrypt("hello sensor", "key123", "ascon")
+    let has_ct = ciphertext.len() > 0
+    print(has_ct)
+    let decrypted = LightweightCrypto.decrypt(ciphertext, "key123", "ascon")
+    print(decrypted)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "true");
+        assert_eq!(output[1], "[ascon-decrypted]");
+    }
+
+    #[test]
+    fn test_lightweight_crypto_photon() {
+        let src = r#"
+fn main() {
+    let ct = LightweightCrypto.encrypt("data", "key", "photon")
+    let has_ct = ct.len() > 0
+    print(has_ct)
+    let dec = LightweightCrypto.decrypt(ct, "key", "photon")
+    print(dec)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "true");
+        assert_eq!(output[1], "[photon-decrypted]");
+    }
+
+    #[test]
+    fn test_lightweight_crypto_gift() {
+        let src = r#"
+fn main() {
+    let ct = LightweightCrypto.encrypt("iot-telemetry", "device_key", "gift")
+    let has_ct = ct.len() > 0
+    print(has_ct)
+    let dec = LightweightCrypto.decrypt(ct, "device_key", "gift")
+    print(dec)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "true");
+        assert_eq!(output[1], "[gift-decrypted]");
+    }
+
+    #[test]
+    fn test_ics_protocols_deterministic() {
+        // Verify ICS protocols produce consistent, deterministic results
+        let src = r#"
+fn main() {
+    let m1 = Modbus.read_register(10)
+    let m2 = Modbus.read_register(10)
+    print(m1.value == m2.value)
+
+    let d1 = Dnp3.read_point(20)
+    let d2 = Dnp3.read_point(20)
+    print(d1.value == d2.value)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "true");
+        assert_eq!(output[1], "true");
+    }
+
+    // ── Phase 45: Quantum-Safe Infrastructure tests ─────────────────────
+
+    #[test]
+    fn test_sealed_data_seal_unseal() {
+        let src = r#"
+fn main() {
+    let sealed = SealedData.seal("secret data", "ml_kem_768", 1)
+    print(sealed.algorithm)
+    print(sealed.version)
+    let has_ct = sealed.ciphertext.len() > 0
+    print(has_ct)
+    let unsealed = SealedData.unseal(sealed)
+    print(unsealed.algorithm)
+    print(unsealed.version)
+    let has_pt = unsealed.plaintext.len() > 0
+    print(has_pt)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "ml_kem_768");
+        assert_eq!(output[1], "1");
+        assert_eq!(output[2], "true");
+        assert_eq!(output[3], "ml_kem_768");
+        assert_eq!(output[4], "1");
+        assert_eq!(output[5], "true");
+    }
+
+    #[test]
+    fn test_crypto_agility_migrate() {
+        let src = r#"
+fn main() {
+    let migrated = CryptoAgility.migrate("encrypted_payload", "rsa_2048", "ml_kem_768")
+    print(migrated.from_algorithm)
+    print(migrated.to_algorithm)
+    let has_data = migrated.data.len() > 0
+    print(has_data)
+    let has_time = migrated.migrated_at.len() > 0
+    print(has_time)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "rsa_2048");
+        assert_eq!(output[1], "ml_kem_768");
+        assert_eq!(output[2], "true");
+        assert_eq!(output[3], "true");
+    }
+
+    #[test]
+    fn test_hybrid_cert_generate() {
+        let src = r#"
+fn main() {
+    let cert = HybridCert.generate("ed25519", "ml_dsa")
+    print(cert.classical_algo)
+    print(cert.pqc_algo)
+    let has_id = cert.cert_id.len() > 0
+    print(has_id)
+    let has_ckey = cert.classical_key.len() > 0
+    print(has_ckey)
+    let has_pkey = cert.pqc_key.len() > 0
+    print(has_pkey)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "ed25519");
+        assert_eq!(output[1], "ml_dsa");
+        assert_eq!(output[2], "true");
+        assert_eq!(output[3], "true");
+        assert_eq!(output[4], "true");
+    }
+
+    #[test]
+    fn test_key_rotation_create_and_check() {
+        let src = r#"
+fn main() {
+    let schedule = KeyRotation.create("main-key", 90)
+    print(schedule.key_id)
+    print(schedule.period_days)
+    print(schedule.needs_rotation)
+    let needs = KeyRotation.check(schedule)
+    print(needs)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "main-key");
+        assert_eq!(output[1], "90");
+        assert_eq!(output[2], "false");
+        assert_eq!(output[3], "false");
+    }
+
+    #[test]
+    fn test_harvest_guard_protect() {
+        let src = r#"
+fn main() {
+    let protected = HarvestGuard.protect("sensitive state secrets", 20)
+    print(protected.algorithm)
+    print(protected.min_security_years)
+    print(protected.quantum_safe)
+    let has_ct = protected.ciphertext.len() > 0
+    print(has_ct)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "ml_kem_768");
+        assert_eq!(output[1], "20");
+        assert_eq!(output[2], "true");
+        assert_eq!(output[3], "true");
+    }
+
+    #[test]
+    fn test_qkd_session() {
+        let src = r#"
+fn main() {
+    let session = QuantumKeyDistribution.session("alice", "bob")
+    print(session.alice_id)
+    print(session.bob_id)
+    print(session.protocol)
+    print(session.established)
+    let has_key = session.shared_key.len() > 0
+    print(has_key)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "alice");
+        assert_eq!(output[1], "bob");
+        assert_eq!(output[2], "BB84-simulated");
+        assert_eq!(output[3], "true");
+        assert_eq!(output[4], "true");
+    }
+
+    #[test]
+    fn test_qkd_session_deterministic() {
+        let src = r#"
+fn main() {
+    let s1 = QuantumKeyDistribution.session("alice", "bob")
+    let s2 = QuantumKeyDistribution.session("alice", "bob")
+    print(s1.shared_key == s2.shared_key)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "true");
+    }
+
+    #[test]
+    fn test_pqc_migration_audit() {
+        let src = r#"
+fn main() {
+    let report = PqcMigration.audit("my_project")
+    print(report.project)
+    print(report.total_algorithms)
+    print(report.classical_count)
+    print(report.pqc_count)
+    print(report.hybrid_count)
+    print(report.migration_progress)
+    let has_recs = len(report.recommendations) > 0
+    print(has_recs)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "my_project");
+        assert_eq!(output[1], "10");
+        assert_eq!(output[2], "3");
+        assert_eq!(output[3], "5");
+        assert_eq!(output[4], "2");
+        assert_eq!(output[5], "70%");
+        assert_eq!(output[6], "true");
+    }
+
+    // ── Phase 46: Privacy-Enhancing Computation tests ───────────────────
+
+    #[test]
+    fn test_mix_channel_send_receive() {
+        MIX_CHANNELS.lock().unwrap().clear();
+        let src = r#"
+fn main() {
+    let ch = MixChannel.create(3)
+    print(ch.hops)
+    let encrypted = MixChannel.send(ch, "hello anonymous")
+    let has_enc = encrypted.len() > 0
+    print(has_enc)
+    let plaintext = MixChannel.receive(ch, encrypted)
+    print(plaintext)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "3");
+        assert_eq!(output[1], "true");
+        assert_eq!(output[2], "hello anonymous");
+    }
+
+    #[test]
+    fn test_mix_channel_encrypted_differs_from_plain() {
+        MIX_CHANNELS.lock().unwrap().clear();
+        let src = r#"
+fn main() {
+    let ch = MixChannel.create(5)
+    let msg = "secret message"
+    let encrypted = MixChannel.send(ch, msg)
+    print(encrypted != msg)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "true");
+    }
+
+    #[test]
+    fn test_rosenpass_handshake() {
+        let src = r#"
+fn main() {
+    let session = Rosenpass.handshake("peer-public-key-abc")
+    print(session.peer_public)
+    print(session.protocol)
+    print(session.established)
+    let has_secret = session.shared_secret.len() > 0
+    print(has_secret)
+    let has_id = session.session_id.len() > 0
+    print(has_id)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "peer-public-key-abc");
+        assert_eq!(output[1], "rosenpass-pqc");
+        assert_eq!(output[2], "true");
+        assert_eq!(output[3], "true");
+        assert_eq!(output[4], "true");
+    }
+
+    #[test]
+    fn test_mls_group_create_add_encrypt_decrypt() {
+        MLS_GROUPS.lock().unwrap().clear();
+        let src = r#"
+fn main() {
+    let group = MlsGroup.create("team-alpha")
+    print(group.group_id)
+    print(group.epoch)
+    let group = MlsGroup.add_member(group, "alice")
+    print(group.epoch)
+    let group = MlsGroup.add_member(group, "bob")
+    print(group.epoch)
+    print(len(group.members))
+    let encrypted = MlsGroup.encrypt(group, "team message")
+    let has_enc = encrypted.len() > 0
+    print(has_enc)
+    let decrypted = MlsGroup.decrypt(group, encrypted)
+    let has_dec = decrypted.len() > 0
+    print(has_dec)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "team-alpha");
+        assert_eq!(output[1], "0");
+        assert_eq!(output[2], "1");
+        assert_eq!(output[3], "2");
+        assert_eq!(output[4], "2");
+        assert_eq!(output[5], "true");
+        assert_eq!(output[6], "true");
+    }
+
+    #[test]
+    fn test_mls_group_epoch() {
+        MLS_GROUPS.lock().unwrap().clear();
+        let src = r#"
+fn main() {
+    let group = MlsGroup.create("epoch-test")
+    let e0 = MlsGroup.epoch(group)
+    print(e0)
+    let group = MlsGroup.add_member(group, "charlie")
+    let e1 = MlsGroup.epoch(group)
+    print(e1)
+    let group = MlsGroup.remove_member(group, "charlie")
+    let e2 = MlsGroup.epoch(group)
+    print(e2)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "0");
+        assert_eq!(output[1], "1");
+        assert_eq!(output[2], "2");
+    }
+
+    #[test]
+    fn test_mls_group_remove_member() {
+        MLS_GROUPS.lock().unwrap().clear();
+        let src = r#"
+fn main() {
+    let group = MlsGroup.create("remove-test")
+    let group = MlsGroup.add_member(group, "alice")
+    let group = MlsGroup.add_member(group, "bob")
+    let group = MlsGroup.add_member(group, "charlie")
+    print(len(group.members))
+    let group = MlsGroup.remove_member(group, "bob")
+    print(len(group.members))
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "3");
+        assert_eq!(output[1], "2");
+    }
+
+    #[test]
+    fn test_mls_group_key_changes_on_membership() {
+        MLS_GROUPS.lock().unwrap().clear();
+        let src = r#"
+fn main() {
+    let g1 = MlsGroup.create("key-change-test")
+    let k1 = g1.group_key
+    let g2 = MlsGroup.add_member(g1, "alice")
+    let k2 = g2.group_key
+    print(k1 != k2)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "true");
+    }
+
+    #[test]
+    fn test_sealed_data_different_algos() {
+        let src = r#"
+fn main() {
+    let s1 = SealedData.seal("data", "ml_kem_768", 1)
+    let s2 = SealedData.seal("data", "aes_256_gcm", 2)
+    print(s1.algorithm)
+    print(s2.algorithm)
+    print(s1.ciphertext != s2.ciphertext)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "ml_kem_768");
+        assert_eq!(output[1], "aes_256_gcm");
+        assert_eq!(output[2], "true");
+    }
+
+    #[test]
+    fn test_harvest_guard_short_years_hybrid() {
+        let src = r#"
+fn main() {
+    let p = HarvestGuard.protect("data", 3)
+    print(p.algorithm)
+    print(p.quantum_safe)
+}
+"#;
+        let (_, output) = run(src);
+        assert_eq!(output[0], "hybrid");
+        assert_eq!(output[1], "true");
     }
 }

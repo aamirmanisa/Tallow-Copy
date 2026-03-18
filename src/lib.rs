@@ -46,5 +46,7 @@ pub mod mpc_pass;
 pub mod nis2_pass;
 pub mod safety_pass;
 pub mod sast_pass;
+pub mod crypto_policy_pass;
 pub mod detection_pass;
 pub mod otel_pass;
+pub mod pec_pass;
