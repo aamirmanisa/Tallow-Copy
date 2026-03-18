@@ -710,3 +710,221 @@ fn QuicTransfer.send_bytes(data: String, dest: String) -> SendResult {
 fn QuicTransfer.status() -> QuicStatus {
     // native: library version, TLS version, congestion, MTU
 }
+
+/// Resume an interrupted file send from a byte offset
+fn QuicTransfer.send_resume(path: String, dest: String, offset: i64 = 0) -> TransferResult {
+    // native: QUIC send with resume header (total_size + offset + hash)
+}
+
+// ══════════════════════════════════════════════════════════════════
+// Phase 60: Code Phrase Pairing, Relay Server, Resume
+// ══════════════════════════════════════════════════════════════════
+
+// ── TransferCode — croc-style code phrase ──
+
+struct TransferCode {
+    code: String,
+    port: i64,
+}
+
+struct CodeSession {
+    code: String,
+    port: i64,
+}
+
+/// Generate a random code phrase (format: NNN-word-word-word)
+fn TransferCode.generate() -> TransferCode {
+    // native: random 3-digit number + 3 phonetically distinct words
+}
+
+/// Resolve a code phrase to its deterministic port and session
+fn TransferCode.resolve(code: String) -> CodeSession {
+    // native: BLAKE3(code) -> port (10000-65000) + session key
+}
+
+// ── Relay — TCP relay server for NAT traversal ──
+
+struct RelayServer {
+    address: String,
+    port: i64,
+    running: bool,
+    protocol: String,
+}
+
+struct RelaySendResult {
+    code: String,
+    file: String,
+    size: i64,
+    hash: String,
+    relay: String,
+    sent: bool,
+}
+
+struct RelayReceiveResult {
+    filename: String,
+    size: i64,
+    verified: bool,
+    output_dir: String,
+    code: String,
+}
+
+/// Start a NixeTransfer relay server on the given port
+fn Relay.start(port: i64 = 6880) -> RelayServer {
+    // native: bind TCP listener, match sender/receiver by code phrase
+}
+
+/// Send a file via relay server (code phrase matched)
+fn Relay.send(file: String, relay_addr: String = "relay.nixe-lang.org:6880", code: String = "") -> RelaySendResult {
+    // native: connect to relay, send NIXE-SEND header + code + file data
+}
+
+/// Receive a file via relay server (code phrase matched)
+fn Relay.receive(code: String, output_dir: String = ".", relay_addr: String = "relay.nixe-lang.org:6880") -> RelayReceiveResult {
+    // native: connect to relay, send NIXE-RECV header + code, receive file
+}
+
+// ══════════════════════════════════════════════════════════════════
+// Phase 61: Multi-File Send, Folder Send, Compression, Parallel
+// Streams, Bandwidth Limiting, Watch Mode
+// ══════════════════════════════════════════════════════════════════
+
+// ── MultiTransferResult ──
+
+struct MultiTransferResult {
+    files_count: i64,
+    total_size: i64,
+    entries: []FileEntry,
+    destination: String,
+    status: String,
+}
+
+// ── DirTransferResult ──
+
+struct DirTransferResult {
+    directory: String,
+    files_count: i64,
+    uncompressed_size: i64,
+    compressed_size: i64,
+    compression_ratio: f64,
+    hash: String,
+    compressed: bool,
+    destination: String,
+    ready: bool,
+}
+
+// ── CompressedTransfer ──
+
+struct CompressedTransfer {
+    original_size: i64,
+    compressed_size: i64,
+    ratio: f64,
+    algorithm: String,
+    data_hex: String,
+}
+
+// ── ParallelConfig ──
+
+struct ParallelConfig {
+    streams: i64,
+    chunk_size: i64,
+    strategy: String,
+    total_bandwidth_estimate: String,
+}
+
+// ── BandwidthConfig ──
+
+struct BandwidthConfig {
+    limit_str: String,
+    bytes_per_sec: i64,
+    bits_per_sec: i64,
+    active: bool,
+}
+
+// ── WatchSession ──
+
+struct WatchSession {
+    directory: String,
+    interval_ms: i64,
+    files_tracked: i64,
+    total_size: i64,
+    watching: bool,
+    snapshot: []WatchEntry,
+}
+
+// ── WatchChanges ──
+
+struct WatchChanges {
+    has_changes: bool,
+    added: []String,
+    removed: []String,
+    modified: []String,
+    new_snapshot: []WatchEntry,
+}
+
+// ── WatchEntry ──
+
+struct WatchEntry {
+    path: String,
+    hash: String,
+    size: i64,
+}
+
+// ══════════════════════════════════════════════════════════════════
+// MultiTransfer — Multi-file and directory transfer operations
+// ══════════════════════════════════════════════════════════════════
+
+/// Prepare multiple files for transfer (builds manifest with BLAKE3 hashes)
+fn MultiTransfer.prepare(files: []String, dest: String) -> MultiTransferResult {
+    // native: walk files/dirs, build manifest with BLAKE3 hashes
+}
+
+/// Archive and send an entire directory (optional zstd compression)
+fn MultiTransfer.send_dir(dir: String, dest: String, compress: bool = true) -> DirTransferResult {
+    // native: archive directory to binary format, compress with zstd, return metadata
+}
+
+// ══════════════════════════════════════════════════════════════════
+// TransferCompress — Compression during transfer
+// ══════════════════════════════════════════════════════════════════
+
+/// Compress data for transfer (auto-detects algorithm: zstd, lz4, or none)
+fn TransferCompress.compress(data: String, algo: String = "auto") -> CompressedTransfer {
+    // native: Shannon entropy check, zstd for normal, lz4 for large, skip for high-entropy
+}
+
+/// Decompress transfer data back to original
+fn TransferCompress.decompress(data_hex: String, algo: String) -> String {
+    // native: zstd/lz4/none decompression from hex-encoded data
+}
+
+// ══════════════════════════════════════════════════════════════════
+// ParallelConfig — Parallel stream configuration
+// ══════════════════════════════════════════════════════════════════
+
+/// Create a parallel stream configuration (default: 4 streams, 256KB chunks)
+fn ParallelConfig.create(streams: i64 = 4, chunk_size: i64 = 262144) -> ParallelConfig {
+    // native: configure stream count and chunk size for transfer
+}
+
+// ══════════════════════════════════════════════════════════════════
+// BandwidthConfig — Bandwidth limiting
+// ══════════════════════════════════════════════════════════════════
+
+/// Apply bandwidth limit to transfer (e.g., "10M" = 10 Mbps, "500K", "1G")
+fn BandwidthConfig.apply(limit: String) -> BandwidthConfig {
+    // native: parse bandwidth limit string, compute bytes/sec
+}
+
+// ══════════════════════════════════════════════════════════════════
+// WatchSession — Directory watching and change detection
+// ══════════════════════════════════════════════════════════════════
+
+/// Start watching a directory for changes (polling-based, BLAKE3 hashes)
+fn WatchSession.start(dir: String, interval_ms: i64 = 1000) -> WatchSession {
+    // native: snapshot directory with BLAKE3 hashes of each file
+}
+
+/// Check for changes since last snapshot
+fn WatchSession.check(session: WatchSession) -> WatchChanges {
+    // native: re-scan directory, compare BLAKE3 hashes, report added/removed/modified
+}

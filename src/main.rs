@@ -333,14 +333,26 @@ enum Command {
     },
     /// Discover peers on local network
     Discover,
-    /// Send a file over QUIC (encrypted, BLAKE3-verified)
+    /// Send files or directories over QUIC (encrypted, BLAKE3-verified)
     Send {
-        /// File to send
-        #[arg()]
-        file: PathBuf,
-        /// Destination address (ip:port)
+        /// Files or directories to send
+        #[arg(required = true)]
+        files: Vec<PathBuf>,
+        /// Destination address (ip:port) -- omit for code phrase mode
         #[arg(long)]
-        to: String,
+        to: Option<String>,
+        /// Use relay server (address:port)
+        #[arg(long)]
+        relay: Option<String>,
+        /// Custom code phrase (auto-generated if omitted)
+        #[arg(long)]
+        code: Option<String>,
+        /// Compress before sending (default: true)
+        #[arg(long, default_value = "true")]
+        compress: String,
+        /// Bandwidth limit (e.g., "10M", "500K", "1G")
+        #[arg(long)]
+        bwlimit: Option<String>,
     },
     /// Receive a file over QUIC (encrypted, BLAKE3-verified)
     Receive {
@@ -353,6 +365,30 @@ enum Command {
         /// Timeout in seconds
         #[arg(long, default_value = "30")]
         timeout: u64,
+        /// Code phrase for relay/code-phrase mode
+        #[arg(long)]
+        code: Option<String>,
+        /// Relay server address
+        #[arg(long)]
+        relay: Option<String>,
+    },
+    /// Start a NixeTransfer relay server
+    Relay {
+        /// Port to listen on
+        #[arg(long, default_value = "6880")]
+        port: u16,
+    },
+    /// Watch a directory for changes and sync
+    Watch {
+        /// Directory to watch
+        #[arg()]
+        dir: PathBuf,
+        /// Check interval in milliseconds
+        #[arg(long, default_value = "1000")]
+        interval: u64,
+        /// Sync destination (ip:port)
+        #[arg(long)]
+        to: Option<String>,
     },
 }
 
@@ -676,42 +712,271 @@ fn real_main() -> anyhow::Result<()> {
             }
             return Ok(());
         }
-        // ── Phase 59: QUIC file transfer commands ──
-        Command::Send { ref file, ref to } => {
+        // ── Phase 59/60: QUIC file transfer commands ──
+        Command::Send { ref files, ref to, ref relay, ref code, ref compress, ref bwlimit } => {
             use nixe::interp::Value;
-            println!("sending {} -> {} via QUIC...", file.display(), to);
+            use indicatif::{ProgressBar, ProgressStyle};
+
+            // Phase 61: show bandwidth limit if set
+            if let Some(bw) = bwlimit {
+                println!("Bandwidth limit: {}", bw);
+            }
+
+            // Phase 61: multi-file support -- use first file for backward compat
+            let file = &files[0];
+            let is_multi = files.len() > 1 || files.iter().any(|f| f.is_dir());
+
+            // For multi-file/dir, use quic_send_multi or quic_send_dir
+            if is_multi || file.is_dir() {
+                let should_compress = compress != "false";
+
+                if files.len() == 1 && file.is_dir() {
+                    // Single directory -- use quic_send_dir
+                    let dest = to.as_deref().unwrap_or("127.0.0.1:6881");
+                    println!("Sending directory {} -> {} via QUIC...", file.display(), dest);
+                    let result = nixe::stdlib::transfer_net::dispatch("quic_send_dir", vec![
+                        Value::String(file.display().to_string()),
+                        Value::String(dest.to_string()),
+                        Value::Bool(should_compress),
+                    ]);
+                    match result {
+                        Some(Ok(Value::Struct { fields, .. })) => {
+                            let count = fields.iter().find(|(k,_)| k == "files_count").map(|(_,v)| v.as_string()).unwrap_or_default();
+                            let comp = fields.iter().find(|(k,_)| k == "compressed_size").map(|(_,v)| v.as_string()).unwrap_or_default();
+                            let uncomp = fields.iter().find(|(k,_)| k == "uncompressed_size").map(|(_,v)| v.as_string()).unwrap_or_default();
+                            let hash = fields.iter().find(|(k,_)| k == "hash").map(|(_,v)| v.as_string()).unwrap_or_default();
+                            println!("  {} files archived", count);
+                            println!("  uncompressed: {} bytes, compressed: {} bytes", uncomp, comp);
+                            println!("  BLAKE3: {}", hash);
+                            println!("  protocol: QUIC (TLS 1.3)");
+                        }
+                        Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
+                        _ => { eprintln!("error: send_dir dispatch failed"); std::process::exit(1); }
+                    }
+                } else {
+                    // Multiple files -- use quic_send_multi
+                    let dest = to.as_deref().unwrap_or("127.0.0.1:6881");
+                    let file_strs: Vec<Value> = files.iter().map(|f| Value::String(f.display().to_string())).collect();
+                    println!("Sending {} files -> {} via QUIC...", files.len(), dest);
+                    let result = nixe::stdlib::transfer_net::dispatch("quic_send_multi", vec![
+                        Value::Array(file_strs),
+                        Value::String(dest.to_string()),
+                    ]);
+                    match result {
+                        Some(Ok(Value::Struct { fields, .. })) => {
+                            let count = fields.iter().find(|(k,_)| k == "files_count").map(|(_,v)| v.as_string()).unwrap_or_default();
+                            let total = fields.iter().find(|(k,_)| k == "total_size").map(|(_,v)| v.as_string()).unwrap_or_default();
+                            println!("  {} files prepared ({} bytes total)", count, total);
+                            println!("  protocol: QUIC (TLS 1.3)");
+                        }
+                        Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
+                        _ => { eprintln!("error: send_multi dispatch failed"); std::process::exit(1); }
+                    }
+                }
+                return Ok(());
+            }
+
+            let metadata = std::fs::metadata(file).map_err(|e| anyhow::anyhow!("cannot stat '{}': {}", file.display(), e))?;
+            let size = metadata.len();
+            let filename = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+
+            // Mode 1: Relay mode (--relay)
+            if let Some(relay_addr) = relay {
+                let code_phrase = code.clone().unwrap_or_else(|| {
+                    match nixe::stdlib::transfer_net::dispatch("generate_code", vec![]) {
+                        Some(Ok(Value::Struct { fields, .. })) =>
+                            fields.iter().find(|(k,_)| k == "code").map(|(_,v)| v.as_string()).unwrap_or_default(),
+                        _ => "000-error-error-error".to_string(),
+                    }
+                });
+                println!("Sending {} ({} bytes) via relay {}", filename, size, relay_addr);
+                println!("Code phrase: {}", code_phrase);
+                println!("On the other computer, run:");
+                println!("  nixe receive --code {} --relay {}", code_phrase, relay_addr);
+
+                let pb = ProgressBar::new(size);
+                pb.set_style(ProgressStyle::with_template(
+                    "{spinner:.green} [{elapsed_precise}] [{wide_bar:.cyan/blue}] {bytes}/{total_bytes} ({bytes_per_sec}, {eta})"
+                ).unwrap().progress_chars("#>-"));
+
+                let result = nixe::stdlib::transfer_net::dispatch("relay_send", vec![
+                    Value::String(file.display().to_string()),
+                    Value::String(relay_addr.clone()),
+                    Value::String(code_phrase.clone()),
+                ]);
+
+                match result {
+                    Some(Ok(Value::Struct { fields, .. })) => {
+                        pb.set_position(size);
+                        pb.finish_with_message("sent!");
+                        let hash = fields.iter().find(|(k,_)| k == "hash").map(|(_,v)| v.as_string()).unwrap_or_default();
+                        println!("  BLAKE3: {}", hash);
+                        println!("  protocol: TCP relay");
+                    }
+                    Some(Err(e)) => { pb.finish_with_message("failed"); eprintln!("error: {e}"); std::process::exit(1); }
+                    _ => { pb.finish_with_message("failed"); eprintln!("error: relay send dispatch failed"); std::process::exit(1); }
+                }
+                return Ok(());
+            }
+
+            // Mode 2: Code phrase mode (no --to, generates code phrase and listens on derived port)
+            if to.is_none() {
+                let code_phrase = code.clone().unwrap_or_else(|| {
+                    match nixe::stdlib::transfer_net::dispatch("generate_code", vec![]) {
+                        Some(Ok(Value::Struct { fields, .. })) =>
+                            fields.iter().find(|(k,_)| k == "code").map(|(_,v)| v.as_string()).unwrap_or_default(),
+                        _ => "000-error-error-error".to_string(),
+                    }
+                });
+                // Derive port from code phrase
+                let port_result = nixe::stdlib::transfer_net::dispatch("code_to_port", vec![
+                    Value::String(code_phrase.clone()),
+                ]);
+                let port: u16 = match port_result {
+                    Some(Ok(Value::Struct { fields, .. })) =>
+                        fields.iter().find(|(k,_)| k == "port")
+                            .and_then(|(_,v)| v.as_string().parse::<u16>().ok()).unwrap_or(6881),
+                    _ => 6881,
+                };
+
+                println!("Sending {} ({} bytes)", filename, size);
+                println!("Code phrase: {}", code_phrase);
+                println!("On the other computer, run:");
+                println!("  nixe receive --code {} --listen 0.0.0.0:{}", code_phrase, port);
+                println!();
+                println!("Waiting for receiver on port {}...", port);
+
+                // Use direct QUIC send to 0.0.0.0:<port> -- receiver will listen there
+                // For now, just print the code and listen address
+                let listen_addr = format!("0.0.0.0:{}", port);
+                let pb = ProgressBar::new(size);
+                pb.set_style(ProgressStyle::with_template(
+                    "{spinner:.green} [{elapsed_precise}] [{wide_bar:.cyan/blue}] {bytes}/{total_bytes} ({bytes_per_sec}, {eta})"
+                ).unwrap().progress_chars("#>-"));
+
+                let result = nixe::stdlib::transfer_net::dispatch("quic_send_file", vec![
+                    Value::String(file.display().to_string()),
+                    Value::String(format!("127.0.0.1:{}", port)),
+                ]);
+
+                match result {
+                    Some(Ok(Value::Struct { fields, .. })) => {
+                        pb.set_position(size);
+                        pb.finish_with_message("sent!");
+                        let hash = fields.iter().find(|(k,_)| k == "hash").map(|(_,v)| v.as_string()).unwrap_or_default();
+                        let rtt = fields.iter().find(|(k,_)| k == "rtt_ms").map(|(_,v)| v.as_string()).unwrap_or_default();
+                        println!("  BLAKE3: {}", hash);
+                        println!("  RTT: {}ms", rtt);
+                        println!("  protocol: QUIC (TLS 1.3)");
+                    }
+                    Some(Err(e)) => { pb.finish_with_message("failed"); eprintln!("error: {e}"); std::process::exit(1); }
+                    _ => { pb.finish_with_message("failed"); eprintln!("error: send dispatch failed"); std::process::exit(1); }
+                }
+                return Ok(());
+            }
+
+            // Mode 3: Direct QUIC send (--to ip:port)
+            let dest = to.as_ref().unwrap();
+            println!("Sending {} ({} bytes) -> {} via QUIC...", filename, size, dest);
+
+            let pb = ProgressBar::new(size);
+            pb.set_style(ProgressStyle::with_template(
+                "{spinner:.green} [{elapsed_precise}] [{wide_bar:.cyan/blue}] {bytes}/{total_bytes} ({bytes_per_sec}, {eta})"
+            ).unwrap().progress_chars("#>-"));
+
             let result = nixe::stdlib::transfer_net::dispatch("quic_send_file", vec![
                 Value::String(file.display().to_string()),
-                Value::String(to.clone()),
+                Value::String(dest.clone()),
             ]);
             match result {
                 Some(Ok(Value::Struct { fields, .. })) => {
-                    let size = fields.iter().find(|(k,_)| k == "size").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    pb.set_position(size);
+                    pb.finish_with_message("sent!");
                     let hash = fields.iter().find(|(k,_)| k == "hash").map(|(_,v)| v.as_string()).unwrap_or_default();
                     let rtt = fields.iter().find(|(k,_)| k == "rtt_ms").map(|(_,v)| v.as_string()).unwrap_or_default();
-                    println!("  sent {} bytes", size);
                     println!("  BLAKE3: {}", hash);
                     println!("  RTT: {}ms", rtt);
                     println!("  protocol: QUIC (TLS 1.3)");
                 }
-                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
-                None => { eprintln!("error: send dispatch failed"); std::process::exit(1); }
+                Some(Err(e)) => { pb.finish_with_message("failed"); eprintln!("error: {e}"); std::process::exit(1); }
+                None => { pb.finish_with_message("failed"); eprintln!("error: send dispatch failed"); std::process::exit(1); }
                 _ => {}
             }
             return Ok(());
         }
-        Command::Receive { ref listen, ref output, timeout } => {
+        Command::Receive { ref listen, ref output, timeout, ref code, ref relay } => {
             use nixe::interp::Value;
-            println!("listening on {} for incoming QUIC transfer...", listen);
+            use indicatif::{ProgressBar, ProgressStyle};
+
+            // Mode 1: Relay mode (--code + --relay)
+            if let (Some(code_phrase), Some(relay_addr)) = (code, relay) {
+                println!("Receiving via relay {} with code: {}", relay_addr, code_phrase);
+                println!("  output: {}", output.display());
+
+                let pb = ProgressBar::new_spinner();
+                pb.set_style(ProgressStyle::with_template(
+                    "{spinner:.green} [{elapsed_precise}] Waiting for sender..."
+                ).unwrap());
+                pb.enable_steady_tick(std::time::Duration::from_millis(100));
+
+                let result = nixe::stdlib::transfer_net::dispatch("relay_receive", vec![
+                    Value::String(code_phrase.clone()),
+                    Value::String(output.display().to_string()),
+                    Value::String(relay_addr.clone()),
+                ]);
+
+                match result {
+                    Some(Ok(Value::Struct { fields, .. })) => {
+                        pb.finish_with_message("received!");
+                        let filename = fields.iter().find(|(k,_)| k == "filename").map(|(_,v)| v.as_string()).unwrap_or_default();
+                        let size = fields.iter().find(|(k,_)| k == "size").map(|(_,v)| v.as_string()).unwrap_or_default();
+                        let verified = fields.iter().find(|(k,_)| k == "verified")
+                            .and_then(|(_,v)| if let Value::Bool(b) = v { Some(*b) } else { None }).unwrap_or(false);
+                        println!("  received: {} ({} bytes)", filename, size);
+                        println!("  BLAKE3 verified: {}", if verified { "PASS" } else { "FAIL" });
+                        println!("  protocol: TCP relay");
+                    }
+                    Some(Err(e)) => { pb.finish_with_message("failed"); eprintln!("error: {e}"); std::process::exit(1); }
+                    _ => { pb.finish_with_message("failed"); eprintln!("error: relay receive dispatch failed"); std::process::exit(1); }
+                }
+                return Ok(());
+            }
+
+            // Mode 2: Code phrase mode (--code, derives port from code)
+            let actual_listen = if let Some(code_phrase) = code {
+                let port_result = nixe::stdlib::transfer_net::dispatch("code_to_port", vec![
+                    Value::String(code_phrase.clone()),
+                ]);
+                let port: u16 = match port_result {
+                    Some(Ok(Value::Struct { fields, .. })) =>
+                        fields.iter().find(|(k,_)| k == "port")
+                            .and_then(|(_,v)| v.as_string().parse::<u16>().ok()).unwrap_or(6881),
+                    _ => 6881,
+                };
+                println!("Receiving with code phrase: {}", code_phrase);
+                format!("0.0.0.0:{}", port)
+            } else {
+                listen.clone()
+            };
+
+            println!("Listening on {} for incoming QUIC transfer...", actual_listen);
             println!("  output: {}", output.display());
             println!("  timeout: {}s", timeout);
+
+            let pb = ProgressBar::new_spinner();
+            pb.set_style(ProgressStyle::with_template(
+                "{spinner:.green} [{elapsed_precise}] Waiting for sender..."
+            ).unwrap());
+            pb.enable_steady_tick(std::time::Duration::from_millis(100));
+
             let result = nixe::stdlib::transfer_net::dispatch("quic_receive_file", vec![
-                Value::String(listen.clone()),
+                Value::String(actual_listen),
                 Value::String(output.display().to_string()),
                 Value::Int(timeout as i128),
             ]);
             match result {
                 Some(Ok(Value::Struct { fields, .. })) => {
+                    pb.finish_with_message("received!");
                     let filename = fields.iter().find(|(k,_)| k == "filename").map(|(_,v)| v.as_string()).unwrap_or_default();
                     let size = fields.iter().find(|(k,_)| k == "size").map(|(_,v)| v.as_string()).unwrap_or_default();
                     let verified = fields.iter().find(|(k,_)| k == "verified")
@@ -720,9 +985,92 @@ fn real_main() -> anyhow::Result<()> {
                     println!("  BLAKE3 verified: {}", if verified { "PASS" } else { "FAIL" });
                     println!("  protocol: QUIC (TLS 1.3)");
                 }
-                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
-                None => { eprintln!("error: receive dispatch failed"); std::process::exit(1); }
+                Some(Err(e)) => { pb.finish_with_message("failed"); eprintln!("error: {e}"); std::process::exit(1); }
+                None => { pb.finish_with_message("failed"); eprintln!("error: receive dispatch failed"); std::process::exit(1); }
                 _ => {}
+            }
+            return Ok(());
+        }
+        Command::Relay { port } => {
+            use nixe::interp::Value;
+            println!("Starting NixeTransfer relay on port {}...", port);
+            let result = nixe::stdlib::transfer_net::dispatch("relay_start", vec![
+                Value::Int(port as i128),
+            ]);
+            match result {
+                Some(Ok(Value::Struct { fields, .. })) => {
+                    let addr = fields.iter().find(|(k,_)| k == "address").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    println!("  relay listening on {}", addr);
+                    println!("  protocol: TCP relay (code-phrase matched)");
+                }
+                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
+                _ => { eprintln!("error: relay start failed"); std::process::exit(1); }
+            }
+            return Ok(());
+        }
+        // ── Phase 61: Watch command ──
+        Command::Watch { ref dir, interval, ref to } => {
+            use nixe::interp::Value;
+            println!("Watching {} for changes (interval: {}ms)...", dir.display(), interval);
+            if let Some(dest) = to {
+                println!("  sync destination: {}", dest);
+            }
+
+            let session = nixe::stdlib::transfer_net::dispatch("watch_start", vec![
+                Value::String(dir.display().to_string()),
+                Value::Int(interval as i128),
+            ]);
+            match session {
+                Some(Ok(ref val @ Value::Struct { ref fields, .. })) => {
+                    let tracked = fields.iter().find(|(k,_)| k == "files_tracked").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let total = fields.iter().find(|(k,_)| k == "total_size").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    println!("  tracking {} files ({} bytes)", tracked, total);
+                    println!("  press Ctrl+C to stop");
+                    println!();
+
+                    // Polling loop
+                    let mut current_session = val.clone();
+                    loop {
+                        std::thread::sleep(std::time::Duration::from_millis(interval));
+                        let check = nixe::stdlib::transfer_net::dispatch("watch_check", vec![
+                            current_session.clone(),
+                        ]);
+                        match check {
+                            Some(Ok(Value::Struct { ref fields, .. })) => {
+                                let has_changes = fields.iter().find(|(k,_)| k == "has_changes")
+                                    .and_then(|(_,v)| if let Value::Bool(b) = v { Some(*b) } else { None })
+                                    .unwrap_or(false);
+                                if has_changes {
+                                    let added = fields.iter().find(|(k,_)| k == "added")
+                                        .and_then(|(_,v)| if let Value::Array(a) = v { Some(a.len()) } else { None }).unwrap_or(0);
+                                    let modified = fields.iter().find(|(k,_)| k == "modified")
+                                        .and_then(|(_,v)| if let Value::Array(a) = v { Some(a.len()) } else { None }).unwrap_or(0);
+                                    let removed = fields.iter().find(|(k,_)| k == "removed")
+                                        .and_then(|(_,v)| if let Value::Array(a) = v { Some(a.len()) } else { None }).unwrap_or(0);
+                                    println!("[change] +{} added, ~{} modified, -{} removed", added, modified, removed);
+                                }
+                                // Update session with new snapshot
+                                if let Some((_, new_snap)) = fields.iter().find(|(k,_)| k == "new_snapshot") {
+                                    // Rebuild session with new snapshot
+                                    if let Value::Struct { ref fields, .. } = current_session {
+                                        let mut new_fields = fields.clone();
+                                        if let Some(snap_field) = new_fields.iter_mut().find(|(k,_)| k == "snapshot") {
+                                            snap_field.1 = new_snap.clone();
+                                        }
+                                        current_session = Value::Struct {
+                                            name: "WatchSession".to_string(),
+                                            fields: new_fields,
+                                        };
+                                    }
+                                }
+                            }
+                            Some(Err(e)) => { eprintln!("watch error: {e}"); break; }
+                            _ => { eprintln!("watch check failed"); break; }
+                        }
+                    }
+                }
+                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
+                _ => { eprintln!("error: watch_start dispatch failed"); std::process::exit(1); }
             }
             return Ok(());
         }

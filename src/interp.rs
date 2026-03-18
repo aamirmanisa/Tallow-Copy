@@ -1429,6 +1429,15 @@ impl Interpreter {
                     "Lz4" => Ok(Value::String("__module_Lz4__".to_string())),
                     // Phase 59: QuicTransfer QUIC network transfer
                     "QuicTransfer" => Ok(Value::String("__module_QuicTransfer__".to_string())),
+                    // Phase 60: Code phrase pairing + relay server
+                    "TransferCode" => Ok(Value::String("__module_TransferCode__".to_string())),
+                    "Relay" => Ok(Value::String("__module_Relay__".to_string())),
+                    // Phase 61: Multi-file, folder, compression, parallel, bandwidth, watch
+                    "MultiTransfer" => Ok(Value::String("__module_MultiTransfer__".to_string())),
+                    "TransferCompress" => Ok(Value::String("__module_TransferCompress__".to_string())),
+                    "ParallelConfig" => Ok(Value::String("__module_ParallelConfig__".to_string())),
+                    "BandwidthConfig" => Ok(Value::String("__module_BandwidthConfig__".to_string())),
+                    "WatchSession" => Ok(Value::String("__module_WatchSession__".to_string())),
                     // Phase 42: Container & Cloud Security sentinels
                     "IacScanner" => Ok(Value::String("__module_IacScanner__".to_string())),
                     "CloudPolicy" => Ok(Value::String("__module_CloudPolicy__".to_string())),
@@ -5722,6 +5731,24 @@ impl Interpreter {
                 return call_quic_transfer_sentinel(name, positional);
             }
             // ── End Phase 59 sentinels ──
+
+            // ── Phase 60: Code phrase, relay, resume sentinels ──
+            "TransferCode.generate" | "TransferCode.resolve"
+            | "Relay.start" | "Relay.send" | "Relay.receive"
+            | "QuicTransfer.send_resume" => {
+                return call_phase60_sentinel(name, positional);
+            }
+            // ── End Phase 60 sentinels ──
+
+            // ── Phase 61: Multi-file, folder, compression, parallel, bandwidth, watch sentinels ──
+            "MultiTransfer.prepare" | "MultiTransfer.send_dir"
+            | "TransferCompress.compress" | "TransferCompress.decompress"
+            | "ParallelConfig.create"
+            | "BandwidthConfig.apply"
+            | "WatchSession.start" | "WatchSession.check" => {
+                return call_phase61_sentinel(name, positional);
+            }
+            // ── End Phase 61 sentinels ──
 
             // ── log.* methods ── privacy-aware structured logging
             "log.info" | "log.debug" | "log.warn" | "log.error" | "log.fatal" => {
@@ -17228,6 +17255,44 @@ fn call_quic_transfer_sentinel(name: &str, positional: Vec<Value>) -> Result<Val
         "QuicTransfer.send_bytes" => "quic_send_bytes",
         "QuicTransfer.status" => "quic_status",
         _ => return Err(RuntimeError::Error(format!("unknown QuicTransfer method: {name}"))),
+    };
+    match crate::stdlib::transfer_net::dispatch(dispatch_fn, positional) {
+        Some(Ok(v)) => Ok(v),
+        Some(Err(e)) => Err(RuntimeError::Error(e)),
+        None => Err(RuntimeError::Error(format!("{name}: dispatch failed"))),
+    }
+}
+
+/// Phase 60: Route TransferCode.*, Relay.*, QuicTransfer.send_resume calls.
+fn call_phase60_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, RuntimeError> {
+    let dispatch_fn = match name {
+        "TransferCode.generate" => "generate_code",
+        "TransferCode.resolve" => "code_to_port",
+        "Relay.start" => "relay_start",
+        "Relay.send" => "relay_send",
+        "Relay.receive" => "relay_receive",
+        "QuicTransfer.send_resume" => "quic_send_resume",
+        _ => return Err(RuntimeError::Error(format!("unknown Phase 60 method: {name}"))),
+    };
+    match crate::stdlib::transfer_net::dispatch(dispatch_fn, positional) {
+        Some(Ok(v)) => Ok(v),
+        Some(Err(e)) => Err(RuntimeError::Error(e)),
+        None => Err(RuntimeError::Error(format!("{name}: dispatch failed"))),
+    }
+}
+
+/// Phase 61: Route multi-file, folder, compression, parallel, bandwidth, watch calls to transfer_net.
+fn call_phase61_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, RuntimeError> {
+    let dispatch_fn = match name {
+        "MultiTransfer.prepare" => "quic_send_multi",
+        "MultiTransfer.send_dir" => "quic_send_dir",
+        "TransferCompress.compress" => "transfer_compress",
+        "TransferCompress.decompress" => "transfer_decompress",
+        "ParallelConfig.create" => "parallel_config",
+        "BandwidthConfig.apply" => "apply_bandwidth_limit",
+        "WatchSession.start" => "watch_start",
+        "WatchSession.check" => "watch_check",
+        _ => return Err(RuntimeError::Error(format!("unknown Phase 61 method: {name}"))),
     };
     match crate::stdlib::transfer_net::dispatch(dispatch_fn, positional) {
         Some(Ok(v)) => Ok(v),

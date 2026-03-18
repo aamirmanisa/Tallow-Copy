@@ -70,6 +70,13 @@ pub fn dispatch(module: &str, function: &str, args: Vec<Value>) -> Option<Stdlib
         "transfer_net" => transfer_net::dispatch(function, args),
         // Phase 59: QuicTransfer QUIC file transfer
         "QuicTransfer" => transfer_net::dispatch(function, args),
+        // Phase 60: Code phrase, relay, resume
+        "TransferCode" | "Relay" => transfer_net::dispatch(function, args),
+        // Phase 61: Multi-file, folder, compression, parallel, bandwidth, watch
+        "MultiTransfer" | "TransferCompress" | "ParallelConfig"
+        | "BandwidthConfig" | "WatchSession" => {
+            transfer_net::dispatch(function, args)
+        }
         // Phase 55: NixeTransfer type namespaces route through transfer dispatch
         "Transfer" | "FileCopy" | "FileVault" | "DeltaSync" | "Compress" => {
             transfer::dispatch(&format!("{module}.{function}"), args)
@@ -144,6 +151,17 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
             // Phase 59: QuicTransfer struct types
             "QuicServer" | "QuicConnection" | "QuicStatus"
             | "TransferResult" | "ReceiveResult" | "SendResult" => {
+                transfer_net::dispatch_method(object, method, args)
+            }
+            // Phase 60: Code phrase, relay, resume struct types
+            "TransferCode" | "CodeSession" | "RelayServer"
+            | "RelaySendResult" | "RelayReceiveResult" => {
+                transfer_net::dispatch_method(object, method, args)
+            }
+            // Phase 61: Multi-file, folder, compression, parallel, bandwidth, watch struct types
+            "MultiTransferResult" | "DirTransferResult" | "CompressedTransfer"
+            | "ParallelConfig" | "BandwidthConfig" | "WatchSession"
+            | "WatchChanges" | "WatchEntry" => {
                 transfer_net::dispatch_method(object, method, args)
             }
             "MeshNode" | "PeerInfo" => mesh::dispatch_method(object, method, args),
