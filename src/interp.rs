@@ -1427,6 +1427,8 @@ impl Interpreter {
                     "FileVaultDir" => Ok(Value::String("__module_FileVaultDir__".to_string())),
                     "Mmap" => Ok(Value::String("__module_Mmap__".to_string())),
                     "Lz4" => Ok(Value::String("__module_Lz4__".to_string())),
+                    // Phase 59: QuicTransfer QUIC network transfer
+                    "QuicTransfer" => Ok(Value::String("__module_QuicTransfer__".to_string())),
                     // Phase 42: Container & Cloud Security sentinels
                     "IacScanner" => Ok(Value::String("__module_IacScanner__".to_string())),
                     "CloudPolicy" => Ok(Value::String("__module_CloudPolicy__".to_string())),
@@ -5712,6 +5714,14 @@ impl Interpreter {
                 return call_transfer_sentinel(name, positional);
             }
             // ── End Phase 58 sentinels ──
+
+            // ── Phase 59: QuicTransfer QUIC sentinels ──
+            "QuicTransfer.listen" | "QuicTransfer.connect"
+            | "QuicTransfer.send_file" | "QuicTransfer.receive"
+            | "QuicTransfer.send_bytes" | "QuicTransfer.status" => {
+                return call_quic_transfer_sentinel(name, positional);
+            }
+            // ── End Phase 59 sentinels ──
 
             // ── log.* methods ── privacy-aware structured logging
             "log.info" | "log.debug" | "log.warn" | "log.error" | "log.fatal" => {
@@ -17205,6 +17215,24 @@ fn call_transfer_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, R
             "unknown transfer sentinel: {}",
             name
         ))),
+    }
+}
+
+/// Phase 59: Route QuicTransfer.* calls to transfer_net module.
+fn call_quic_transfer_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, RuntimeError> {
+    let dispatch_fn = match name {
+        "QuicTransfer.listen" => "quic_listen",
+        "QuicTransfer.connect" => "quic_connect",
+        "QuicTransfer.send_file" => "quic_send_file",
+        "QuicTransfer.receive" => "quic_receive_file",
+        "QuicTransfer.send_bytes" => "quic_send_bytes",
+        "QuicTransfer.status" => "quic_status",
+        _ => return Err(RuntimeError::Error(format!("unknown QuicTransfer method: {name}"))),
+    };
+    match crate::stdlib::transfer_net::dispatch(dispatch_fn, positional) {
+        Some(Ok(v)) => Ok(v),
+        Some(Err(e)) => Err(RuntimeError::Error(e)),
+        None => Err(RuntimeError::Error(format!("{name}: dispatch failed"))),
     }
 }
 

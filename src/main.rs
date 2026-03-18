@@ -333,6 +333,27 @@ enum Command {
     },
     /// Discover peers on local network
     Discover,
+    /// Send a file over QUIC (encrypted, BLAKE3-verified)
+    Send {
+        /// File to send
+        #[arg()]
+        file: PathBuf,
+        /// Destination address (ip:port)
+        #[arg(long)]
+        to: String,
+    },
+    /// Receive a file over QUIC (encrypted, BLAKE3-verified)
+    Receive {
+        /// Listen address (default: 0.0.0.0:6881)
+        #[arg(long, default_value = "0.0.0.0:6881")]
+        listen: String,
+        /// Output directory
+        #[arg(long, default_value = ".")]
+        output: PathBuf,
+        /// Timeout in seconds
+        #[arg(long, default_value = "30")]
+        timeout: u64,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -652,6 +673,56 @@ fn real_main() -> anyhow::Result<()> {
                 }
                 Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
                 _ => { println!("  no peers found"); }
+            }
+            return Ok(());
+        }
+        // ── Phase 59: QUIC file transfer commands ──
+        Command::Send { ref file, ref to } => {
+            use nixe::interp::Value;
+            println!("sending {} -> {} via QUIC...", file.display(), to);
+            let result = nixe::stdlib::transfer_net::dispatch("quic_send_file", vec![
+                Value::String(file.display().to_string()),
+                Value::String(to.clone()),
+            ]);
+            match result {
+                Some(Ok(Value::Struct { fields, .. })) => {
+                    let size = fields.iter().find(|(k,_)| k == "size").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let hash = fields.iter().find(|(k,_)| k == "hash").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let rtt = fields.iter().find(|(k,_)| k == "rtt_ms").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    println!("  sent {} bytes", size);
+                    println!("  BLAKE3: {}", hash);
+                    println!("  RTT: {}ms", rtt);
+                    println!("  protocol: QUIC (TLS 1.3)");
+                }
+                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
+                None => { eprintln!("error: send dispatch failed"); std::process::exit(1); }
+                _ => {}
+            }
+            return Ok(());
+        }
+        Command::Receive { ref listen, ref output, timeout } => {
+            use nixe::interp::Value;
+            println!("listening on {} for incoming QUIC transfer...", listen);
+            println!("  output: {}", output.display());
+            println!("  timeout: {}s", timeout);
+            let result = nixe::stdlib::transfer_net::dispatch("quic_receive_file", vec![
+                Value::String(listen.clone()),
+                Value::String(output.display().to_string()),
+                Value::Int(timeout as i128),
+            ]);
+            match result {
+                Some(Ok(Value::Struct { fields, .. })) => {
+                    let filename = fields.iter().find(|(k,_)| k == "filename").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let size = fields.iter().find(|(k,_)| k == "size").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let verified = fields.iter().find(|(k,_)| k == "verified")
+                        .and_then(|(_,v)| if let Value::Bool(b) = v { Some(*b) } else { None }).unwrap_or(false);
+                    println!("  received: {} ({} bytes)", filename, size);
+                    println!("  BLAKE3 verified: {}", if verified { "PASS" } else { "FAIL" });
+                    println!("  protocol: QUIC (TLS 1.3)");
+                }
+                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(1); }
+                None => { eprintln!("error: receive dispatch failed"); std::process::exit(1); }
+                _ => {}
             }
             return Ok(());
         }

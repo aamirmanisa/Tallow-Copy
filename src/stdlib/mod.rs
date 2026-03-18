@@ -26,6 +26,7 @@ pub mod rand;
 pub mod regex;
 pub mod time;
 pub mod transfer;
+pub mod transfer_net;
 pub mod url;
 
 /// Dispatch a stdlib function call by module and function name.
@@ -66,6 +67,9 @@ pub fn dispatch(module: &str, function: &str, args: Vec<Value>) -> Option<Stdlib
         "regex" => regex::dispatch(function, args),
         "time" => time::dispatch(function, args),
         "transfer" => transfer::dispatch(function, args),
+        "transfer_net" => transfer_net::dispatch(function, args),
+        // Phase 59: QuicTransfer QUIC file transfer
+        "QuicTransfer" => transfer_net::dispatch(function, args),
         // Phase 55: NixeTransfer type namespaces route through transfer dispatch
         "Transfer" | "FileCopy" | "FileVault" | "DeltaSync" | "Compress" => {
             transfer::dispatch(&format!("{module}.{function}"), args)
@@ -136,6 +140,11 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
             "Peer" | "AnnounceResult" | "Swarm" | "SwarmStatus" | "Schedule"
             | "Assignment" | "DhtNode" | "DhtAnnounce" | "DhtLookup" => {
                 transfer::dispatch_method(object, method, args)
+            }
+            // Phase 59: QuicTransfer struct types
+            "QuicServer" | "QuicConnection" | "QuicStatus"
+            | "TransferResult" | "ReceiveResult" | "SendResult" => {
+                transfer_net::dispatch_method(object, method, args)
             }
             "MeshNode" | "PeerInfo" => mesh::dispatch_method(object, method, args),
             "GrpcServer" => net::dispatch_method(object, method, args),

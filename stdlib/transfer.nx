@@ -609,3 +609,104 @@ fn Lz4.compress(data: String) -> CompressResult {
 fn Lz4.decompress(data: String) -> String {
     // native: lz4_flex decompress_size_prepended
 }
+
+// ══════════════════════════════════════════════════════════════════
+// Phase 59: QUIC Network Transfer — Real quinn-backed file transfer
+// ══════════════════════════════════════════════════════════════════
+
+// ── QuicServer ──
+
+struct QuicServer {
+    address: String,
+    port: i64,
+    listening: bool,
+    protocol: String,
+    tls: String,
+}
+
+// ── QuicConnection ──
+
+struct QuicConnection {
+    remote_address: String,
+    connected: bool,
+    rtt_ms: f64,
+    protocol: String,
+}
+
+// ── TransferResult ──
+
+struct TransferResult {
+    file: String,
+    hash: String,
+    size: i64,
+    chunks: i64,
+    bytes_sent: i64,
+    protocol: String,
+    rtt_ms: f64,
+    sent: bool,
+}
+
+// ── ReceiveResult ──
+
+struct ReceiveResult {
+    filename: String,
+    size: i64,
+    bytes_received: i64,
+    verified: bool,
+    protocol: String,
+    output_dir: String,
+}
+
+// ── SendResult (bytes) ──
+
+struct SendResult {
+    bytes_sent: i64,
+    hash: String,
+    protocol: String,
+    sent: bool,
+}
+
+// ── QuicStatus ──
+
+struct QuicStatus {
+    available: bool,
+    library: String,
+    tls: String,
+    congestion: String,
+    max_streams: i64,
+    mtu: i64,
+}
+
+// ══════════════════════════════════════════════════════════════════
+// QuicTransfer — Real QUIC file transfer (quinn + rustls TLS 1.3)
+// ══════════════════════════════════════════════════════════════════
+
+/// Start a QUIC server on the given address (default 0.0.0.0:6881)
+fn QuicTransfer.listen(addr: String = "0.0.0.0:6881") -> QuicServer {
+    // native: quinn Endpoint::server with self-signed rcgen cert
+}
+
+/// Connect to a QUIC server
+fn QuicTransfer.connect(addr: String, server_name: String = "nixe-transfer") -> QuicConnection {
+    // native: quinn Endpoint::client with insecure cert verification
+}
+
+/// Send a file over QUIC (chunked, BLAKE3-verified)
+fn QuicTransfer.send_file(path: String, dest: String) -> TransferResult {
+    // native: open uni stream, send header + chunks, BLAKE3 hash
+}
+
+/// Receive a file over QUIC (BLAKE3-verified, atomic write)
+fn QuicTransfer.receive(addr: String = "0.0.0.0:6881", output_dir: String = ".", timeout: i64 = 30) -> ReceiveResult {
+    // native: accept uni stream, read header + data, verify BLAKE3
+}
+
+/// Send raw bytes over QUIC
+fn QuicTransfer.send_bytes(data: String, dest: String) -> SendResult {
+    // native: open uni stream, framed write
+}
+
+/// Get QUIC subsystem status and capabilities
+fn QuicTransfer.status() -> QuicStatus {
+    // native: library version, TLS version, congestion, MTU
+}
