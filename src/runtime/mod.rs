@@ -13,7 +13,9 @@ use std::os::raw::c_char;
 use std::sync::OnceLock;
 
 pub mod browser;
+pub mod crypto_ffi;
 pub mod fetch;
+pub mod transfer_ffi;
 
 // ── Global Tokio Runtime ────────────────────────────────────────────────────
 

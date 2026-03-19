@@ -834,6 +834,40 @@ void nixe_async_runtime_shutdown(void) {}
         ir.push_str("declare void @nixe_free_string(ptr)\n");
         ir.push('\n');
 
+        // Crypto + Transfer FFI declarations
+        ir.push_str("; Crypto FFI\n");
+        ir.push_str("declare ptr @nixe_blake3_hash(ptr)\n");
+        ir.push_str("declare ptr @nixe_blake3_hash_bytes(ptr, i64)\n");
+        ir.push_str("declare ptr @nixe_aes256_gcm_encrypt(ptr, ptr, ptr, i64, ptr)\n");
+        ir.push_str("declare ptr @nixe_aes256_gcm_decrypt(ptr, ptr, ptr, i64, ptr)\n");
+        ir.push_str("declare i32 @nixe_argon2id_hash(ptr, ptr, i64, ptr)\n");
+        ir.push_str("declare ptr @nixe_sha256(ptr)\n");
+        ir.push_str("declare ptr @nixe_sha384(ptr)\n");
+        ir.push_str("declare ptr @nixe_sha512(ptr)\n");
+        ir.push_str("declare ptr @nixe_sha3_256(ptr)\n");
+        ir.push_str("declare ptr @nixe_hmac_sha256(ptr, ptr)\n");
+        ir.push_str("declare i32 @nixe_hkdf_sha256(ptr, i64, ptr, i64, ptr, i64, ptr, i64)\n");
+        ir.push_str("declare i32 @nixe_ed25519_sign(ptr, ptr, i64, ptr)\n");
+        ir.push_str("declare i32 @nixe_ed25519_verify(ptr, ptr, i64, ptr)\n");
+        ir.push_str("declare i32 @nixe_x25519(ptr, ptr, ptr)\n");
+        ir.push_str("declare void @nixe_random_bytes(ptr, i64)\n");
+        ir.push_str("declare ptr @nixe_zstd_compress(ptr, i64, i32, ptr)\n");
+        ir.push_str("declare ptr @nixe_zstd_decompress(ptr, i64, ptr)\n");
+        ir.push_str("declare ptr @nixe_lz4_compress(ptr, i64, ptr)\n");
+        ir.push_str("declare ptr @nixe_lz4_decompress(ptr, i64, ptr)\n");
+        ir.push_str("declare ptr @nixe_chacha20_poly1305_encrypt(ptr, ptr, ptr, i64, ptr)\n");
+        ir.push_str("declare ptr @nixe_chacha20_poly1305_decrypt(ptr, ptr, ptr, i64, ptr)\n");
+        ir.push_str("declare ptr @nixe_reed_solomon_encode(ptr, i64, i64, i64, ptr)\n");
+        ir.push_str("declare void @nixe_free_bytes(ptr, i64)\n");
+        ir.push('\n');
+        ir.push_str("; Transfer FFI\n");
+        ir.push_str("declare ptr @nixe_file_hash(ptr)\n");
+        ir.push_str("declare i32 @nixe_encrypt_file(ptr, ptr, ptr)\n");
+        ir.push_str("declare i32 @nixe_decrypt_file(ptr, ptr, ptr)\n");
+        ir.push_str("declare i64 @nixe_copy_file(ptr, ptr)\n");
+        ir.push_str("declare ptr @nixe_delta_scan(ptr)\n");
+        ir.push('\n');
+
         // Async runtime FFI declarations (only if program uses async)
         if self.has_async {
             ir.push_str("; Async runtime FFI\n");
@@ -9697,23 +9731,100 @@ impl<'a> CodeGen<'a> {
         args: &[CallArg],
     ) -> Result<Option<LLValue>, String> {
         match method {
-            "hash" | "sha256" => {
-                // Simple hash stub: formats "hash_<strlen_hex>" as placeholder
-                // Real crypto needs OpenSSL linking
+            "hash" | "blake3_hash" | "blake3" => {
+                // BLAKE3 hash via runtime FFI
                 if let Some(arg) = args.first() {
                     let val = self.emit_expr(&arg.value)?;
                     let s = self.coerce_to_string(&val)?;
-                    let len = self.fresh_reg();
-                    self.emit_line(&format!("{len} = call i64 @strlen(ptr {s})"));
-                    let fmt = self.intern_string("hash_%lx");
-                    let buf = self.fresh_reg();
-                    self.emit_line(&format!("{buf} = call ptr @malloc(i64 32)"));
+                    let result = self.fresh_reg();
+                    self.emit_line(&format!("{result} = call ptr @nixe_blake3_hash(ptr {s})"));
+                    Ok(Some(LLValue::new(result, LLType::I8Ptr)))
+                } else {
+                    Ok(Some(LLValue::new(self.intern_string(""), LLType::I8Ptr)))
+                }
+            }
+            "sha256" => {
+                if let Some(arg) = args.first() {
+                    let val = self.emit_expr(&arg.value)?;
+                    let s = self.coerce_to_string(&val)?;
+                    let result = self.fresh_reg();
+                    self.emit_line(&format!("{result} = call ptr @nixe_sha256(ptr {s})"));
+                    Ok(Some(LLValue::new(result, LLType::I8Ptr)))
+                } else {
+                    Ok(Some(LLValue::new(self.intern_string(""), LLType::I8Ptr)))
+                }
+            }
+            "sha384" => {
+                if let Some(arg) = args.first() {
+                    let val = self.emit_expr(&arg.value)?;
+                    let s = self.coerce_to_string(&val)?;
+                    let result = self.fresh_reg();
+                    self.emit_line(&format!("{result} = call ptr @nixe_sha384(ptr {s})"));
+                    Ok(Some(LLValue::new(result, LLType::I8Ptr)))
+                } else {
+                    Ok(Some(LLValue::new(self.intern_string(""), LLType::I8Ptr)))
+                }
+            }
+            "sha512" => {
+                if let Some(arg) = args.first() {
+                    let val = self.emit_expr(&arg.value)?;
+                    let s = self.coerce_to_string(&val)?;
+                    let result = self.fresh_reg();
+                    self.emit_line(&format!("{result} = call ptr @nixe_sha512(ptr {s})"));
+                    Ok(Some(LLValue::new(result, LLType::I8Ptr)))
+                } else {
+                    Ok(Some(LLValue::new(self.intern_string(""), LLType::I8Ptr)))
+                }
+            }
+            "sha3_256" | "sha3" => {
+                if let Some(arg) = args.first() {
+                    let val = self.emit_expr(&arg.value)?;
+                    let s = self.coerce_to_string(&val)?;
+                    let result = self.fresh_reg();
+                    self.emit_line(&format!("{result} = call ptr @nixe_sha3_256(ptr {s})"));
+                    Ok(Some(LLValue::new(result, LLType::I8Ptr)))
+                } else {
+                    Ok(Some(LLValue::new(self.intern_string(""), LLType::I8Ptr)))
+                }
+            }
+            "hmac_sha256" | "hmac" => {
+                if args.len() >= 2 {
+                    let key_val = self.emit_expr(&args[0].value)?;
+                    let data_val = self.emit_expr(&args[1].value)?;
+                    let key_s = self.coerce_to_string(&key_val)?;
+                    let data_s = self.coerce_to_string(&data_val)?;
+                    let result = self.fresh_reg();
                     self.emit_line(&format!(
-                        "call i32 (ptr, i64, ptr, ...) @snprintf(ptr {buf}, i64 32, ptr {fmt}, i64 {len})"
+                        "{result} = call ptr @nixe_hmac_sha256(ptr {key_s}, ptr {data_s})"
+                    ));
+                    Ok(Some(LLValue::new(result, LLType::I8Ptr)))
+                } else {
+                    self.emit_stdlib_stub("crypto", method)
+                }
+            }
+            "random_bytes" => {
+                if let Some(arg) = args.first() {
+                    let len_val = self.emit_expr(&arg.value)?;
+                    let len_i64 = self.coerce_to_i64(&len_val)?;
+                    let buf = self.fresh_reg();
+                    self.emit_line(&format!("{buf} = call ptr @malloc(i64 {len_i64})"));
+                    self.emit_line(&format!(
+                        "call void @nixe_random_bytes(ptr {buf}, i64 {len_i64})"
                     ));
                     Ok(Some(LLValue::new(buf, LLType::I8Ptr)))
                 } else {
-                    Ok(Some(LLValue::new("0".into(), LLType::I64)))
+                    self.emit_stdlib_stub("crypto", method)
+                }
+            }
+            "file_hash" => {
+                if let Some(arg) = args.first() {
+                    let val = self.emit_expr(&arg.value)?;
+                    let s = self.coerce_to_string(&val)?;
+                    let result = self.fresh_reg();
+                    self.emit_line(&format!("{result} = call ptr @nixe_file_hash(ptr {s})"));
+                    Ok(Some(LLValue::new(result, LLType::I8Ptr)))
+                } else {
+                    self.emit_stdlib_stub("crypto", method)
                 }
             }
             _ => self.emit_stdlib_stub("crypto", method),
@@ -9850,6 +9961,60 @@ impl<'a> CodeGen<'a> {
                     self.emit_line(&format!("{term_p} = getelementptr i8, ptr {dest}, i64 {actual_len}"));
                     self.emit_line(&format!("store i8 0, ptr {term_p}"));
                     Ok(Some(LLValue::new(dest, LLType::I8Ptr)))
+                } else {
+                    self.emit_stdlib_stub("compress", method)
+                }
+            }
+            "zstd_compress" | "zstd" => {
+                // compress.zstd_compress(data) via runtime FFI
+                if let Some(arg) = args.first() {
+                    let data = self.emit_expr(&arg.value)?;
+                    let data_str = self.coerce_to_string(&data)?;
+                    let src_len = self.fresh_reg();
+                    self.emit_line(&format!("{src_len} = call i64 @strlen(ptr {data_str})"));
+                    let out_len_ptr = self.fresh_reg();
+                    self.emit_line(&format!("{out_len_ptr} = alloca i64"));
+                    let result = self.fresh_reg();
+                    self.emit_line(&format!(
+                        "{result} = call ptr @nixe_zstd_compress(ptr {data_str}, i64 {src_len}, i32 3, ptr {out_len_ptr})"
+                    ));
+                    Ok(Some(LLValue::new(result, LLType::I8Ptr)))
+                } else {
+                    self.emit_stdlib_stub("compress", method)
+                }
+            }
+            "zstd_decompress" => {
+                // compress.zstd_decompress(data, len) via runtime FFI
+                if args.len() >= 2 {
+                    let data = self.emit_expr(&args[0].value)?;
+                    let len_val = self.emit_expr(&args[1].value)?;
+                    let data_str = self.coerce_to_string(&data)?;
+                    let len_i64 = self.coerce_to_i64(&len_val)?;
+                    let out_len_ptr = self.fresh_reg();
+                    self.emit_line(&format!("{out_len_ptr} = alloca i64"));
+                    let result = self.fresh_reg();
+                    self.emit_line(&format!(
+                        "{result} = call ptr @nixe_zstd_decompress(ptr {data_str}, i64 {len_i64}, ptr {out_len_ptr})"
+                    ));
+                    Ok(Some(LLValue::new(result, LLType::I8Ptr)))
+                } else {
+                    self.emit_stdlib_stub("compress", method)
+                }
+            }
+            "lz4_compress" | "lz4" => {
+                // compress.lz4_compress(data) via runtime FFI
+                if let Some(arg) = args.first() {
+                    let data = self.emit_expr(&arg.value)?;
+                    let data_str = self.coerce_to_string(&data)?;
+                    let src_len = self.fresh_reg();
+                    self.emit_line(&format!("{src_len} = call i64 @strlen(ptr {data_str})"));
+                    let out_len_ptr = self.fresh_reg();
+                    self.emit_line(&format!("{out_len_ptr} = alloca i64"));
+                    let result = self.fresh_reg();
+                    self.emit_line(&format!(
+                        "{result} = call ptr @nixe_lz4_compress(ptr {data_str}, i64 {src_len}, ptr {out_len_ptr})"
+                    ));
+                    Ok(Some(LLValue::new(result, LLType::I8Ptr)))
                 } else {
                     self.emit_stdlib_stub("compress", method)
                 }
@@ -16172,6 +16337,25 @@ mod tests {
         assert!(ir.contains("declare i32 @nixe_element_click(ptr)"), "should declare nixe_element_click");
         assert!(ir.contains("declare ptr @nixe_last_error()"), "should declare nixe_last_error");
         assert!(ir.contains("declare void @nixe_free_string(ptr)"), "should declare nixe_free_string");
+        // Crypto FFI declarations
+        assert!(ir.contains("declare ptr @nixe_blake3_hash(ptr)"), "should declare nixe_blake3_hash");
+        assert!(ir.contains("declare ptr @nixe_sha256(ptr)"), "should declare nixe_sha256");
+        assert!(ir.contains("declare ptr @nixe_sha3_256(ptr)"), "should declare nixe_sha3_256");
+        assert!(ir.contains("declare ptr @nixe_hmac_sha256(ptr, ptr)"), "should declare nixe_hmac_sha256");
+        assert!(ir.contains("declare i32 @nixe_argon2id_hash(ptr, ptr, i64, ptr)"), "should declare nixe_argon2id_hash");
+        assert!(ir.contains("declare i32 @nixe_ed25519_sign(ptr, ptr, i64, ptr)"), "should declare nixe_ed25519_sign");
+        assert!(ir.contains("declare i32 @nixe_ed25519_verify(ptr, ptr, i64, ptr)"), "should declare nixe_ed25519_verify");
+        assert!(ir.contains("declare i32 @nixe_x25519(ptr, ptr, ptr)"), "should declare nixe_x25519");
+        assert!(ir.contains("declare void @nixe_random_bytes(ptr, i64)"), "should declare nixe_random_bytes");
+        assert!(ir.contains("declare ptr @nixe_zstd_compress(ptr, i64, i32, ptr)"), "should declare nixe_zstd_compress");
+        assert!(ir.contains("declare ptr @nixe_lz4_compress(ptr, i64, ptr)"), "should declare nixe_lz4_compress");
+        assert!(ir.contains("declare void @nixe_free_bytes(ptr, i64)"), "should declare nixe_free_bytes");
+        // Transfer FFI declarations
+        assert!(ir.contains("declare ptr @nixe_file_hash(ptr)"), "should declare nixe_file_hash");
+        assert!(ir.contains("declare i32 @nixe_encrypt_file(ptr, ptr, ptr)"), "should declare nixe_encrypt_file");
+        assert!(ir.contains("declare i32 @nixe_decrypt_file(ptr, ptr, ptr)"), "should declare nixe_decrypt_file");
+        assert!(ir.contains("declare i64 @nixe_copy_file(ptr, ptr)"), "should declare nixe_copy_file");
+        assert!(ir.contains("declare ptr @nixe_delta_scan(ptr)"), "should declare nixe_delta_scan");
     }
 
     #[test]
@@ -16516,10 +16700,7 @@ mod tests {
                 print(h)
             }
         "#);
-        assert!(ir.contains("call i64 @strlen(ptr"), "crypto.hash should call strlen");
-        assert!(ir.contains("call ptr @malloc(i64 32)"), "crypto.hash should allocate buffer");
-        assert!(ir.contains("hash_%lx"), "crypto.hash should have hash format string");
-        assert!(ir.contains("@snprintf"), "crypto.hash should call snprintf");
+        assert!(ir.contains("call ptr @nixe_blake3_hash(ptr"), "crypto.hash should call nixe_blake3_hash");
     }
 
     #[test]
