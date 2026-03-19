@@ -569,6 +569,8 @@ pub struct Interpreter {
     trait_impls: HashMap<(String, String), Vec<String>>,
     /// Whether contract assertions (@requires/@ensures/@invariant) are evaluated at runtime.
     pub contracts_enabled: bool,
+    /// Current function call depth — prevents stack overflow on unbounded recursion.
+    call_depth: usize,
 }
 
 impl Interpreter {
@@ -596,8 +598,18 @@ impl Interpreter {
             trait_decls: HashMap::new(),
             trait_impls: HashMap::new(),
             contracts_enabled: true,
+            call_depth: 0,
         }
     }
+
+    /// Maximum recursion depth before the interpreter returns an error.
+    ///
+    /// This is kept conservative because each Nixe function call creates
+    /// multiple large Rust stack frames (exec_block → eval_expr → call_function),
+    /// and in debug builds these frames can be very large due to the interpreter's
+    /// big match blocks. With RUST_MIN_STACK=8MB, ~30 frames is safe.
+    /// In release builds with smaller frames, this could be increased.
+    const MAX_CALL_DEPTH: usize = 30;
 
     /// Enable function-level coverage tracking.
     pub fn enable_coverage(&mut self) {
@@ -2233,6 +2245,9 @@ impl Interpreter {
                 Err(RuntimeError::Error("division by zero".to_string()))
             }
             (BinOp::Div, Value::Int(a), Value::Int(b)) => Ok(Value::Int(a / b)),
+            (BinOp::Mod, Value::Int(_), Value::Int(0)) => {
+                Err(RuntimeError::Error("modulo by zero".to_string()))
+            }
             (BinOp::Mod, Value::Int(a), Value::Int(b)) => Ok(Value::Int(a % b)),
             (BinOp::Pow, Value::Int(a), Value::Int(b)) => {
                 Ok(Value::Int((*a as i128).pow(*b as u32)))
@@ -7602,6 +7617,14 @@ impl Interpreter {
 
         // User-defined functions
         if let Some(func) = self.functions.get(name).cloned() {
+            // Guard against unbounded recursion
+            if self.call_depth >= Self::MAX_CALL_DEPTH {
+                return Err(RuntimeError::Error(format!(
+                    "maximum recursion depth exceeded ({}) in call to '{}'",
+                    Self::MAX_CALL_DEPTH, name
+                )));
+            }
+            self.call_depth += 1;
             self.record_coverage(name);
             let mut call_env = Env::new();
             if has_named {
@@ -7810,6 +7833,9 @@ impl Interpreter {
             } // contracts_enabled
 
             let result = self.exec_block(&func.body, &mut call_env);
+
+            // Decrement call depth immediately after function body completes
+            self.call_depth -= 1;
 
             // ── @ensures contract checks (postconditions) ──
             if self.contracts_enabled {

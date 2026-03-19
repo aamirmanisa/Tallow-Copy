@@ -1,0 +1,30 @@
+name: Internal Compiler Error (ICE)
+description: Report a compiler crash
+title: "[ICE]: "
+labels: ["ice", "bug", "critical"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting this crash. ICEs are always bugs in nixe.
+  - type: textarea
+    id: ice-output
+    attributes:
+      label: ICE Output
+      description: Paste the full error output from the crash
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: code
+    attributes:
+      label: Code that triggered the crash
+      render: nx
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Nixe Version
+    validations:
+      required: true

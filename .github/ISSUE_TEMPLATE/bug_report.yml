@@ -1,0 +1,47 @@
+name: Bug Report
+description: Report a bug in the Nixe compiler
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: description
+    attributes:
+      label: Bug Description
+      description: What happened?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to Reproduce
+      description: Minimal code or steps to reproduce
+      render: nx
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What should have happened?
+  - type: input
+    id: version
+    attributes:
+      label: Nixe Version
+      description: Output of `nixe version`
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - Windows 11
+        - Windows 10
+        - macOS (Apple Silicon)
+        - macOS (Intel)
+        - Ubuntu/Debian
+        - Fedora/RHEL
+        - Arch Linux
+        - Other
+    validations:
+      required: true
