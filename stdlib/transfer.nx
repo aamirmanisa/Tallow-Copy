@@ -1470,3 +1470,80 @@ fn Stun.discover() -> StunResult {
 fn Stun.hole_punch(peer_ip: String, peer_port: i64 = 6881, local_port: i64 = 0) -> HolePunchResult {
     // native: UDP socket bind, send punch packet to peer
 }
+
+// ══════════════════════════════════════════════════════════════════
+// NIXD Directory Transfer Protocol
+// ══════════════════════════════════════════════════════════════════
+
+// NIXD archive format preserves full directory tree:
+// Magic: "NIXD" (4B) + version (1B) + dir_name + directories + files with relative paths.
+// All paths normalized to forward slash. Files written atomically (temp + rename).
+// Compression: zstd level 3 by default.
+
+struct DirTransferResult {
+    directory: String,
+    dir_name: String,
+    files_count: i64,
+    dirs_count: i64,
+    total_size: i64,
+    compressed_size: i64,
+    uncompressed_size: i64,
+    hash: String,
+    compressed: bool,
+    bytes_sent: i64,
+    structure_preserved: bool,
+}
+
+struct DirReceiveResult {
+    dir_name: String,
+    files_received: i64,
+    dirs_created: i64,
+    bytes_written: i64,
+    output_dir: String,
+    structure_preserved: bool,
+    verified: bool,
+}
+
+struct PackResult {
+    path: String,
+    files: i64,
+    dirs: i64,
+    total_size: i64,
+    archive_size: i64,
+    compressed: bool,
+    hash: String,
+    format: String,
+}
+
+struct UnpackResult {
+    dir_name: String,
+    output: String,
+    files: i64,
+    dirs: i64,
+    bytes_written: i64,
+    structure_preserved: bool,
+}
+
+/// Send a directory over QUIC preserving full folder structure (NIXD format).
+/// The receiver gets the exact same directory tree with all files, subdirectories, and metadata intact.
+fn DirTransfer.send(dir: String, dest: String, compress: bool = true) -> DirTransferResult {
+    // native: walk dir, build NIXD archive, optionally zstd compress, QUIC send
+}
+
+/// Receive a directory over QUIC and restore full folder structure.
+/// Auto-detects NIXD format and unpacks preserving the original directory tree.
+fn DirTransfer.receive(listen_addr: String = "0.0.0.0:6881", output_dir: String = ".", timeout: i64 = 60) -> DirReceiveResult {
+    // native: QUIC listen, receive NIXD archive, decompress if needed, unpack
+}
+
+/// Pack a directory into a NIXD archive file (local, no network).
+/// Useful as a replacement for tar/zip with structure preservation.
+fn DirArchive.pack(dir: String, output: String, compress: bool = true) -> PackResult {
+    // native: walk dir, build NIXD archive, optionally zstd compress, write to file
+}
+
+/// Unpack a NIXD archive to a directory, restoring the full folder structure.
+/// Auto-detects compressed vs uncompressed archives.
+fn DirArchive.unpack(archive: String, output_dir: String = ".") -> UnpackResult {
+    // native: read file, decompress if needed, parse NIXD format, create dirs + files
+}

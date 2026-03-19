@@ -5907,6 +5907,13 @@ impl Interpreter {
             }
             // ── End Phase 61 sentinels ──
 
+            // ── Directory transfer protocol (NIXD format) sentinels ──
+            "DirTransfer.send" | "DirTransfer.receive"
+            | "DirArchive.pack" | "DirArchive.unpack" => {
+                return call_dir_transfer_sentinel(name, positional);
+            }
+            // ── End directory transfer sentinels ──
+
             // ── Streaming, content-type, E2E encryption, broadcast, speed test sentinels ──
             "TransferStream2.send_file"
             | "ContentType.detect"
@@ -17593,6 +17600,25 @@ fn call_phase61_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, Ru
         "WatchSession.start" => "watch_start",
         "WatchSession.check" => "watch_check",
         _ => return Err(RuntimeError::Error(format!("unknown Phase 61 method: {name}"))),
+    };
+    match crate::stdlib::transfer_net::dispatch(dispatch_fn, positional) {
+        Some(Ok(v)) => Ok(v),
+        Some(Err(e)) => Err(RuntimeError::Error(e)),
+        None => Err(RuntimeError::Error(format!("{name}: dispatch failed"))),
+    }
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// ── Directory transfer protocol (NIXD format) sentinels
+// ══════════════════════════════════════════════════════════════════════════════
+
+fn call_dir_transfer_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, RuntimeError> {
+    let dispatch_fn = match name {
+        "DirTransfer.send" => "quic_send_dir_structured",
+        "DirTransfer.receive" => "quic_receive_dir",
+        "DirArchive.pack" => "pack_directory",
+        "DirArchive.unpack" => "unpack_directory",
+        _ => return Err(RuntimeError::Error(format!("unknown DirTransfer method: {name}"))),
     };
     match crate::stdlib::transfer_net::dispatch(dispatch_fn, positional) {
         Some(Ok(v)) => Ok(v),

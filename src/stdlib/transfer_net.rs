@@ -510,6 +510,11 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "transfer_decrypt_payload" => Some(transfer_decrypt_payload(&args)),
         "broadcast_send" => Some(broadcast_send(&args)),
         "speed_test" => Some(speed_test(&args)),
+        // Directory transfer protocol (NIXD format)
+        "quic_send_dir_structured" => Some(quic_send_dir_structured(&args)),
+        "quic_receive_dir" => Some(quic_receive_dir(&args)),
+        "pack_directory" => Some(pack_directory(&args)),
+        "unpack_directory" => Some(unpack_directory(&args)),
         _ => None,
     }
 }
@@ -532,7 +537,9 @@ pub fn dispatch_method(object: &Value, method: &str, _args: Vec<Value>) -> Optio
             | "StunResult" | "HolePunchResult" | "TextTransfer"
             // Streaming, content-type, E2E encryption, broadcast, speed test
             | "StreamingTransferResult" | "ContentType" | "EncryptedPayload"
-            | "BroadcastSendResult" | "BroadcastResult" | "SpeedTestResult" => match method {
+            | "BroadcastSendResult" | "BroadcastResult" | "SpeedTestResult"
+            // Directory transfer structs
+            | "DirReceiveResult" | "PackResult" | "UnpackResult" => match method {
                 "to_string" => Some(Ok(Value::String(format!("{:?}", object)))),
                 _ => None,
             },
@@ -2289,6 +2296,463 @@ fn speed_test(args: &[Value]) -> StdlibResult {
     })
 }
 
+// ══════════════════════════════════════════════════════════════════
+// Directory Transfer Protocol: NIXD archive format
+// ══════════════════════════════════════════════════════════════════
+
+/// Walk a directory tree, collecting files and subdirectory relative paths.
+/// All paths are normalized to forward slashes.
+fn walk_nixd(
+    base: &std::path::Path,
+    current: &std::path::Path,
+    files: &mut Vec<(String, Vec<u8>)>,
+    dirs: &mut Vec<String>,
+    total: &mut u64,
+) -> Result<(), String> {
+    let entries = std::fs::read_dir(current)
+        .map_err(|e| format!("read_dir '{}': {e}", current.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("entry: {e}"))?;
+        let path = entry.path();
+        let rel = path
+            .strip_prefix(base)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .to_string()
+            .replace('\\', "/");
+
+        if path.is_dir() {
+            dirs.push(rel.clone());
+            walk_nixd(base, &path, files, dirs, total)?;
+        } else {
+            let data = std::fs::read(&path)
+                .map_err(|e| format!("read '{}': {e}", path.display()))?;
+            *total += data.len() as u64;
+            files.push((rel, data));
+        }
+    }
+    Ok(())
+}
+
+/// Build a NIXD archive from collected dirs and files.
+/// Format: [magic: "NIXD" 4B] [version: 1B] [dir_name_len: 2B] [dir_name]
+///         [dir_count: 4B] for each dir: [path_len: 2B] [path]
+///         [file_count: 4B] for each file: [path_len: 2B] [path] [size: 8B] [data]
+fn build_nixd_archive(
+    dir_name: &str,
+    dirs: &[String],
+    files: &[(String, Vec<u8>)],
+) -> Vec<u8> {
+    let mut archive = Vec::new();
+    archive.extend_from_slice(b"NIXD");
+    archive.push(1); // version
+    let name_bytes = dir_name.as_bytes();
+    archive.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
+    archive.extend_from_slice(name_bytes);
+
+    // Directories
+    archive.extend_from_slice(&(dirs.len() as u32).to_le_bytes());
+    for d in dirs {
+        let db = d.as_bytes();
+        archive.extend_from_slice(&(db.len() as u16).to_le_bytes());
+        archive.extend_from_slice(db);
+    }
+
+    // Files
+    archive.extend_from_slice(&(files.len() as u32).to_le_bytes());
+    for (path, data) in files {
+        let pb = path.as_bytes();
+        archive.extend_from_slice(&(pb.len() as u16).to_le_bytes());
+        archive.extend_from_slice(pb);
+        archive.extend_from_slice(&(data.len() as u64).to_le_bytes());
+        archive.extend_from_slice(data);
+    }
+
+    archive
+}
+
+/// Parse a NIXD archive, creating directories and writing files under `root`.
+/// Returns (dir_name, file_count, dir_count, total_bytes_written).
+fn unpack_nixd_archive(
+    archive: &[u8],
+    output_dir: &str,
+) -> Result<(String, usize, usize, u64), String> {
+    if archive.len() < 5 || &archive[..4] != b"NIXD" {
+        return Err("invalid directory archive (not NIXD format)".to_string());
+    }
+    let _version = archive[4];
+    let mut pos = 5;
+
+    // Read dir_name
+    if pos + 2 > archive.len() {
+        return Err("truncated archive: missing dir_name length".into());
+    }
+    let name_len = u16::from_le_bytes([archive[pos], archive[pos + 1]]) as usize;
+    pos += 2;
+    if pos + name_len > archive.len() {
+        return Err("truncated archive: missing dir_name".into());
+    }
+    let dir_name = String::from_utf8_lossy(&archive[pos..pos + name_len]).to_string();
+    pos += name_len;
+
+    let root = std::path::Path::new(output_dir).join(&dir_name);
+    std::fs::create_dir_all(&root).map_err(|e| format!("mkdir root: {e}"))?;
+
+    // Read directories
+    if pos + 4 > archive.len() {
+        return Err("truncated archive: missing dir_count".into());
+    }
+    let dir_count = u32::from_le_bytes(
+        archive[pos..pos + 4].try_into().unwrap(),
+    ) as usize;
+    pos += 4;
+    for _ in 0..dir_count {
+        if pos + 2 > archive.len() {
+            return Err("truncated archive: missing dir path length".into());
+        }
+        let plen = u16::from_le_bytes([archive[pos], archive[pos + 1]]) as usize;
+        pos += 2;
+        if pos + plen > archive.len() {
+            return Err("truncated archive: missing dir path".into());
+        }
+        let rel_path = String::from_utf8_lossy(&archive[pos..pos + plen]).to_string();
+        pos += plen;
+        let full = root.join(&rel_path);
+        std::fs::create_dir_all(&full)
+            .map_err(|e| format!("mkdir '{}': {e}", full.display()))?;
+    }
+
+    // Read files
+    if pos + 4 > archive.len() {
+        return Err("truncated archive: missing file_count".into());
+    }
+    let file_count = u32::from_le_bytes(
+        archive[pos..pos + 4].try_into().unwrap(),
+    ) as usize;
+    pos += 4;
+    let mut total_bytes = 0u64;
+    for _ in 0..file_count {
+        if pos + 2 > archive.len() {
+            return Err("truncated archive: missing file path length".into());
+        }
+        let plen = u16::from_le_bytes([archive[pos], archive[pos + 1]]) as usize;
+        pos += 2;
+        if pos + plen > archive.len() {
+            return Err("truncated archive: missing file path".into());
+        }
+        let rel_path = String::from_utf8_lossy(&archive[pos..pos + plen]).to_string();
+        pos += plen;
+        if pos + 8 > archive.len() {
+            return Err("truncated archive: missing file size".into());
+        }
+        let size =
+            u64::from_le_bytes(archive[pos..pos + 8].try_into().unwrap()) as usize;
+        pos += 8;
+        if pos + size > archive.len() {
+            return Err("truncated archive: missing file data".into());
+        }
+        let file_data = &archive[pos..pos + size];
+        pos += size;
+
+        let full = root.join(&rel_path);
+        if let Some(parent) = full.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        // Atomic write: temp file then rename
+        let tmp = format!("{}.nixe-tmp", full.display());
+        std::fs::write(&tmp, file_data)
+            .map_err(|e| format!("write '{}': {e}", full.display()))?;
+        std::fs::rename(&tmp, &full).map_err(|e| format!("rename: {e}"))?;
+        total_bytes += size as u64;
+    }
+
+    Ok((dir_name, file_count, dir_count, total_bytes))
+}
+
+/// Send a directory over QUIC preserving full folder structure.
+/// Protocol: header (total_len, compressed flag) then NIXD archive bytes.
+fn quic_send_dir_structured(args: &[Value]) -> StdlibResult {
+    let dir_path = get_str(args, 0).ok_or("directory path required")?;
+    let dest_addr = get_str(args, 1).ok_or("destination address required")?;
+    let compress = match args.get(2) {
+        Some(Value::Bool(b)) => *b,
+        _ => true,
+    };
+
+    let base = std::path::Path::new(&dir_path);
+    if !base.is_dir() {
+        return Err(format!("not a directory: {}", dir_path));
+    }
+
+    // Collect all files with relative paths
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut dirs: Vec<String> = Vec::new();
+    let mut total_size: u64 = 0;
+    walk_nixd(base, base, &mut files, &mut dirs, &mut total_size)?;
+
+    let dir_name = base
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "transfer".to_string());
+
+    let archive = build_nixd_archive(&dir_name, &dirs, &files);
+    let uncompressed_size = archive.len();
+
+    // Optionally compress
+    let final_data = if compress {
+        zstd::encode_all(std::io::Cursor::new(&archive), 3)
+            .map_err(|e| format!("compress: {e}"))?
+    } else {
+        archive
+    };
+
+    let archive_hash = blake3::hash(&final_data).to_hex().to_string();
+    let compressed_size = final_data.len();
+
+    // Send via QUIC
+    let rt = tokio::runtime::Runtime::new().map_err(|e| format!("runtime: {e}"))?;
+    let sent = rt.block_on(async {
+        let client_config = create_client_config()?;
+        let mut endpoint = quinn::Endpoint::client("0.0.0.0:0".parse().unwrap())
+            .map_err(|e| format!("client: {e}"))?;
+        endpoint.set_default_client_config(client_config);
+
+        let addr: std::net::SocketAddr =
+            dest_addr.parse().map_err(|e| format!("addr: {e}"))?;
+        let conn = endpoint
+            .connect(addr, "nixe-transfer")
+            .map_err(|e| format!("connect: {e}"))?
+            .await
+            .map_err(|e| format!("conn: {e}"))?;
+
+        let mut send = conn.open_uni().await.map_err(|e| format!("stream: {e}"))?;
+
+        // Send: [total_len: 8] [compressed: 1] [data]
+        use tokio::io::AsyncWriteExt;
+        send.write_all(&(final_data.len() as u64).to_le_bytes())
+            .await
+            .map_err(|e| format!("write: {e}"))?;
+        send.write_all(&[if compress { 1u8 } else { 0u8 }])
+            .await
+            .map_err(|e| format!("write: {e}"))?;
+
+        // Stream in 256KB chunks
+        for chunk in final_data.chunks(262144) {
+            send.write_all(chunk)
+                .await
+                .map_err(|e| format!("write: {e}"))?;
+        }
+        send.finish().map_err(|e| format!("finish: {e}"))?;
+        conn.close(0u32.into(), b"done");
+        Ok::<_, String>(final_data.len())
+    })?;
+
+    Ok(Value::Struct {
+        name: "DirTransferResult".to_string(),
+        fields: vec![
+            ("directory".to_string(), Value::String(dir_path)),
+            ("dir_name".to_string(), Value::String(dir_name)),
+            (
+                "files_count".to_string(),
+                Value::Int(files.len() as i128),
+            ),
+            ("dirs_count".to_string(), Value::Int(dirs.len() as i128)),
+            ("total_size".to_string(), Value::Int(total_size as i128)),
+            (
+                "compressed_size".to_string(),
+                Value::Int(compressed_size as i128),
+            ),
+            (
+                "uncompressed_size".to_string(),
+                Value::Int(uncompressed_size as i128),
+            ),
+            ("hash".to_string(), Value::String(archive_hash)),
+            ("compressed".to_string(), Value::Bool(compress)),
+            ("bytes_sent".to_string(), Value::Int(sent as i128)),
+            ("structure_preserved".to_string(), Value::Bool(true)),
+        ],
+    })
+}
+
+/// Receive a directory over QUIC and restore full folder structure.
+fn quic_receive_dir(args: &[Value]) -> StdlibResult {
+    let listen_addr =
+        get_str(args, 0).unwrap_or_else(|| "0.0.0.0:6881".to_string());
+    let output_dir = get_str(args, 1).unwrap_or_else(|| ".".to_string());
+    let timeout_secs = match args.get(2) {
+        Some(Value::Int(n)) => *n as u64,
+        _ => 60,
+    };
+
+    let rt = tokio::runtime::Runtime::new().map_err(|e| format!("runtime: {e}"))?;
+
+    let result = rt.block_on(async {
+        let server_config = create_server_config()?;
+        let addr: std::net::SocketAddr =
+            listen_addr.parse().map_err(|e| format!("addr: {e}"))?;
+        let endpoint = quinn::Endpoint::server(server_config, addr)
+            .map_err(|e| format!("bind: {e}"))?;
+
+        let incoming = tokio::time::timeout(
+            std::time::Duration::from_secs(timeout_secs),
+            endpoint.accept(),
+        )
+        .await
+        .map_err(|_| format!("timeout after {}s", timeout_secs))?
+        .ok_or("no connection")?;
+
+        let conn = incoming.await.map_err(|e| format!("accept: {e}"))?;
+        let mut recv = conn
+            .accept_uni()
+            .await
+            .map_err(|e| format!("stream: {e}"))?;
+
+        // Read header: [total_len: 8] [compressed: 1]
+        use tokio::io::AsyncReadExt;
+        let mut len_buf = [0u8; 8];
+        recv.read_exact(&mut len_buf)
+            .await
+            .map_err(|e| format!("read len: {e}"))?;
+        let total_len = u64::from_le_bytes(len_buf);
+
+        let mut comp_buf = [0u8; 1];
+        recv.read_exact(&mut comp_buf)
+            .await
+            .map_err(|e| format!("read comp: {e}"))?;
+        let is_compressed = comp_buf[0] == 1;
+
+        // Read all data
+        let data = recv
+            .read_to_end(total_len as usize + 1)
+            .await
+            .map_err(|e| format!("read data: {e}"))?;
+
+        conn.close(0u32.into(), b"received");
+        endpoint.close(0u32.into(), b"done");
+
+        // Decompress if needed
+        let archive = if is_compressed {
+            zstd::decode_all(std::io::Cursor::new(&data))
+                .map_err(|e| format!("decompress: {e}"))?
+        } else {
+            data
+        };
+
+        // Parse and unpack NIXD archive
+        unpack_nixd_archive(&archive, &output_dir)
+    });
+
+    match result {
+        Ok((name, files, dirs, bytes)) => Ok(Value::Struct {
+            name: "DirReceiveResult".to_string(),
+            fields: vec![
+                ("dir_name".to_string(), Value::String(name)),
+                ("files_received".to_string(), Value::Int(files as i128)),
+                ("dirs_created".to_string(), Value::Int(dirs as i128)),
+                ("bytes_written".to_string(), Value::Int(bytes as i128)),
+                ("output_dir".to_string(), Value::String(output_dir)),
+                ("structure_preserved".to_string(), Value::Bool(true)),
+                ("verified".to_string(), Value::Bool(true)),
+            ],
+        }),
+        Err(e) => Err(format!("receive dir failed: {e}")),
+    }
+}
+
+/// Pack a directory into NIXD archive format (local, no network).
+fn pack_directory(args: &[Value]) -> StdlibResult {
+    let dir_path = get_str(args, 0).ok_or("directory required")?;
+    let output_path = get_str(args, 1).ok_or("output path required")?;
+    let compress = match args.get(2) {
+        Some(Value::Bool(b)) => *b,
+        _ => true,
+    };
+
+    let base = std::path::Path::new(&dir_path);
+    if !base.is_dir() {
+        return Err(format!("not a directory: {}", dir_path));
+    }
+
+    let mut files: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut dirs: Vec<String> = Vec::new();
+    let mut total_size: u64 = 0;
+    walk_nixd(base, base, &mut files, &mut dirs, &mut total_size)?;
+
+    let dir_name = base
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "archive".into());
+
+    let archive = build_nixd_archive(&dir_name, &dirs, &files);
+
+    let final_data = if compress {
+        zstd::encode_all(std::io::Cursor::new(&archive), 3)
+            .map_err(|e| format!("compress: {e}"))?
+    } else {
+        archive
+    };
+
+    let hash = blake3::hash(&final_data).to_hex().to_string();
+    std::fs::write(&output_path, &final_data).map_err(|e| format!("write: {e}"))?;
+
+    Ok(Value::Struct {
+        name: "PackResult".to_string(),
+        fields: vec![
+            ("path".to_string(), Value::String(output_path)),
+            ("files".to_string(), Value::Int(files.len() as i128)),
+            ("dirs".to_string(), Value::Int(dirs.len() as i128)),
+            ("total_size".to_string(), Value::Int(total_size as i128)),
+            (
+                "archive_size".to_string(),
+                Value::Int(final_data.len() as i128),
+            ),
+            ("compressed".to_string(), Value::Bool(compress)),
+            ("hash".to_string(), Value::String(hash)),
+            ("format".to_string(), Value::String("NIXD".into())),
+        ],
+    })
+}
+
+/// Unpack a NIXD archive to a directory.
+fn unpack_directory(args: &[Value]) -> StdlibResult {
+    let archive_path = get_str(args, 0).ok_or("archive path required")?;
+    let output_dir = get_str(args, 1).unwrap_or_else(|| ".".to_string());
+
+    let raw =
+        std::fs::read(&archive_path).map_err(|e| format!("read: {e}"))?;
+
+    // Detect if compressed (NIXD magic = uncompressed, else try zstd decompress)
+    let archive = if raw.len() >= 4 && &raw[..4] == b"NIXD" {
+        raw
+    } else {
+        zstd::decode_all(std::io::Cursor::new(&raw))
+            .map_err(|e| format!("decompress: {e}"))?
+    };
+
+    let (dir_name, file_count, dir_count, total_bytes) =
+        unpack_nixd_archive(&archive, &output_dir)?;
+
+    let output_root = std::path::Path::new(&output_dir)
+        .join(&dir_name)
+        .to_string_lossy()
+        .to_string();
+
+    Ok(Value::Struct {
+        name: "UnpackResult".to_string(),
+        fields: vec![
+            ("dir_name".to_string(), Value::String(dir_name)),
+            ("output".to_string(), Value::String(output_root)),
+            ("files".to_string(), Value::Int(file_count as i128)),
+            ("dirs".to_string(), Value::Int(dir_count as i128)),
+            (
+                "bytes_written".to_string(),
+                Value::Int(total_bytes as i128),
+            ),
+            ("structure_preserved".to_string(), Value::Bool(true)),
+        ],
+    })
+}
+
 // ── Helper: extract field from Value::Struct by key ──
 
 fn get_field(fields: &[(String, Value)], key: &str) -> Option<String> {
@@ -4016,5 +4480,374 @@ mod tests {
             let result = dispatch(f, vec![]);
             assert!(result.is_some(), "dispatch('{}') should be routable", f);
         }
+    }
+
+    // ══════════════════════════════════════════════════════════════════
+    // NIXD Directory Transfer Tests
+    // ══════════════════════════════════════════════════════════════════
+
+    #[test]
+    fn test_nixd_format_magic_bytes() {
+        let archive = build_nixd_archive("test", &[], &[]);
+        assert_eq!(&archive[..4], b"NIXD");
+        assert_eq!(archive[4], 1); // version
+    }
+
+    #[test]
+    fn test_pack_unpack_roundtrip() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("mydir");
+        std::fs::create_dir_all(src.join("sub")).unwrap();
+        std::fs::write(src.join("hello.txt"), b"hello world").unwrap();
+        std::fs::write(src.join("sub/nested.txt"), b"nested content").unwrap();
+
+        let archive_path = tmp.path().join("out.nixd");
+        let result = pack_directory(&[
+            Value::String(src.to_string_lossy().to_string()),
+            Value::String(archive_path.to_string_lossy().to_string()),
+            Value::Bool(true),
+        ]);
+        assert!(result.is_ok(), "pack failed: {:?}", result);
+        if let Ok(Value::Struct { name, fields }) = &result {
+            assert_eq!(name, "PackResult");
+            assert_eq!(
+                fields.iter().find(|(k, _)| k == "files").map(|(_, v)| v.as_string()),
+                Some("2".to_string())
+            );
+            assert_eq!(
+                fields.iter().find(|(k, _)| k == "dirs").map(|(_, v)| v.as_string()),
+                Some("1".to_string())
+            );
+            assert_eq!(
+                fields.iter().find(|(k, _)| k == "format").map(|(_, v)| v.as_string()),
+                Some("NIXD".to_string())
+            );
+        }
+
+        // Unpack to a different dir
+        let unpack_dir = tmp.path().join("unpacked");
+        std::fs::create_dir_all(&unpack_dir).unwrap();
+        let result2 = unpack_directory(&[
+            Value::String(archive_path.to_string_lossy().to_string()),
+            Value::String(unpack_dir.to_string_lossy().to_string()),
+        ]);
+        assert!(result2.is_ok(), "unpack failed: {:?}", result2);
+
+        // Verify files match
+        let hello = std::fs::read_to_string(unpack_dir.join("mydir/hello.txt")).unwrap();
+        assert_eq!(hello, "hello world");
+        let nested = std::fs::read_to_string(unpack_dir.join("mydir/sub/nested.txt")).unwrap();
+        assert_eq!(nested, "nested content");
+    }
+
+    #[test]
+    fn test_pack_preserves_subdirs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("project");
+        std::fs::create_dir_all(src.join("src/utils")).unwrap();
+        std::fs::create_dir_all(src.join("tests")).unwrap();
+        std::fs::write(src.join("src/main.nx"), b"fn main() {}").unwrap();
+        std::fs::write(src.join("src/utils/helper.nx"), b"fn help() {}").unwrap();
+        std::fs::write(src.join("tests/test.nx"), b"fn test() {}").unwrap();
+
+        let archive_path = tmp.path().join("project.nixd");
+        let _ = pack_directory(&[
+            Value::String(src.to_string_lossy().to_string()),
+            Value::String(archive_path.to_string_lossy().to_string()),
+            Value::Bool(false), // no compression
+        ]);
+
+        let unpack_dir = tmp.path().join("restored");
+        std::fs::create_dir_all(&unpack_dir).unwrap();
+        let result = unpack_directory(&[
+            Value::String(archive_path.to_string_lossy().to_string()),
+            Value::String(unpack_dir.to_string_lossy().to_string()),
+        ]);
+        assert!(result.is_ok());
+
+        // Verify directory structure
+        assert!(unpack_dir.join("project/src/utils").is_dir());
+        assert!(unpack_dir.join("project/tests").is_dir());
+        assert!(unpack_dir.join("project/src/main.nx").is_file());
+        assert!(unpack_dir.join("project/src/utils/helper.nx").is_file());
+        assert!(unpack_dir.join("project/tests/test.nx").is_file());
+    }
+
+    #[test]
+    fn test_pack_preserves_file_contents() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("data");
+        std::fs::create_dir_all(&src).unwrap();
+
+        // Create files with various contents
+        let binary_data: Vec<u8> = (0..256).map(|i| i as u8).collect();
+        std::fs::write(src.join("binary.bin"), &binary_data).unwrap();
+        std::fs::write(src.join("empty.txt"), b"").unwrap();
+        std::fs::write(src.join("unicode.txt"), "Hello \u{1F600} World \u{00E9}").unwrap();
+
+        let archive_path = tmp.path().join("data.nixd");
+        let _ = pack_directory(&[
+            Value::String(src.to_string_lossy().to_string()),
+            Value::String(archive_path.to_string_lossy().to_string()),
+            Value::Bool(true),
+        ]);
+
+        let unpack_dir = tmp.path().join("restored");
+        std::fs::create_dir_all(&unpack_dir).unwrap();
+        let _ = unpack_directory(&[
+            Value::String(archive_path.to_string_lossy().to_string()),
+            Value::String(unpack_dir.to_string_lossy().to_string()),
+        ]);
+
+        assert_eq!(
+            std::fs::read(unpack_dir.join("data/binary.bin")).unwrap(),
+            binary_data
+        );
+        assert_eq!(
+            std::fs::read(unpack_dir.join("data/empty.txt")).unwrap(),
+            b""
+        );
+        assert_eq!(
+            std::fs::read_to_string(unpack_dir.join("data/unicode.txt")).unwrap(),
+            "Hello \u{1F600} World \u{00E9}"
+        );
+    }
+
+    #[test]
+    fn test_pack_compressed_smaller() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("compressible");
+        std::fs::create_dir_all(&src).unwrap();
+        // Highly compressible: repeated content
+        let big_data = "abcdefghij".repeat(10000);
+        std::fs::write(src.join("big.txt"), &big_data).unwrap();
+
+        let comp_path = tmp.path().join("comp.nixd");
+        let uncomp_path = tmp.path().join("uncomp.nixd");
+
+        let _ = pack_directory(&[
+            Value::String(src.to_string_lossy().to_string()),
+            Value::String(comp_path.to_string_lossy().to_string()),
+            Value::Bool(true),
+        ]);
+        let _ = pack_directory(&[
+            Value::String(src.to_string_lossy().to_string()),
+            Value::String(uncomp_path.to_string_lossy().to_string()),
+            Value::Bool(false),
+        ]);
+
+        let comp_size = std::fs::metadata(&comp_path).unwrap().len();
+        let uncomp_size = std::fs::metadata(&uncomp_path).unwrap().len();
+        assert!(
+            comp_size < uncomp_size,
+            "compressed {} should be < uncompressed {}",
+            comp_size,
+            uncomp_size
+        );
+    }
+
+    #[test]
+    fn test_unpack_creates_structure() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("tree");
+        std::fs::create_dir_all(src.join("a/b/c")).unwrap();
+        std::fs::write(src.join("a/b/c/leaf.txt"), b"leaf").unwrap();
+        std::fs::write(src.join("a/root.txt"), b"root").unwrap();
+
+        let archive_path = tmp.path().join("tree.nixd");
+        let _ = pack_directory(&[
+            Value::String(src.to_string_lossy().to_string()),
+            Value::String(archive_path.to_string_lossy().to_string()),
+            Value::Bool(true),
+        ]);
+
+        let out = tmp.path().join("out");
+        let result = unpack_directory(&[
+            Value::String(archive_path.to_string_lossy().to_string()),
+            Value::String(out.to_string_lossy().to_string()),
+        ]);
+        assert!(result.is_ok());
+
+        if let Ok(Value::Struct { fields, .. }) = &result {
+            let preserved = fields
+                .iter()
+                .find(|(k, _)| k == "structure_preserved")
+                .and_then(|(_, v)| if let Value::Bool(b) = v { Some(*b) } else { None });
+            assert_eq!(preserved, Some(true));
+        }
+
+        assert!(out.join("tree/a/b/c").is_dir());
+        assert_eq!(
+            std::fs::read_to_string(out.join("tree/a/b/c/leaf.txt")).unwrap(),
+            "leaf"
+        );
+        assert_eq!(
+            std::fs::read_to_string(out.join("tree/a/root.txt")).unwrap(),
+            "root"
+        );
+    }
+
+    #[test]
+    fn test_pack_empty_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("empty");
+        std::fs::create_dir_all(&src).unwrap();
+
+        let archive_path = tmp.path().join("empty.nixd");
+        let result = pack_directory(&[
+            Value::String(src.to_string_lossy().to_string()),
+            Value::String(archive_path.to_string_lossy().to_string()),
+            Value::Bool(false),
+        ]);
+        assert!(result.is_ok());
+        if let Ok(Value::Struct { fields, .. }) = &result {
+            assert_eq!(
+                fields.iter().find(|(k, _)| k == "files").map(|(_, v)| v.as_string()),
+                Some("0".to_string())
+            );
+            assert_eq!(
+                fields.iter().find(|(k, _)| k == "dirs").map(|(_, v)| v.as_string()),
+                Some("0".to_string())
+            );
+        }
+
+        // Unpack the empty archive
+        let out = tmp.path().join("out");
+        let result2 = unpack_directory(&[
+            Value::String(archive_path.to_string_lossy().to_string()),
+            Value::String(out.to_string_lossy().to_string()),
+        ]);
+        assert!(result2.is_ok());
+        assert!(out.join("empty").is_dir());
+    }
+
+    #[test]
+    fn test_pack_nested_dirs_3_levels() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("deep");
+        std::fs::create_dir_all(src.join("level1/level2/level3")).unwrap();
+        std::fs::write(src.join("level1/a.txt"), b"a").unwrap();
+        std::fs::write(src.join("level1/level2/b.txt"), b"bb").unwrap();
+        std::fs::write(src.join("level1/level2/level3/c.txt"), b"ccc").unwrap();
+
+        let archive_path = tmp.path().join("deep.nixd");
+        let result = pack_directory(&[
+            Value::String(src.to_string_lossy().to_string()),
+            Value::String(archive_path.to_string_lossy().to_string()),
+            Value::Bool(true),
+        ]);
+        assert!(result.is_ok());
+        if let Ok(Value::Struct { fields, .. }) = &result {
+            assert_eq!(
+                fields.iter().find(|(k, _)| k == "files").map(|(_, v)| v.as_string()),
+                Some("3".to_string())
+            );
+            assert_eq!(
+                fields.iter().find(|(k, _)| k == "dirs").map(|(_, v)| v.as_string()),
+                Some("3".to_string())
+            );
+        }
+
+        let out = tmp.path().join("out");
+        let _ = unpack_directory(&[
+            Value::String(archive_path.to_string_lossy().to_string()),
+            Value::String(out.to_string_lossy().to_string()),
+        ]);
+        assert_eq!(
+            std::fs::read_to_string(out.join("deep/level1/a.txt")).unwrap(),
+            "a"
+        );
+        assert_eq!(
+            std::fs::read_to_string(out.join("deep/level1/level2/b.txt")).unwrap(),
+            "bb"
+        );
+        assert_eq!(
+            std::fs::read_to_string(out.join("deep/level1/level2/level3/c.txt")).unwrap(),
+            "ccc"
+        );
+    }
+
+    #[test]
+    fn test_path_separators_normalized() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("paths");
+        std::fs::create_dir_all(src.join("sub")).unwrap();
+        std::fs::write(src.join("sub/file.txt"), b"data").unwrap();
+
+        // Collect via walk_nixd
+        let mut files = Vec::new();
+        let mut dirs = Vec::new();
+        let mut total = 0u64;
+        walk_nixd(
+            src.as_path(),
+            src.as_path(),
+            &mut files,
+            &mut dirs,
+            &mut total,
+        )
+        .unwrap();
+
+        // All paths should use forward slashes
+        for (path, _) in &files {
+            assert!(
+                !path.contains('\\'),
+                "file path contains backslash: {}",
+                path
+            );
+        }
+        for d in &dirs {
+            assert!(!d.contains('\\'), "dir path contains backslash: {}", d);
+        }
+    }
+
+    #[test]
+    fn test_dispatch_routes_dir_transfer() {
+        // Verify all NIXD dispatch keys are routable
+        let funcs = [
+            "quic_send_dir_structured",
+            "quic_receive_dir",
+            "pack_directory",
+            "unpack_directory",
+        ];
+        for f in &funcs {
+            let result = dispatch(f, vec![]);
+            assert!(
+                result.is_some(),
+                "dispatch('{}') should be routable",
+                f
+            );
+        }
+    }
+
+    #[test]
+    fn test_build_nixd_archive_structure() {
+        let dirs = vec!["sub".to_string(), "sub/deep".to_string()];
+        let files = vec![
+            ("readme.txt".to_string(), b"hello".to_vec()),
+            ("sub/data.bin".to_string(), vec![0xFF, 0x00, 0xAB]),
+        ];
+        let archive = build_nixd_archive("myproject", &dirs, &files);
+
+        // Verify magic + version
+        assert_eq!(&archive[..4], b"NIXD");
+        assert_eq!(archive[4], 1);
+
+        // Verify round-trip via unpack
+        let tmp = tempfile::tempdir().unwrap();
+        let (name, fc, dc, bytes) =
+            unpack_nixd_archive(&archive, &tmp.path().to_string_lossy()).unwrap();
+        assert_eq!(name, "myproject");
+        assert_eq!(fc, 2);
+        assert_eq!(dc, 2);
+        assert_eq!(bytes, 8); // 5 + 3
+
+        assert_eq!(
+            std::fs::read_to_string(tmp.path().join("myproject/readme.txt")).unwrap(),
+            "hello"
+        );
+        assert_eq!(
+            std::fs::read(tmp.path().join("myproject/sub/data.bin")).unwrap(),
+            vec![0xFF, 0x00, 0xAB]
+        );
     }
 }

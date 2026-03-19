@@ -461,6 +461,27 @@ enum Command {
         #[arg(long)]
         proxy: Option<String>,
     },
+    /// Pack a directory into a NIXD archive (preserves full folder structure)
+    Pack {
+        /// Directory to pack
+        #[arg()]
+        dir: PathBuf,
+        /// Output archive path
+        #[arg()]
+        output: PathBuf,
+        /// Disable compression
+        #[arg(long)]
+        no_compress: bool,
+    },
+    /// Unpack a NIXD archive to a directory
+    Unpack {
+        /// Archive file to unpack
+        #[arg()]
+        archive: PathBuf,
+        /// Output directory
+        #[arg(long, default_value = ".")]
+        output: PathBuf,
+    },
     /// Start a NixeTransfer relay server
     Relay {
         /// Port to listen on
@@ -1121,23 +1142,25 @@ fn real_main() -> anyhow::Result<()> {
                 let should_compress = compress != "false";
 
                 if files.len() == 1 && file.is_dir() {
-                    // Single directory -- use quic_send_dir
+                    // Single directory -- use quic_send_dir_structured (NIXD format, preserves full tree)
                     let dest = to.as_deref().unwrap_or("127.0.0.1:6881");
-                    println!("Sending directory {} -> {} via QUIC...", file.display(), dest);
-                    let result = nixe::stdlib::transfer_net::dispatch("quic_send_dir", vec![
+                    println!("Sending directory {} -> {} via QUIC (NIXD)...", file.display(), dest);
+                    let result = nixe::stdlib::transfer_net::dispatch("quic_send_dir_structured", vec![
                         Value::String(file.display().to_string()),
                         Value::String(dest.to_string()),
                         Value::Bool(should_compress),
                     ]);
                     match result {
                         Some(Ok(Value::Struct { fields, .. })) => {
-                            let count = fields.iter().find(|(k,_)| k == "files_count").map(|(_,v)| v.as_string()).unwrap_or_default();
+                            let fcount = fields.iter().find(|(k,_)| k == "files_count").map(|(_,v)| v.as_string()).unwrap_or_default();
+                            let dcount = fields.iter().find(|(k,_)| k == "dirs_count").map(|(_,v)| v.as_string()).unwrap_or_default();
                             let comp = fields.iter().find(|(k,_)| k == "compressed_size").map(|(_,v)| v.as_string()).unwrap_or_default();
                             let uncomp = fields.iter().find(|(k,_)| k == "uncompressed_size").map(|(_,v)| v.as_string()).unwrap_or_default();
                             let hash = fields.iter().find(|(k,_)| k == "hash").map(|(_,v)| v.as_string()).unwrap_or_default();
-                            println!("  {} files archived", count);
+                            println!("  {} files, {} directories archived (NIXD format)", fcount, dcount);
                             println!("  uncompressed: {} bytes, compressed: {} bytes", uncomp, comp);
                             println!("  BLAKE3: {}", hash);
+                            println!("  structure: preserved");
                             println!("  protocol: QUIC (TLS 1.3)");
                         }
                         Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
@@ -1402,6 +1425,64 @@ fn real_main() -> anyhow::Result<()> {
                 Some(Err(e)) => { pb.finish_with_message("failed"); eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
                 None => { pb.finish_with_message("failed"); eprintln!("error: receive dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
                 _ => {}
+            }
+            return Ok(());
+        }
+        Command::Pack { ref dir, ref output, no_compress } => {
+            use nixe::interp::Value;
+            if !dir.is_dir() {
+                eprintln!("error: '{}' is not a directory", dir.display());
+                std::process::exit(exit_codes::IO_ERROR);
+            }
+            println!("Packing {} -> {} (compress: {})...", dir.display(), output.display(), !no_compress);
+            let result = nixe::stdlib::transfer_net::dispatch("pack_directory", vec![
+                Value::String(dir.display().to_string()),
+                Value::String(output.display().to_string()),
+                Value::Bool(!no_compress),
+            ]);
+            match result {
+                Some(Ok(Value::Struct { fields, .. })) => {
+                    let files = fields.iter().find(|(k,_)| k == "files").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let dirs = fields.iter().find(|(k,_)| k == "dirs").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let total = fields.iter().find(|(k,_)| k == "total_size").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let asize = fields.iter().find(|(k,_)| k == "archive_size").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let hash = fields.iter().find(|(k,_)| k == "hash").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    println!("  {} files, {} directories packed", files, dirs);
+                    println!("  total: {} bytes -> archive: {} bytes", total, asize);
+                    println!("  BLAKE3: {}", hash);
+                    println!("  format: NIXD v1");
+                }
+                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
+                _ => { eprintln!("error: pack dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
+            }
+            return Ok(());
+        }
+        Command::Unpack { ref archive, ref output } => {
+            use nixe::interp::Value;
+            if !archive.is_file() {
+                eprintln!("error: '{}' is not a file", archive.display());
+                std::process::exit(exit_codes::IO_ERROR);
+            }
+            println!("Unpacking {} -> {}...", archive.display(), output.display());
+            let result = nixe::stdlib::transfer_net::dispatch("unpack_directory", vec![
+                Value::String(archive.display().to_string()),
+                Value::String(output.display().to_string()),
+            ]);
+            match result {
+                Some(Ok(Value::Struct { fields, .. })) => {
+                    let name = fields.iter().find(|(k,_)| k == "dir_name").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let files = fields.iter().find(|(k,_)| k == "files").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let dirs = fields.iter().find(|(k,_)| k == "dirs").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let bytes = fields.iter().find(|(k,_)| k == "bytes_written").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let out = fields.iter().find(|(k,_)| k == "output").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    println!("  directory: {}", name);
+                    println!("  {} files, {} directories restored", files, dirs);
+                    println!("  {} bytes written", bytes);
+                    println!("  output: {}", out);
+                    println!("  structure: preserved");
+                }
+                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
+                _ => { eprintln!("error: unpack dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
             }
             return Ok(());
         }
