@@ -375,6 +375,69 @@ enum Command {
         /// Dry run (show what would change)
         #[arg(long)]
         dry_run: bool,
+        /// Mirror mode: delete target files not present in source
+        #[arg(long)]
+        mirror: bool,
+        /// Number of parallel threads (default: 8)
+        #[arg(long, short = 'j', default_value = "8")]
+        threads: usize,
+        /// Exclude file patterns (e.g., *.log *.tmp)
+        #[arg(long = "exclude", short = 'x')]
+        exclude_patterns: Vec<String>,
+        /// Exclude directories (e.g., target node_modules)
+        #[arg(long = "exclude-dir", short = 'X')]
+        exclude_dirs: Vec<String>,
+        /// Retry failed copies N times
+        #[arg(long, default_value = "3")]
+        retries: u32,
+        /// Log output to file
+        #[arg(long)]
+        log: Option<PathBuf>,
+        /// Compress during copy (zstd) — placeholder, not yet supported for local copies
+        #[arg(long)]
+        compress: bool,
+        /// Maximum file age in days to include
+        #[arg(long)]
+        max_age: Option<u64>,
+        /// Minimum file size in bytes to include
+        #[arg(long)]
+        min_size: Option<u64>,
+        /// Maximum file size in bytes to include
+        #[arg(long)]
+        max_size: Option<u64>,
+        /// Copy NTFS permissions/ACLs (Windows only)
+        #[arg(long)]
+        copy_acls: bool,
+        /// Preserve symlinks instead of following them
+        #[arg(long)]
+        symlinks: bool,
+        /// Save sync config as a reusable job file
+        #[arg(long)]
+        save_job: Option<PathBuf>,
+        /// Load sync config from a job file
+        #[arg(long)]
+        load_job: Option<PathBuf>,
+        /// Only run during these hours (e.g., "02:00-06:00")
+        #[arg(long)]
+        run_hours: Option<String>,
+        /// Preserve Unix permissions (chmod bits) on Mac/Linux
+        #[arg(long)]
+        preserve_permissions: bool,
+        /// Preserve file owner on Mac/Linux (requires root)
+        #[arg(long)]
+        preserve_owner: bool,
+        /// Follow symlinks instead of preserving them (default: don't follow)
+        #[arg(long)]
+        follow_symlinks: bool,
+        /// Show transfer summary in bytes (not MB)
+        #[arg(long)]
+        bytes: bool,
+        /// Quiet mode (no progress bar, only summary)
+        #[arg(long, short = 'q')]
+        quiet: bool,
+        /// Verify copies with BLAKE3 hash after write
+        #[arg(long)]
+        verify: bool,
     },
     /// Encrypt an entire directory with AES-256-GCM + Argon2id
     EncryptDir {
@@ -947,47 +1010,969 @@ fn real_main() -> anyhow::Result<()> {
         }
         Command::Copy { ref src, ref dst } => {
             use nixe::interp::Value;
-            let result = nixe::stdlib::transfer::dispatch("fast_copy", vec![
-                Value::String(src.display().to_string()),
-                Value::String(dst.display().to_string()),
-            ]);
-            match result {
-                Some(Ok(Value::Struct { fields, .. })) => {
-                    let bytes = fields.iter().find(|(k,_)| k == "bytes_copied").map(|(_,v)| v.as_string()).unwrap_or_default();
-                    let ms = fields.iter().find(|(k,_)| k == "elapsed_ms").map(|(_,v)| v.as_string()).unwrap_or_default();
-                    println!("copied {} bytes in {}ms", bytes, ms);
+            use rayon::prelude::*;
+            use std::sync::atomic::{AtomicUsize, AtomicU64, Ordering};
+            use std::sync::Mutex;
+            let src_meta = std::fs::metadata(src);
+            let dst_is_dir = std::fs::metadata(dst).map(|m| m.is_dir()).unwrap_or(false);
+
+            // If source is a directory, or destination is a directory → parallel delta sync
+            let src_is_dir = src_meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
+            if src_is_dir || (dst_is_dir && src_is_dir) {
+                eprintln!("Directory detected — using parallel fast-path sync (mtime+size comparison)");
+                let start = std::time::Instant::now();
+                let src_path = src.clone();
+                let dst_path = dst.clone();
+
+                struct FileInfo { rel: std::path::PathBuf, size: u64, mtime: u64 }
+
+                fn walk_copy_parallel(
+                    base: &std::path::Path,
+                    dir:  &std::path::Path,
+                    out:  &Mutex<Vec<FileInfo>>,
+                ) {
+                    use rayon::prelude::*;
+                    let top: Vec<std::fs::DirEntry> = match std::fs::read_dir(dir) {
+                        Ok(rd) => rd.filter_map(|e| e.ok()).collect(),
+                        Err(_) => return,
+                    };
+                    top.par_iter().for_each(|entry| {
+                        let path = entry.path();
+                        let meta = match entry.metadata() { Ok(m) => m, Err(_) => return };
+                        if meta.is_symlink() { return; }
+                        if meta.is_dir() {
+                            walk_copy_subtree(base, &path, out);
+                        } else if meta.is_file() {
+                            let rel = path.strip_prefix(base).unwrap_or(&path).to_path_buf();
+                            let mtime = meta.modified().ok()
+                                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                                .map(|d| d.as_secs()).unwrap_or(0);
+                            out.lock().unwrap().push(FileInfo { rel, size: meta.len(), mtime });
+                        }
+                    });
                 }
-                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
-                _ => {}
+
+                fn walk_copy_subtree(
+                    base: &std::path::Path,
+                    dir:  &std::path::Path,
+                    out:  &Mutex<Vec<FileInfo>>,
+                ) {
+                    let entries = match std::fs::read_dir(dir) { Ok(e) => e, Err(_) => return };
+                    for entry in entries.filter_map(|e| e.ok()) {
+                        let path = entry.path();
+                        let meta = match entry.metadata() { Ok(m) => m, Err(_) => continue };
+                        if meta.is_symlink() { continue; }
+                        if meta.is_dir() { walk_copy_subtree(base, &path, out); }
+                        else if meta.is_file() {
+                            let rel = path.strip_prefix(base).unwrap_or(&path).to_path_buf();
+                            let mtime = meta.modified().ok()
+                                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                                .map(|d| d.as_secs()).unwrap_or(0);
+                            out.lock().unwrap().push(FileInfo { rel, size: meta.len(), mtime });
+                        }
+                    }
+                }
+
+                eprint!("Scanning... ");
+                let files_mutex: Mutex<Vec<FileInfo>> = Mutex::new(Vec::new());
+                walk_copy_parallel(&src_path, &src_path, &files_mutex);
+                let files: Vec<FileInfo> = files_mutex.into_inner().unwrap();
+                let total = files.len();
+                eprintln!("{total} files");
+
+                // Batch mkdir
+                {
+                    let mut dirs_needed: std::collections::HashSet<std::path::PathBuf> =
+                        std::collections::HashSet::new();
+                    for fi in &files {
+                        if let Some(p) = dst_path.join(&fi.rel).parent() {
+                            dirs_needed.insert(p.to_path_buf());
+                        }
+                    }
+                    for d in &dirs_needed { let _ = std::fs::create_dir_all(d); }
+                }
+
+                let at_copied  = AtomicUsize::new(0);
+                let at_skipped = AtomicUsize::new(0);
+                let at_bytes   = AtomicU64::new(0);
+                let at_checked = AtomicUsize::new(0);
+                let copy_start = std::time::Instant::now();
+
+                files.par_iter().for_each(|fi| {
+                    let sf = src_path.join(&fi.rel);
+                    let df = dst_path.join(&fi.rel);
+                    let needs_copy = match std::fs::metadata(&df) {
+                        Ok(dm) => {
+                            let dst_mt = dm.modified().ok()
+                                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                                .map(|d| d.as_secs()).unwrap_or(0);
+                            dm.len() != fi.size || dst_mt != fi.mtime
+                        }
+                        Err(_) => true,
+                    };
+                    if needs_copy {
+                        if let Some(p) = df.parent() { let _ = std::fs::create_dir_all(p); }
+                        match std::fs::copy(&sf, &df) {
+                            Ok(n) => { at_copied.fetch_add(1, Ordering::Relaxed); at_bytes.fetch_add(n, Ordering::Relaxed); }
+                            Err(e) => { if at_copied.load(Ordering::Relaxed) < 5 { eprintln!("  WARN: {}: {}", fi.rel.display(), e); } }
+                        }
+                    } else { at_skipped.fetch_add(1, Ordering::Relaxed); }
+
+                    let checked = at_checked.fetch_add(1, Ordering::Relaxed) + 1;
+                    if total > 0 && (checked % 100 == 0 || checked == total) {
+                        let cop = at_copied.load(Ordering::Relaxed);
+                        let skp = at_skipped.load(Ordering::Relaxed);
+                        let pct = (checked as f64 / total as f64 * 100.0) as usize;
+                        let filled = pct * 30 / 100;
+                        let bar: String = "█".repeat(filled) + &"░".repeat(30 - filled);
+                        let elapsed = copy_start.elapsed().as_secs_f64();
+                        let rate = if elapsed > 0.0 { checked as f64 / elapsed } else { 0.0 };
+                        let eta = if checked > 0 { elapsed / checked as f64 * (total - checked) as f64 } else { 0.0 };
+                        eprint!("\r  [{bar}] {pct:3}% | {checked}/{total} | {cop} copied, {skp} skipped | {rate:.0} files/s | ETA {eta:.0}s  ");
+                    }
+                });
+
+                let elapsed  = start.elapsed().as_secs_f64();
+                let final_copied  = at_copied.load(Ordering::Relaxed);
+                let final_skipped = at_skipped.load(Ordering::Relaxed);
+                let final_bytes   = at_bytes.load(Ordering::Relaxed);
+                let mb = final_bytes as f64 / 1_048_576.0;
+                eprintln!("\r  [{}] 100% | DONE                                                      ", "█".repeat(30));
+                eprintln!("  Copied: {} files ({:.1} MB) | Skipped: {} | Time: {:.1}s", final_copied, mb, final_skipped, elapsed);
+            } else {
+                // Single file copy (original behavior)
+                let result = nixe::stdlib::transfer::dispatch("fast_copy", vec![
+                    Value::String(src.display().to_string()),
+                    Value::String(dst.display().to_string()),
+                ]);
+                match result {
+                    Some(Ok(Value::Struct { fields, .. })) => {
+                        let bytes = fields.iter().find(|(k,_)| k == "bytes_copied").map(|(_,v)| v.as_string()).unwrap_or_default();
+                        let ms = fields.iter().find(|(k,_)| k == "elapsed_ms").map(|(_,v)| v.as_string()).unwrap_or_default();
+                        println!("copied {} bytes in {}ms", bytes, ms);
+                    }
+                    Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
+                    _ => {}
+                }
             }
             return Ok(());
         }
-        Command::DeltaSync { ref source, ref target, dry_run } => {
-            use nixe::interp::Value;
-            println!("scanning source: {}", source.display());
-            println!("scanning target: {}", target.display());
-            let src_scan = nixe::stdlib::transfer::dispatch("delta_scan", vec![
-                Value::String(source.display().to_string()),
-            ]);
-            let dst_scan = nixe::stdlib::transfer::dispatch("delta_scan", vec![
-                Value::String(target.display().to_string()),
-            ]);
-            if let (Some(Ok(src_entries)), Some(Ok(dst_entries))) = (src_scan, dst_scan) {
-                let diff = nixe::stdlib::transfer::dispatch("delta_diff", vec![dst_entries, src_entries]);
-                if let Some(Ok(Value::Struct { fields, .. })) = diff {
-                    for (k, v) in &fields {
-                        println!("  {}: {}", k, v.as_string());
+        Command::DeltaSync {
+            ref source, ref target, dry_run, mirror,
+            threads, ref exclude_patterns, ref exclude_dirs,
+            retries, ref log, compress,
+            max_age, min_size, max_size,
+            copy_acls, symlinks, ref save_job, ref load_job,
+            ref run_hours, preserve_permissions, preserve_owner,
+            follow_symlinks, bytes: show_bytes, quiet, verify,
+        } => {
+            use rayon::prelude::*;
+            use std::sync::atomic::{AtomicUsize, AtomicU64, Ordering};
+            use std::sync::Mutex;
+
+            // ── Job load: override fields from a saved TOML job file ──
+            // We shadow the mutable settings that can be overridden.
+            // Immutable clap-bound fields (source, target) are NOT overridden from a job
+            // because the user's positional args take precedence.
+            let mut _threads   = threads;
+            let mut _retries   = retries;
+            let mut _mirror    = mirror;
+            let mut _dry_run   = dry_run;
+            let mut _verify    = verify;
+            let mut _quiet     = quiet;
+            let mut _ex_pats: Vec<String> = exclude_patterns.clone();
+            let mut _ex_dirs: Vec<String> = exclude_dirs.clone();
+
+            if let Some(job_path) = load_job {
+                match std::fs::read_to_string(job_path) {
+                    Ok(content) => {
+                        match content.parse::<toml::Table>() {
+                            Ok(table) => {
+                                let sync = table.get("sync").and_then(|v| v.as_table());
+                                if let Some(s) = sync {
+                                    if let Some(v) = s.get("threads").and_then(|v| v.as_integer()) {
+                                        _threads = v as usize;
+                                    }
+                                    if let Some(v) = s.get("retries").and_then(|v| v.as_integer()) {
+                                        _retries = v as u32;
+                                    }
+                                    if let Some(v) = s.get("mirror").and_then(|v| v.as_bool()) {
+                                        _mirror = v;
+                                    }
+                                    if let Some(v) = s.get("verify").and_then(|v| v.as_bool()) {
+                                        _verify = v;
+                                    }
+                                    if let Some(arr) = s.get("exclude_patterns").and_then(|v| v.as_array()) {
+                                        _ex_pats = arr.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect();
+                                    }
+                                    if let Some(arr) = s.get("exclude_dirs").and_then(|v| v.as_array()) {
+                                        _ex_dirs = arr.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect();
+                                    }
+                                }
+                                eprintln!("Loaded job: {}", job_path.display());
+                            }
+                            Err(e) => eprintln!("  WARN: could not parse job file {}: {}", job_path.display(), e),
+                        }
                     }
-                    if dry_run {
-                        println!("\n(dry run -- no files copied)");
+                    Err(e) => eprintln!("  WARN: could not read job file {}: {}", job_path.display(), e),
+                }
+            }
+
+            // Rebind to the (possibly overridden) values for the rest of the handler.
+            let threads   = _threads;
+            let retries   = _retries;
+            let mirror    = _mirror;
+            let dry_run   = _dry_run;
+            let verify    = _verify;
+            let quiet     = _quiet;
+            let exclude_patterns = _ex_pats;
+            let exclude_dirs     = _ex_dirs;
+            // Borrow slices the same way the rest of the code does.
+            let exclude_patterns = &exclude_patterns;
+            let exclude_dirs     = &exclude_dirs;
+
+            // ── Job save: persist current resolved config to a TOML file ──
+            if let Some(job_path) = save_job {
+                let mut ex_pats_toml = String::from("[");
+                for (i, p) in exclude_patterns.iter().enumerate() {
+                    if i > 0 { ex_pats_toml.push_str(", "); }
+                    ex_pats_toml.push('"');
+                    ex_pats_toml.push_str(p);
+                    ex_pats_toml.push('"');
+                }
+                ex_pats_toml.push(']');
+
+                let mut ex_dirs_toml = String::from("[");
+                for (i, d) in exclude_dirs.iter().enumerate() {
+                    if i > 0 { ex_dirs_toml.push_str(", "); }
+                    ex_dirs_toml.push('"');
+                    ex_dirs_toml.push_str(d);
+                    ex_dirs_toml.push('"');
+                }
+                ex_dirs_toml.push(']');
+
+                let job_content = format!(
+                    "[sync]\nsource = \"{src}\"\ntarget = \"{dst}\"\nmirror = {mirror}\nthreads = {threads}\nexclude_patterns = {ex_pats_toml}\nexclude_dirs = {ex_dirs_toml}\nretries = {retries}\nverify = {verify}\n",
+                    src = source.display(),
+                    dst = target.display(),
+                );
+                match std::fs::write(job_path, &job_content) {
+                    Ok(_) => eprintln!("Saved job: {}", job_path.display()),
+                    Err(e) => eprintln!("  WARN: could not save job to {}: {}", job_path.display(), e),
+                }
+            }
+
+            // ── Run-hours window: wait until we are within the allowed time window ──
+            if let Some(window) = run_hours {
+                // Parse "HH:MM-HH:MM"
+                fn parse_hhmm(s: &str) -> Option<(u32, u32)> {
+                    let mut parts = s.splitn(2, ':');
+                    let h: u32 = parts.next()?.parse().ok()?;
+                    let m: u32 = parts.next()?.parse().ok()?;
+                    if h < 24 && m < 60 { Some((h, m)) } else { None }
+                }
+                let parts: Vec<&str> = window.splitn(2, '-').collect();
+                if parts.len() == 2 {
+                    if let (Some((sh, sm)), Some((eh, em))) = (parse_hhmm(parts[0]), parse_hhmm(parts[1])) {
+                        loop {
+                            let now = chrono::Local::now();
+                            use chrono::Timelike as _;
+                            let cur_min = now.hour() * 60 + now.minute();
+                            let start_min = sh * 60 + sm;
+                            let end_min   = eh * 60 + em;
+
+                            let in_window = if start_min <= end_min {
+                                cur_min >= start_min && cur_min < end_min
+                            } else {
+                                // Wraps midnight: e.g. 22:00-04:00
+                                cur_min >= start_min || cur_min < end_min
+                            };
+
+                            if in_window { break; }
+
+                            eprintln!("Outside run window (current: {:02}:{:02}, window: {}). Waiting...",
+                                now.hour(), now.minute(), window);
+                            std::thread::sleep(std::time::Duration::from_secs(30));
+                        }
                     } else {
-                        println!("\ndelta sync complete");
+                        eprintln!("  WARN: could not parse --run-hours '{}' (expected HH:MM-HH:MM)", window);
+                    }
+                } else {
+                    eprintln!("  WARN: could not parse --run-hours '{}' (expected HH:MM-HH:MM)", window);
+                }
+            }
+
+            // Compression is a local/NAS copy — compression adds no benefit here
+            if compress {
+                eprintln!("  Note: compression not yet supported for local copies (flag ignored)");
+            }
+
+            // Configure rayon thread pool for this sync operation
+            // We build a local pool to avoid colliding with any global rayon usage elsewhere
+            let pool_result = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build();
+            let thread_pool = match pool_result {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("  WARN: could not build thread pool ({e}), falling back to default");
+                    rayon::ThreadPoolBuilder::new().build().unwrap()
+                }
+            };
+
+            let start = std::time::Instant::now();
+            let src_path = source.clone();
+            let dst_path = target.clone();
+
+            // Compute the cutoff timestamp for max_age filtering
+            let age_cutoff_secs: Option<u64> = max_age.map(|days| {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                now.saturating_sub(days * 86_400)
+            });
+
+            if !quiet {
+                eprintln!("NixeTransfer delta-sync (parallel, {threads} threads)");
+                eprintln!("  Source: {}", src_path.display());
+                eprintln!("  Target: {}", dst_path.display());
+                if !exclude_patterns.is_empty() {
+                    eprintln!("  Exclude patterns: {}", exclude_patterns.join(", "));
+                }
+                if !exclude_dirs.is_empty() {
+                    eprintln!("  Exclude dirs: {}", exclude_dirs.join(", "));
+                }
+                eprintln!();
+            }
+
+            // ── Glob-style pattern matcher ──
+            // Supports: *.log  prefix*  *suffix  exact
+            fn glob_match(pattern: &str, name: &str) -> bool {
+                if pattern == "*" { return true; }
+                if let Some(suffix) = pattern.strip_prefix('*') {
+                    // *.log — match any name ending with the suffix
+                    return name.ends_with(suffix);
+                }
+                if let Some(prefix) = pattern.strip_suffix('*') {
+                    // foo* — match any name starting with prefix
+                    return name.starts_with(prefix);
+                }
+                // Exact match
+                pattern == name
+            }
+
+            // ── File info struct shared between scan and copy phases ──
+            struct FileInfo {
+                rel:        std::path::PathBuf,
+                size:       u64,
+                mtime:      u64,
+                /// True when the source entry is a symlink (only populated with --symlinks or --follow-symlinks)
+                is_symlink: bool,
+                /// For symlinks: the link target path (when --symlinks preserve mode)
+                link_target: Option<std::path::PathBuf>,
+            }
+
+            // ── Parallel directory walker ──
+            // Walks top-level entries in parallel; each sub-tree recurses sequentially.
+            // symlinks_preserve: emit symlinks as FileInfo entries (recreate on target)
+            // follow_symlinks:   resolve symlinks and emit as regular files
+            #[allow(clippy::too_many_arguments)]
+            fn walk_dir_parallel(
+                base:              &std::path::Path,
+                dir:               &std::path::Path,
+                exclude_patterns:  &[String],
+                exclude_dirs:      &[String],
+                age_cutoff:        Option<u64>,
+                min_size:          Option<u64>,
+                max_size:          Option<u64>,
+                symlinks_preserve: bool,
+                follow_symlinks:   bool,
+                out:               &Mutex<Vec<FileInfo>>,
+            ) {
+                use rayon::prelude::*;
+
+                let top_entries: Vec<std::fs::DirEntry> = match std::fs::read_dir(dir) {
+                    Ok(rd) => rd.filter_map(|e| e.ok()).collect(),
+                    Err(_) => return,
+                };
+
+                top_entries.par_iter().for_each(|entry| {
+                    let path = entry.path();
+                    // Use symlink_metadata so we can detect symlinks ourselves
+                    let lmeta = match std::fs::symlink_metadata(&path) { Ok(m) => m, Err(_) => return };
+
+                    if lmeta.is_symlink() {
+                        if symlinks_preserve {
+                            // Emit as a symlink entry so the copy loop can recreate it
+                            let rel = path.strip_prefix(base).unwrap_or(&path).to_path_buf();
+                            let link_target = std::fs::read_link(&path).ok();
+                            out.lock().unwrap().push(FileInfo {
+                                rel, size: 0, mtime: 0, is_symlink: true, link_target,
+                            });
+                        } else if follow_symlinks {
+                            // Resolve and treat as regular file
+                            let resolved = match std::fs::canonicalize(&path) { Ok(p) => p, Err(_) => return };
+                            let meta = match std::fs::metadata(&resolved) { Ok(m) => m, Err(_) => return };
+                            if meta.is_file() {
+                                let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                                if exclude_patterns.iter().any(|p| glob_match(p, file_name)) { return; }
+                                let size = meta.len();
+                                if let Some(mn) = min_size { if size < mn { return; } }
+                                if let Some(mx) = max_size { if size > mx { return; } }
+                                let mtime = meta.modified().ok()
+                                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                                    .map(|d| d.as_secs()).unwrap_or(0);
+                                if let Some(cutoff) = age_cutoff { if mtime < cutoff { return; } }
+                                // Use the original (symlink) path's rel so the copy lands at the right place
+                                let rel = path.strip_prefix(base).unwrap_or(&path).to_path_buf();
+                                out.lock().unwrap().push(FileInfo {
+                                    rel, size, mtime, is_symlink: false, link_target: None,
+                                });
+                            }
+                        }
+                        // else: default — skip symlinks entirely
+                        return;
+                    }
+
+                    if lmeta.is_dir() {
+                        let dir_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                        if exclude_dirs.iter().any(|ex| ex == dir_name) { return; }
+                        walk_subtree(base, &path, exclude_patterns, exclude_dirs, age_cutoff, min_size, max_size, symlinks_preserve, follow_symlinks, out);
+                    } else if lmeta.is_file() {
+                        let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                        if exclude_patterns.iter().any(|p| glob_match(p, file_name)) { return; }
+                        let size = lmeta.len();
+                        if let Some(mn) = min_size { if size < mn { return; } }
+                        if let Some(mx) = max_size { if size > mx { return; } }
+                        let mtime = lmeta.modified().ok()
+                            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                            .map(|d| d.as_secs()).unwrap_or(0);
+                        if let Some(cutoff) = age_cutoff { if mtime < cutoff { return; } }
+                        let rel = path.strip_prefix(base).unwrap_or(&path).to_path_buf();
+                        out.lock().unwrap().push(FileInfo { rel, size, mtime, is_symlink: false, link_target: None });
+                    }
+                });
+            }
+
+            // Sequential recursive walker for sub-trees (called from within parallel top scan)
+            #[allow(clippy::too_many_arguments)]
+            fn walk_subtree(
+                base:              &std::path::Path,
+                dir:               &std::path::Path,
+                exclude_patterns:  &[String],
+                exclude_dirs:      &[String],
+                age_cutoff:        Option<u64>,
+                min_size:          Option<u64>,
+                max_size:          Option<u64>,
+                symlinks_preserve: bool,
+                follow_symlinks:   bool,
+                out:               &Mutex<Vec<FileInfo>>,
+            ) {
+                let entries = match std::fs::read_dir(dir) { Ok(e) => e, Err(_) => return };
+                for entry in entries.filter_map(|e| e.ok()) {
+                    let path = entry.path();
+                    let lmeta = match std::fs::symlink_metadata(&path) { Ok(m) => m, Err(_) => continue };
+
+                    if lmeta.is_symlink() {
+                        if symlinks_preserve {
+                            let rel = path.strip_prefix(base).unwrap_or(&path).to_path_buf();
+                            let link_target = std::fs::read_link(&path).ok();
+                            out.lock().unwrap().push(FileInfo {
+                                rel, size: 0, mtime: 0, is_symlink: true, link_target,
+                            });
+                        } else if follow_symlinks {
+                            let resolved = match std::fs::canonicalize(&path) { Ok(p) => p, Err(_) => continue };
+                            let meta = match std::fs::metadata(&resolved) { Ok(m) => m, Err(_) => continue };
+                            if meta.is_file() {
+                                let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                                if exclude_patterns.iter().any(|p| glob_match(p, file_name)) { continue; }
+                                let size = meta.len();
+                                if let Some(mn) = min_size { if size < mn { continue; } }
+                                if let Some(mx) = max_size { if size > mx { continue; } }
+                                let mtime = meta.modified().ok()
+                                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                                    .map(|d| d.as_secs()).unwrap_or(0);
+                                if let Some(cutoff) = age_cutoff { if mtime < cutoff { continue; } }
+                                let rel = path.strip_prefix(base).unwrap_or(&path).to_path_buf();
+                                out.lock().unwrap().push(FileInfo {
+                                    rel, size, mtime, is_symlink: false, link_target: None,
+                                });
+                            }
+                        }
+                        continue;
+                    }
+
+                    if lmeta.is_dir() {
+                        let dir_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                        if exclude_dirs.iter().any(|ex| ex == dir_name) { continue; }
+                        walk_subtree(base, &path, exclude_patterns, exclude_dirs, age_cutoff, min_size, max_size, symlinks_preserve, follow_symlinks, out);
+                    } else if lmeta.is_file() {
+                        let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                        if exclude_patterns.iter().any(|p| glob_match(p, file_name)) { continue; }
+                        let size = lmeta.len();
+                        if let Some(mn) = min_size { if size < mn { continue; } }
+                        if let Some(mx) = max_size { if size > mx { continue; } }
+                        let mtime = lmeta.modified().ok()
+                            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                            .map(|d| d.as_secs()).unwrap_or(0);
+                        if let Some(cutoff) = age_cutoff { if mtime < cutoff { continue; } }
+                        let rel = path.strip_prefix(base).unwrap_or(&path).to_path_buf();
+                        out.lock().unwrap().push(FileInfo { rel, size, mtime, is_symlink: false, link_target: None });
                     }
                 }
-            } else {
-                eprintln!("error: failed to scan directories");
-                std::process::exit(exit_codes::IO_ERROR);
             }
+
+            // ── Phase 1: Parallel directory scan ──
+            if !quiet { eprint!("[1/2] Scanning files (parallel)... "); }
+            let scan_start = std::time::Instant::now();
+
+            let files_mutex: Mutex<Vec<FileInfo>> = Mutex::new(Vec::new());
+            thread_pool.install(|| {
+                walk_dir_parallel(
+                    &src_path, &src_path,
+                    exclude_patterns, exclude_dirs,
+                    age_cutoff_secs, min_size, max_size,
+                    symlinks, follow_symlinks,
+                    &files_mutex,
+                );
+            });
+
+            let src_files: Vec<FileInfo> = files_mutex.into_inner().unwrap();
+            let total_files = src_files.len();
+            let total_size: u64 = src_files.iter().map(|f| f.size).sum();
+            if !quiet {
+                if show_bytes {
+                    eprintln!("{} files ({} bytes) in {:.1}s",
+                        total_files, total_size, scan_start.elapsed().as_secs_f64());
+                } else {
+                    eprintln!("{} files ({:.1} MB) in {:.1}s",
+                        total_files,
+                        total_size as f64 / 1_048_576.0,
+                        scan_start.elapsed().as_secs_f64());
+                }
+            }
+
+            // ── Batch mkdir: create all needed parent directories upfront ──
+            if !dry_run && total_files > 0 {
+                let mut dirs_needed: std::collections::HashSet<std::path::PathBuf> =
+                    std::collections::HashSet::new();
+                for fi in &src_files {
+                    if let Some(p) = dst_path.join(&fi.rel).parent() {
+                        dirs_needed.insert(p.to_path_buf());
+                    }
+                }
+                for d in &dirs_needed {
+                    let _ = std::fs::create_dir_all(d);
+                }
+            }
+
+            // ── Phase 2: Parallel delta copy ──
+            if !quiet { eprintln!("[2/2] Syncing ({threads} threads)..."); }
+
+            // ── Target cache: walk target once, cache mtime+size by relative path ──
+            // Saves tens of thousands of stat() syscalls on SMB/NAS shares.
+            fn cache_walk_target(
+                base: &std::path::Path,
+                dir:  &std::path::Path,
+                cache: &mut std::collections::HashMap<std::path::PathBuf, (u64, u64)>,
+            ) {
+                let entries = match std::fs::read_dir(dir) { Ok(e) => e, Err(_) => return };
+                for entry in entries.filter_map(|e| e.ok()) {
+                    let path = entry.path();
+                    let meta = match entry.metadata() { Ok(m) => m, Err(_) => continue };
+                    if meta.is_dir() {
+                        cache_walk_target(base, &path, cache);
+                    } else if meta.is_file() {
+                        let rel = path.strip_prefix(base).unwrap_or(&path).to_path_buf();
+                        let mtime = meta.modified().ok()
+                            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                            .map(|d| d.as_secs()).unwrap_or(0);
+                        cache.insert(rel, (meta.len(), mtime));
+                    }
+                }
+            }
+            let target_cache: std::collections::HashMap<std::path::PathBuf, (u64, u64)> = {
+                let mut c = std::collections::HashMap::new();
+                cache_walk_target(&dst_path, &dst_path, &mut c);
+                c
+            };
+
+            let copy_start = std::time::Instant::now();
+            let at_copied  = AtomicUsize::new(0);
+            let at_skipped = AtomicUsize::new(0);
+            let at_bytes   = AtomicU64::new(0);
+            let at_errors  = AtomicUsize::new(0);
+            let at_checked = AtomicUsize::new(0);
+            // For --verify: track how many BLAKE3 mismatches were detected and retried
+            let at_verify_retries = AtomicUsize::new(0);
+            // Progress bar throttle: timestamp (nanos since epoch) of last update
+            let last_progress_ns  = std::sync::atomic::AtomicU64::new(0);
+
+            // Collect log lines when --log is active (mutex-protected)
+            let log_lines: Option<Mutex<Vec<String>>> = log.as_ref().map(|_| Mutex::new(Vec::new()));
+
+            // Collect paths copied for ACL batch processing (Windows --copy-acls)
+            #[cfg(windows)]
+            let acl_paths: Mutex<Vec<(std::path::PathBuf, std::path::PathBuf)>> =
+                Mutex::new(Vec::new());
+
+            thread_pool.install(|| {
+                src_files.par_iter().for_each(|fi| {
+                    let sf = src_path.join(&fi.rel);
+                    let df = dst_path.join(&fi.rel);
+
+                    // ── Symlink preservation ──
+                    if fi.is_symlink {
+                        if let Some(ref link_target) = fi.link_target {
+                            if let Some(p) = df.parent() { let _ = std::fs::create_dir_all(p); }
+                            // Remove existing destination before creating symlink
+                            let _ = std::fs::remove_file(&df);
+                            #[cfg(unix)]
+                            {
+                                let ok = std::os::unix::fs::symlink(link_target, &df).is_ok();
+                                if ok {
+                                    at_copied.fetch_add(1, Ordering::Relaxed);
+                                    if let Some(ref ll) = log_lines {
+                                        ll.lock().unwrap().push(format!("symlink: {}", fi.rel.display()));
+                                    }
+                                } else {
+                                    at_errors.fetch_add(1, Ordering::Relaxed);
+                                }
+                            }
+                            #[cfg(windows)]
+                            {
+                                // Determine if it's a file or directory symlink by checking the target
+                                let target_is_dir = link_target.is_dir();
+                                let ok = if target_is_dir {
+                                    std::os::windows::fs::symlink_dir(link_target, &df).is_ok()
+                                } else {
+                                    std::os::windows::fs::symlink_file(link_target, &df).is_ok()
+                                };
+                                if ok {
+                                    at_copied.fetch_add(1, Ordering::Relaxed);
+                                    if let Some(ref ll) = log_lines {
+                                        ll.lock().unwrap().push(format!("symlink: {}", fi.rel.display()));
+                                    }
+                                } else {
+                                    at_errors.fetch_add(1, Ordering::Relaxed);
+                                }
+                            }
+                        }
+                        let done = at_checked.fetch_add(1, Ordering::Relaxed) + 1;
+                        let _ = done; // progress update handled below — fall through
+                        return;
+                    }
+
+                    // ── Fast delta check using target cache ──
+                    let needs_copy = match target_cache.get(&fi.rel) {
+                        Some(&(dst_size, dst_mtime)) => dst_size != fi.size || dst_mtime != fi.mtime,
+                        None => true, // not in target → copy
+                    };
+
+                    if needs_copy {
+                        if dry_run {
+                            at_copied.fetch_add(1, Ordering::Relaxed);
+                            at_bytes.fetch_add(fi.size, Ordering::Relaxed);
+                        } else {
+                            // Retry loop with exponential backoff
+                            let mut last_err: Option<std::io::Error> = None;
+                            let mut succeeded = false;
+                            for attempt in 0..=retries {
+                                if attempt > 0 {
+                                    let delay_ms = 1000u64 << (attempt - 1); // 1s, 2s, 4s...
+                                    std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                                }
+                                // Ensure parent exists (may not have been pre-created if it's a deep new path)
+                                if let Some(p) = df.parent() {
+                                    let _ = std::fs::create_dir_all(p);
+                                }
+                                match std::fs::copy(&sf, &df) {
+                                    Ok(n) => {
+                                        // ── BLAKE3 verify ──
+                                        if verify {
+                                            let src_data = std::fs::read(&sf).ok();
+                                            let dst_data = std::fs::read(&df).ok();
+                                            if let (Some(s), Some(d)) = (src_data, dst_data) {
+                                                if blake3::hash(&s) != blake3::hash(&d) {
+                                                    at_verify_retries.fetch_add(1, Ordering::Relaxed);
+                                                    // Verification failed — retry copy once more
+                                                    let _ = std::fs::copy(&sf, &df);
+                                                }
+                                            }
+                                        }
+                                        // ── Unix permission preservation ──
+                                        #[cfg(unix)]
+                                        if preserve_permissions {
+                                            use std::os::unix::fs::MetadataExt as _;
+                                            use std::os::unix::fs::PermissionsExt;
+                                            if let Ok(src_meta) = std::fs::metadata(&sf) {
+                                                let mode = src_meta.mode();
+                                                let _ = std::fs::set_permissions(
+                                                    &df,
+                                                    std::fs::Permissions::from_mode(mode),
+                                                );
+                                                // ── Owner preservation (requires root) ──
+                                                if preserve_owner {
+                                                    let uid = src_meta.uid();
+                                                    let gid = src_meta.gid();
+                                                    // Use chown subprocess — avoids libc dependency
+                                                    let _ = std::process::Command::new("chown")
+                                                        .arg(format!("{}:{}", uid, gid))
+                                                        .arg(&df)
+                                                        .output();
+                                                }
+                                            }
+                                        }
+                                        at_copied.fetch_add(1, Ordering::Relaxed);
+                                        at_bytes.fetch_add(n, Ordering::Relaxed);
+                                        if let Some(ref ll) = log_lines {
+                                            ll.lock().unwrap().push(fi.rel.display().to_string());
+                                        }
+                                        // Collect for ACL batch copy (Windows)
+                                        #[cfg(windows)]
+                                        if copy_acls {
+                                            acl_paths.lock().unwrap().push((sf.clone(), df.clone()));
+                                        }
+                                        last_err = None;
+                                        succeeded = true;
+                                        break;
+                                    }
+                                    Err(e) => { last_err = Some(e); }
+                                }
+                            }
+                            if !succeeded {
+                                let err_count = at_errors.fetch_add(1, Ordering::Relaxed);
+                                if err_count < 5 {
+                                    if let Some(ref e) = last_err {
+                                        eprintln!("  WARN: {}: {}", fi.rel.display(), e);
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        at_skipped.fetch_add(1, Ordering::Relaxed);
+                    }
+
+                    let done = at_checked.fetch_add(1, Ordering::Relaxed) + 1;
+                    // Progress bar: throttle to at most one update per 200ms.
+                    // Also always print at 100% to show DONE.
+                    if !quiet && total_files > 0 {
+                        let now_ns = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_nanos() as u64)
+                            .unwrap_or(0);
+                        let last = last_progress_ns.load(Ordering::Relaxed);
+                        let elapsed_since_last_ms = now_ns.saturating_sub(last) / 1_000_000;
+                        if done == total_files || elapsed_since_last_ms >= 200 {
+                            last_progress_ns.store(now_ns, Ordering::Relaxed);
+                            let cop = at_copied.load(Ordering::Relaxed);
+                            let skp = at_skipped.load(Ordering::Relaxed);
+                            let pct = (done as f64 / total_files as f64 * 100.0) as usize;
+                            let filled = pct * 30 / 100;
+                            let bar: String = "█".repeat(filled) + &"░".repeat(30 - filled);
+                            let elapsed = copy_start.elapsed().as_secs_f64();
+                            let rate = if elapsed > 0.0 { done as f64 / elapsed } else { 0.0 };
+                            let eta  = if done > 0 { elapsed / done as f64 * (total_files - done) as f64 } else { 0.0 };
+                            eprint!("\r  [{bar}] {pct:3}% | {done}/{total_files} | {cop} copied, {skp} skipped | {rate:.0} files/s | ETA {eta:.0}s  ");
+                        }
+                    }
+                });
+            });
+
+            let copied        = at_copied.load(Ordering::Relaxed);
+            let skipped       = at_skipped.load(Ordering::Relaxed);
+            let bytes_copied  = at_bytes.load(Ordering::Relaxed);
+            let errors        = at_errors.load(Ordering::Relaxed);
+            let verify_retries = at_verify_retries.load(Ordering::Relaxed);
+            let sync_secs     = copy_start.elapsed().as_secs_f64();
+            let total_elapsed = start.elapsed().as_secs_f64();
+            let mb_copied     = bytes_copied as f64 / 1_048_576.0;
+
+            if !quiet { eprintln!("\r  [{}] 100% | DONE                                                      ", "█".repeat(30)); }
+            eprintln!();
+            if show_bytes {
+                eprintln!("  Files copied:  {} ({} bytes)", copied, bytes_copied);
+            } else {
+                eprintln!("  Files copied:  {} ({:.1} MB)", copied, mb_copied);
+            }
+            eprintln!("  Files skipped: {} (unchanged)", skipped);
+            if errors > 0 { eprintln!("  Errors:        {} (after {} retries each)", errors, retries); }
+            if verify && verify_retries > 0 {
+                eprintln!("  Verify retries: {} (BLAKE3 mismatch, re-copied)", verify_retries);
+            }
+            eprintln!("  Total time:    {:.1}s (scan {:.1}s + sync {:.1}s)",
+                total_elapsed, scan_start.elapsed().as_secs_f64(), sync_secs);
+            if sync_secs > 0.0 && copied > 0 {
+                eprintln!("  Speed:         {:.1} MB/s ({:.0} files/s)",
+                    mb_copied / sync_secs, copied as f64 / sync_secs);
+            }
+            eprintln!("  Threads:       {}", threads);
+            if dry_run { eprintln!("\n  (dry run -- no files were actually copied)"); }
+
+            // ── Windows ACL copy via icacls ──
+            #[cfg(windows)]
+            if copy_acls && !dry_run {
+                use std::process::Command as SysCommand;
+                // Check icacls availability
+                let icacls_check = SysCommand::new("icacls").arg("/?").output();
+                if icacls_check.is_err() {
+                    eprintln!("  WARN: --copy-acls requested but icacls not found in PATH");
+                } else {
+                    let pairs = acl_paths.into_inner().unwrap_or_default();
+                    let mut acl_ok = 0usize;
+                    let mut acl_fail = 0usize;
+                    // Process in batches — icacls saves from src and restores to dst
+                    for (src_f, dst_f) in &pairs {
+                        // icacls "src" /save tmp.acl /T  then  icacls "dst" /restore tmp.acl
+                        let tmp = std::env::temp_dir().join("nixe_acl_tmp.acl");
+                        let save_ok = SysCommand::new("icacls")
+                            .arg(src_f)
+                            .arg("/save")
+                            .arg(&tmp)
+                            .output()
+                            .map(|o| o.status.success())
+                            .unwrap_or(false);
+                        if save_ok {
+                            let restore_ok = SysCommand::new("icacls")
+                                .arg(dst_f.parent().unwrap_or(dst_f))
+                                .arg("/restore")
+                                .arg(&tmp)
+                                .output()
+                                .map(|o| o.status.success())
+                                .unwrap_or(false);
+                            if restore_ok { acl_ok += 1; } else { acl_fail += 1; }
+                        } else {
+                            acl_fail += 1;
+                        }
+                        let _ = std::fs::remove_file(&tmp);
+                    }
+                    eprintln!("  ACLs copied: {} ok, {} failed", acl_ok, acl_fail);
+                }
+            }
+
+            // ── Write log file ──
+            if let Some(log_path) = log {
+                let lines = log_lines.map(|m| m.into_inner().unwrap()).unwrap_or_default();
+                let size_str = if show_bytes {
+                    format!("{} bytes", bytes_copied)
+                } else {
+                    format!("{:.1} MB", mb_copied)
+                };
+                let mut content = format!(
+                    "NixeTransfer delta-sync log\nSource: {}\nTarget: {}\nCopied: {} files ({})\nSkipped: {} (unchanged)\nErrors: {}\nTime: {:.1}s\n\nCopied files:\n",
+                    src_path.display(), dst_path.display(), copied, size_str, skipped, errors, total_elapsed
+                );
+                for l in &lines { content.push_str(l); content.push('\n'); }
+                if let Err(e) = std::fs::write(log_path, &content) {
+                    eprintln!("  WARN: could not write log to {}: {}", log_path.display(), e);
+                } else {
+                    eprintln!("  Log written: {}", log_path.display());
+                }
+            }
+
+            // ── Mirror mode: parallel delete of orphaned target files ──
+            if mirror {
+                eprintln!();
+                eprint!("  Mirror: scanning target for orphaned files... ");
+
+                let src_rel_set: std::collections::HashSet<std::path::PathBuf> =
+                    src_files.iter().map(|f| f.rel.clone()).collect();
+
+                // Walk target to find all files
+                let target_files_mutex: Mutex<Vec<std::path::PathBuf>> = Mutex::new(Vec::new());
+
+                fn walk_target_parallel(
+                    base: &std::path::Path,
+                    dir:  &std::path::Path,
+                    out:  &Mutex<Vec<std::path::PathBuf>>,
+                ) {
+                    use rayon::prelude::*;
+                    let top: Vec<std::fs::DirEntry> = match std::fs::read_dir(dir) {
+                        Ok(rd) => rd.filter_map(|e| e.ok()).collect(),
+                        Err(_) => return,
+                    };
+                    top.par_iter().for_each(|entry| {
+                        let path = entry.path();
+                        let meta = match std::fs::symlink_metadata(&path) { Ok(m) => m, Err(_) => return };
+                        // Include symlinks in mirror scan so they can be deleted if orphaned
+                        if meta.is_dir() && !meta.is_symlink() {
+                            walk_target_subtree(base, &path, out);
+                        } else if meta.is_file() || meta.is_symlink() {
+                            let rel = path.strip_prefix(base).unwrap_or(&path).to_path_buf();
+                            out.lock().unwrap().push(rel);
+                        }
+                    });
+                }
+
+                fn walk_target_subtree(
+                    base: &std::path::Path,
+                    dir:  &std::path::Path,
+                    out:  &Mutex<Vec<std::path::PathBuf>>,
+                ) {
+                    let entries = match std::fs::read_dir(dir) { Ok(e) => e, Err(_) => return };
+                    for entry in entries.filter_map(|e| e.ok()) {
+                        let path = entry.path();
+                        let meta = match std::fs::symlink_metadata(&path) { Ok(m) => m, Err(_) => continue };
+                        if meta.is_dir() && !meta.is_symlink() {
+                            walk_target_subtree(base, &path, out);
+                        } else if meta.is_file() || meta.is_symlink() {
+                            let rel = path.strip_prefix(base).unwrap_or(&path).to_path_buf();
+                            out.lock().unwrap().push(rel);
+                        }
+                    }
+                }
+
+                thread_pool.install(|| {
+                    walk_target_parallel(&dst_path, &dst_path, &target_files_mutex);
+                });
+
+                let target_rels = target_files_mutex.into_inner().unwrap();
+                let target_count = target_rels.len();
+                eprintln!("{target_count} files on target");
+
+                let at_deleted   = AtomicUsize::new(0);
+                let at_del_errs  = AtomicUsize::new(0);
+
+                thread_pool.install(|| {
+                    target_rels.par_iter().for_each(|rel| {
+                        if !src_rel_set.contains(rel) {
+                            let full = dst_path.join(rel);
+                            if dry_run {
+                                at_deleted.fetch_add(1, Ordering::Relaxed);
+                            } else {
+                                match std::fs::remove_file(&full) {
+                                    Ok(_) => { at_deleted.fetch_add(1, Ordering::Relaxed); }
+                                    Err(_) => { at_del_errs.fetch_add(1, Ordering::Relaxed); }
+                                }
+                            }
+                        }
+                    });
+                });
+
+                let deleted   = at_deleted.load(Ordering::Relaxed);
+                let del_errors = at_del_errs.load(Ordering::Relaxed);
+
+                // Clean empty directories on target (sequential — fast, structural cleanup)
+                if !dry_run && deleted > 0 {
+                    fn remove_empty_dirs(dir: &std::path::Path) {
+                        let entries = match std::fs::read_dir(dir) { Ok(e) => e, Err(_) => return };
+                        for entry in entries.filter_map(|e| e.ok()) {
+                            let path = entry.path();
+                            if path.is_dir() {
+                                remove_empty_dirs(&path);
+                                let _ = std::fs::remove_dir(&path);
+                            }
+                        }
+                    }
+                    remove_empty_dirs(&dst_path);
+                }
+
+                eprintln!("  Deleted: {} orphaned files{}", deleted,
+                    if del_errors > 0 { format!(" ({del_errors} errors)") } else { String::new() });
+                if dry_run && deleted > 0 { eprintln!("  (dry run -- no files were actually deleted)"); }
+            }
+
             return Ok(());
         }
         Command::EncryptDir { ref input, ref output, ref password } => {

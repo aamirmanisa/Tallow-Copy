@@ -1,0 +1,9 @@
+[sync]
+source = "E:/Nixe"
+target = "//192.168.4.3/docker/nixe"
+mirror = true
+threads = 16
+exclude_patterns = []
+exclude_dirs = [".git"]
+retries = 3
+verify = true
