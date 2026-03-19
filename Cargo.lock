@@ -2222,6 +2222,7 @@ dependencies = [
  "ml-dsa",
  "ml-kem",
  "notify",
+ "pbkdf2",
  "pcap",
  "png",
  "pubgrub",

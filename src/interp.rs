@@ -1350,6 +1350,9 @@ impl Interpreter {
                     "Hsm" => Ok(Value::String("__module_Hsm__".to_string())),
                     "SecureBoot" => Ok(Value::String("__module_SecureBoot__".to_string())),
                     "SideChannel" => Ok(Value::String("__module_SideChannel__".to_string())),
+                    // Phase 69: NIST Cryptography Standards sentinels
+                    "NistCrypto" => Ok(Value::String("__module_NistCrypto__".to_string())),
+                    "Cnsa2" => Ok(Value::String("__module_Cnsa2__".to_string())),
                     // Phase 41: Observability & Telemetry sentinels
                     "Span" => Ok(Value::String("__module_Span__".to_string())),
                     "Metric" => Ok(Value::String("__module_Metric__".to_string())),
@@ -5726,6 +5729,74 @@ impl Interpreter {
                     None => return Err(RuntimeError::Error(format!("{name} dispatch failed"))),
                 }
             }
+            // ══════════════════════════════════════════════════════════════════
+            // ── Phase 69: NIST Cryptography Standards sentinels ──
+            // ══════════════════════════════════════════════════════════════════
+
+            // ── NistCrypto.* ──
+            "NistCrypto.config" | "NistCrypto.inventory"
+            | "NistCrypto.sha3_224" | "NistCrypto.sha3_256"
+            | "NistCrypto.sha3_384" | "NistCrypto.sha3_512"
+            | "NistCrypto.shake128" | "NistCrypto.shake256"
+            | "NistCrypto.kmac128" | "NistCrypto.kmac256"
+            | "NistCrypto.hmac_sha384" | "NistCrypto.hmac_sha512"
+            | "NistCrypto.pbkdf2"
+            | "NistCrypto.xchacha20_encrypt" | "NistCrypto.xchacha20_decrypt"
+            | "NistCrypto.aes_key_wrap" | "NistCrypto.aes_key_unwrap"
+            | "NistCrypto.aes_gcm_siv_encrypt" | "NistCrypto.aes_gcm_siv_decrypt"
+            | "NistCrypto.hybrid_kem" => {
+                let fn_name = name.strip_prefix("NistCrypto.").unwrap();
+                let dispatch_name = match fn_name {
+                    "config" => "nist_config".to_string(),
+                    "inventory" => "crypto_inventory".to_string(),
+                    "sha3_224" => "sha3_224".to_string(),
+                    "sha3_256" => "sha3_256".to_string(),
+                    "sha3_384" => "sha3_384".to_string(),
+                    "sha3_512" => "sha3_512".to_string(),
+                    "shake128" => "shake128".to_string(),
+                    "shake256" => "shake256".to_string(),
+                    "kmac128" => "kmac128".to_string(),
+                    "kmac256" => "kmac256".to_string(),
+                    "hmac_sha384" => "hmac_sha384".to_string(),
+                    "hmac_sha512" => "hmac_sha512".to_string(),
+                    "pbkdf2" => "pbkdf2_sha256".to_string(),
+                    "xchacha20_encrypt" => "xchacha20_encrypt".to_string(),
+                    "xchacha20_decrypt" => "xchacha20_decrypt".to_string(),
+                    "aes_key_wrap" => "aes_key_wrap".to_string(),
+                    "aes_key_unwrap" => "aes_key_unwrap".to_string(),
+                    "aes_gcm_siv_encrypt" => "aes_gcm_siv_encrypt".to_string(),
+                    "aes_gcm_siv_decrypt" => "aes_gcm_siv_decrypt".to_string(),
+                    "hybrid_kem" => "hybrid_kem".to_string(),
+                    _ => fn_name.to_string(),
+                };
+                let result = crate::stdlib::crypto::dispatch(&dispatch_name, positional.clone());
+                match result {
+                    Some(Ok(v)) => return Ok(v),
+                    Some(Err(e)) => return Err(RuntimeError::Error(e)),
+                    None => return Err(RuntimeError::Error(format!("{name} dispatch failed"))),
+                }
+            }
+            // ── Cnsa2.* ──
+            "Cnsa2.config" | "Cnsa2.kem_encap" | "Cnsa2.kem_decap"
+            | "Cnsa2.sign" | "Cnsa2.verify" => {
+                let fn_name = name.strip_prefix("Cnsa2.").unwrap();
+                let dispatch_name = match fn_name {
+                    "config" => "cnsa2_config".to_string(),
+                    "kem_encap" => "ml_kem_1024_encapsulate".to_string(),
+                    "kem_decap" => "ml_kem_1024_decapsulate".to_string(),
+                    "sign" => "ml_dsa_87_sign".to_string(),
+                    "verify" => "ml_dsa_87_verify".to_string(),
+                    _ => fn_name.to_string(),
+                };
+                let result = crate::stdlib::crypto::dispatch(&dispatch_name, positional.clone());
+                match result {
+                    Some(Ok(v)) => return Ok(v),
+                    Some(Err(e)) => return Err(RuntimeError::Error(e)),
+                    None => return Err(RuntimeError::Error(format!("{name} dispatch failed"))),
+                }
+            }
+            // ── End Phase 69 sentinels ──
+
             // ── End Phase 43 sentinels ──
 
             // ══════════════════════════════════════════════════════════════════
