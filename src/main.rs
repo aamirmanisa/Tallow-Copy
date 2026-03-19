@@ -566,6 +566,31 @@ enum Command {
         #[arg(long)]
         code: Option<String>,
     },
+    /// Share a file or directory via download link (anyone with a browser can download)
+    Share {
+        /// File or directory to share
+        #[arg()]
+        path: PathBuf,
+        /// Port (auto-assigned if omitted)
+        #[arg(long)]
+        port: Option<u16>,
+        /// Require password to download
+        #[arg(long)]
+        password: Option<String>,
+        /// Maximum number of downloads (0 = unlimited)
+        #[arg(long, default_value = "0")]
+        max_downloads: i64,
+    },
+    /// Share live browser session for remote viewing
+    #[command(name = "live-view")]
+    LiveView {
+        /// Port for the viewer
+        #[arg(long, default_value = "9090")]
+        port: u16,
+        /// Screenshot refresh interval in ms
+        #[arg(long, default_value = "1000")]
+        refresh: i64,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -1838,6 +1863,91 @@ fn real_main() -> anyhow::Result<()> {
                 _ => { eprintln!("error: send_text dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
             }
             return Ok(());
+        }
+        Command::Share { ref path, port, ref password, max_downloads } => {
+            use nixe::interp::Value;
+
+            let is_dir = path.is_dir();
+            let mut share_args = vec![
+                Value::String(path.display().to_string()),
+                Value::Int(port.unwrap_or(0) as i128),
+            ];
+            if let Some(pw) = password {
+                share_args.push(Value::String(pw.clone()));
+            } else if max_downloads > 0 {
+                // Need a placeholder for password since max_downloads is arg 3
+                share_args.push(Value::Nil);
+            }
+            if max_downloads > 0 {
+                share_args.push(Value::Int(max_downloads as i128));
+            }
+
+            let dispatch_fn = if is_dir { "share_dir_by_link" } else { "share_by_link" };
+            let result = nixe::stdlib::transfer_net::dispatch(dispatch_fn, share_args);
+
+            match result {
+                Some(Ok(Value::Struct { fields, .. })) => {
+                    let url = fields.iter().find(|(k,_)| k == "url").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let size = fields.iter().find(|(k,_)| k == "size").and_then(|(_,v)| if let Value::Int(n) = v { Some(*n) } else { None }).unwrap_or(0);
+                    let fname = fields.iter().find(|(k,_)| k == "filename").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let hash = fields.iter().find(|(k,_)| k == "hash").map(|(_,v)| v.as_string()).unwrap_or_default();
+
+                    println!();
+                    println!("  NIXE SHARE");
+                    println!("  ----------");
+                    println!("  File: {}", fname);
+                    if size > 0 { println!("  Size: {}", format_file_size(size as u64)); }
+                    if !hash.is_empty() { println!("  BLAKE3: {}", hash); }
+                    println!();
+                    println!("  Download link:");
+                    println!("  {}", url);
+                    println!();
+                    if password.is_some() {
+                        println!("  Password protected: yes");
+                    }
+                    if max_downloads > 0 {
+                        println!("  Max downloads: {}", max_downloads);
+                    }
+                    println!("  Anyone with a browser can download.");
+                    println!("  Press Ctrl+C to stop sharing.");
+                    println!();
+
+                    // Keep main thread alive while server runs
+                    loop { std::thread::sleep(std::time::Duration::from_secs(3600)); }
+                }
+                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
+                _ => { eprintln!("share failed"); std::process::exit(exit_codes::IO_ERROR); }
+            }
+        }
+        Command::LiveView { port, refresh } => {
+            use nixe::interp::Value;
+
+            let result = nixe::stdlib::transfer_net::dispatch("browser_live_share", vec![
+                Value::Int(port as i128),
+                Value::Int(refresh as i128),
+            ]);
+            match result {
+                Some(Ok(Value::Struct { fields, .. })) => {
+                    let url = fields.iter().find(|(k,_)| k == "url").map(|(_,v)| v.as_string()).unwrap_or_default();
+
+                    println!();
+                    println!("  NIXE LIVE BROWSER VIEW");
+                    println!("  ----------------------");
+                    println!("  Viewer URL: {}", url);
+                    println!();
+                    println!("  Open this URL on any device to");
+                    println!("  watch the browser session live.");
+                    println!("  Refresh: every {}ms", refresh);
+                    println!();
+                    println!("  Press Ctrl+C to stop.");
+                    println!();
+
+                    // Keep main thread alive while server runs
+                    loop { std::thread::sleep(std::time::Duration::from_secs(3600)); }
+                }
+                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
+                _ => { eprintln!("live view failed"); std::process::exit(exit_codes::IO_ERROR); }
+            }
         }
         Command::Browser { ref action } => {
             match action {
@@ -5681,6 +5791,19 @@ fn run_tests(path: &PathBuf, filter: Option<&str>, coverage: bool) -> anyhow::Re
     }
 
     Ok(())
+}
+
+/// Format a byte count into a human-readable string for CLI output.
+fn format_file_size(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{} B", bytes)
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else if bytes < 1024 * 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else {
+        format!("{:.2} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
+    }
 }
 
 /// Merge interpreter coverage data into aggregate maps.

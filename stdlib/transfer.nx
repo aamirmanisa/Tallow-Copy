@@ -1547,3 +1547,72 @@ fn DirArchive.pack(dir: String, output: String, compress: bool = true) -> PackRe
 fn DirArchive.unpack(archive: String, output_dir: String = ".") -> UnpackResult {
     // native: read file, decompress if needed, parse NIXD format, create dirs + files
 }
+
+// ══════════════════════════════════════════════════════════════════
+// HTTP Share by Link — serve files for browser download
+// ══════════════════════════════════════════════════════════════════
+
+struct ShareLink {
+    url: String,
+    direct_url: String,
+    file: String,
+    filename: String,
+    size: i64,
+    hash: String,
+    port: i64,
+    token: String,
+    password_protected: bool,
+    max_downloads: i64,
+    serving: bool,
+}
+
+/// Share a file via HTTP download link. No Nixe needed on receiver — just a browser.
+/// Returns a ShareLink struct with the URL that anyone can open to download.
+/// The HTTP server runs in a background thread; call returns immediately.
+///
+/// @param file       Path to the file to share
+/// @param port       Port to bind (0 = auto-assign)
+/// @param password   Optional password for download protection
+/// @param max_downloads  Maximum number of downloads (0 = unlimited)
+fn ShareLink.create(file: String, port: i64 = 0, password: String? = nil, max_downloads: i64 = 0) -> ShareLink {
+    // native: bind TCP, generate token, spawn HTTP server thread, return ShareLink
+}
+
+/// Share a directory via HTTP download link (packs as NIXD archive, serves via HTTP).
+/// Receiver downloads a .nixd file that can be unpacked with `nixe unpack`.
+///
+/// @param dir   Path to the directory to share
+/// @param port  Port to bind (0 = auto-assign)
+fn ShareLink.dir(dir: String, port: i64 = 0) -> ShareLink {
+    // native: pack directory to temp NIXD archive, then share_by_link
+}
+
+// ══════════════════════════════════════════════════════════════════
+// Live Browser Session Sharing — stream screenshots over HTTP
+// ══════════════════════════════════════════════════════════════════
+
+struct LiveShare {
+    url: String,
+    port: i64,
+    refresh_ms: i64,
+    streaming: bool,
+    screenshot_path: String,
+}
+
+/// Start a live browser session viewer. Streams screenshots over HTTP.
+/// Remote users open the URL in their browser to watch the automation live.
+/// Uses simple <img> auto-refresh (no WebSocket needed).
+///
+/// @param port        Port for the HTTP viewer (default: 9090)
+/// @param refresh_ms  Screenshot refresh interval in milliseconds (default: 1000)
+fn BrowserLive.start(port: i64 = 9090, refresh_ms: i64 = 1000) -> LiveShare {
+    // native: bind TCP, spawn HTTP server thread serving viewer page + /screenshot endpoint
+}
+
+/// Update the live screenshot. Call this periodically from browser automation.
+/// The screenshot data should be base64-encoded PNG bytes.
+///
+/// @param screenshot_base64  Base64-encoded PNG screenshot data
+fn BrowserLive.update(screenshot_base64: String) -> bool {
+    // native: base64 decode, write to temp dir as nixe-live-screenshot.png
+}

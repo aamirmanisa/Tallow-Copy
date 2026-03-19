@@ -1534,6 +1534,9 @@ impl Interpreter {
                     "GeoProxy" => Ok(Value::String("__module_GeoProxy__".to_string())),
                     "BrowserJobQueue" => Ok(Value::String("__module_BrowserJobQueue__".to_string())),
                     "BrowserHealthMetrics" => Ok(Value::String("__module_BrowserHealthMetrics__".to_string())),
+                    // HTTP share + live browser session
+                    "ShareLink" => Ok(Value::String("__module_ShareLink__".to_string())),
+                    "BrowserLive" => Ok(Value::String("__module_BrowserLive__".to_string())),
                     _ => {
                         // Check local env first (before module namespaces, since
                         // lowercase names like "url", "log" can be user variables)
@@ -5988,6 +5991,13 @@ impl Interpreter {
                 return call_browser_enterprise2_sentinel(name, positional);
             }
             // ── End Phase 65 sentinels ──
+
+            // ── HTTP Share + Live Browser Session sentinels ──
+            "ShareLink.create" | "ShareLink.dir"
+            | "BrowserLive.start" | "BrowserLive.update" => {
+                return call_share_live_sentinel(name, positional);
+            }
+            // ── End Share/Live sentinels ──
 
             // ── log.* methods ── privacy-aware structured logging
             "log.info" | "log.debug" | "log.warn" | "log.error" | "log.fatal" => {
@@ -19529,6 +19539,25 @@ fn json_parse_object(input: &str) -> Result<(Value, &str), String> {
         } else {
             return Err("expected ',' or '}' in object".to_string());
         }
+    }
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// ── HTTP Share + Live Browser Session sentinels
+// ══════════════════════════════════════════════════════════════════════════════
+
+fn call_share_live_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, RuntimeError> {
+    let dispatch_fn = match name {
+        "ShareLink.create" => "share_by_link",
+        "ShareLink.dir" => "share_dir_by_link",
+        "BrowserLive.start" => "browser_live_share",
+        "BrowserLive.update" => "browser_live_update",
+        _ => return Err(RuntimeError::Error(format!("unknown Share/Live method: {name}"))),
+    };
+    match crate::stdlib::transfer_net::dispatch(dispatch_fn, positional) {
+        Some(Ok(v)) => Ok(v),
+        Some(Err(e)) => Err(RuntimeError::Error(e)),
+        None => Err(RuntimeError::Error(format!("{name}: dispatch failed"))),
     }
 }
 

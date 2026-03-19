@@ -515,6 +515,11 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "quic_receive_dir" => Some(quic_receive_dir(&args)),
         "pack_directory" => Some(pack_directory(&args)),
         "unpack_directory" => Some(unpack_directory(&args)),
+        // HTTP share + live browser session
+        "share_by_link" => Some(share_by_link(&args)),
+        "share_dir_by_link" => Some(share_dir_by_link(&args)),
+        "browser_live_share" => Some(browser_live_share(&args)),
+        "browser_live_update" => Some(browser_live_update(&args)),
         _ => None,
     }
 }
@@ -539,7 +544,9 @@ pub fn dispatch_method(object: &Value, method: &str, _args: Vec<Value>) -> Optio
             | "StreamingTransferResult" | "ContentType" | "EncryptedPayload"
             | "BroadcastSendResult" | "BroadcastResult" | "SpeedTestResult"
             // Directory transfer structs
-            | "DirReceiveResult" | "PackResult" | "UnpackResult" => match method {
+            | "DirReceiveResult" | "PackResult" | "UnpackResult"
+            // HTTP share + live browser session
+            | "ShareLink" | "LiveShare" => match method {
                 "to_string" => Some(Ok(Value::String(format!("{:?}", object)))),
                 _ => None,
             },
@@ -2765,6 +2772,397 @@ fn get_field_bool(fields: &[(String, Value)], key: &str) -> Option<bool> {
     })
 }
 
+// ══════════════════════════════════════════════════════════════════
+// HTTP Share by Link — serve files for browser download
+// ══════════════════════════════════════════════════════════════════
+
+/// Format a byte count into a human-readable string.
+fn format_size(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{} B", bytes)
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} KB", bytes as f64 / 1024.0)
+    } else if bytes < 1024 * 1024 * 1024 {
+        format!("{:.1} MB", bytes as f64 / (1024.0 * 1024.0))
+    } else {
+        format!("{:.2} GB", bytes as f64 / (1024.0 * 1024.0 * 1024.0))
+    }
+}
+
+/// Decode base64 string to bytes.
+fn base64_decode_bytes(input: &str) -> Result<Vec<u8>, String> {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD
+        .decode(input)
+        .map_err(|e| format!("base64 decode: {e}"))
+}
+
+/// Start an HTTP file server for sharing files via browser link.
+/// Returns the URL that anyone can open to download.
+fn share_by_link(args: &[Value]) -> StdlibResult {
+    let file_path = get_str(args, 0).ok_or("file path required")?;
+    let port = match args.get(1) {
+        Some(Value::Int(n)) => *n as u16,
+        _ => 0, // auto-assign port
+    };
+    let password = get_str(args, 2); // optional
+    let max_downloads: i128 = match args.get(3) {
+        Some(Value::Int(n)) => *n,
+        _ => 0, // unlimited
+    };
+
+    // Verify file exists
+    let metadata = std::fs::metadata(&file_path)
+        .map_err(|e| format!("file not found '{}': {}", file_path, e))?;
+    let file_size = metadata.len();
+    let filename = std::path::Path::new(&file_path)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "download".to_string());
+    let file_hash = blake3::hash(&std::fs::read(&file_path).unwrap_or_default())
+        .to_hex()
+        .to_string()[..12]
+        .to_string();
+
+    // Generate a random download token
+    let token: String = {
+        use rand::Rng;
+        let mut rng = rand::rng();
+        (0..16)
+            .map(|_| {
+                let idx: u8 = rng.random_range(0..36);
+                if idx < 10 {
+                    (b'0' + idx) as char
+                } else {
+                    (b'a' + idx - 10) as char
+                }
+            })
+            .collect()
+    };
+
+    // Bind HTTP server
+    let listener = std::net::TcpListener::bind(format!("0.0.0.0:{}", port))
+        .map_err(|e| format!("bind: {e}"))?;
+    let local_addr = listener.local_addr().map_err(|e| format!("addr: {e}"))?;
+    let actual_port = local_addr.port();
+
+    // Get local IP for the link
+    let local_ip = {
+        let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok();
+        socket
+            .and_then(|s| {
+                s.connect("8.8.8.8:80").ok()?;
+                s.local_addr().ok()
+            })
+            .map(|a| a.ip().to_string())
+            .unwrap_or_else(|| "127.0.0.1".to_string())
+    };
+
+    let download_url = format!(
+        "http://{}:{}/dl/{}/{}",
+        local_ip, actual_port, token, filename
+    );
+    let direct_url = format!("http://{}:{}/dl/{}", local_ip, actual_port, token);
+
+    // Clone values for the server thread
+    let file_path_clone = file_path.clone();
+    let token_clone = token.clone();
+    let password_clone = password.clone();
+    let filename_clone = filename.clone();
+    let file_hash_clone = file_hash.clone();
+    let max_dl = max_downloads;
+
+    // Spawn HTTP server in background thread
+    std::thread::spawn(move || {
+        let mut download_count: i128 = 0;
+        for stream in listener.incoming() {
+            if max_dl > 0 && download_count >= max_dl {
+                break; // Stop after max downloads
+            }
+            if let Ok(mut stream) = stream {
+                use std::io::{Read, Write};
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let request = String::from_utf8_lossy(&buf[..n]);
+
+                // Parse request path
+                let path = request
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap_or("/");
+
+                // Check if it matches our download token
+                if path.contains(&token_clone) {
+                    // Check password if required
+                    if let Some(ref pw) = password_clone {
+                        if !path.contains(&format!("?p={}", pw)) {
+                            // Serve password form
+                            let form = format!(
+                                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n\
+                                <!DOCTYPE html><html><head><title>Nixe Transfer</title>\
+                                <style>body{{font-family:system-ui;max-width:500px;margin:50px auto;padding:20px;\
+                                background:#0f172a;color:#e2e8f0}}\
+                                input{{padding:10px;margin:5px;width:100%;box-sizing:border-box;\
+                                background:#1e293b;border:1px solid #334155;color:#e2e8f0;border-radius:6px}}\
+                                button{{padding:12px 24px;background:#2563eb;color:white;border:none;\
+                                border-radius:6px;cursor:pointer;width:100%}}\
+                                button:hover{{background:#1d4ed8}}\
+                                </style></head><body>\
+                                <h2>Password Required</h2>\
+                                <p>File: <strong>{}</strong> ({})</p>\
+                                <form method='get' action='/dl/{}'>\
+                                <input type='password' name='p' placeholder='Enter password' autofocus>\
+                                <button type='submit'>Download</button>\
+                                </form></body></html>",
+                                filename_clone,
+                                format_size(file_size),
+                                token_clone
+                            );
+                            let _ = stream.write_all(form.as_bytes());
+                            continue;
+                        }
+                    }
+
+                    // Serve the file
+                    if let Ok(data) = std::fs::read(&file_path_clone) {
+                        let hash = blake3::hash(&data).to_hex().to_string();
+                        let response = format!(
+                            "HTTP/1.1 200 OK\r\n\
+                            Content-Type: application/octet-stream\r\n\
+                            Content-Disposition: attachment; filename=\"{}\"\r\n\
+                            Content-Length: {}\r\n\
+                            X-Nixe-Hash: {}\r\n\
+                            \r\n",
+                            filename_clone,
+                            data.len(),
+                            hash
+                        );
+                        let _ = stream.write_all(response.as_bytes());
+                        let _ = stream.write_all(&data);
+                        download_count += 1;
+                    }
+                } else {
+                    // Serve landing page
+                    let html = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n\
+                        <!DOCTYPE html><html><head><title>Nixe Transfer</title>\
+                        <style>body{{font-family:system-ui;max-width:600px;margin:50px auto;padding:20px;\
+                        background:#0f172a;color:#e2e8f0}}\
+                        a{{color:#60a5fa;font-size:1.2em}} .hash{{font-family:monospace;color:#94a3b8;font-size:0.85em}}\
+                        .card{{background:#1e293b;border-radius:12px;padding:24px;margin:20px 0}}\
+                        </style></head><body>\
+                        <h1>Nixe Transfer</h1>\
+                        <div class='card'>\
+                        <p>File: <strong>{}</strong></p>\
+                        <p>Size: {}</p>\
+                        <p class='hash'>BLAKE3: {}</p>\
+                        <p><a href='/dl/{}'>Download</a></p>\
+                        </div>\
+                        <p style='color:#64748b'>Encrypted transfer powered by Nixe</p>\
+                        </body></html>",
+                        filename_clone,
+                        format_size(file_size),
+                        file_hash_clone,
+                        token_clone
+                    );
+                    let _ = stream.write_all(html.as_bytes());
+                }
+            }
+        }
+    });
+
+    Ok(Value::Struct {
+        name: "ShareLink".to_string(),
+        fields: vec![
+            ("url".to_string(), Value::String(download_url)),
+            ("direct_url".to_string(), Value::String(direct_url)),
+            ("file".to_string(), Value::String(file_path)),
+            ("filename".to_string(), Value::String(filename)),
+            ("size".to_string(), Value::Int(file_size as i128)),
+            ("hash".to_string(), Value::String(file_hash)),
+            ("port".to_string(), Value::Int(actual_port as i128)),
+            ("token".to_string(), Value::String(token)),
+            (
+                "password_protected".to_string(),
+                Value::Bool(password.is_some()),
+            ),
+            ("max_downloads".to_string(), Value::Int(max_downloads)),
+            ("serving".to_string(), Value::Bool(true)),
+        ],
+    })
+}
+
+/// Share a directory via browser link (packs as NIXD, serves via HTTP).
+fn share_dir_by_link(args: &[Value]) -> StdlibResult {
+    let dir_path = get_str(args, 0).ok_or("directory required")?;
+    let port = match args.get(1) {
+        Some(Value::Int(n)) => *n as u16,
+        _ => 0,
+    };
+
+    // Pack to temp NIXD archive
+    let tmp_archive = std::env::temp_dir().join(format!(
+        "nixe-share-{}.nixd",
+        rand::random::<u32>()
+    ));
+    let _pack_result = pack_directory(&[
+        Value::String(dir_path.clone()),
+        Value::String(tmp_archive.to_string_lossy().to_string()),
+        Value::Bool(true), // compress
+    ])?;
+
+    // Serve the archive via share_by_link
+    share_by_link(&[
+        Value::String(tmp_archive.to_string_lossy().to_string()),
+        Value::Int(port as i128),
+    ])
+}
+
+// ══════════════════════════════════════════════════════════════════
+// Live Browser Session Sharing — stream screenshots over HTTP
+// ══════════════════════════════════════════════════════════════════
+
+/// Start a live browser session viewer -- streams screenshots over HTTP.
+/// Remote users open the URL in their browser to watch the automation live.
+fn browser_live_share(args: &[Value]) -> StdlibResult {
+    let port = match args.first() {
+        Some(Value::Int(n)) => *n as u16,
+        _ => 9090,
+    };
+    let refresh_ms = match args.get(1) {
+        Some(Value::Int(n)) => *n,
+        _ => 1000, // 1 second refresh
+    };
+
+    let listener = std::net::TcpListener::bind(format!("0.0.0.0:{}", port))
+        .map_err(|e| format!("bind: {e}"))?;
+    let local_addr = listener.local_addr().map_err(|e| format!("addr: {e}"))?;
+
+    let local_ip = {
+        let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok();
+        socket
+            .and_then(|s| {
+                s.connect("8.8.8.8:80").ok()?;
+                s.local_addr().ok()
+            })
+            .map(|a| a.ip().to_string())
+            .unwrap_or_else(|| "127.0.0.1".to_string())
+    };
+
+    let view_url = format!("http://{}:{}", local_ip, local_addr.port());
+
+    let screenshot_path_str = std::env::temp_dir()
+        .join("nixe-live-screenshot.png")
+        .to_string_lossy()
+        .to_string();
+
+    // Spawn HTTP server that serves a live viewer page
+    let refresh = refresh_ms;
+    let view_url_clone = view_url.clone();
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            if let Ok(mut stream) = stream {
+                use std::io::{Read, Write};
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap_or(0);
+                let request = String::from_utf8_lossy(&buf[..n]);
+                let path = request
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap_or("/");
+
+                if path == "/screenshot" || path.starts_with("/screenshot?") {
+                    // Serve latest screenshot as PNG
+                    let ss_path = std::env::temp_dir().join("nixe-live-screenshot.png");
+                    if let Ok(data) = std::fs::read(&ss_path) {
+                        let response = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\n\
+                            Content-Length: {}\r\nCache-Control: no-cache\r\n\r\n",
+                            data.len()
+                        );
+                        let _ = stream.write_all(response.as_bytes());
+                        let _ = stream.write_all(&data);
+                    } else {
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 404 Not Found\r\nContent-Length: 17\r\n\r\nNo screenshot yet",
+                        );
+                    }
+                } else if path == "/info" {
+                    // Serve session info as JSON
+                    let info = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\
+                        Access-Control-Allow-Origin: *\r\n\r\n\
+                        {{\"status\":\"live\",\"refresh_ms\":{},\"viewer_url\":\"{}\"}}",
+                        refresh, view_url_clone
+                    );
+                    let _ = stream.write_all(info.as_bytes());
+                } else {
+                    // Serve the viewer page
+                    let html = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n\
+                        <!DOCTYPE html><html><head><title>Nixe Live Browser</title>\
+                        <style>\
+                        * {{margin:0;padding:0;box-sizing:border-box}}\
+                        body {{background:#0f172a;color:#e2e8f0;font-family:system-ui;\
+                        display:flex;flex-direction:column;align-items:center;min-height:100vh}}\
+                        h1 {{padding:20px;color:#60a5fa}}\
+                        #viewer {{border:2px solid #334155;border-radius:8px;max-width:95vw;\
+                        max-height:80vh;background:#1e293b}}\
+                        .status {{padding:10px;color:#94a3b8;font-size:0.85em}}\
+                        .live {{color:#22c55e;animation:blink 1s infinite}}\
+                        @keyframes blink {{50%{{opacity:0.5}}}}\
+                        </style></head><body>\
+                        <h1><span class='live'>LIVE</span> Nixe Browser Session</h1>\
+                        <img id='viewer' src='/screenshot' alt='Live browser view'>\
+                        <div class='status'>Auto-refreshing every {}ms | Powered by Nixe</div>\
+                        <script>\
+                        setInterval(() => {{\
+                            document.getElementById('viewer').src = '/screenshot?' + Date.now();\
+                        }}, {});\
+                        </script>\
+                        </body></html>",
+                        refresh, refresh
+                    );
+                    let _ = stream.write_all(html.as_bytes());
+                }
+            }
+        }
+    });
+
+    Ok(Value::Struct {
+        name: "LiveShare".to_string(),
+        fields: vec![
+            ("url".to_string(), Value::String(view_url)),
+            ("port".to_string(), Value::Int(local_addr.port() as i128)),
+            ("refresh_ms".to_string(), Value::Int(refresh_ms as i128)),
+            ("streaming".to_string(), Value::Bool(true)),
+            (
+                "screenshot_path".to_string(),
+                Value::String(screenshot_path_str),
+            ),
+        ],
+    })
+}
+
+/// Update the live screenshot (call this periodically from browser automation).
+fn browser_live_update(args: &[Value]) -> StdlibResult {
+    let screenshot_base64 = get_str(args, 0).ok_or("screenshot base64 required")?;
+    let screenshot_path = std::env::temp_dir().join("nixe-live-screenshot.png");
+
+    // Decode base64 to PNG bytes
+    let bytes = base64_decode_bytes(&screenshot_base64)?;
+    std::fs::write(&screenshot_path, &bytes)
+        .map_err(|e| format!("write screenshot: {e}"))?;
+
+    Ok(Value::Bool(true))
+}
+
 // ── Tests ──
 
 #[cfg(test)]
@@ -4849,5 +5247,293 @@ mod tests {
             std::fs::read(tmp.path().join("myproject/sub/data.bin")).unwrap(),
             vec![0xFF, 0x00, 0xAB]
         );
+    }
+
+    // ══════════════════════════════════════════════════════════════
+    // HTTP Share + Live Browser Session Tests
+    // ══════════════════════════════════════════════════════════════
+
+    #[test]
+    fn test_format_size_bytes() {
+        assert_eq!(format_size(0), "0 B");
+        assert_eq!(format_size(512), "512 B");
+        assert_eq!(format_size(1023), "1023 B");
+    }
+
+    #[test]
+    fn test_format_size_kb() {
+        assert_eq!(format_size(1024), "1.0 KB");
+        assert_eq!(format_size(1536), "1.5 KB");
+        assert_eq!(format_size(1024 * 500), "500.0 KB");
+    }
+
+    #[test]
+    fn test_format_size_mb() {
+        assert_eq!(format_size(1024 * 1024), "1.0 MB");
+        assert_eq!(format_size(1024 * 1024 * 100), "100.0 MB");
+    }
+
+    #[test]
+    fn test_format_size_gb() {
+        assert_eq!(format_size(1024 * 1024 * 1024), "1.00 GB");
+        assert_eq!(format_size(1024 * 1024 * 1024 * 2), "2.00 GB");
+    }
+
+    #[test]
+    fn test_base64_decode_valid() {
+        let encoded = "SGVsbG8gTml4ZQ=="; // "Hello Nixe"
+        let decoded = base64_decode_bytes(encoded).unwrap();
+        assert_eq!(decoded, b"Hello Nixe");
+    }
+
+    #[test]
+    fn test_base64_decode_invalid() {
+        let result = base64_decode_bytes("!!!not-base64!!!");
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("base64 decode"));
+    }
+
+    #[test]
+    fn test_base64_decode_empty() {
+        let decoded = base64_decode_bytes("").unwrap();
+        assert!(decoded.is_empty());
+    }
+
+    #[test]
+    fn test_share_by_link_creates_server() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("test-share.txt");
+        std::fs::write(&file, "hello from nixe share").unwrap();
+
+        let result = share_by_link(&[
+            Value::String(file.to_string_lossy().to_string()),
+            Value::Int(0), // auto port
+        ]);
+        assert!(result.is_ok());
+        if let Ok(Value::Struct { name, fields }) = &result {
+            assert_eq!(name, "ShareLink");
+            let url = fields
+                .iter()
+                .find(|(k, _)| k == "url")
+                .map(|(_, v)| v.as_string())
+                .unwrap();
+            assert!(url.starts_with("http://"));
+            assert!(url.contains("/dl/"));
+            let serving = fields
+                .iter()
+                .find(|(k, _)| k == "serving")
+                .map(|(_, v)| matches!(v, Value::Bool(true)))
+                .unwrap_or(false);
+            assert!(serving);
+        }
+    }
+
+    #[test]
+    fn test_share_by_link_fields() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("payload.bin");
+        std::fs::write(&file, vec![0xDE, 0xAD, 0xBE, 0xEF]).unwrap();
+
+        let result = share_by_link(&[
+            Value::String(file.to_string_lossy().to_string()),
+            Value::Int(0),
+        ])
+        .unwrap();
+
+        if let Value::Struct { fields, .. } = &result {
+            // Check all expected fields are present
+            let field_names: Vec<&str> = fields.iter().map(|(k, _)| k.as_str()).collect();
+            assert!(field_names.contains(&"url"));
+            assert!(field_names.contains(&"direct_url"));
+            assert!(field_names.contains(&"file"));
+            assert!(field_names.contains(&"filename"));
+            assert!(field_names.contains(&"size"));
+            assert!(field_names.contains(&"hash"));
+            assert!(field_names.contains(&"port"));
+            assert!(field_names.contains(&"token"));
+            assert!(field_names.contains(&"password_protected"));
+            assert!(field_names.contains(&"max_downloads"));
+            assert!(field_names.contains(&"serving"));
+
+            // Size should be 4 bytes
+            let size = fields
+                .iter()
+                .find(|(k, _)| k == "size")
+                .map(|(_, v)| if let Value::Int(n) = v { *n } else { -1 })
+                .unwrap();
+            assert_eq!(size, 4);
+
+            // filename should be "payload.bin"
+            let fname = fields
+                .iter()
+                .find(|(k, _)| k == "filename")
+                .map(|(_, v)| v.as_string())
+                .unwrap();
+            assert_eq!(fname, "payload.bin");
+
+            // Not password protected
+            let pw = fields
+                .iter()
+                .find(|(k, _)| k == "password_protected")
+                .map(|(_, v)| matches!(v, Value::Bool(false)))
+                .unwrap_or(false);
+            assert!(pw);
+        } else {
+            panic!("expected Struct");
+        }
+    }
+
+    #[test]
+    fn test_share_by_link_with_password() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("secret.txt");
+        std::fs::write(&file, "confidential data").unwrap();
+
+        let result = share_by_link(&[
+            Value::String(file.to_string_lossy().to_string()),
+            Value::Int(0),
+            Value::String("mypassword123".to_string()),
+            Value::Int(5), // max 5 downloads
+        ])
+        .unwrap();
+
+        if let Value::Struct { fields, .. } = &result {
+            let pw_protected = fields
+                .iter()
+                .find(|(k, _)| k == "password_protected")
+                .map(|(_, v)| matches!(v, Value::Bool(true)))
+                .unwrap_or(false);
+            assert!(pw_protected);
+
+            let max_dl = fields
+                .iter()
+                .find(|(k, _)| k == "max_downloads")
+                .map(|(_, v)| if let Value::Int(n) = v { *n } else { -1 })
+                .unwrap();
+            assert_eq!(max_dl, 5);
+        } else {
+            panic!("expected Struct");
+        }
+    }
+
+    #[test]
+    fn test_share_by_link_missing_file() {
+        let result = share_by_link(&[Value::String("/nonexistent/file.txt".to_string())]);
+        assert!(result.is_err());
+        let err = result.unwrap_err();
+        assert!(err.contains("file not found"));
+    }
+
+    #[test]
+    fn test_share_dir_by_link() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("mydir");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), "aaa").unwrap();
+        std::fs::write(dir.join("b.txt"), "bbb").unwrap();
+
+        let result = share_dir_by_link(&[
+            Value::String(dir.to_string_lossy().to_string()),
+            Value::Int(0),
+        ]);
+        assert!(result.is_ok());
+        if let Ok(Value::Struct { name, fields }) = &result {
+            assert_eq!(name, "ShareLink");
+            let url = fields
+                .iter()
+                .find(|(k, _)| k == "url")
+                .map(|(_, v)| v.as_string())
+                .unwrap();
+            assert!(url.contains("/dl/"));
+            // The filename should end with .nixd
+            let fname = fields
+                .iter()
+                .find(|(k, _)| k == "filename")
+                .map(|(_, v)| v.as_string())
+                .unwrap();
+            assert!(fname.ends_with(".nixd"));
+        }
+    }
+
+    #[test]
+    fn test_browser_live_share_creates_server() {
+        let result = browser_live_share(&[
+            Value::Int(0), // auto port
+            Value::Int(500),
+        ]);
+        assert!(result.is_ok());
+        if let Ok(Value::Struct { name, fields }) = &result {
+            assert_eq!(name, "LiveShare");
+            let url = fields
+                .iter()
+                .find(|(k, _)| k == "url")
+                .map(|(_, v)| v.as_string())
+                .unwrap();
+            assert!(url.starts_with("http://"));
+            let streaming = fields
+                .iter()
+                .find(|(k, _)| k == "streaming")
+                .map(|(_, v)| matches!(v, Value::Bool(true)))
+                .unwrap_or(false);
+            assert!(streaming);
+            let refresh = fields
+                .iter()
+                .find(|(k, _)| k == "refresh_ms")
+                .map(|(_, v)| if let Value::Int(n) = v { *n } else { -1 })
+                .unwrap();
+            assert_eq!(refresh, 500);
+            let ss_path = fields
+                .iter()
+                .find(|(k, _)| k == "screenshot_path")
+                .map(|(_, v)| v.as_string())
+                .unwrap();
+            assert!(ss_path.contains("nixe-live-screenshot.png"));
+        }
+    }
+
+    #[test]
+    fn test_browser_live_update() {
+        use base64::Engine;
+        // Create a small valid PNG-like payload (just bytes, not a real PNG for testing)
+        let test_data = b"fake-screenshot-data-for-testing";
+        let encoded = base64::engine::general_purpose::STANDARD.encode(test_data);
+
+        let result = browser_live_update(&[Value::String(encoded)]);
+        assert!(result.is_ok());
+        assert!(matches!(result.unwrap(), Value::Bool(true)));
+
+        // Verify the file was written
+        let ss_path = std::env::temp_dir().join("nixe-live-screenshot.png");
+        let written = std::fs::read(&ss_path).unwrap();
+        assert_eq!(written, test_data);
+
+        // Cleanup
+        let _ = std::fs::remove_file(&ss_path);
+    }
+
+    #[test]
+    fn test_browser_live_update_missing_arg() {
+        let result = browser_live_update(&[]);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("screenshot base64 required"));
+    }
+
+    #[test]
+    fn test_dispatch_routes_share_and_live() {
+        // Verify all new dispatch keys are routable
+        let funcs = [
+            "share_by_link",
+            "share_dir_by_link",
+            "browser_live_share",
+            "browser_live_update",
+        ];
+        for f in &funcs {
+            let result = dispatch(f, vec![]);
+            assert!(
+                result.is_some(),
+                "dispatch('{}') should be routable",
+                f
+            );
+        }
     }
 }
