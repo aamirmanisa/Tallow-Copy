@@ -529,6 +529,9 @@ enum Command {
         #[arg(long)]
         code: Option<String>,
     },
+    /// Run NixeTransfer speed test (disk, hash, encrypt, compress)
+    #[command(name = "speed-test")]
+    SpeedTest,
     /// Create a group chat
     #[command(name = "group-chat")]
     GroupChatCmd {
@@ -1627,6 +1630,24 @@ fn real_main() -> anyhow::Result<()> {
                 }
                 Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
                 _ => { eprintln!("error: chat_create dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
+            }
+            return Ok(());
+        }
+        Command::SpeedTest => {
+            use nixe::interp::Value;
+            println!("Running NixeTransfer speed test (10MB)...\n");
+            let result = nixe::stdlib::transfer_net::dispatch("speed_test", vec![]);
+            if let Some(Ok(Value::Struct { fields, .. })) = result {
+                for (k, v) in &fields {
+                    match v {
+                        Value::Float(f) => println!("  {:<25} {:.0} MB/s", k, f),
+                        Value::Int(n) => println!("  {:<25} {} MB", k, n),
+                        _ => {}
+                    }
+                }
+            } else {
+                eprintln!("error: speed test failed");
+                std::process::exit(exit_codes::IO_ERROR);
             }
             return Ok(());
         }

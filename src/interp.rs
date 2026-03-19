@@ -1456,6 +1456,12 @@ impl Interpreter {
                     "TextTransfer" => Ok(Value::String("__module_TextTransfer__".to_string())),
                     // Phase 61: Multi-file, folder, compression, parallel, bandwidth, watch
                     "MultiTransfer" => Ok(Value::String("__module_MultiTransfer__".to_string())),
+                    // Streaming, content-type, E2E encryption, broadcast, speed test
+                    "TransferStream2" => Ok(Value::String("__module_TransferStream2__".to_string())),
+                    "ContentType" => Ok(Value::String("__module_ContentType__".to_string())),
+                    "TransferEncrypt" => Ok(Value::String("__module_TransferEncrypt__".to_string())),
+                    "Broadcast" => Ok(Value::String("__module_Broadcast__".to_string())),
+                    "SpeedTest" => Ok(Value::String("__module_SpeedTest__".to_string())),
                     "TransferCompress" => Ok(Value::String("__module_TransferCompress__".to_string())),
                     "ParallelConfig" => Ok(Value::String("__module_ParallelConfig__".to_string())),
                     "BandwidthConfig" => Ok(Value::String("__module_BandwidthConfig__".to_string())),
@@ -5900,6 +5906,16 @@ impl Interpreter {
                 return call_phase61_sentinel(name, positional);
             }
             // ── End Phase 61 sentinels ──
+
+            // ── Streaming, content-type, E2E encryption, broadcast, speed test sentinels ──
+            "TransferStream2.send_file"
+            | "ContentType.detect"
+            | "TransferEncrypt.encrypt" | "TransferEncrypt.decrypt"
+            | "Broadcast.send"
+            | "SpeedTest.run" => {
+                return call_streaming_sentinel(name, positional);
+            }
+            // ── End streaming sentinels ──
 
             // ── Chat, GroupChat, ProxyConfig, QR sentinels ──
             "Chat.create" | "Chat.send" | "Chat.decrypt" | "Chat.history"
@@ -17606,6 +17622,27 @@ fn call_chat_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, Runti
         "Stun.hole_punch" => "hole_punch",
         "TextTransfer.send" => "send_text",
         _ => return Err(RuntimeError::Error(format!("unknown Chat/GroupChat method: {name}"))),
+    };
+    match crate::stdlib::transfer_net::dispatch(dispatch_fn, positional) {
+        Some(Ok(v)) => Ok(v),
+        Some(Err(e)) => Err(RuntimeError::Error(e)),
+        None => Err(RuntimeError::Error(format!("{name}: dispatch failed"))),
+    }
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// ── Streaming, content-type, E2E encryption, broadcast, speed test sentinels
+// ══════════════════════════════════════════════════════════════════════════════
+
+fn call_streaming_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, RuntimeError> {
+    let dispatch_fn = match name {
+        "TransferStream2.send_file" => "quic_send_streaming",
+        "ContentType.detect" => "detect_content_type",
+        "TransferEncrypt.encrypt" => "transfer_encrypt_payload",
+        "TransferEncrypt.decrypt" => "transfer_decrypt_payload",
+        "Broadcast.send" => "broadcast_send",
+        "SpeedTest.run" => "speed_test",
+        _ => return Err(RuntimeError::Error(format!("unknown streaming method: {name}"))),
     };
     match crate::stdlib::transfer_net::dispatch(dispatch_fn, positional) {
         Some(Ok(v)) => Ok(v),
