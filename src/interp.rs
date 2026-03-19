@@ -35767,9 +35767,11 @@ fn main() {
     }
 
     // ── MeshNode integration tests ──────────────────────────────────────
+    // These tests share global mesh state and MUST use the same lock as mesh.rs tests.
 
     #[test]
     fn test_mesh_node_creation_from_nixe() {
+        let _lock = crate::stdlib::mesh::MESH_TEST_LOCK.lock().unwrap();
         crate::stdlib::mesh::reset_all();
         let source = r#"
 fn main() {
@@ -35793,6 +35795,7 @@ fn main() {
 
     #[test]
     fn test_mesh_two_nodes_gossip() {
+        let _lock = crate::stdlib::mesh::MESH_TEST_LOCK.lock().unwrap();
         crate::stdlib::mesh::reset_all();
         let source = r#"
 fn main() {
@@ -35830,6 +35833,7 @@ fn main() {
 
     #[test]
     fn test_mesh_dht_from_nixe() {
+        let _lock = crate::stdlib::mesh::MESH_TEST_LOCK.lock().unwrap();
         crate::stdlib::mesh::reset_all();
         let source = r#"
 fn main() {
@@ -35858,6 +35862,7 @@ fn main() {
 
     #[test]
     fn test_mesh_peers_list() {
+        let _lock = crate::stdlib::mesh::MESH_TEST_LOCK.lock().unwrap();
         crate::stdlib::mesh::reset_all();
         let source = r#"
 fn main() {

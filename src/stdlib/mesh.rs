@@ -376,17 +376,25 @@ fn mesh_node_receive(args: Vec<Value>) -> StdlibResult {
 // Tests
 // ══════════════════════════════════════════════════════════════════
 
+/// Global test lock for mesh tests — shared across mesh.rs and interp.rs test modules.
+/// All mesh tests MUST hold this lock to prevent race conditions on global state.
+#[cfg(test)]
+pub static MESH_TEST_LOCK: std::sync::LazyLock<std::sync::Mutex<()>> =
+    std::sync::LazyLock::new(|| std::sync::Mutex::new(()));
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn setup() {
+    fn setup() -> std::sync::MutexGuard<'static, ()> {
+        let guard = super::MESH_TEST_LOCK.lock().unwrap();
         reset_all();
+        guard
     }
 
     #[test]
     fn test_mesh_node_new() {
-        setup();
+        let _lock = setup();
         let result = mesh_node_new(vec![
             Value::Int(9000),
             Value::Array(vec![]),
@@ -406,7 +414,7 @@ mod tests {
 
     #[test]
     fn test_mesh_node_join_connects_peers() {
-        setup();
+        let _lock = setup();
         // Create two nodes
         let n1 = mesh_node_new(vec![Value::Int(9001), Value::Array(vec![])]).unwrap();
         let n2 = mesh_node_new(vec![
@@ -436,7 +444,7 @@ mod tests {
 
     #[test]
     fn test_mesh_broadcast_and_receive() {
-        setup();
+        let _lock = setup();
         let n1 = mesh_node_new(vec![Value::Int(9010), Value::Array(vec![])]).unwrap();
         let id1 = extract_node_id(&n1).unwrap();
         mesh_node_join(&id1).unwrap();
@@ -464,7 +472,7 @@ mod tests {
 
     #[test]
     fn test_mesh_dht_put_get_roundtrip() {
-        setup();
+        let _lock = setup();
         let n1 = mesh_node_new(vec![Value::Int(9020), Value::Array(vec![])]).unwrap();
         let id1 = extract_node_id(&n1).unwrap();
 
@@ -487,7 +495,7 @@ mod tests {
 
     #[test]
     fn test_mesh_dht_get_missing_key() {
-        setup();
+        let _lock = setup();
         let result = mesh_dht_get(vec![Value::String("nonexistent".to_string())]).unwrap();
         if let Value::Err(msg) = result {
             assert_eq!(msg.as_string(), "key not found");
@@ -498,7 +506,7 @@ mod tests {
 
     #[test]
     fn test_mesh_node_peers_returns_peer_info() {
-        setup();
+        let _lock = setup();
         let n1 = mesh_node_new(vec![Value::Int(9030), Value::Array(vec![])]).unwrap();
         let n2 = mesh_node_new(vec![
             Value::Int(9031),
