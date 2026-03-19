@@ -15,6 +15,12 @@ pub struct Manifest {
     pub dependencies: HashMap<String, DependencySpec>,
     /// Workspace configuration, if this is a workspace root manifest.
     pub workspace: Option<WorkspaceConfig>,
+    /// License compliance policy from [licenses] section.
+    pub licenses: Option<LicensePolicy>,
+    /// Dependency pinning and integrity policy from [policy] section.
+    pub policy: Option<PolicyConfig>,
+    /// Authenticated registries from [[registries]] entries.
+    pub registries: Vec<RegistryConfig>,
 }
 
 /// A single dependency specification from [dependencies].
@@ -33,6 +39,111 @@ pub struct DependencySpec {
 pub struct WorkspaceConfig {
     /// Glob patterns for member packages (e.g., ["packages/*", "tools/*"])
     pub members: Vec<String>,
+}
+
+/// License compliance policy from [licenses] section.
+///
+/// Example nixe.toml:
+/// ```toml
+/// [licenses]
+/// allowed = ["MIT", "Apache-2.0", "BSD-3-Clause"]
+/// banned  = ["GPL-3.0", "AGPL-3.0"]
+/// ```
+#[derive(Debug, Clone)]
+pub struct LicensePolicy {
+    /// Licenses explicitly allowed (SPDX identifiers).
+    pub allowed: Vec<String>,
+    /// Licenses explicitly banned.
+    pub banned: Vec<String>,
+}
+
+/// Dependency pinning and integrity policy from [policy] section.
+///
+/// Example nixe.toml:
+/// ```toml
+/// [policy]
+/// pin_strategy      = "exact"   # "exact" | "compatible" (default) | "latest"
+/// require_lockfile  = true
+/// max_dependency_age = 365      # days; 0 = no limit
+/// require_integrity = true
+/// ```
+#[derive(Debug, Clone)]
+pub struct PolicyConfig {
+    /// Pin strategy: `"exact"`, `"compatible"` (default), or `"latest"`.
+    pub pin_strategy: Option<String>,
+    /// If `true`, operations fail when no nixe.lock exists.
+    pub require_lockfile: bool,
+    /// Maximum allowed dependency age in days (0 = no limit).
+    pub max_dependency_age: u64,
+    /// If `true`, every lockfile entry must have an integrity hash.
+    pub require_integrity: bool,
+}
+
+/// Authenticated registry configuration from `[[registries]]` entries.
+///
+/// Example nixe.toml:
+/// ```toml
+/// [[registries]]
+/// name = "internal"
+/// url  = "https://pkg.company.com/nixe"
+/// auth = "token"
+/// ```
+///
+/// Token resolution order:
+/// 1. `NIXE_REGISTRY_TOKEN` environment variable
+/// 2. `~/.nixe/credentials.toml` key matching `name`
+/// 3. Error if not found
+#[derive(Debug, Clone)]
+pub struct RegistryConfig {
+    /// Friendly name for this registry (used for credential lookup).
+    pub name: String,
+    /// Registry base URL.
+    pub url: String,
+    /// Authentication method: `"none"` (default), `"token"`, or `"basic"`.
+    pub auth: String,
+}
+
+impl RegistryConfig {
+    /// Resolve the authentication token for this registry.
+    ///
+    /// Checks `NIXE_REGISTRY_TOKEN` env var first, then
+    /// `~/.nixe/credentials.toml`, then returns `None` if
+    /// auth is `"none"`.
+    pub fn resolve_token(&self) -> Option<String> {
+        if self.auth == "none" {
+            return None;
+        }
+
+        // 1. Environment variable
+        if let Ok(tok) = std::env::var("NIXE_REGISTRY_TOKEN") {
+            if !tok.is_empty() {
+                return Some(tok);
+            }
+        }
+
+        // 2. ~/.nixe/credentials.toml
+        if let Some(home) = dirs::home_dir() {
+            let cred_path = home.join(".nixe").join("credentials.toml");
+            if let Ok(content) = std::fs::read_to_string(&cred_path) {
+                if let Ok(doc) = content.parse::<toml::Table>() {
+                    // Look for [registries.<name>] token = "..."
+                    let token = doc
+                        .get("registries")
+                        .and_then(|v| v.as_table())
+                        .and_then(|t| t.get(&self.name))
+                        .and_then(|v| v.as_table())
+                        .and_then(|t| t.get("token"))
+                        .and_then(|v| v.as_str())
+                        .map(|s| s.to_string());
+                    if token.is_some() {
+                        return token;
+                    }
+                }
+            }
+        }
+
+        None
+    }
 }
 
 /// Parse a nixe.toml manifest from its string content.
@@ -131,6 +242,92 @@ pub fn parse_manifest(content: &str) -> Result<Manifest> {
         }
     }
 
+    // Parse [licenses] section
+    let licenses = if let Some(lic) = doc.get("licenses").and_then(|v| v.as_table()) {
+        let allowed = lic
+            .get("allowed")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+
+        let banned = lic
+            .get("banned")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(|s| s.to_string()))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+
+        Some(LicensePolicy { allowed, banned })
+    } else {
+        None
+    };
+
+    // Parse [policy] section
+    let policy = if let Some(pol) = doc.get("policy").and_then(|v| v.as_table()) {
+        let pin_strategy = pol
+            .get("pin_strategy")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string());
+
+        let require_lockfile = pol
+            .get("require_lockfile")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+
+        let max_dependency_age = pol
+            .get("max_dependency_age")
+            .and_then(|v| v.as_integer())
+            .map(|i| i.max(0) as u64)
+            .unwrap_or(0);
+
+        let require_integrity = pol
+            .get("require_integrity")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+
+        Some(PolicyConfig {
+            pin_strategy,
+            require_lockfile,
+            max_dependency_age,
+            require_integrity,
+        })
+    } else {
+        None
+    };
+
+    // Parse [[registries]] array
+    let mut registries = Vec::new();
+    if let Some(reg_arr) = doc.get("registries").and_then(|v| v.as_array()) {
+        for entry in reg_arr {
+            if let Some(t) = entry.as_table() {
+                let name = t
+                    .get("name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("unknown")
+                    .to_string();
+                let url = t
+                    .get("url")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("")
+                    .to_string();
+                let auth = t
+                    .get("auth")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("none")
+                    .to_string();
+                registries.push(RegistryConfig { name, url, auth });
+            }
+        }
+    }
+
     Ok(Manifest {
         name,
         version,
@@ -138,6 +335,9 @@ pub fn parse_manifest(content: &str) -> Result<Manifest> {
         license,
         dependencies,
         workspace,
+        licenses,
+        policy,
+        registries,
     })
 }
 
@@ -170,6 +370,9 @@ license = "MIT"
         assert_eq!(manifest.author.as_deref(), Some("Test User"));
         assert_eq!(manifest.license.as_deref(), Some("MIT"));
         assert!(manifest.dependencies.is_empty());
+        assert!(manifest.licenses.is_none());
+        assert!(manifest.policy.is_none());
+        assert!(manifest.registries.is_empty());
     }
 
     #[test]
@@ -287,5 +490,86 @@ author = ""
 "#;
         let manifest = parse_manifest(toml).unwrap();
         assert!(manifest.author.is_none());
+    }
+
+    #[test]
+    fn test_parse_license_policy() {
+        let toml = r#"
+[package]
+name = "my-app"
+version = "1.0.0"
+
+[licenses]
+allowed = ["MIT", "Apache-2.0", "BSD-3-Clause"]
+banned  = ["GPL-3.0", "AGPL-3.0"]
+"#;
+        let manifest = parse_manifest(toml).unwrap();
+        let lic = manifest.licenses.unwrap();
+        assert_eq!(lic.allowed, ["MIT", "Apache-2.0", "BSD-3-Clause"]);
+        assert_eq!(lic.banned, ["GPL-3.0", "AGPL-3.0"]);
+    }
+
+    #[test]
+    fn test_parse_policy_config() {
+        let toml = r#"
+[package]
+name = "my-app"
+version = "1.0.0"
+
+[policy]
+pin_strategy       = "exact"
+require_lockfile   = true
+max_dependency_age = 365
+require_integrity  = true
+"#;
+        let manifest = parse_manifest(toml).unwrap();
+        let pol = manifest.policy.unwrap();
+        assert_eq!(pol.pin_strategy.as_deref(), Some("exact"));
+        assert!(pol.require_lockfile);
+        assert_eq!(pol.max_dependency_age, 365);
+        assert!(pol.require_integrity);
+    }
+
+    #[test]
+    fn test_parse_registries() {
+        let toml = r#"
+[package]
+name = "my-app"
+version = "1.0.0"
+
+[[registries]]
+name = "internal"
+url  = "https://pkg.company.com/nixe"
+auth = "token"
+
+[[registries]]
+name = "public"
+url  = "https://registry.nixe-lang.org"
+auth = "none"
+"#;
+        let manifest = parse_manifest(toml).unwrap();
+        assert_eq!(manifest.registries.len(), 2);
+        assert_eq!(manifest.registries[0].name, "internal");
+        assert_eq!(manifest.registries[0].auth, "token");
+        assert_eq!(manifest.registries[1].name, "public");
+        assert_eq!(manifest.registries[1].auth, "none");
+    }
+
+    #[test]
+    fn test_policy_defaults() {
+        let toml = r#"
+[package]
+name = "my-app"
+version = "1.0.0"
+
+[policy]
+"#;
+        let manifest = parse_manifest(toml).unwrap();
+        // Empty [policy] should parse as Some with all defaults
+        let pol = manifest.policy.unwrap();
+        assert!(pol.pin_strategy.is_none());
+        assert!(!pol.require_lockfile);
+        assert_eq!(pol.max_dependency_age, 0);
+        assert!(!pol.require_integrity);
     }
 }

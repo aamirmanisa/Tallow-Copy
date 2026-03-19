@@ -182,6 +182,10 @@ enum Command {
         /// Run cloud security audit (IaC scanning, container security, IAM analysis)
         #[arg(long)]
         cloud: bool,
+
+        /// Audit dependency licenses and security advisories
+        #[arg(long)]
+        deps: bool,
     },
     /// Run static application security testing (SAST taint analysis)
     Sast {
@@ -325,6 +329,58 @@ enum Command {
         /// Search query (substring match on package names)
         #[arg()]
         query: String,
+    },
+    /// Show why a package is a dependency
+    Why {
+        /// Package name to explain
+        #[arg()]
+        package: String,
+        /// Show all dependency paths (not just shortest)
+        #[arg(long)]
+        full: bool,
+    },
+    /// Patch a dependency for local editing
+    Patch {
+        /// Package name to patch
+        #[arg()]
+        package: String,
+        /// Directory to extract the package into for editing
+        #[arg(long)]
+        edit_dir: Option<PathBuf>,
+    },
+    /// Commit an edited patch directory back as a named patch
+    #[command(name = "patch-commit")]
+    PatchCommit {
+        /// Path to the edited package directory
+        #[arg()]
+        path: PathBuf,
+    },
+    /// Remove a patch from the project
+    #[command(name = "patch-remove")]
+    PatchRemove {
+        /// Package name whose patch to remove
+        #[arg()]
+        package: String,
+    },
+    /// Display the full dependency tree
+    Tree {
+        /// Maximum depth to display (0 = unlimited)
+        #[arg(long, default_value = "10")]
+        depth: usize,
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Manage the global package cache
+    Cache {
+        #[command(subcommand)]
+        action: CacheAction,
+    },
+    /// Show outdated dependencies
+    Outdated {
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
     },
     /// Export SMT-LIB2 verification conditions from contract annotations
     SmtExport {
@@ -654,6 +710,53 @@ enum Command {
         #[arg(long, default_value = "1000")]
         refresh: i64,
     },
+    /// Check for undeclared (phantom) dependencies
+    #[command(name = "check-deps")]
+    CheckDeps {
+        /// Fix by adding missing deps to nixe.toml
+        #[arg(long)]
+        fix: bool,
+    },
+    /// List all dependency licenses (compliance audit)
+    Licenses {
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+        /// Only show production dependencies
+        #[arg(long)]
+        prod: bool,
+        /// Exit 1 if any banned license is found (CI enforcement)
+        #[arg(long)]
+        check: bool,
+    },
+    /// Copy all dependencies into a local vendor directory (air-gap / offline builds)
+    Vendor {
+        /// Output directory (default: vendor)
+        #[arg(default_value = "vendor")]
+        output: PathBuf,
+    },
+    /// Workspace management subcommands
+    Workspace {
+        #[command(subcommand)]
+        action: WorkspaceAction,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum WorkspaceAction {
+    /// List all workspace members with their versions and paths
+    List,
+    /// Show the workspace root directory
+    Root,
+    /// Run a nixe command in the context of a specific workspace member
+    Run {
+        /// Workspace member name (from [package].name in member's nixe.toml)
+        #[arg()]
+        member: String,
+        /// Arguments to pass to nixe (e.g. build src/main.nx)
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -701,6 +804,18 @@ enum ConfigAction {
     List,
     /// Show config file path
     Path,
+}
+
+#[derive(Subcommand, Debug)]
+enum CacheAction {
+    /// Show cache location, size, and package count
+    Info,
+    /// Remove cached packages not referenced by any lockfile
+    Prune,
+    /// Delete the entire package cache
+    Clean,
+    /// Verify BLAKE3 integrity of all cached packages
+    Verify,
 }
 
 fn main() {
@@ -920,6 +1035,56 @@ fn real_main() -> anyhow::Result<()> {
         Command::Search { ref query } => {
             let registry_path = nixe::pkg::cli::default_registry_path();
             nixe::pkg::cli::pkg_search(query, &registry_path)?;
+            return Ok(());
+        }
+        Command::Why { ref package, full } => {
+            let project_dir = nixe::pkg::cli::find_project_root(&std::env::current_dir()?)?;
+            nixe::pkg::cli::pkg_why(package, full, &project_dir)?;
+            return Ok(());
+        }
+        Command::Patch { ref package, ref edit_dir } => {
+            let project_dir = nixe::pkg::cli::find_project_root(&std::env::current_dir()?)?;
+            let registry_path = nixe::pkg::cli::default_registry_path();
+            nixe::pkg::cli::pkg_patch(package, edit_dir.as_deref(), &project_dir, &registry_path)?;
+            return Ok(());
+        }
+        Command::PatchCommit { ref path } => {
+            let project_dir = nixe::pkg::cli::find_project_root(&std::env::current_dir()?)?;
+            nixe::pkg::cli::pkg_patch_commit(path, &project_dir)?;
+            return Ok(());
+        }
+        Command::PatchRemove { ref package } => {
+            let project_dir = nixe::pkg::cli::find_project_root(&std::env::current_dir()?)?;
+            nixe::pkg::cli::pkg_patch_remove(package, &project_dir)?;
+            return Ok(());
+        }
+        Command::Tree { depth, json } => {
+            let project_dir = nixe::pkg::cli::find_project_root(&std::env::current_dir()?)?;
+            nixe::pkg::cli::pkg_tree(depth, json, &project_dir)?;
+            return Ok(());
+        }
+        Command::Cache { ref action } => {
+            let registry_path = nixe::pkg::cli::default_registry_path();
+            match action {
+                CacheAction::Info => {
+                    nixe::pkg::cli::pkg_cache_info(&registry_path)?;
+                }
+                CacheAction::Prune => {
+                    nixe::pkg::cli::pkg_cache_prune(&registry_path)?;
+                }
+                CacheAction::Clean => {
+                    nixe::pkg::cli::pkg_cache_clean(&registry_path)?;
+                }
+                CacheAction::Verify => {
+                    nixe::pkg::cli::pkg_cache_verify(&registry_path)?;
+                }
+            }
+            return Ok(());
+        }
+        Command::Outdated { json } => {
+            let project_dir = nixe::pkg::cli::find_project_root(&std::env::current_dir()?)?;
+            let registry_path = nixe::pkg::cli::default_registry_path();
+            nixe::pkg::cli::pkg_outdated(json, &project_dir, &registry_path)?;
             return Ok(());
         }
         Command::SmtExport { ref file, ref output_dir } => {
@@ -3027,6 +3192,54 @@ fn real_main() -> anyhow::Result<()> {
             }
             return Ok(());
         }
+        Command::CheckDeps { fix } => {
+            return run_check_deps(fix);
+        }
+        // ── Enterprise package manager features ─────────────────────────────
+        Command::Licenses { json, prod, check } => {
+            let project_dir = nixe::pkg::cli::find_project_root(&std::env::current_dir()?)?;
+            let registry_path = nixe::pkg::cli::default_registry_path();
+            let code = nixe::pkg::enterprise::pkg_licenses(
+                &project_dir,
+                &registry_path,
+                json,
+                prod,
+                check,
+            )?;
+            if code != 0 {
+                std::process::exit(code);
+            }
+            return Ok(());
+        }
+        Command::Vendor { ref output } => {
+            let project_dir = nixe::pkg::cli::find_project_root(&std::env::current_dir()?)?;
+            let registry_path = nixe::pkg::cli::default_registry_path();
+            nixe::pkg::enterprise::pkg_vendor(&project_dir, &registry_path, output)?;
+            return Ok(());
+        }
+        Command::Workspace { ref action } => {
+            let cwd = std::env::current_dir()?;
+            match action {
+                WorkspaceAction::List => {
+                    let ws_root = nixe::pkg::cli::find_workspace_root(&cwd)
+                        .ok_or_else(|| anyhow::anyhow!(
+                            "not inside a workspace (no nixe.toml with [workspace] found)"
+                        ))?;
+                    nixe::pkg::enterprise::workspace_list(&ws_root)?;
+                }
+                WorkspaceAction::Root => {
+                    nixe::pkg::enterprise::workspace_root(&cwd)?;
+                }
+                WorkspaceAction::Run { member, args } => {
+                    let ws_root = nixe::pkg::cli::find_workspace_root(&cwd)
+                        .ok_or_else(|| anyhow::anyhow!(
+                            "not inside a workspace (no nixe.toml with [workspace] found)"
+                        ))?;
+                    nixe::pkg::enterprise::workspace_run(&ws_root, member, args)?;
+                }
+            }
+            return Ok(());
+        }
         Command::Build { ref file, .. }
         | Command::Run { ref file, .. }
         | Command::Check { ref file, .. }
@@ -3035,10 +3248,30 @@ fn real_main() -> anyhow::Result<()> {
         | Command::Doc { ref file, .. }
         | Command::Pia { ref file, .. }
         | Command::Sast { ref file, .. } => {
-            // Script runner: if --script flag or auto-detected inline deps,
-            // prepare a temp project with dependencies installed
+            // Script runner: if --script flag or auto-detected PEP 723-style inline deps,
+            // prepare a temp project with dependencies installed.
             let script_file: Option<PathBuf>;
-            let file = if matches!(cli.command, Command::Run { script: true, .. }) {
+            let raw_source_for_deps = std::fs::read_to_string(file).ok();
+            let has_pep723_deps = raw_source_for_deps
+                .as_deref()
+                .map(|s| !parse_inline_deps(s).is_empty())
+                .unwrap_or(false);
+            let file = if matches!(cli.command, Command::Run { script: true, .. })
+                || (matches!(cli.command, Command::Run { .. }) && has_pep723_deps)
+            {
+                // Print auto-install notice for PEP 723-style inline deps
+                if has_pep723_deps && !quiet {
+                    if let Some(ref src) = raw_source_for_deps {
+                        let deps = parse_inline_deps(src);
+                        if !deps.is_empty() {
+                            let dep_list: Vec<String> = deps
+                                .iter()
+                                .map(|(name, ver)| format!("{} {}", name, ver))
+                                .collect();
+                            eprintln!("Auto-installing: {}", dep_list.join(", "));
+                        }
+                    }
+                }
                 let registry_path = nixe::pkg::cli::default_registry_path();
                 match nixe::pkg::script_runner::prepare_script(file, &registry_path) {
                     Ok(path) => {
@@ -3290,8 +3523,14 @@ fn real_main() -> anyhow::Result<()> {
             let warnings = all_diags.warning_count();
 
             match &cli.command {
-                Command::Audit { format, jurisdiction, cra, nis2, dora, ai_act, supply_chain, sast, detection_coverage, cloud, .. } => {
-                    if *cloud {
+                Command::Audit { format, jurisdiction, cra, nis2, dora, ai_act, supply_chain, sast, detection_coverage, cloud, deps, .. } => {
+                    if *deps {
+                        let project_dir = nixe::pkg::cli::find_project_root(
+                            &std::path::Path::new(file).parent().unwrap_or(std::path::Path::new("."))
+                        ).unwrap_or_else(|_| std::env::current_dir().unwrap_or_default());
+                        nixe::pkg::enterprise::pkg_audit_deps(&project_dir, format == "json")
+                            .unwrap_or_else(|e| eprintln!("audit --deps error: {e}"));
+                    } else if *cloud {
                         run_cloud_audit(&program, &filename, format, errors, warnings);
                     } else if *detection_coverage {
                         run_detection_coverage_audit(&program, format);
@@ -3543,6 +3782,232 @@ fn real_main() -> anyhow::Result<()> {
                 _ => unreachable!(),
             }
         }
+    }
+
+    Ok(())
+}
+
+// ── Inline Script Dependencies (PEP 723 style) ────────────────────────────────
+
+/// Parse PEP 723-style inline dependency declarations from a `.nx` script.
+///
+/// Recognises the block:
+/// ```text
+/// // /// script
+/// // requires = ["nixe-html ^0.3", "nixe-db ^0.2"]
+/// // ///
+/// ```
+///
+/// Returns a list of `(package_name, version_requirement)` pairs.
+/// Returns an empty `Vec` when no such block is present.
+fn parse_inline_deps(source: &str) -> Vec<(String, String)> {
+    let mut in_block = false;
+    let mut deps = Vec::new();
+
+    for line in source.lines() {
+        let trimmed = line.trim();
+        if trimmed == "// /// script" {
+            in_block = true;
+            continue;
+        }
+        if trimmed == "// ///" && in_block {
+            break;
+        }
+        if in_block {
+            let content = if let Some(s) = trimmed.strip_prefix("// ") {
+                s
+            } else if let Some(s) = trimmed.strip_prefix("//") {
+                s.trim_start()
+            } else {
+                continue;
+            };
+            if content.trim_start().starts_with("requires") {
+                if let Some(list_start) = content.find('[') {
+                    let list_part = &content[list_start..];
+                    for (idx, segment) in list_part.split('"').enumerate() {
+                        if idx % 2 == 1 {
+                            let parts: Vec<&str> = segment.splitn(2, ' ').collect();
+                            let name = parts[0].trim().to_string();
+                            if name.is_empty() {
+                                continue;
+                            }
+                            let version = parts.get(1).unwrap_or(&"*").trim().to_string();
+                            deps.push((name, version));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    deps
+}
+
+// ── Phantom Dependency Detection ──────────────────────────────────────────────
+
+/// All stdlib module prefixes built into the Nixe runtime.
+/// Imports matching any of these are NOT phantom dependencies.
+const STDLIB_MODULES: &[&str] = &[
+    "nixe.http",
+    "nixe.html",
+    "nixe.crypto",
+    "nixe.net",
+    "nixe.fs",
+    "nixe.db",
+    "nixe.json",
+    "nixe.legal",
+    "nixe.agent",
+    "nixe.time",
+    "nixe.log",
+    "nixe.env",
+    "nixe.process",
+    "nixe.sync",
+    "nixe.test",
+    "nixe.fmt",
+    "nixe.math",
+    "nixe.rand",
+    "nixe.regex",
+    "nixe.url",
+    "nixe.cli",
+    "nixe.config",
+    "nixe.compress",
+    "nixe.mime",
+];
+
+/// Scan all `.nx` files under `src/` for `import` statements, then cross-check
+/// them against the declared dependencies in `nixe.toml`. Report (and
+/// optionally fix) any imports that are neither stdlib nor declared.
+fn run_check_deps(fix: bool) -> anyhow::Result<()> {
+    let cwd = std::env::current_dir()?;
+    let project_root = nixe::pkg::cli::find_project_root(&cwd)
+        .map_err(|_| anyhow::anyhow!("could not find nixe.toml in current directory or any parent"))?;
+
+    let toml_path = project_root.join("nixe.toml");
+    let toml_content = std::fs::read_to_string(&toml_path)
+        .map_err(|e| anyhow::anyhow!("cannot read {}: {e}", toml_path.display()))?;
+
+    let manifest = nixe::pkg::manifest::parse_manifest(&toml_content)
+        .map_err(|e| anyhow::anyhow!("cannot parse nixe.toml: {e}"))?;
+
+    let declared: std::collections::HashSet<String> =
+        manifest.dependencies.keys().cloned().collect();
+
+    let src_dir = project_root.join("src");
+    if !src_dir.exists() {
+        println!("No src/ directory found -- nothing to check.");
+        return Ok(());
+    }
+
+    let mut phantoms: Vec<(String, String, usize)> = Vec::new();
+
+    fn walk_nx(
+        dir: &std::path::Path,
+        phantoms: &mut Vec<(String, String, usize)>,
+        declared: &std::collections::HashSet<String>,
+    ) {
+        let rd = match std::fs::read_dir(dir) {
+            Ok(r) => r,
+            Err(_) => return,
+        };
+        for entry in rd.filter_map(|e| e.ok()) {
+            let path = entry.path();
+            if path.is_dir() {
+                walk_nx(&path, phantoms, declared);
+            } else if path.extension().and_then(|e| e.to_str()) == Some("nx") {
+                let content = match std::fs::read_to_string(&path) {
+                    Ok(c) => c,
+                    Err(_) => continue,
+                };
+                let file_str = path.display().to_string();
+                for (lineno, line) in content.lines().enumerate() {
+                    let trimmed = line.trim();
+                    if let Some(rest) = trimmed.strip_prefix("import ") {
+                        let module = rest.split_whitespace().next().unwrap_or("").to_string();
+                        if module.is_empty() {
+                            continue;
+                        }
+                        let is_stdlib = STDLIB_MODULES.iter().any(|s| {
+                            module == *s || module.starts_with(&format!("{}.", s))
+                        });
+                        if is_stdlib {
+                            continue;
+                        }
+                        let pkg_name = module.replace('.', "-");
+                        let pkg_name_short =
+                            module.split('.').next().unwrap_or(&module).to_string();
+                        let is_declared = declared.contains(&pkg_name)
+                            || declared.contains(&pkg_name_short)
+                            || declared.iter().any(|d| {
+                                d == &module
+                                    || d.starts_with(&format!("{}-", pkg_name_short))
+                            });
+                        if !is_declared {
+                            phantoms.push((module, file_str.clone(), lineno + 1));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    walk_nx(&src_dir, &mut phantoms, &declared);
+
+    if phantoms.is_empty() {
+        println!("No phantom dependencies found.");
+        return Ok(());
+    }
+
+    eprintln!("Warning: Phantom dependencies detected:");
+    let mut seen_modules: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut unique_phantoms: Vec<(String, String, usize)> = Vec::new();
+    for (module, file, line) in &phantoms {
+        if seen_modules.insert(module.clone()) {
+            unique_phantoms.push((module.clone(), file.clone(), *line));
+        }
+    }
+
+    for (module, file, line) in &unique_phantoms {
+        eprintln!(
+            "  {} -- imported in {}:{} but not in nixe.toml",
+            module, file, line
+        );
+    }
+
+    if fix {
+        eprintln!();
+        let mut doc: toml_edit::DocumentMut = toml_content
+            .parse()
+            .map_err(|e| anyhow::anyhow!("cannot parse nixe.toml for editing: {e}"))?;
+
+        let deps_table = doc
+            .entry("dependencies")
+            .or_insert(toml_edit::Item::Table(toml_edit::Table::new()));
+
+        let table = deps_table
+            .as_table_mut()
+            .ok_or_else(|| anyhow::anyhow!("[dependencies] is not a table in nixe.toml"))?;
+
+        let mut added = Vec::new();
+        for (module, _file, _line) in &unique_phantoms {
+            let pkg_name = module.replace('.', "-");
+            if !table.contains_key(&pkg_name) {
+                table.insert(&pkg_name, toml_edit::value("*"));
+                added.push(pkg_name);
+            }
+        }
+
+        std::fs::write(&toml_path, doc.to_string())
+            .map_err(|e| anyhow::anyhow!("cannot write nixe.toml: {e}"))?;
+
+        for name in &added {
+            eprintln!("  Added {} = \"*\" to nixe.toml", name);
+        }
+        eprintln!();
+        eprintln!("Run `nixe add <package>` to pin specific versions.");
+    } else {
+        eprintln!();
+        eprintln!("Run `nixe check-deps --fix` to add them to nixe.toml");
+        std::process::exit(exit_codes::DEPENDENCY_ERROR);
     }
 
     Ok(())

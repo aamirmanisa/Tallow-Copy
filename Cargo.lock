@@ -2229,6 +2229,7 @@ dependencies = [
  "quinn",
  "rand 0.9.2",
  "rand_core 0.6.4",
+ "rayon",
  "rcgen",
  "reed-solomon-simd",
  "regex",

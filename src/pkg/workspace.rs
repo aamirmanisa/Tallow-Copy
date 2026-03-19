@@ -171,6 +171,9 @@ pub fn resolve_workspace(
         license: None,
         dependencies: root_deps,
         workspace: None,
+        licenses: None,
+        policy: None,
+        registries: Vec::new(),
     };
 
     resolve_dependencies(&root_manifest, &combined)
