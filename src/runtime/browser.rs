@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::browser::cdp::CdpClient;
 use crate::browser::element::ElementHandle;
 use crate::browser::interaction::ClickOptions;
-use crate::browser::page::{Page, WaitUntil};
+use crate::browser::page::{CookieConsentStrategy, Page, WaitUntil};
 use crate::browser::process::{BrowserConfig, BrowserProcess};
 
 use super::{cstr_to_str, get_runtime, set_last_error, string_to_cstr};
@@ -448,4 +448,869 @@ pub extern "C" fn nixe_array_free(arr: *mut c_void) {
         }
     }
     // Vec is dropped automatically
+}
+
+// ── Page Content ──────────────────────────────────────────────────────────
+
+/// Get the full page HTML content. Caller must free with nixe_free_string().
+/// Returns null on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_page_content(page: *mut c_void) -> *mut c_char {
+    if page.is_null() {
+        set_last_error("page_content: null page handle".to_string());
+        return std::ptr::null_mut();
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    let rt = get_runtime();
+    match rt.block_on(page_ref.evaluate_expression("document.documentElement.outerHTML")) {
+        Ok(val) => string_to_cstr(val.as_str().unwrap_or("")),
+        Err(e) => {
+            set_last_error(format!("page_content: {e}"));
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// Set the page HTML content. Returns 0 on success, -1 on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_page_set_content(page: *mut c_void, html: *const c_char) -> i32 {
+    if page.is_null() {
+        set_last_error("set_content: null page handle".to_string());
+        return -1;
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    let html_str = match unsafe { cstr_to_str(html) } {
+        Some(s) => s,
+        None => {
+            set_last_error("set_content: null or invalid html".to_string());
+            return -1;
+        }
+    };
+    let rt = get_runtime();
+    let escaped = html_str.replace('\\', "\\\\").replace('`', "\\`");
+    match rt.block_on(page_ref.evaluate_expression(&format!(
+        "document.documentElement.innerHTML = `{}`",
+        escaped
+    ))) {
+        Ok(_) => 0,
+        Err(e) => {
+            set_last_error(format!("set_content: {e}"));
+            -1
+        }
+    }
+}
+
+// ── Screenshots ───────────────────────────────────────────────────────────
+
+/// Capture a full-page screenshot as base64-encoded PNG.
+/// Caller must free with nixe_free_string(). Returns null on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_page_screenshot(page: *mut c_void) -> *mut c_char {
+    if page.is_null() {
+        set_last_error("screenshot: null page handle".to_string());
+        return std::ptr::null_mut();
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    let rt = get_runtime();
+    match rt.block_on(crate::browser::visual::capture_screenshot(
+        &page_ref.client,
+        &page_ref.session_id,
+    )) {
+        Ok(png_bytes) => {
+            use base64::Engine;
+            let b64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
+            string_to_cstr(&b64)
+        }
+        Err(e) => {
+            set_last_error(format!("screenshot: {e}"));
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// Generate a PDF of the page as base64-encoded data.
+/// Caller must free with nixe_free_string(). Returns null on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_page_pdf(page: *mut c_void) -> *mut c_char {
+    if page.is_null() {
+        set_last_error("pdf: null page handle".to_string());
+        return std::ptr::null_mut();
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    let rt = get_runtime();
+    let opts = crate::browser::visual::PdfOptions::default();
+    match rt.block_on(crate::browser::visual::print_to_pdf(
+        &page_ref.client,
+        &page_ref.session_id,
+        &opts,
+    )) {
+        Ok(pdf_bytes) => {
+            use base64::Engine;
+            let b64 = base64::engine::general_purpose::STANDARD.encode(&pdf_bytes);
+            string_to_cstr(&b64)
+        }
+        Err(e) => {
+            set_last_error(format!("pdf: {e}"));
+            std::ptr::null_mut()
+        }
+    }
+}
+
+// ── Cookies ───────────────────────────────────────────────────────────────
+
+/// Get all cookies as a JSON array string.
+/// Caller must free with nixe_free_string(). Returns null on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_page_get_cookies(page: *mut c_void) -> *mut c_char {
+    if page.is_null() {
+        set_last_error("get_cookies: null page handle".to_string());
+        return std::ptr::null_mut();
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    let rt = get_runtime();
+    match rt.block_on(crate::browser::session::get_cookies(
+        &page_ref.client,
+        &page_ref.session_id,
+    )) {
+        Ok(cookies) => {
+            let json = serde_json::to_string(&cookies).unwrap_or_else(|_| "[]".to_string());
+            string_to_cstr(&json)
+        }
+        Err(e) => {
+            set_last_error(format!("get_cookies: {e}"));
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// Clear all cookies. Returns 0 on success, -1 on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_page_clear_cookies(page: *mut c_void) -> i32 {
+    if page.is_null() {
+        set_last_error("clear_cookies: null page handle".to_string());
+        return -1;
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    let rt = get_runtime();
+    match rt.block_on(crate::browser::session::clear_cookies(
+        &page_ref.client,
+        &page_ref.session_id,
+    )) {
+        Ok(_) => 0,
+        Err(e) => {
+            set_last_error(format!("clear_cookies: {e}"));
+            -1
+        }
+    }
+}
+
+// ── Emulation ─────────────────────────────────────────────────────────────
+
+/// Set viewport size and device scale factor. Returns 0 on success, -1 on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_page_set_viewport(
+    page: *mut c_void,
+    width: i32,
+    height: i32,
+    scale: f64,
+) -> i32 {
+    if page.is_null() {
+        set_last_error("set_viewport: null page handle".to_string());
+        return -1;
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    let rt = get_runtime();
+    match rt.block_on(crate::browser::emulation::set_viewport(
+        &page_ref.client,
+        &page_ref.session_id,
+        width as u32,
+        height as u32,
+        scale,
+        false,
+    )) {
+        Ok(_) => 0,
+        Err(e) => {
+            set_last_error(format!("set_viewport: {e}"));
+            -1
+        }
+    }
+}
+
+/// Override user-agent string. Returns 0 on success, -1 on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_page_set_user_agent(page: *mut c_void, ua: *const c_char) -> i32 {
+    if page.is_null() {
+        set_last_error("set_user_agent: null page handle".to_string());
+        return -1;
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    let ua_str = match unsafe { cstr_to_str(ua) } {
+        Some(s) => s,
+        None => {
+            set_last_error("set_user_agent: null or invalid user-agent".to_string());
+            return -1;
+        }
+    };
+    let rt = get_runtime();
+    match rt.block_on(crate::browser::emulation::set_user_agent(
+        &page_ref.client,
+        &page_ref.session_id,
+        ua_str,
+        "",   // platform — empty means unset
+        "",   // accept-language — empty means unset
+    )) {
+        Ok(_) => 0,
+        Err(e) => {
+            set_last_error(format!("set_user_agent: {e}"));
+            -1
+        }
+    }
+}
+
+/// Override geolocation coordinates. Returns 0 on success, -1 on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_page_set_geolocation(
+    page: *mut c_void,
+    lat: f64,
+    lon: f64,
+    accuracy: f64,
+) -> i32 {
+    if page.is_null() {
+        set_last_error("set_geolocation: null page handle".to_string());
+        return -1;
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    let rt = get_runtime();
+    match rt.block_on(crate::browser::emulation::set_geolocation(
+        &page_ref.client,
+        &page_ref.session_id,
+        lat,
+        lon,
+        accuracy,
+    )) {
+        Ok(_) => 0,
+        Err(e) => {
+            set_last_error(format!("set_geolocation: {e}"));
+            -1
+        }
+    }
+}
+
+// ── Element Operations ────────────────────────────────────────────────────
+
+/// Get the outer HTML of an element. Caller must free with nixe_free_string().
+/// Returns null on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_element_outer_html(el: *mut c_void) -> *mut c_char {
+    if el.is_null() {
+        set_last_error("outer_html: null element handle".to_string());
+        return std::ptr::null_mut();
+    }
+    let el_ref = unsafe { &*(el as *const ElementHandle) };
+    let rt = get_runtime();
+    match rt.block_on(el_ref.outer_html()) {
+        Ok(html) => string_to_cstr(&html),
+        Err(e) => {
+            set_last_error(format!("outer_html: {e}"));
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// Get the tag name of an element. Caller must free with nixe_free_string().
+/// Returns null on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_element_tag_name(el: *mut c_void) -> *mut c_char {
+    if el.is_null() {
+        set_last_error("tag_name: null element handle".to_string());
+        return std::ptr::null_mut();
+    }
+    let el_ref = unsafe { &*(el as *const ElementHandle) };
+    let rt = get_runtime();
+    match rt.block_on(el_ref.tag_name()) {
+        Ok(name) => string_to_cstr(&name),
+        Err(e) => {
+            set_last_error(format!("tag_name: {e}"));
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// Get the bounding box of an element. Writes to x, y, w, h pointers.
+/// Returns 0 on success, -1 on error or if element is not visible.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_element_bounding_box(
+    el: *mut c_void,
+    x: *mut f64,
+    y: *mut f64,
+    w: *mut f64,
+    h: *mut f64,
+) -> i32 {
+    if el.is_null() || x.is_null() || y.is_null() || w.is_null() || h.is_null() {
+        set_last_error("bounding_box: null argument".to_string());
+        return -1;
+    }
+    let el_ref = unsafe { &*(el as *const ElementHandle) };
+    let rt = get_runtime();
+    match rt.block_on(el_ref.bounding_box()) {
+        Ok(Some(bb)) => {
+            unsafe {
+                *x = bb.x;
+                *y = bb.y;
+                *w = bb.width;
+                *h = bb.height;
+            }
+            0
+        }
+        Ok(None) => {
+            set_last_error("bounding_box: element not visible".to_string());
+            -1
+        }
+        Err(e) => {
+            set_last_error(format!("bounding_box: {e}"));
+            -1
+        }
+    }
+}
+
+/// Focus an element. Returns 0 on success, -1 on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_element_focus(el: *mut c_void) -> i32 {
+    if el.is_null() {
+        set_last_error("focus: null element handle".to_string());
+        return -1;
+    }
+    let el_ref = unsafe { &*(el as *const ElementHandle) };
+    let rt = get_runtime();
+    match rt.block_on(el_ref.focus()) {
+        Ok(_) => 0,
+        Err(e) => {
+            set_last_error(format!("focus: {e}"));
+            -1
+        }
+    }
+}
+
+/// Clear an input element's value. Returns 0 on success, -1 on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_element_clear(el: *mut c_void) -> i32 {
+    if el.is_null() {
+        set_last_error("clear: null element handle".to_string());
+        return -1;
+    }
+    let el_ref = unsafe { &*(el as *const ElementHandle) };
+    let rt = get_runtime();
+    match rt.block_on(el_ref.clear()) {
+        Ok(_) => 0,
+        Err(e) => {
+            set_last_error(format!("clear: {e}"));
+            -1
+        }
+    }
+}
+
+/// Scroll an element into view. Returns 0 on success, -1 on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_element_scroll_into_view(el: *mut c_void) -> i32 {
+    if el.is_null() {
+        set_last_error("scroll_into_view: null element handle".to_string());
+        return -1;
+    }
+    let el_ref = unsafe { &*(el as *const ElementHandle) };
+    let rt = get_runtime();
+    match rt.block_on(el_ref.scroll_into_view()) {
+        Ok(_) => 0,
+        Err(e) => {
+            set_last_error(format!("scroll_into_view: {e}"));
+            -1
+        }
+    }
+}
+
+/// Check if an element is enabled. Returns 1 if enabled, 0 if disabled, -1 on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_element_is_enabled(el: *mut c_void) -> i32 {
+    if el.is_null() {
+        set_last_error("is_enabled: null element handle".to_string());
+        return -1;
+    }
+    let el_ref = unsafe { &*(el as *const ElementHandle) };
+    let rt = get_runtime();
+    match rt.block_on(el_ref.is_enabled()) {
+        Ok(true) => 1,
+        Ok(false) => 0,
+        Err(e) => {
+            set_last_error(format!("is_enabled: {e}"));
+            -1
+        }
+    }
+}
+
+// ── Batch Extraction ──────────────────────────────────────────────────────
+
+/// Extract text from all elements matching a selector. Returns JSON array string.
+/// Caller must free with nixe_free_string(). Returns null on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_page_extract_all_text(
+    page: *mut c_void,
+    selector: *const c_char,
+) -> *mut c_char {
+    if page.is_null() {
+        set_last_error("extract_all_text: null page handle".to_string());
+        return std::ptr::null_mut();
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    let sel = match unsafe { cstr_to_str(selector) } {
+        Some(s) => s,
+        None => {
+            set_last_error("extract_all_text: null or invalid selector".to_string());
+            return std::ptr::null_mut();
+        }
+    };
+    let rt = get_runtime();
+    match rt.block_on(page_ref.extract_all_text(sel)) {
+        Ok(texts) => {
+            let json = serde_json::to_string(&texts).unwrap_or_else(|_| "[]".to_string());
+            string_to_cstr(&json)
+        }
+        Err(e) => {
+            set_last_error(format!("extract_all_text: {e}"));
+            std::ptr::null_mut()
+        }
+    }
+}
+
+// ── JavaScript Evaluation ─────────────────────────────────────────────────
+
+/// Evaluate a JavaScript expression on the page. Returns result as string.
+/// Caller must free with nixe_free_string(). Returns null on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_page_evaluate(
+    page: *mut c_void,
+    expression: *const c_char,
+) -> *mut c_char {
+    if page.is_null() {
+        set_last_error("evaluate: null page handle".to_string());
+        return std::ptr::null_mut();
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    let expr = match unsafe { cstr_to_str(expression) } {
+        Some(s) => s,
+        None => {
+            set_last_error("evaluate: null or invalid expression".to_string());
+            return std::ptr::null_mut();
+        }
+    };
+    let rt = get_runtime();
+    match rt.block_on(page_ref.evaluate_expression(expr)) {
+        Ok(val) => string_to_cstr(&val.to_string()),
+        Err(e) => {
+            set_last_error(format!("evaluate: {e}"));
+            std::ptr::null_mut()
+        }
+    }
+}
+
+// ── Accessibility ─────────────────────────────────────────────────────────
+
+/// Get the accessibility tree as a JSON string.
+/// Caller must free with nixe_free_string(). Returns null on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_page_accessibility_tree(page: *mut c_void) -> *mut c_char {
+    if page.is_null() {
+        set_last_error("accessibility_tree: null page handle".to_string());
+        return std::ptr::null_mut();
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    let rt = get_runtime();
+    match rt.block_on(crate::browser::accessibility::get_accessibility_tree(
+        &page_ref.client,
+        &page_ref.session_id,
+    )) {
+        Ok(tree) => {
+            let json = serde_json::to_string(&tree).unwrap_or_else(|_| "[]".to_string());
+            string_to_cstr(&json)
+        }
+        Err(e) => {
+            set_last_error(format!("accessibility_tree: {e}"));
+            std::ptr::null_mut()
+        }
+    }
+}
+
+// ── CAPTCHA Detection ─────────────────────────────────────────────────────
+
+/// Detect CAPTCHA on the current page. Returns JSON object string or "null" if none.
+/// Caller must free with nixe_free_string(). Returns null ptr on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_page_detect_captcha(page: *mut c_void) -> *mut c_char {
+    if page.is_null() {
+        set_last_error("detect_captcha: null page handle".to_string());
+        return std::ptr::null_mut();
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    let rt = get_runtime();
+    match rt.block_on(crate::browser::captcha::detect_captcha(
+        &page_ref.client,
+        &page_ref.session_id,
+    )) {
+        Ok(Some(info)) => {
+            let json = format!(
+                r#"{{"type":"{}","site_key":{},"selector":"{}"}}"#,
+                info.captcha_type,
+                info.site_key
+                    .as_ref()
+                    .map(|k| format!("\"{}\"", k.replace('"', "\\\"")))
+                    .unwrap_or_else(|| "null".to_string()),
+                info.element_selector.replace('"', "\\\""),
+            );
+            string_to_cstr(&json)
+        }
+        Ok(None) => string_to_cstr("null"),
+        Err(e) => {
+            set_last_error(format!("detect_captcha: {e}"));
+            std::ptr::null_mut()
+        }
+    }
+}
+
+// ── Stealth ───────────────────────────────────────────────────────────────
+
+/// Apply a Chrome/Windows stealth profile to the page. Returns 0 on success, -1 on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_page_apply_stealth(page: *mut c_void) -> i32 {
+    if page.is_null() {
+        set_last_error("apply_stealth: null page handle".to_string());
+        return -1;
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    let rt = get_runtime();
+    let profile = crate::browser::stealth::StealthProfile::chrome_windows();
+    match rt.block_on(page_ref.apply_stealth(&profile)) {
+        Ok(_) => 0,
+        Err(e) => {
+            set_last_error(format!("apply_stealth: {e}"));
+            -1
+        }
+    }
+}
+
+// ── Frames ────────────────────────────────────────────────────────────────
+
+/// Enter an iframe by CSS selector. Returns a new page handle scoped to the iframe.
+/// Returns null on error. Caller must free with nixe_browser_close or let it drop.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_page_enter_iframe(
+    page: *mut c_void,
+    selector: *const c_char,
+) -> *mut c_void {
+    if page.is_null() {
+        set_last_error("enter_iframe: null page handle".to_string());
+        return std::ptr::null_mut();
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    let sel = match unsafe { cstr_to_str(selector) } {
+        Some(s) => s,
+        None => {
+            set_last_error("enter_iframe: null or invalid selector".to_string());
+            return std::ptr::null_mut();
+        }
+    };
+    let rt = get_runtime();
+    match rt.block_on(page_ref.enter_iframe(sel)) {
+        Ok(iframe_page) => Box::into_raw(Box::new(iframe_page)) as *mut c_void,
+        Err(e) => {
+            set_last_error(format!("enter_iframe: {e}"));
+            std::ptr::null_mut()
+        }
+    }
+}
+
+// ── Resource Blocking ─────────────────────────────────────────────────────
+
+/// Block non-essential resources (images, fonts, media). Returns 0 on success, -1 on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_page_block_resources(page: *mut c_void) -> i32 {
+    if page.is_null() {
+        set_last_error("block_resources: null page handle".to_string());
+        return -1;
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    let rt = get_runtime();
+    match rt.block_on(page_ref.block_non_essential()) {
+        Ok(_) => 0,
+        Err(e) => {
+            set_last_error(format!("block_resources: {e}"));
+            -1
+        }
+    }
+}
+
+// ── Cookie Consent ────────────────────────────────────────────────────────
+
+/// Handle a cookie consent banner.
+/// `strategy`: 0 = reject non-essential, 1 = accept all, 2 = dismiss.
+/// Returns 1 if banner found and handled, 0 if no banner found, -1 on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_page_handle_cookie_consent(page: *mut c_void, strategy: i32) -> i32 {
+    if page.is_null() {
+        set_last_error("handle_cookie_consent: null page handle".to_string());
+        return -1;
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    let strat = match strategy {
+        0 => CookieConsentStrategy::RejectNonEssential,
+        1 => CookieConsentStrategy::AcceptAll,
+        _ => CookieConsentStrategy::Dismiss,
+    };
+    let rt = get_runtime();
+    match rt.block_on(page_ref.handle_cookie_consent(strat)) {
+        Ok(true) => 1,
+        Ok(false) => 0,
+        Err(e) => {
+            set_last_error(format!("handle_cookie_consent: {e}"));
+            -1
+        }
+    }
+}
+
+// ── Wait Stable ───────────────────────────────────────────────────────────
+
+/// Wait for the page to become stable (no DOM mutations).
+/// `timeout_ms`: max time to wait. `quiesce_ms`: quiet period before declaring stable.
+/// Returns 0 on success, -1 on timeout/error.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_page_wait_stable(
+    page: *mut c_void,
+    timeout_ms: u64,
+    quiesce_ms: u64,
+) -> i32 {
+    if page.is_null() {
+        set_last_error("wait_stable: null page handle".to_string());
+        return -1;
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    let rt = get_runtime();
+    match rt.block_on(page_ref.wait_for_stable(
+        std::time::Duration::from_millis(timeout_ms),
+        quiesce_ms,
+    )) {
+        Ok(_) => 0,
+        Err(e) => {
+            set_last_error(format!("wait_stable: {e}"));
+            -1
+        }
+    }
+}
+
+// ── Pagination Detection ──────────────────────────────────────────────────
+
+/// Detect pagination on the current page. Returns JSON object or "null".
+/// Caller must free with nixe_free_string(). Returns null ptr on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_page_detect_pagination(page: *mut c_void) -> *mut c_char {
+    if page.is_null() {
+        set_last_error("detect_pagination: null page handle".to_string());
+        return std::ptr::null_mut();
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    let rt = get_runtime();
+    match rt.block_on(page_ref.detect_pagination()) {
+        Ok(Some(info)) => {
+            let json = format!(
+                r#"{{"strategy":"{}","next_url":{},"total_links":{}}}"#,
+                info.strategy.replace('"', "\\\""),
+                info.next_url
+                    .as_ref()
+                    .map(|u| format!("\"{}\"", u.replace('"', "\\\"")))
+                    .unwrap_or_else(|| "null".to_string()),
+                info.total_links,
+            );
+            string_to_cstr(&json)
+        }
+        Ok(None) => string_to_cstr("null"),
+        Err(e) => {
+            set_last_error(format!("detect_pagination: {e}"));
+            std::ptr::null_mut()
+        }
+    }
+}
+
+// ── Page Close ────────────────────────────────────────────────────────────
+
+/// Free a page handle. Safe to call with null.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_page_free(page: *mut c_void) {
+    if !page.is_null() {
+        unsafe {
+            drop(Box::from_raw(page as *mut Page));
+        }
+    }
+}
+
+// ── Tests ─────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_page_content_null_page() {
+        let result = nixe_page_content(std::ptr::null_mut());
+        assert!(result.is_null());
+    }
+
+    #[test]
+    fn test_page_set_content_null_page() {
+        let html = std::ffi::CString::new("<p>test</p>").unwrap();
+        assert_eq!(nixe_page_set_content(std::ptr::null_mut(), html.as_ptr()), -1);
+    }
+
+    #[test]
+    fn test_screenshot_null_page() {
+        let result = nixe_page_screenshot(std::ptr::null_mut());
+        assert!(result.is_null());
+    }
+
+    #[test]
+    fn test_pdf_null_page() {
+        let result = nixe_page_pdf(std::ptr::null_mut());
+        assert!(result.is_null());
+    }
+
+    #[test]
+    fn test_get_cookies_null_page() {
+        let result = nixe_page_get_cookies(std::ptr::null_mut());
+        assert!(result.is_null());
+    }
+
+    #[test]
+    fn test_clear_cookies_null_page() {
+        assert_eq!(nixe_page_clear_cookies(std::ptr::null_mut()), -1);
+    }
+
+    #[test]
+    fn test_set_viewport_null_page() {
+        assert_eq!(nixe_page_set_viewport(std::ptr::null_mut(), 1920, 1080, 1.0), -1);
+    }
+
+    #[test]
+    fn test_set_user_agent_null_page() {
+        let ua = std::ffi::CString::new("Mozilla/5.0").unwrap();
+        assert_eq!(nixe_page_set_user_agent(std::ptr::null_mut(), ua.as_ptr()), -1);
+    }
+
+    #[test]
+    fn test_set_geolocation_null_page() {
+        assert_eq!(nixe_page_set_geolocation(std::ptr::null_mut(), 40.7, -74.0, 10.0), -1);
+    }
+
+    #[test]
+    fn test_element_outer_html_null() {
+        let result = nixe_element_outer_html(std::ptr::null_mut());
+        assert!(result.is_null());
+    }
+
+    #[test]
+    fn test_element_tag_name_null() {
+        let result = nixe_element_tag_name(std::ptr::null_mut());
+        assert!(result.is_null());
+    }
+
+    #[test]
+    fn test_element_bounding_box_null() {
+        let mut x = 0.0f64;
+        let mut y = 0.0f64;
+        let mut w = 0.0f64;
+        let mut h = 0.0f64;
+        assert_eq!(
+            nixe_element_bounding_box(std::ptr::null_mut(), &mut x, &mut y, &mut w, &mut h),
+            -1
+        );
+    }
+
+    #[test]
+    fn test_element_focus_null() {
+        assert_eq!(nixe_element_focus(std::ptr::null_mut()), -1);
+    }
+
+    #[test]
+    fn test_element_clear_null() {
+        assert_eq!(nixe_element_clear(std::ptr::null_mut()), -1);
+    }
+
+    #[test]
+    fn test_element_scroll_into_view_null() {
+        assert_eq!(nixe_element_scroll_into_view(std::ptr::null_mut()), -1);
+    }
+
+    #[test]
+    fn test_element_is_enabled_null() {
+        assert_eq!(nixe_element_is_enabled(std::ptr::null_mut()), -1);
+    }
+
+    #[test]
+    fn test_page_extract_all_text_null_page() {
+        let sel = std::ffi::CString::new("p").unwrap();
+        let result = nixe_page_extract_all_text(std::ptr::null_mut(), sel.as_ptr());
+        assert!(result.is_null());
+    }
+
+    #[test]
+    fn test_page_evaluate_null_page() {
+        let expr = std::ffi::CString::new("1+1").unwrap();
+        let result = nixe_page_evaluate(std::ptr::null_mut(), expr.as_ptr());
+        assert!(result.is_null());
+    }
+
+    #[test]
+    fn test_page_accessibility_tree_null() {
+        let result = nixe_page_accessibility_tree(std::ptr::null_mut());
+        assert!(result.is_null());
+    }
+
+    #[test]
+    fn test_page_detect_captcha_null() {
+        let result = nixe_page_detect_captcha(std::ptr::null_mut());
+        assert!(result.is_null());
+    }
+
+    #[test]
+    fn test_page_apply_stealth_null() {
+        assert_eq!(nixe_page_apply_stealth(std::ptr::null_mut()), -1);
+    }
+
+    #[test]
+    fn test_page_enter_iframe_null() {
+        let sel = std::ffi::CString::new("iframe").unwrap();
+        let result = nixe_page_enter_iframe(std::ptr::null_mut(), sel.as_ptr());
+        assert!(result.is_null());
+    }
+
+    #[test]
+    fn test_page_block_resources_null() {
+        assert_eq!(nixe_page_block_resources(std::ptr::null_mut()), -1);
+    }
+
+    #[test]
+    fn test_page_handle_cookie_consent_null() {
+        assert_eq!(nixe_page_handle_cookie_consent(std::ptr::null_mut(), 0), -1);
+    }
+
+    #[test]
+    fn test_page_wait_stable_null() {
+        assert_eq!(nixe_page_wait_stable(std::ptr::null_mut(), 5000, 500), -1);
+    }
+
+    #[test]
+    fn test_page_detect_pagination_null() {
+        let result = nixe_page_detect_pagination(std::ptr::null_mut());
+        assert!(result.is_null());
+    }
+
+    #[test]
+    fn test_page_free_null() {
+        // Should not panic or crash
+        nixe_page_free(std::ptr::null_mut());
+    }
 }

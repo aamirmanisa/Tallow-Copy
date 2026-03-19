@@ -868,6 +868,49 @@ void nixe_async_runtime_shutdown(void) {}
         ir.push_str("declare ptr @nixe_delta_scan(ptr)\n");
         ir.push('\n');
 
+        // Browser extended FFI declarations
+        ir.push_str("; Browser extended FFI\n");
+        ir.push_str("declare ptr @nixe_page_content(ptr)\n");
+        ir.push_str("declare i32 @nixe_page_set_content(ptr, ptr)\n");
+        ir.push_str("declare ptr @nixe_page_screenshot(ptr)\n");
+        ir.push_str("declare ptr @nixe_page_pdf(ptr)\n");
+        ir.push_str("declare ptr @nixe_page_get_cookies(ptr)\n");
+        ir.push_str("declare i32 @nixe_page_clear_cookies(ptr)\n");
+        ir.push_str("declare i32 @nixe_page_set_viewport(ptr, i32, i32, double)\n");
+        ir.push_str("declare i32 @nixe_page_set_user_agent(ptr, ptr)\n");
+        ir.push_str("declare i32 @nixe_page_set_geolocation(ptr, double, double, double)\n");
+        ir.push_str("declare ptr @nixe_element_outer_html(ptr)\n");
+        ir.push_str("declare ptr @nixe_element_tag_name(ptr)\n");
+        ir.push_str("declare i32 @nixe_element_bounding_box(ptr, ptr, ptr, ptr, ptr)\n");
+        ir.push_str("declare i32 @nixe_element_focus(ptr)\n");
+        ir.push_str("declare i32 @nixe_element_clear(ptr)\n");
+        ir.push_str("declare i32 @nixe_element_scroll_into_view(ptr)\n");
+        ir.push_str("declare i32 @nixe_element_is_enabled(ptr)\n");
+        ir.push_str("declare ptr @nixe_page_extract_all_text(ptr, ptr)\n");
+        ir.push_str("declare ptr @nixe_page_evaluate(ptr, ptr)\n");
+        ir.push_str("declare ptr @nixe_page_accessibility_tree(ptr)\n");
+        ir.push_str("declare ptr @nixe_page_detect_captcha(ptr)\n");
+        ir.push_str("declare i32 @nixe_page_apply_stealth(ptr)\n");
+        ir.push_str("declare ptr @nixe_page_enter_iframe(ptr, ptr)\n");
+        ir.push_str("declare i32 @nixe_page_block_resources(ptr)\n");
+        ir.push_str("declare i32 @nixe_page_handle_cookie_consent(ptr, i32)\n");
+        ir.push_str("declare i32 @nixe_page_wait_stable(ptr, i64, i64)\n");
+        ir.push_str("declare ptr @nixe_page_detect_pagination(ptr)\n");
+        ir.push_str("declare void @nixe_page_free(ptr)\n");
+        ir.push('\n');
+
+        // Enterprise FFI declarations
+        ir.push_str("; Enterprise FFI\n");
+        ir.push_str("declare ptr @nixe_pii_scan(ptr)\n");
+        ir.push_str("declare ptr @nixe_pii_redact(ptr)\n");
+        ir.push_str("declare i64 @nixe_content_fingerprint(ptr)\n");
+        ir.push_str("declare double @nixe_content_similarity(i64, i64)\n");
+        ir.push_str("declare ptr @nixe_html_extract_text(ptr, ptr)\n");
+        ir.push_str("declare ptr @nixe_html_extract_links(ptr)\n");
+        ir.push_str("declare i32 @nixe_audit_log(ptr, ptr)\n");
+        ir.push_str("declare ptr @nixe_audit_export()\n");
+        ir.push('\n');
+
         // Async runtime FFI declarations (only if program uses async)
         if self.has_async {
             ir.push_str("; Async runtime FFI\n");
@@ -16356,6 +16399,43 @@ mod tests {
         assert!(ir.contains("declare i32 @nixe_decrypt_file(ptr, ptr, ptr)"), "should declare nixe_decrypt_file");
         assert!(ir.contains("declare i64 @nixe_copy_file(ptr, ptr)"), "should declare nixe_copy_file");
         assert!(ir.contains("declare ptr @nixe_delta_scan(ptr)"), "should declare nixe_delta_scan");
+        // Browser extended FFI declarations
+        assert!(ir.contains("declare ptr @nixe_page_content(ptr)"), "should declare nixe_page_content");
+        assert!(ir.contains("declare i32 @nixe_page_set_content(ptr, ptr)"), "should declare nixe_page_set_content");
+        assert!(ir.contains("declare ptr @nixe_page_screenshot(ptr)"), "should declare nixe_page_screenshot");
+        assert!(ir.contains("declare ptr @nixe_page_pdf(ptr)"), "should declare nixe_page_pdf");
+        assert!(ir.contains("declare ptr @nixe_page_get_cookies(ptr)"), "should declare nixe_page_get_cookies");
+        assert!(ir.contains("declare i32 @nixe_page_clear_cookies(ptr)"), "should declare nixe_page_clear_cookies");
+        assert!(ir.contains("declare i32 @nixe_page_set_viewport(ptr, i32, i32, double)"), "should declare nixe_page_set_viewport");
+        assert!(ir.contains("declare i32 @nixe_page_set_user_agent(ptr, ptr)"), "should declare nixe_page_set_user_agent");
+        assert!(ir.contains("declare i32 @nixe_page_set_geolocation(ptr, double, double, double)"), "should declare nixe_page_set_geolocation");
+        assert!(ir.contains("declare ptr @nixe_element_outer_html(ptr)"), "should declare nixe_element_outer_html");
+        assert!(ir.contains("declare ptr @nixe_element_tag_name(ptr)"), "should declare nixe_element_tag_name");
+        assert!(ir.contains("declare i32 @nixe_element_bounding_box(ptr, ptr, ptr, ptr, ptr)"), "should declare nixe_element_bounding_box");
+        assert!(ir.contains("declare i32 @nixe_element_focus(ptr)"), "should declare nixe_element_focus");
+        assert!(ir.contains("declare i32 @nixe_element_clear(ptr)"), "should declare nixe_element_clear");
+        assert!(ir.contains("declare i32 @nixe_element_scroll_into_view(ptr)"), "should declare nixe_element_scroll_into_view");
+        assert!(ir.contains("declare i32 @nixe_element_is_enabled(ptr)"), "should declare nixe_element_is_enabled");
+        assert!(ir.contains("declare ptr @nixe_page_extract_all_text(ptr, ptr)"), "should declare nixe_page_extract_all_text");
+        assert!(ir.contains("declare ptr @nixe_page_evaluate(ptr, ptr)"), "should declare nixe_page_evaluate");
+        assert!(ir.contains("declare ptr @nixe_page_accessibility_tree(ptr)"), "should declare nixe_page_accessibility_tree");
+        assert!(ir.contains("declare ptr @nixe_page_detect_captcha(ptr)"), "should declare nixe_page_detect_captcha");
+        assert!(ir.contains("declare i32 @nixe_page_apply_stealth(ptr)"), "should declare nixe_page_apply_stealth");
+        assert!(ir.contains("declare ptr @nixe_page_enter_iframe(ptr, ptr)"), "should declare nixe_page_enter_iframe");
+        assert!(ir.contains("declare i32 @nixe_page_block_resources(ptr)"), "should declare nixe_page_block_resources");
+        assert!(ir.contains("declare i32 @nixe_page_handle_cookie_consent(ptr, i32)"), "should declare nixe_page_handle_cookie_consent");
+        assert!(ir.contains("declare i32 @nixe_page_wait_stable(ptr, i64, i64)"), "should declare nixe_page_wait_stable");
+        assert!(ir.contains("declare ptr @nixe_page_detect_pagination(ptr)"), "should declare nixe_page_detect_pagination");
+        assert!(ir.contains("declare void @nixe_page_free(ptr)"), "should declare nixe_page_free");
+        // Enterprise FFI declarations
+        assert!(ir.contains("declare ptr @nixe_pii_scan(ptr)"), "should declare nixe_pii_scan");
+        assert!(ir.contains("declare ptr @nixe_pii_redact(ptr)"), "should declare nixe_pii_redact");
+        assert!(ir.contains("declare i64 @nixe_content_fingerprint(ptr)"), "should declare nixe_content_fingerprint");
+        assert!(ir.contains("declare double @nixe_content_similarity(i64, i64)"), "should declare nixe_content_similarity");
+        assert!(ir.contains("declare ptr @nixe_html_extract_text(ptr, ptr)"), "should declare nixe_html_extract_text");
+        assert!(ir.contains("declare ptr @nixe_html_extract_links(ptr)"), "should declare nixe_html_extract_links");
+        assert!(ir.contains("declare i32 @nixe_audit_log(ptr, ptr)"), "should declare nixe_audit_log");
+        assert!(ir.contains("declare ptr @nixe_audit_export()"), "should declare nixe_audit_export");
     }
 
     #[test]

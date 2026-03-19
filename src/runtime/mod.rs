@@ -14,6 +14,7 @@ use std::sync::OnceLock;
 
 pub mod browser;
 pub mod crypto_ffi;
+pub mod enterprise_ffi;
 pub mod fetch;
 pub mod transfer_ffi;
 
