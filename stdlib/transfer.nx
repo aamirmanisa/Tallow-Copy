@@ -1307,3 +1307,166 @@ fn AvScanner.scan(path: String) -> AvScanResult {
 fn AvScanner.yara(path: String, rules_path: String = "rules.yar") -> YaraScanResult {
     // native: shells out to yara, returns warning if unavailable
 }
+
+// ══════════════════════════════════════════════════════════════════
+// Phase 63: Encrypted Chat System
+// ══════════════════════════════════════════════════════════════════
+
+// ── Chat Message ──
+
+struct ChatMessage {
+    from: String,
+    text: String,
+    encrypted: String,
+    timestamp: String,
+    session_id: String,
+}
+
+// ── Chat Session ──
+
+struct ChatSession {
+    session_id: String,
+    username: String,
+    code: String,
+    port: i64,
+    encrypted: bool,
+    algo: String,
+    messages: []ChatMessage,
+    participants: []String,
+}
+
+/// Create a new 1-to-1 encrypted chat session.
+fn Chat.create(username: String, code: String = "") -> ChatSession {
+    // native: creates AES-256-GCM encrypted session with BLAKE3-derived key
+}
+
+/// Send an encrypted message within a chat session.
+fn Chat.send(session: ChatSession, message: String) -> ChatSession {
+    // native: encrypts message with per-session AES-256-GCM key
+}
+
+/// Decrypt a received chat message.
+fn Chat.decrypt(encrypted: String, session_id: String) -> String {
+    // native: AES-256-GCM decrypt with session-derived key
+}
+
+/// Get chat history as formatted strings.
+fn Chat.history(session: ChatSession) -> []String {
+    // native: returns "[timestamp] user: message" formatted lines
+}
+
+// ── Group Chat Message ──
+
+struct GroupMessage {
+    from: String,
+    text: String,
+    encrypted: String,
+    timestamp: String,
+    group_id: String,
+}
+
+// ── Group Chat ──
+
+struct GroupChatSession {
+    group_id: String,
+    name: String,
+    code: String,
+    port: i64,
+    creator: String,
+    members: []String,
+    messages: []GroupMessage,
+    encrypted: bool,
+    max_members: i64,
+}
+
+/// Create a new group chat.
+fn GroupChat.create(name: String, creator: String, code: String = "") -> GroupChatSession {
+    // native: creates group with AES-256-GCM, creator as first member
+}
+
+/// Add a member to a group chat.
+fn GroupChat.add_member(group: GroupChatSession, member: String) -> GroupChatSession {
+    // native: adds member (no duplicates)
+}
+
+/// Remove a member from a group chat.
+fn GroupChat.remove_member(group: GroupChatSession, member: String) -> GroupChatSession {
+    // native: removes member
+}
+
+/// Send an encrypted message to a group chat.
+fn GroupChat.send(group: GroupChatSession, sender: String, message: String) -> GroupChatSession {
+    // native: encrypts with group-derived AES-256-GCM key
+}
+
+/// Get group chat history as formatted strings.
+fn GroupChat.history(group: GroupChatSession) -> []String {
+    // native: returns "[timestamp] user: message" formatted lines
+}
+
+// ── Proxy Config ──
+
+struct ProxyConfig {
+    url: String,
+    protocol: String,
+    address: String,
+    active: bool,
+    tor: bool,
+}
+
+/// Create a proxy configuration.
+fn ProxyConfig.create(url: String) -> ProxyConfig {
+    // native: parses socks5://, socks4://, http:// URLs
+}
+
+// ── QR Code Display ──
+
+/// Generate ASCII art QR-style display for a code phrase.
+fn QrCode.generate(data: String) -> String {
+    // native: generates box-drawing art with BLAKE3-derived visual pattern
+}
+
+// ══════════════════════════════════════════════════════════════════
+// Text Transfer — send text without a file
+// ══════════════════════════════════════════════════════════════════
+
+struct TextTransfer {
+    text: String,
+    size: i64,
+    hash: String,
+    type: String,
+}
+
+/// Send a text string (no file needed), returns BLAKE3-hashed transfer manifest.
+fn TextTransfer.send(text: String) -> TextTransfer {
+    // native: BLAKE3 hash, size, type="text"
+}
+
+// ══════════════════════════════════════════════════════════════════
+// STUN — NAT traversal and hole punching
+// ══════════════════════════════════════════════════════════════════
+
+struct StunResult {
+    local_ip: String,
+    public_ip: String,
+    nat_type: String,
+    port: i64,
+    reachable: bool,
+}
+
+struct HolePunchResult {
+    peer: String,
+    local_addr: String,
+    punch_sent: bool,
+    protocol: String,
+}
+
+/// Discover local and public IP addresses (STUN-like UDP probing).
+fn Stun.discover() -> StunResult {
+    // native: UDP socket bind + connect to 8.8.8.8:80 to find local IP
+}
+
+/// Attempt UDP hole punch to a peer (sends NIXE-PUNCH packet).
+fn Stun.hole_punch(peer_ip: String, peer_port: i64 = 6881, local_port: i64 = 0) -> HolePunchResult {
+    // native: UDP socket bind, send punch packet to peer
+}

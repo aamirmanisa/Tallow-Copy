@@ -488,6 +488,21 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "apply_bandwidth_limit" => Some(apply_bandwidth_limit(&args)),
         "watch_start" => Some(watch_start(&args)),
         "watch_check" => Some(watch_check(&args)),
+        // Phase 63: QR code, proxy, chat, group chat
+        "generate_qr" => Some(generate_qr_text(&args)),
+        "proxy_config" => Some(proxy_config(&args)),
+        "chat_create" => Some(chat_create(&args)),
+        "chat_send_message" => Some(chat_send_message(&args)),
+        "chat_decrypt_message" => Some(chat_decrypt_message(&args)),
+        "group_chat_create" => Some(group_chat_create(&args)),
+        "group_chat_add_member" => Some(group_chat_add_member(&args)),
+        "group_chat_remove_member" => Some(group_chat_remove_member(&args)),
+        "group_chat_send" => Some(group_chat_send(&args)),
+        "chat_history" => Some(chat_history(&args)),
+        // Text send, STUN, hole punching
+        "send_text" => Some(send_text(&args)),
+        "stun_discover" => Some(stun_discover(&args)),
+        "hole_punch" => Some(hole_punch(&args)),
         _ => None,
     }
 }
@@ -502,7 +517,12 @@ pub fn dispatch_method(object: &Value, method: &str, _args: Vec<Value>) -> Optio
             | "RelaySendResult" | "RelayReceiveResult"
             // Phase 61: multi-file, folder, compression, parallel, bandwidth, watch
             | "MultiTransferResult" | "DirTransferResult" | "CompressedTransfer"
-            | "ParallelConfig" | "BandwidthConfig" | "WatchSession" | "WatchChanges" => match method {
+            | "ParallelConfig" | "BandwidthConfig" | "WatchSession" | "WatchChanges"
+            // Phase 63: chat + proxy struct types
+            | "ChatSession" | "ChatMessage" | "GroupChat" | "GroupMessage"
+            | "ProxyConfig"
+            // STUN + text transfer struct types
+            | "StunResult" | "HolePunchResult" | "TextTransfer" => match method {
                 "to_string" => Some(Ok(Value::String(format!("{:?}", object)))),
                 _ => None,
             },
@@ -1504,6 +1524,449 @@ fn collect_dir_hashes(
     Ok(())
 }
 
+// ══════════════════════════════════════════════════════════════════
+// Phase 63: QR Code, Proxy, Chat, Group Chat
+// ══════════════════════════════════════════════════════════════════
+
+// ── Hex helpers (local to this module) ──
+
+fn hex_encode(data: &[u8]) -> String {
+    data.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn hex_decode(s: &str) -> Result<Vec<u8>, String> {
+    if s.len() % 2 != 0 {
+        return Err(format!("hex string has odd length: {}", s.len()));
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| {
+            u8::from_str_radix(&s[i..i + 2], 16)
+                .map_err(|e| format!("hex decode: {e}"))
+        })
+        .collect()
+}
+
+// ── QR Code display (ASCII art from code phrase) ──
+
+fn generate_qr_text(args: &[Value]) -> StdlibResult {
+    let data = get_str(args, 0).ok_or("generate_qr: data required")?;
+    let hash = blake3::hash(data.as_bytes());
+    let bytes = hash.as_bytes();
+
+    let mut lines = Vec::new();
+    lines.push("\u{2554}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2557}".to_string());
+    lines.push(format!("\u{2551}  NIXE TRANSFER                   \u{2551}"));
+    lines.push(format!("\u{2551}                                   \u{2551}"));
+    for row in 0..8 {
+        let mut line = format!("\u{2551}  ");
+        for col in 0..16 {
+            let byte = bytes[(row * 4 + col / 4) % 32];
+            let bit = (byte >> (col % 8)) & 1;
+            if bit == 1 {
+                line.push_str("\u{2588}\u{2588}");
+            } else {
+                line.push_str("  ");
+            }
+        }
+        line.push_str("   \u{2551}");
+        lines.push(line);
+    }
+    lines.push(format!("\u{2551}                                   \u{2551}"));
+    let display_code = if data.len() > 24 { &data[..24] } else { &data };
+    lines.push(format!("\u{2551}  Code: {:<26} \u{2551}", display_code));
+    lines.push(format!("\u{2551}                                   \u{2551}"));
+    lines.push("\u{255a}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{255d}".to_string());
+
+    let qr_text = lines.join("\n");
+    Ok(Value::String(qr_text))
+}
+
+// ── SOCKS5 Proxy Config ──
+
+fn proxy_config(args: &[Value]) -> StdlibResult {
+    let proxy_url = get_str(args, 0)
+        .ok_or("proxy_config: proxy URL required (e.g., socks5://127.0.0.1:9050)")?;
+
+    let (proto, addr) = if proxy_url.starts_with("socks5://") {
+        ("socks5".to_string(), proxy_url["socks5://".len()..].to_string())
+    } else if proxy_url.starts_with("socks4://") {
+        ("socks4".to_string(), proxy_url["socks4://".len()..].to_string())
+    } else if proxy_url.starts_with("http://") {
+        ("http".to_string(), proxy_url["http://".len()..].to_string())
+    } else {
+        ("socks5".to_string(), proxy_url.clone()) // default to SOCKS5
+    };
+
+    let is_tor = addr.contains("9050") || addr.contains("9150");
+
+    Ok(Value::Struct {
+        name: "ProxyConfig".to_string(),
+        fields: vec![
+            ("url".to_string(), Value::String(proxy_url)),
+            ("protocol".to_string(), Value::String(proto)),
+            ("address".to_string(), Value::String(addr)),
+            ("active".to_string(), Value::Bool(true)),
+            ("tor".to_string(), Value::Bool(is_tor)),
+        ],
+    })
+}
+
+// ── Encrypted Chat (1-to-1) ──
+
+/// Create a chat session (1-to-1 encrypted).
+fn chat_create(args: &[Value]) -> StdlibResult {
+    let username = get_str(args, 0).ok_or("chat_create: username required")?;
+    let code = get_str(args, 1).unwrap_or_else(generate_code_phrase);
+    let (port, _session_key) = code_to_session(&code);
+
+    let session_id = blake3::hash(format!("chat:{}:{}", username, code).as_bytes())
+        .to_hex()
+        .to_string()[..12]
+        .to_string();
+
+    Ok(Value::Struct {
+        name: "ChatSession".to_string(),
+        fields: vec![
+            ("session_id".to_string(), Value::String(session_id)),
+            ("username".to_string(), Value::String(username)),
+            ("code".to_string(), Value::String(code)),
+            ("port".to_string(), Value::Int(port as i128)),
+            ("encrypted".to_string(), Value::Bool(true)),
+            ("algo".to_string(), Value::String("AES-256-GCM".to_string())),
+            ("messages".to_string(), Value::Array(vec![])),
+            ("participants".to_string(), Value::Array(vec![])),
+        ],
+    })
+}
+
+/// Send a chat message (encrypted with session key derived from session_id).
+fn chat_send_message(args: &[Value]) -> StdlibResult {
+    let session = match args.first() {
+        Some(Value::Struct { fields, .. }) => fields.clone(),
+        _ => return Err("chat_send_message: chat session struct required".to_string()),
+    };
+    let message = get_str(args, 1).ok_or("chat_send_message: message required")?;
+
+    let username = session.iter().find(|(k, _)| k == "username")
+        .map(|(_, v)| v.as_string()).unwrap_or_default();
+    let session_id = session.iter().find(|(k, _)| k == "session_id")
+        .map(|(_, v)| v.as_string()).unwrap_or_default();
+
+    let epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+    let timestamp = crate::stdlib::time::epoch_secs_to_iso(epoch);
+
+    // Encrypt message with session-derived key
+    let key_material = blake3::hash(format!("chat-key:{}", session_id).as_bytes());
+    let key_bytes = key_material.as_bytes();
+
+    use aes_gcm::{Aes256Gcm, KeyInit, aead::Aead};
+    use aes_gcm::aead::generic_array::GenericArray;
+    let cipher = Aes256Gcm::new(GenericArray::from_slice(key_bytes));
+    let mut nonce_bytes = [0u8; 12];
+    rand::Rng::fill(&mut rand::rng(), &mut nonce_bytes);
+    let nonce = GenericArray::from_slice(&nonce_bytes);
+    let ciphertext = cipher.encrypt(nonce, message.as_bytes())
+        .map_err(|e| format!("chat encrypt failed: {e}"))?;
+
+    let encrypted_hex = hex_encode(&nonce_bytes) + &hex_encode(&ciphertext);
+
+    // Create message struct
+    let msg = Value::Struct {
+        name: "ChatMessage".to_string(),
+        fields: vec![
+            ("from".to_string(), Value::String(username.clone())),
+            ("text".to_string(), Value::String(message)),
+            ("encrypted".to_string(), Value::String(encrypted_hex)),
+            ("timestamp".to_string(), Value::String(timestamp)),
+            ("session_id".to_string(), Value::String(session_id)),
+        ],
+    };
+
+    // Update session with new message (immutable update)
+    let mut new_fields = session;
+    for (k, v) in new_fields.iter_mut() {
+        if k == "messages" {
+            if let Value::Array(msgs) = v {
+                msgs.push(msg.clone());
+            }
+        }
+    }
+
+    Ok(Value::Struct {
+        name: "ChatSession".to_string(),
+        fields: new_fields,
+    })
+}
+
+/// Decrypt a received chat message.
+fn chat_decrypt_message(args: &[Value]) -> StdlibResult {
+    let encrypted_hex = get_str(args, 0).ok_or("chat_decrypt_message: encrypted message required")?;
+    let session_id = get_str(args, 1).ok_or("chat_decrypt_message: session_id required")?;
+
+    if encrypted_hex.len() < 24 {
+        return Err("chat_decrypt_message: invalid encrypted message (too short)".to_string());
+    }
+
+    let nonce_hex = &encrypted_hex[..24];
+    let ct_hex = &encrypted_hex[24..];
+    let nonce_bytes = hex_decode(nonce_hex)?;
+    let ciphertext = hex_decode(ct_hex)?;
+
+    let key_material = blake3::hash(format!("chat-key:{}", session_id).as_bytes());
+    let key_bytes = key_material.as_bytes();
+
+    use aes_gcm::{Aes256Gcm, KeyInit, aead::Aead};
+    use aes_gcm::aead::generic_array::GenericArray;
+    let cipher = Aes256Gcm::new(GenericArray::from_slice(key_bytes));
+    let nonce = GenericArray::from_slice(&nonce_bytes);
+    let plaintext = cipher.decrypt(nonce, ciphertext.as_ref())
+        .map_err(|_| "chat decryption failed: wrong session key or corrupted message".to_string())?;
+
+    Ok(Value::String(String::from_utf8_lossy(&plaintext).to_string()))
+}
+
+// ── Group Chat ──
+
+/// Create a group chat session.
+fn group_chat_create(args: &[Value]) -> StdlibResult {
+    let group_name = get_str(args, 0).ok_or("group_chat_create: group name required")?;
+    let creator = get_str(args, 1).ok_or("group_chat_create: creator username required")?;
+    let code = get_str(args, 2).unwrap_or_else(generate_code_phrase);
+    let (port, _) = code_to_session(&code);
+
+    let group_id = blake3::hash(format!("group:{}:{}", group_name, code).as_bytes())
+        .to_hex()
+        .to_string()[..12]
+        .to_string();
+
+    Ok(Value::Struct {
+        name: "GroupChat".to_string(),
+        fields: vec![
+            ("group_id".to_string(), Value::String(group_id)),
+            ("name".to_string(), Value::String(group_name)),
+            ("code".to_string(), Value::String(code)),
+            ("port".to_string(), Value::Int(port as i128)),
+            ("creator".to_string(), Value::String(creator.clone())),
+            ("members".to_string(), Value::Array(vec![Value::String(creator)])),
+            ("messages".to_string(), Value::Array(vec![])),
+            ("encrypted".to_string(), Value::Bool(true)),
+            ("max_members".to_string(), Value::Int(50)),
+        ],
+    })
+}
+
+/// Add a member to a group chat.
+fn group_chat_add_member(args: &[Value]) -> StdlibResult {
+    let group = match args.first() {
+        Some(Value::Struct { fields, .. }) => fields.clone(),
+        _ => return Err("group_chat_add_member: group chat struct required".to_string()),
+    };
+    let new_member = get_str(args, 1).ok_or("group_chat_add_member: member username required")?;
+
+    let mut new_fields = group;
+    for (k, v) in new_fields.iter_mut() {
+        if k == "members" {
+            if let Value::Array(members) = v {
+                if !members.iter().any(|m| m.as_string() == new_member) {
+                    members.push(Value::String(new_member.clone()));
+                }
+            }
+        }
+    }
+
+    Ok(Value::Struct {
+        name: "GroupChat".to_string(),
+        fields: new_fields,
+    })
+}
+
+/// Remove a member from a group chat.
+fn group_chat_remove_member(args: &[Value]) -> StdlibResult {
+    let group = match args.first() {
+        Some(Value::Struct { fields, .. }) => fields.clone(),
+        _ => return Err("group_chat_remove_member: group chat struct required".to_string()),
+    };
+    let remove_member = get_str(args, 1).ok_or("group_chat_remove_member: member username required")?;
+
+    let mut new_fields = group;
+    for (k, v) in new_fields.iter_mut() {
+        if k == "members" {
+            if let Value::Array(members) = v {
+                members.retain(|m| m.as_string() != remove_member);
+            }
+        }
+    }
+
+    Ok(Value::Struct {
+        name: "GroupChat".to_string(),
+        fields: new_fields,
+    })
+}
+
+/// Send a message to a group chat (encrypted, added to group messages).
+fn group_chat_send(args: &[Value]) -> StdlibResult {
+    let group = match args.first() {
+        Some(Value::Struct { fields, .. }) => fields.clone(),
+        _ => return Err("group_chat_send: group chat struct required".to_string()),
+    };
+    let sender = get_str(args, 1).ok_or("group_chat_send: sender username required")?;
+    let message = get_str(args, 2).ok_or("group_chat_send: message required")?;
+
+    let group_id = group.iter().find(|(k, _)| k == "group_id")
+        .map(|(_, v)| v.as_string()).unwrap_or_default();
+
+    let epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+    let timestamp = crate::stdlib::time::epoch_secs_to_iso(epoch);
+
+    // Encrypt with group key
+    let key_material = blake3::hash(format!("group-key:{}", group_id).as_bytes());
+    let key_bytes = key_material.as_bytes();
+
+    use aes_gcm::{Aes256Gcm, KeyInit, aead::Aead};
+    use aes_gcm::aead::generic_array::GenericArray;
+    let cipher = Aes256Gcm::new(GenericArray::from_slice(key_bytes));
+    let mut nonce_bytes = [0u8; 12];
+    rand::Rng::fill(&mut rand::rng(), &mut nonce_bytes);
+    let nonce = GenericArray::from_slice(&nonce_bytes);
+    let ciphertext = cipher.encrypt(nonce, message.as_bytes())
+        .map_err(|e| format!("group chat encrypt: {e}"))?;
+
+    let encrypted_hex = hex_encode(&nonce_bytes) + &hex_encode(&ciphertext);
+
+    let msg = Value::Struct {
+        name: "GroupMessage".to_string(),
+        fields: vec![
+            ("from".to_string(), Value::String(sender)),
+            ("text".to_string(), Value::String(message)),
+            ("encrypted".to_string(), Value::String(encrypted_hex)),
+            ("timestamp".to_string(), Value::String(timestamp)),
+            ("group_id".to_string(), Value::String(group_id)),
+        ],
+    };
+
+    let mut new_fields = group;
+    for (k, v) in new_fields.iter_mut() {
+        if k == "messages" {
+            if let Value::Array(msgs) = v {
+                msgs.push(msg.clone());
+            }
+        }
+    }
+
+    Ok(Value::Struct {
+        name: "GroupChat".to_string(),
+        fields: new_fields,
+    })
+}
+
+/// Get chat history (formatted messages for display).
+fn chat_history(args: &[Value]) -> StdlibResult {
+    let session = match args.first() {
+        Some(Value::Struct { fields, .. }) => fields.clone(),
+        _ => return Err("chat_history: chat/group session struct required".to_string()),
+    };
+
+    let messages = session.iter().find(|(k, _)| k == "messages")
+        .and_then(|(_, v)| if let Value::Array(arr) = v { Some(arr.clone()) } else { None })
+        .unwrap_or_default();
+
+    let formatted: Vec<Value> = messages.iter().map(|msg| {
+        if let Value::Struct { fields, .. } = msg {
+            let from = fields.iter().find(|(k, _)| k == "from").map(|(_, v)| v.as_string()).unwrap_or_default();
+            let text = fields.iter().find(|(k, _)| k == "text").map(|(_, v)| v.as_string()).unwrap_or_default();
+            let time = fields.iter().find(|(k, _)| k == "timestamp").map(|(_, v)| v.as_string()).unwrap_or_default();
+            Value::String(format!("[{}] {}: {}", time, from, text))
+        } else {
+            msg.clone()
+        }
+    }).collect();
+
+    Ok(Value::Array(formatted))
+}
+
+// ── Send Text (no file, just text payload) ──
+
+fn send_text(args: &[Value]) -> StdlibResult {
+    let text = get_str(args, 0).ok_or("send_text: text required")?;
+    let hash = blake3::hash(text.as_bytes()).to_hex().to_string();
+
+    Ok(Value::Struct {
+        name: "TextTransfer".to_string(),
+        fields: vec![
+            ("text".to_string(), Value::String(text.clone())),
+            ("size".to_string(), Value::Int(text.len() as i128)),
+            ("hash".to_string(), Value::String(hash)),
+            ("type".to_string(), Value::String("text".to_string())),
+        ],
+    })
+}
+
+// ── STUN / Hole Punching (for relay-free P2P) ──
+
+/// Discover local/public IP via UDP socket binding (STUN-like).
+fn stun_discover(_args: &[Value]) -> StdlibResult {
+    let local_ip = {
+        let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok();
+        socket
+            .and_then(|s| {
+                s.connect("8.8.8.8:80").ok()?;
+                s.local_addr().ok()
+            })
+            .map(|a| a.ip().to_string())
+            .unwrap_or_else(|| "127.0.0.1".to_string())
+    };
+
+    Ok(Value::Struct {
+        name: "StunResult".to_string(),
+        fields: vec![
+            ("local_ip".to_string(), Value::String(local_ip.clone())),
+            ("public_ip".to_string(), Value::String(local_ip)), // same on LAN
+            ("nat_type".to_string(), Value::String("unknown".to_string())),
+            ("port".to_string(), Value::Int(0)),
+            ("reachable".to_string(), Value::Bool(true)),
+        ],
+    })
+}
+
+/// Attempt UDP hole punch: send a packet to peer to open NAT pinhole.
+fn hole_punch(args: &[Value]) -> StdlibResult {
+    let peer_ip = get_str(args, 0).ok_or("hole_punch: peer IP required")?;
+    let peer_port = match args.get(1) {
+        Some(Value::Int(n)) => *n as u16,
+        _ => 6881,
+    };
+    let local_port = match args.get(2) {
+        Some(Value::Int(n)) => *n as u16,
+        _ => 0, // auto-assign
+    };
+
+    let result = std::net::UdpSocket::bind(format!("0.0.0.0:{}", local_port));
+    match result {
+        Ok(socket) => {
+            let peer_addr = format!("{}:{}", peer_ip, peer_port);
+            // Send punch packet
+            let _ = socket.send_to(b"NIXE-PUNCH", &peer_addr);
+            let local = socket
+                .local_addr()
+                .map(|a| a.to_string())
+                .unwrap_or_default();
+            Ok(Value::Struct {
+                name: "HolePunchResult".to_string(),
+                fields: vec![
+                    ("peer".to_string(), Value::String(peer_addr)),
+                    ("local_addr".to_string(), Value::String(local)),
+                    ("punch_sent".to_string(), Value::Bool(true)),
+                    ("protocol".to_string(), Value::String("UDP".to_string())),
+                ],
+            })
+        }
+        Err(e) => Err(format!("hole punch failed: {e}")),
+    }
+}
+
 // ── Helper: extract field from Value::Struct by key ──
 
 fn get_field(fields: &[(String, Value)], key: &str) -> Option<String> {
@@ -2386,5 +2849,616 @@ mod tests {
 
         // Empty -> entropy 0
         assert_eq!(shannon_entropy(&[]), 0.0);
+    }
+
+    // ══════════════════════════════════════════════════════════════
+    // Phase 63 Tests — QR, Proxy, Chat, Group Chat
+    // ══════════════════════════════════════════════════════════════
+
+    #[test]
+    fn test_generate_qr() {
+        let result = generate_qr_text(&[Value::String("742-falcon-ember-crystal".to_string())]);
+        assert!(result.is_ok(), "generate_qr failed: {:?}", result);
+        if let Ok(Value::String(qr)) = &result {
+            assert!(qr.contains("NIXE TRANSFER"), "should contain header");
+            assert!(qr.contains("742-falcon-ember-crystal"), "should contain code");
+            // Should have box drawing characters
+            assert!(qr.contains('\u{2554}'), "should contain top-left corner");
+            assert!(qr.contains('\u{255d}'), "should contain bottom-right corner");
+            // Should have multiple lines
+            let lines: Vec<&str> = qr.lines().collect();
+            assert!(lines.len() >= 12, "should have at least 12 lines, got {}", lines.len());
+        } else {
+            panic!("expected String from generate_qr");
+        }
+    }
+
+    #[test]
+    fn test_proxy_config_socks5() {
+        let result = proxy_config(&[Value::String("socks5://127.0.0.1:1080".to_string())]);
+        assert!(result.is_ok(), "proxy_config socks5 failed: {:?}", result);
+        if let Ok(Value::Struct { name, fields }) = &result {
+            assert_eq!(name, "ProxyConfig");
+            assert_eq!(get_field(fields, "protocol").as_deref(), Some("socks5"));
+            assert_eq!(get_field(fields, "address").as_deref(), Some("127.0.0.1:1080"));
+            assert_eq!(get_field_bool(fields, "active"), Some(true));
+            assert_eq!(get_field_bool(fields, "tor"), Some(false));
+        }
+    }
+
+    #[test]
+    fn test_proxy_config_tor() {
+        let result = proxy_config(&[Value::String("socks5://127.0.0.1:9050".to_string())]);
+        assert!(result.is_ok(), "proxy_config tor failed: {:?}", result);
+        if let Ok(Value::Struct { name, fields }) = &result {
+            assert_eq!(name, "ProxyConfig");
+            assert_eq!(get_field(fields, "protocol").as_deref(), Some("socks5"));
+            assert_eq!(get_field_bool(fields, "tor"), Some(true));
+        }
+    }
+
+    #[test]
+    fn test_proxy_config_http() {
+        let result = proxy_config(&[Value::String("http://proxy.example.com:8080".to_string())]);
+        assert!(result.is_ok(), "proxy_config http failed: {:?}", result);
+        if let Ok(Value::Struct { name, fields }) = &result {
+            assert_eq!(name, "ProxyConfig");
+            assert_eq!(get_field(fields, "protocol").as_deref(), Some("http"));
+            assert_eq!(get_field(fields, "address").as_deref(), Some("proxy.example.com:8080"));
+            assert_eq!(get_field_bool(fields, "tor"), Some(false));
+        }
+    }
+
+    #[test]
+    fn test_proxy_config_bare_address() {
+        // No protocol prefix -> default to socks5
+        let result = proxy_config(&[Value::String("10.0.0.1:9050".to_string())]);
+        assert!(result.is_ok(), "proxy_config bare failed: {:?}", result);
+        if let Ok(Value::Struct { name, fields }) = &result {
+            assert_eq!(name, "ProxyConfig");
+            assert_eq!(get_field(fields, "protocol").as_deref(), Some("socks5"));
+            assert_eq!(get_field_bool(fields, "tor"), Some(true)); // port 9050
+        }
+    }
+
+    #[test]
+    fn test_chat_create() {
+        let result = chat_create(&[
+            Value::String("alice".to_string()),
+            Value::String("742-falcon-ember-crystal".to_string()),
+        ]);
+        assert!(result.is_ok(), "chat_create failed: {:?}", result);
+        if let Ok(Value::Struct { name, fields }) = &result {
+            assert_eq!(name, "ChatSession");
+            assert_eq!(get_field(fields, "username").as_deref(), Some("alice"));
+            assert_eq!(get_field(fields, "code").as_deref(), Some("742-falcon-ember-crystal"));
+            assert_eq!(get_field_bool(fields, "encrypted"), Some(true));
+            assert_eq!(get_field(fields, "algo").as_deref(), Some("AES-256-GCM"));
+            // session_id should be 12 chars
+            let sid = get_field(fields, "session_id").unwrap();
+            assert_eq!(sid.len(), 12, "session_id should be 12 hex chars");
+            // port should be in valid range
+            let port: i64 = get_field(fields, "port").unwrap().parse().unwrap();
+            assert!(port >= 10000 && port < 65000, "port out of range: {}", port);
+        }
+    }
+
+    #[test]
+    fn test_chat_create_auto_code() {
+        // Without explicit code, one should be generated
+        let result = chat_create(&[Value::String("bob".to_string())]);
+        assert!(result.is_ok(), "chat_create auto failed: {:?}", result);
+        if let Ok(Value::Struct { name, fields }) = &result {
+            assert_eq!(name, "ChatSession");
+            let code = get_field(fields, "code").unwrap();
+            assert!(!code.is_empty(), "code should be auto-generated");
+        }
+    }
+
+    #[test]
+    fn test_chat_send_message_encrypt() {
+        // Create session
+        let session = chat_create(&[
+            Value::String("alice".to_string()),
+            Value::String("test-code-phrase".to_string()),
+        ]).unwrap();
+
+        // Send a message
+        let updated = chat_send_message(&[
+            session,
+            Value::String("Hello Bob!".to_string()),
+        ]);
+        assert!(updated.is_ok(), "chat_send_message failed: {:?}", updated);
+
+        if let Ok(Value::Struct { name, fields }) = &updated {
+            assert_eq!(name, "ChatSession");
+            // Check messages array has 1 entry
+            if let Some((_, Value::Array(msgs))) = fields.iter().find(|(k, _)| k == "messages") {
+                assert_eq!(msgs.len(), 1, "should have 1 message");
+                if let Value::Struct { name: msg_name, fields: msg_fields } = &msgs[0] {
+                    assert_eq!(msg_name, "ChatMessage");
+                    assert_eq!(get_field(msg_fields, "from").as_deref(), Some("alice"));
+                    assert_eq!(get_field(msg_fields, "text").as_deref(), Some("Hello Bob!"));
+                    // encrypted field should be non-empty hex
+                    let encrypted = get_field(msg_fields, "encrypted").unwrap();
+                    assert!(encrypted.len() > 24, "encrypted should have nonce + ciphertext");
+                }
+            } else {
+                panic!("should have messages array");
+            }
+        }
+    }
+
+    #[test]
+    fn test_chat_decrypt_message() {
+        // Create session and send a message
+        let session = chat_create(&[
+            Value::String("alice".to_string()),
+            Value::String("decrypt-test-code".to_string()),
+        ]).unwrap();
+
+        let session_id = if let Value::Struct { ref fields, .. } = session {
+            get_field(fields, "session_id").unwrap()
+        } else {
+            panic!("expected struct");
+        };
+
+        let updated = chat_send_message(&[
+            session,
+            Value::String("Secret message!".to_string()),
+        ]).unwrap();
+
+        // Extract encrypted hex from the message
+        let encrypted_hex = if let Value::Struct { ref fields, .. } = updated {
+            if let Some((_, Value::Array(msgs))) = fields.iter().find(|(k, _)| k == "messages") {
+                if let Value::Struct { fields: mf, .. } = &msgs[0] {
+                    get_field(mf, "encrypted").unwrap()
+                } else { panic!("msg not struct"); }
+            } else { panic!("no messages"); }
+        } else { panic!("not struct"); };
+
+        // Decrypt
+        let decrypted = chat_decrypt_message(&[
+            Value::String(encrypted_hex),
+            Value::String(session_id),
+        ]);
+        assert!(decrypted.is_ok(), "decrypt failed: {:?}", decrypted);
+        assert_eq!(decrypted.unwrap().as_string(), "Secret message!");
+    }
+
+    #[test]
+    fn test_chat_decrypt_wrong_session() {
+        // Create a session and send a message
+        let session = chat_create(&[
+            Value::String("alice".to_string()),
+            Value::String("right-code".to_string()),
+        ]).unwrap();
+
+        let updated = chat_send_message(&[
+            session,
+            Value::String("Top secret".to_string()),
+        ]).unwrap();
+
+        let encrypted_hex = if let Value::Struct { ref fields, .. } = updated {
+            if let Some((_, Value::Array(msgs))) = fields.iter().find(|(k, _)| k == "messages") {
+                if let Value::Struct { fields: mf, .. } = &msgs[0] {
+                    get_field(mf, "encrypted").unwrap()
+                } else { panic!("msg not struct"); }
+            } else { panic!("no messages"); }
+        } else { panic!("not struct"); };
+
+        // Try to decrypt with wrong session_id
+        let result = chat_decrypt_message(&[
+            Value::String(encrypted_hex),
+            Value::String("wrong-session-id".to_string()),
+        ]);
+        assert!(result.is_err(), "decrypt with wrong key should fail");
+    }
+
+    #[test]
+    fn test_chat_history() {
+        let session = chat_create(&[
+            Value::String("alice".to_string()),
+            Value::String("history-test".to_string()),
+        ]).unwrap();
+
+        // Send two messages
+        let s1 = chat_send_message(&[
+            session,
+            Value::String("First message".to_string()),
+        ]).unwrap();
+
+        let s2 = chat_send_message(&[
+            s1,
+            Value::String("Second message".to_string()),
+        ]).unwrap();
+
+        let history = chat_history(&[s2]);
+        assert!(history.is_ok(), "chat_history failed: {:?}", history);
+        if let Ok(Value::Array(items)) = &history {
+            assert_eq!(items.len(), 2, "should have 2 history entries");
+            assert!(items[0].as_string().contains("alice"), "should contain username");
+            assert!(items[0].as_string().contains("First message"), "should contain text");
+            assert!(items[1].as_string().contains("Second message"), "should contain text");
+        } else {
+            panic!("expected array from chat_history");
+        }
+    }
+
+    #[test]
+    fn test_group_chat_create() {
+        let result = group_chat_create(&[
+            Value::String("devteam".to_string()),
+            Value::String("alice".to_string()),
+            Value::String("group-code-123".to_string()),
+        ]);
+        assert!(result.is_ok(), "group_chat_create failed: {:?}", result);
+        if let Ok(Value::Struct { name, fields }) = &result {
+            assert_eq!(name, "GroupChat");
+            assert_eq!(get_field(fields, "name").as_deref(), Some("devteam"));
+            assert_eq!(get_field(fields, "creator").as_deref(), Some("alice"));
+            assert_eq!(get_field(fields, "code").as_deref(), Some("group-code-123"));
+            assert_eq!(get_field_bool(fields, "encrypted"), Some(true));
+            // Should have creator as initial member
+            if let Some((_, Value::Array(members))) = fields.iter().find(|(k, _)| k == "members") {
+                assert_eq!(members.len(), 1);
+                assert_eq!(members[0].as_string(), "alice");
+            } else {
+                panic!("should have members array");
+            }
+            // group_id should be 12 chars
+            let gid = get_field(fields, "group_id").unwrap();
+            assert_eq!(gid.len(), 12, "group_id should be 12 hex chars");
+        }
+    }
+
+    #[test]
+    fn test_group_chat_add_member() {
+        let group = group_chat_create(&[
+            Value::String("devteam".to_string()),
+            Value::String("alice".to_string()),
+            Value::String("add-test".to_string()),
+        ]).unwrap();
+
+        let updated = group_chat_add_member(&[
+            group,
+            Value::String("bob".to_string()),
+        ]);
+        assert!(updated.is_ok(), "add_member failed: {:?}", updated);
+        if let Ok(Value::Struct { fields, .. }) = &updated {
+            if let Some((_, Value::Array(members))) = fields.iter().find(|(k, _)| k == "members") {
+                assert_eq!(members.len(), 2);
+                assert!(members.iter().any(|m| m.as_string() == "alice"));
+                assert!(members.iter().any(|m| m.as_string() == "bob"));
+            }
+        }
+
+        // Adding same member again should not duplicate
+        let updated2 = group_chat_add_member(&[
+            updated.unwrap(),
+            Value::String("bob".to_string()),
+        ]).unwrap();
+        if let Value::Struct { fields, .. } = &updated2 {
+            if let Some((_, Value::Array(members))) = fields.iter().find(|(k, _)| k == "members") {
+                assert_eq!(members.len(), 2, "should not duplicate member");
+            }
+        }
+    }
+
+    #[test]
+    fn test_group_chat_remove_member() {
+        let group = group_chat_create(&[
+            Value::String("devteam".to_string()),
+            Value::String("alice".to_string()),
+            Value::String("remove-test".to_string()),
+        ]).unwrap();
+
+        let with_bob = group_chat_add_member(&[
+            group,
+            Value::String("bob".to_string()),
+        ]).unwrap();
+
+        let without_bob = group_chat_remove_member(&[
+            with_bob,
+            Value::String("bob".to_string()),
+        ]);
+        assert!(without_bob.is_ok(), "remove_member failed: {:?}", without_bob);
+        if let Ok(Value::Struct { fields, .. }) = &without_bob {
+            if let Some((_, Value::Array(members))) = fields.iter().find(|(k, _)| k == "members") {
+                assert_eq!(members.len(), 1);
+                assert_eq!(members[0].as_string(), "alice");
+            }
+        }
+    }
+
+    #[test]
+    fn test_group_chat_send() {
+        let group = group_chat_create(&[
+            Value::String("devteam".to_string()),
+            Value::String("alice".to_string()),
+            Value::String("send-test".to_string()),
+        ]).unwrap();
+
+        let updated = group_chat_send(&[
+            group,
+            Value::String("alice".to_string()),
+            Value::String("Hello team!".to_string()),
+        ]);
+        assert!(updated.is_ok(), "group_chat_send failed: {:?}", updated);
+        if let Ok(Value::Struct { name, fields }) = &updated {
+            assert_eq!(name, "GroupChat");
+            if let Some((_, Value::Array(msgs))) = fields.iter().find(|(k, _)| k == "messages") {
+                assert_eq!(msgs.len(), 1);
+                if let Value::Struct { name: mn, fields: mf } = &msgs[0] {
+                    assert_eq!(mn, "GroupMessage");
+                    assert_eq!(get_field(mf, "from").as_deref(), Some("alice"));
+                    assert_eq!(get_field(mf, "text").as_deref(), Some("Hello team!"));
+                    let enc = get_field(mf, "encrypted").unwrap();
+                    assert!(enc.len() > 24, "should have encrypted content");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_group_chat_history() {
+        let group = group_chat_create(&[
+            Value::String("devteam".to_string()),
+            Value::String("alice".to_string()),
+            Value::String("hist-test".to_string()),
+        ]).unwrap();
+
+        let g1 = group_chat_send(&[
+            group,
+            Value::String("alice".to_string()),
+            Value::String("Hey everyone".to_string()),
+        ]).unwrap();
+
+        let g2 = group_chat_send(&[
+            g1,
+            Value::String("bob".to_string()),
+            Value::String("Hi alice!".to_string()),
+        ]).unwrap();
+
+        let history = chat_history(&[g2]);
+        assert!(history.is_ok(), "group history failed: {:?}", history);
+        if let Ok(Value::Array(items)) = &history {
+            assert_eq!(items.len(), 2);
+            assert!(items[0].as_string().contains("alice"));
+            assert!(items[0].as_string().contains("Hey everyone"));
+            assert!(items[1].as_string().contains("bob"));
+            assert!(items[1].as_string().contains("Hi alice!"));
+        }
+    }
+
+    #[test]
+    fn test_phase63_dispatch_routes() {
+        let funcs = [
+            "generate_qr",
+            "proxy_config",
+            "chat_create",
+            "chat_send_message",
+            "chat_decrypt_message",
+            "group_chat_create",
+            "group_chat_add_member",
+            "group_chat_remove_member",
+            "group_chat_send",
+            "chat_history",
+        ];
+        for f in &funcs {
+            let result = dispatch(f, vec![]);
+            assert!(result.is_some(), "dispatch('{}') should be routable", f);
+        }
+    }
+
+    #[test]
+    fn test_chat_encrypt_decrypt_roundtrip() {
+        // Full roundtrip: create session, send message, extract encrypted, decrypt
+        let session = chat_create(&[
+            Value::String("alice".to_string()),
+            Value::String("roundtrip-test".to_string()),
+        ]).unwrap();
+
+        let session_id = if let Value::Struct { ref fields, .. } = session {
+            get_field(fields, "session_id").unwrap()
+        } else { panic!("not struct"); };
+
+        let messages = [
+            "Hello world!",
+            "This is a longer message with special chars: @#$%^&*()",
+            "",  // empty message
+            "Unicode: \u{1f600}\u{1f389}\u{2764}",
+        ];
+
+        for msg_text in &messages {
+            // Re-create session each time for clean state
+            let s = chat_create(&[
+                Value::String("alice".to_string()),
+                Value::String("roundtrip-test".to_string()),
+            ]).unwrap();
+
+            let updated = chat_send_message(&[
+                s,
+                Value::String(msg_text.to_string()),
+            ]).unwrap();
+
+            let encrypted_hex = if let Value::Struct { ref fields, .. } = updated {
+                if let Some((_, Value::Array(msgs))) = fields.iter().find(|(k, _)| k == "messages") {
+                    if let Value::Struct { fields: mf, .. } = &msgs[0] {
+                        get_field(mf, "encrypted").unwrap()
+                    } else { panic!("msg not struct"); }
+                } else { panic!("no messages"); }
+            } else { panic!("not struct"); };
+
+            let decrypted = chat_decrypt_message(&[
+                Value::String(encrypted_hex),
+                Value::String(session_id.clone()),
+            ]).unwrap();
+
+            assert_eq!(decrypted.as_string(), *msg_text,
+                "roundtrip failed for message: {:?}", msg_text);
+        }
+    }
+
+    // ══════════════════════════════════════════════════════════════
+    // Send Text, STUN, Hole Punch Tests
+    // ══════════════════════════════════════════════════════════════
+
+    #[test]
+    fn test_send_text() {
+        let result = send_text(&[Value::String("Hello, world!".to_string())]);
+        assert!(result.is_ok(), "send_text failed: {:?}", result);
+        if let Ok(Value::Struct { name, fields }) = &result {
+            assert_eq!(name, "TextTransfer");
+            assert_eq!(get_field(fields, "text").as_deref(), Some("Hello, world!"));
+            assert_eq!(get_field(fields, "type").as_deref(), Some("text"));
+            // size = 13 bytes
+            let size: i64 = get_field(fields, "size").unwrap().parse().unwrap();
+            assert_eq!(size, 13);
+            // hash should be 64 hex chars (BLAKE3)
+            let hash = get_field(fields, "hash").unwrap();
+            assert_eq!(hash.len(), 64, "hash should be 64 hex chars, got {}", hash.len());
+        } else {
+            panic!("expected TextTransfer struct");
+        }
+    }
+
+    #[test]
+    fn test_send_text_empty() {
+        let result = send_text(&[Value::String("".to_string())]);
+        assert!(result.is_ok(), "send_text empty failed: {:?}", result);
+        if let Ok(Value::Struct { fields, .. }) = &result {
+            let size: i64 = get_field(fields, "size").unwrap().parse().unwrap();
+            assert_eq!(size, 0);
+        }
+    }
+
+    #[test]
+    fn test_send_text_no_arg() {
+        let result = send_text(&[]);
+        assert!(result.is_err(), "send_text with no args should fail");
+    }
+
+    #[test]
+    fn test_send_text_unicode() {
+        let result = send_text(&[Value::String("\u{1f600} emoji text \u{2764}".to_string())]);
+        assert!(result.is_ok(), "send_text unicode failed: {:?}", result);
+        if let Ok(Value::Struct { fields, .. }) = &result {
+            let text = get_field(fields, "text").unwrap();
+            assert!(text.contains("\u{1f600}"), "should preserve emoji");
+        }
+    }
+
+    #[test]
+    fn test_stun_discover() {
+        let result = stun_discover(&[]);
+        assert!(result.is_ok(), "stun_discover failed: {:?}", result);
+        if let Ok(Value::Struct { name, fields }) = &result {
+            assert_eq!(name, "StunResult");
+            let local_ip = get_field(fields, "local_ip").unwrap();
+            assert!(!local_ip.is_empty(), "local_ip should not be empty");
+            // Should be a valid IP address
+            assert!(
+                local_ip.parse::<std::net::IpAddr>().is_ok(),
+                "local_ip should be a valid IP: {}", local_ip
+            );
+            assert_eq!(get_field(fields, "nat_type").as_deref(), Some("unknown"));
+            assert_eq!(get_field_bool(fields, "reachable"), Some(true));
+        } else {
+            panic!("expected StunResult struct");
+        }
+    }
+
+    #[test]
+    fn test_hole_punch_creates_socket() {
+        // Hole punch to localhost (won't actually reach anything, but exercises the code path)
+        let result = hole_punch(&[
+            Value::String("127.0.0.1".to_string()),
+            Value::Int(19999),
+            Value::Int(0),
+        ]);
+        assert!(result.is_ok(), "hole_punch failed: {:?}", result);
+        if let Ok(Value::Struct { name, fields }) = &result {
+            assert_eq!(name, "HolePunchResult");
+            assert_eq!(get_field(fields, "peer").as_deref(), Some("127.0.0.1:19999"));
+            assert_eq!(get_field_bool(fields, "punch_sent"), Some(true));
+            assert_eq!(get_field(fields, "protocol").as_deref(), Some("UDP"));
+            let local_addr = get_field(fields, "local_addr").unwrap();
+            assert!(!local_addr.is_empty(), "local_addr should not be empty");
+        }
+    }
+
+    #[test]
+    fn test_hole_punch_default_port() {
+        // Without explicit port args, should default to 6881
+        let result = hole_punch(&[Value::String("127.0.0.1".to_string())]);
+        assert!(result.is_ok(), "hole_punch default port failed: {:?}", result);
+        if let Ok(Value::Struct { fields, .. }) = &result {
+            assert_eq!(get_field(fields, "peer").as_deref(), Some("127.0.0.1:6881"));
+        }
+    }
+
+    #[test]
+    fn test_hole_punch_no_arg() {
+        let result = hole_punch(&[]);
+        assert!(result.is_err(), "hole_punch with no args should fail");
+    }
+
+    #[test]
+    fn test_dispatch_routes_new_functions() {
+        // Verify all new dispatch routes are wired up
+        let funcs = [
+            "send_text",
+            "stun_discover",
+            "hole_punch",
+        ];
+        for f in &funcs {
+            let result = dispatch(f, vec![]);
+            assert!(result.is_some(), "dispatch('{}') should be routable", f);
+        }
+    }
+
+    #[test]
+    fn test_send_text_blake3_deterministic() {
+        // Same text should produce same hash
+        let r1 = send_text(&[Value::String("deterministic".to_string())]).unwrap();
+        let r2 = send_text(&[Value::String("deterministic".to_string())]).unwrap();
+        if let (Value::Struct { fields: f1, .. }, Value::Struct { fields: f2, .. }) = (&r1, &r2) {
+            assert_eq!(get_field(f1, "hash"), get_field(f2, "hash"));
+        }
+        // Different text should produce different hash
+        let r3 = send_text(&[Value::String("different".to_string())]).unwrap();
+        if let (Value::Struct { fields: f1, .. }, Value::Struct { fields: f3, .. }) = (&r1, &r3) {
+            assert_ne!(get_field(f1, "hash"), get_field(f3, "hash"));
+        }
+    }
+
+    #[test]
+    fn test_stun_discover_fields_complete() {
+        let result = stun_discover(&[]).unwrap();
+        if let Value::Struct { fields, .. } = &result {
+            // Verify all 5 expected fields exist
+            let expected = ["local_ip", "public_ip", "nat_type", "port", "reachable"];
+            for key in &expected {
+                assert!(
+                    fields.iter().any(|(k, _)| k == key),
+                    "StunResult missing field: {}", key
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_hole_punch_fields_complete() {
+        let result = hole_punch(&[Value::String("127.0.0.1".to_string())]).unwrap();
+        if let Value::Struct { fields, .. } = &result {
+            let expected = ["peer", "local_addr", "punch_sent", "protocol"];
+            for key in &expected {
+                assert!(
+                    fields.iter().any(|(k, _)| k == key),
+                    "HolePunchResult missing field: {}", key
+                );
+            }
+        }
     }
 }

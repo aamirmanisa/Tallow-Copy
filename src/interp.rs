@@ -1444,6 +1444,13 @@ impl Interpreter {
                     // Phase 60: Code phrase pairing + relay server
                     "TransferCode" => Ok(Value::String("__module_TransferCode__".to_string())),
                     "Relay" => Ok(Value::String("__module_Relay__".to_string())),
+                    // Phase 63: Chat, GroupChat, ProxyConfig, QrCode, Stun, TextTransfer sentinels
+                    "Chat" => Ok(Value::String("__module_Chat__".to_string())),
+                    "GroupChat" => Ok(Value::String("__module_GroupChat__".to_string())),
+                    "ProxyConfig" => Ok(Value::String("__module_ProxyConfig__".to_string())),
+                    "QrCode" => Ok(Value::String("__module_QrCode__".to_string())),
+                    "Stun" => Ok(Value::String("__module_Stun__".to_string())),
+                    "TextTransfer" => Ok(Value::String("__module_TextTransfer__".to_string())),
                     // Phase 61: Multi-file, folder, compression, parallel, bandwidth, watch
                     "MultiTransfer" => Ok(Value::String("__module_MultiTransfer__".to_string())),
                     "TransferCompress" => Ok(Value::String("__module_TransferCompress__".to_string())),
@@ -5822,6 +5829,18 @@ impl Interpreter {
                 return call_phase61_sentinel(name, positional);
             }
             // ── End Phase 61 sentinels ──
+
+            // ── Chat, GroupChat, ProxyConfig, QR sentinels ──
+            "Chat.create" | "Chat.send" | "Chat.decrypt" | "Chat.history"
+            | "GroupChat.create" | "GroupChat.add_member" | "GroupChat.remove_member"
+            | "GroupChat.send" | "GroupChat.history"
+            | "ProxyConfig.create"
+            | "QrCode.generate"
+            | "Stun.discover" | "Stun.hole_punch"
+            | "TextTransfer.send" => {
+                return call_chat_sentinel(name, positional);
+            }
+            // ── End Chat sentinels ──
 
             // ── Phase 62: Signed manifests, audit log, expiring transfers, retention, file validation, crypto config ──
             "SignedManifest.create" | "SignedManifest.verify"
@@ -17430,6 +17449,35 @@ fn call_phase61_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, Ru
         "WatchSession.start" => "watch_start",
         "WatchSession.check" => "watch_check",
         _ => return Err(RuntimeError::Error(format!("unknown Phase 61 method: {name}"))),
+    };
+    match crate::stdlib::transfer_net::dispatch(dispatch_fn, positional) {
+        Some(Ok(v)) => Ok(v),
+        Some(Err(e)) => Err(RuntimeError::Error(e)),
+        None => Err(RuntimeError::Error(format!("{name}: dispatch failed"))),
+    }
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// ── Chat, GroupChat, ProxyConfig, QR sentinels
+// ══════════════════════════════════════════════════════════════════════════════
+
+fn call_chat_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, RuntimeError> {
+    let dispatch_fn = match name {
+        "Chat.create" => "chat_create",
+        "Chat.send" => "chat_send_message",
+        "Chat.decrypt" => "chat_decrypt_message",
+        "Chat.history" => "chat_history",
+        "GroupChat.create" => "group_chat_create",
+        "GroupChat.add_member" => "group_chat_add_member",
+        "GroupChat.remove_member" => "group_chat_remove_member",
+        "GroupChat.send" => "group_chat_send",
+        "GroupChat.history" => "chat_history",
+        "ProxyConfig.create" => "proxy_config",
+        "QrCode.generate" => "generate_qr",
+        "Stun.discover" => "stun_discover",
+        "Stun.hole_punch" => "hole_punch",
+        "TextTransfer.send" => "send_text",
+        _ => return Err(RuntimeError::Error(format!("unknown Chat/GroupChat method: {name}"))),
     };
     match crate::stdlib::transfer_net::dispatch(dispatch_fn, positional) {
         Some(Ok(v)) => Ok(v),
