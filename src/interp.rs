@@ -7347,6 +7347,63 @@ impl Interpreter {
                     .collect();
                 return Ok(Value::Array(args));
             }
+            "env.home_dir" => {
+                let home = if cfg!(windows) {
+                    std::env::var("USERPROFILE")
+                        .or_else(|_| std::env::var("HOME"))
+                        .unwrap_or_default()
+                } else {
+                    std::env::var("HOME").unwrap_or_default()
+                };
+                return Ok(Value::String(home));
+            }
+            "env.config_dir" => {
+                let dir = if cfg!(windows) {
+                    std::env::var("APPDATA").unwrap_or_default()
+                } else if cfg!(target_os = "macos") {
+                    let home = std::env::var("HOME").unwrap_or_default();
+                    format!("{}/Library/Application Support", home)
+                } else {
+                    std::env::var("XDG_CONFIG_HOME").unwrap_or_else(|_| {
+                        let home = std::env::var("HOME").unwrap_or_default();
+                        format!("{}/.config", home)
+                    })
+                };
+                return Ok(Value::String(dir));
+            }
+            "env.data_dir" => {
+                let dir = if cfg!(windows) {
+                    std::env::var("LOCALAPPDATA").unwrap_or_default()
+                } else if cfg!(target_os = "macos") {
+                    let home = std::env::var("HOME").unwrap_or_default();
+                    format!("{}/Library/Application Support", home)
+                } else {
+                    std::env::var("XDG_DATA_HOME").unwrap_or_else(|_| {
+                        let home = std::env::var("HOME").unwrap_or_default();
+                        format!("{}/.local/share", home)
+                    })
+                };
+                return Ok(Value::String(dir));
+            }
+            "env.temp_dir" => {
+                let dir = std::env::temp_dir().to_string_lossy().to_string();
+                return Ok(Value::String(dir));
+            }
+            "env.cache_dir" => {
+                let dir = if cfg!(windows) {
+                    let local = std::env::var("LOCALAPPDATA").unwrap_or_default();
+                    format!("{}/Temp", local)
+                } else if cfg!(target_os = "macos") {
+                    let home = std::env::var("HOME").unwrap_or_default();
+                    format!("{}/Library/Caches", home)
+                } else {
+                    std::env::var("XDG_CACHE_HOME").unwrap_or_else(|_| {
+                        let home = std::env::var("HOME").unwrap_or_default();
+                        format!("{}/.cache", home)
+                    })
+                };
+                return Ok(Value::String(dir));
+            }
 
             // ── regex module (DEAD CODE — now intercepted by stdlib::regex dispatch) ──
             "regex.is_match" => {
@@ -30452,6 +30509,52 @@ world
             fn main() {
                 let args = env.args()
                 print(args.len() >= 0)
+            }
+        "#);
+        assert_eq!(output, vec!["true"]);
+    }
+
+    // ── env platform directory tests ──
+
+    #[test]
+    fn env_home_dir_returns_non_empty() {
+        let (_, output) = run(r#"
+            fn main() {
+                let h = env.home_dir()
+                print(h.len() > 0)
+            }
+        "#);
+        assert_eq!(output, vec!["true"]);
+    }
+
+    #[test]
+    fn env_config_dir_returns_non_empty() {
+        let (_, output) = run(r#"
+            fn main() {
+                let d = env.config_dir()
+                print(d.len() > 0)
+            }
+        "#);
+        assert_eq!(output, vec!["true"]);
+    }
+
+    #[test]
+    fn env_temp_dir_returns_non_empty() {
+        let (_, output) = run(r#"
+            fn main() {
+                let d = env.temp_dir()
+                print(d.len() > 0)
+            }
+        "#);
+        assert_eq!(output, vec!["true"]);
+    }
+
+    #[test]
+    fn env_cache_dir_returns_non_empty() {
+        let (_, output) = run(r#"
+            fn main() {
+                let d = env.cache_dir()
+                print(d.len() > 0)
             }
         "#);
         assert_eq!(output, vec!["true"]);

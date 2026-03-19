@@ -145,22 +145,22 @@ impl TargetConfig {
                 clang_extra_args: vec!["--target=aarch64-unknown-linux-gnu".into()],
             }),
             "x86_64-macos" => Ok(Self {
-                triple: "x86_64-apple-macosx14.0.0".into(),
+                triple: "x86_64-apple-macosx13.0.0".into(),
                 data_layout: "e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128".into(),
                 pointer_width: 64,
                 is_wasm: false,
                 is_windows: false,
                 is_macos: true,
-                clang_extra_args: vec!["--target=x86_64-apple-macosx14.0.0".into()],
+                clang_extra_args: vec!["--target=x86_64-apple-macosx13.0.0".into()],
             }),
             "arm64-macos" | "macos" => Ok(Self {
-                triple: "arm64-apple-macosx14.0.0".into(),
+                triple: "arm64-apple-macosx13.0.0".into(),
                 data_layout: "e-m:o-i64:64-i128:128-n32:64-S128".into(),
                 pointer_width: 64,
                 is_wasm: false,
                 is_windows: false,
                 is_macos: true,
-                clang_extra_args: vec!["--target=arm64-apple-macosx14.0.0".into()],
+                clang_extra_args: vec!["--target=arm64-apple-macosx13.0.0".into()],
             }),
             "wasm" | "wasm32-wasi" => Ok(Self {
                 triple: "wasm32-wasi".into(),
@@ -170,6 +170,24 @@ impl TargetConfig {
                 is_windows: false,
                 is_macos: false,
                 clang_extra_args: vec!["--target=wasm32-wasi".into()],
+            }),
+            "x86_64-linux-musl" | "x86_64-unknown-linux-musl" => Ok(Self {
+                triple: "x86_64-unknown-linux-musl".into(),
+                data_layout: "e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128".into(),
+                pointer_width: 64,
+                is_wasm: false,
+                is_windows: false,
+                is_macos: false,
+                clang_extra_args: vec!["--target=x86_64-unknown-linux-musl".into(), "-static".into()],
+            }),
+            "aarch64-linux-musl" | "aarch64-unknown-linux-musl" => Ok(Self {
+                triple: "aarch64-unknown-linux-musl".into(),
+                data_layout: "e-m:e-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128".into(),
+                pointer_width: 64,
+                is_wasm: false,
+                is_windows: false,
+                is_macos: false,
+                clang_extra_args: vec!["--target=aarch64-unknown-linux-musl".into(), "-static".into()],
             }),
             "x86_64-windows" | "windows" => Ok(Self {
                 triple: "x86_64-pc-windows-msvc".into(),
@@ -182,12 +200,14 @@ impl TargetConfig {
             }),
             other => Err(format!(
                 "Unknown target: '{other}'. Supported targets:\n  \
-                 x86_64-linux     x86_64-unknown-linux-gnu\n  \
-                 arm64-linux      aarch64-unknown-linux-gnu\n  \
-                 x86_64-macos     x86_64-apple-macosx14.0.0\n  \
-                 arm64-macos      arm64-apple-macosx14.0.0 (alias: macos)\n  \
-                 wasm             wasm32-wasi (alias: wasm32-wasi)\n  \
-                 x86_64-windows   x86_64-pc-windows-msvc (alias: windows)"
+                 x86_64-linux         x86_64-unknown-linux-gnu\n  \
+                 arm64-linux          aarch64-unknown-linux-gnu\n  \
+                 x86_64-linux-musl    x86_64-unknown-linux-musl (static)\n  \
+                 aarch64-linux-musl   aarch64-unknown-linux-musl (static)\n  \
+                 x86_64-macos         x86_64-apple-macosx13.0.0\n  \
+                 arm64-macos          arm64-apple-macosx13.0.0 (alias: macos)\n  \
+                 wasm                 wasm32-wasi (alias: wasm32-wasi)\n  \
+                 x86_64-windows       x86_64-pc-windows-msvc (alias: windows)"
             )),
         }
     }
@@ -215,12 +235,14 @@ impl TargetConfig {
     /// List all supported targets for display.
     pub fn list_targets() -> String {
         "Supported targets:\n  \
-         x86_64-linux     x86_64-unknown-linux-gnu\n  \
-         arm64-linux      aarch64-unknown-linux-gnu\n  \
-         x86_64-macos     x86_64-apple-macosx14.0.0\n  \
-         arm64-macos      arm64-apple-macosx14.0.0 (default on macOS)\n  \
-         wasm             wasm32-wasi\n  \
-         x86_64-windows   x86_64-pc-windows-msvc (default on Windows)"
+         x86_64-linux         x86_64-unknown-linux-gnu\n  \
+         arm64-linux          aarch64-unknown-linux-gnu\n  \
+         x86_64-linux-musl    x86_64-unknown-linux-musl (static)\n  \
+         aarch64-linux-musl   aarch64-unknown-linux-musl (static)\n  \
+         x86_64-macos         x86_64-apple-macosx13.0.0\n  \
+         arm64-macos          arm64-apple-macosx13.0.0 (default on macOS)\n  \
+         wasm                 wasm32-wasi\n  \
+         x86_64-windows       x86_64-pc-windows-msvc (default on Windows)"
             .to_string()
     }
 }
@@ -464,6 +486,17 @@ impl<'a> CodeGen<'a> {
             // Note: /CETCOMPAT for MSVC linker is skipped when no runtime lib is present
             // as it can cause linker path resolution issues on some configurations.
             // The -fcf-protection=full flag still enables CET at the instruction level.
+        }
+
+        // Position-independent executables for ASLR on Linux/macOS
+        if !cg.target.is_windows && !cg.target.is_wasm {
+            cmd.arg("-fPIE");
+            cmd.arg("-pie");
+        }
+
+        // Windows: increase default stack from 1MB to 8MB to match Linux/macOS
+        if cg.target.is_windows {
+            cmd.arg("-Wl,/STACK:8388608");
         }
 
         // Reproducible build flags: deterministic output from same source
@@ -17316,7 +17349,7 @@ fn main() {
     #[test]
     fn target_config_macos_default_arm64() {
         let tc = TargetConfig::from_target_str("macos").unwrap();
-        assert_eq!(tc.triple, "arm64-apple-macosx14.0.0");
+        assert_eq!(tc.triple, "arm64-apple-macosx13.0.0");
         assert!(tc.is_macos);
         assert_eq!(tc.pointer_width, 64);
     }
@@ -17324,7 +17357,7 @@ fn main() {
     #[test]
     fn target_config_x86_64_macos() {
         let tc = TargetConfig::from_target_str("x86_64-macos").unwrap();
-        assert_eq!(tc.triple, "x86_64-apple-macosx14.0.0");
+        assert_eq!(tc.triple, "x86_64-apple-macosx13.0.0");
         assert!(tc.is_macos);
     }
 
@@ -17387,7 +17420,7 @@ fn main() {
         let target = TargetConfig::from_target_str("macos").unwrap();
         let mut cg = CodeGen::new_with_target(&program, &env, target);
         let ir = cg.emit_module().expect("codegen error");
-        assert!(ir.contains("arm64-apple-macosx14.0.0"), "IR should contain macOS triple");
+        assert!(ir.contains("arm64-apple-macosx13.0.0"), "IR should contain macOS triple");
     }
 
     #[test]
@@ -18640,6 +18673,49 @@ fn main() {
             !ir.contains("attributes #1"),
             "no CT functions means no #1 attribute group should be emitted"
         );
+    }
+
+    // ── Cross-platform target tests ──────────────────────────────────────
+
+    #[test]
+    fn test_target_musl_x86_64_exists() {
+        let tc = TargetConfig::from_target_str("x86_64-linux-musl").unwrap();
+        assert_eq!(tc.triple, "x86_64-unknown-linux-musl");
+        assert!(!tc.is_windows);
+        assert!(!tc.is_wasm);
+        assert!(!tc.is_macos);
+        assert!(tc.clang_extra_args.contains(&"-static".to_string()));
+    }
+
+    #[test]
+    fn test_target_musl_aarch64_exists() {
+        let tc = TargetConfig::from_target_str("aarch64-linux-musl").unwrap();
+        assert_eq!(tc.triple, "aarch64-unknown-linux-musl");
+        assert!(!tc.is_windows);
+        assert!(!tc.is_wasm);
+        assert!(!tc.is_macos);
+        assert!(tc.clang_extra_args.contains(&"-static".to_string()));
+    }
+
+    #[test]
+    fn test_target_musl_alias() {
+        let tc = TargetConfig::from_target_str("x86_64-unknown-linux-musl").unwrap();
+        assert_eq!(tc.triple, "x86_64-unknown-linux-musl");
+    }
+
+    #[test]
+    fn test_target_macos_deployment_13() {
+        let tc = TargetConfig::from_target_str("x86_64-macos").unwrap();
+        assert!(tc.triple.contains("13.0.0"), "macOS target should use deployment target 13.0.0, got {}", tc.triple);
+        let tc2 = TargetConfig::from_target_str("arm64-macos").unwrap();
+        assert!(tc2.triple.contains("13.0.0"), "macOS ARM target should use deployment target 13.0.0, got {}", tc2.triple);
+    }
+
+    #[test]
+    fn test_list_targets_includes_musl() {
+        let list = TargetConfig::list_targets();
+        assert!(list.contains("x86_64-linux-musl"), "target list should include x86_64-linux-musl");
+        assert!(list.contains("aarch64-linux-musl"), "target list should include aarch64-linux-musl");
     }
 
     #[test]
