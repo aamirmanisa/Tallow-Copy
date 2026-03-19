@@ -24,17 +24,56 @@ impl ParseError {
 pub struct Parser {
     tokens: Vec<Token>,
     pos: usize,
+    /// Accumulated errors when running in recovery mode.
+    errors: Vec<ParseError>,
+    /// When true, the parser collects errors and continues instead of
+    /// returning on the first failure.
+    recover_mode: bool,
 }
 
 impl Parser {
     pub fn new(tokens: Vec<Token>) -> Self {
-        Self { tokens, pos: 0 }
+        Self {
+            tokens,
+            pos: 0,
+            errors: Vec::new(),
+            recover_mode: false,
+        }
     }
 
     /// Parse a complete program. Returns the AST or the first error.
     pub fn parse(tokens: Vec<Token>) -> Result<Program, ParseError> {
         let mut parser = Parser::new(tokens);
         parser.parse_program()
+    }
+
+    /// Parse a complete program with error recovery enabled.
+    ///
+    /// On parse error the failed declaration is skipped and parsing resumes
+    /// at the next synchronisation point.  The returned `Program` contains
+    /// all declarations that were successfully parsed.  Any collected errors
+    /// are available through [`Parser::errors`].
+    pub fn parse_recovering(tokens: Vec<Token>) -> (Program, Vec<ParseError>) {
+        let mut parser = Parser::new(tokens);
+        parser.recover_mode = true;
+        let program = parser.parse_program().unwrap_or_else(|e| {
+            parser.errors.push(e);
+            Program {
+                items: Vec::new(),
+                span: Span::new(0, 0),
+            }
+        });
+        (program, parser.errors)
+    }
+
+    /// Return all errors collected during recovery-mode parsing.
+    pub fn errors(&self) -> &[ParseError] {
+        &self.errors
+    }
+
+    /// Enable or disable error-recovery mode.
+    pub fn set_recover_mode(&mut self, enabled: bool) {
+        self.recover_mode = enabled;
     }
 
     // ── Top Level ────────────────────────────────────────────────────────
@@ -44,7 +83,17 @@ impl Parser {
         let mut items = Vec::new();
 
         while !self.at_eof() {
-            items.push(self.parse_item()?);
+            if self.recover_mode {
+                match self.parse_item() {
+                    Ok(item) => items.push(item),
+                    Err(err) => {
+                        self.errors.push(err);
+                        self.try_recover();
+                    }
+                }
+            } else {
+                items.push(self.parse_item()?);
+            }
         }
 
         let end = self.span();
@@ -52,6 +101,41 @@ impl Parser {
             items,
             span: Span::new(start.start, end.end),
         })
+    }
+
+    /// Skip tokens until a top-level synchronisation point is reached.
+    ///
+    /// Synchronisation points are tokens that can begin a new top-level
+    /// declaration or mark a clear statement boundary: `fn`, `struct`,
+    /// `enum`, `impl`, `trait`, `const`, `type`, `import`, `@`, `}`,
+    /// `;`, and EOF.
+    fn try_recover(&mut self) {
+        loop {
+            match self.peek_kind() {
+                TokenKind::Eof => break,
+                TokenKind::Fn
+                | TokenKind::Struct
+                | TokenKind::Enum
+                | TokenKind::Impl
+                | TokenKind::Trait
+                | TokenKind::Const
+                | TokenKind::Type
+                | TokenKind::Import
+                | TokenKind::At => break,
+                // A closing brace or semicolon marks the end of a block/stmt;
+                // consume it and then let the loop try again.
+                TokenKind::RBrace | TokenKind::Semi => {
+                    self.advance();
+                    // After consuming a `}` or `;` we may be at a sync point;
+                    // check again on the next iteration rather than consuming
+                    // one more token.
+                    break;
+                }
+                _ => {
+                    self.advance();
+                }
+            }
+        }
     }
 
     fn parse_item(&mut self) -> Result<Item, ParseError> {

@@ -72,47 +72,51 @@ impl NixeLanguageServer {
         }
 
         if lex_errors.is_empty() {
-            // Phase 2: Parse
-            match crate::parser::Parser::parse(tokens) {
-                Ok(program) => {
-                    // Collect definitions for navigation
-                    definitions = collect_definitions(&program, source);
+            // Phase 2: Parse with error recovery so ALL parse errors are
+            // surfaced as diagnostics in one pass rather than just the first.
+            let (program, parse_errors) = crate::parser::Parser::parse_recovering(tokens);
 
-                    // Phase 3: Type Check
-                    let (env, typeck_diags) = crate::typeck::TypeChecker::new(&program).check();
+            for err in &parse_errors {
+                lsp_diags.push(Diagnostic {
+                    range: span_to_range(&err.span, source),
+                    severity: Some(DiagnosticSeverity::ERROR),
+                    code: None,
+                    source: Some("nixe".into()),
+                    message: format!("{err}"),
+                    related_information: None,
+                    tags: None,
+                    code_description: None,
+                    data: None,
+                });
+            }
 
-                    // Phase 4: Legal Pass
-                    let (legal_diags, _browser_audit) = crate::legal_pass::LegalPass::new(&program, &env).check();
+            // Even with parse errors the program may contain partial items —
+            // run the semantic passes on whatever was successfully parsed.
+            {
+                // Collect definitions for navigation
+                definitions = collect_definitions(&program, source);
 
-                    // Phase 5: Privacy Pass
-                    let privacy_diags = crate::privacy_pass::PrivacyPass::new(&program, &env).check();
+                // Phase 3: Type Check
+                let (env, typeck_diags) = crate::typeck::TypeChecker::new(&program).check();
 
-                    // Phase 6: Agent Pass
-                    let agent_diags = crate::agent_pass::AgentPass::new(&program).check();
+                // Phase 4: Legal Pass
+                let (legal_diags, _browser_audit) = crate::legal_pass::LegalPass::new(&program, &env).check();
 
-                    // Convert all diagnostics
-                    for d in typeck_diags
-                        .items
-                        .iter()
-                        .chain(legal_diags.items.iter())
-                        .chain(privacy_diags.items.iter())
-                        .chain(agent_diags.items.iter())
-                    {
-                        lsp_diags.push(nixe_diag_to_lsp(d, source));
-                    }
-                }
-                Err(err) => {
-                    lsp_diags.push(Diagnostic {
-                        range: span_to_range(&err.span, source),
-                        severity: Some(DiagnosticSeverity::ERROR),
-                        code: None,
-                        source: Some("nixe".into()),
-                        message: format!("{err}"),
-                        related_information: None,
-                        tags: None,
-                        code_description: None,
-                        data: None,
-                    });
+                // Phase 5: Privacy Pass
+                let privacy_diags = crate::privacy_pass::PrivacyPass::new(&program, &env).check();
+
+                // Phase 6: Agent Pass
+                let agent_diags = crate::agent_pass::AgentPass::new(&program).check();
+
+                // Convert all diagnostics
+                for d in typeck_diags
+                    .items
+                    .iter()
+                    .chain(legal_diags.items.iter())
+                    .chain(privacy_diags.items.iter())
+                    .chain(agent_diags.items.iter())
+                {
+                    lsp_diags.push(nixe_diag_to_lsp(d, source));
                 }
             }
         }

@@ -1,14 +1,13 @@
 //! Parse-with-recovery: wraps the standard parser to attempt error recovery.
 //!
-//! Instead of aborting on the first parse error, this module collects errors
-//! and returns whatever items were successfully parsed.  In the current
-//! implementation the recovery strategy is coarse — on any parse error the
-//! entire parse result is lost — but the infrastructure is in place for
-//! finer-grained recovery (skip-to-next-`fn`/`struct`/`enum`) in the future.
+//! Instead of aborting on the first parse error, the parser collects errors
+//! and skips to the next top-level synchronisation point (`fn`, `struct`,
+//! `enum`, etc.), resuming from there.  All successfully parsed declarations
+//! are returned along with the full list of parse diagnostics.
 
-use crate::ast::{Item, Program};
-use crate::lexer::{self, LexError, Token};
-use crate::parser::{ParseError, Parser};
+use crate::ast::Item;
+use crate::lexer;
+use crate::parser::Parser;
 
 /// A collected diagnostic from lex or parse.
 #[derive(Debug, Clone)]
@@ -47,8 +46,9 @@ impl RecoveryResult {
 /// Parse source code with error recovery.
 ///
 /// Collects lex errors and parse errors into a single diagnostics list.
-/// Returns whatever AST items could be parsed.  On total parse failure
-/// the items list is empty but diagnostics will contain the reason.
+/// Returns whatever AST items could be parsed.  On parse failure the
+/// parser skips to the next top-level synchronisation point and continues,
+/// so multiple independent errors are all reported in one pass.
 ///
 /// # Example
 /// ```ignore
@@ -56,7 +56,7 @@ impl RecoveryResult {
 /// for diag in &result.diagnostics {
 ///     eprintln!("error: {}", diag);
 /// }
-/// // result.items contains whatever parsed successfully
+/// // result.items contains all declarations that parsed successfully
 /// ```
 pub fn parse_with_recovery(source: &str) -> RecoveryResult {
     let (tokens, lex_errors) = lexer::tokenize(source);
@@ -74,27 +74,22 @@ pub fn parse_with_recovery(source: &str) -> RecoveryResult {
         });
     }
 
-    // Attempt parse even if there are lex errors — the parser may still
-    // produce a partial AST from the tokens that were successfully lexed.
-    match Parser::parse(tokens) {
-        Ok(program) => RecoveryResult {
-            items: program.items,
-            diagnostics,
-        },
-        Err(parse_err) => {
-            let (line, col) = parse_err.span.line_col(source);
-            diagnostics.push(RecoveryDiagnostic {
-                message: parse_err.msg.clone(),
-                line,
-                col,
-            });
-            // Future: implement skip-to-next-item recovery here.
-            // For now, on parse failure we return empty items.
-            RecoveryResult {
-                items: vec![],
-                diagnostics,
-            }
-        }
+    // Attempt parse with in-parser recovery so we get a partial AST plus
+    // all parse errors, even when the source has multiple broken declarations.
+    let (program, parse_errors) = Parser::parse_recovering(tokens);
+
+    for parse_err in &parse_errors {
+        let (line, col) = parse_err.span.line_col(source);
+        diagnostics.push(RecoveryDiagnostic {
+            message: parse_err.msg.clone(),
+            line,
+            col,
+        });
+    }
+
+    RecoveryResult {
+        items: program.items,
+        diagnostics,
     }
 }
 
@@ -150,5 +145,63 @@ struct Point { x: i32, y: i32 }
         let result = parse_with_recovery(source);
         assert!(result.is_ok());
         assert_eq!(result.items.len(), 3);
+    }
+
+    // ── New tests for real multi-error recovery ───────────────────────────────
+
+    #[test]
+    fn recovery_reports_multiple_errors() {
+        // Two broken declarations — parser should report both, not just the first.
+        let source = r#"
+fn broken_a( { }
+fn broken_b( { }
+fn good() { let x = 1 }
+"#;
+        let result = parse_with_recovery(source);
+        assert!(result.has_errors());
+        // Must have at least 2 diagnostics (one per broken function).
+        assert!(
+            result.diagnostics.len() >= 2,
+            "expected >=2 diagnostics, got {}: {:?}",
+            result.diagnostics.len(),
+            result.diagnostics
+        );
+    }
+
+    #[test]
+    fn recovery_preserves_good_items_after_bad_one() {
+        // A broken declaration in the middle should not prevent later good ones
+        // from being parsed and returned.
+        let source = r#"
+fn before() { let x = 1 }
+fn broken( { }
+fn after() { let y = 2 }
+"#;
+        let result = parse_with_recovery(source);
+        assert!(result.has_errors());
+        // `before` and `after` should still appear in the items list.
+        assert!(
+            result.items.len() >= 2,
+            "expected >=2 successfully parsed items, got {}: {:?}",
+            result.items.len(),
+            result.items.iter().map(|i| match i {
+                crate::ast::Item::Fn(f) => f.name.clone(),
+                _ => "?".into(),
+            }).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn parse_recovering_returns_all_errors_directly() {
+        // Smoke-test the Parser::parse_recovering API directly.
+        let source = "fn a( { } fn b( { } fn c() { let x = 3 }";
+        let (tokens, _) = crate::lexer::tokenize(source);
+        let (program, errors) = crate::parser::Parser::parse_recovering(tokens);
+        assert!(!errors.is_empty(), "expected parse errors");
+        // `fn c` should still be in the AST.
+        let fn_names: Vec<_> = program.items.iter().filter_map(|i| {
+            if let crate::ast::Item::Fn(f) = i { Some(f.name.as_str()) } else { None }
+        }).collect();
+        assert!(fn_names.contains(&"c"), "fn c should be parsed; got: {fn_names:?}");
     }
 }

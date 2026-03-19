@@ -220,11 +220,12 @@ enum Command {
     },
     /// Generate documentation from source
     Doc {
-        #[arg()]
-        file: PathBuf,
+        /// Project directory or single .nx file (default: current directory)
+        #[arg(default_value = ".")]
+        path: PathBuf,
 
-        /// Output format: text, html, or json
-        #[arg(long, default_value = "text")]
+        /// Output format: html writes to docs/api/, json prints to stdout
+        #[arg(long, default_value = "html")]
         format: String,
     },
     /// Run test files
@@ -3240,12 +3241,15 @@ fn real_main() -> anyhow::Result<()> {
             }
             return Ok(());
         }
+        Command::Doc { ref path, ref format } => {
+            run_doc_project(path, format);
+            return Ok(());
+        }
         Command::Build { ref file, .. }
         | Command::Run { ref file, .. }
         | Command::Check { ref file, .. }
         | Command::Audit { ref file, .. }
         | Command::Lint { ref file, .. }
-        | Command::Doc { ref file, .. }
         | Command::Pia { ref file, .. }
         | Command::Sast { ref file, .. } => {
             // Script runner: if --script flag or auto-detected PEP 723-style inline deps,
@@ -3304,15 +3308,15 @@ fn real_main() -> anyhow::Result<()> {
                 std::process::exit(exit_codes::COMPILE_ERROR);
             }
 
-            // ── Phase 2: Parse ───────────────────────────────────────
-            let program = match nixe::parser::Parser::parse(tokens) {
-                Ok(p) => p,
-                Err(err) => {
+            // ── Phase 2: Parse (with error recovery — report ALL errors) ─
+            let (program, parse_errors) = nixe::parser::Parser::parse_recovering(tokens);
+            if !parse_errors.is_empty() {
+                for err in &parse_errors {
                     let (line, col) = err.span.line_col(&source);
                     eprintln!("error[{line}:{col}]: {err}");
-                    std::process::exit(exit_codes::COMPILE_ERROR);
                 }
-            };
+                std::process::exit(exit_codes::COMPILE_ERROR);
+            }
 
             // ── Phase 2b: Resolve imports ────────────────────────────
             let mut program = program;
@@ -3768,9 +3772,6 @@ fn real_main() -> anyhow::Result<()> {
                 }
                 Command::Lint { format, .. } => {
                     run_lint(&program, &env, &filename, errors, warnings, format, &all_diags, &source, quiet);
-                }
-                Command::Doc { format, .. } => {
-                    run_doc(&program, &filename, format);
                 }
                 Command::Pia { format, .. } => {
                     let report = generate_pia_report(&program, &env, &filename);
@@ -7410,315 +7411,697 @@ fn discover_test_files(dir: &PathBuf, files: &mut Vec<PathBuf>) -> anyhow::Resul
 
 // ── nixe doc ─────────────────────────────────────────────────────────────────
 
-fn run_doc(
-    program: &nixe::ast::Program,
-    filename: &str,
-    format: &str,
-) {
-    use nixe::ast::*;
+/// Discover all .nx files under `dir` recursively, appending to `out`.
+fn collect_nx_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let mut entries: Vec<_> = rd.flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
+    for entry in entries {
+        let p = entry.path();
+        if p.is_dir() {
+            collect_nx_files(&p, out);
+        } else if p.extension().map_or(false, |e| e == "nx") {
+            out.push(p);
+        }
+    }
+}
 
-    struct DocEntry {
-        kind: String,
-        name: String,
-        signature: String,
-        annotations: Vec<String>,
-        fields: Vec<String>,
-        methods: Vec<String>,
-        variants: Vec<String>,
+/// A single documented declaration.
+struct DocItem {
+    kind: &'static str,
+    name: String,
+    /// HTML-tagged signature string (uses span/class for colour).
+    signature: String,
+    /// Plain-text doc comment extracted from `///` lines above the item.
+    doc: String,
+    annotations: Vec<String>,
+    /// (field_name, field_type, has_default)
+    fields: Vec<(String, String, bool)>,
+    /// (variant_name, payload_field_descriptions)
+    variants: Vec<(String, Vec<String>)>,
+    /// Method signature strings (plain text)
+    methods: Vec<String>,
+}
+
+/// Documentation for one .nx source file.
+struct ModuleDoc {
+    /// Safe identifier used as the HTML filename base (no slashes, no spaces).
+    name: String,
+    /// Human-readable label shown in UI (e.g. `src/scraper.nx`).
+    label: String,
+    is_stdlib: bool,
+    items: Vec<DocItem>,
+}
+
+/// HTML-escape a string for safe insertion into HTML text/attribute contexts.
+fn he(s: &str) -> String {
+    s.replace('&', "&amp;")
+     .replace('<', "&lt;")
+     .replace('>', "&gt;")
+     .replace('"', "&quot;")
+}
+
+/// Scan backwards from `item_start` in `source` to collect `///` comment lines
+/// that immediately precede the item.  Returns the text with `///` stripped,
+/// joined by spaces.
+fn extract_doc_comment(source: &str, item_start: usize) -> String {
+    // Build (byte_offset_of_line_start, line_text) pairs.
+    let mut lines: Vec<(usize, &str)> = Vec::new();
+    let mut pos = 0usize;
+    for line in source.split('\n') {
+        lines.push((pos, line));
+        pos += line.len() + 1;
     }
 
-    let mut entries: Vec<DocEntry> = Vec::new();
+    // Find the line that contains item_start.
+    let item_line = lines.iter().rposition(|&(s, _)| s <= item_start).unwrap_or(0);
 
-    for item in &program.items {
-        match item {
+    let mut doc_lines: Vec<&str> = Vec::new();
+    let mut idx = item_line.saturating_sub(1);
+    loop {
+        let trimmed = lines[idx].1.trim();
+        if trimmed.starts_with("///") {
+            doc_lines.push(trimmed.trim_start_matches("///").trim());
+            if idx == 0 { break; }
+            idx -= 1;
+        } else {
+            break;
+        }
+    }
+    doc_lines.reverse();
+    doc_lines.join(" ")
+}
+
+/// Walk an AST and produce `DocItem`s.  Signatures contain inline HTML spans
+/// for syntax highlighting.
+fn extract_doc_items(program: &nixe::ast::Program, source: &str) -> Vec<DocItem> {
+    use nixe::ast::*;
+    let mut items: Vec<DocItem> = Vec::new();
+
+    for ast_item in &program.items {
+        match ast_item {
+            Item::Import(_) => {} // imports are not user-facing API
+
             Item::Fn(f) => {
                 let params: Vec<String> = f.params.iter().map(|p| {
-                    format!("{}: {}", p.name, format_type_expr(&p.ty))
+                    format!(
+                        "<span class=\"param\">{}</span>: <span class=\"type\">{}</span>",
+                        he(&p.name),
+                        he(&format_type_expr(&p.ty)),
+                    )
                 }).collect();
                 let ret = f.return_type.as_ref()
-                    .map(|t| format!(" -> {}", format_type_expr(t)))
+                    .map(|t| format!(
+                        " -&gt; <span class=\"type\">{}</span>",
+                        he(&format_type_expr(t))
+                    ))
                     .unwrap_or_default();
                 let generics = if f.type_params.is_empty() {
                     String::new()
                 } else {
-                    format!("<{}>", f.type_params.join(", "))
+                    format!("&lt;{}&gt;", f.type_params.join(", "))
                 };
-                let async_prefix = if f.is_async { "async " } else { "" };
-                let annots: Vec<String> = f.annotations.iter().map(|a| {
-                    format!("@{}", a.name)
-                }).collect();
-
-                entries.push(DocEntry {
-                    kind: "function".to_string(),
+                let async_kw = if f.is_async {
+                    "<span class=\"fn-sig\">async </span>"
+                } else {
+                    ""
+                };
+                let sig = format!(
+                    "{async_kw}<span class=\"fn-sig\">fn</span> <strong>{}{generics}</strong>({}){ret}",
+                    he(&f.name),
+                    params.join(", ")
+                );
+                let annots: Vec<String> = f.annotations.iter()
+                    .map(|a| format!("@{}", a.name))
+                    .collect();
+                items.push(DocItem {
+                    kind: "fn",
                     name: f.name.clone(),
-                    signature: format!("{async_prefix}fn {}{generics}({}){ret}", f.name, params.join(", ")),
+                    signature: sig,
+                    doc: extract_doc_comment(source, f.span.start),
                     annotations: annots,
                     fields: Vec::new(),
-                    methods: Vec::new(),
                     variants: Vec::new(),
+                    methods: Vec::new(),
                 });
             }
+
             Item::Struct(s) => {
                 let generics = if s.type_params.is_empty() {
                     String::new()
                 } else {
-                    format!("<{}>", s.type_params.join(", "))
+                    format!("&lt;{}&gt;", s.type_params.join(", "))
                 };
-                let fields: Vec<String> = s.fields.iter().map(|f| {
-                    let default = f.default.as_ref().map(|_| " = ...").unwrap_or("");
-                    format!("  {}: {}{}", f.name, format_type_expr(&f.ty), default)
+                let sig = format!(
+                    "<span class=\"fn-sig\">struct</span> <strong>{}{generics}</strong>",
+                    he(&s.name)
+                );
+                let fields = s.fields.iter().map(|f| {
+                    (f.name.clone(), format_type_expr(&f.ty), f.default.is_some())
                 }).collect();
-
-                entries.push(DocEntry {
-                    kind: "struct".to_string(),
+                items.push(DocItem {
+                    kind: "struct",
                     name: s.name.clone(),
-                    signature: format!("struct {}{generics}", s.name),
+                    signature: sig,
+                    doc: extract_doc_comment(source, s.span.start),
                     annotations: Vec::new(),
                     fields,
-                    methods: Vec::new(),
                     variants: Vec::new(),
+                    methods: Vec::new(),
                 });
             }
+
             Item::Enum(e) => {
                 let generics = if e.type_params.is_empty() {
                     String::new()
                 } else {
-                    format!("<{}>", e.type_params.join(", "))
+                    format!("&lt;{}&gt;", e.type_params.join(", "))
                 };
-                let variants: Vec<String> = e.variants.iter().map(|v| {
-                    if v.fields.is_empty() {
-                        format!("  {}", v.name)
-                    } else {
-                        let fields: Vec<String> = v.fields.iter().map(|f| {
-                            format!("{}: {}", f.name, format_type_expr(&f.ty))
-                        }).collect();
-                        format!("  {}({})", v.name, fields.join(", "))
-                    }
+                let sig = format!(
+                    "<span class=\"fn-sig\">enum</span> <strong>{}{generics}</strong>",
+                    he(&e.name)
+                );
+                let variants = e.variants.iter().map(|v| {
+                    let vf: Vec<String> = v.fields.iter()
+                        .map(|f| format!("{}: {}", f.name, format_type_expr(&f.ty)))
+                        .collect();
+                    (v.name.clone(), vf)
                 }).collect();
-
-                entries.push(DocEntry {
-                    kind: "enum".to_string(),
+                items.push(DocItem {
+                    kind: "enum",
                     name: e.name.clone(),
-                    signature: format!("enum {}{generics}", e.name),
+                    signature: sig,
+                    doc: extract_doc_comment(source, e.span.start),
                     annotations: Vec::new(),
                     fields: Vec::new(),
-                    methods: Vec::new(),
                     variants,
+                    methods: Vec::new(),
                 });
             }
+
             Item::Trait(t) => {
+                let generics = if t.type_params.is_empty() {
+                    String::new()
+                } else {
+                    format!("&lt;{}&gt;", t.type_params.join(", "))
+                };
+                let sig = format!(
+                    "<span class=\"fn-sig\">trait</span> <strong>{}{generics}</strong>",
+                    he(&t.name)
+                );
                 let methods: Vec<String> = t.methods.iter().map(|m| {
                     let params: Vec<String> = m.params.iter().map(|p| {
                         format!("{}: {}", p.name, format_type_expr(&p.ty))
                     }).collect();
                     let ret = m.return_type.as_ref()
-                        .map(|t| format!(" -> {}", format_type_expr(t)))
+                        .map(|r| format!(" -> {}", format_type_expr(r)))
                         .unwrap_or_default();
-                    format!("  fn {}({}){ret}", m.name, params.join(", "))
+                    format!("fn {}({}){ret}", m.name, params.join(", "))
                 }).collect();
-                let generics = if t.type_params.is_empty() {
-                    String::new()
-                } else {
-                    format!("<{}>", t.type_params.join(", "))
-                };
-                entries.push(DocEntry {
-                    kind: "trait".to_string(),
+                items.push(DocItem {
+                    kind: "trait",
                     name: t.name.clone(),
-                    signature: format!("trait {}{generics}", t.name),
+                    signature: sig,
+                    doc: extract_doc_comment(source, t.span.start),
                     annotations: Vec::new(),
                     fields: Vec::new(),
-                    methods,
                     variants: Vec::new(),
+                    methods,
                 });
             }
+
             Item::Impl(imp) => {
-                // Add methods to the struct entry if it exists, otherwise create one
                 let methods: Vec<String> = imp.methods.iter().map(|m| {
                     let params: Vec<String> = m.params.iter().map(|p| {
                         format!("{}: {}", p.name, format_type_expr(&p.ty))
                     }).collect();
                     let ret = m.return_type.as_ref()
-                        .map(|t| format!(" -> {}", format_type_expr(t)))
+                        .map(|r| format!(" -> {}", format_type_expr(r)))
                         .unwrap_or_default();
-                    format!("  fn {}({}){ret}", m.name, params.join(", "))
+                    let a = if m.is_async { "async " } else { "" };
+                    format!("{a}fn {}({}){ret}", m.name, params.join(", "))
                 }).collect();
+                if methods.is_empty() { continue; }
 
-                if let Some(entry) = entries.iter_mut().find(|e| e.name == imp.target) {
-                    entry.methods.extend(methods);
+                // Merge methods into an existing struct/enum/trait entry.
+                if let Some(existing) = items.iter_mut().find(|i| i.name == imp.target) {
+                    existing.methods.extend(methods);
                 } else {
-                    entries.push(DocEntry {
-                        kind: "impl".to_string(),
+                    let sig = format!(
+                        "<span class=\"fn-sig\">impl</span> <strong>{}</strong>",
+                        he(&imp.target)
+                    );
+                    items.push(DocItem {
+                        kind: "impl",
                         name: imp.target.clone(),
-                        signature: format!("impl {}", imp.target),
+                        signature: sig,
+                        doc: String::new(),
                         annotations: Vec::new(),
                         fields: Vec::new(),
-                        methods,
                         variants: Vec::new(),
+                        methods,
                     });
                 }
             }
+
             Item::Const(c) => {
                 let ty = c.ty.as_ref()
-                    .map(|t| format!(": {}", format_type_expr(t)))
+                    .map(|t| format!(
+                        ": <span class=\"type\">{}</span>",
+                        he(&format_type_expr(t))
+                    ))
                     .unwrap_or_default();
-                entries.push(DocEntry {
-                    kind: "const".to_string(),
+                let sig = format!(
+                    "<span class=\"fn-sig\">const</span> <strong>{}</strong>{ty}",
+                    he(&c.name)
+                );
+                items.push(DocItem {
+                    kind: "const",
                     name: c.name.clone(),
-                    signature: format!("const {}{ty}", c.name),
+                    signature: sig,
+                    doc: extract_doc_comment(source, c.span.start),
                     annotations: Vec::new(),
                     fields: Vec::new(),
-                    methods: Vec::new(),
                     variants: Vec::new(),
+                    methods: Vec::new(),
                 });
             }
+
             Item::TypeAlias(t) => {
                 let qualifier = match t.qualifier {
-                    Some(TypeQualifier::Private) => "private ",
-                    Some(TypeQualifier::Secret) => "secret ",
+                    Some(nixe::ast::TypeQualifier::Private) => {
+                        "<span class=\"type\">private </span>"
+                    }
+                    Some(nixe::ast::TypeQualifier::Secret) => {
+                        "<span class=\"type\">secret </span>"
+                    }
                     None => "",
                 };
-                entries.push(DocEntry {
-                    kind: "type".to_string(),
+                let sig = format!(
+                    "<span class=\"fn-sig\">type</span> <strong>{}</strong> = {}<span class=\"type\">{}</span>",
+                    he(&t.name),
+                    qualifier,
+                    he(&format_type_expr(&t.ty)),
+                );
+                items.push(DocItem {
+                    kind: "type",
                     name: t.name.clone(),
-                    signature: format!("type {} = {}{}", t.name, qualifier, format_type_expr(&t.ty)),
+                    signature: sig,
+                    doc: extract_doc_comment(source, t.span.start),
                     annotations: Vec::new(),
                     fields: Vec::new(),
-                    methods: Vec::new(),
                     variants: Vec::new(),
-                });
-            }
-            Item::Import(i) => {
-                entries.push(DocEntry {
-                    kind: "import".to_string(),
-                    name: i.path.join("."),
-                    signature: format!("import {}", i.path.join(".")),
-                    annotations: Vec::new(),
-                    fields: Vec::new(),
                     methods: Vec::new(),
-                    variants: Vec::new(),
                 });
             }
         }
     }
 
-    match format {
-        "json" => {
-            println!("{{");
-            println!("  \"file\": \"{filename}\",");
-            println!("  \"items\": [");
-            for (i, entry) in entries.iter().enumerate() {
-                let comma = if i + 1 < entries.len() { "," } else { "" };
-                println!("    {{");
-                println!("      \"kind\": \"{}\",", entry.kind);
-                println!("      \"name\": \"{}\",", entry.name);
-                println!("      \"signature\": \"{}\",", entry.signature.replace('"', "\\\""));
-                if !entry.annotations.is_empty() {
-                    println!("      \"annotations\": {:?},", entry.annotations);
-                }
-                if !entry.fields.is_empty() {
-                    println!("      \"fields\": [");
-                    for (j, f) in entry.fields.iter().enumerate() {
-                        let fc = if j + 1 < entry.fields.len() { "," } else { "" };
-                        println!("        \"{}\"{fc}", f.trim().replace('"', "\\\""));
-                    }
-                    println!("      ],");
-                }
-                if !entry.variants.is_empty() {
-                    println!("      \"variants\": [");
-                    for (j, v) in entry.variants.iter().enumerate() {
-                        let vc = if j + 1 < entry.variants.len() { "," } else { "" };
-                        println!("        \"{}\"{vc}", v.trim().replace('"', "\\\""));
-                    }
-                    println!("      ],");
-                }
-                if !entry.methods.is_empty() {
-                    println!("      \"methods\": [");
-                    for (j, m) in entry.methods.iter().enumerate() {
-                        let mc = if j + 1 < entry.methods.len() { "," } else { "" };
-                        println!("        \"{}\"{mc}", m.trim().replace('"', "\\\""));
-                    }
-                    println!("      ],");
-                }
-                println!("    }}{comma}");
-            }
-            println!("  ]");
-            println!("}}");
+    items
+}
+
+/// Common `<head>` + `<style>` block for all generated pages.
+fn doc_html_head(title: &str) -> String {
+    let mut s = String::new();
+    s.push_str("<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n");
+    s.push_str("<meta charset=\"UTF-8\">\n");
+    s.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n");
+    s.push_str(&format!("<title>{}</title>\n", he(title)));
+    s.push_str("<style>\n");
+    s.push_str("*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}\n");
+    s.push_str("body{font-family:system-ui,-apple-system,sans-serif;background:#0a0e1a;color:#e2e8f0;line-height:1.6;display:flex;min-height:100vh}\n");
+    s.push_str(".sidebar{width:220px;min-width:220px;background:#0d1321;border-right:1px solid #1e293b;padding:24px 0;position:sticky;top:0;height:100vh;overflow-y:auto;flex-shrink:0}\n");
+    s.push_str(".sidebar h2{color:#60a5fa;font-size:0.75rem;text-transform:uppercase;letter-spacing:0.1em;padding:0 16px 8px;border-bottom:1px solid #1e293b;margin-bottom:8px}\n");
+    s.push_str(".sidebar a{display:block;padding:4px 16px;color:#94a3b8;text-decoration:none;font-size:0.875rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}\n");
+    s.push_str(".sidebar a:hover{color:#e2e8f0;background:#1e293b}\n");
+    s.push_str(".sidebar a.active{color:#60a5fa;background:#1e2d4a}\n");
+    s.push_str(".sidebar .section{margin-top:12px}\n");
+    s.push_str(".sidebar .section-title{color:#475569;font-size:0.7rem;text-transform:uppercase;letter-spacing:0.1em;padding:4px 16px}\n");
+    s.push_str("main{flex:1;max-width:860px;padding:40px 48px;min-width:0}\n");
+    s.push_str("h1{color:#60a5fa;font-size:1.75rem;margin-bottom:4px;word-break:break-word}\n");
+    s.push_str(".breadcrumb{color:#475569;font-size:0.85rem;margin-bottom:32px}\n");
+    s.push_str(".breadcrumb a{color:#60a5fa;text-decoration:none}\n");
+    s.push_str("h2{color:#a78bfa;font-size:1.1rem;border-bottom:1px solid #1e293b;padding-bottom:6px;margin:32px 0 16px}\n");
+    s.push_str("h3.item-name{color:#f472b6;font-size:1rem;margin:24px 0 8px;display:flex;align-items:center;gap:8px}\n");
+    s.push_str(".badge{font-size:0.65rem;padding:2px 7px;border-radius:12px;text-transform:uppercase;letter-spacing:0.05em;font-weight:600}\n");
+    s.push_str(".badge-fn{background:#0f3a2e;color:#22c55e}\n");
+    s.push_str(".badge-struct{background:#1a2e4a;color:#60a5fa}\n");
+    s.push_str(".badge-enum{background:#2d1f4a;color:#a78bfa}\n");
+    s.push_str(".badge-trait{background:#3a1f1f;color:#f87171}\n");
+    s.push_str(".badge-const{background:#2a2510;color:#f59e0b}\n");
+    s.push_str(".badge-type{background:#1f2a3a;color:#38bdf8}\n");
+    s.push_str(".badge-impl{background:#1e293b;color:#94a3b8}\n");
+    s.push_str("pre.sig{background:#0d1321;padding:14px 18px;border-radius:8px;border-left:3px solid #3b82f6;overflow-x:auto;margin:0 0 10px;font-size:0.9rem}\n");
+    s.push_str("code{font-family:'Cascadia Code','Fira Code',monospace}\n");
+    s.push_str(".fn-sig{color:#22c55e}\n");
+    s.push_str(".type{color:#f59e0b}\n");
+    s.push_str(".param{color:#60a5fa}\n");
+    s.push_str(".doc{color:#94a3b8;font-style:italic;margin-bottom:12px;font-size:0.9rem}\n");
+    s.push_str("table{width:100%;border-collapse:collapse;margin:10px 0 16px;font-size:0.875rem}\n");
+    s.push_str("th{background:#0d1321;padding:8px 12px;text-align:left;color:#60a5fa;border-bottom:2px solid #1e293b;font-weight:600}\n");
+    s.push_str("td{padding:8px 12px;border-bottom:1px solid #1e293b;vertical-align:top}\n");
+    s.push_str("td:first-child{color:#e2e8f0;font-family:monospace}\n");
+    s.push_str("td:nth-child(2){color:#f59e0b;font-family:monospace}\n");
+    s.push_str("td:nth-child(3){color:#475569}\n");
+    s.push_str("ul.methods-list{margin:0 0 16px;padding:0}\n");
+    s.push_str("ul.methods-list li{list-style:none;font-family:monospace;font-size:0.85rem;color:#94a3b8;padding:3px 0;border-bottom:1px solid #0d1321}\n");
+    s.push_str(".annot{color:#818cf8;font-size:0.8rem;margin:2px 0}\n");
+    s.push_str("a{color:#60a5fa;text-decoration:none}\n");
+    s.push_str("a:hover{text-decoration:underline}\n");
+    s.push_str(".item-anchor{color:#1e293b;font-size:0.75rem;margin-left:4px}\n");
+    s.push_str(".item-anchor:hover{color:#60a5fa}\n");
+    s.push_str("</style>\n</head>\n<body>\n");
+    s
+}
+
+/// Build the sidebar nav HTML.  `active_name` is the current module's name
+/// (or `"__index__"` for the index page).
+fn doc_sidebar(modules: &[ModuleDoc], active_name: &str) -> String {
+    let mut sb = String::from("<nav class=\"sidebar\">");
+    sb.push_str("<h2><a href=\"index.html\">Nixe API</a></h2>");
+
+    let src_mods: Vec<&ModuleDoc> = modules.iter().filter(|m| !m.is_stdlib).collect();
+    if !src_mods.is_empty() {
+        sb.push_str("<div class=\"section\"><div class=\"section-title\">Project</div>");
+        for m in &src_mods {
+            let cls = if m.name == active_name { " class=\"active\"" } else { "" };
+            sb.push_str(&format!(
+                "<a href=\"{}.html\"{cls}>{}</a>",
+                he(&m.name), he(&m.label)
+            ));
         }
-        "html" => {
-            println!("<!DOCTYPE html>");
-            println!("<html><head><title>Nixe Documentation — {filename}</title>");
-            println!("<style>");
-            println!("body {{ font-family: 'Segoe UI', system-ui, sans-serif; max-width: 800px; margin: 40px auto; padding: 0 20px; }}");
-            println!("h1 {{ color: #1a1a1a; border-bottom: 2px solid #333; padding-bottom: 10px; }}");
-            println!("h2 {{ color: #2a2a2a; margin-top: 30px; }}");
-            println!(".sig {{ background: #f4f4f4; padding: 8px 12px; border-radius: 4px; font-family: 'Cascadia Code', monospace; }}");
-            println!(".kind {{ color: #666; font-size: 0.85em; text-transform: uppercase; }}");
-            println!(".field, .method, .variant {{ margin-left: 20px; font-family: monospace; }}");
-            println!(".annotation {{ color: #0066cc; font-style: italic; }}");
-            println!("</style></head><body>");
-            println!("<h1>Documentation: {filename}</h1>");
-            for entry in &entries {
-                println!("<h2><span class=\"kind\">{}</span> {}</h2>", entry.kind, entry.name);
-                println!("<div class=\"sig\"><code>{}</code></div>", entry.signature);
-                for a in &entry.annotations {
-                    println!("<div class=\"annotation\">{a}</div>");
-                }
-                if !entry.fields.is_empty() {
-                    println!("<h3>Fields</h3>");
-                    for f in &entry.fields {
-                        println!("<div class=\"field\"><code>{}</code></div>", f.trim());
-                    }
-                }
-                if !entry.variants.is_empty() {
-                    println!("<h3>Variants</h3>");
-                    for v in &entry.variants {
-                        println!("<div class=\"variant\"><code>{}</code></div>", v.trim());
-                    }
-                }
-                if !entry.methods.is_empty() {
-                    println!("<h3>Methods</h3>");
-                    for m in &entry.methods {
-                        println!("<div class=\"method\"><code>{}</code></div>", m.trim());
-                    }
-                }
-            }
-            println!("</body></html>");
+        sb.push_str("</div>");
+    }
+
+    let std_mods: Vec<&ModuleDoc> = modules.iter().filter(|m| m.is_stdlib).collect();
+    if !std_mods.is_empty() {
+        sb.push_str("<div class=\"section\"><div class=\"section-title\">stdlib</div>");
+        for m in &std_mods {
+            let cls = if m.name == active_name { " class=\"active\"" } else { "" };
+            sb.push_str(&format!(
+                "<a href=\"{}.html\"{cls}>{}</a>",
+                he(&m.name), he(&m.label)
+            ));
         }
-        _ => {
-            // Text format (default)
-            println!("╔══════════════════════════════════════════════════════╗");
-            println!("║  Nixe Documentation — {filename:<30} ║");
-            println!("╚══════════════════════════════════════════════════════╝");
-            println!();
-            for entry in &entries {
-                println!("── {} ──────────────────────────────────", entry.kind.to_uppercase());
-                println!("  {}", entry.signature);
-                for a in &entry.annotations {
-                    println!("  {a}");
-                }
-                if !entry.fields.is_empty() {
-                    println!("  Fields:");
-                    for f in &entry.fields {
-                        println!("  {f}");
-                    }
-                }
-                if !entry.variants.is_empty() {
-                    println!("  Variants:");
-                    for v in &entry.variants {
-                        println!("  {v}");
-                    }
-                }
-                if !entry.methods.is_empty() {
-                    println!("  Methods:");
-                    for m in &entry.methods {
-                        println!("  {m}");
-                    }
-                }
-                println!();
+        sb.push_str("</div>");
+    }
+
+    sb.push_str("</nav>");
+    sb
+}
+
+/// Render one module page to an HTML string.
+fn render_module_page(module: &ModuleDoc, all_modules: &[ModuleDoc]) -> String {
+    let title = format!("nixe \u{2014} {}", module.label);
+    let mut out = doc_html_head(&title);
+    out.push_str(&doc_sidebar(all_modules, &module.name));
+    out.push_str("<main>");
+    out.push_str(&format!("<h1>{}</h1>", he(&module.label)));
+
+    let crumb_prefix = if module.is_stdlib { "stdlib" } else { "src" };
+    out.push_str(&format!(
+        "<div class=\"breadcrumb\"><a href=\"index.html\">index</a> / {crumb_prefix} / {}</div>",
+        he(&module.label)
+    ));
+
+    if module.items.is_empty() {
+        out.push_str("<p class=\"doc\">No documented items found in this file.</p>");
+        out.push_str("</main></body></html>");
+        return out;
+    }
+
+    // Table of contents for larger modules
+    if module.items.len() > 3 {
+        out.push_str("<h2>Contents</h2>");
+        out.push_str("<ul style=\"list-style:none;columns:2;gap:24px;margin-bottom:24px\">");
+        for item in &module.items {
+            let anchor = format!("{}-{}", item.kind, item.name);
+            out.push_str(&format!(
+                "<li><a href=\"#{anchor}\">{} {}</a></li>",
+                item.kind, he(&item.name)
+            ));
+        }
+        out.push_str("</ul>");
+    }
+
+    for item in &module.items {
+        let anchor = format!("{}-{}", item.kind, item.name);
+        let badge_class = match item.kind {
+            "fn"     => "badge-fn",
+            "struct" => "badge-struct",
+            "enum"   => "badge-enum",
+            "trait"  => "badge-trait",
+            "const"  => "badge-const",
+            "type"   => "badge-type",
+            _        => "badge-impl",
+        };
+
+        out.push_str(&format!(
+            "<h3 class=\"item-name\" id=\"{anchor}\">\
+             <span class=\"badge {badge_class}\">{}</span>{}\
+             <a class=\"item-anchor\" href=\"#{anchor}\">#</a></h3>",
+            item.kind, he(&item.name)
+        ));
+
+        for ann in &item.annotations {
+            out.push_str(&format!("<div class=\"annot\">{}</div>", he(ann)));
+        }
+
+        out.push_str(&format!("<pre class=\"sig\"><code>{}</code></pre>", item.signature));
+
+        if !item.doc.is_empty() {
+            out.push_str(&format!("<p class=\"doc\">{}</p>", he(&item.doc)));
+        }
+
+        // Fields table (structs)
+        if !item.fields.is_empty() {
+            out.push_str("<table><tr><th>Field</th><th>Type</th><th>Default</th></tr>");
+            for (fname, ftype, has_default) in &item.fields {
+                let def = if *has_default { "..." } else { "&mdash;" };
+                out.push_str(&format!(
+                    "<tr><td>{}</td><td>{}</td><td>{def}</td></tr>",
+                    he(fname), he(ftype)
+                ));
             }
-            println!("{} items documented.", entries.len());
+            out.push_str("</table>");
+        }
+
+        // Variants table (enums)
+        if !item.variants.is_empty() {
+            out.push_str("<table><tr><th>Variant</th><th>Fields</th></tr>");
+            for (vname, vfields) in &item.variants {
+                let fstr = if vfields.is_empty() {
+                    "&mdash;".to_string()
+                } else {
+                    vfields.iter().map(|f| he(f)).collect::<Vec<_>>().join(", ")
+                };
+                out.push_str(&format!(
+                    "<tr><td>{}</td><td>{fstr}</td></tr>",
+                    he(vname)
+                ));
+            }
+            out.push_str("</table>");
+        }
+
+        // Methods list
+        if !item.methods.is_empty() {
+            out.push_str("<ul class=\"methods-list\">");
+            for m in &item.methods {
+                out.push_str(&format!("<li><code>{}</code></li>", he(m)));
+            }
+            out.push_str("</ul>");
         }
     }
+
+    out.push_str("</main></body></html>");
+    out
+}
+
+/// Render the top-level index page.
+fn render_index_page(modules: &[ModuleDoc]) -> String {
+    let title = "Nixe API Documentation";
+    let mut out = doc_html_head(title);
+    out.push_str(&doc_sidebar(modules, "__index__"));
+    out.push_str("<main>");
+    out.push_str(&format!("<h1>{}</h1>", he(title)));
+    out.push_str("<div class=\"breadcrumb\">Project API reference</div>");
+
+    let total_fns:     usize = modules.iter().flat_map(|m| &m.items).filter(|i| i.kind == "fn").count();
+    let total_structs: usize = modules.iter().flat_map(|m| &m.items).filter(|i| i.kind == "struct").count();
+    let total_enums:   usize = modules.iter().flat_map(|m| &m.items).filter(|i| i.kind == "enum").count();
+    let total_types:   usize = modules.iter().flat_map(|m| &m.items).filter(|i| i.kind == "type").count();
+
+    out.push_str(&format!(
+        "<p class=\"doc\" style=\"margin-bottom:24px\">{} modules &mdash; {} functions, {} structs, {} enums, {} type aliases</p>",
+        modules.len(), total_fns, total_structs, total_enums, total_types
+    ));
+
+    fn emit_table(out: &mut String, mods: &[&ModuleDoc]) {
+        out.push_str("<table><tr><th>Module</th><th>Items</th><th>Functions</th><th>Structs</th></tr>");
+        for m in mods {
+            let fn_cnt  = m.items.iter().filter(|i| i.kind == "fn").count();
+            let str_cnt = m.items.iter().filter(|i| i.kind == "struct").count();
+            out.push_str(&format!(
+                "<tr><td><a href=\"{}.html\">{}</a></td><td>{}</td><td>{fn_cnt}</td><td>{str_cnt}</td></tr>",
+                he(&m.name), he(&m.label), m.items.len()
+            ));
+        }
+        out.push_str("</table>");
+    }
+
+    let src_mods: Vec<&ModuleDoc> = modules.iter().filter(|m| !m.is_stdlib).collect();
+    if !src_mods.is_empty() {
+        out.push_str("<h2>Project Modules</h2>");
+        emit_table(&mut out, &src_mods);
+    }
+
+    let std_mods: Vec<&ModuleDoc> = modules.iter().filter(|m| m.is_stdlib).collect();
+    if !std_mods.is_empty() {
+        out.push_str("<h2>Standard Library</h2>");
+        emit_table(&mut out, &std_mods);
+    }
+
+    out.push_str("</main></body></html>");
+    out
+}
+
+/// Parse a single .nx file and produce a `ModuleDoc`.
+/// Parse failures are tolerated — the module will have an empty item list.
+fn parse_nx_file_for_doc(
+    path: &std::path::Path,
+    project_root: &std::path::Path,
+    is_stdlib: bool,
+) -> ModuleDoc {
+    let label = path
+        .strip_prefix(project_root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/");
+
+    let stem = path.file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("unknown");
+
+    let name = if is_stdlib {
+        format!("stdlib-{stem}")
+    } else {
+        let rel = path
+            .strip_prefix(project_root.join("src"))
+            .or_else(|_| path.strip_prefix(project_root))
+            .unwrap_or(path);
+        rel.with_extension("")
+           .to_string_lossy()
+           .replace('\\', "/")
+           .replace('/', "-")
+    };
+
+    let source = match std::fs::read_to_string(path) {
+        Ok(s) => s,
+        Err(_) => return ModuleDoc { name, label, is_stdlib, items: Vec::new() },
+    };
+
+    let (tokens, lex_errors) = nixe::lexer::tokenize(&source);
+    if !lex_errors.is_empty() {
+        return ModuleDoc { name, label, is_stdlib, items: Vec::new() };
+    }
+
+    let program = match nixe::parser::Parser::parse(tokens) {
+        Ok(p) => p,
+        Err(_) => return ModuleDoc { name, label, is_stdlib, items: Vec::new() },
+    };
+
+    let items = extract_doc_items(&program, &source);
+    ModuleDoc { name, label, is_stdlib, items }
+}
+
+/// Entry point for `nixe doc [path] [--format html|json]`.
+fn run_doc_project(path: &std::path::Path, format: &str) {
+    // Determine project root from the path argument.
+    let project_root = if path.is_dir() {
+        path.to_path_buf()
+    } else if path.is_file() {
+        path.parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| std::path::PathBuf::from("."))
+    } else {
+        std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
+    };
+
+    let src_dir    = project_root.join("src");
+    let stdlib_dir = project_root.join("stdlib");
+
+    if !src_dir.exists() && !stdlib_dir.exists() {
+        eprintln!(
+            "error: no src/ or stdlib/ directory found in {}",
+            project_root.display()
+        );
+        eprintln!("hint: run `nixe doc` from your project root, or pass the project directory");
+        std::process::exit(exit_codes::IO_ERROR);
+    }
+
+    let mut src_files:    Vec<std::path::PathBuf> = Vec::new();
+    let mut stdlib_files: Vec<std::path::PathBuf> = Vec::new();
+    if src_dir.exists()    { collect_nx_files(&src_dir,    &mut src_files);    }
+    if stdlib_dir.exists() { collect_nx_files(&stdlib_dir, &mut stdlib_files); }
+
+    if src_files.is_empty() && stdlib_files.is_empty() {
+        eprintln!("warning: no .nx files found under {}", project_root.display());
+        return;
+    }
+
+    let mut modules: Vec<ModuleDoc> = Vec::new();
+    for f in &src_files    { modules.push(parse_nx_file_for_doc(f, &project_root, false)); }
+    for f in &stdlib_files { modules.push(parse_nx_file_for_doc(f, &project_root, true));  }
+
+    let total_fns:     usize = modules.iter().flat_map(|m| &m.items).filter(|i| i.kind == "fn").count();
+    let total_structs: usize = modules.iter().flat_map(|m| &m.items).filter(|i| i.kind == "struct").count();
+    let total_enums:   usize = modules.iter().flat_map(|m| &m.items).filter(|i| i.kind == "enum").count();
+
+    // ── JSON format: print to stdout ─────────────────────────────────────────
+    if format == "json" {
+        println!("[");
+        for (i, m) in modules.iter().enumerate() {
+            let comma = if i + 1 < modules.len() { "," } else { "" };
+            println!("  {{\"module\":\"{}\",\"label\":\"{}\",\"stdlib\":{},\"item_count\":{}}}{}",
+                he(&m.name), he(&m.label), m.is_stdlib, m.items.len(), comma);
+        }
+        println!("]");
+        eprintln!(
+            "Generated docs for {} modules ({} functions, {} structs, {} enums)",
+            modules.len(), total_fns, total_structs, total_enums
+        );
+        return;
+    }
+
+    // ── HTML format: write docs/api/ ─────────────────────────────────────────
+    let out_dir = project_root.join("docs").join("api");
+    if let Err(e) = std::fs::create_dir_all(&out_dir) {
+        eprintln!("error: cannot create {}: {e}", out_dir.display());
+        std::process::exit(exit_codes::IO_ERROR);
+    }
+
+    let index_path = out_dir.join("index.html");
+    if let Err(e) = std::fs::write(&index_path, render_index_page(&modules)) {
+        eprintln!("error: cannot write {}: {e}", index_path.display());
+    }
+
+    let mut written = 0usize;
+    for module in &modules {
+        let filename = format!("{}.html", module.name);
+        let page_path = out_dir.join(&filename);
+        match std::fs::write(&page_path, render_module_page(module, &modules)) {
+            Ok(_)  => written += 1,
+            Err(e) => eprintln!("warning: cannot write {}: {e}", page_path.display()),
+        }
+    }
+
+    println!(
+        "Generated docs for {} modules ({} functions, {} structs, {} enums) -> {}",
+        modules.len(), total_fns, total_structs, total_enums,
+        out_dir.display()
+    );
+    println!("  {} module pages + index.html written", written);
+    println!("  open: {}", index_path.display());
 }
 
 fn format_type_expr(ty: &nixe::ast::TypeExpr) -> String {
