@@ -15,6 +15,7 @@ use super::interaction::{
     special_key_code, MODIFIER_ALT, MODIFIER_CTRL, MODIFIER_META, MODIFIER_SHIFT,
 };
 use super::network::ResourceType;
+use super::recording::{encode_frames, RecordingConfig, RecordingResult};
 use super::stealth::{self, StealthProfile};
 
 /// Which lifecycle event to wait for during navigation.
@@ -1121,6 +1122,139 @@ impl Page {
         );
         let result = self.evaluate_expression(&js).await?;
         Ok(result.as_bool().unwrap_or(false))
+    }
+
+    // -----------------------------------------------------------------------
+    // 4K video recording via CDP Page.startScreencast
+    // -----------------------------------------------------------------------
+
+    /// Start recording the browser page as a video.
+    ///
+    /// Sets the viewport to the requested resolution, then enables
+    /// `Page.startScreencast` with JPEG frames.  Frames are collected in the
+    /// background by the CDP read loop and stored in `CdpClient::recording_frames`.
+    ///
+    /// Call [`stop_recording`] to stop capture and encode the output file.
+    ///
+    /// # Example
+    /// ```ignore
+    /// let cfg = RecordingConfig::default(); // 4K 30fps
+    /// page.start_recording(cfg).await?;
+    /// // ... interact with page ...
+    /// let result = page.stop_recording("output.mp4").await?;
+    /// ```
+    pub async fn start_recording(&self, config: RecordingConfig) -> Result<(), BrowserError> {
+        // 1. Set viewport to requested resolution
+        self.client
+            .send_command_with_session(
+                "Emulation.setDeviceMetricsOverride",
+                Some(json!({
+                    "width":             config.width,
+                    "height":            config.height,
+                    "deviceScaleFactor": 1,
+                    "mobile":            false
+                })),
+                &self.session_id,
+            )
+            .await?;
+
+        // 2. Enable Page domain (idempotent)
+        let _ = self
+            .client
+            .send_command_with_session("Page.enable", None, &self.session_id)
+            .await;
+
+        // 3. Activate frame collection in the read loop
+        self.client
+            .mark_recording_start(config.max_frames_in_memory)
+            .await;
+
+        // 4. Start screencast
+        self.client
+            .send_command_with_session(
+                "Page.startScreencast",
+                Some(json!({
+                    "format":       "jpeg",
+                    "quality":      config.quality,
+                    "maxWidth":     config.width,
+                    "maxHeight":    config.height,
+                    "everyNthFrame": 1
+                })),
+                &self.session_id,
+            )
+            .await?;
+
+        Ok(())
+    }
+
+    /// Stop recording and encode the captured frames to `output_path`.
+    ///
+    /// Encoding strategy (tried in order):
+    /// 1. **ffmpeg** — produces MP4/WebM if ffmpeg is on PATH.
+    /// 2. **AVI MJPEG** — pure-Rust, no external deps; produces `.avi`.
+    /// 3. **JPEG sequence** — individual frames saved to a directory.
+    ///
+    /// Returns a [`RecordingResult`] with frame count, duration, file size, and
+    /// the actual output path (may differ from `output_path` if AVI fallback is
+    /// used).
+    pub async fn stop_recording(
+        &self,
+        output_path: &str,
+        config: &RecordingConfig,
+    ) -> Result<RecordingResult, BrowserError> {
+        // 1. Stop the screencast (best-effort — ignore if already stopped)
+        let _ = self
+            .client
+            .send_command_with_session("Page.stopScreencast", None, &self.session_id)
+            .await;
+
+        // 2. Collect frames and elapsed time
+        let (frames, elapsed_secs) = self.client.mark_recording_stop().await;
+        let frame_count = frames.len();
+        let resolution = format!("{}x{}", config.width, config.height);
+
+        if frame_count == 0 {
+            return Err(BrowserError::ActionFailed(
+                "stop_recording: no frames were captured".to_string(),
+            ));
+        }
+
+        // 3. Encode
+        let (encoding, file_size) =
+            encode_frames(&frames, config, output_path).map_err(|e| {
+                BrowserError::ActionFailed(format!("stop_recording: encoding failed: {e}"))
+            })?;
+
+        // Determine actual output path (encode_frames may change the extension)
+        let actual_path = if encoding == "avi_mjpeg" && !output_path.ends_with(".avi") {
+            std::path::PathBuf::from(output_path)
+                .with_extension("avi")
+                .to_string_lossy()
+                .into_owned()
+        } else if encoding == "frames" && !output_path.ends_with('/') {
+            std::path::PathBuf::from(output_path)
+                .with_extension("")
+                .to_string_lossy()
+                .into_owned()
+        } else {
+            output_path.to_string()
+        };
+
+        Ok(RecordingResult {
+            frame_count,
+            duration_secs: elapsed_secs,
+            file_size,
+            output_path: actual_path,
+            resolution,
+            encoding,
+        })
+    }
+
+    /// Query the current recording status without stopping.
+    ///
+    /// Returns `(active, frame_count, elapsed_secs)`.
+    pub async fn recording_status(&self) -> (bool, usize, f64) {
+        self.client.recording_status().await
     }
 
     /// Private helper: dispatch a key event at the page level via CDP Input domain.

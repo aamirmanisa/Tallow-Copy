@@ -3,10 +3,11 @@
 //! Provides a JSON-RPC client that communicates with Chromium via the CDP protocol.
 //! Handles command/response correlation, event broadcasting, and session multiplexing.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
+use base64::Engine;
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -104,6 +105,15 @@ pub struct CdpClient {
     transport_mode: TransportMode,
     /// Console messages captured from `Runtime.consoleAPICalled` events (Gap 1).
     console_messages: Arc<Mutex<Vec<ConsoleMessage>>>,
+    // ── Screencast / recording state ──────────────────────────────────────
+    /// Decoded JPEG frames collected from `Page.screencastFrame` events.
+    pub recording_frames: Arc<Mutex<Vec<Vec<u8>>>>,
+    /// Whether a recording is currently in progress.
+    pub recording_active: Arc<AtomicBool>,
+    /// Wall-clock instant when the current recording started.
+    pub recording_start: Arc<Mutex<Option<Instant>>>,
+    /// Maximum frames to keep in memory (oldest are dropped when exceeded).
+    pub recording_max_frames: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl std::fmt::Debug for CdpClient {
@@ -131,24 +141,53 @@ impl CdpClient {
         let responses: ResponseMap = Arc::new(Mutex::new(std::collections::HashMap::new()));
         let console_messages: Arc<Mutex<Vec<ConsoleMessage>>> =
             Arc::new(Mutex::new(Vec::new()));
+        let recording_frames: Arc<Mutex<Vec<Vec<u8>>>> = Arc::new(Mutex::new(Vec::new()));
+        let recording_active: Arc<AtomicBool> = Arc::new(AtomicBool::new(false));
+        let recording_max_frames: Arc<std::sync::atomic::AtomicUsize> =
+            Arc::new(std::sync::atomic::AtomicUsize::new(1800));
 
         let responses_clone = responses.clone();
         let event_tx_clone = event_tx.clone();
         let console_clone = console_messages.clone();
+        let frames_clone = recording_frames.clone();
+        let active_clone = recording_active.clone();
+        let write_clone: Arc<Mutex<WsSink>> = Arc::new(Mutex::new(write));
+        let write_ref = write_clone.clone();
+        let max_frames_clone = recording_max_frames.clone();
 
-        // Spawn background read loop — captures Runtime.consoleAPICalled events.
+        // Rebuild read from ws_stream split — we already split above but need
+        // write_clone for acking. Re-split via the original stream.
+        // Actually we need to re-think: write is consumed by write_clone; read
+        // is used by the task. This is correct — we pass write_clone to the
+        // task for sending acks, and the main CdpClient also uses write_clone.
+
+        // Spawn background read loop.
         tokio::spawn(async move {
-            Self::read_loop(read, responses_clone, event_tx_clone, console_clone).await;
+            Self::read_loop(
+                read,
+                responses_clone,
+                event_tx_clone,
+                console_clone,
+                frames_clone,
+                active_clone,
+                write_ref,
+                max_frames_clone,
+            )
+            .await;
         });
 
         let client = CdpClient {
-            write: Arc::new(Mutex::new(write)),
+            write: write_clone,
             responses,
             event_tx,
             next_id: Arc::new(AtomicU64::new(1)),
             timeout: Duration::from_secs(30),
             transport_mode: TransportMode::WebSocket,
             console_messages,
+            recording_frames,
+            recording_active,
+            recording_start: Arc::new(Mutex::new(None)),
+            recording_max_frames,
         };
 
         // Enable Runtime domain so consoleAPICalled events flow to the read loop.
@@ -164,14 +203,27 @@ impl CdpClient {
     /// oneshot sender. Messages with a `method` field are events broadcast
     /// to all subscribers.
     ///
-    /// Additionally captures `Runtime.consoleAPICalled` events into the shared
-    /// console message store (Gap 1).
+    /// Additionally:
+    /// - Captures `Runtime.consoleAPICalled` events into the shared console
+    ///   message store (Gap 1).
+    /// - Collects `Page.screencastFrame` events into `recording_frames` when
+    ///   a recording is active, and immediately sends `Page.screencastFrameAck`
+    ///   so Chrome continues delivering frames (Chrome pauses until each frame
+    ///   is acknowledged).
+    #[allow(clippy::too_many_arguments)]
     async fn read_loop(
         mut read: futures_util::stream::SplitStream<WebSocketStream<MaybeTlsStream<TcpStream>>>,
         responses: ResponseMap,
         event_tx: broadcast::Sender<CdpEvent>,
         console_messages: Arc<Mutex<Vec<ConsoleMessage>>>,
+        recording_frames: Arc<Mutex<Vec<Vec<u8>>>>,
+        recording_active: Arc<AtomicBool>,
+        write: Arc<Mutex<WsSink>>,
+        recording_max_frames: Arc<std::sync::atomic::AtomicUsize>,
     ) {
+        // Monotonically increasing command ID for acks sent from the read loop.
+        let ack_id = Arc::new(AtomicU64::new(10_000_000));
+
         while let Some(msg_result) = read.next().await {
             let msg = match msg_result {
                 Ok(m) => m,
@@ -198,6 +250,56 @@ impl CdpClient {
                     }
                 }
             } else if let Some(method) = raw.get("method").and_then(|v| v.as_str()) {
+                // ── Page.screencastFrame — collect frame and ack ──────────
+                if method == "Page.screencastFrame" {
+                    if recording_active.load(Ordering::SeqCst) {
+                        if let Some(params) = raw.get("params") {
+                            // Extract base64-encoded JPEG data
+                            if let Some(b64) = params.get("data").and_then(|v| v.as_str()) {
+                                if let Ok(frame_bytes) = base64::engine::general_purpose::STANDARD
+                                    .decode(b64)
+                                {
+                                    let max =
+                                        recording_max_frames.load(Ordering::SeqCst);
+                                    let mut frames = recording_frames.lock().await;
+                                    // Drop oldest frames if memory cap is reached
+                                    while frames.len() >= max {
+                                        frames.remove(0);
+                                    }
+                                    frames.push(frame_bytes);
+                                }
+                            }
+
+                            // Ack the frame — Chrome will not send the next
+                            // frame until we acknowledge the current one.
+                            let session_id = params
+                                .get("sessionId")
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string());
+                            let id = ack_id.fetch_add(1, Ordering::SeqCst);
+                            let ack = CdpCommand {
+                                id,
+                                method: "Page.screencastFrameAck".to_string(),
+                                params: Some(serde_json::json!({
+                                    "sessionId": params
+                                        .get("metadata")
+                                        .and_then(|m| m.get("timestamp"))
+                                        .and_then(|v| v.as_f64())
+                                        .map(|ts| ts as u64)
+                                        .unwrap_or(0)
+                                })),
+                                session_id,
+                            };
+                            if let Ok(ack_text) = serde_json::to_string(&ack) {
+                                let mut w = write.lock().await;
+                                let _ = w
+                                    .send(Message::Text(ack_text.into()))
+                                    .await;
+                            }
+                        }
+                    }
+                }
+
                 // Capture console messages before broadcasting (Gap 1)
                 if method == "Runtime.consoleAPICalled" {
                     if let Some(params) = raw.get("params") {
@@ -519,6 +621,54 @@ impl CdpClient {
         )
         .await?;
         Ok(())
+    }
+
+    // -----------------------------------------------------------------------
+    // Screencast / recording support
+    // -----------------------------------------------------------------------
+
+    /// Mark a recording as started: activate frame collection and record the
+    /// start timestamp.
+    ///
+    /// Called by `Page::start_recording` after `Page.startScreencast` succeeds.
+    pub async fn mark_recording_start(&self, max_frames: usize) {
+        self.recording_max_frames
+            .store(max_frames, Ordering::SeqCst);
+        // Clear any leftover frames from a previous session
+        self.recording_frames.lock().await.clear();
+        *self.recording_start.lock().await = Some(Instant::now());
+        self.recording_active.store(true, Ordering::SeqCst);
+    }
+
+    /// Mark a recording as stopped and return `(frames, elapsed_secs)`.
+    ///
+    /// Called by `Page::stop_recording` after `Page.stopScreencast` succeeds.
+    pub async fn mark_recording_stop(&self) -> (Vec<Vec<u8>>, f64) {
+        self.recording_active.store(false, Ordering::SeqCst);
+        let elapsed = self
+            .recording_start
+            .lock()
+            .await
+            .map(|t| t.elapsed().as_secs_f64())
+            .unwrap_or(0.0);
+        *self.recording_start.lock().await = None;
+        let frames = std::mem::take(&mut *self.recording_frames.lock().await);
+        (frames, elapsed)
+    }
+
+    /// Return current recording status without stopping.
+    ///
+    /// Returns `(active, frame_count, elapsed_secs)`.
+    pub async fn recording_status(&self) -> (bool, usize, f64) {
+        let active = self.recording_active.load(Ordering::SeqCst);
+        let count = self.recording_frames.lock().await.len();
+        let elapsed = self
+            .recording_start
+            .lock()
+            .await
+            .map(|t| t.elapsed().as_secs_f64())
+            .unwrap_or(0.0);
+        (active, count, elapsed)
     }
 
     // -----------------------------------------------------------------------

@@ -1176,6 +1176,209 @@ pub extern "C" fn nixe_page_clear_console(page: *mut c_void) -> i32 {
     0
 }
 
+// ── 4K Video Recording ────────────────────────────────────────────────────
+
+/// Start recording the page as a video.
+///
+/// Parameters:
+/// - `width`  — frame width in pixels (0 = use default 3840).
+/// - `height` — frame height in pixels (0 = use default 2160).
+/// - `fps`    — frames per second (0 = use default 30).
+/// - `quality`— JPEG quality 1–100 (0 = use default 90).
+///
+/// Returns 0 on success, -1 on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_page_start_recording(
+    page: *mut c_void,
+    width: i32,
+    height: i32,
+    fps: i32,
+    quality: i32,
+) -> i32 {
+    if page.is_null() {
+        set_last_error("start_recording: null page handle".to_string());
+        return -1;
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    let rt = get_runtime();
+
+    let config = crate::browser::RecordingConfig {
+        width:   if width  > 0 { width  as u32 } else { 3840 },
+        height:  if height > 0 { height as u32 } else { 2160 },
+        fps:     if fps    > 0 { fps    as u32 } else { 30 },
+        quality: if quality > 0 { (quality as u32).min(100) } else { 90 },
+        ..Default::default()
+    };
+
+    match rt.block_on(page_ref.start_recording(config)) {
+        Ok(()) => 0,
+        Err(e) => {
+            set_last_error(format!("start_recording: {e}"));
+            -1
+        }
+    }
+}
+
+/// Stop recording and save the video.
+///
+/// `output_path` — path for the output file (e.g. `"out.mp4"`).
+///
+/// Returns an opaque `RecordingResult` handle on success (free with
+/// `nixe_recording_result_free`), or null on error.
+///
+/// Fields are accessed via:
+/// - `nixe_recording_result_frame_count`
+/// - `nixe_recording_result_duration_secs`
+/// - `nixe_recording_result_file_size`
+/// - `nixe_recording_result_output_path`
+/// - `nixe_recording_result_resolution`
+/// - `nixe_recording_result_encoding`
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_page_stop_recording(
+    page: *mut c_void,
+    output_path: *const c_char,
+) -> *mut c_void {
+    if page.is_null() {
+        set_last_error("stop_recording: null page handle".to_string());
+        return std::ptr::null_mut();
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    let path_str = match unsafe { cstr_to_str(output_path) } {
+        Some(s) => s.to_owned(),
+        None => "recording.mp4".to_string(),
+    };
+    let rt = get_runtime();
+    let config = crate::browser::RecordingConfig::default();
+
+    match rt.block_on(page_ref.stop_recording(&path_str, &config)) {
+        Ok(result) => {
+            let boxed = Box::new(result);
+            Box::into_raw(boxed) as *mut c_void
+        }
+        Err(e) => {
+            set_last_error(format!("stop_recording: {e}"));
+            std::ptr::null_mut()
+        }
+    }
+}
+
+/// Get the frame count from a RecordingResult handle.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_recording_result_frame_count(result: *const c_void) -> i64 {
+    if result.is_null() {
+        return -1;
+    }
+    let r = unsafe { &*(result as *const crate::browser::RecordingResult) };
+    r.frame_count as i64
+}
+
+/// Get the duration in seconds from a RecordingResult handle.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_recording_result_duration_secs(result: *const c_void) -> f64 {
+    if result.is_null() {
+        return -1.0;
+    }
+    let r = unsafe { &*(result as *const crate::browser::RecordingResult) };
+    r.duration_secs
+}
+
+/// Get the file size in bytes from a RecordingResult handle.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_recording_result_file_size(result: *const c_void) -> i64 {
+    if result.is_null() {
+        return -1;
+    }
+    let r = unsafe { &*(result as *const crate::browser::RecordingResult) };
+    r.file_size as i64
+}
+
+/// Get the output path from a RecordingResult handle.
+/// Caller must free with nixe_free_string(). Returns null if handle is null.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_recording_result_output_path(
+    result: *const c_void,
+) -> *mut c_char {
+    if result.is_null() {
+        return std::ptr::null_mut();
+    }
+    let r = unsafe { &*(result as *const crate::browser::RecordingResult) };
+    string_to_cstr(&r.output_path)
+}
+
+/// Get the resolution string (e.g. `"3840x2160"`) from a RecordingResult.
+/// Caller must free with nixe_free_string(). Returns null if handle is null.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_recording_result_resolution(
+    result: *const c_void,
+) -> *mut c_char {
+    if result.is_null() {
+        return std::ptr::null_mut();
+    }
+    let r = unsafe { &*(result as *const crate::browser::RecordingResult) };
+    string_to_cstr(&r.resolution)
+}
+
+/// Get the encoding strategy used (e.g. `"ffmpeg"`, `"avi_mjpeg"`, `"frames"`).
+/// Caller must free with nixe_free_string(). Returns null if handle is null.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_recording_result_encoding(
+    result: *const c_void,
+) -> *mut c_char {
+    if result.is_null() {
+        return std::ptr::null_mut();
+    }
+    let r = unsafe { &*(result as *const crate::browser::RecordingResult) };
+    string_to_cstr(&r.encoding)
+}
+
+/// Free a RecordingResult handle. Safe to call with null.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_recording_result_free(result: *mut c_void) {
+    if !result.is_null() {
+        unsafe {
+            drop(Box::from_raw(
+                result as *mut crate::browser::RecordingResult,
+            ));
+        }
+    }
+}
+
+/// Query recording status without stopping.
+///
+/// Writes the current status to the provided output pointers:
+/// - `active_out`      — 1 if recording, 0 if not
+/// - `frame_count_out` — number of frames captured so far
+/// - `elapsed_out`     — elapsed seconds
+///
+/// Returns 0 on success, -1 if the page handle is null.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_page_recording_status(
+    page: *mut c_void,
+    active_out: *mut i32,
+    frame_count_out: *mut i64,
+    elapsed_out: *mut f64,
+) -> i32 {
+    if page.is_null() {
+        set_last_error("recording_status: null page handle".to_string());
+        return -1;
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    let rt = get_runtime();
+    let (active, frame_count, elapsed) = rt.block_on(page_ref.recording_status());
+    unsafe {
+        if !active_out.is_null() {
+            *active_out = if active { 1 } else { 0 };
+        }
+        if !frame_count_out.is_null() {
+            *frame_count_out = frame_count as i64;
+        }
+        if !elapsed_out.is_null() {
+            *elapsed_out = elapsed;
+        }
+    }
+    0
+}
+
 // ── Page Close ────────────────────────────────────────────────────────────
 
 /// Free a page handle. Safe to call with null.
@@ -1365,5 +1568,57 @@ mod tests {
     #[test]
     fn test_clear_console_null_page() {
         assert_eq!(nixe_page_clear_console(std::ptr::null_mut()), -1);
+    }
+
+    // ── Recording FFI null-safety ─────────────────────────────────────────
+
+    #[test]
+    fn test_start_recording_null_page() {
+        assert_eq!(
+            nixe_page_start_recording(std::ptr::null_mut(), 3840, 2160, 30, 90),
+            -1
+        );
+    }
+
+    #[test]
+    fn test_stop_recording_null_page() {
+        let path = std::ffi::CString::new("out.mp4").unwrap();
+        let result = nixe_page_stop_recording(std::ptr::null_mut(), path.as_ptr());
+        assert!(result.is_null());
+    }
+
+    #[test]
+    fn test_recording_result_null_handle() {
+        assert_eq!(nixe_recording_result_frame_count(std::ptr::null()), -1);
+        assert!(
+            (nixe_recording_result_duration_secs(std::ptr::null()) - (-1.0)).abs()
+                < f64::EPSILON
+        );
+        assert_eq!(nixe_recording_result_file_size(std::ptr::null()), -1);
+        assert!(nixe_recording_result_output_path(std::ptr::null()).is_null());
+        assert!(nixe_recording_result_resolution(std::ptr::null()).is_null());
+        assert!(nixe_recording_result_encoding(std::ptr::null()).is_null());
+    }
+
+    #[test]
+    fn test_recording_result_free_null() {
+        // Must not panic or crash
+        nixe_recording_result_free(std::ptr::null_mut());
+    }
+
+    #[test]
+    fn test_recording_status_null_page() {
+        let mut active = 0i32;
+        let mut count = 0i64;
+        let mut elapsed = 0.0f64;
+        assert_eq!(
+            nixe_page_recording_status(
+                std::ptr::null_mut(),
+                &mut active,
+                &mut count,
+                &mut elapsed
+            ),
+            -1
+        );
     }
 }

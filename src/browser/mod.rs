@@ -21,6 +21,7 @@ pub mod page;
 pub mod pool;
 pub mod privacy;
 pub mod process;
+pub mod recording;
 pub mod retry;
 pub mod robots;
 pub mod session;
@@ -83,4 +84,8 @@ pub use visual::{
     capture_screenshot, capture_viewport_screenshot, capture_element_screenshot,
     print_to_pdf, PdfOptions, compare_screenshots, DiffResult,
     save_baseline, load_baseline, compare_with_baseline, BaselineManifest,
+};
+pub use recording::{
+    RecordingConfig, RecordingResult, encode_frames, encode_as_avi_mjpeg,
+    encode_with_ffmpeg, save_as_frames, ffmpeg_available, parse_resolution,
 };

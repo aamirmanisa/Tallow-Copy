@@ -11718,6 +11718,128 @@ impl Interpreter {
                         }
                     }
 
+                    // ── 4K Video Recording ──────────────────────────────────────────
+
+                    // start_recording([width, height, fps, quality, format])
+                    // All parameters optional — defaults to 4K/30fps/mp4.
+                    ("Page", "start_recording") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+
+                        let width = match args.first() {
+                            Some(Value::Int(n)) => *n as u32,
+                            Some(Value::String(s)) => {
+                                crate::browser::recording::parse_resolution(s).0
+                            }
+                            _ => 3840,
+                        };
+                        let height = match args.get(1) {
+                            Some(Value::Int(n)) => *n as u32,
+                            Some(Value::String(s)) => {
+                                crate::browser::recording::parse_resolution(s).1
+                            }
+                            _ => 2160,
+                        };
+                        let fps = match args.get(2) {
+                            Some(Value::Int(n)) => (*n as u32).max(1),
+                            _ => 30,
+                        };
+                        let quality = match args.get(3) {
+                            Some(Value::Int(n)) => (*n as u32).clamp(1, 100),
+                            _ => 90,
+                        };
+                        let format = match args.get(4) {
+                            Some(Value::String(s)) => s.clone(),
+                            _ => "mp4".to_string(),
+                        };
+
+                        let config = crate::browser::RecordingConfig {
+                            width,
+                            height,
+                            fps,
+                            quality,
+                            format,
+                            ..Default::default()
+                        };
+
+                        match rt.block_on(page.start_recording(config)) {
+                            Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // stop_recording(output_path [, width, height, fps, quality, format])
+                    // output_path is required; rest mirror start_recording for config.
+                    ("Page", "stop_recording") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+
+                        let output_path = args.first()
+                            .map(|v| v.as_string())
+                            .unwrap_or_else(|| "recording.mp4".to_string());
+
+                        let width = match args.get(1) {
+                            Some(Value::Int(n)) => *n as u32,
+                            _ => 3840,
+                        };
+                        let height = match args.get(2) {
+                            Some(Value::Int(n)) => *n as u32,
+                            _ => 2160,
+                        };
+                        let fps = match args.get(3) {
+                            Some(Value::Int(n)) => (*n as u32).max(1),
+                            _ => 30,
+                        };
+                        let quality = match args.get(4) {
+                            Some(Value::Int(n)) => (*n as u32).clamp(1, 100),
+                            _ => 90,
+                        };
+                        let format = match args.get(5) {
+                            Some(Value::String(s)) => s.clone(),
+                            _ => "mp4".to_string(),
+                        };
+
+                        let config = crate::browser::RecordingConfig {
+                            width,
+                            height,
+                            fps,
+                            quality,
+                            format,
+                            ..Default::default()
+                        };
+
+                        match rt.block_on(page.stop_recording(&output_path, &config)) {
+                            Ok(result) => Ok(Value::Ok(Box::new(Value::Struct {
+                                name: "RecordingResult".to_string(),
+                                fields: vec![
+                                    ("frame_count".to_string(),  Value::Int(result.frame_count as i128)),
+                                    ("duration_secs".to_string(), Value::Float(result.duration_secs)),
+                                    ("file_size".to_string(),    Value::Int(result.file_size as i128)),
+                                    ("output_path".to_string(),  Value::String(result.output_path)),
+                                    ("resolution".to_string(),   Value::String(result.resolution)),
+                                    ("encoding".to_string(),     Value::String(result.encoding)),
+                                ],
+                            }))),
+                            Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
+                        }
+                    }
+
+                    // recording_status() -> { active: bool, frame_count: int, elapsed_secs: float }
+                    ("Page", "recording_status") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let (active, frame_count, elapsed_secs) =
+                            rt.block_on(page.recording_status());
+                        Ok(Value::Struct {
+                            name: "RecordingStatus".to_string(),
+                            fields: vec![
+                                ("active".to_string(),       Value::Bool(active)),
+                                ("frame_count".to_string(),  Value::Int(frame_count as i128)),
+                                ("elapsed_secs".to_string(), Value::Float(elapsed_secs)),
+                            ],
+                        })
+                    }
+
                     // Cookie operations (via session module)
                     ("Page", "get_cookies") | ("Page", "cookies") => {
                         let page = bh.handle.downcast_ref::<crate::browser::Page>()
