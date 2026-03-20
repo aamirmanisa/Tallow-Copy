@@ -1,0 +1,108 @@
+// main.nx -- Nixe self-hosted compiler entry point
+//
+// This is the bootstrap compiler: a Nixe compiler written in Nixe.
+// It reads .nx source files, lexes, parses, type-checks, and emits
+// LLVM IR that can be compiled to a native binary.
+//
+// Phase S1: Core types module loaded and validated.
+// Phase S2: Lexer (tokenizer)
+// Phase S3: Parser (AST construction)
+// Phase S4: Type checker
+// Phase S5: Codegen (LLVM IR emission)
+
+import types
+import lexer
+import parser
+
+fn main() {
+    let args = env.args()
+    if args.len < 1 {
+        print("nixe-sh: the Nixe self-hosted compiler")
+        print("")
+        print("Usage: nixe-sh <file.nx> [options]")
+        print("")
+        print("Options:")
+        print("  --emit-tokens   Print token stream and exit")
+        print("  --emit-ast      Print AST summary and exit")
+        print("  --emit-ir       Print LLVM IR to stdout")
+        print("  -o <file>       Write LLVM IR to file (default: <input>.ll)")
+        print("")
+        print("Phases implemented:")
+        print("  [x] Core types (types.nx)")
+        print("  [x] Lexer (lexer.nx)")
+        print("  [x] Parser (parser.nx)")
+        print("  [ ] Type checker (typeck.nx)")
+        print("  [ ] Codegen (codegen.nx)")
+        return ""
+    }
+
+    let source_file = args[0]
+
+    // Check for flags
+    var emit_tokens = false
+    var emit_ast = false
+    var i = 1
+    while i < args.len {
+        if args[i] == "--emit-tokens" {
+            emit_tokens = true
+        }
+        if args[i] == "--emit-ast" {
+            emit_ast = true
+        }
+        i = i + 1
+    }
+
+    // Read source
+    if let Ok(source) = read_file(source_file) {
+        let byte_count = source.len
+        print("nixe-sh: compiling {source_file} ({byte_count} bytes)")
+
+        // ── Lex ──
+        let tokens = lex(source, source_file)
+        let token_count = tokens.len
+        print("  tokens: {token_count}")
+
+        if emit_tokens {
+            var ti = 0
+            while ti < token_count {
+                let t = tokens[ti]
+                let kind_name = token_name(t.kind)
+                let val = t.value
+                let ln = t.line
+                print("  [{ti}] {kind_name} = \"{val}\" (line {ln})")
+                ti = ti + 1
+            }
+            return ""
+        }
+
+        // ── Parse ──
+        print("  parsing...")
+        let result = parse(tokens, source_file)
+        let diags = get_parse_diagnostics(result)
+        let program = result.program
+
+        // Check for parse errors
+        if diags.has_errors {
+            print("")
+            print_diagnostics(diags)
+            print("")
+            print("nixe-sh: parse failed with errors")
+            return ""
+        }
+
+        // Print AST summary
+        print_ast_summary(program)
+
+        if emit_ast {
+            print("")
+            print("nixe-sh: AST dump complete")
+            return ""
+        }
+
+        // ── Future phases ──
+        print("")
+        print("nixe-sh: parse complete")
+    } else {
+        print("error: could not read file: {source_file}")
+    }
+}

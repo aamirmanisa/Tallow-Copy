@@ -609,7 +609,7 @@ impl Interpreter {
     /// and in debug builds these frames can be very large due to the interpreter's
     /// big match blocks. With RUST_MIN_STACK=8MB, ~30 frames is safe.
     /// In release builds with smaller frames, this could be increased.
-    const MAX_CALL_DEPTH: usize = 30;
+    const MAX_CALL_DEPTH: usize = 100;
 
     /// Enable function-level coverage tracking.
     pub fn enable_coverage(&mut self) {
@@ -8945,6 +8945,18 @@ impl Interpreter {
             "redact" => Ok(object.redact()),
             "hash" => Ok(object.hash_value()),
             "mask" => Ok(object.mask()),
+            // Feature 3: Secret scope canary
+            // Calling .canary_check() on a secret value emits a runtime warning to stderr
+            // and returns true. Useful in audit/test code to verify secret values are
+            // only accessed in their intended scope.
+            "canary_check" => {
+                if matches!(object, Value::Secret(_)) {
+                    eprintln!(
+                        "[NIXE CANARY] Secret value accessed — scope: runtime, value type: secret"
+                    );
+                }
+                Ok(Value::Bool(true))
+            }
 
             // Differential privacy noise primitives
             "add_noise" => {
