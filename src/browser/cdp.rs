@@ -17,6 +17,17 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use super::error::BrowserError;
 
+/// A console message captured from a `Runtime.consoleAPICalled` CDP event.
+#[derive(Debug, Clone)]
+pub struct ConsoleMessage {
+    /// Log level: `"log"`, `"warn"`, `"error"`, `"info"`, or `"debug"`.
+    pub level: String,
+    /// The concatenated text of all message arguments.
+    pub text: String,
+    /// CDP timestamp (milliseconds since Unix epoch).
+    pub timestamp: f64,
+}
+
 /// Transport mode for communicating with the browser.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransportMode {
@@ -91,6 +102,8 @@ pub struct CdpClient {
     pub timeout: Duration,
     /// Transport mode used for this connection.
     transport_mode: TransportMode,
+    /// Console messages captured from `Runtime.consoleAPICalled` events (Gap 1).
+    console_messages: Arc<Mutex<Vec<ConsoleMessage>>>,
 }
 
 impl std::fmt::Debug for CdpClient {
@@ -105,6 +118,8 @@ impl CdpClient {
     /// Connect to a running browser via WebSocket at the given URL.
     ///
     /// Spawns a background read loop that demultiplexes responses and events.
+    /// Sends `Runtime.enable` immediately after connecting so that
+    /// `Runtime.consoleAPICalled` events are delivered (Gap 1).
     pub async fn connect(ws_url: &str) -> Result<Self, BrowserError> {
         let (ws_stream, _) = tokio_tungstenite::connect_async(ws_url)
             .await
@@ -114,23 +129,33 @@ impl CdpClient {
 
         let (event_tx, _) = broadcast::channel::<CdpEvent>(256);
         let responses: ResponseMap = Arc::new(Mutex::new(std::collections::HashMap::new()));
+        let console_messages: Arc<Mutex<Vec<ConsoleMessage>>> =
+            Arc::new(Mutex::new(Vec::new()));
 
         let responses_clone = responses.clone();
         let event_tx_clone = event_tx.clone();
+        let console_clone = console_messages.clone();
 
-        // Spawn background read loop
+        // Spawn background read loop — captures Runtime.consoleAPICalled events.
         tokio::spawn(async move {
-            Self::read_loop(read, responses_clone, event_tx_clone).await;
+            Self::read_loop(read, responses_clone, event_tx_clone, console_clone).await;
         });
 
-        Ok(CdpClient {
+        let client = CdpClient {
             write: Arc::new(Mutex::new(write)),
             responses,
             event_tx,
             next_id: Arc::new(AtomicU64::new(1)),
             timeout: Duration::from_secs(30),
             transport_mode: TransportMode::WebSocket,
-        })
+            console_messages,
+        };
+
+        // Enable Runtime domain so consoleAPICalled events flow to the read loop.
+        // Best-effort: ignore errors (e.g. the browser may already have it enabled).
+        let _ = client.send_command("Runtime.enable", None).await;
+
+        Ok(client)
     }
 
     /// Background task that reads all WebSocket messages and routes them.
@@ -138,10 +163,14 @@ impl CdpClient {
     /// Messages with an `id` field are command responses routed to the pending
     /// oneshot sender. Messages with a `method` field are events broadcast
     /// to all subscribers.
+    ///
+    /// Additionally captures `Runtime.consoleAPICalled` events into the shared
+    /// console message store (Gap 1).
     async fn read_loop(
         mut read: futures_util::stream::SplitStream<WebSocketStream<MaybeTlsStream<TcpStream>>>,
         responses: ResponseMap,
         event_tx: broadcast::Sender<CdpEvent>,
+        console_messages: Arc<Mutex<Vec<ConsoleMessage>>>,
     ) {
         while let Some(msg_result) = read.next().await {
             let msg = match msg_result {
@@ -168,8 +197,52 @@ impl CdpClient {
                         let _ = sender.send(response);
                     }
                 }
-            } else if raw.get("method").is_some() {
-                // This is an event
+            } else if let Some(method) = raw.get("method").and_then(|v| v.as_str()) {
+                // Capture console messages before broadcasting (Gap 1)
+                if method == "Runtime.consoleAPICalled" {
+                    if let Some(params) = raw.get("params") {
+                        let level = params
+                            .get("type")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("log")
+                            .to_string();
+                        let timestamp = params
+                            .get("timestamp")
+                            .and_then(|v| v.as_f64())
+                            .unwrap_or(0.0);
+                        // Concatenate all args as text
+                        let text = if let Some(args) = params.get("args").and_then(|v| v.as_array()) {
+                            args.iter()
+                                .map(|arg| {
+                                    // Prefer the string value, fall back to description
+                                    arg.get("value")
+                                        .and_then(|v| {
+                                            if v.is_string() {
+                                                v.as_str().map(|s| s.to_string())
+                                            } else if v.is_null() {
+                                                None
+                                            } else {
+                                                Some(v.to_string())
+                                            }
+                                        })
+                                        .or_else(|| {
+                                            arg.get("description")
+                                                .and_then(|v| v.as_str())
+                                                .map(|s| s.to_string())
+                                        })
+                                        .unwrap_or_else(|| "undefined".to_string())
+                                })
+                                .collect::<Vec<_>>()
+                                .join(" ")
+                        } else {
+                            String::new()
+                        };
+                        let mut msgs = console_messages.lock().await;
+                        msgs.push(ConsoleMessage { level, text, timestamp });
+                    }
+                }
+
+                // Broadcast event to all subscribers regardless
                 if let Ok(event) = serde_json::from_value::<CdpEvent>(raw) {
                     let _ = event_tx.send(event);
                 }
@@ -272,6 +345,29 @@ impl CdpClient {
     /// Events include lifecycle events, network events, console messages, etc.
     pub fn subscribe(&self) -> broadcast::Receiver<CdpEvent> {
         self.event_tx.subscribe()
+    }
+
+    // ── Console message capture (Gap 1) ─────────────────────────────────────
+
+    /// Return all console messages captured since the last `clear_console()`.
+    ///
+    /// Messages are populated from `Runtime.consoleAPICalled` CDP events.
+    /// Call `Runtime.enable` (done automatically in `connect`) before navigating.
+    ///
+    /// # Example
+    /// ```ignore
+    /// let page = client.create_page(None).await?;
+    /// page.navigate("https://example.com", WaitUntil::DomContentLoaded).await?;
+    /// let msgs = client.get_console_messages().await;
+    /// for m in &msgs { println!("[{}] {}", m.level, m.text); }
+    /// ```
+    pub async fn get_console_messages(&self) -> Vec<ConsoleMessage> {
+        self.console_messages.lock().await.clone()
+    }
+
+    /// Clear all captured console messages.
+    pub async fn clear_console(&self) {
+        self.console_messages.lock().await.clear();
     }
 
     /// Create an isolated browser context.
@@ -759,5 +855,122 @@ mod tests {
         assert!(err.contains("pipe transport not yet available"));
         let _ = cmd.kill();
         let _ = cmd.wait();
+    }
+
+    // ── Gap 1: Console message capture tests ────────────────────────────────
+
+    #[test]
+    fn test_console_message_struct() {
+        let msg = ConsoleMessage {
+            level: "warn".to_string(),
+            text: "something went wrong".to_string(),
+            timestamp: 1_700_000_000.0,
+        };
+        assert_eq!(msg.level, "warn");
+        assert_eq!(msg.text, "something went wrong");
+        assert_eq!(msg.timestamp, 1_700_000_000.0);
+    }
+
+    #[test]
+    fn test_console_message_clone() {
+        let msg = ConsoleMessage {
+            level: "error".to_string(),
+            text: "Uncaught TypeError".to_string(),
+            timestamp: 42.0,
+        };
+        let cloned = msg.clone();
+        assert_eq!(cloned.level, msg.level);
+        assert_eq!(cloned.text, msg.text);
+        assert_eq!(cloned.timestamp, msg.timestamp);
+    }
+
+    #[test]
+    fn test_console_message_debug() {
+        let msg = ConsoleMessage {
+            level: "log".to_string(),
+            text: "hello".to_string(),
+            timestamp: 0.0,
+        };
+        let debug_str = format!("{:?}", msg);
+        assert!(debug_str.contains("log"));
+        assert!(debug_str.contains("hello"));
+    }
+
+    #[test]
+    fn test_console_api_called_event_parsing() {
+        // Verify the JSON structure of Runtime.consoleAPICalled events
+        let event_json = r#"{
+            "method": "Runtime.consoleAPICalled",
+            "params": {
+                "type": "warn",
+                "timestamp": 1700000000.5,
+                "args": [
+                    {"type": "string", "value": "hello"},
+                    {"type": "string", "value": "world"}
+                ]
+            }
+        }"#;
+        let raw: Value = serde_json::from_str(event_json).unwrap();
+        let method = raw.get("method").and_then(|v| v.as_str()).unwrap();
+        assert_eq!(method, "Runtime.consoleAPICalled");
+
+        let params = raw.get("params").unwrap();
+        let level = params.get("type").and_then(|v| v.as_str()).unwrap();
+        assert_eq!(level, "warn");
+
+        let ts = params.get("timestamp").and_then(|v| v.as_f64()).unwrap();
+        assert_eq!(ts, 1_700_000_000.5);
+
+        let args = params.get("args").and_then(|v| v.as_array()).unwrap();
+        assert_eq!(args.len(), 2);
+        assert_eq!(args[0]["value"].as_str().unwrap(), "hello");
+        assert_eq!(args[1]["value"].as_str().unwrap(), "world");
+    }
+
+    #[test]
+    fn test_runtime_enable_command_name() {
+        // Verify Runtime.enable is the correct command name
+        let cmd = CdpCommand {
+            id: 1,
+            method: "Runtime.enable".to_string(),
+            params: None,
+            session_id: None,
+        };
+        let json_str = serde_json::to_string(&cmd).unwrap();
+        let parsed: Value = serde_json::from_str(&json_str).unwrap();
+        assert_eq!(parsed["method"], "Runtime.enable");
+        assert!(parsed.get("params").is_none());
+    }
+
+    #[test]
+    fn test_console_message_text_concatenation() {
+        // Simulate how the read loop concatenates multiple args
+        let args = vec![
+            json!({"type": "string", "value": "count:"}),
+            json!({"type": "number", "value": 42}),
+        ];
+        let text = args
+            .iter()
+            .map(|arg| {
+                arg.get("value")
+                    .and_then(|v| {
+                        if v.is_string() {
+                            v.as_str().map(|s| s.to_string())
+                        } else if v.is_null() {
+                            None
+                        } else {
+                            Some(v.to_string())
+                        }
+                    })
+                    .or_else(|| {
+                        arg.get("description")
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.to_string())
+                    })
+                    .unwrap_or_else(|| "undefined".to_string())
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert_eq!(text, "count: 42");
     }
 }

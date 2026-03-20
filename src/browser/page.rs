@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use super::cdp::CdpClient;
+use super::cdp::{CdpClient, ConsoleMessage};
 use super::element::ElementHandle;
 use super::error::{map_chrome_net_error, BrowserError};
 use super::frame::{parse_frame_tree, FrameInfo};
@@ -608,6 +608,30 @@ impl Page {
         stealth::inject_stealth_scripts(&self.client, &self.session_id, profile).await?;
         stealth::apply_stealth_ua(&self.client, &self.session_id, profile).await?;
         Ok(())
+    }
+
+    // -----------------------------------------------------------------------
+    // Console message capture (Gap 1)
+    // -----------------------------------------------------------------------
+
+    /// Return all console messages captured since the last `clear_console()`.
+    ///
+    /// Messages are captured from `Runtime.consoleAPICalled` events. The
+    /// `Runtime` domain is enabled automatically when the CDP client connects.
+    ///
+    /// # Example
+    /// ```ignore
+    /// page.navigate("https://example.com", WaitUntil::DomContentLoaded).await?;
+    /// let msgs = page.console_messages().await;
+    /// for m in &msgs { println!("[{}] {}", m.level, m.text); }
+    /// ```
+    pub async fn console_messages(&self) -> Vec<ConsoleMessage> {
+        self.client.get_console_messages().await
+    }
+
+    /// Clear all captured console messages.
+    pub async fn clear_console(&self) {
+        self.client.clear_console().await;
     }
 
     // -----------------------------------------------------------------------

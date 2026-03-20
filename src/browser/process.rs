@@ -164,9 +164,12 @@ impl BrowserProcess {
             ]);
         }
 
-        // User data directory
+        // User data directory — always use a temp dir to avoid conflicts with user's Chrome
         if let Some(ref dir) = config.user_data_dir {
             cmd.arg(format!("--user-data-dir={}", dir.display()));
+        } else {
+            let temp_dir = std::env::temp_dir().join(format!("nixe-chrome-{}", port));
+            cmd.arg(format!("--user-data-dir={}", temp_dir.display()));
         }
 
         // Additional user args

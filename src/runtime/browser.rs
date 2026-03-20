@@ -125,7 +125,8 @@ pub extern "C" fn nixe_page_goto(page: *mut c_void, url: *const c_char) -> i32 {
     };
     let rt = get_runtime();
 
-    match rt.block_on(page_ref.navigate(url_str, WaitUntil::Load)) {
+    // Use DomContentLoaded — fires earlier than load, avoids timeouts on headed browsers (Gap 4).
+    match rt.block_on(page_ref.navigate(url_str, WaitUntil::DomContentLoaded)) {
         Ok(_) => 0,
         Err(e) => {
             set_last_error(format!("goto: {e}"));
@@ -182,7 +183,7 @@ pub extern "C" fn nixe_page_reload(page: *mut c_void) -> i32 {
     let page_ref = unsafe { &*(page as *const Page) };
     let rt = get_runtime();
 
-    match rt.block_on(page_ref.reload(WaitUntil::Load)) {
+    match rt.block_on(page_ref.reload(WaitUntil::DomContentLoaded)) {
         Ok(()) => 0,
         Err(e) => {
             set_last_error(format!("reload: {e}"));
@@ -1136,6 +1137,45 @@ pub extern "C" fn nixe_page_detect_pagination(page: *mut c_void) -> *mut c_char 
     }
 }
 
+// ── Console Messages (Gap 1) ──────────────────────────────────────────────
+
+/// Get all console messages as a JSON array string.
+/// Each element: `{"level":"log","text":"...","timestamp":1234567.89}`.
+/// Caller must free with nixe_free_string(). Returns null on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_page_console_messages(page: *mut c_void) -> *mut c_char {
+    if page.is_null() {
+        set_last_error("console_messages: null page handle".to_string());
+        return std::ptr::null_mut();
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    let rt = get_runtime();
+    let msgs = rt.block_on(page_ref.console_messages());
+    let json = serde_json::to_string(
+        &msgs.iter().map(|m| {
+            serde_json::json!({
+                "level": m.level,
+                "text": m.text,
+                "timestamp": m.timestamp,
+            })
+        }).collect::<Vec<_>>()
+    ).unwrap_or_else(|_| "[]".to_string());
+    string_to_cstr(&json)
+}
+
+/// Clear all captured console messages. Returns 0 on success, -1 on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn nixe_page_clear_console(page: *mut c_void) -> i32 {
+    if page.is_null() {
+        set_last_error("clear_console: null page handle".to_string());
+        return -1;
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    let rt = get_runtime();
+    rt.block_on(page_ref.clear_console());
+    0
+}
+
 // ── Page Close ────────────────────────────────────────────────────────────
 
 /// Free a page handle. Safe to call with null.
@@ -1312,5 +1352,18 @@ mod tests {
     fn test_page_free_null() {
         // Should not panic or crash
         nixe_page_free(std::ptr::null_mut());
+    }
+
+    // ── Gap 1: Console message FFI null-safety ───────────────────────────
+
+    #[test]
+    fn test_console_messages_null_page() {
+        let result = nixe_page_console_messages(std::ptr::null_mut());
+        assert!(result.is_null());
+    }
+
+    #[test]
+    fn test_clear_console_null_page() {
+        assert_eq!(nixe_page_clear_console(std::ptr::null_mut()), -1);
     }
 }

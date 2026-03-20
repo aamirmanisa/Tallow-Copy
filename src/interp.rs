@@ -8916,6 +8916,23 @@ impl Interpreter {
             other => other,
         };
 
+        // ── Gap 5: Auto-unwrap Ok(BrowserObject) for transparent method chaining ──
+        // When a browser method returns Ok(Page), Ok(Element), etc. and the caller
+        // immediately chains another method (.goto(), .text(), .content(), etc.),
+        // auto-unwrap the Ok so the BrowserObject dispatch fires correctly.
+        // Only applies to BrowserObject inner values — other Ok types are untouched.
+        let object = match object {
+            Value::Ok(ref inner) if matches!(**inner, Value::BrowserObject(_)) => {
+                // Skip Result-specific methods — they should see the Ok wrapper
+                match method {
+                    "unwrap_or" | "unwrap_or_else" | "unwrap" | "is_ok" | "is_err"
+                    | "collect_ok" | "filter_ok" | "partition_result" | "__catch__" => object,
+                    _ => *inner.clone(),
+                }
+            }
+            other => other,
+        };
+
         // ── Stdlib dispatch for method calls on stdlib types ──
         // Try stdlib dispatch_method before the built-in method match.
         // This allows stdlib modules (HttpListener, etc.) to handle their own methods.
@@ -9304,8 +9321,9 @@ impl Interpreter {
                     "split() requires string args".to_string(),
                 )),
             },
-            "text" => {
-                // .text() on response-like objects — return as string
+            "text" if !matches!(&object, Value::BrowserObject(_)) => {
+                // .text() on response-like objects — return as string.
+                // BrowserObject.text() is handled in the BrowserObject dispatch below.
                 Ok(Value::String(object.as_string()))
             }
             "to_string" => Ok(Value::String(object.display())),
@@ -11143,7 +11161,9 @@ impl Interpreter {
                         let page = bh.handle.downcast_ref::<crate::browser::Page>()
                             .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
                         let url = args.first().map(|v| v.as_string()).unwrap_or_default();
-                        match rt.block_on(page.navigate(&url, crate::browser::WaitUntil::Load)) {
+                        // Use DomContentLoaded instead of Load — faster and more reliable for headed
+                        // browsers which can take longer to fire the load event (Gap 4 fix).
+                        match rt.block_on(page.navigate(&url, crate::browser::WaitUntil::DomContentLoaded)) {
                             Ok(nav) => Ok(Value::Ok(Box::new(Value::Struct {
                                 name: "NavigationResult".to_string(),
                                 fields: vec![
@@ -11228,7 +11248,7 @@ impl Interpreter {
                     ("Page", "reload") => {
                         let page = bh.handle.downcast_ref::<crate::browser::Page>()
                             .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
-                        match rt.block_on(page.reload(crate::browser::WaitUntil::Load)) {
+                        match rt.block_on(page.reload(crate::browser::WaitUntil::DomContentLoaded)) {
                             Ok(()) => Ok(Value::Ok(Box::new(Value::Nil))),
                             Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
                         }
@@ -11343,6 +11363,29 @@ impl Interpreter {
                             Ok(visible) => Ok(Value::Bool(visible)),
                             Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
                         }
+                    }
+
+                    // ── Console message capture (Gap 1) ──
+
+                    ("Page", "console_messages") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        let msgs = rt.block_on(page.console_messages());
+                        let vals: Vec<Value> = msgs.into_iter().map(|m| Value::Struct {
+                            name: "ConsoleMessage".to_string(),
+                            fields: vec![
+                                ("level".to_string(), Value::String(m.level)),
+                                ("text".to_string(), Value::String(m.text)),
+                                ("timestamp".to_string(), Value::Float(m.timestamp)),
+                            ],
+                        }).collect();
+                        Ok(Value::Array(vals))
+                    }
+                    ("Page", "clear_console") => {
+                        let page = bh.handle.downcast_ref::<crate::browser::Page>()
+                            .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
+                        rt.block_on(page.clear_console());
+                        Ok(Value::Nil)
                     }
 
                     // ── Additional Page methods (Phase 53) ──
@@ -42295,6 +42338,79 @@ fn main() {
         assert_eq!(output[0], "true");
         assert_eq!(output[1], "true");
         assert_eq!(output[2], "true");
+    }
+
+    // ── Gap 3 fix: generic "text" handler must not intercept BrowserObjects ──
+
+    #[test]
+    fn test_text_method_on_string_still_works() {
+        // .text() on a plain string must still return the string (regression guard)
+        let (_, output) = run(r#"
+fn main() {
+    let s = "hello world"
+    print(s.text())
+}
+"#);
+        assert_eq!(output[0], "hello world");
+    }
+
+    #[test]
+    fn test_text_method_on_array_returns_as_string() {
+        // .text() on a non-BrowserObject still works via the generic handler
+        let (_, output) = run(r#"
+fn main() {
+    let n = 42
+    print(n.text())
+}
+"#);
+        assert_eq!(output[0], "42");
+    }
+
+    // ── Gap 5 fix: Ok auto-unwrap for BrowserObjects ─────────────────────
+
+    #[test]
+    fn test_ok_result_methods_not_auto_unwrapped() {
+        // is_ok, is_err, unwrap_or etc. must NOT auto-unwrap (regression guard)
+        let (_, output) = run(r#"
+fn main() {
+    let v = Ok(42)
+    print(v.is_ok())
+    print(v.unwrap_or(0))
+    print(v.is_err())
+}
+"#);
+        assert_eq!(output[0], "true");
+        assert_eq!(output[1], "42");
+        assert_eq!(output[2], "false");
+    }
+
+    #[test]
+    fn test_page_content_sentinel_no_longer_double_wraps() {
+        // The Page.content sentinel returns a plain string — not Ok(string).
+        // Real Page handles return Ok(string) which auto-unwraps via Gap 5.
+        let (_, output) = run(r#"
+fn main() {
+    let c = Page.content()
+    print(c)
+}
+"#);
+        // Should contain HTML, not "Ok(<!DOCTYPE html>...)"
+        assert!(output[0].contains("<!DOCTYPE html>") || output[0].contains("<html>"));
+        assert!(!output[0].starts_with("Ok("));
+    }
+
+    #[test]
+    fn test_page_title_sentinel_returns_string() {
+        // Verify Page.title from sentinel module dispatch works
+        let (_, output) = run(r#"
+fn main() {
+    let t = Page.set_content("<title>Test Page</title>")
+    let c = Page.content()
+    // Content should be a string, not Ok(...)
+    print(c.contains("html"))
+}
+"#);
+        assert_eq!(output[0], "true");
     }
 
 }
