@@ -1,0 +1,1949 @@
+// codegen.nx -- LLVM IR code generator for the Nixe self-hosted compiler
+//
+// Takes an Arena-based AST (from parser.nx) and emits LLVM IR text (.ll files)
+// that clang can compile to native binaries.
+//
+// Architecture:
+//   - CodegenState is threaded through all functions (same pattern as typeck)
+//   - Phase 1: Collect string literals + function signatures
+//   - Phase 2: Emit module header, external declarations, string constants
+//   - Phase 3: Emit each function definition
+//   - Phase 4: Emit main() entry point wrapper
+//
+// Scope (core subset):
+//   - Function definitions with integer/string/bool/float params and returns
+//   - Integer arithmetic: add, sub, mul, sdiv, srem
+//   - Float arithmetic: fadd, fsub, fmul, fdiv
+//   - Comparisons: icmp eq/ne/slt/sgt/sle/sge, fcmp oeq/one/olt/ogt/ole/oge
+//   - String literals as global constants
+//   - Variables (let/var) via alloca/store/load
+//   - If/else with branching
+//   - While loops
+//   - For loops over ranges (converted to while)
+//   - Function calls
+//   - Return statements + implicit return
+//   - print() builtin (strings and integers)
+//   - Boolean operators: and, or, xor on i1
+//   - Unary negation and logical not
+//   - String interpolation via sprintf
+//   - Array literals via malloc
+//   - Compound assignment (+=, -=, etc.)
+
+import types
+
+// ======================================================================
+//  CodegenState -- threaded through all codegen functions
+// ======================================================================
+
+// A registered string constant
+struct StringEntry {
+    text: String,
+    idx:  i32,
+}
+
+// A variable in the current function: alloca register + type
+struct VarEntry {
+    name:     String,
+    reg:      String,     // alloca register, e.g. "%x.addr"
+    var_type: String,     // "i64", "double", "ptr", "i1"
+}
+
+// A function signature for call emission
+struct CgFnSig {
+    name:        String,
+    param_types: []String,   // LLVM types: "i64", "ptr", etc.
+    ret_type:    String,     // "i64", "void", "ptr", etc.
+    param_count: i32,
+}
+
+// The result of emitting an expression: (register name, type)
+struct EmitResult {
+    cg:       CodegenState,
+    reg:      String,
+    reg_type: String,
+}
+
+// Loop context for break/continue
+struct LoopCtx {
+    cond_label: String,
+    end_label:  String,
+}
+
+struct CodegenState {
+    output:       String,         // accumulated LLVM IR for function bodies
+    globals:      String,         // global declarations (strings, externs)
+    strings:      []StringEntry,  // string constant pool
+    string_count: i32,
+    label_count:  i32,
+    reg_count:    i32,
+    vars:         []VarEntry,     // variable table for current function
+    fn_sigs:      []CgFnSig,     // function signature table
+    arena:        Arena,          // the AST
+    indent:       String,         // current indentation
+    loop_stack:   []LoopCtx,     // loop context stack for break/continue
+    has_main:     bool,           // whether a main() function was found
+}
+
+// ======================================================================
+//  CodegenState constructors and helpers
+// ======================================================================
+
+fn new_cg(arena: Arena) -> CodegenState {
+    CodegenState {
+        output:       "",
+        globals:      "",
+        strings:      [],
+        string_count: 0,
+        label_count:  0,
+        reg_count:    0,
+        vars:         [],
+        fn_sigs:      [],
+        arena:        arena,
+        indent:       "  ",
+        loop_stack:   [],
+        has_main:     false,
+    }
+}
+
+fn cg_emit(cg: CodegenState, line: String) -> CodegenState {
+    CodegenState { ...cg, output: cg.output + cg.indent + line + "\n" }
+}
+
+fn cg_emit_raw(cg: CodegenState, line: String) -> CodegenState {
+    CodegenState { ...cg, output: cg.output + line + "\n" }
+}
+
+fn cg_emit_global(cg: CodegenState, line: String) -> CodegenState {
+    CodegenState { ...cg, globals: cg.globals + line + "\n" }
+}
+
+fn cg_next_reg(cg: CodegenState) -> (CodegenState, String) {
+    let name = "%r" + to_string(cg.reg_count)
+    let cg2 = CodegenState { ...cg, reg_count: cg.reg_count + 1 }
+    return (cg2, name)
+}
+
+fn cg_next_label(cg: CodegenState, prefix: String) -> (CodegenState, String) {
+    let name = prefix + "." + to_string(cg.label_count)
+    let cg2 = CodegenState { ...cg, label_count: cg.label_count + 1 }
+    return (cg2, name)
+}
+
+fn cg_add_string(cg: CodegenState, s: String) -> (CodegenState, i32) {
+    // Check if already exists
+    var i = 0
+    while i < cg.strings.len {
+        if cg.strings[i].text == s {
+            return (cg, cg.strings[i].idx)
+        }
+        i = i + 1
+    }
+    let idx = cg.string_count
+    let entry = StringEntry { text: s, idx: idx }
+    let cg2 = CodegenState { ...cg,
+        strings: cg.strings + [entry],
+        string_count: idx + 1,
+    }
+    return (cg2, idx)
+}
+
+fn cg_reset_fn(cg: CodegenState) -> CodegenState {
+    CodegenState { ...cg,
+        reg_count:  0,
+        vars:       [],
+        loop_stack: [],
+    }
+}
+
+fn cg_add_var(cg: CodegenState, name: String, reg: String, var_type: String) -> CodegenState {
+    let entry = VarEntry { name: name, reg: reg, var_type: var_type }
+    CodegenState { ...cg, vars: cg.vars + [entry] }
+}
+
+fn cg_lookup_var(cg: CodegenState, name: String) -> VarEntry {
+    // Search backwards (inner scope shadows outer)
+    var i = cg.vars.len - 1
+    while i >= 0 {
+        if cg.vars[i].name == name {
+            return cg.vars[i]
+        }
+        i = i - 1
+    }
+    VarEntry { name: "", reg: "", var_type: "" }
+}
+
+fn cg_add_fn_sig(cg: CodegenState, sig: CgFnSig) -> CodegenState {
+    CodegenState { ...cg, fn_sigs: cg.fn_sigs + [sig] }
+}
+
+fn cg_lookup_fn(cg: CodegenState, name: String) -> CgFnSig {
+    var i = cg.fn_sigs.len - 1
+    while i >= 0 {
+        if cg.fn_sigs[i].name == name {
+            return cg.fn_sigs[i]
+        }
+        i = i - 1
+    }
+    CgFnSig { name: "", param_types: [], ret_type: "", param_count: 0 }
+}
+
+fn cg_push_loop(cg: CodegenState, cond: String, end_l: String) -> CodegenState {
+    let ctx = LoopCtx { cond_label: cond, end_label: end_l }
+    CodegenState { ...cg, loop_stack: cg.loop_stack + [ctx] }
+}
+
+fn cg_pop_loop(cg: CodegenState) -> CodegenState {
+    if cg.loop_stack.len == 0 { return cg }
+    var new_stack: []LoopCtx = []
+    var i = 0
+    while i < cg.loop_stack.len - 1 {
+        new_stack = new_stack + [cg.loop_stack[i]]
+        i = i + 1
+    }
+    CodegenState { ...cg, loop_stack: new_stack }
+}
+
+fn cg_current_loop(cg: CodegenState) -> LoopCtx {
+    if cg.loop_stack.len == 0 {
+        return LoopCtx { cond_label: "", end_label: "" }
+    }
+    cg.loop_stack[cg.loop_stack.len - 1]
+}
+
+// ======================================================================
+//  Type mapping: Nixe type name -> LLVM IR type
+// ======================================================================
+
+fn nixe_type_to_llvm(type_name: String) -> String {
+    if type_name == "i32"    { return "i64" }  // promote i32 to i64 for simplicity
+    if type_name == "i64"    { return "i64" }
+    if type_name == "i8"     { return "i64" }
+    if type_name == "i16"    { return "i64" }
+    if type_name == "u8"     { return "i64" }
+    if type_name == "u16"    { return "i64" }
+    if type_name == "u32"    { return "i64" }
+    if type_name == "u64"    { return "i64" }
+    if type_name == "isize"  { return "i64" }
+    if type_name == "usize"  { return "i64" }
+    if type_name == "f32"    { return "double" }
+    if type_name == "f64"    { return "double" }
+    if type_name == "bool"   { return "i1" }
+    if type_name == "String" { return "ptr" }
+    if type_name == ""       { return "void" }
+    if type_name == "()"     { return "void" }
+    "i64"  // default: treat unknown types as i64
+}
+
+fn resolve_return_type(cg: CodegenState, type_idx: i32) -> String {
+    if type_idx < 0 { return "void" }
+    if type_idx >= cg.arena.types.len { return "i64" }
+    let tnode = cg.arena.types[type_idx]
+    if tnode.kind == TEK_NAMED {
+        return nixe_type_to_llvm(tnode.str_val)
+    }
+    "i64"
+}
+
+fn resolve_type_name_cg(cg: CodegenState, type_idx: i32) -> String {
+    if type_idx < 0 { return "" }
+    if type_idx >= cg.arena.types.len { return "unknown" }
+    let tnode = cg.arena.types[type_idx]
+    if tnode.kind == TEK_NAMED {
+        return tnode.str_val
+    }
+    if tnode.kind == TEK_SLICE {
+        return "slice"
+    }
+    "unknown"
+}
+
+// ======================================================================
+//  LLVM string escaping
+// ======================================================================
+
+fn escape_llvm_string(s: String) -> String {
+    var result = ""
+    var i = 0
+    while i < s.len {
+        let c = s.substring(i, i + 1)
+        if c == "\n" {
+            result = result + "\\0A"
+        } else if c == "\r" {
+            result = result + "\\0D"
+        } else if c == "\t" {
+            result = result + "\\09"
+        } else if c == "\\" {
+            result = result + "\\5C"
+        } else if c == "\"" {
+            result = result + "\\22"
+        } else {
+            result = result + c
+        }
+        i = i + 1
+    }
+    result
+}
+
+// ======================================================================
+//  Phase 1: Collect function signatures
+// ======================================================================
+
+fn collect_fn_signatures(cg: CodegenState) -> CodegenState {
+    var s = cg
+    var i = 0
+    while i < s.arena.items.len {
+        let item = s.arena.items[i]
+        if item.kind == IK_FN {
+            let fd = s.arena.fn_decls[item.idx]
+            var param_types: []String = []
+            var pi = 0
+            while pi < fd.params_count {
+                let param = s.arena.params[fd.params_start + pi]
+                let pt = resolve_type_name_cg(s, param.type_idx)
+                let llvm_t = nixe_type_to_llvm(pt)
+                param_types = param_types + [llvm_t]
+                pi = pi + 1
+            }
+            let ret = resolve_return_type(s, fd.return_type)
+            let sig = CgFnSig {
+                name:        fd.name,
+                param_types: param_types,
+                ret_type:    ret,
+                param_count: fd.params_count,
+            }
+            s = cg_add_fn_sig(s, sig)
+            if fd.name == "main" {
+                s = CodegenState { ...s, has_main: true }
+            }
+        }
+        i = i + 1
+    }
+    s
+}
+
+// ======================================================================
+//  Phase 2: Emit module header + external declarations
+// ======================================================================
+
+fn emit_header(cg: CodegenState) -> CodegenState {
+    var s = cg
+    s = cg_emit_global(s, "; Generated by Nixe self-hosted compiler")
+    s = cg_emit_global(s, "target datalayout = \"e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-f80:128-n8:16:32:64-S128\"")
+    s = cg_emit_global(s, "target triple = \"x86_64-pc-windows-msvc\"")
+    s = cg_emit_global(s, "")
+    s = cg_emit_global(s, "; External declarations")
+    s = cg_emit_global(s, "declare i32 @printf(ptr, ...)")
+    s = cg_emit_global(s, "declare ptr @malloc(i64)")
+    s = cg_emit_global(s, "declare void @free(ptr)")
+    s = cg_emit_global(s, "declare i64 @strlen(ptr)")
+    s = cg_emit_global(s, "declare i32 @strcmp(ptr, ptr)")
+    s = cg_emit_global(s, "declare ptr @strcpy(ptr, ptr)")
+    s = cg_emit_global(s, "declare ptr @strcat(ptr, ptr)")
+    s = cg_emit_global(s, "declare i32 @sprintf(ptr, ptr, ...)")
+    s = cg_emit_global(s, "declare ptr @memcpy(ptr, ptr, i64)")
+    s = cg_emit_global(s, "")
+    s
+}
+
+// ======================================================================
+//  Phase 2b: Emit string constants
+// ======================================================================
+
+fn emit_string_constants(cg: CodegenState) -> String {
+    var out = ""
+    if cg.strings.len > 0 {
+        out = out + "; String constants\n"
+    }
+    var i = 0
+    while i < cg.strings.len {
+        let entry = cg.strings[i]
+        let escaped = escape_llvm_string(entry.text)
+        let byte_len = entry.text.len + 1
+        out = out + "@.str." + to_string(entry.idx) + " = private unnamed_addr constant [" + to_string(byte_len) + " x i8] c\"" + escaped + "\\00\"\n"
+        i = i + 1
+    }
+    if cg.strings.len > 0 {
+        out = out + "\n"
+    }
+    out
+}
+
+// ======================================================================
+//  Expression emission
+// ======================================================================
+
+fn emit_expr(cg: CodegenState, expr_idx: i32) -> EmitResult {
+    if expr_idx < 0 || expr_idx >= cg.arena.exprs.len {
+        return EmitResult { cg: cg, reg: "0", reg_type: "i64" }
+    }
+    let expr = cg.arena.exprs[expr_idx]
+
+    // -- Integer literal --
+    if expr.kind == EK_INT_LIT {
+        let val = to_string(expr.int_val)
+        return EmitResult { cg: cg, reg: val, reg_type: "i64" }
+    }
+
+    // -- Float literal --
+    if expr.kind == EK_FLOAT_LIT {
+        // LLVM requires hex float or exact decimal for doubles
+        let val = to_string(expr.float_val)
+        return EmitResult { cg: cg, reg: val, reg_type: "double" }
+    }
+
+    // -- Bool literal --
+    if expr.kind == EK_BOOL_LIT {
+        if expr.int_val == 1 {
+            return EmitResult { cg: cg, reg: "1", reg_type: "i1" }
+        }
+        return EmitResult { cg: cg, reg: "0", reg_type: "i1" }
+    }
+
+    // -- Nil --
+    if expr.kind == EK_NIL {
+        return EmitResult { cg: cg, reg: "0", reg_type: "i64" }
+    }
+
+    // -- String literal --
+    if expr.kind == EK_STRING_LIT {
+        let (cg2, idx) = cg_add_string(cg, expr.str_val)
+        let (cg3, reg) = cg_next_reg(cg2)
+        let byte_len = expr.str_val.len + 1
+        let cg4 = cg_emit(cg3, reg + " = getelementptr [" + to_string(byte_len) + " x i8], ptr @.str." + to_string(idx) + ", i64 0, i64 0")
+        return EmitResult { cg: cg4, reg: reg, reg_type: "ptr" }
+    }
+
+    // -- Identifier --
+    if expr.kind == EK_IDENT {
+        let vi = cg_lookup_var(cg, expr.str_val)
+        if vi.name != "" {
+            let (cg2, reg) = cg_next_reg(cg)
+            let cg3 = cg_emit(cg2, reg + " = load " + vi.var_type + ", ptr " + vi.reg)
+            return EmitResult { cg: cg3, reg: reg, reg_type: vi.var_type }
+        }
+        // Could be a constant or function name -- return 0 as fallback
+        return EmitResult { cg: cg, reg: "0", reg_type: "i64" }
+    }
+
+    // -- Binary expression --
+    if expr.kind == EK_BINARY {
+        return emit_binary(cg, expr)
+    }
+
+    // -- Unary expression --
+    if expr.kind == EK_UNARY {
+        return emit_unary(cg, expr)
+    }
+
+    // -- Function call --
+    if expr.kind == EK_CALL {
+        return emit_call(cg, expr)
+    }
+
+    // -- If expression --
+    if expr.kind == EK_IF {
+        return emit_if_expr(cg, expr)
+    }
+
+    // -- Block expression --
+    if expr.kind == EK_BLOCK {
+        return emit_block_expr(cg, expr)
+    }
+
+    // -- Assign expression --
+    if expr.kind == EK_ASSIGN {
+        return emit_assign(cg, expr)
+    }
+
+    // -- Array literal --
+    if expr.kind == EK_ARRAY {
+        return emit_array_lit(cg, expr)
+    }
+
+    // -- Index expression --
+    if expr.kind == EK_INDEX {
+        return emit_index(cg, expr)
+    }
+
+    // -- String interpolation --
+    if expr.kind == EK_INTERPOLATION {
+        return emit_interpolation(cg, expr)
+    }
+
+    // -- Field access (e.g., array.len) --
+    if expr.kind == EK_FIELD_ACCESS {
+        return emit_field_access(cg, expr)
+    }
+
+    // -- Method call (e.g., s.substring(...)) --
+    if expr.kind == EK_METHOD_CALL {
+        return emit_method_call(cg, expr)
+    }
+
+    // -- Range (start..end) --
+    if expr.kind == EK_RANGE {
+        // Ranges are handled by for-loop emission; here just emit start
+        return emit_expr(cg, expr.left)
+    }
+
+    // -- Cast --
+    if expr.kind == EK_CAST {
+        return emit_expr(cg, expr.left)
+    }
+
+    // -- Struct literal -- placeholder: treat as i64 0
+    if expr.kind == EK_STRUCT_LIT {
+        return EmitResult { cg: cg, reg: "0", reg_type: "i64" }
+    }
+
+    // Fallback
+    EmitResult { cg: cg, reg: "0", reg_type: "i64" }
+}
+
+// ── Binary expression emission ──────────────────────────────────────
+
+fn emit_binary(cg: CodegenState, expr: ExprNode) -> EmitResult {
+    let left_r = emit_expr(cg, expr.left)
+    let right_r = emit_expr(left_r.cg, expr.right)
+    var s = right_r.cg
+    let op = expr.int_val
+
+    let left_reg = left_r.reg
+    let right_reg = right_r.reg
+    let left_type = left_r.reg_type
+    let right_type = right_r.reg_type
+
+    // Determine if this is a float operation
+    let is_float = left_type == "double" || right_type == "double"
+
+    // If one is float and other is integer, convert int to float
+    var actual_left = left_reg
+    var actual_right = right_reg
+    if is_float {
+        if left_type == "i64" {
+            let (s2, conv_reg) = cg_next_reg(s)
+            s = cg_emit(s2, conv_reg + " = sitofp i64 " + left_reg + " to double")
+            actual_left = conv_reg
+        }
+        if right_type == "i64" {
+            let (s3, conv_reg2) = cg_next_reg(s)
+            s = cg_emit(s3, conv_reg2 + " = sitofp i64 " + right_reg + " to double")
+            actual_right = conv_reg2
+        }
+    }
+
+    // For string comparison, both sides are ptr
+    let is_string_cmp = left_type == "ptr" && right_type == "ptr"
+
+    let (s2, result_reg) = cg_next_reg(s)
+    s = s2
+
+    let ir_type = "i64"
+    if is_float { ir_type = "double" }
+
+    // Arithmetic operators
+    if op == BOP_ADD {
+        if is_float {
+            s = cg_emit(s, result_reg + " = fadd double " + actual_left + ", " + actual_right)
+            return EmitResult { cg: s, reg: result_reg, reg_type: "double" }
+        }
+        // String concatenation: ptr + ptr
+        if left_type == "ptr" && right_type == "ptr" {
+            return emit_string_concat(s, result_reg, left_reg, right_reg)
+        }
+        s = cg_emit(s, result_reg + " = add i64 " + actual_left + ", " + actual_right)
+        return EmitResult { cg: s, reg: result_reg, reg_type: "i64" }
+    }
+    if op == BOP_SUB {
+        if is_float {
+            s = cg_emit(s, result_reg + " = fsub double " + actual_left + ", " + actual_right)
+            return EmitResult { cg: s, reg: result_reg, reg_type: "double" }
+        }
+        s = cg_emit(s, result_reg + " = sub i64 " + actual_left + ", " + actual_right)
+        return EmitResult { cg: s, reg: result_reg, reg_type: "i64" }
+    }
+    if op == BOP_MUL {
+        if is_float {
+            s = cg_emit(s, result_reg + " = fmul double " + actual_left + ", " + actual_right)
+            return EmitResult { cg: s, reg: result_reg, reg_type: "double" }
+        }
+        s = cg_emit(s, result_reg + " = mul i64 " + actual_left + ", " + actual_right)
+        return EmitResult { cg: s, reg: result_reg, reg_type: "i64" }
+    }
+    if op == BOP_DIV {
+        if is_float {
+            s = cg_emit(s, result_reg + " = fdiv double " + actual_left + ", " + actual_right)
+            return EmitResult { cg: s, reg: result_reg, reg_type: "double" }
+        }
+        s = cg_emit(s, result_reg + " = sdiv i64 " + actual_left + ", " + actual_right)
+        return EmitResult { cg: s, reg: result_reg, reg_type: "i64" }
+    }
+    if op == BOP_MOD {
+        s = cg_emit(s, result_reg + " = srem i64 " + actual_left + ", " + actual_right)
+        return EmitResult { cg: s, reg: result_reg, reg_type: "i64" }
+    }
+
+    // Comparison operators
+    if op == BOP_EQ {
+        if is_string_cmp {
+            return emit_string_compare(s, result_reg, left_reg, right_reg, "eq")
+        }
+        if is_float {
+            s = cg_emit(s, result_reg + " = fcmp oeq double " + actual_left + ", " + actual_right)
+        } else {
+            s = cg_emit(s, result_reg + " = icmp eq i64 " + actual_left + ", " + actual_right)
+        }
+        return EmitResult { cg: s, reg: result_reg, reg_type: "i1" }
+    }
+    if op == BOP_NEQ {
+        if is_string_cmp {
+            return emit_string_compare(s, result_reg, left_reg, right_reg, "ne")
+        }
+        if is_float {
+            s = cg_emit(s, result_reg + " = fcmp one double " + actual_left + ", " + actual_right)
+        } else {
+            s = cg_emit(s, result_reg + " = icmp ne i64 " + actual_left + ", " + actual_right)
+        }
+        return EmitResult { cg: s, reg: result_reg, reg_type: "i1" }
+    }
+    if op == BOP_LT {
+        if is_float {
+            s = cg_emit(s, result_reg + " = fcmp olt double " + actual_left + ", " + actual_right)
+        } else {
+            s = cg_emit(s, result_reg + " = icmp slt i64 " + actual_left + ", " + actual_right)
+        }
+        return EmitResult { cg: s, reg: result_reg, reg_type: "i1" }
+    }
+    if op == BOP_GT {
+        if is_float {
+            s = cg_emit(s, result_reg + " = fcmp ogt double " + actual_left + ", " + actual_right)
+        } else {
+            s = cg_emit(s, result_reg + " = icmp sgt i64 " + actual_left + ", " + actual_right)
+        }
+        return EmitResult { cg: s, reg: result_reg, reg_type: "i1" }
+    }
+    if op == BOP_LTE {
+        if is_float {
+            s = cg_emit(s, result_reg + " = fcmp ole double " + actual_left + ", " + actual_right)
+        } else {
+            s = cg_emit(s, result_reg + " = icmp sle i64 " + actual_left + ", " + actual_right)
+        }
+        return EmitResult { cg: s, reg: result_reg, reg_type: "i1" }
+    }
+    if op == BOP_GTE {
+        if is_float {
+            s = cg_emit(s, result_reg + " = fcmp oge double " + actual_left + ", " + actual_right)
+        } else {
+            s = cg_emit(s, result_reg + " = icmp sge i64 " + actual_left + ", " + actual_right)
+        }
+        return EmitResult { cg: s, reg: result_reg, reg_type: "i1" }
+    }
+
+    // Logical operators (short-circuit)
+    if op == BOP_AND {
+        // Coerce both to i1 if needed
+        var a_reg = actual_left
+        if left_type != "i1" {
+            let (s3, trunc_reg) = cg_next_reg(s)
+            s = cg_emit(s3, trunc_reg + " = trunc i64 " + actual_left + " to i1")
+            a_reg = trunc_reg
+        }
+        var b_reg = actual_right
+        if right_type != "i1" {
+            let (s4, trunc_reg2) = cg_next_reg(s)
+            s = cg_emit(s4, trunc_reg2 + " = trunc i64 " + actual_right + " to i1")
+            b_reg = trunc_reg2
+        }
+        s = cg_emit(s, result_reg + " = and i1 " + a_reg + ", " + b_reg)
+        return EmitResult { cg: s, reg: result_reg, reg_type: "i1" }
+    }
+    if op == BOP_OR {
+        var a_reg2 = actual_left
+        if left_type != "i1" {
+            let (s3b, trunc_reg3) = cg_next_reg(s)
+            s = cg_emit(s3b, trunc_reg3 + " = trunc i64 " + actual_left + " to i1")
+            a_reg2 = trunc_reg3
+        }
+        var b_reg2 = actual_right
+        if right_type != "i1" {
+            let (s4b, trunc_reg4) = cg_next_reg(s)
+            s = cg_emit(s4b, trunc_reg4 + " = trunc i64 " + actual_right + " to i1")
+            b_reg2 = trunc_reg4
+        }
+        s = cg_emit(s, result_reg + " = or i1 " + a_reg2 + ", " + b_reg2)
+        return EmitResult { cg: s, reg: result_reg, reg_type: "i1" }
+    }
+
+    // Bitwise operators
+    if op == BOP_BIT_AND {
+        s = cg_emit(s, result_reg + " = and i64 " + actual_left + ", " + actual_right)
+        return EmitResult { cg: s, reg: result_reg, reg_type: "i64" }
+    }
+    if op == BOP_BIT_OR {
+        s = cg_emit(s, result_reg + " = or i64 " + actual_left + ", " + actual_right)
+        return EmitResult { cg: s, reg: result_reg, reg_type: "i64" }
+    }
+    if op == BOP_BIT_XOR {
+        s = cg_emit(s, result_reg + " = xor i64 " + actual_left + ", " + actual_right)
+        return EmitResult { cg: s, reg: result_reg, reg_type: "i64" }
+    }
+    if op == BOP_SHL {
+        s = cg_emit(s, result_reg + " = shl i64 " + actual_left + ", " + actual_right)
+        return EmitResult { cg: s, reg: result_reg, reg_type: "i64" }
+    }
+    if op == BOP_SHR {
+        s = cg_emit(s, result_reg + " = ashr i64 " + actual_left + ", " + actual_right)
+        return EmitResult { cg: s, reg: result_reg, reg_type: "i64" }
+    }
+
+    // Default: return 0
+    EmitResult { cg: s, reg: "0", reg_type: "i64" }
+}
+
+// ── String concatenation helper ─────────────────────────────────────
+
+fn emit_string_concat(cg: CodegenState, result_reg: String, left: String, right: String) -> EmitResult {
+    var s = cg
+    // strlen(left)
+    let (s2, len1_reg) = cg_next_reg(s)
+    s = cg_emit(s2, len1_reg + " = call i64 @strlen(ptr " + left + ")")
+    // strlen(right)
+    let (s3, len2_reg) = cg_next_reg(s)
+    s = cg_emit(s3, len2_reg + " = call i64 @strlen(ptr " + right + ")")
+    // total = len1 + len2 + 1
+    let (s4, total_reg) = cg_next_reg(s)
+    s = cg_emit(s4, total_reg + " = add i64 " + len1_reg + ", " + len2_reg)
+    let (s5, total1_reg) = cg_next_reg(s)
+    s = cg_emit(s5, total1_reg + " = add i64 " + total_reg + ", 1")
+    // malloc(total+1)
+    let (s6, buf_reg) = cg_next_reg(s)
+    s = cg_emit(s6, buf_reg + " = call ptr @malloc(i64 " + total1_reg + ")")
+    // strcpy(buf, left)
+    let (s7, _r1) = cg_next_reg(s)
+    s = cg_emit(s7, _r1 + " = call ptr @strcpy(ptr " + buf_reg + ", ptr " + left + ")")
+    // strcat(buf, right)
+    let (s8, _r2) = cg_next_reg(s)
+    s = cg_emit(s8, _r2 + " = call ptr @strcat(ptr " + buf_reg + ", ptr " + right + ")")
+    EmitResult { cg: s, reg: buf_reg, reg_type: "ptr" }
+}
+
+// ── String comparison helper ────────────────────────────────────────
+
+fn emit_string_compare(cg: CodegenState, result_reg: String, left: String, right: String, cmp_kind: String) -> EmitResult {
+    var s = cg
+    // strcmp returns i32: 0 if equal
+    let (s2, cmp_reg) = cg_next_reg(s)
+    s = cg_emit(s2, cmp_reg + " = call i32 @strcmp(ptr " + left + ", ptr " + right + ")")
+    if cmp_kind == "eq" {
+        s = cg_emit(s, result_reg + " = icmp eq i32 " + cmp_reg + ", 0")
+    } else {
+        s = cg_emit(s, result_reg + " = icmp ne i32 " + cmp_reg + ", 0")
+    }
+    EmitResult { cg: s, reg: result_reg, reg_type: "i1" }
+}
+
+// ── Unary expression emission ───────────────────────────────────────
+
+fn emit_unary(cg: CodegenState, expr: ExprNode) -> EmitResult {
+    let inner_r = emit_expr(cg, expr.left)
+    var s = inner_r.cg
+    let op = expr.int_val
+
+    let (s2, result_reg) = cg_next_reg(s)
+    s = s2
+
+    if op == UOP_NEG {
+        if inner_r.reg_type == "double" {
+            s = cg_emit(s, result_reg + " = fneg double " + inner_r.reg)
+            return EmitResult { cg: s, reg: result_reg, reg_type: "double" }
+        }
+        s = cg_emit(s, result_reg + " = sub i64 0, " + inner_r.reg)
+        return EmitResult { cg: s, reg: result_reg, reg_type: "i64" }
+    }
+
+    if op == UOP_NOT {
+        if inner_r.reg_type == "i1" {
+            s = cg_emit(s, result_reg + " = xor i1 " + inner_r.reg + ", 1")
+            return EmitResult { cg: s, reg: result_reg, reg_type: "i1" }
+        }
+        // Treat as != 0 then negate
+        let (s3, cmp_reg) = cg_next_reg(s)
+        s = cg_emit(s3, cmp_reg + " = icmp eq i64 " + inner_r.reg + ", 0")
+        return EmitResult { cg: s, reg: cmp_reg, reg_type: "i1" }
+    }
+
+    if op == UOP_BIT_NOT {
+        s = cg_emit(s, result_reg + " = xor i64 " + inner_r.reg + ", -1")
+        return EmitResult { cg: s, reg: result_reg, reg_type: "i64" }
+    }
+
+    EmitResult { cg: s, reg: inner_r.reg, reg_type: inner_r.reg_type }
+}
+
+// ── Function call emission ──────────────────────────────────────────
+
+// Count the actual number of arguments in a call by looking at the children array.
+// Due to arena-based children sharing, nested calls' args may be mixed in.
+// The actual args for THIS call are the ones added by parse_call_args,
+// which adds one child per argument expression (the top-level expression,
+// not sub-expressions). We use the function signature to determine
+// the expected arg count.
+fn call_actual_arg_count(cg: CodegenState, expr: ExprNode, fn_name: String) -> i32 {
+    let sig = cg_lookup_fn(cg, fn_name)
+    if sig.name != "" && fn_name != "print" {
+        return sig.param_count
+    }
+    // For print and unknown functions, use 1 if children > 0
+    if expr.children_count > 0 {
+        return 1
+    }
+    0
+}
+
+fn emit_call(cg: CodegenState, expr: ExprNode) -> EmitResult {
+    var s = cg
+    let callee = s.arena.exprs[expr.left]
+
+    // Get function name
+    var fn_name = ""
+    if callee.kind == EK_IDENT {
+        fn_name = callee.str_val
+    } else if callee.kind == EK_FIELD_ACCESS {
+        // Module.function style: e.g., env.args
+        let obj = s.arena.exprs[callee.left]
+        if obj.kind == EK_IDENT {
+            fn_name = obj.str_val + "." + callee.str_val
+        }
+    }
+
+    // Handle builtins
+    if fn_name == "print" {
+        return emit_print_call(s, expr)
+    }
+    if fn_name == "to_string" {
+        return emit_to_string_call(s, expr)
+    }
+    if fn_name == "len" {
+        return emit_len_call(s, expr)
+    }
+    if fn_name == "exit" {
+        return emit_exit_call(s, expr)
+    }
+
+    // Regular function call
+    let sig = cg_lookup_fn(s, fn_name)
+
+    // Determine actual arg count and offset
+    // Due to arena children sharing, the actual args are the LAST N entries
+    // where N = sig.param_count (or children_count if signature unknown)
+    var actual_count = expr.children_count
+    if sig.name != "" {
+        actual_count = sig.param_count
+    }
+    let arg_offset = expr.children_count - actual_count
+
+    // Emit arguments (starting from the correct offset)
+    var arg_regs: []String = []
+    var arg_types: []String = []
+    var ai = 0
+    while ai < actual_count {
+        let arg_idx = s.arena.children[expr.children_start + arg_offset + ai]
+        let arg_r = emit_expr(s, arg_idx)
+        s = arg_r.cg
+
+        // Coerce type to match signature if available
+        var arg_type = arg_r.reg_type
+        var arg_val = arg_r.reg
+        if sig.name != "" && ai < sig.param_types.len {
+            let expected = sig.param_types[ai]
+            if expected != arg_type {
+                if expected == "i64" && arg_type == "i1" {
+                    let (s2, ext_reg) = cg_next_reg(s)
+                    s = cg_emit(s2, ext_reg + " = zext i1 " + arg_val + " to i64")
+                    arg_val = ext_reg
+                    arg_type = "i64"
+                }
+            }
+        }
+
+        arg_regs = arg_regs + [arg_val]
+        arg_types = arg_types + [arg_type]
+        ai = ai + 1
+    }
+
+    // Build the call instruction
+    var ret_type = "i64"
+    if sig.name != "" {
+        ret_type = sig.ret_type
+    }
+
+    var call_str = ""
+    if ret_type == "void" {
+        call_str = "call void @nixe." + fn_name + "("
+    } else {
+        let (s3, call_reg) = cg_next_reg(s)
+        s = s3
+        call_str = call_reg + " = call " + ret_type + " @nixe." + fn_name + "("
+    }
+
+    // Append arguments
+    var pi = 0
+    while pi < arg_regs.len {
+        if pi > 0 { call_str = call_str + ", " }
+        call_str = call_str + arg_types[pi] + " " + arg_regs[pi]
+        pi = pi + 1
+    }
+    call_str = call_str + ")"
+    s = cg_emit(s, call_str)
+
+    if ret_type == "void" {
+        return EmitResult { cg: s, reg: "0", reg_type: "i64" }
+    }
+
+    // The call_reg was the last allocated register
+    let call_result = "%r" + to_string(s.reg_count - 1)
+    EmitResult { cg: s, reg: call_result, reg_type: ret_type }
+}
+
+// ── print() builtin emission ────────────────────────────────────────
+
+fn emit_print_call(cg: CodegenState, expr: ExprNode) -> EmitResult {
+    var s = cg
+    if expr.children_count == 0 {
+        // print() with no args: emit newline
+        let (s2, nl_idx) = cg_add_string(s, "\n")
+        s = s2
+        let (s3, nl_reg) = cg_next_reg(s)
+        s = cg_emit(s3, nl_reg + " = getelementptr [2 x i8], ptr @.str." + to_string(nl_idx) + ", i64 0, i64 0")
+        let (s4, _pr) = cg_next_reg(s)
+        s = cg_emit(s4, _pr + " = call i32 (ptr, ...) @printf(ptr " + nl_reg + ")")
+        return EmitResult { cg: s, reg: "0", reg_type: "i64" }
+    }
+
+    // print with one argument -- use LAST child (arena children sharing workaround)
+    let arg_idx = s.arena.children[expr.children_start + expr.children_count - 1]
+    let arg_r = emit_expr(s, arg_idx)
+    s = arg_r.cg
+
+    if arg_r.reg_type == "ptr" {
+        // String: printf("%s\n", str)
+        let (s2, fmt_idx) = cg_add_string(s, "%s\n")
+        s = s2
+        let (s3, fmt_reg) = cg_next_reg(s)
+        let fmt_len = 4  // "%s\n" + null = 4 bytes
+        s = cg_emit(s3, fmt_reg + " = getelementptr [" + to_string(fmt_len) + " x i8], ptr @.str." + to_string(fmt_idx) + ", i64 0, i64 0")
+        let (s4, _pr2) = cg_next_reg(s)
+        s = cg_emit(s4, _pr2 + " = call i32 (ptr, ...) @printf(ptr " + fmt_reg + ", ptr " + arg_r.reg + ")")
+    } else if arg_r.reg_type == "double" {
+        // Float: printf("%g\n", val)
+        let (s2f, fmt_idx_f) = cg_add_string(s, "%g\n")
+        s = s2f
+        let (s3f, fmt_reg_f) = cg_next_reg(s)
+        let fmt_len_f = 4
+        s = cg_emit(s3f, fmt_reg_f + " = getelementptr [" + to_string(fmt_len_f) + " x i8], ptr @.str." + to_string(fmt_idx_f) + ", i64 0, i64 0")
+        let (s4f, _pr3) = cg_next_reg(s)
+        s = cg_emit(s4f, _pr3 + " = call i32 (ptr, ...) @printf(ptr " + fmt_reg_f + ", double " + arg_r.reg + ")")
+    } else if arg_r.reg_type == "i1" {
+        // Bool: convert to i64 then print
+        let (s2b, ext_reg) = cg_next_reg(s)
+        s = cg_emit(s2b, ext_reg + " = zext i1 " + arg_r.reg + " to i64")
+        let (s3b, fmt_idx_b) = cg_add_string(s, "%ld\n")
+        s = s3b
+        let (s4b, fmt_reg_b) = cg_next_reg(s)
+        let fmt_len_b = 5
+        s = cg_emit(s4b, fmt_reg_b + " = getelementptr [" + to_string(fmt_len_b) + " x i8], ptr @.str." + to_string(fmt_idx_b) + ", i64 0, i64 0")
+        let (s5b, _pr4) = cg_next_reg(s)
+        s = cg_emit(s5b, _pr4 + " = call i32 (ptr, ...) @printf(ptr " + fmt_reg_b + ", i64 " + ext_reg + ")")
+    } else {
+        // Integer: printf("%ld\n", val)
+        let (s2i, fmt_idx_i) = cg_add_string(s, "%ld\n")
+        s = s2i
+        let (s3i, fmt_reg_i) = cg_next_reg(s)
+        let fmt_len_i = 5  // "%ld\n" + null = 5 bytes
+        s = cg_emit(s3i, fmt_reg_i + " = getelementptr [" + to_string(fmt_len_i) + " x i8], ptr @.str." + to_string(fmt_idx_i) + ", i64 0, i64 0")
+        let (s4i, _pr5) = cg_next_reg(s)
+        s = cg_emit(s4i, _pr5 + " = call i32 (ptr, ...) @printf(ptr " + fmt_reg_i + ", i64 " + arg_r.reg + ")")
+    }
+
+    EmitResult { cg: s, reg: "0", reg_type: "i64" }
+}
+
+// ── to_string() builtin ─────────────────────────────────────────────
+
+fn emit_to_string_call(cg: CodegenState, expr: ExprNode) -> EmitResult {
+    var s = cg
+    if expr.children_count == 0 {
+        return EmitResult { cg: s, reg: "null", reg_type: "ptr" }
+    }
+    let arg_idx = s.arena.children[expr.children_start + expr.children_count - 1]
+    let arg_r = emit_expr(s, arg_idx)
+    s = arg_r.cg
+
+    if arg_r.reg_type == "ptr" {
+        // Already a string
+        return EmitResult { cg: s, reg: arg_r.reg, reg_type: "ptr" }
+    }
+
+    // Allocate buffer and sprintf the integer
+    let (s2, buf_reg) = cg_next_reg(s)
+    s = cg_emit(s2, buf_reg + " = call ptr @malloc(i64 32)")
+    let (s3, fmt_idx) = cg_add_string(s, "%ld")
+    s = s3
+    let (s4, fmt_reg) = cg_next_reg(s)
+    let fmt_len = 4
+    s = cg_emit(s4, fmt_reg + " = getelementptr [" + to_string(fmt_len) + " x i8], ptr @.str." + to_string(fmt_idx) + ", i64 0, i64 0")
+    let (s5, _sr) = cg_next_reg(s)
+    s = cg_emit(s5, _sr + " = call i32 (ptr, ptr, ...) @sprintf(ptr " + buf_reg + ", ptr " + fmt_reg + ", i64 " + arg_r.reg + ")")
+    EmitResult { cg: s, reg: buf_reg, reg_type: "ptr" }
+}
+
+// ── len() builtin ───────────────────────────────────────────────────
+
+fn emit_len_call(cg: CodegenState, expr: ExprNode) -> EmitResult {
+    var s = cg
+    if expr.children_count == 0 {
+        return EmitResult { cg: s, reg: "0", reg_type: "i64" }
+    }
+    let arg_idx = s.arena.children[expr.children_start + expr.children_count - 1]
+    let arg_r = emit_expr(s, arg_idx)
+    s = arg_r.cg
+
+    if arg_r.reg_type == "ptr" {
+        // String length via strlen
+        let (s2, len_reg) = cg_next_reg(s)
+        s = cg_emit(s2, len_reg + " = call i64 @strlen(ptr " + arg_r.reg + ")")
+        return EmitResult { cg: s, reg: len_reg, reg_type: "i64" }
+    }
+
+    // For other types, return 0
+    EmitResult { cg: s, reg: "0", reg_type: "i64" }
+}
+
+// ── exit() builtin ──────────────────────────────────────────────────
+
+fn emit_exit_call(cg: CodegenState, expr: ExprNode) -> EmitResult {
+    var s = cg
+    var exit_code = "0"
+    if expr.children_count > 0 {
+        let arg_idx = s.arena.children[expr.children_start + expr.children_count - 1]
+        let arg_r = emit_expr(s, arg_idx)
+        s = arg_r.cg
+        exit_code = arg_r.reg
+    }
+    // Truncate to i32 for exit
+    let (s2, trunc_reg) = cg_next_reg(s)
+    s = cg_emit(s2, trunc_reg + " = trunc i64 " + exit_code + " to i32")
+    // Declare and call exit (it's a C standard function)
+    let (s3, _er) = cg_next_reg(s)
+    s = cg_emit(s3, "call void @exit(i32 " + trunc_reg + ")")
+    s = cg_emit(s, "unreachable")
+    EmitResult { cg: s, reg: "0", reg_type: "i64" }
+}
+
+// ── If expression emission ──────────────────────────────────────────
+
+fn emit_if_expr(cg: CodegenState, expr: ExprNode) -> EmitResult {
+    var s = cg
+
+    // Emit condition
+    let cond_r = emit_expr(s, expr.left)
+    s = cond_r.cg
+
+    // Coerce condition to i1 if needed
+    var cond_reg = cond_r.reg
+    if cond_r.reg_type != "i1" {
+        let (s2, cmp_reg) = cg_next_reg(s)
+        s = cg_emit(s2, cmp_reg + " = icmp ne i64 " + cond_r.reg + ", 0")
+        cond_reg = cmp_reg
+    }
+
+    // Generate labels
+    let (s3, then_label) = cg_next_label(s, "then")
+    s = s3
+    let (s4, else_label) = cg_next_label(s, "else")
+    s = s4
+    let (s5, merge_label) = cg_next_label(s, "merge")
+    s = s5
+
+    // Branch
+    s = cg_emit(s, "br i1 " + cond_reg + ", label %" + then_label + ", label %" + else_label)
+
+    // Then block: children_start/children_count are stmt indices
+    s = cg_emit_raw(s, then_label + ":")
+    var ti = 0
+    while ti < expr.children_count {
+        let stmt_idx = expr.children_start + ti
+        if stmt_idx < s.arena.stmts.len {
+            if !is_stmt_owned_by_expr(s.arena, stmt_idx, expr.children_start, expr.children_count) {
+                s = emit_stmt(s, stmt_idx)
+            }
+        }
+        ti = ti + 1
+    }
+    s = cg_emit(s, "br label %" + merge_label)
+
+    // Else block
+    s = cg_emit_raw(s, else_label + ":")
+    if expr.extra >= 0 && expr.extra < s.arena.else_branches.len {
+        let eb = s.arena.else_branches[expr.extra]
+        if eb.kind == EB_BLOCK {
+            // Else body: emit statements from eb.target..eb.target+eb.count
+            var bi = 0
+            while bi < eb.count {
+                let stmt_idx = eb.target + bi
+                if stmt_idx < s.arena.stmts.len {
+                    if !is_stmt_owned_by_expr(s.arena, stmt_idx, eb.target, eb.count) {
+                        s = emit_stmt(s, stmt_idx)
+                    }
+                }
+                bi = bi + 1
+            }
+        } else if eb.kind == EB_ELSE_IF {
+            // else if: eb.target is an expr index
+            let else_if_r = emit_expr(s, eb.target)
+            s = else_if_r.cg
+        }
+    }
+    s = cg_emit(s, "br label %" + merge_label)
+
+    // Merge
+    s = cg_emit_raw(s, merge_label + ":")
+
+    EmitResult { cg: s, reg: "0", reg_type: "i64" }
+}
+
+// ── Block expression emission ───────────────────────────────────────
+
+fn emit_block_expr(cg: CodegenState, expr: ExprNode) -> EmitResult {
+    var s = cg
+    var last_reg = "0"
+    var last_type = "i64"
+    var bi = 0
+    while bi < expr.children_count {
+        let child_idx = s.arena.children[expr.children_start + bi]
+        // Block children can be either statements or expressions
+        // In the arena, block children point to stmts
+        s = emit_stmt(s, child_idx)
+        bi = bi + 1
+    }
+    EmitResult { cg: s, reg: last_reg, reg_type: last_type }
+}
+
+// ── Assign expression emission ──────────────────────────────────────
+
+fn emit_assign(cg: CodegenState, expr: ExprNode) -> EmitResult {
+    var s = cg
+    let target = s.arena.exprs[expr.left]
+    let val_r = emit_expr(s, expr.right)
+    s = val_r.cg
+
+    if target.kind == EK_IDENT {
+        let vi = cg_lookup_var(s, target.str_val)
+        if vi.name != "" {
+            // Coerce if needed
+            var store_val = val_r.reg
+            if vi.var_type != val_r.reg_type {
+                if vi.var_type == "i64" && val_r.reg_type == "i1" {
+                    let (s2, ext_reg) = cg_next_reg(s)
+                    s = cg_emit(s2, ext_reg + " = zext i1 " + val_r.reg + " to i64")
+                    store_val = ext_reg
+                }
+                if vi.var_type == "i1" && val_r.reg_type == "i64" {
+                    let (s3, trunc_reg) = cg_next_reg(s)
+                    s = cg_emit(s3, trunc_reg + " = trunc i64 " + val_r.reg + " to i1")
+                    store_val = trunc_reg
+                }
+            }
+            s = cg_emit(s, "store " + vi.var_type + " " + store_val + ", ptr " + vi.reg)
+        }
+    }
+
+    if target.kind == EK_INDEX {
+        // arr[idx] = val -- store to array element
+        let arr_r = emit_expr(s, target.left)
+        s = arr_r.cg
+        let idx_r = emit_expr(s, target.right)
+        s = idx_r.cg
+        let (s2, gep_reg) = cg_next_reg(s)
+        s = cg_emit(s2, gep_reg + " = getelementptr i64, ptr " + arr_r.reg + ", i64 " + idx_r.reg)
+        s = cg_emit(s, "store i64 " + val_r.reg + ", ptr " + gep_reg)
+    }
+
+    EmitResult { cg: s, reg: val_r.reg, reg_type: val_r.reg_type }
+}
+
+// ── Array literal emission ──────────────────────────────────────────
+
+fn emit_array_lit(cg: CodegenState, expr: ExprNode) -> EmitResult {
+    var s = cg
+    let count = expr.children_count
+
+    // Allocate: malloc(count * 8)  (each element is i64 = 8 bytes)
+    let byte_size = count * 8
+    let (s2, arr_reg) = cg_next_reg(s)
+    s = cg_emit(s2, arr_reg + " = call ptr @malloc(i64 " + to_string(byte_size) + ")")
+
+    // Store each element
+    var ei = 0
+    while ei < count {
+        let elem_idx = s.arena.children[expr.children_start + ei]
+        let elem_r = emit_expr(s, elem_idx)
+        s = elem_r.cg
+        let (s3, gep_reg) = cg_next_reg(s)
+        s = cg_emit(s3, gep_reg + " = getelementptr i64, ptr " + arr_reg + ", i64 " + to_string(ei))
+        s = cg_emit(s, "store i64 " + elem_r.reg + ", ptr " + gep_reg)
+        ei = ei + 1
+    }
+
+    EmitResult { cg: s, reg: arr_reg, reg_type: "ptr" }
+}
+
+// ── Index expression emission ───────────────────────────────────────
+
+fn emit_index(cg: CodegenState, expr: ExprNode) -> EmitResult {
+    var s = cg
+    let arr_r = emit_expr(s, expr.left)
+    s = arr_r.cg
+    let idx_r = emit_expr(s, expr.right)
+    s = idx_r.cg
+
+    if arr_r.reg_type == "ptr" {
+        // String indexing: get character at position
+        // For strings: getelementptr i8, ptr %str, i64 %idx
+        // then load i8, but we'll treat it as substring for now
+        // Actually, for array access: getelementptr i64
+        let (s2, gep_reg) = cg_next_reg(s)
+        s = cg_emit(s2, gep_reg + " = getelementptr i64, ptr " + arr_r.reg + ", i64 " + idx_r.reg)
+        let (s3, val_reg) = cg_next_reg(s)
+        s = cg_emit(s3, val_reg + " = load i64, ptr " + gep_reg)
+        return EmitResult { cg: s, reg: val_reg, reg_type: "i64" }
+    }
+
+    EmitResult { cg: s, reg: "0", reg_type: "i64" }
+}
+
+// ── String interpolation emission ───────────────────────────────────
+
+fn emit_interpolation(cg: CodegenState, expr: ExprNode) -> EmitResult {
+    var s = cg
+
+    // Strategy: build each part and concatenate with strcat
+    // Start with an empty string (malloc a buffer)
+    let (s2, buf_reg) = cg_next_reg(s)
+    s = cg_emit(s2, buf_reg + " = call ptr @malloc(i64 1024)")
+    // Initialize with empty string
+    let (s3, empty_idx) = cg_add_string(s, "")
+    s = s3
+    let (s4, empty_reg) = cg_next_reg(s)
+    s = cg_emit(s4, empty_reg + " = getelementptr [1 x i8], ptr @.str." + to_string(empty_idx) + ", i64 0, i64 0")
+    let (s5, _cp) = cg_next_reg(s)
+    s = cg_emit(s5, _cp + " = call ptr @strcpy(ptr " + buf_reg + ", ptr " + empty_reg + ")")
+
+    var pi = 0
+    while pi < expr.children_count {
+        let part = s.arena.string_parts[expr.children_start + pi]
+        if part.kind == SP_LIT {
+            // Literal text: add string constant and strcat
+            if part.str_val.len > 0 {
+                let (s6, lit_idx) = cg_add_string(s, part.str_val)
+                s = s6
+                let (s7, lit_reg) = cg_next_reg(s)
+                let lit_len = part.str_val.len + 1
+                s = cg_emit(s7, lit_reg + " = getelementptr [" + to_string(lit_len) + " x i8], ptr @.str." + to_string(lit_idx) + ", i64 0, i64 0")
+                let (s8, _cat) = cg_next_reg(s)
+                s = cg_emit(s8, _cat + " = call ptr @strcat(ptr " + buf_reg + ", ptr " + lit_reg + ")")
+            }
+        } else if part.kind == SP_EXPR {
+            // Expression part: emit expr, convert to string if needed, strcat
+            let expr_r = emit_expr(s, part.expr)
+            s = expr_r.cg
+            if expr_r.reg_type == "ptr" {
+                // Already a string
+                let (s9, _cat2) = cg_next_reg(s)
+                s = cg_emit(s9, _cat2 + " = call ptr @strcat(ptr " + buf_reg + ", ptr " + expr_r.reg + ")")
+            } else {
+                // Convert to string via sprintf into temp buffer
+                let (s10, tmp_reg) = cg_next_reg(s)
+                s = cg_emit(s10, tmp_reg + " = call ptr @malloc(i64 32)")
+                let (s11, int_fmt_idx) = cg_add_string(s, "%ld")
+                s = s11
+                let (s12, int_fmt_reg) = cg_next_reg(s)
+                let int_fmt_len = 4
+                s = cg_emit(s12, int_fmt_reg + " = getelementptr [" + to_string(int_fmt_len) + " x i8], ptr @.str." + to_string(int_fmt_idx) + ", i64 0, i64 0")
+                let (s13, _sp) = cg_next_reg(s)
+                s = cg_emit(s13, _sp + " = call i32 (ptr, ptr, ...) @sprintf(ptr " + tmp_reg + ", ptr " + int_fmt_reg + ", i64 " + expr_r.reg + ")")
+                let (s14, _cat3) = cg_next_reg(s)
+                s = cg_emit(s14, _cat3 + " = call ptr @strcat(ptr " + buf_reg + ", ptr " + tmp_reg + ")")
+                // Free temp buffer
+                s = cg_emit(s, "call void @free(ptr " + tmp_reg + ")")
+            }
+        }
+        pi = pi + 1
+    }
+
+    EmitResult { cg: s, reg: buf_reg, reg_type: "ptr" }
+}
+
+// ── Field access emission (e.g., arr.len, s.len) ────────────────────
+
+fn emit_field_access(cg: CodegenState, expr: ExprNode) -> EmitResult {
+    var s = cg
+    let field = expr.str_val
+
+    if field == "len" {
+        let obj_r = emit_expr(s, expr.left)
+        s = obj_r.cg
+        if obj_r.reg_type == "ptr" {
+            // strlen for strings
+            let (s2, len_reg) = cg_next_reg(s)
+            s = cg_emit(s2, len_reg + " = call i64 @strlen(ptr " + obj_r.reg + ")")
+            return EmitResult { cg: s, reg: len_reg, reg_type: "i64" }
+        }
+    }
+
+    // Fallback: just emit the object
+    let obj_r2 = emit_expr(s, expr.left)
+    EmitResult { cg: obj_r2.cg, reg: "0", reg_type: "i64" }
+}
+
+// ── Method call emission ────────────────────────────────────────────
+
+fn emit_method_call(cg: CodegenState, expr: ExprNode) -> EmitResult {
+    var s = cg
+    let method = expr.str_val
+
+    // Emit the object
+    let obj_r = emit_expr(s, expr.left)
+    s = obj_r.cg
+
+    // String.substring(start, end)
+    if method == "substring" && expr.children_count >= 2 {
+        let start_idx = s.arena.children[expr.children_start]
+        let end_idx = s.arena.children[expr.children_start + 1]
+        let start_r = emit_expr(s, start_idx)
+        s = start_r.cg
+        let end_r = emit_expr(s, end_idx)
+        s = end_r.cg
+
+        // length = end - start
+        let (s2, len_reg) = cg_next_reg(s)
+        s = cg_emit(s2, len_reg + " = sub i64 " + end_r.reg + ", " + start_r.reg)
+        // alloc = malloc(length + 1)
+        let (s3, alloc_size) = cg_next_reg(s)
+        s = cg_emit(s3, alloc_size + " = add i64 " + len_reg + ", 1")
+        let (s4, buf) = cg_next_reg(s)
+        s = cg_emit(s4, buf + " = call ptr @malloc(i64 " + alloc_size + ")")
+        // src_ptr = getelementptr i8, ptr obj, i64 start
+        let (s5, src_ptr) = cg_next_reg(s)
+        s = cg_emit(s5, src_ptr + " = getelementptr i8, ptr " + obj_r.reg + ", i64 " + start_r.reg)
+        // memcpy(buf, src_ptr, length)
+        let (s6, _mc) = cg_next_reg(s)
+        s = cg_emit(s6, _mc + " = call ptr @memcpy(ptr " + buf + ", ptr " + src_ptr + ", i64 " + len_reg + ")")
+        // null-terminate: store 0 at buf[length]
+        let (s7, end_ptr) = cg_next_reg(s)
+        s = cg_emit(s7, end_ptr + " = getelementptr i8, ptr " + buf + ", i64 " + len_reg)
+        s = cg_emit(s, "store i8 0, ptr " + end_ptr)
+        return EmitResult { cg: s, reg: buf, reg_type: "ptr" }
+    }
+
+    // String.replace(from, to)
+    if method == "replace" && expr.children_count >= 2 {
+        // For now, treat as identity (complex runtime operation)
+        return EmitResult { cg: s, reg: obj_r.reg, reg_type: "ptr" }
+    }
+
+    // Fallback
+    EmitResult { cg: s, reg: obj_r.reg, reg_type: obj_r.reg_type }
+}
+
+// ======================================================================
+//  Statement emission
+// ======================================================================
+
+fn emit_stmt(cg: CodegenState, stmt_idx: i32) -> CodegenState {
+    if stmt_idx < 0 || stmt_idx >= cg.arena.stmts.len {
+        return cg
+    }
+    let stmt = cg.arena.stmts[stmt_idx]
+
+    // -- Let binding --
+    if stmt.kind == SK_LET {
+        return emit_let_stmt(cg, stmt)
+    }
+
+    // -- Var binding --
+    if stmt.kind == SK_VAR {
+        return emit_var_stmt(cg, stmt)
+    }
+
+    // -- Expression statement --
+    if stmt.kind == SK_EXPR {
+        let r = emit_expr(cg, stmt.left)
+        return r.cg
+    }
+
+    // -- Return statement --
+    if stmt.kind == SK_RETURN {
+        return emit_return_stmt(cg, stmt)
+    }
+
+    // -- While loop --
+    if stmt.kind == SK_WHILE {
+        return emit_while_stmt(cg, stmt)
+    }
+
+    // -- For loop --
+    if stmt.kind == SK_FOR {
+        return emit_for_stmt(cg, stmt)
+    }
+
+    // -- Break --
+    if stmt.kind == SK_BREAK {
+        let loop_ctx = cg_current_loop(cg)
+        if loop_ctx.end_label != "" {
+            return cg_emit(cg, "br label %" + loop_ctx.end_label)
+        }
+        return cg
+    }
+
+    // -- Continue --
+    if stmt.kind == SK_CONTINUE {
+        let loop_ctx2 = cg_current_loop(cg)
+        if loop_ctx2.cond_label != "" {
+            return cg_emit(cg, "br label %" + loop_ctx2.cond_label)
+        }
+        return cg
+    }
+
+    // -- Loop (infinite) --
+    if stmt.kind == SK_LOOP {
+        return emit_loop_stmt(cg, stmt)
+    }
+
+    // -- Bail --
+    if stmt.kind == SK_BAIL {
+        // bail "message" -- for now just print and return
+        if stmt.left >= 0 {
+            let r = emit_expr(cg, stmt.left)
+            // Just continue; proper bail would need Result types
+            return r.cg
+        }
+        return cg
+    }
+
+    // -- Let destructure --
+    if stmt.kind == SK_LET_DESTRUCT {
+        // Placeholder: emit value, ignore destructuring
+        if stmt.left >= 0 {
+            let r = emit_expr(cg, stmt.left)
+            return r.cg
+        }
+        return cg
+    }
+
+    cg
+}
+
+// ── Let statement emission ──────────────────────────────────────────
+
+fn emit_let_stmt(cg: CodegenState, stmt: StmtNode) -> CodegenState {
+    var s = cg
+
+    // Emit initial value
+    let val_r = emit_expr(s, stmt.left)
+    s = val_r.cg
+
+    // Determine type
+    var var_type = val_r.reg_type
+    if stmt.extra >= 0 {
+        let type_name = resolve_type_name_cg(s, stmt.extra)
+        var_type = nixe_type_to_llvm(type_name)
+    }
+
+    // Alloca + store
+    let alloca_name = "%" + stmt.str_val + ".addr"
+    s = cg_emit(s, alloca_name + " = alloca " + var_type)
+
+    // Coerce value if needed
+    var store_val = val_r.reg
+    if var_type != val_r.reg_type {
+        if var_type == "i64" && val_r.reg_type == "i1" {
+            let (s2, ext_reg) = cg_next_reg(s)
+            s = cg_emit(s2, ext_reg + " = zext i1 " + val_r.reg + " to i64")
+            store_val = ext_reg
+        }
+        if var_type == "ptr" && val_r.reg_type == "i64" {
+            // Integer to pointer: inttoptr
+            let (s3, cast_reg) = cg_next_reg(s)
+            s = cg_emit(s3, cast_reg + " = inttoptr i64 " + val_r.reg + " to ptr")
+            store_val = cast_reg
+        }
+    }
+
+    s = cg_emit(s, "store " + var_type + " " + store_val + ", ptr " + alloca_name)
+    s = cg_add_var(s, stmt.str_val, alloca_name, var_type)
+    s
+}
+
+// ── Var statement emission ──────────────────────────────────────────
+
+fn emit_var_stmt(cg: CodegenState, stmt: StmtNode) -> CodegenState {
+    var s = cg
+
+    // Emit initial value
+    let val_r = emit_expr(s, stmt.left)
+    s = val_r.cg
+
+    // Determine type
+    var var_type = val_r.reg_type
+    if stmt.extra >= 0 {
+        let type_name = resolve_type_name_cg(s, stmt.extra)
+        var_type = nixe_type_to_llvm(type_name)
+    }
+
+    // Alloca + store (same as let, but variable is mutable)
+    let alloca_name = "%" + stmt.str_val + ".addr"
+    s = cg_emit(s, alloca_name + " = alloca " + var_type)
+
+    var store_val = val_r.reg
+    if var_type != val_r.reg_type {
+        if var_type == "i64" && val_r.reg_type == "i1" {
+            let (s2, ext_reg) = cg_next_reg(s)
+            s = cg_emit(s2, ext_reg + " = zext i1 " + val_r.reg + " to i64")
+            store_val = ext_reg
+        }
+        if var_type == "ptr" && val_r.reg_type == "i64" {
+            let (s3, cast_reg) = cg_next_reg(s)
+            s = cg_emit(s3, cast_reg + " = inttoptr i64 " + val_r.reg + " to ptr")
+            store_val = cast_reg
+        }
+    }
+
+    s = cg_emit(s, "store " + var_type + " " + store_val + ", ptr " + alloca_name)
+    s = cg_add_var(s, stmt.str_val, alloca_name, var_type)
+    s
+}
+
+// ── Return statement emission ───────────────────────────────────────
+
+fn emit_return_stmt(cg: CodegenState, stmt: StmtNode) -> CodegenState {
+    var s = cg
+    if stmt.left < 0 {
+        s = cg_emit(s, "ret void")
+        return s
+    }
+
+    let val_r = emit_expr(s, stmt.left)
+    s = val_r.cg
+
+    // Coerce return value type if it's a string being returned from a void-looking fn
+    s = cg_emit(s, "ret " + val_r.reg_type + " " + val_r.reg)
+    s
+}
+
+// ── While loop emission ─────────────────────────────────────────────
+
+fn emit_while_stmt(cg: CodegenState, stmt: StmtNode) -> CodegenState {
+    var s = cg
+
+    let (s2, cond_label) = cg_next_label(s, "while.cond")
+    s = s2
+    let (s3, body_label) = cg_next_label(s, "while.body")
+    s = s3
+    let (s4, end_label) = cg_next_label(s, "while.end")
+    s = s4
+
+    // Jump to condition check
+    s = cg_emit(s, "br label %" + cond_label)
+    s = cg_emit_raw(s, cond_label + ":")
+
+    // Emit condition
+    let cond_r = emit_expr(s, stmt.left)
+    s = cond_r.cg
+
+    var cond_reg = cond_r.reg
+    if cond_r.reg_type != "i1" {
+        let (s5, cmp_reg) = cg_next_reg(s)
+        s = cg_emit(s5, cmp_reg + " = icmp ne i64 " + cond_r.reg + ", 0")
+        cond_reg = cmp_reg
+    }
+
+    s = cg_emit(s, "br i1 " + cond_reg + ", label %" + body_label + ", label %" + end_label)
+
+    // Body
+    s = cg_emit_raw(s, body_label + ":")
+    s = cg_push_loop(s, cond_label, end_label)
+
+    var bi = 0
+    while bi < stmt.children_count {
+        let body_idx = stmt.children_start + bi
+        if body_idx < s.arena.stmts.len {
+            if !is_stmt_owned_by_expr(s.arena, body_idx, stmt.children_start, stmt.children_count) {
+                s = emit_stmt(s, body_idx)
+            }
+        }
+        bi = bi + 1
+    }
+
+    s = cg_pop_loop(s)
+    s = cg_emit(s, "br label %" + cond_label)
+
+    // End
+    s = cg_emit_raw(s, end_label + ":")
+    s
+}
+
+// ── For loop emission ───────────────────────────────────────────────
+
+fn emit_for_stmt(cg: CodegenState, stmt: StmtNode) -> CodegenState {
+    var s = cg
+    let binding = stmt.str_val
+
+    // Check if iterable is a range (EK_RANGE)
+    let iter_expr = s.arena.exprs[stmt.left]
+
+    if iter_expr.kind == EK_RANGE || (iter_expr.kind == EK_BINARY && iter_expr.int_val == BOP_RANGE) {
+        // for i in start..end -> while loop with counter
+        let start_r = emit_expr(s, iter_expr.left)
+        s = start_r.cg
+        let end_r = emit_expr(s, iter_expr.right)
+        s = end_r.cg
+
+        // Allocate loop variable
+        let var_reg = "%" + binding + ".addr"
+        s = cg_emit(s, var_reg + " = alloca i64")
+        s = cg_emit(s, "store i64 " + start_r.reg + ", ptr " + var_reg)
+        s = cg_add_var(s, binding, var_reg, "i64")
+
+        let (s2, cond_label) = cg_next_label(s, "for.cond")
+        s = s2
+        let (s3, body_label) = cg_next_label(s, "for.body")
+        s = s3
+        let (s4, inc_label) = cg_next_label(s, "for.inc")
+        s = s4
+        let (s5, end_label) = cg_next_label(s, "for.end")
+        s = s5
+
+        s = cg_emit(s, "br label %" + cond_label)
+        s = cg_emit_raw(s, cond_label + ":")
+
+        // Load counter and compare
+        let (s6, cur_reg) = cg_next_reg(s)
+        s = cg_emit(s6, cur_reg + " = load i64, ptr " + var_reg)
+        let (s7, cmp_reg) = cg_next_reg(s)
+        s = cg_emit(s7, cmp_reg + " = icmp slt i64 " + cur_reg + ", " + end_r.reg)
+        s = cg_emit(s, "br i1 " + cmp_reg + ", label %" + body_label + ", label %" + end_label)
+
+        // Body
+        s = cg_emit_raw(s, body_label + ":")
+        s = cg_push_loop(s, inc_label, end_label)
+
+        var bi = 0
+        while bi < stmt.children_count {
+            let body_idx = stmt.children_start + bi
+            if body_idx < s.arena.stmts.len {
+                if !is_stmt_owned_by_expr(s.arena, body_idx, stmt.children_start, stmt.children_count) {
+                    s = emit_stmt(s, body_idx)
+                }
+            }
+            bi = bi + 1
+        }
+
+        s = cg_pop_loop(s)
+        s = cg_emit(s, "br label %" + inc_label)
+
+        // Increment
+        s = cg_emit_raw(s, inc_label + ":")
+        let (s8, cur2_reg) = cg_next_reg(s)
+        s = cg_emit(s8, cur2_reg + " = load i64, ptr " + var_reg)
+        let (s9, inc_reg) = cg_next_reg(s)
+        s = cg_emit(s9, inc_reg + " = add i64 " + cur2_reg + ", 1")
+        s = cg_emit(s, "store i64 " + inc_reg + ", ptr " + var_reg)
+        s = cg_emit(s, "br label %" + cond_label)
+
+        // End
+        s = cg_emit_raw(s, end_label + ":")
+        return s
+    }
+
+    // For over an iterable (array/string): treat as index-based while loop
+    let iter_r = emit_expr(s, stmt.left)
+    s = iter_r.cg
+
+    // For now, fallback: just emit body once (simplified)
+    // A proper implementation would need to know the iterable's length
+    var bi = 0
+    while bi < stmt.children_count {
+        let body_idx = stmt.children_start + bi
+        if body_idx < s.arena.stmts.len {
+            if !is_stmt_owned_by_expr(s.arena, body_idx, stmt.children_start, stmt.children_count) {
+                s = emit_stmt(s, body_idx)
+            }
+        }
+        bi = bi + 1
+    }
+    s
+}
+
+// ── Infinite loop emission ──────────────────────────────────────────
+
+fn emit_loop_stmt(cg: CodegenState, stmt: StmtNode) -> CodegenState {
+    var s = cg
+
+    let (s2, body_label) = cg_next_label(s, "loop.body")
+    s = s2
+    let (s3, end_label) = cg_next_label(s, "loop.end")
+    s = s3
+
+    s = cg_emit(s, "br label %" + body_label)
+    s = cg_emit_raw(s, body_label + ":")
+    s = cg_push_loop(s, body_label, end_label)
+
+    var bi = 0
+    while bi < stmt.children_count {
+        let body_idx = stmt.children_start + bi
+        if body_idx < s.arena.stmts.len {
+            if !is_stmt_owned_by_expr(s.arena, body_idx, stmt.children_start, stmt.children_count) {
+                s = emit_stmt(s, body_idx)
+            }
+        }
+        bi = bi + 1
+    }
+
+    s = cg_pop_loop(s)
+    s = cg_emit(s, "br label %" + body_label)
+    s = cg_emit_raw(s, end_label + ":")
+    s
+}
+
+// ======================================================================
+//  Function emission
+// ======================================================================
+
+// Check if a statement is "owned" by an if/match expression (i.e., it's
+// part of a then-body, else-body, or match-arm body). These stmts should
+// NOT be emitted at the top level of the function -- they get emitted
+// when the enclosing expression is processed.
+fn is_stmt_owned_by_expr(arena: Arena, stmt_idx: i32, body_start: i32, body_count: i32) -> bool {
+    // Check compound statements (for/while/loop) -- same as is_stmt_owned
+    if is_stmt_owned(arena, stmt_idx, body_start, body_count) {
+        return true
+    }
+
+    // Check if-expression bodies: scan all stmts in body range
+    // that are SK_EXPR wrapping EK_IF
+    var i = body_start
+    while i < body_start + body_count {
+        if i != stmt_idx && i < arena.stmts.len {
+            let s = arena.stmts[i]
+            if s.kind == SK_EXPR && s.left >= 0 && s.left < arena.exprs.len {
+                let e = arena.exprs[s.left]
+                if e.kind == EK_IF || e.kind == EK_IF_LET {
+                    // Then body
+                    if e.children_count > 0 {
+                        if stmt_idx >= e.children_start && stmt_idx < e.children_start + e.children_count {
+                            return true
+                        }
+                    }
+                    // Else body
+                    if e.extra >= 0 && e.extra < arena.else_branches.len {
+                        let eb = arena.else_branches[e.extra]
+                        if eb.kind == EB_BLOCK {
+                            if stmt_idx >= eb.target && stmt_idx < eb.target + eb.count {
+                                return true
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+    false
+}
+
+fn emit_function(cg: CodegenState, fn_idx: i32) -> CodegenState {
+    if fn_idx < 0 || fn_idx >= cg.arena.fn_decls.len { return cg }
+    let fd = cg.arena.fn_decls[fn_idx]
+
+    // Reset per-function state
+    var s = cg_reset_fn(cg)
+
+    // Determine return type
+    let ret_type = resolve_return_type(s, fd.return_type)
+
+    // Build parameter list
+    var param_str = ""
+    var param_names: []String = []
+    var param_types: []String = []
+    var pi = 0
+    while pi < fd.params_count {
+        let param = s.arena.params[fd.params_start + pi]
+        let pt_name = resolve_type_name_cg(s, param.type_idx)
+        let pt = nixe_type_to_llvm(pt_name)
+        if pi > 0 { param_str = param_str + ", " }
+        param_str = param_str + pt + " %" + param.name + ".arg"
+        param_names = param_names + [param.name]
+        param_types = param_types + [pt]
+        pi = pi + 1
+    }
+
+    // Emit function header
+    let fn_name = "nixe." + fd.name
+    s = cg_emit_raw(s, "define " + ret_type + " @" + fn_name + "(" + param_str + ") \{")
+    s = cg_emit_raw(s, "entry:")
+
+    // Allocate params as local variables (alloca + store pattern)
+    pi = 0
+    while pi < fd.params_count {
+        let pname = param_names[pi]
+        let ptype = param_types[pi]
+        let alloca_name = "%" + pname + ".addr"
+        s = cg_emit(s, alloca_name + " = alloca " + ptype)
+        s = cg_emit(s, "store " + ptype + " %" + pname + ".arg, ptr " + alloca_name)
+        s = cg_add_var(s, pname, alloca_name, ptype)
+        pi = pi + 1
+    }
+
+    // Emit body statements (skip stmts owned by nested compounds/if-exprs)
+    var has_explicit_return = false
+    var last_expr_reg = ""
+    var last_expr_type = ""
+    var bi = 0
+    while bi < fd.body_count {
+        let stmt_idx = fd.body_start + bi
+        if stmt_idx < s.arena.stmts.len {
+            if !is_stmt_owned_by_expr(s.arena, stmt_idx, fd.body_start, fd.body_count) {
+                let stmt = s.arena.stmts[stmt_idx]
+                if stmt.kind == SK_RETURN {
+                    has_explicit_return = true
+                }
+                // Check if this is the last top-level statement and it's an expression (implicit return)
+                if bi == fd.body_count - 1 && stmt.kind == SK_EXPR {
+                    let r = emit_expr(s, stmt.left)
+                    s = r.cg
+                    last_expr_reg = r.reg
+                    last_expr_type = r.reg_type
+                } else {
+                    s = emit_stmt(s, stmt_idx)
+                }
+            }
+        }
+        bi = bi + 1
+    }
+
+    // Emit terminator if no explicit return
+    if !has_explicit_return {
+        if ret_type == "void" {
+            s = cg_emit(s, "ret void")
+        } else if last_expr_reg != "" {
+            // Implicit return of last expression
+            var ret_val = last_expr_reg
+            if ret_type != last_expr_type {
+                if ret_type == "i64" && last_expr_type == "i1" {
+                    let (s2, ext_reg) = cg_next_reg(s)
+                    s = cg_emit(s2, ext_reg + " = zext i1 " + last_expr_reg + " to i64")
+                    ret_val = ext_reg
+                }
+            }
+            s = cg_emit(s, "ret " + ret_type + " " + ret_val)
+        } else {
+            // Default return
+            if ret_type == "i64" {
+                s = cg_emit(s, "ret i64 0")
+            } else if ret_type == "ptr" {
+                s = cg_emit(s, "ret ptr null")
+            } else if ret_type == "double" {
+                s = cg_emit(s, "ret double 0.0")
+            } else if ret_type == "i1" {
+                s = cg_emit(s, "ret i1 0")
+            } else {
+                s = cg_emit(s, "ret void")
+            }
+        }
+    }
+
+    s = cg_emit_raw(s, "\}")
+    s = cg_emit_raw(s, "")
+    s
+}
+
+// ======================================================================
+//  Emit main entry point wrapper
+// ======================================================================
+
+fn emit_main_wrapper(cg: CodegenState) -> CodegenState {
+    var s = cg
+    s = cg_emit_raw(s, "; Entry point wrapper")
+
+    // Look up main's signature to determine call convention
+    let main_sig = cg_lookup_fn(s, "main")
+    var main_ret = "void"
+    if main_sig.name != "" {
+        main_ret = main_sig.ret_type
+    }
+
+    // Declare exit for early termination
+    s = cg_emit_raw(s, "declare void @exit(i32)")
+    s = cg_emit_raw(s, "")
+
+    s = cg_emit_raw(s, "define i32 @main() \{")
+    s = cg_emit_raw(s, "entry:")
+    if main_ret == "void" {
+        s = cg_emit(s, "call void @nixe.main()")
+    } else {
+        s = cg_emit(s, "%ret = call " + main_ret + " @nixe.main()")
+    }
+    s = cg_emit(s, "ret i32 0")
+    s = cg_emit_raw(s, "\}")
+    s = cg_emit_raw(s, "")
+    s
+}
+
+// ======================================================================
+//  Main codegen entry point
+// ======================================================================
+
+fn codegen(program: Program) -> String {
+    var cg = new_cg(program.arena)
+
+    // Phase 1: Collect function signatures
+    cg = collect_fn_signatures(cg)
+
+    // Phase 2: Emit header + externals
+    cg = emit_header(cg)
+
+    // Phase 3: Emit function definitions
+    var i = 0
+    while i < cg.arena.items.len {
+        let item = cg.arena.items[i]
+        if item.kind == IK_FN {
+            cg = emit_function(cg, item.idx)
+        }
+        i = i + 1
+    }
+
+    // Phase 4: Emit main wrapper
+    if cg.has_main {
+        cg = emit_main_wrapper(cg)
+    }
+
+    // Phase 5: Assemble final output
+    //   globals (header + extern decls)
+    //   string constants
+    //   function bodies + main wrapper
+    let string_section = emit_string_constants(cg)
+    cg.globals + string_section + cg.output
+}
+
+// ======================================================================
+//  Helper: Generate output path from input path
+// ======================================================================
+
+fn output_path_from_input(input: String) -> String {
+    // Replace .nx with .ll
+    if input.ends_with(".nx") {
+        return input.substring(0, input.len - 3) + ".ll"
+    }
+    input + ".ll"
+}
