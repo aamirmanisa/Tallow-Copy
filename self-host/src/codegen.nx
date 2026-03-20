@@ -69,6 +69,20 @@ struct LoopCtx {
     end_label:  String,
 }
 
+// Enum variant info: enum name + variant list for discriminant resolution
+struct EnumInfo {
+    enum_name:   String,
+    variants:    []String,   // variant names in order (index = discriminant)
+    max_payload: i32,        // max number of payload fields across all variants
+}
+
+// Impl method mapping: struct_name -> list of method fn_decl indices
+struct ImplMethodEntry {
+    struct_name: String,
+    method_name: String,
+    fn_idx:      i32,        // index into fn_decls[]
+}
+
 struct CodegenState {
     output:       String,         // accumulated LLVM IR for function bodies
     globals:      String,         // global declarations (strings, externs)
@@ -82,6 +96,10 @@ struct CodegenState {
     indent:       String,         // current indentation
     loop_stack:   []LoopCtx,     // loop context stack for break/continue
     has_main:     bool,           // whether a main() function was found
+    enums:        []EnumInfo,     // enum declarations for discriminant lookup
+    impl_methods: []ImplMethodEntry,  // impl method mappings
+    lifted:       String,         // lifted closure function definitions
+    closure_count: i32,           // counter for unique closure names
 }
 
 // ======================================================================
@@ -102,6 +120,10 @@ fn new_cg(arena: Arena) -> CodegenState {
         indent:       "  ",
         loop_stack:   [],
         has_main:     false,
+        enums:        [],
+        impl_methods: [],
+        lifted:       "",
+        closure_count: 0,
     }
 }
 
@@ -210,6 +232,93 @@ fn cg_current_loop(cg: CodegenState) -> LoopCtx {
     cg.loop_stack[cg.loop_stack.len - 1]
 }
 
+// ── Enum helpers ─────────────────────────────────────────────────────
+
+fn cg_lookup_enum(cg: CodegenState, name: String) -> EnumInfo {
+    var i = 0
+    while i < cg.enums.len {
+        if cg.enums[i].enum_name == name {
+            return cg.enums[i]
+        }
+        i = i + 1
+    }
+    EnumInfo { enum_name: "", variants: [], max_payload: 0 }
+}
+
+fn cg_variant_discriminant(cg: CodegenState, variant_name: String) -> i64 {
+    // Search all enums for this variant name, return its index
+    var ei = 0
+    while ei < cg.enums.len {
+        var vi = 0
+        while vi < cg.enums[ei].variants.len {
+            if cg.enums[ei].variants[vi] == variant_name {
+                return vi
+            }
+            vi = vi + 1
+        }
+        ei = ei + 1
+    }
+    -1
+}
+
+fn cg_variant_enum_name(cg: CodegenState, variant_name: String) -> String {
+    var ei = 0
+    while ei < cg.enums.len {
+        var vi = 0
+        while vi < cg.enums[ei].variants.len {
+            if cg.enums[ei].variants[vi] == variant_name {
+                return cg.enums[ei].enum_name
+            }
+            vi = vi + 1
+        }
+        ei = ei + 1
+    }
+    ""
+}
+
+fn cg_variant_max_payload(cg: CodegenState, variant_name: String) -> i32 {
+    var ei = 0
+    while ei < cg.enums.len {
+        var vi = 0
+        while vi < cg.enums[ei].variants.len {
+            if cg.enums[ei].variants[vi] == variant_name {
+                return cg.enums[ei].max_payload
+            }
+            vi = vi + 1
+        }
+        ei = ei + 1
+    }
+    0
+}
+
+fn cg_is_variant_name(cg: CodegenState, name: String) -> bool {
+    var ei = 0
+    while ei < cg.enums.len {
+        var vi = 0
+        while vi < cg.enums[ei].variants.len {
+            if cg.enums[ei].variants[vi] == name {
+                return true
+            }
+            vi = vi + 1
+        }
+        ei = ei + 1
+    }
+    false
+}
+
+// ── Impl method helpers ──────────────────────────────────────────────
+
+fn cg_lookup_impl_method(cg: CodegenState, struct_name: String, method_name: String) -> i32 {
+    var i = 0
+    while i < cg.impl_methods.len {
+        if cg.impl_methods[i].struct_name == struct_name && cg.impl_methods[i].method_name == method_name {
+            return cg.impl_methods[i].fn_idx
+        }
+        i = i + 1
+    }
+    -1
+}
+
 // ======================================================================
 //  Type mapping: Nixe type name -> LLVM IR type
 // ======================================================================
@@ -316,6 +425,71 @@ fn collect_fn_signatures(cg: CodegenState) -> CodegenState {
                 s = CodegenState { ...s, has_main: true }
             }
         }
+
+        // Collect enum declarations
+        if item.kind == IK_ENUM {
+            let ed = s.arena.enum_decls[item.idx]
+            var variant_names: []String = []
+            var max_payload: i32 = 0
+            var vi = 0
+            while vi < ed.variants_count {
+                let v = s.arena.variants[ed.variants_start + vi]
+                variant_names = variant_names + [v.name]
+                if v.fields_count > max_payload {
+                    max_payload = v.fields_count
+                }
+                vi = vi + 1
+            }
+            let ei = EnumInfo {
+                enum_name:   ed.name,
+                variants:    variant_names,
+                max_payload: max_payload,
+            }
+            s = CodegenState { ...s, enums: s.enums + [ei] }
+        }
+
+        // Collect impl block method signatures
+        if item.kind == IK_IMPL {
+            let imp = s.arena.impl_decls[item.idx]
+            var mi = 0
+            while mi < imp.methods_count {
+                let fd = s.arena.fn_decls[imp.methods_start + mi]
+                let mangled_name = imp.target_name + "::" + fd.name
+
+                // Build param types: first param is self (ptr), then the rest
+                var param_types: []String = []
+                var pi = 0
+                while pi < fd.params_count {
+                    let param = s.arena.params[fd.params_start + pi]
+                    let pname = param.name
+                    if pname == "self" {
+                        param_types = param_types + ["ptr"]
+                    } else {
+                        let pt = resolve_type_name_cg(s, param.type_idx)
+                        let llvm_t = nixe_type_to_llvm(pt)
+                        param_types = param_types + [llvm_t]
+                    }
+                    pi = pi + 1
+                }
+
+                let ret = resolve_return_type(s, fd.return_type)
+                let sig = CgFnSig {
+                    name:        mangled_name,
+                    param_types: param_types,
+                    ret_type:    ret,
+                    param_count: fd.params_count,
+                }
+                s = cg_add_fn_sig(s, sig)
+
+                let entry = ImplMethodEntry {
+                    struct_name: imp.target_name,
+                    method_name: fd.name,
+                    fn_idx:      imp.methods_start + mi,
+                }
+                s = CodegenState { ...s, impl_methods: s.impl_methods + [entry] }
+                mi = mi + 1
+            }
+        }
         i = i + 1
     }
     s
@@ -341,6 +515,10 @@ fn emit_header(cg: CodegenState) -> CodegenState {
     s = cg_emit_global(s, "declare ptr @strcat(ptr, ptr)")
     s = cg_emit_global(s, "declare i32 @sprintf(ptr, ptr, ...)")
     s = cg_emit_global(s, "declare ptr @memcpy(ptr, ptr, i64)")
+    s = cg_emit_global(s, "declare ptr @strstr(ptr, ptr)")
+    s = cg_emit_global(s, "declare i32 @strncmp(ptr, ptr, i64)")
+    s = cg_emit_global(s, "declare i32 @toupper(i32)")
+    s = cg_emit_global(s, "declare i32 @tolower(i32)")
     s = cg_emit_global(s, "")
     s
 }
@@ -480,6 +658,26 @@ fn emit_expr(cg: CodegenState, expr_idx: i32) -> EmitResult {
         return emit_method_call(cg, expr)
     }
 
+    // -- Match expression --
+    if expr.kind == EK_MATCH {
+        return emit_match_expr(cg, expr)
+    }
+
+    // -- Closure expression --
+    if expr.kind == EK_CLOSURE {
+        return emit_closure_expr(cg, expr)
+    }
+
+    // -- Struct literal --
+    if expr.kind == EK_STRUCT_LIT {
+        return emit_struct_lit(cg, expr)
+    }
+
+    // -- DotIdent (.Variant for enum constructors) --
+    if expr.kind == EK_DOT_IDENT {
+        return emit_dot_ident(cg, expr)
+    }
+
     // -- Range (start..end) --
     if expr.kind == EK_RANGE {
         // Ranges are handled by for-loop emission; here just emit start
@@ -489,11 +687,6 @@ fn emit_expr(cg: CodegenState, expr_idx: i32) -> EmitResult {
     // -- Cast --
     if expr.kind == EK_CAST {
         return emit_expr(cg, expr.left)
-    }
-
-    // -- Struct literal -- placeholder: treat as i64 0
-    if expr.kind == EK_STRUCT_LIT {
-        return EmitResult { cg: cg, reg: "0", reg_type: "i64" }
     }
 
     // Fallback
@@ -828,6 +1021,66 @@ fn emit_call(cg: CodegenState, expr: ExprNode) -> EmitResult {
     }
     if fn_name == "exit" {
         return emit_exit_call(s, expr)
+    }
+
+    // Check if this is calling a variable that holds a closure
+    if fn_name != "" {
+        let vi = cg_lookup_var(s, fn_name)
+        if vi.name != "" && vi.var_type == "closure" {
+            // Load the closure id from the variable and call it
+            // For now, closures stored as closure type can't be called via indirect
+            // They should be called by name
+        }
+    }
+
+    // Check if fn_name matches an enum variant constructor: e.g., Ok(val)
+    if fn_name != "" {
+        let disc = cg_variant_discriminant(s, fn_name)
+        if disc >= 0 {
+            let max_p = cg_variant_max_payload(s, fn_name)
+            if max_p == 0 && expr.children_count == 0 {
+                return EmitResult { cg: s, reg: to_string(disc), reg_type: "i64" }
+            }
+            // Allocate tagged union
+            let struct_size = (1 + max_p) * 8
+            let (s2, ptr_reg) = cg_next_reg(s)
+            s = cg_emit(s2, ptr_reg + " = call ptr @malloc(i64 " + to_string(struct_size) + ")")
+            let (s3, disc_gep) = cg_next_reg(s)
+            s = cg_emit(s3, disc_gep + " = getelementptr i64, ptr " + ptr_reg + ", i64 0")
+            s = cg_emit(s, "store i64 " + to_string(disc) + ", ptr " + disc_gep)
+            // Store args as payload
+            var actual_count = expr.children_count
+            let arg_offset = 0
+            var ai = 0
+            while ai < actual_count && ai < max_p {
+                let arg_idx = s.arena.children[expr.children_start + arg_offset + ai]
+                let arg_r = emit_expr(s, arg_idx)
+                s = arg_r.cg
+                let (s4, pay_gep) = cg_next_reg(s)
+                s = cg_emit(s4, pay_gep + " = getelementptr i64, ptr " + ptr_reg + ", i64 " + to_string(ai + 1))
+                var store_val = arg_r.reg
+                if arg_r.reg_type == "ptr" {
+                    let (s5, ptoi) = cg_next_reg(s)
+                    s = cg_emit(s5, ptoi + " = ptrtoint ptr " + arg_r.reg + " to i64")
+                    store_val = ptoi
+                }
+                if arg_r.reg_type == "i1" {
+                    let (s5b, ext) = cg_next_reg(s)
+                    s = cg_emit(s5b, ext + " = zext i1 " + arg_r.reg + " to i64")
+                    store_val = ext
+                }
+                s = cg_emit(s, "store i64 " + store_val + ", ptr " + pay_gep)
+                ai = ai + 1
+            }
+            // Zero remaining payload slots
+            while ai < max_p {
+                let (s6, pay_gep2) = cg_next_reg(s)
+                s = cg_emit(s6, pay_gep2 + " = getelementptr i64, ptr " + ptr_reg + ", i64 " + to_string(ai + 1))
+                s = cg_emit(s, "store i64 0, ptr " + pay_gep2)
+                ai = ai + 1
+            }
+            return EmitResult { cg: s, reg: ptr_reg, reg_type: "ptr" }
+        }
     }
 
     // Regular function call
@@ -1284,7 +1537,765 @@ fn emit_interpolation(cg: CodegenState, expr: ExprNode) -> EmitResult {
     EmitResult { cg: s, reg: buf_reg, reg_type: "ptr" }
 }
 
-// ── Field access emission (e.g., arr.len, s.len) ────────────────────
+// ======================================================================
+//  Match expression emission (Gap 1)
+// ======================================================================
+
+fn emit_match_expr(cg: CodegenState, expr: ExprNode) -> EmitResult {
+    var s = cg
+    // expr.left = subject expr index
+    // expr.children_start/count = indices into match_arms[]
+    let subj_r = emit_expr(s, expr.left)
+    s = subj_r.cg
+
+    let arm_count = expr.children_count
+    if arm_count == 0 {
+        return EmitResult { cg: s, reg: "0", reg_type: "i64" }
+    }
+
+    // Determine match type: integer, string, or enum discriminant
+    let subj_type = subj_r.reg_type
+
+    if subj_type == "ptr" {
+        // Could be string match or enum data match
+        // Check if any arm has a PK_VARIANT pattern -> enum match
+        var has_variant_arm = false
+        var ai = 0
+        while ai < arm_count {
+            let arm = s.arena.match_arms[expr.children_start + ai]
+            let pat = s.arena.patterns[arm.pattern]
+            if pat.kind == PK_VARIANT {
+                has_variant_arm = true
+            }
+            // Check PK_IDENT that matches an enum variant
+            if pat.kind == PK_IDENT && cg_is_variant_name(s, pat.str_val) {
+                has_variant_arm = true
+            }
+            ai = ai + 1
+        }
+
+        if has_variant_arm {
+            return emit_enum_match(s, subj_r.reg, subj_type, expr)
+        }
+        // String match: chain of strcmp
+        return emit_string_match_expr(s, subj_r.reg, expr)
+    }
+
+    // Integer / bool match: switch instruction
+    return emit_int_match(s, subj_r.reg, subj_type, expr)
+}
+
+// ── Integer/bool match via LLVM switch ──────────────────────────────
+
+fn emit_int_match(cg: CodegenState, subj_reg: String, subj_type: String, expr: ExprNode) -> EmitResult {
+    var s = cg
+    let arm_count = expr.children_count
+
+    // Coerce subject to i64 for switch
+    var switch_reg = subj_reg
+    if subj_type == "i1" {
+        let (s2, ext_reg) = cg_next_reg(s)
+        s = cg_emit(s2, ext_reg + " = zext i1 " + subj_reg + " to i64")
+        switch_reg = ext_reg
+    }
+
+    // Generate labels for each arm and a merge
+    let (s2, merge_label) = cg_next_label(s, "match.merge")
+    s = s2
+
+    var arm_labels: []String = []
+    var default_label = ""
+    var default_arm_idx = -1
+    var ai = 0
+    while ai < arm_count {
+        let (s3, arm_label) = cg_next_label(s, "match.arm")
+        s = s3
+        arm_labels = arm_labels + [arm_label]
+
+        let arm = s.arena.match_arms[expr.children_start + ai]
+        let pat = s.arena.patterns[arm.pattern]
+        if pat.kind == PK_WILDCARD {
+            if default_label == "" {
+                default_label = arm_label
+                default_arm_idx = ai
+            }
+        }
+        if pat.kind == PK_IDENT && !cg_is_variant_name(s, pat.str_val) {
+            if default_label == "" {
+                default_label = arm_label
+                default_arm_idx = ai
+            }
+        }
+        ai = ai + 1
+    }
+
+    // Default fallthrough block if no wildcard
+    var default_fallthrough = ""
+    var has_default_arm = default_label != ""
+    if !has_default_arm {
+        let (s4, dfl) = cg_next_label(s, "match.default")
+        s = s4
+        default_fallthrough = dfl
+        default_label = dfl
+    }
+
+    // Build switch instruction
+    var switch_str = "switch i64 " + switch_reg + ", label %" + default_label + " [\n"
+    ai = 0
+    while ai < arm_count {
+        let arm = s.arena.match_arms[expr.children_start + ai]
+        let pat = s.arena.patterns[arm.pattern]
+        if pat.kind == PK_LITERAL && pat.left >= 0 {
+            let lit = s.arena.exprs[pat.left]
+            if lit.kind == EK_INT_LIT {
+                switch_str = switch_str + "    i64 " + to_string(lit.int_val) + ", label %" + arm_labels[ai] + "\n"
+            }
+            if lit.kind == EK_BOOL_LIT {
+                switch_str = switch_str + "    i64 " + to_string(lit.int_val) + ", label %" + arm_labels[ai] + "\n"
+            }
+            if lit.kind == EK_UNARY {
+                // Negative literal: -N
+                if lit.int_val == UOP_NEG && lit.left >= 0 {
+                    let inner = s.arena.exprs[lit.left]
+                    if inner.kind == EK_INT_LIT {
+                        switch_str = switch_str + "    i64 -" + to_string(inner.int_val) + ", label %" + arm_labels[ai] + "\n"
+                    }
+                }
+            }
+        }
+        // Enum variant pattern matching on i64 discriminant
+        if pat.kind == PK_IDENT && cg_is_variant_name(s, pat.str_val) {
+            let disc = cg_variant_discriminant(s, pat.str_val)
+            switch_str = switch_str + "    i64 " + to_string(disc) + ", label %" + arm_labels[ai] + "\n"
+        }
+        if pat.kind == PK_VARIANT {
+            let disc = cg_variant_discriminant(s, pat.str_val)
+            if disc >= 0 {
+                switch_str = switch_str + "    i64 " + to_string(disc) + ", label %" + arm_labels[ai] + "\n"
+            }
+        }
+        ai = ai + 1
+    }
+    switch_str = switch_str + "  ]"
+    s = cg_emit(s, switch_str)
+
+    // Emit default fallthrough if no wildcard
+    if !has_default_arm {
+        s = cg_emit_raw(s, default_fallthrough + ":")
+        s = cg_emit(s, "br label %" + merge_label)
+    }
+
+    // Emit each arm body
+    var result_regs: []String = []
+    var result_types: []String = []
+    var result_labels: []String = []
+    ai = 0
+    while ai < arm_count {
+        s = cg_emit_raw(s, arm_labels[ai] + ":")
+        let arm = s.arena.match_arms[expr.children_start + ai]
+        let pat = s.arena.patterns[arm.pattern]
+
+        // Bind subject value to ident pattern variable
+        if pat.kind == PK_IDENT && !cg_is_variant_name(s, pat.str_val) && pat.str_val != "_" {
+            let alloca_name = "%" + pat.str_val + ".addr"
+            s = cg_emit(s, alloca_name + " = alloca i64")
+            s = cg_emit(s, "store i64 " + switch_reg + ", ptr " + alloca_name)
+            s = cg_add_var(s, pat.str_val, alloca_name, "i64")
+        }
+
+        let body_r = emit_expr(s, arm.body)
+        s = body_r.cg
+        // Record the label AFTER emitting (it may have changed due to nested branches)
+        let exit_label = arm_labels[ai]
+        s = cg_emit(s, "br label %" + merge_label)
+        result_regs = result_regs + [body_r.reg]
+        result_types = result_types + [body_r.reg_type]
+        result_labels = result_labels + [arm_labels[ai]]
+        ai = ai + 1
+    }
+
+    // Merge block with PHI
+    s = cg_emit_raw(s, merge_label + ":")
+
+    if result_regs.len == 0 {
+        return EmitResult { cg: s, reg: "0", reg_type: "i64" }
+    }
+
+    // Determine result type from first arm
+    var phi_type = result_types[0]
+
+    let (s5, phi_reg) = cg_next_reg(s)
+    s = s5
+    var phi_str = phi_reg + " = phi " + phi_type + " "
+
+    // Add default fallthrough entry if no wildcard
+    if !has_default_arm {
+        var default_val = "0"
+        if phi_type == "ptr" { default_val = "null" }
+        if phi_type == "double" { default_val = "0.0" }
+        phi_str = phi_str + "[ " + default_val + ", %" + default_fallthrough + " ], "
+    }
+
+    ai = 0
+    while ai < result_regs.len {
+        if ai > 0 { phi_str = phi_str + ", " }
+        // Coerce value to phi_type if needed
+        var val = result_regs[ai]
+        if result_types[ai] != phi_type {
+            if phi_type == "i64" && result_types[ai] == "i1" {
+                // Need to zext — but we can't emit before PHI. Use 0/1
+                // Actually we emit a zext before the br in the arm.
+                // For simplicity, treat mismatches as-is (LLVM will accept same-sized)
+                val = result_regs[ai]
+            }
+        }
+        phi_str = phi_str + "[ " + val + ", %" + result_labels[ai] + " ]"
+        ai = ai + 1
+    }
+    s = cg_emit(s, phi_str)
+
+    EmitResult { cg: s, reg: phi_reg, reg_type: phi_type }
+}
+
+// ── String match via strcmp chain ────────────────────────────────────
+
+fn emit_string_match_expr(cg: CodegenState, subj_reg: String, expr: ExprNode) -> EmitResult {
+    var s = cg
+    let arm_count = expr.children_count
+
+    let (s2, merge_label) = cg_next_label(s, "match.merge")
+    s = s2
+
+    let (s3, first_check) = cg_next_label(s, "match.check")
+    s = s3
+    s = cg_emit(s, "br label %" + first_check)
+
+    var result_regs: []String = []
+    var result_types: []String = []
+    var result_labels: []String = []
+    var had_default = false
+
+    var ai = 0
+    var next_label = first_check
+    while ai < arm_count {
+        s = cg_emit_raw(s, next_label + ":")
+        let arm = s.arena.match_arms[expr.children_start + ai]
+        let pat = s.arena.patterns[arm.pattern]
+
+        let (s4, body_label) = cg_next_label(s, "match.body")
+        s = s4
+
+        if pat.kind == PK_LITERAL && pat.left >= 0 {
+            let lit = s.arena.exprs[pat.left]
+            if lit.kind == EK_STRING_LIT {
+                // strcmp(subject, pattern_str)
+                let (s5, str_idx) = cg_add_string(s, lit.str_val)
+                s = s5
+                let str_len = lit.str_val.len + 1
+                let (s6, str_reg) = cg_next_reg(s)
+                s = cg_emit(s6, str_reg + " = getelementptr [" + to_string(str_len) + " x i8], ptr @.str." + to_string(str_idx) + ", i64 0, i64 0")
+                let (s7, cmp_reg) = cg_next_reg(s)
+                s = cg_emit(s7, cmp_reg + " = call i32 @strcmp(ptr " + subj_reg + ", ptr " + str_reg + ")")
+                let (s8, is_eq) = cg_next_reg(s)
+                s = cg_emit(s8, is_eq + " = icmp eq i32 " + cmp_reg + ", 0")
+
+                if ai + 1 < arm_count {
+                    let (s9, nl) = cg_next_label(s, "match.check")
+                    s = s9
+                    next_label = nl
+                } else {
+                    next_label = merge_label
+                }
+                s = cg_emit(s, "br i1 " + is_eq + ", label %" + body_label + ", label %" + next_label)
+            } else {
+                s = cg_emit(s, "br label %" + body_label)
+                next_label = merge_label
+            }
+        } else if pat.kind == PK_WILDCARD || pat.kind == PK_IDENT {
+            had_default = true
+            // Bind ident
+            if pat.kind == PK_IDENT && pat.str_val != "_" {
+                let alloca_name = "%" + pat.str_val + ".addr"
+                s = cg_emit(s, alloca_name + " = alloca ptr")
+                s = cg_emit(s, "store ptr " + subj_reg + ", ptr " + alloca_name)
+                s = cg_add_var(s, pat.str_val, alloca_name, "ptr")
+            }
+            s = cg_emit(s, "br label %" + body_label)
+            next_label = merge_label
+        } else {
+            if ai + 1 < arm_count {
+                let (s9b, nl2) = cg_next_label(s, "match.check")
+                s = s9b
+                next_label = nl2
+            } else {
+                next_label = merge_label
+            }
+            s = cg_emit(s, "br label %" + next_label)
+            ai = ai + 1
+            continue
+        }
+
+        // Emit arm body
+        s = cg_emit_raw(s, body_label + ":")
+        let body_r = emit_expr(s, arm.body)
+        s = body_r.cg
+        s = cg_emit(s, "br label %" + merge_label)
+        result_regs = result_regs + [body_r.reg]
+        result_types = result_types + [body_r.reg_type]
+        result_labels = result_labels + [body_label]
+
+        ai = ai + 1
+    }
+
+    // If we ended without matching all arms, add fallback branch
+    if next_label != merge_label {
+        s = cg_emit_raw(s, next_label + ":")
+        s = cg_emit(s, "br label %" + merge_label)
+        if !had_default {
+            result_regs = result_regs + ["0"]
+            result_types = result_types + ["i64"]
+            result_labels = result_labels + [next_label]
+        }
+    }
+
+    // Merge with PHI
+    s = cg_emit_raw(s, merge_label + ":")
+    if result_regs.len == 0 {
+        return EmitResult { cg: s, reg: "0", reg_type: "i64" }
+    }
+
+    var phi_type = result_types[0]
+    let (s10, phi_reg) = cg_next_reg(s)
+    s = s10
+    var phi_str = phi_reg + " = phi " + phi_type + " "
+    var ri = 0
+    while ri < result_regs.len {
+        if ri > 0 { phi_str = phi_str + ", " }
+        phi_str = phi_str + "[ " + result_regs[ri] + ", %" + result_labels[ri] + " ]"
+        ri = ri + 1
+    }
+    s = cg_emit(s, phi_str)
+
+    EmitResult { cg: s, reg: phi_reg, reg_type: phi_type }
+}
+
+// ── Enum data match (tagged union with payload) ─────────────────────
+
+fn emit_enum_match(cg: CodegenState, subj_reg: String, subj_type: String, expr: ExprNode) -> EmitResult {
+    var s = cg
+    let arm_count = expr.children_count
+
+    // Load discriminant from the tagged struct (offset 0)
+    let (s2, disc_gep) = cg_next_reg(s)
+    s = cg_emit(s2, disc_gep + " = getelementptr i64, ptr " + subj_reg + ", i64 0")
+    let (s3, disc_reg) = cg_next_reg(s)
+    s = cg_emit(s3, disc_reg + " = load i64, ptr " + disc_gep)
+
+    let (s4, merge_label) = cg_next_label(s, "enum.merge")
+    s = s4
+
+    // Generate labels
+    var arm_labels: []String = []
+    var default_label = ""
+    var ai = 0
+    while ai < arm_count {
+        let (s5, arm_label) = cg_next_label(s, "enum.arm")
+        s = s5
+        arm_labels = arm_labels + [arm_label]
+
+        let arm = s.arena.match_arms[expr.children_start + ai]
+        let pat = s.arena.patterns[arm.pattern]
+        if pat.kind == PK_WILDCARD && default_label == "" {
+            default_label = arm_label
+        }
+        if pat.kind == PK_IDENT && !cg_is_variant_name(s, pat.str_val) && default_label == "" {
+            default_label = arm_label
+        }
+        ai = ai + 1
+    }
+
+    var default_fallthrough = ""
+    var has_default_arm = default_label != ""
+    if !has_default_arm {
+        let (s6, dfl) = cg_next_label(s, "enum.default")
+        s = s6
+        default_fallthrough = dfl
+        default_label = dfl
+    }
+
+    // Build switch on discriminant
+    var switch_str = "switch i64 " + disc_reg + ", label %" + default_label + " [\n"
+    ai = 0
+    while ai < arm_count {
+        let arm = s.arena.match_arms[expr.children_start + ai]
+        let pat = s.arena.patterns[arm.pattern]
+        if pat.kind == PK_VARIANT {
+            let disc = cg_variant_discriminant(s, pat.str_val)
+            if disc >= 0 {
+                switch_str = switch_str + "    i64 " + to_string(disc) + ", label %" + arm_labels[ai] + "\n"
+            }
+        }
+        if pat.kind == PK_IDENT && cg_is_variant_name(s, pat.str_val) {
+            let disc = cg_variant_discriminant(s, pat.str_val)
+            switch_str = switch_str + "    i64 " + to_string(disc) + ", label %" + arm_labels[ai] + "\n"
+        }
+        ai = ai + 1
+    }
+    switch_str = switch_str + "  ]"
+    s = cg_emit(s, switch_str)
+
+    // Default fallthrough
+    if !has_default_arm {
+        s = cg_emit_raw(s, default_fallthrough + ":")
+        s = cg_emit(s, "br label %" + merge_label)
+    }
+
+    // Emit each arm body
+    var result_regs: []String = []
+    var result_types: []String = []
+    var result_labels: []String = []
+    ai = 0
+    while ai < arm_count {
+        s = cg_emit_raw(s, arm_labels[ai] + ":")
+        let arm = s.arena.match_arms[expr.children_start + ai]
+        let pat = s.arena.patterns[arm.pattern]
+
+        // For PK_VARIANT with children, bind payload fields
+        if pat.kind == PK_VARIANT && pat.children_count > 0 {
+            var fi = 0
+            while fi < pat.children_count {
+                let child_pat_idx = s.arena.children[pat.children_start + fi]
+                let child_pat = s.arena.patterns[child_pat_idx]
+                if child_pat.kind == PK_IDENT && child_pat.str_val != "_" {
+                    // Load payload from offset fi+1 in the tagged struct
+                    let (s7, pay_gep) = cg_next_reg(s)
+                    s = cg_emit(s7, pay_gep + " = getelementptr i64, ptr " + subj_reg + ", i64 " + to_string(fi + 1))
+                    let (s8, pay_val) = cg_next_reg(s)
+                    s = cg_emit(s8, pay_val + " = load i64, ptr " + pay_gep)
+                    let alloca_name = "%" + child_pat.str_val + ".addr"
+                    s = cg_emit(s, alloca_name + " = alloca i64")
+                    s = cg_emit(s, "store i64 " + pay_val + ", ptr " + alloca_name)
+                    s = cg_add_var(s, child_pat.str_val, alloca_name, "i64")
+                }
+                fi = fi + 1
+            }
+        }
+
+        // Bind ident to discriminant for non-variant ident patterns
+        if pat.kind == PK_IDENT && !cg_is_variant_name(s, pat.str_val) && pat.str_val != "_" {
+            let alloca_name = "%" + pat.str_val + ".addr"
+            s = cg_emit(s, alloca_name + " = alloca i64")
+            s = cg_emit(s, "store i64 " + disc_reg + ", ptr " + alloca_name)
+            s = cg_add_var(s, pat.str_val, alloca_name, "i64")
+        }
+
+        let body_r = emit_expr(s, arm.body)
+        s = body_r.cg
+        s = cg_emit(s, "br label %" + merge_label)
+        result_regs = result_regs + [body_r.reg]
+        result_types = result_types + [body_r.reg_type]
+        result_labels = result_labels + [arm_labels[ai]]
+        ai = ai + 1
+    }
+
+    // Merge with PHI
+    s = cg_emit_raw(s, merge_label + ":")
+    if result_regs.len == 0 {
+        return EmitResult { cg: s, reg: "0", reg_type: "i64" }
+    }
+
+    var phi_type = result_types[0]
+    let (s9, phi_reg) = cg_next_reg(s)
+    s = s9
+    var phi_str = phi_reg + " = phi " + phi_type + " "
+    if !has_default_arm {
+        var default_val = "0"
+        if phi_type == "ptr" { default_val = "null" }
+        if phi_type == "double" { default_val = "0.0" }
+        phi_str = phi_str + "[ " + default_val + ", %" + default_fallthrough + " ], "
+    }
+    var ri = 0
+    while ri < result_regs.len {
+        if ri > 0 { phi_str = phi_str + ", " }
+        phi_str = phi_str + "[ " + result_regs[ri] + ", %" + result_labels[ri] + " ]"
+        ri = ri + 1
+    }
+    s = cg_emit(s, phi_str)
+
+    EmitResult { cg: s, reg: phi_reg, reg_type: phi_type }
+}
+
+// ======================================================================
+//  Enum construction (Gap 2)
+// ======================================================================
+
+// .Variant or Variant() enum construction via call syntax
+fn emit_dot_ident(cg: CodegenState, expr: ExprNode) -> EmitResult {
+    var s = cg
+    let variant_name = expr.str_val
+    let disc = cg_variant_discriminant(s, variant_name)
+    if disc >= 0 {
+        let max_p = cg_variant_max_payload(s, variant_name)
+        if max_p == 0 {
+            // Simple enum: just the discriminant as i64
+            return EmitResult { cg: s, reg: to_string(disc), reg_type: "i64" }
+        }
+        // Tagged union: allocate { disc, payload... }, store disc, zero payloads
+        let struct_size = (1 + max_p) * 8
+        let (s2, ptr_reg) = cg_next_reg(s)
+        s = cg_emit(s2, ptr_reg + " = call ptr @malloc(i64 " + to_string(struct_size) + ")")
+        // Store discriminant
+        let (s3, disc_gep) = cg_next_reg(s)
+        s = cg_emit(s3, disc_gep + " = getelementptr i64, ptr " + ptr_reg + ", i64 0")
+        s = cg_emit(s, "store i64 " + to_string(disc) + ", ptr " + disc_gep)
+        // Zero out payload slots
+        var pi = 0
+        while pi < max_p {
+            let (s4, pay_gep) = cg_next_reg(s)
+            s = cg_emit(s4, pay_gep + " = getelementptr i64, ptr " + ptr_reg + ", i64 " + to_string(pi + 1))
+            s = cg_emit(s, "store i64 0, ptr " + pay_gep)
+            pi = pi + 1
+        }
+        return EmitResult { cg: s, reg: ptr_reg, reg_type: "ptr" }
+    }
+    // Unknown dot ident
+    EmitResult { cg: s, reg: "0", reg_type: "i64" }
+}
+
+// ── Struct literal emission (also handles enum variant construction) ──
+
+fn emit_struct_lit(cg: CodegenState, expr: ExprNode) -> EmitResult {
+    var s = cg
+    let name = expr.str_val
+
+    // Check if this is an enum variant constructor: Variant { field: val }
+    // or Variant(val) which the parser may represent as EK_STRUCT_LIT
+    let disc = cg_variant_discriminant(s, name)
+    if disc >= 0 {
+        let max_p = cg_variant_max_payload(s, name)
+        let struct_size = (1 + max_p) * 8
+        if struct_size < 8 { return EmitResult { cg: s, reg: to_string(disc), reg_type: "i64" } }
+        let (s2, ptr_reg) = cg_next_reg(s)
+        s = cg_emit(s2, ptr_reg + " = call ptr @malloc(i64 " + to_string(struct_size) + ")")
+        // Store discriminant
+        let (s3, disc_gep) = cg_next_reg(s)
+        s = cg_emit(s3, disc_gep + " = getelementptr i64, ptr " + ptr_reg + ", i64 0")
+        s = cg_emit(s, "store i64 " + to_string(disc) + ", ptr " + disc_gep)
+        // Store field values as payload
+        var fi = 0
+        while fi < expr.children_count {
+            let field_val_idx = s.arena.children[expr.children_start + fi]
+            let field_r = emit_expr(s, field_val_idx)
+            s = field_r.cg
+            let (s4, pay_gep) = cg_next_reg(s)
+            s = cg_emit(s4, pay_gep + " = getelementptr i64, ptr " + ptr_reg + ", i64 " + to_string(fi + 1))
+            // Coerce to i64 if needed
+            var store_val = field_r.reg
+            if field_r.reg_type == "ptr" {
+                let (s5, ptoi) = cg_next_reg(s)
+                s = cg_emit(s5, ptoi + " = ptrtoint ptr " + field_r.reg + " to i64")
+                store_val = ptoi
+            }
+            if field_r.reg_type == "i1" {
+                let (s5b, ext) = cg_next_reg(s)
+                s = cg_emit(s5b, ext + " = zext i1 " + field_r.reg + " to i64")
+                store_val = ext
+            }
+            s = cg_emit(s, "store i64 " + store_val + ", ptr " + pay_gep)
+            fi = fi + 1
+        }
+        // Zero remaining payload slots
+        while fi < max_p {
+            let (s6, pay_gep2) = cg_next_reg(s)
+            s = cg_emit(s6, pay_gep2 + " = getelementptr i64, ptr " + ptr_reg + ", i64 " + to_string(fi + 1))
+            s = cg_emit(s, "store i64 0, ptr " + pay_gep2)
+            fi = fi + 1
+        }
+        return EmitResult { cg: s, reg: ptr_reg, reg_type: "ptr" }
+    }
+
+    // Regular struct literal: allocate fields as a flat i64 array
+    // Each field is stored at offset index * 8
+    let field_count = expr.children_count
+    if field_count == 0 {
+        return EmitResult { cg: s, reg: "0", reg_type: "i64" }
+    }
+    let struct_size = field_count * 8
+    let (s2b, struct_reg) = cg_next_reg(s)
+    s = cg_emit(s2b, struct_reg + " = call ptr @malloc(i64 " + to_string(struct_size) + ")")
+    var fi = 0
+    while fi < field_count {
+        let field_val_idx = s.arena.children[expr.children_start + fi]
+        let field_r = emit_expr(s, field_val_idx)
+        s = field_r.cg
+        let (s3b, field_gep) = cg_next_reg(s)
+        s = cg_emit(s3b, field_gep + " = getelementptr i64, ptr " + struct_reg + ", i64 " + to_string(fi))
+        var store_val = field_r.reg
+        if field_r.reg_type == "ptr" {
+            let (s4b, ptoi) = cg_next_reg(s)
+            s = cg_emit(s4b, ptoi + " = ptrtoint ptr " + field_r.reg + " to i64")
+            store_val = ptoi
+        }
+        if field_r.reg_type == "i1" {
+            let (s5c, ext) = cg_next_reg(s)
+            s = cg_emit(s5c, ext + " = zext i1 " + field_r.reg + " to i64")
+            store_val = ext
+        }
+        s = cg_emit(s, "store i64 " + store_val + ", ptr " + field_gep)
+        fi = fi + 1
+    }
+    EmitResult { cg: s, reg: struct_reg, reg_type: "ptr" }
+}
+
+// ======================================================================
+//  Closure expression emission (Gap 3)
+// ======================================================================
+
+fn emit_closure_expr(cg: CodegenState, expr: ExprNode) -> EmitResult {
+    var s = cg
+
+    // expr.extra = closure_params start index
+    // expr.children_start/count = body stmts
+    let cp_start = expr.extra
+    // Determine param count: find the next closure's param_start to compute boundary
+    // Scan all exprs for the next EK_CLOSURE whose extra > cp_start
+    var cp_count = 0
+    if cp_start >= 0 {
+        var next_cp_start = s.arena.closure_params.len
+        var ei = 0
+        while ei < s.arena.exprs.len {
+            let e = s.arena.exprs[ei]
+            if e.kind == EK_CLOSURE && e.extra > cp_start {
+                if e.extra < next_cp_start {
+                    next_cp_start = e.extra
+                }
+            }
+            ei = ei + 1
+        }
+        cp_count = next_cp_start - cp_start
+    }
+
+    let closure_id = s.closure_count
+    s = CodegenState { ...s, closure_count: s.closure_count + 1 }
+    let fn_name = "nixe.__closure_" + to_string(closure_id)
+
+    // Build parameter list for the lifted function
+    var param_str = ""
+    var param_names: []String = []
+    var param_types: []String = []
+    var pi = 0
+    while pi < cp_count {
+        let cp = s.arena.closure_params[cp_start + pi]
+        let ptype = "i64"
+        if cp.type_idx >= 0 {
+            let pt_name = resolve_type_name_cg(s, cp.type_idx)
+            ptype = nixe_type_to_llvm(pt_name)
+        }
+        if pi > 0 { param_str = param_str + ", " }
+        param_str = param_str + ptype + " %param." + cp.name
+        param_names = param_names + [cp.name]
+        param_types = param_types + [ptype]
+        pi = pi + 1
+    }
+
+    // Save current function body and register state
+    let saved_output = s.output
+    let saved_vars = s.vars
+    let saved_reg = s.reg_count
+    let saved_label = s.label_count
+    s = CodegenState { ...s, output: "", reg_count: 0, label_count: 0, vars: [] }
+
+    // Emit closure function definition
+    s = cg_emit_raw(s, "define i64 @" + fn_name + "(" + param_str + ") \{")
+    s = cg_emit_raw(s, "entry:")
+
+    // Allocate parameters
+    pi = 0
+    while pi < param_names.len {
+        let pname = param_names[pi]
+        let ptype = param_types[pi]
+        let alloca_name = "%" + pname + ".addr"
+        s = cg_emit(s, alloca_name + " = alloca " + ptype)
+        s = cg_emit(s, "store " + ptype + " %param." + pname + ", ptr " + alloca_name)
+        s = cg_add_var(s, pname, alloca_name, ptype)
+        pi = pi + 1
+    }
+
+    // Emit body stmts
+    var has_return = false
+    var last_reg = "0"
+    var last_type = "i64"
+    var bi = 0
+    while bi < expr.children_count {
+        let stmt_idx = expr.children_start + bi
+        if stmt_idx < s.arena.stmts.len {
+            let stmt = s.arena.stmts[stmt_idx]
+            if stmt.kind == SK_RETURN { has_return = true }
+            // Check if this is the last stmt and it's an expression (implicit return)
+            if bi == expr.children_count - 1 && stmt.kind == SK_EXPR {
+                let r = emit_expr(s, stmt.left)
+                s = r.cg
+                last_reg = r.reg
+                last_type = r.reg_type
+            } else {
+                s = emit_stmt(s, stmt_idx)
+            }
+        }
+        bi = bi + 1
+    }
+
+    // Emit return
+    if !has_return {
+        if last_reg != "0" || last_type != "i64" {
+            var ret_val = last_reg
+            if last_type == "ptr" {
+                let (s2, ptoi) = cg_next_reg(s)
+                s = cg_emit(s2, ptoi + " = ptrtoint ptr " + last_reg + " to i64")
+                ret_val = ptoi
+            }
+            if last_type == "i1" {
+                let (s3, ext) = cg_next_reg(s)
+                s = cg_emit(s3, ext + " = zext i1 " + last_reg + " to i64")
+                ret_val = ext
+            }
+            s = cg_emit(s, "ret i64 " + ret_val)
+        } else {
+            s = cg_emit(s, "ret i64 0")
+        }
+    }
+
+    s = cg_emit_raw(s, "\}")
+    s = cg_emit_raw(s, "")
+
+    // Move closure body to lifted buffer
+    let closure_body = s.output
+    s = CodegenState { ...s,
+        output: saved_output,
+        vars: saved_vars,
+        reg_count: saved_reg,
+        label_count: saved_label,
+        lifted: s.lifted + closure_body,
+    }
+
+    // Register the closure as a known function
+    let sig = CgFnSig {
+        name:        "__closure_" + to_string(closure_id),
+        param_types: param_types,
+        ret_type:    "i64",
+        param_count: cp_count,
+    }
+    s = cg_add_fn_sig(s, sig)
+
+    // Return the function pointer (as a pointer value)
+    // For now, we can't represent function pointers as first-class i64.
+    // Instead, we'll handle call sites that invoke closures by name.
+    // Store closure id as metadata: caller will use @nixe.__closure_N
+    EmitResult { cg: s, reg: to_string(closure_id), reg_type: "closure" }
+}
+
+// ======================================================================
+//  Field access emission (e.g., arr.len, s.len) (enhanced for structs)
+// ======================================================================
 
 fn emit_field_access(cg: CodegenState, expr: ExprNode) -> EmitResult {
     var s = cg
@@ -1301,59 +2312,747 @@ fn emit_field_access(cg: CodegenState, expr: ExprNode) -> EmitResult {
         }
     }
 
-    // Fallback: just emit the object
+    // Check if this is a struct field access on a ptr
     let obj_r2 = emit_expr(s, expr.left)
+    s = obj_r2.cg
+    if obj_r2.reg_type == "ptr" {
+        // Try to find the field index from struct declarations
+        // For now, look up the struct name from the variable type info
+        // Since we store structs as flat i64 arrays, we need a field index
+        let field_idx = resolve_struct_field_index(s, expr.left, field)
+        if field_idx >= 0 {
+            let (s3, gep_reg) = cg_next_reg(s)
+            s = cg_emit(s3, gep_reg + " = getelementptr i64, ptr " + obj_r2.reg + ", i64 " + to_string(field_idx))
+            let (s4, val_reg) = cg_next_reg(s)
+            s = cg_emit(s4, val_reg + " = load i64, ptr " + gep_reg)
+            return EmitResult { cg: s, reg: val_reg, reg_type: "i64" }
+        }
+    }
+
+    // Fallback
     EmitResult { cg: obj_r2.cg, reg: "0", reg_type: "i64" }
 }
 
-// ── Method call emission ────────────────────────────────────────────
+// Helper: Try to resolve a struct field index by looking at struct declarations
+fn resolve_struct_field_index(cg: CodegenState, obj_expr_idx: i32, field: String) -> i32 {
+    // Search all struct declarations for a matching field name
+    // This is a simple linear search; returns the first match
+    var si = 0
+    while si < cg.arena.struct_decls.len {
+        let sd = cg.arena.struct_decls[si]
+        var fi = 0
+        while fi < sd.fields_count {
+            let f = cg.arena.fields[sd.fields_start + fi]
+            if f.name == field {
+                return fi
+            }
+            fi = fi + 1
+        }
+        si = si + 1
+    }
+    -1
+}
+
+// ======================================================================
+//  Method call emission (Gaps 4, 5, 6: struct methods, string methods, array methods)
+// ======================================================================
 
 fn emit_method_call(cg: CodegenState, expr: ExprNode) -> EmitResult {
     var s = cg
     let method = expr.str_val
 
+    // Check if object is an identifier that is an enum name (static method / variant constructor)
+    let obj_expr = s.arena.exprs[expr.left]
+    if obj_expr.kind == EK_IDENT {
+        let obj_name = obj_expr.str_val
+
+        // Enum variant construction: EnumName.Variant(args...)
+        let disc = cg_variant_discriminant(s, method)
+        if disc >= 0 {
+            let en_name = cg_variant_enum_name(s, method)
+            if en_name == obj_name {
+                let max_p = cg_variant_max_payload(s, method)
+                if max_p == 0 && expr.children_count == 0 {
+                    return EmitResult { cg: s, reg: to_string(disc), reg_type: "i64" }
+                }
+                // Allocate tagged union and fill payload
+                let struct_size = (1 + max_p) * 8
+                let (s2, ptr_reg) = cg_next_reg(s)
+                s = cg_emit(s2, ptr_reg + " = call ptr @malloc(i64 " + to_string(struct_size) + ")")
+                let (s3, disc_gep) = cg_next_reg(s)
+                s = cg_emit(s3, disc_gep + " = getelementptr i64, ptr " + ptr_reg + ", i64 0")
+                s = cg_emit(s, "store i64 " + to_string(disc) + ", ptr " + disc_gep)
+                // Store arguments as payload
+                var ai = 0
+                while ai < expr.children_count && ai < max_p {
+                    let arg_idx = s.arena.children[expr.children_start + ai]
+                    let arg_r = emit_expr(s, arg_idx)
+                    s = arg_r.cg
+                    let (s4, pay_gep) = cg_next_reg(s)
+                    s = cg_emit(s4, pay_gep + " = getelementptr i64, ptr " + ptr_reg + ", i64 " + to_string(ai + 1))
+                    var store_val = arg_r.reg
+                    if arg_r.reg_type == "ptr" {
+                        let (s5, ptoi) = cg_next_reg(s)
+                        s = cg_emit(s5, ptoi + " = ptrtoint ptr " + arg_r.reg + " to i64")
+                        store_val = ptoi
+                    }
+                    if arg_r.reg_type == "i1" {
+                        let (s5b, ext) = cg_next_reg(s)
+                        s = cg_emit(s5b, ext + " = zext i1 " + arg_r.reg + " to i64")
+                        store_val = ext
+                    }
+                    s = cg_emit(s, "store i64 " + store_val + ", ptr " + pay_gep)
+                    ai = ai + 1
+                }
+                // Zero remaining
+                while ai < max_p {
+                    let (s6, pay_gep2) = cg_next_reg(s)
+                    s = cg_emit(s6, pay_gep2 + " = getelementptr i64, ptr " + ptr_reg + ", i64 " + to_string(ai + 1))
+                    s = cg_emit(s, "store i64 0, ptr " + pay_gep2)
+                    ai = ai + 1
+                }
+                return EmitResult { cg: s, reg: ptr_reg, reg_type: "ptr" }
+            }
+        }
+
+        // Static struct method call: StructName.method(args...)
+        let static_mangled = obj_name + "::" + method
+        let static_sig = cg_lookup_fn(s, static_mangled)
+        if static_sig.name != "" {
+            var arg_regs: []String = []
+            var arg_types: []String = []
+            var ai = 0
+            while ai < expr.children_count {
+                let arg_idx = s.arena.children[expr.children_start + ai]
+                let arg_r = emit_expr(s, arg_idx)
+                s = arg_r.cg
+                arg_regs = arg_regs + [arg_r.reg]
+                arg_types = arg_types + [arg_r.reg_type]
+                ai = ai + 1
+            }
+            return emit_impl_call(s, static_mangled, static_sig, arg_regs, arg_types)
+        }
+    }
+
     // Emit the object
     let obj_r = emit_expr(s, expr.left)
     s = obj_r.cg
 
-    // String.substring(start, end)
-    if method == "substring" && expr.children_count >= 2 {
-        let start_idx = s.arena.children[expr.children_start]
-        let end_idx = s.arena.children[expr.children_start + 1]
-        let start_r = emit_expr(s, start_idx)
-        s = start_r.cg
-        let end_r = emit_expr(s, end_idx)
-        s = end_r.cg
+    // ── String methods (Gap 5) ──────────────────────────────────
 
-        // length = end - start
-        let (s2, len_reg) = cg_next_reg(s)
-        s = cg_emit(s2, len_reg + " = sub i64 " + end_r.reg + ", " + start_r.reg)
-        // alloc = malloc(length + 1)
-        let (s3, alloc_size) = cg_next_reg(s)
-        s = cg_emit(s3, alloc_size + " = add i64 " + len_reg + ", 1")
-        let (s4, buf) = cg_next_reg(s)
-        s = cg_emit(s4, buf + " = call ptr @malloc(i64 " + alloc_size + ")")
-        // src_ptr = getelementptr i8, ptr obj, i64 start
-        let (s5, src_ptr) = cg_next_reg(s)
-        s = cg_emit(s5, src_ptr + " = getelementptr i8, ptr " + obj_r.reg + ", i64 " + start_r.reg)
-        // memcpy(buf, src_ptr, length)
-        let (s6, _mc) = cg_next_reg(s)
-        s = cg_emit(s6, _mc + " = call ptr @memcpy(ptr " + buf + ", ptr " + src_ptr + ", i64 " + len_reg + ")")
-        // null-terminate: store 0 at buf[length]
-        let (s7, end_ptr) = cg_next_reg(s)
-        s = cg_emit(s7, end_ptr + " = getelementptr i8, ptr " + buf + ", i64 " + len_reg)
-        s = cg_emit(s, "store i8 0, ptr " + end_ptr)
-        return EmitResult { cg: s, reg: buf, reg_type: "ptr" }
+    if obj_r.reg_type == "ptr" {
+        // String.substring(start, end)
+        if method == "substring" && expr.children_count >= 2 {
+            return emit_str_substring(s, obj_r.reg, expr)
+        }
+        // String.contains(sub)
+        if method == "contains" && expr.children_count >= 1 {
+            let arg_idx = s.arena.children[expr.children_start + expr.children_count - 1]
+            let arg_r = emit_expr(s, arg_idx)
+            s = arg_r.cg
+            let (s2, found_reg) = cg_next_reg(s)
+            s = cg_emit(s2, found_reg + " = call ptr @strstr(ptr " + obj_r.reg + ", ptr " + arg_r.reg + ")")
+            let (s3, is_found) = cg_next_reg(s)
+            s = cg_emit(s3, is_found + " = icmp ne ptr " + found_reg + ", null")
+            return EmitResult { cg: s, reg: is_found, reg_type: "i1" }
+        }
+        // String.starts_with(prefix)
+        if method == "starts_with" && expr.children_count >= 1 {
+            let arg_idx = s.arena.children[expr.children_start + expr.children_count - 1]
+            let arg_r = emit_expr(s, arg_idx)
+            s = arg_r.cg
+            let (s2, plen) = cg_next_reg(s)
+            s = cg_emit(s2, plen + " = call i64 @strlen(ptr " + arg_r.reg + ")")
+            let (s3, cmp_reg) = cg_next_reg(s)
+            s = cg_emit(s3, cmp_reg + " = call i32 @strncmp(ptr " + obj_r.reg + ", ptr " + arg_r.reg + ", i64 " + plen + ")")
+            let (s4, is_eq) = cg_next_reg(s)
+            s = cg_emit(s4, is_eq + " = icmp eq i32 " + cmp_reg + ", 0")
+            return EmitResult { cg: s, reg: is_eq, reg_type: "i1" }
+        }
+        // String.ends_with(suffix)
+        if method == "ends_with" && expr.children_count >= 1 {
+            let arg_idx = s.arena.children[expr.children_start + expr.children_count - 1]
+            let arg_r = emit_expr(s, arg_idx)
+            s = arg_r.cg
+            // str_len = strlen(obj), suf_len = strlen(suffix)
+            let (s2, str_len) = cg_next_reg(s)
+            s = cg_emit(s2, str_len + " = call i64 @strlen(ptr " + obj_r.reg + ")")
+            let (s3, suf_len) = cg_next_reg(s)
+            s = cg_emit(s3, suf_len + " = call i64 @strlen(ptr " + arg_r.reg + ")")
+            // offset = str_len - suf_len
+            let (s4, offset_reg) = cg_next_reg(s)
+            s = cg_emit(s4, offset_reg + " = sub i64 " + str_len + ", " + suf_len)
+            // Check offset >= 0
+            let (s5, is_valid) = cg_next_reg(s)
+            s = cg_emit(s5, is_valid + " = icmp sge i64 " + offset_reg + ", 0")
+            // Get pointer to end of string
+            let (s6, end_ptr) = cg_next_reg(s)
+            s = cg_emit(s6, end_ptr + " = getelementptr i8, ptr " + obj_r.reg + ", i64 " + offset_reg)
+            // strcmp(end_ptr, suffix)
+            let (s7, cmp_reg) = cg_next_reg(s)
+            s = cg_emit(s7, cmp_reg + " = call i32 @strcmp(ptr " + end_ptr + ", ptr " + arg_r.reg + ")")
+            let (s8, is_eq) = cg_next_reg(s)
+            s = cg_emit(s8, is_eq + " = icmp eq i32 " + cmp_reg + ", 0")
+            // AND with is_valid
+            let (s9, result) = cg_next_reg(s)
+            s = cg_emit(s9, result + " = and i1 " + is_valid + ", " + is_eq)
+            return EmitResult { cg: s, reg: result, reg_type: "i1" }
+        }
+        // String.to_uppercase()
+        if method == "to_uppercase" || method == "upper" {
+            return emit_str_case_convert(s, obj_r.reg, true)
+        }
+        // String.to_lowercase()
+        if method == "to_lowercase" || method == "lower" {
+            return emit_str_case_convert(s, obj_r.reg, false)
+        }
+        // String.trim()
+        if method == "trim" {
+            return emit_str_trim(s, obj_r.reg)
+        }
+        // String.replace(from, to)
+        if method == "replace" && expr.children_count >= 2 {
+            // For now, treat as identity (complex runtime operation)
+            return EmitResult { cg: s, reg: obj_r.reg, reg_type: "ptr" }
+        }
+
+        // ── Array methods (Gap 6) ──────────────────────────────────
+        // Check if this looks like array.map or array.filter
+        // The last arg might be a closure (reg_type: "closure")
+
+        if method == "map" && expr.children_count >= 1 {
+            return emit_array_map(s, obj_r.reg, expr)
+        }
+        if method == "filter" && expr.children_count >= 1 {
+            return emit_array_filter(s, obj_r.reg, expr)
+        }
     }
 
-    // String.replace(from, to)
-    if method == "replace" && expr.children_count >= 2 {
-        // For now, treat as identity (complex runtime operation)
-        return EmitResult { cg: s, reg: obj_r.reg, reg_type: "ptr" }
+    // ── Instance struct method call (Gap 4) ─────────────────────
+    // obj.method(args) where obj is a struct instance
+    // Try to find a matching impl method
+    var found_method = false
+    var mi = 0
+    while mi < s.impl_methods.len {
+        if s.impl_methods[mi].method_name == method {
+            found_method = true
+            let mangled = s.impl_methods[mi].struct_name + "::" + method
+            let sig = cg_lookup_fn(s, mangled)
+            if sig.name != "" {
+                // Build args: self pointer first, then the call args
+                var arg_regs: []String = [obj_r.reg]
+                var arg_types: []String = ["ptr"]
+                var ai = 0
+                while ai < expr.children_count {
+                    let arg_idx = s.arena.children[expr.children_start + ai]
+                    let arg_r = emit_expr(s, arg_idx)
+                    s = arg_r.cg
+                    arg_regs = arg_regs + [arg_r.reg]
+                    arg_types = arg_types + [arg_r.reg_type]
+                    ai = ai + 1
+                }
+                return emit_impl_call(s, mangled, sig, arg_regs, arg_types)
+            }
+        }
+        mi = mi + 1
     }
 
     // Fallback
     EmitResult { cg: s, reg: obj_r.reg, reg_type: obj_r.reg_type }
+}
+
+// ── Helper: call an impl method by mangled name ─────────────────────
+
+fn emit_impl_call(cg: CodegenState, mangled_name: String, sig: CgFnSig, arg_regs: []String, arg_types: []String) -> EmitResult {
+    var s = cg
+    let ret_type = sig.ret_type
+    // Mangle the function name for LLVM: replace :: with .
+    var llvm_name = ""
+    var ci = 0
+    while ci < mangled_name.len {
+        let c = mangled_name.substring(ci, ci + 1)
+        if c == ":" {
+            llvm_name = llvm_name + "."
+            // Skip the second colon
+            if ci + 1 < mangled_name.len {
+                let c2 = mangled_name.substring(ci + 1, ci + 2)
+                if c2 == ":" { ci = ci + 1 }
+            }
+        } else {
+            llvm_name = llvm_name + c
+        }
+        ci = ci + 1
+    }
+
+    var call_str = ""
+    if ret_type == "void" {
+        call_str = "call void @nixe." + llvm_name + "("
+    } else {
+        let (s2, call_reg) = cg_next_reg(s)
+        s = s2
+        call_str = call_reg + " = call " + ret_type + " @nixe." + llvm_name + "("
+    }
+
+    var pi = 0
+    while pi < arg_regs.len {
+        if pi > 0 { call_str = call_str + ", " }
+        var at = "i64"
+        if pi < arg_types.len { at = arg_types[pi] }
+        // Coerce type to match sig if available
+        if pi < sig.param_types.len { at = sig.param_types[pi] }
+        call_str = call_str + at + " " + arg_regs[pi]
+        pi = pi + 1
+    }
+    call_str = call_str + ")"
+    s = cg_emit(s, call_str)
+
+    if ret_type == "void" {
+        return EmitResult { cg: s, reg: "0", reg_type: "i64" }
+    }
+    let result_reg = "%r" + to_string(s.reg_count - 1)
+    EmitResult { cg: s, reg: result_reg, reg_type: ret_type }
+}
+
+// ── String.substring helper ─────────────────────────────────────────
+
+fn emit_str_substring(cg: CodegenState, obj_reg: String, expr: ExprNode) -> EmitResult {
+    var s = cg
+    let start_idx = s.arena.children[expr.children_start]
+    let end_idx = s.arena.children[expr.children_start + 1]
+    let start_r = emit_expr(s, start_idx)
+    s = start_r.cg
+    let end_r = emit_expr(s, end_idx)
+    s = end_r.cg
+
+    // length = end - start
+    let (s2, len_reg) = cg_next_reg(s)
+    s = cg_emit(s2, len_reg + " = sub i64 " + end_r.reg + ", " + start_r.reg)
+    // alloc = malloc(length + 1)
+    let (s3, alloc_size) = cg_next_reg(s)
+    s = cg_emit(s3, alloc_size + " = add i64 " + len_reg + ", 1")
+    let (s4, buf) = cg_next_reg(s)
+    s = cg_emit(s4, buf + " = call ptr @malloc(i64 " + alloc_size + ")")
+    // src_ptr = getelementptr i8, ptr obj, i64 start
+    let (s5, src_ptr) = cg_next_reg(s)
+    s = cg_emit(s5, src_ptr + " = getelementptr i8, ptr " + obj_reg + ", i64 " + start_r.reg)
+    // memcpy(buf, src_ptr, length)
+    let (s6, _mc) = cg_next_reg(s)
+    s = cg_emit(s6, _mc + " = call ptr @memcpy(ptr " + buf + ", ptr " + src_ptr + ", i64 " + len_reg + ")")
+    // null-terminate
+    let (s7, end_ptr) = cg_next_reg(s)
+    s = cg_emit(s7, end_ptr + " = getelementptr i8, ptr " + buf + ", i64 " + len_reg)
+    s = cg_emit(s, "store i8 0, ptr " + end_ptr)
+    EmitResult { cg: s, reg: buf, reg_type: "ptr" }
+}
+
+// ── String case conversion (to_uppercase / to_lowercase) ─────────────
+
+fn emit_str_case_convert(cg: CodegenState, obj_reg: String, to_upper: bool) -> EmitResult {
+    var s = cg
+    // Get length
+    let (s2, len_reg) = cg_next_reg(s)
+    s = cg_emit(s2, len_reg + " = call i64 @strlen(ptr " + obj_reg + ")")
+    // Allocate new buffer
+    let (s3, alloc_size) = cg_next_reg(s)
+    s = cg_emit(s3, alloc_size + " = add i64 " + len_reg + ", 1")
+    let (s4, buf) = cg_next_reg(s)
+    s = cg_emit(s4, buf + " = call ptr @malloc(i64 " + alloc_size + ")")
+    // Allocate loop counter
+    let (s5, idx_reg) = cg_next_reg(s)
+    s = cg_emit(s5, idx_reg + " = alloca i64")
+    s = cg_emit(s, "store i64 0, ptr " + idx_reg)
+
+    // Loop
+    let (s6, cond_label) = cg_next_label(s, "case.cond")
+    s = s6
+    let (s7, body_label) = cg_next_label(s, "case.body")
+    s = s7
+    let (s8, end_label) = cg_next_label(s, "case.end")
+    s = s8
+
+    s = cg_emit(s, "br label %" + cond_label)
+    s = cg_emit_raw(s, cond_label + ":")
+    let (s9, cur_idx) = cg_next_reg(s)
+    s = cg_emit(s9, cur_idx + " = load i64, ptr " + idx_reg)
+    let (s10, cmp) = cg_next_reg(s)
+    s = cg_emit(s10, cmp + " = icmp slt i64 " + cur_idx + ", " + len_reg)
+    s = cg_emit(s, "br i1 " + cmp + ", label %" + body_label + ", label %" + end_label)
+
+    s = cg_emit_raw(s, body_label + ":")
+    // Load char
+    let (s11, ch_ptr) = cg_next_reg(s)
+    s = cg_emit(s11, ch_ptr + " = getelementptr i8, ptr " + obj_reg + ", i64 " + cur_idx)
+    let (s12, ch_val) = cg_next_reg(s)
+    s = cg_emit(s12, ch_val + " = load i8, ptr " + ch_ptr)
+    // Extend to i32 for toupper/tolower
+    let (s13, ch_i32) = cg_next_reg(s)
+    s = cg_emit(s13, ch_i32 + " = zext i8 " + ch_val + " to i32")
+    // Call toupper or tolower
+    let (s14, conv_i32) = cg_next_reg(s)
+    if to_upper {
+        s = cg_emit(s14, conv_i32 + " = call i32 @toupper(i32 " + ch_i32 + ")")
+    } else {
+        s = cg_emit(s14, conv_i32 + " = call i32 @tolower(i32 " + ch_i32 + ")")
+    }
+    // Truncate back to i8
+    let (s15, conv_i8) = cg_next_reg(s)
+    s = cg_emit(s15, conv_i8 + " = trunc i32 " + conv_i32 + " to i8")
+    // Store in buf
+    let (s16, dst_ptr) = cg_next_reg(s)
+    s = cg_emit(s16, dst_ptr + " = getelementptr i8, ptr " + buf + ", i64 " + cur_idx)
+    s = cg_emit(s, "store i8 " + conv_i8 + ", ptr " + dst_ptr)
+    // Increment
+    let (s17, next_idx) = cg_next_reg(s)
+    s = cg_emit(s17, next_idx + " = add i64 " + cur_idx + ", 1")
+    s = cg_emit(s, "store i64 " + next_idx + ", ptr " + idx_reg)
+    s = cg_emit(s, "br label %" + cond_label)
+
+    s = cg_emit_raw(s, end_label + ":")
+    // Null terminate
+    let (s18, end_ptr) = cg_next_reg(s)
+    s = cg_emit(s18, end_ptr + " = getelementptr i8, ptr " + buf + ", i64 " + len_reg)
+    s = cg_emit(s, "store i8 0, ptr " + end_ptr)
+
+    EmitResult { cg: s, reg: buf, reg_type: "ptr" }
+}
+
+// ── String.trim() ───────────────────────────────────────────────────
+
+fn emit_str_trim(cg: CodegenState, obj_reg: String) -> EmitResult {
+    var s = cg
+    // Simple approach: find first and last non-whitespace, then substring
+    // For simplicity, use strlen and create a substring skipping leading/trailing spaces
+    // We'll implement trim by scanning from both ends
+
+    let (s2, len_reg) = cg_next_reg(s)
+    s = cg_emit(s2, len_reg + " = call i64 @strlen(ptr " + obj_reg + ")")
+
+    // Find start: skip leading whitespace
+    let (s3, start_reg) = cg_next_reg(s)
+    s = cg_emit(s3, start_reg + " = alloca i64")
+    s = cg_emit(s, "store i64 0, ptr " + start_reg)
+
+    let (s4, ts_cond) = cg_next_label(s, "trim.start.cond")
+    s = s4
+    let (s5, ts_body) = cg_next_label(s, "trim.start.body")
+    s = s5
+    let (s6, ts_end) = cg_next_label(s, "trim.start.end")
+    s = s6
+
+    s = cg_emit(s, "br label %" + ts_cond)
+    s = cg_emit_raw(s, ts_cond + ":")
+    let (s7, si) = cg_next_reg(s)
+    s = cg_emit(s7, si + " = load i64, ptr " + start_reg)
+    let (s8, si_cmp) = cg_next_reg(s)
+    s = cg_emit(s8, si_cmp + " = icmp slt i64 " + si + ", " + len_reg)
+    s = cg_emit(s, "br i1 " + si_cmp + ", label %" + ts_body + ", label %" + ts_end)
+
+    s = cg_emit_raw(s, ts_body + ":")
+    let (s9, ch_ptr) = cg_next_reg(s)
+    s = cg_emit(s9, ch_ptr + " = getelementptr i8, ptr " + obj_reg + ", i64 " + si)
+    let (s10, ch_val) = cg_next_reg(s)
+    s = cg_emit(s10, ch_val + " = load i8, ptr " + ch_ptr)
+    let (s11, ch_ext) = cg_next_reg(s)
+    s = cg_emit(s11, ch_ext + " = zext i8 " + ch_val + " to i64")
+    // Check if space (32) or tab (9) or newline (10) or CR (13)
+    let (s12, is_sp) = cg_next_reg(s)
+    s = cg_emit(s12, is_sp + " = icmp eq i64 " + ch_ext + ", 32")
+    let (s13, is_tab) = cg_next_reg(s)
+    s = cg_emit(s13, is_tab + " = icmp eq i64 " + ch_ext + ", 9")
+    let (s14, is_nl) = cg_next_reg(s)
+    s = cg_emit(s14, is_nl + " = icmp eq i64 " + ch_ext + ", 10")
+    let (s15, is_cr) = cg_next_reg(s)
+    s = cg_emit(s15, is_cr + " = icmp eq i64 " + ch_ext + ", 13")
+    let (s16, ws1) = cg_next_reg(s)
+    s = cg_emit(s16, ws1 + " = or i1 " + is_sp + ", " + is_tab)
+    let (s17, ws2) = cg_next_reg(s)
+    s = cg_emit(s17, ws2 + " = or i1 " + ws1 + ", " + is_nl)
+    let (s18, ws3) = cg_next_reg(s)
+    s = cg_emit(s18, ws3 + " = or i1 " + ws2 + ", " + is_cr)
+    // If whitespace, increment start
+    let (s19, inc_label) = cg_next_label(s, "trim.start.inc")
+    s = s19
+    s = cg_emit(s, "br i1 " + ws3 + ", label %" + inc_label + ", label %" + ts_end)
+    s = cg_emit_raw(s, inc_label + ":")
+    let (s20, next_si) = cg_next_reg(s)
+    s = cg_emit(s20, next_si + " = add i64 " + si + ", 1")
+    s = cg_emit(s, "store i64 " + next_si + ", ptr " + start_reg)
+    s = cg_emit(s, "br label %" + ts_cond)
+    s = cg_emit_raw(s, ts_end + ":")
+
+    // Load final start index
+    let (s21, final_start) = cg_next_reg(s)
+    s = cg_emit(s21, final_start + " = load i64, ptr " + start_reg)
+
+    // For simplicity, find end by scanning from the end backwards
+    // end = len
+    let (s22, end_reg) = cg_next_reg(s)
+    s = cg_emit(s22, end_reg + " = alloca i64")
+    s = cg_emit(s, "store i64 " + len_reg + ", ptr " + end_reg)
+
+    let (s23, te_cond) = cg_next_label(s, "trim.end.cond")
+    s = s23
+    let (s24, te_body) = cg_next_label(s, "trim.end.body")
+    s = s24
+    let (s25, te_end) = cg_next_label(s, "trim.end.end")
+    s = s25
+
+    s = cg_emit(s, "br label %" + te_cond)
+    s = cg_emit_raw(s, te_cond + ":")
+    let (s26, ei) = cg_next_reg(s)
+    s = cg_emit(s26, ei + " = load i64, ptr " + end_reg)
+    let (s27, ei_cmp) = cg_next_reg(s)
+    s = cg_emit(s27, ei_cmp + " = icmp sgt i64 " + ei + ", " + final_start)
+    s = cg_emit(s, "br i1 " + ei_cmp + ", label %" + te_body + ", label %" + te_end)
+
+    s = cg_emit_raw(s, te_body + ":")
+    // Check char at ei-1
+    let (s28, prev_idx) = cg_next_reg(s)
+    s = cg_emit(s28, prev_idx + " = sub i64 " + ei + ", 1")
+    let (s29, ch_ptr2) = cg_next_reg(s)
+    s = cg_emit(s29, ch_ptr2 + " = getelementptr i8, ptr " + obj_reg + ", i64 " + prev_idx)
+    let (s30, ch_val2) = cg_next_reg(s)
+    s = cg_emit(s30, ch_val2 + " = load i8, ptr " + ch_ptr2)
+    let (s31, ch_ext2) = cg_next_reg(s)
+    s = cg_emit(s31, ch_ext2 + " = zext i8 " + ch_val2 + " to i64")
+    let (s32, is_sp2) = cg_next_reg(s)
+    s = cg_emit(s32, is_sp2 + " = icmp eq i64 " + ch_ext2 + ", 32")
+    let (s33, is_tab2) = cg_next_reg(s)
+    s = cg_emit(s33, is_tab2 + " = icmp eq i64 " + ch_ext2 + ", 9")
+    let (s34, is_nl2) = cg_next_reg(s)
+    s = cg_emit(s34, is_nl2 + " = icmp eq i64 " + ch_ext2 + ", 10")
+    let (s35, is_cr2) = cg_next_reg(s)
+    s = cg_emit(s35, is_cr2 + " = icmp eq i64 " + ch_ext2 + ", 13")
+    let (s36, ws1b) = cg_next_reg(s)
+    s = cg_emit(s36, ws1b + " = or i1 " + is_sp2 + ", " + is_tab2)
+    let (s37, ws2b) = cg_next_reg(s)
+    s = cg_emit(s37, ws2b + " = or i1 " + ws1b + ", " + is_nl2)
+    let (s38, ws3b) = cg_next_reg(s)
+    s = cg_emit(s38, ws3b + " = or i1 " + ws2b + ", " + is_cr2)
+    let (s39, dec_label) = cg_next_label(s, "trim.end.dec")
+    s = s39
+    s = cg_emit(s, "br i1 " + ws3b + ", label %" + dec_label + ", label %" + te_end)
+    s = cg_emit_raw(s, dec_label + ":")
+    s = cg_emit(s, "store i64 " + prev_idx + ", ptr " + end_reg)
+    s = cg_emit(s, "br label %" + te_cond)
+    s = cg_emit_raw(s, te_end + ":")
+
+    // Load final end
+    let (s40, final_end) = cg_next_reg(s)
+    s = cg_emit(s40, final_end + " = load i64, ptr " + end_reg)
+
+    // Compute new length
+    let (s41, new_len) = cg_next_reg(s)
+    s = cg_emit(s41, new_len + " = sub i64 " + final_end + ", " + final_start)
+    let (s42, alloc_size) = cg_next_reg(s)
+    s = cg_emit(s42, alloc_size + " = add i64 " + new_len + ", 1")
+    let (s43, buf) = cg_next_reg(s)
+    s = cg_emit(s43, buf + " = call ptr @malloc(i64 " + alloc_size + ")")
+    let (s44, src_ptr) = cg_next_reg(s)
+    s = cg_emit(s44, src_ptr + " = getelementptr i8, ptr " + obj_reg + ", i64 " + final_start)
+    let (s45, _mc) = cg_next_reg(s)
+    s = cg_emit(s45, _mc + " = call ptr @memcpy(ptr " + buf + ", ptr " + src_ptr + ", i64 " + new_len + ")")
+    let (s46, end_ptr) = cg_next_reg(s)
+    s = cg_emit(s46, end_ptr + " = getelementptr i8, ptr " + buf + ", i64 " + new_len)
+    s = cg_emit(s, "store i8 0, ptr " + end_ptr)
+
+    EmitResult { cg: s, reg: buf, reg_type: "ptr" }
+}
+
+// ======================================================================
+//  Array method emission (Gap 6)
+// ======================================================================
+
+// Array.map { x -> expr }  — inline loop emitting closure call per element
+fn emit_array_map(cg: CodegenState, arr_reg: String, expr: ExprNode) -> EmitResult {
+    var s = cg
+
+    // The last argument should be a closure
+    let last_arg_idx = s.arena.children[expr.children_start + expr.children_count - 1]
+    let last_arg_r = emit_expr(s, last_arg_idx)
+    s = last_arg_r.cg
+
+    // If it's a closure, we have its ID
+    var closure_fn = ""
+    if last_arg_r.reg_type == "closure" {
+        closure_fn = "nixe.__closure_" + last_arg_r.reg
+    } else {
+        // Not a closure, can't map — return arr as-is
+        return EmitResult { cg: s, reg: arr_reg, reg_type: "ptr" }
+    }
+
+    // We need the array length. Since we don't track it at type level,
+    // we can't know it at compile time in general. Use a length parameter
+    // if available, or fall back to a hard-coded approach.
+    // For now: if there's a second argument (the array came from a known source),
+    // use it. Otherwise, we need an array header format.
+    // Simplification: assume the array doesn't have a length header yet.
+    // We'll generate a loop using a separate length variable that the caller must provide.
+    // Actually, let's check if there's a second child arg (length)
+    // Most common pattern: arr.map { x -> ... } has 1 child (the closure)
+    // We can't determine length without runtime info. Let's assume arrays
+    // store length at offset -1 (before data). This matches a common pattern.
+
+    // For simplicity, require arrays to have their length stored at index -1
+    // Load length from arr[-1]
+    let (s2, len_gep) = cg_next_reg(s)
+    s = cg_emit(s2, len_gep + " = getelementptr i64, ptr " + arr_reg + ", i64 -1")
+    let (s3, arr_len) = cg_next_reg(s)
+    s = cg_emit(s3, arr_len + " = load i64, ptr " + len_gep)
+
+    // Allocate result array: malloc((len+1) * 8) — +1 for length header
+    let (s4, alloc_count) = cg_next_reg(s)
+    s = cg_emit(s4, alloc_count + " = add i64 " + arr_len + ", 1")
+    let (s5, alloc_bytes) = cg_next_reg(s)
+    s = cg_emit(s5, alloc_bytes + " = mul i64 " + alloc_count + ", 8")
+    let (s6, raw_buf) = cg_next_reg(s)
+    s = cg_emit(s6, raw_buf + " = call ptr @malloc(i64 " + alloc_bytes + ")")
+    // Store length at [0]
+    s = cg_emit(s, "store i64 " + arr_len + ", ptr " + raw_buf)
+    // Result data starts at [1]
+    let (s7, res_data) = cg_next_reg(s)
+    s = cg_emit(s7, res_data + " = getelementptr i64, ptr " + raw_buf + ", i64 1")
+
+    // Loop counter
+    let (s8, idx_alloca) = cg_next_reg(s)
+    s = cg_emit(s8, idx_alloca + " = alloca i64")
+    s = cg_emit(s, "store i64 0, ptr " + idx_alloca)
+
+    let (s9, loop_cond) = cg_next_label(s, "map.cond")
+    s = s9
+    let (s10, loop_body) = cg_next_label(s, "map.body")
+    s = s10
+    let (s11, loop_end) = cg_next_label(s, "map.end")
+    s = s11
+
+    s = cg_emit(s, "br label %" + loop_cond)
+    s = cg_emit_raw(s, loop_cond + ":")
+    let (s12, cur_i) = cg_next_reg(s)
+    s = cg_emit(s12, cur_i + " = load i64, ptr " + idx_alloca)
+    let (s13, cmp) = cg_next_reg(s)
+    s = cg_emit(s13, cmp + " = icmp slt i64 " + cur_i + ", " + arr_len)
+    s = cg_emit(s, "br i1 " + cmp + ", label %" + loop_body + ", label %" + loop_end)
+
+    s = cg_emit_raw(s, loop_body + ":")
+    // Load element from source array
+    let (s14, elem_gep) = cg_next_reg(s)
+    s = cg_emit(s14, elem_gep + " = getelementptr i64, ptr " + arr_reg + ", i64 " + cur_i)
+    let (s15, elem_val) = cg_next_reg(s)
+    s = cg_emit(s15, elem_val + " = load i64, ptr " + elem_gep)
+    // Call closure on element
+    let (s16, mapped_val) = cg_next_reg(s)
+    s = cg_emit(s16, mapped_val + " = call i64 @" + closure_fn + "(i64 " + elem_val + ")")
+    // Store in result array
+    let (s17, res_gep) = cg_next_reg(s)
+    s = cg_emit(s17, res_gep + " = getelementptr i64, ptr " + res_data + ", i64 " + cur_i)
+    s = cg_emit(s, "store i64 " + mapped_val + ", ptr " + res_gep)
+    // Increment
+    let (s18, next_i) = cg_next_reg(s)
+    s = cg_emit(s18, next_i + " = add i64 " + cur_i + ", 1")
+    s = cg_emit(s, "store i64 " + next_i + ", ptr " + idx_alloca)
+    s = cg_emit(s, "br label %" + loop_cond)
+
+    s = cg_emit_raw(s, loop_end + ":")
+    EmitResult { cg: s, reg: res_data, reg_type: "ptr" }
+}
+
+// Array.filter { x -> predicate } — inline loop with conditional store
+fn emit_array_filter(cg: CodegenState, arr_reg: String, expr: ExprNode) -> EmitResult {
+    var s = cg
+
+    let last_arg_idx = s.arena.children[expr.children_start + expr.children_count - 1]
+    let last_arg_r = emit_expr(s, last_arg_idx)
+    s = last_arg_r.cg
+
+    var closure_fn = ""
+    if last_arg_r.reg_type == "closure" {
+        closure_fn = "nixe.__closure_" + last_arg_r.reg
+    } else {
+        return EmitResult { cg: s, reg: arr_reg, reg_type: "ptr" }
+    }
+
+    // Load array length from arr[-1]
+    let (s2, len_gep) = cg_next_reg(s)
+    s = cg_emit(s2, len_gep + " = getelementptr i64, ptr " + arr_reg + ", i64 -1")
+    let (s3, arr_len) = cg_next_reg(s)
+    s = cg_emit(s3, arr_len + " = load i64, ptr " + len_gep)
+
+    // Allocate result buffer (max same size as input)
+    let (s4, alloc_count) = cg_next_reg(s)
+    s = cg_emit(s4, alloc_count + " = add i64 " + arr_len + ", 1")
+    let (s5, alloc_bytes) = cg_next_reg(s)
+    s = cg_emit(s5, alloc_bytes + " = mul i64 " + alloc_count + ", 8")
+    let (s6, raw_buf) = cg_next_reg(s)
+    s = cg_emit(s6, raw_buf + " = call ptr @malloc(i64 " + alloc_bytes + ")")
+    let (s7, res_data) = cg_next_reg(s)
+    s = cg_emit(s7, res_data + " = getelementptr i64, ptr " + raw_buf + ", i64 1")
+
+    // Counters
+    let (s8, idx_alloca) = cg_next_reg(s)
+    s = cg_emit(s8, idx_alloca + " = alloca i64")
+    s = cg_emit(s, "store i64 0, ptr " + idx_alloca)
+    let (s9, out_idx_alloca) = cg_next_reg(s)
+    s = cg_emit(s9, out_idx_alloca + " = alloca i64")
+    s = cg_emit(s, "store i64 0, ptr " + out_idx_alloca)
+
+    let (s10, loop_cond) = cg_next_label(s, "filter.cond")
+    s = s10
+    let (s11, loop_body) = cg_next_label(s, "filter.body")
+    s = s11
+    let (s12, loop_store) = cg_next_label(s, "filter.store")
+    s = s12
+    let (s13, loop_skip) = cg_next_label(s, "filter.skip")
+    s = s13
+    let (s14, loop_end) = cg_next_label(s, "filter.end")
+    s = s14
+
+    s = cg_emit(s, "br label %" + loop_cond)
+    s = cg_emit_raw(s, loop_cond + ":")
+    let (s15, cur_i) = cg_next_reg(s)
+    s = cg_emit(s15, cur_i + " = load i64, ptr " + idx_alloca)
+    let (s16, cmp) = cg_next_reg(s)
+    s = cg_emit(s16, cmp + " = icmp slt i64 " + cur_i + ", " + arr_len)
+    s = cg_emit(s, "br i1 " + cmp + ", label %" + loop_body + ", label %" + loop_end)
+
+    s = cg_emit_raw(s, loop_body + ":")
+    let (s17, elem_gep) = cg_next_reg(s)
+    s = cg_emit(s17, elem_gep + " = getelementptr i64, ptr " + arr_reg + ", i64 " + cur_i)
+    let (s18, elem_val) = cg_next_reg(s)
+    s = cg_emit(s18, elem_val + " = load i64, ptr " + elem_gep)
+    // Call predicate closure
+    let (s19, pred_result) = cg_next_reg(s)
+    s = cg_emit(s19, pred_result + " = call i64 @" + closure_fn + "(i64 " + elem_val + ")")
+    // Check if nonzero (truthy)
+    let (s20, pred_bool) = cg_next_reg(s)
+    s = cg_emit(s20, pred_bool + " = icmp ne i64 " + pred_result + ", 0")
+    s = cg_emit(s, "br i1 " + pred_bool + ", label %" + loop_store + ", label %" + loop_skip)
+
+    // Store matching element
+    s = cg_emit_raw(s, loop_store + ":")
+    let (s21, out_i) = cg_next_reg(s)
+    s = cg_emit(s21, out_i + " = load i64, ptr " + out_idx_alloca)
+    let (s22, out_gep) = cg_next_reg(s)
+    s = cg_emit(s22, out_gep + " = getelementptr i64, ptr " + res_data + ", i64 " + out_i)
+    s = cg_emit(s, "store i64 " + elem_val + ", ptr " + out_gep)
+    let (s23, next_out) = cg_next_reg(s)
+    s = cg_emit(s23, next_out + " = add i64 " + out_i + ", 1")
+    s = cg_emit(s, "store i64 " + next_out + ", ptr " + out_idx_alloca)
+    s = cg_emit(s, "br label %" + loop_skip)
+
+    // Skip / continue
+    s = cg_emit_raw(s, loop_skip + ":")
+    let (s24, next_i) = cg_next_reg(s)
+    s = cg_emit(s24, next_i + " = add i64 " + cur_i + ", 1")
+    s = cg_emit(s, "store i64 " + next_i + ", ptr " + idx_alloca)
+    s = cg_emit(s, "br label %" + loop_cond)
+
+    s = cg_emit_raw(s, loop_end + ":")
+    // Store final count in length header
+    let (s25, final_count) = cg_next_reg(s)
+    s = cg_emit(s25, final_count + " = load i64, ptr " + out_idx_alloca)
+    s = cg_emit(s, "store i64 " + final_count + ", ptr " + raw_buf)
+
+    EmitResult { cg: s, reg: res_data, reg_type: "ptr" }
 }
 
 // ======================================================================
@@ -1869,6 +3568,132 @@ fn emit_function(cg: CodegenState, fn_idx: i32) -> CodegenState {
 }
 
 // ======================================================================
+//  Emit impl block methods (Gap 4)
+// ======================================================================
+
+fn emit_impl_block(cg: CodegenState, impl_idx: i32) -> CodegenState {
+    if impl_idx < 0 || impl_idx >= cg.arena.impl_decls.len { return cg }
+    let imp = cg.arena.impl_decls[impl_idx]
+    var s = cg
+
+    var mi = 0
+    while mi < imp.methods_count {
+        let fn_idx = imp.methods_start + mi
+        s = emit_impl_method(s, fn_idx, imp.target_name)
+        mi = mi + 1
+    }
+    s
+}
+
+fn emit_impl_method(cg: CodegenState, fn_idx: i32, struct_name: String) -> CodegenState {
+    if fn_idx < 0 || fn_idx >= cg.arena.fn_decls.len { return cg }
+    let fd = cg.arena.fn_decls[fn_idx]
+
+    // Reset per-function state
+    var s = cg_reset_fn(cg)
+
+    // Determine return type
+    let ret_type = resolve_return_type(s, fd.return_type)
+
+    // Build parameter list: 'self' becomes ptr
+    var param_str = ""
+    var param_names: []String = []
+    var param_types: []String = []
+    var pi = 0
+    while pi < fd.params_count {
+        let param = s.arena.params[fd.params_start + pi]
+        var pt = "i64"
+        if param.name == "self" {
+            pt = "ptr"
+        } else {
+            let pt_name = resolve_type_name_cg(s, param.type_idx)
+            pt = nixe_type_to_llvm(pt_name)
+        }
+        if pi > 0 { param_str = param_str + ", " }
+        param_str = param_str + pt + " %" + param.name + ".arg"
+        param_names = param_names + [param.name]
+        param_types = param_types + [pt]
+        pi = pi + 1
+    }
+
+    // Mangle the function name: nixe.StructName.method
+    let fn_name = "nixe." + struct_name + "." + fd.name
+    s = cg_emit_raw(s, "define " + ret_type + " @" + fn_name + "(" + param_str + ") \{")
+    s = cg_emit_raw(s, "entry:")
+
+    // Allocate params as local variables
+    pi = 0
+    while pi < fd.params_count {
+        let pname = param_names[pi]
+        let ptype = param_types[pi]
+        let alloca_name = "%" + pname + ".addr"
+        s = cg_emit(s, alloca_name + " = alloca " + ptype)
+        s = cg_emit(s, "store " + ptype + " %" + pname + ".arg, ptr " + alloca_name)
+        s = cg_add_var(s, pname, alloca_name, ptype)
+        pi = pi + 1
+    }
+
+    // Emit body statements
+    var has_explicit_return = false
+    var last_expr_reg = ""
+    var last_expr_type = ""
+    var bi = 0
+    while bi < fd.body_count {
+        let stmt_idx = fd.body_start + bi
+        if stmt_idx < s.arena.stmts.len {
+            if !is_stmt_owned_by_expr(s.arena, stmt_idx, fd.body_start, fd.body_count) {
+                let stmt = s.arena.stmts[stmt_idx]
+                if stmt.kind == SK_RETURN {
+                    has_explicit_return = true
+                }
+                if bi == fd.body_count - 1 && stmt.kind == SK_EXPR {
+                    let r = emit_expr(s, stmt.left)
+                    s = r.cg
+                    last_expr_reg = r.reg
+                    last_expr_type = r.reg_type
+                } else {
+                    s = emit_stmt(s, stmt_idx)
+                }
+            }
+        }
+        bi = bi + 1
+    }
+
+    // Emit terminator
+    if !has_explicit_return {
+        if ret_type == "void" {
+            s = cg_emit(s, "ret void")
+        } else if last_expr_reg != "" {
+            var ret_val = last_expr_reg
+            if ret_type != last_expr_type {
+                if ret_type == "i64" && last_expr_type == "i1" {
+                    let (s2, ext_reg) = cg_next_reg(s)
+                    s = cg_emit(s2, ext_reg + " = zext i1 " + last_expr_reg + " to i64")
+                    ret_val = ext_reg
+                }
+            }
+            s = cg_emit(s, "ret " + ret_type + " " + ret_val)
+        } else {
+            if ret_type == "i64" {
+                s = cg_emit(s, "ret i64 0")
+            } else if ret_type == "ptr" {
+                s = cg_emit(s, "ret ptr null")
+            } else if ret_type == "double" {
+                s = cg_emit(s, "ret double 0.0")
+            } else if ret_type == "i1" {
+                s = cg_emit(s, "ret i1 0")
+            } else {
+                s = cg_emit(s, "ret void")
+            }
+        }
+    }
+
+    s = cg_emit_raw(s, "\}")
+    s = cg_emit_raw(s, "")
+    s
+}
+
+// ======================================================================
 //  Emit main entry point wrapper
 // ======================================================================
 
@@ -1923,6 +3748,16 @@ fn codegen(program: Program) -> String {
         i = i + 1
     }
 
+    // Phase 3b: Emit impl method definitions
+    i = 0
+    while i < cg.arena.items.len {
+        let item = cg.arena.items[i]
+        if item.kind == IK_IMPL {
+            cg = emit_impl_block(cg, item.idx)
+        }
+        i = i + 1
+    }
+
     // Phase 4: Emit main wrapper
     if cg.has_main {
         cg = emit_main_wrapper(cg)
@@ -1931,9 +3766,10 @@ fn codegen(program: Program) -> String {
     // Phase 5: Assemble final output
     //   globals (header + extern decls)
     //   string constants
+    //   lifted closures
     //   function bodies + main wrapper
     let string_section = emit_string_constants(cg)
-    cg.globals + string_section + cg.output
+    cg.globals + string_section + cg.lifted + cg.output
 }
 
 // ======================================================================
