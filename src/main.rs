@@ -390,6 +390,9 @@ enum Command {
         /// Output directory for .smt2 files (default: current directory)
         #[arg(long, default_value = ".")]
         output_dir: PathBuf,
+        /// Also generate a ProVerif process algebra model (.pv) from @legal/@agent_task
+        #[arg(long)]
+        proverif: bool,
     },
     /// Hash a file with BLAKE3
     Hash {
@@ -1453,7 +1456,7 @@ fn real_main() -> anyhow::Result<()> {
             nixe::pkg::cli::pkg_outdated(json, &project_dir, &registry_path)?;
             return Ok(());
         }
-        Command::SmtExport { ref file, ref output_dir } => {
+        Command::SmtExport { ref file, ref output_dir, proverif } => {
             let source = std::fs::read_to_string(file).map_err(|e| {
                 anyhow::anyhow!("cannot read '{}': {e}", file.display())
             })?;
@@ -1500,6 +1503,18 @@ fn real_main() -> anyhow::Result<()> {
                 "SMT export complete: {} exported, {} skipped (no contracts or unsupported types)",
                 exported, skipped
             );
+
+            // Feature 7: ProVerif model export
+            if proverif {
+                let pv_text = smt_export::export_proverif(&program);
+                let pv_path = output_dir.join("model.pv");
+                std::fs::write(&pv_path, &pv_text).map_err(|e| {
+                    anyhow::anyhow!("cannot write ProVerif model '{}': {e}", pv_path.display())
+                })?;
+                println!("  wrote: {} (ProVerif model)", pv_path.display());
+                println!("  verify with: proverif {}", pv_path.display());
+            }
+
             return Ok(());
         }
         // ── Phase 57: Transfer CLI commands ──

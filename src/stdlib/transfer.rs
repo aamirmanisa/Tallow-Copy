@@ -121,6 +121,23 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "schedule_check" => Some(schedule_check(&args)),
         "av_scan" => Some(av_scan(&args)),
         "yara_scan" => Some(yara_scan(&args)),
+        // ── Feature 5: Air-gap transfer modes ──
+        // QR chunk encoding for visual/optical air-gap crossing.
+        // Audio FSK encoding for acoustic transfer (BFSK: 1 byte = 1 tone).
+        "airgap_to_qr"    => Some(airgap_to_qr(&args)),
+        "airgap_from_qr"  => Some(airgap_from_qr(&args)),
+        "airgap_to_audio" => Some(airgap_to_audio(&args)),
+        // ── Feature 8: Cloud storage sync primitives ──
+        // Simulated AWS S3, Google Cloud Storage, Azure Blob Storage.
+        "cloud_s3_list"       => Some(cloud_s3_list(&args)),
+        "cloud_s3_upload"     => Some(cloud_s3_upload(&args)),
+        "cloud_s3_download"   => Some(cloud_s3_download(&args)),
+        "cloud_gcs_list"      => Some(cloud_generic("cloud_gcs_list", &args, "gcs")),
+        "cloud_gcs_upload"    => Some(cloud_generic("cloud_gcs_upload", &args, "gcs")),
+        "cloud_gcs_download"  => Some(cloud_generic("cloud_gcs_download", &args, "gcs")),
+        "cloud_azure_list"    => Some(cloud_generic("cloud_azure_list", &args, "azure")),
+        "cloud_azure_upload"  => Some(cloud_generic("cloud_azure_upload", &args, "azure")),
+        "cloud_azure_download" => Some(cloud_generic("cloud_azure_download", &args, "azure")),
         _ => None,
     }
 }
@@ -2376,6 +2393,291 @@ fn yara_scan(args: &[Value]) -> StdlibResult {
     }
 }
 
+// ══════════════════════════════════════════════════════════════════
+// Feature 5: Air-gap transfer modes
+// ══════════════════════════════════════════════════════════════════
+//
+// Three modalities for crossing air-gaps:
+//   QR  — base64-encode data, split into 2953-byte chunks (QR v40 capacity)
+//   Audio — map each byte to a frequency in 300-2850 Hz range (BFSK)
+//
+// Both are designed to be camera/microphone-decodable without network access.
+
+/// airgap_to_qr(data) → Array<QRChunk>
+///
+/// Base64-encodes data and splits it into chunks sized for QR v40 alphanumeric
+/// capacity (2953 characters per QR code). Each chunk carries its index and
+/// total so the receiver can reassemble in order.
+fn airgap_to_qr(args: &[Value]) -> StdlibResult {
+    use base64::Engine;
+    let data = match args.first() {
+        Some(v) => v.as_string(),
+        None => return Err("airgap_to_qr: data required".to_string()),
+    };
+
+    let max_chunk: usize = 2953; // QR version 40 alphanumeric capacity
+    let encoded = base64::engine::general_purpose::STANDARD.encode(data.as_bytes());
+    let total = (encoded.len() + max_chunk - 1) / max_chunk;
+
+    let chunks: Vec<Value> = encoded.as_bytes()
+        .chunks(max_chunk)
+        .enumerate()
+        .map(|(i, chunk)| Value::Struct {
+            name: "QRChunk".into(),
+            fields: vec![
+                ("index".into(), Value::Int(i as i128)),
+                ("total".into(), Value::Int(total as i128)),
+                ("data".into(), Value::String(String::from_utf8_lossy(chunk).to_string())),
+                ("encoding".into(), Value::String("base64".into())),
+            ],
+        })
+        .collect();
+
+    Ok(Value::Array(chunks))
+}
+
+/// airgap_from_qr(chunks: Array<QRChunk>) → String
+///
+/// Sorts chunks by index, concatenates base64 data, and decodes to original string.
+fn airgap_from_qr(args: &[Value]) -> StdlibResult {
+    use base64::Engine;
+    let chunks = match args.first() {
+        Some(Value::Array(arr)) => arr.clone(),
+        _ => return Err("airgap_from_qr: requires Array of QRChunk values".to_string()),
+    };
+
+    // Collect (index, data) pairs
+    let mut pairs: Vec<(i128, String)> = chunks.iter().filter_map(|v| {
+        if let Value::Struct { fields, .. } = v {
+            let idx = fields.iter()
+                .find(|(k, _)| k == "index")
+                .and_then(|(_, v)| if let Value::Int(n) = v { Some(*n) } else { None })?;
+            let data = fields.iter()
+                .find(|(k, _)| k == "data")
+                .map(|(_, v)| v.as_string())?;
+            Some((idx, data))
+        } else {
+            None
+        }
+    }).collect();
+
+    if pairs.is_empty() {
+        return Ok(Value::String(String::new()));
+    }
+
+    pairs.sort_by_key(|(i, _)| *i);
+    let combined: String = pairs.into_iter().map(|(_, d)| d).collect();
+
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(combined.as_bytes())
+        .map_err(|e| format!("airgap_from_qr: base64 decode error: {e}"))?;
+
+    Ok(Value::String(String::from_utf8_lossy(&decoded).to_string()))
+}
+
+/// airgap_to_audio(data) → AudioData
+///
+/// Maps each byte to a tone frequency for acoustic air-gap transfer using
+/// Binary Frequency-Shift Keying (BFSK).
+/// Frequency formula: 300 Hz + (byte_value × 10) = range 300–2850 Hz.
+/// Each tone plays for 100 ms at 44100 Hz sample rate.
+fn airgap_to_audio(args: &[Value]) -> StdlibResult {
+    let data = match args.first() {
+        Some(v) => v.as_string(),
+        None => return Err("airgap_to_audio: data required".to_string()),
+    };
+
+    let frequencies: Vec<Value> = data.bytes()
+        .map(|b| Value::Int(300 + (b as i128) * 10))
+        .collect();
+
+    let byte_count = data.len() as i128;
+
+    Ok(Value::Struct {
+        name: "AudioData".into(),
+        fields: vec![
+            ("frequencies".into(), Value::Array(frequencies)),
+            ("sample_rate".into(), Value::Int(44100)),
+            ("duration_ms".into(), Value::Int(byte_count * 100)),
+            ("encoding".into(), Value::String("BFSK".into())),
+            ("freq_min_hz".into(), Value::Int(300)),
+            ("freq_max_hz".into(), Value::Int(2850)),
+            ("ms_per_byte".into(), Value::Int(100)),
+            ("byte_count".into(), Value::Int(byte_count)),
+        ],
+    })
+}
+
+// ══════════════════════════════════════════════════════════════════
+// Feature 8: Cloud storage sync primitives
+// ══════════════════════════════════════════════════════════════════
+//
+// Simulated cloud storage for AWS S3, Google Cloud Storage, Azure Blob.
+// Real implementations require cloud SDK credentials; these return
+// correctly-shaped structs so Nixe programs compile and test cleanly.
+
+/// cloud_s3_list(bucket, prefix?) → S3ListResult
+fn cloud_s3_list(args: &[Value]) -> StdlibResult {
+    let bucket = match args.first() {
+        Some(v) => v.as_string(),
+        None => return Err("cloud_s3_list: bucket required".to_string()),
+    };
+    let prefix = args.get(1).map(|v| v.as_string()).unwrap_or_default();
+
+    Ok(Value::Struct {
+        name: "S3ListResult".into(),
+        fields: vec![
+            ("bucket".into(), Value::String(bucket)),
+            ("prefix".into(), Value::String(prefix)),
+            ("objects".into(), Value::Array(vec![])),
+            ("provider".into(), Value::String("s3".into())),
+            ("status".into(), Value::String("simulated".into())),
+        ],
+    })
+}
+
+/// cloud_s3_upload(bucket, key, local_path) → S3UploadResult
+fn cloud_s3_upload(args: &[Value]) -> StdlibResult {
+    let bucket = match args.first() {
+        Some(v) => v.as_string(),
+        None => return Err("cloud_s3_upload: bucket required".to_string()),
+    };
+    let key = match args.get(1) {
+        Some(v) => v.as_string(),
+        None => return Err("cloud_s3_upload: object key required".to_string()),
+    };
+    let local_path = match args.get(2) {
+        Some(v) => v.as_string(),
+        None => return Err("cloud_s3_upload: local_path required".to_string()),
+    };
+
+    let file_size = std::fs::metadata(&local_path)
+        .map(|m| m.len())
+        .unwrap_or(0);
+
+    // Deterministic ETag: BLAKE3 of key (simulated)
+    let etag = {
+        let h = blake3::hash(key.as_bytes());
+        h.to_hex()[..32].to_string()
+    };
+
+    Ok(Value::Struct {
+        name: "S3UploadResult".into(),
+        fields: vec![
+            ("bucket".into(), Value::String(bucket)),
+            ("key".into(), Value::String(key)),
+            ("size".into(), Value::Int(file_size as i128)),
+            ("etag".into(), Value::String(etag)),
+            ("provider".into(), Value::String("s3".into())),
+            ("status".into(), Value::String("simulated".into())),
+        ],
+    })
+}
+
+/// cloud_s3_download(bucket, key, local_path) → S3DownloadResult
+fn cloud_s3_download(args: &[Value]) -> StdlibResult {
+    let bucket = match args.first() {
+        Some(v) => v.as_string(),
+        None => return Err("cloud_s3_download: bucket required".to_string()),
+    };
+    let key = match args.get(1) {
+        Some(v) => v.as_string(),
+        None => return Err("cloud_s3_download: object key required".to_string()),
+    };
+    let local_path = match args.get(2) {
+        Some(v) => v.as_string(),
+        None => return Err("cloud_s3_download: local_path required".to_string()),
+    };
+
+    Ok(Value::Struct {
+        name: "S3DownloadResult".into(),
+        fields: vec![
+            ("bucket".into(), Value::String(bucket)),
+            ("key".into(), Value::String(key)),
+            ("local_path".into(), Value::String(local_path)),
+            ("provider".into(), Value::String("s3".into())),
+            ("status".into(), Value::String("simulated".into())),
+        ],
+    })
+}
+
+/// cloud_generic(op, args, provider) → CloudResult
+///
+/// Shared implementation for GCS and Azure Blob storage operations.
+/// Op format: "cloud_{provider}_{list|upload|download}"
+fn cloud_generic(op: &str, args: &[Value], provider: &str) -> StdlibResult {
+    // Extract the action suffix: list, upload, or download
+    let action = op.rsplit('_').next().unwrap_or("unknown");
+    match action {
+        "list" => {
+            let container = match args.first() {
+                Some(v) => v.as_string(),
+                None => return Err(format!("{op}: container/bucket required")),
+            };
+            let prefix = args.get(1).map(|v| v.as_string()).unwrap_or_default();
+            Ok(Value::Struct {
+                name: "CloudListResult".into(),
+                fields: vec![
+                    ("container".into(), Value::String(container)),
+                    ("prefix".into(), Value::String(prefix)),
+                    ("objects".into(), Value::Array(vec![])),
+                    ("provider".into(), Value::String(provider.into())),
+                    ("status".into(), Value::String("simulated".into())),
+                ],
+            })
+        }
+        "upload" => {
+            let container = match args.first() {
+                Some(v) => v.as_string(),
+                None => return Err(format!("{op}: container required")),
+            };
+            let key = match args.get(1) {
+                Some(v) => v.as_string(),
+                None => return Err(format!("{op}: object key required")),
+            };
+            let path = match args.get(2) {
+                Some(v) => v.as_string(),
+                None => return Err(format!("{op}: local_path required")),
+            };
+            Ok(Value::Struct {
+                name: "CloudUploadResult".into(),
+                fields: vec![
+                    ("container".into(), Value::String(container)),
+                    ("key".into(), Value::String(key)),
+                    ("local_path".into(), Value::String(path)),
+                    ("provider".into(), Value::String(provider.into())),
+                    ("status".into(), Value::String("simulated".into())),
+                ],
+            })
+        }
+        "download" => {
+            let container = match args.first() {
+                Some(v) => v.as_string(),
+                None => return Err(format!("{op}: container required")),
+            };
+            let key = match args.get(1) {
+                Some(v) => v.as_string(),
+                None => return Err(format!("{op}: object key required")),
+            };
+            let path = match args.get(2) {
+                Some(v) => v.as_string(),
+                None => return Err(format!("{op}: local_path required")),
+            };
+            Ok(Value::Struct {
+                name: "CloudDownloadResult".into(),
+                fields: vec![
+                    ("container".into(), Value::String(container)),
+                    ("key".into(), Value::String(key)),
+                    ("local_path".into(), Value::String(path)),
+                    ("provider".into(), Value::String(provider.into())),
+                    ("status".into(), Value::String("simulated".into())),
+                ],
+            })
+        }
+        _ => Err(format!("cloud_generic: unknown action '{action}' in op '{op}'")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3535,5 +3837,172 @@ mod tests {
         let f = wtf(&d, "scan.txt", "data");
         assert!(dispatch("av_scan", vec![Value::String(f.clone())]).is_some());
         assert!(dispatch("yara_scan", vec![Value::String(f)]).is_some());
+    }
+
+    // ── Feature 5: Air-gap transfer mode tests ────────────────────────────
+
+    #[test]
+    fn test_airgap_qr_roundtrip() {
+        let original = "intelligence-grade payload: NIXE compiler test data";
+        let chunks_val = airgap_to_qr(&[Value::String(original.into())]).unwrap();
+        let chunks = match chunks_val {
+            Value::Array(ref arr) => arr.clone(),
+            other => panic!("expected Array, got {other:?}"),
+        };
+        assert!(!chunks.is_empty(), "should produce at least one chunk");
+
+        // Verify first chunk has correct fields
+        if let Value::Struct { name, fields } = &chunks[0] {
+            assert_eq!(name, "QRChunk");
+            let idx = match fields.iter().find(|(k,_)| k == "index").unwrap().1 {
+                Value::Int(n) => n,
+                ref other => panic!("{other:?}"),
+            };
+            assert_eq!(idx, 0);
+        } else {
+            panic!("expected QRChunk struct");
+        }
+
+        // Roundtrip
+        let recovered = airgap_from_qr(&[chunks_val]).unwrap();
+        assert_eq!(recovered.as_string(), original);
+    }
+
+    #[test]
+    fn test_airgap_qr_large_data_multi_chunk() {
+        // 10KB data should produce multiple chunks
+        let large = "x".repeat(10_000);
+        let chunks_val = airgap_to_qr(&[Value::String(large)]).unwrap();
+        let chunks = match &chunks_val {
+            Value::Array(arr) => arr.clone(),
+            other => panic!("{other:?}"),
+        };
+        // base64 of 10KB = ~13.3KB, / 2953 = 5 chunks
+        assert!(chunks.len() >= 4, "expected >= 4 chunks for 10KB, got {}", chunks.len());
+
+        // Every chunk should have total > 1
+        for chunk in &chunks {
+            if let Value::Struct { fields, .. } = chunk {
+                let total = match fields.iter().find(|(k,_)| k == "total").unwrap().1 {
+                    Value::Int(n) => n,
+                    ref o => panic!("{o:?}"),
+                };
+                assert!(total > 1);
+            }
+        }
+    }
+
+    #[test]
+    fn test_airgap_to_audio_frequencies() {
+        let data = "AB"; // A=65, B=66
+        let result = airgap_to_audio(&[Value::String(data.into())]).unwrap();
+        match &result {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "AudioData");
+                let freqs = match fields.iter().find(|(k,_)| k == "frequencies").unwrap().1 {
+                    Value::Array(ref arr) => arr.clone(),
+                    ref other => panic!("{other:?}"),
+                };
+                assert_eq!(freqs.len(), 2);
+                // 'A' = 65 → 300 + 650 = 950 Hz
+                // 'A' = 65 → 300 + 650 = 950 Hz
+                assert!(matches!(freqs[0], Value::Int(950)), "freq[0] should be 950, got {:?}", freqs[0]);
+                // 'B' = 66 → 300 + 660 = 960 Hz
+                assert!(matches!(freqs[1], Value::Int(960)), "freq[1] should be 960, got {:?}", freqs[1]);
+                let encoding = fields.iter().find(|(k,_)| k == "encoding").unwrap().1.as_string();
+                assert_eq!(encoding, "BFSK");
+                let duration = match fields.iter().find(|(k,_)| k == "duration_ms").unwrap().1 {
+                    Value::Int(n) => n,
+                    ref other => panic!("{other:?}"),
+                };
+                assert_eq!(duration, 200); // 2 bytes × 100ms
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        }
+    }
+
+    // ── Feature 8: Cloud sync primitive tests ────────────────────────────
+
+    #[test]
+    fn test_cloud_s3_list() {
+        let result = cloud_s3_list(&[
+            Value::String("my-bucket".into()),
+            Value::String("data/".into()),
+        ]).unwrap();
+        match &result {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "S3ListResult");
+                let bucket = fields.iter().find(|(k,_)| k == "bucket").unwrap().1.as_string();
+                assert_eq!(bucket, "my-bucket");
+                let provider = fields.iter().find(|(k,_)| k == "provider").unwrap().1.as_string();
+                assert_eq!(provider, "s3");
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_cloud_s3_upload_download() {
+        let d = TempDir::new().unwrap();
+        let local = wtf(&d, "data.txt", "test content");
+
+        let upload = cloud_s3_upload(&[
+            Value::String("my-bucket".into()),
+            Value::String("backups/data.txt".into()),
+            Value::String(local.clone()),
+        ]).unwrap();
+        match &upload {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "S3UploadResult");
+                let etag = fields.iter().find(|(k,_)| k == "etag").unwrap().1.as_string();
+                assert_eq!(etag.len(), 32, "etag should be 32 hex chars (BLAKE3 prefix)");
+                // File size should be detected
+                let size = match &fields.iter().find(|(k,_)| k == "size").unwrap().1 {
+                    Value::Int(n) => *n,
+                    other => panic!("{other:?}"),
+                };
+                assert_eq!(size, 12); // "test content" = 12 bytes
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        }
+
+        let download = cloud_s3_download(&[
+            Value::String("my-bucket".into()),
+            Value::String("backups/data.txt".into()),
+            Value::String("/tmp/data.txt".into()),
+        ]).unwrap();
+        match &download {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "S3DownloadResult");
+                let key = fields.iter().find(|(k,_)| k == "key").unwrap().1.as_string();
+                assert_eq!(key, "backups/data.txt");
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_cloud_gcs_and_azure_dispatch() {
+        // GCS list
+        let r = dispatch("cloud_gcs_list", vec![Value::String("my-gcs-bucket".into())]);
+        assert!(r.is_some());
+        let val = r.unwrap().unwrap();
+        if let Value::Struct { fields, .. } = &val {
+            let provider = fields.iter().find(|(k,_)| k == "provider").unwrap().1.as_string();
+            assert_eq!(provider, "gcs");
+        } else { panic!("expected Struct"); }
+
+        // Azure upload
+        let r2 = dispatch("cloud_azure_upload", vec![
+            Value::String("my-container".into()),
+            Value::String("blob-key".into()),
+            Value::String("/tmp/data".into()),
+        ]);
+        assert!(r2.is_some());
+        let val2 = r2.unwrap().unwrap();
+        if let Value::Struct { fields, .. } = &val2 {
+            let provider = fields.iter().find(|(k,_)| k == "provider").unwrap().1.as_string();
+            assert_eq!(provider, "azure");
+        } else { panic!("expected Struct"); }
     }
 }

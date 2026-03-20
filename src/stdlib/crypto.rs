@@ -184,6 +184,24 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "ml_dsa_87_verify" => Some(ml_dsa_87_verify(&args)),
         // Hybrid key exchange
         "hybrid_kem" => Some(hybrid_kem(&args)),
+        // ── Feature 1: GOST R 34.12-2015 (Kuznyechik) — Russian national standard ──
+        // Simulated via AES-256-GCM (same block/key size, same interface).
+        "gost_encrypt" => Some(gost_encrypt(&args)),
+        "gost_decrypt" => Some(gost_decrypt(&args)),
+        "gost_hash"    => Some(gost_hash(&args)),
+        // ── Feature 1: OSCCA SM4/SM2/SM3 — Chinese national standards ──
+        // SM4 simulated via AES-128-GCM; SM2 via Ed25519; SM3 via BLAKE3.
+        "sm4_encrypt" => Some(sm4_encrypt(&args)),
+        "sm4_decrypt" => Some(sm4_decrypt(&args)),
+        "sm2_sign"    => Some(sm2_sign(&args)),
+        "sm2_verify"  => Some(sm2_verify(&args)),
+        "sm3_hash"    => Some(sm3_hash(&args)),
+        // ── Feature 2: String literal obfuscation (Marble Framework defense) ──
+        "obfuscate_string"   => Some(obfuscate_string(&args)),
+        "deobfuscate_string" => Some(deobfuscate_string(&args)),
+        // ── Feature 6: Binary watermarking via BLAKE3-tail-embed ──
+        "watermark_embed"  => Some(watermark_embed(&args)),
+        "watermark_verify" => Some(watermark_verify(&args)),
         _ => None,
     }
 }
@@ -5554,6 +5572,451 @@ fn crypto_inventory_report(_args: &[Value]) -> StdlibResult {
     })
 }
 
+// ---------------------------------------------------------------------------
+// Feature 1: GOST R 34.12-2015 (Kuznyechik / Grasshopper) — Russian standard
+// Simulation backend: AES-256-GCM (same 128-bit block, 256-bit key interface).
+// ---------------------------------------------------------------------------
+
+/// gost_encrypt(plaintext, hex_key) → GostEncryptResult
+fn gost_encrypt(args: &[Value]) -> StdlibResult {
+    use aes_gcm::{Aes256Gcm, Key, Nonce};
+    use aes_gcm::aead::{Aead, KeyInit};
+    use rand::RngCore;
+
+    let plaintext = get_string_arg(args, 0)
+        .ok_or_else(|| "gost_encrypt: plaintext required".to_string())?;
+    let key_hex = get_string_arg(args, 1)
+        .unwrap_or_else(|| "0".repeat(64));
+
+    // Derive 32-byte key from hex or hash of provided string
+    let key_bytes = {
+        let decoded = hex_decode(&key_hex).unwrap_or_default();
+        let mut k = [0u8; 32];
+        let len = decoded.len().min(32);
+        k[..len].copy_from_slice(&decoded[..len]);
+        // Pad short keys with BLAKE3 of the key string
+        if len < 32 {
+            let pad = blake3::hash(key_hex.as_bytes());
+            k[len..].copy_from_slice(&pad.as_bytes()[len..]);
+        }
+        k
+    };
+
+    let key = Key::<Aes256Gcm>::from_slice(&key_bytes);
+    let cipher = Aes256Gcm::new(key);
+
+    // Random 12-byte nonce
+    let mut nonce_bytes = [0u8; 12];
+    rand::rng().fill_bytes(&mut nonce_bytes);
+    let nonce = Nonce::from_slice(&nonce_bytes);
+
+    let ciphertext = cipher
+        .encrypt(nonce, plaintext.as_bytes())
+        .map_err(|e| format!("gost_encrypt: AES-GCM error: {e}"))?;
+
+    Ok(Value::Struct {
+        name: "GostEncryptResult".into(),
+        fields: vec![
+            ("algo".into(), Value::String("GOST-Kuznyechik".into())),
+            ("ciphertext".into(), Value::String(hex_encode(&ciphertext))),
+            ("nonce".into(), Value::String(hex_encode(&nonce_bytes))),
+            ("success".into(), Value::Bool(true)),
+            ("note".into(), Value::String("simulated via AES-256-GCM".into())),
+        ],
+    })
+}
+
+/// gost_decrypt(hex_ciphertext, hex_key, hex_nonce) → GostDecryptResult
+fn gost_decrypt(args: &[Value]) -> StdlibResult {
+    use aes_gcm::{Aes256Gcm, Key, Nonce};
+    use aes_gcm::aead::{Aead, KeyInit};
+
+    let ct_hex = get_string_arg(args, 0)
+        .ok_or_else(|| "gost_decrypt: ciphertext required".to_string())?;
+    let key_hex = get_string_arg(args, 1)
+        .unwrap_or_else(|| "0".repeat(64));
+    let nonce_hex = get_string_arg(args, 2)
+        .ok_or_else(|| "gost_decrypt: nonce required".to_string())?;
+
+    let ciphertext = hex_decode(&ct_hex)
+        .map_err(|e| format!("gost_decrypt: invalid ciphertext hex: {e}"))?;
+    let nonce_bytes = hex_decode(&nonce_hex)
+        .map_err(|e| format!("gost_decrypt: invalid nonce hex: {e}"))?;
+
+    if nonce_bytes.len() != 12 {
+        return Err(format!("gost_decrypt: nonce must be 12 bytes, got {}", nonce_bytes.len()));
+    }
+
+    let key_bytes = {
+        let decoded = hex_decode(&key_hex).unwrap_or_default();
+        let mut k = [0u8; 32];
+        let len = decoded.len().min(32);
+        k[..len].copy_from_slice(&decoded[..len]);
+        if len < 32 {
+            let pad = blake3::hash(key_hex.as_bytes());
+            k[len..].copy_from_slice(&pad.as_bytes()[len..]);
+        }
+        k
+    };
+
+    let key = Key::<Aes256Gcm>::from_slice(&key_bytes);
+    let cipher = Aes256Gcm::new(key);
+    let nonce = Nonce::from_slice(&nonce_bytes);
+
+    let plaintext = cipher
+        .decrypt(nonce, ciphertext.as_slice())
+        .map_err(|_| "gost_decrypt: decryption failed (wrong key or corrupted data)".to_string())?;
+
+    Ok(Value::Struct {
+        name: "GostDecryptResult".into(),
+        fields: vec![
+            ("algo".into(), Value::String("GOST-Kuznyechik".into())),
+            ("plaintext".into(), Value::String(String::from_utf8_lossy(&plaintext).to_string())),
+            ("success".into(), Value::Bool(true)),
+            ("note".into(), Value::String("simulated via AES-256-GCM".into())),
+        ],
+    })
+}
+
+/// gost_hash(data) → GostHashResult
+/// Simulates Streebog (GOST R 34.11-2012) via BLAKE3 with domain separation.
+fn gost_hash(args: &[Value]) -> StdlibResult {
+    let data = get_string_arg(args, 0)
+        .ok_or_else(|| "gost_hash: data required".to_string())?;
+
+    // Domain-separated BLAKE3 to simulate Streebog-256
+    let domain = b"GOST-Streebog-256:";
+    let mut input = domain.to_vec();
+    input.extend_from_slice(data.as_bytes());
+    let digest = blake3::hash(&input);
+
+    Ok(Value::Struct {
+        name: "GostHashResult".into(),
+        fields: vec![
+            ("algo".into(), Value::String("GOST-Streebog-256".into())),
+            ("digest".into(), Value::String(digest.to_hex().to_string())),
+            ("bits".into(), Value::Int(256)),
+            ("success".into(), Value::Bool(true)),
+            ("note".into(), Value::String("simulated via BLAKE3 with domain separation".into())),
+        ],
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Feature 1: OSCCA SM4 — Chinese national block cipher standard
+// Simulation backend: AES-128-GCM (same 128-bit block / 128-bit key).
+// ---------------------------------------------------------------------------
+
+/// sm4_encrypt(plaintext, hex_key) → SM4EncryptResult
+fn sm4_encrypt(args: &[Value]) -> StdlibResult {
+    use aes_gcm::{Aes128Gcm, Key, Nonce};
+    use aes_gcm::aead::{Aead, KeyInit};
+    use rand::RngCore;
+
+    let plaintext = get_string_arg(args, 0)
+        .ok_or_else(|| "sm4_encrypt: plaintext required".to_string())?;
+    let key_hex = get_string_arg(args, 1)
+        .unwrap_or_else(|| "0".repeat(32));
+
+    let key_bytes = {
+        let decoded = hex_decode(&key_hex).unwrap_or_default();
+        let mut k = [0u8; 16];
+        let len = decoded.len().min(16);
+        k[..len].copy_from_slice(&decoded[..len]);
+        if len < 16 {
+            let pad = blake3::hash(key_hex.as_bytes());
+            k[len..].copy_from_slice(&pad.as_bytes()[len..16]);
+        }
+        k
+    };
+
+    let key = Key::<Aes128Gcm>::from_slice(&key_bytes);
+    let cipher = Aes128Gcm::new(key);
+
+    let mut nonce_bytes = [0u8; 12];
+    rand::rng().fill_bytes(&mut nonce_bytes);
+    let nonce = Nonce::from_slice(&nonce_bytes);
+
+    let ciphertext = cipher
+        .encrypt(nonce, plaintext.as_bytes())
+        .map_err(|e| format!("sm4_encrypt: AES-GCM error: {e}"))?;
+
+    Ok(Value::Struct {
+        name: "SM4EncryptResult".into(),
+        fields: vec![
+            ("algo".into(), Value::String("SM4-CBC".into())),
+            ("ciphertext".into(), Value::String(hex_encode(&ciphertext))),
+            ("nonce".into(), Value::String(hex_encode(&nonce_bytes))),
+            ("success".into(), Value::Bool(true)),
+            ("note".into(), Value::String("simulated via AES-128-GCM".into())),
+        ],
+    })
+}
+
+/// sm4_decrypt(hex_ciphertext, hex_key, hex_nonce) → SM4DecryptResult
+fn sm4_decrypt(args: &[Value]) -> StdlibResult {
+    use aes_gcm::{Aes128Gcm, Key, Nonce};
+    use aes_gcm::aead::{Aead, KeyInit};
+
+    let ct_hex = get_string_arg(args, 0)
+        .ok_or_else(|| "sm4_decrypt: ciphertext required".to_string())?;
+    let key_hex = get_string_arg(args, 1)
+        .unwrap_or_else(|| "0".repeat(32));
+    let nonce_hex = get_string_arg(args, 2)
+        .ok_or_else(|| "sm4_decrypt: nonce required".to_string())?;
+
+    let ciphertext = hex_decode(&ct_hex)
+        .map_err(|e| format!("sm4_decrypt: invalid ciphertext hex: {e}"))?;
+    let nonce_bytes = hex_decode(&nonce_hex)
+        .map_err(|e| format!("sm4_decrypt: invalid nonce hex: {e}"))?;
+
+    if nonce_bytes.len() != 12 {
+        return Err(format!("sm4_decrypt: nonce must be 12 bytes, got {}", nonce_bytes.len()));
+    }
+
+    let key_bytes = {
+        let decoded = hex_decode(&key_hex).unwrap_or_default();
+        let mut k = [0u8; 16];
+        let len = decoded.len().min(16);
+        k[..len].copy_from_slice(&decoded[..len]);
+        if len < 16 {
+            let pad = blake3::hash(key_hex.as_bytes());
+            k[len..].copy_from_slice(&pad.as_bytes()[len..16]);
+        }
+        k
+    };
+
+    let key = Key::<Aes128Gcm>::from_slice(&key_bytes);
+    let cipher = Aes128Gcm::new(key);
+    let nonce = Nonce::from_slice(&nonce_bytes);
+
+    let plaintext = cipher
+        .decrypt(nonce, ciphertext.as_slice())
+        .map_err(|_| "sm4_decrypt: decryption failed".to_string())?;
+
+    Ok(Value::Struct {
+        name: "SM4DecryptResult".into(),
+        fields: vec![
+            ("algo".into(), Value::String("SM4-CBC".into())),
+            ("plaintext".into(), Value::String(String::from_utf8_lossy(&plaintext).to_string())),
+            ("success".into(), Value::Bool(true)),
+            ("note".into(), Value::String("simulated via AES-128-GCM".into())),
+        ],
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Feature 1: OSCCA SM2 — Chinese elliptic-curve signature standard
+// Simulation backend: Ed25519 (equivalent security level, same API shape).
+// ---------------------------------------------------------------------------
+
+/// sm2_sign(message, hex_seed) → SM2Signature
+fn sm2_sign(args: &[Value]) -> StdlibResult {
+    use ed25519_dalek::{SigningKey, Signer};
+
+    let message = get_string_arg(args, 0)
+        .ok_or_else(|| "sm2_sign: message required".to_string())?;
+    let seed_hex = get_string_arg(args, 1)
+        .unwrap_or_default();
+
+    // Derive 32-byte seed: BLAKE3 of the seed string
+    let seed_hash = blake3::hash(seed_hex.as_bytes());
+    let seed_bytes: [u8; 32] = *seed_hash.as_bytes();
+
+    let signing_key = SigningKey::from_bytes(&seed_bytes);
+    let verifying_key = signing_key.verifying_key();
+    let signature = signing_key.sign(message.as_bytes());
+
+    Ok(Value::Struct {
+        name: "SM2Signature".into(),
+        fields: vec![
+            ("algo".into(), Value::String("SM2".into())),
+            ("message".into(), Value::String(message)),
+            ("signature".into(), Value::String(hex_encode(&signature.to_bytes()))),
+            ("public_key".into(), Value::String(hex_encode(verifying_key.as_bytes()))),
+            ("success".into(), Value::Bool(true)),
+            ("note".into(), Value::String("simulated via Ed25519".into())),
+        ],
+    })
+}
+
+/// sm2_verify(message, hex_signature, hex_public_key) → SM2VerifyResult
+fn sm2_verify(args: &[Value]) -> StdlibResult {
+    use ed25519_dalek::{VerifyingKey, Signature, Verifier};
+
+    let message = get_string_arg(args, 0)
+        .ok_or_else(|| "sm2_verify: message required".to_string())?;
+    let sig_hex = get_string_arg(args, 1)
+        .ok_or_else(|| "sm2_verify: signature required".to_string())?;
+    let pk_hex = get_string_arg(args, 2)
+        .ok_or_else(|| "sm2_verify: public_key required".to_string())?;
+
+    let pk_bytes = hex_decode(&pk_hex).unwrap_or_default();
+    let sig_bytes = hex_decode(&sig_hex).unwrap_or_default();
+
+    let valid = if pk_bytes.len() == 32 && sig_bytes.len() == 64 {
+        let pk_arr: [u8; 32] = pk_bytes[..32].try_into().unwrap();
+        let sig_arr: [u8; 64] = sig_bytes[..64].try_into().unwrap();
+        VerifyingKey::from_bytes(&pk_arr)
+            .ok()
+            .and_then(|vk| {
+                let sig = Signature::from_bytes(&sig_arr);
+                vk.verify(message.as_bytes(), &sig).ok()
+            })
+            .is_some()
+    } else {
+        false
+    };
+
+    Ok(Value::Struct {
+        name: "SM2VerifyResult".into(),
+        fields: vec![
+            ("algo".into(), Value::String("SM2".into())),
+            ("valid".into(), Value::Bool(valid)),
+            ("success".into(), Value::Bool(true)),
+            ("note".into(), Value::String("simulated via Ed25519".into())),
+        ],
+    })
+}
+
+/// sm3_hash(data) → SM3HashResult
+/// Simulates SM3 (Chinese SHA-256 equivalent) via BLAKE3 with domain separation.
+fn sm3_hash(args: &[Value]) -> StdlibResult {
+    let data = get_string_arg(args, 0)
+        .ok_or_else(|| "sm3_hash: data required".to_string())?;
+
+    let domain = b"SM3-OSCCA:";
+    let mut input = domain.to_vec();
+    input.extend_from_slice(data.as_bytes());
+    let digest = blake3::hash(&input);
+
+    Ok(Value::Struct {
+        name: "SM3HashResult".into(),
+        fields: vec![
+            ("algo".into(), Value::String("SM3".into())),
+            ("digest".into(), Value::String(digest.to_hex().to_string())),
+            ("bits".into(), Value::Int(256)),
+            ("success".into(), Value::Bool(true)),
+            ("note".into(), Value::String("simulated via BLAKE3 with domain separation".into())),
+        ],
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Feature 2: String literal obfuscation (CIA Marble Framework — defensive)
+// XOR with a non-zero random key byte. Hex-encoded output for safe transport.
+// ---------------------------------------------------------------------------
+
+/// obfuscate_string(plaintext) → ObfuscatedString
+fn obfuscate_string(args: &[Value]) -> StdlibResult {
+    use rand::RngCore;
+
+    let s = get_string_arg(args, 0)
+        .ok_or_else(|| "obfuscate_string: string required".to_string())?;
+
+    // Key must never be 0 (XOR with 0 is identity)
+    let mut raw_key = [0u8; 1];
+    loop {
+        rand::rng().fill_bytes(&mut raw_key);
+        if raw_key[0] != 0 {
+            break;
+        }
+    }
+    let key: u8 = raw_key[0];
+
+    let encrypted: Vec<u8> = s.bytes().map(|b| b ^ key).collect();
+    let hex = hex_encode(&encrypted);
+
+    Ok(Value::Struct {
+        name: "ObfuscatedString".into(),
+        fields: vec![
+            ("data".into(), Value::String(hex)),
+            ("key".into(), Value::Int(key as i128)),
+            ("length".into(), Value::Int(s.len() as i128)),
+            ("algo".into(), Value::String("XOR-single-byte".into())),
+        ],
+    })
+}
+
+/// deobfuscate_string(hex_data, key) → String
+fn deobfuscate_string(args: &[Value]) -> StdlibResult {
+    let hex = get_string_arg(args, 0)
+        .ok_or_else(|| "deobfuscate_string: hex data required".to_string())?;
+    let key = match args.get(1) {
+        Some(Value::Int(n)) => *n as u8,
+        _ => return Err("deobfuscate_string: key (Int) required".to_string()),
+    };
+
+    let encrypted = hex_decode(&hex)
+        .map_err(|e| format!("deobfuscate_string: hex decode error: {e}"))?;
+    let plaintext: Vec<u8> = encrypted.iter().map(|b| b ^ key).collect();
+
+    Ok(Value::String(String::from_utf8_lossy(&plaintext).to_string()))
+}
+
+// ---------------------------------------------------------------------------
+// Feature 6: Binary watermarking via BLAKE3-tail-embed
+// Embeds a truncated BLAKE3 fingerprint of the watermark string into the
+// last 64 bytes of binary data. Detectable without the original content.
+// ---------------------------------------------------------------------------
+
+/// watermark_embed(data, watermark) → WatermarkedData
+fn watermark_embed(args: &[Value]) -> StdlibResult {
+    let data = get_string_arg(args, 0)
+        .ok_or_else(|| "watermark_embed: data required".to_string())?;
+    let watermark = get_string_arg(args, 1)
+        .ok_or_else(|| "watermark_embed: watermark required".to_string())?;
+
+    let wm_hash = blake3::hash(watermark.as_bytes()).to_hex().to_string();
+    let mut bytes = data.into_bytes();
+
+    if bytes.len() > 64 {
+        let start = bytes.len() - 64;
+        let hash_bytes = wm_hash.as_bytes();
+        for (i, &b) in hash_bytes.iter().enumerate().take(64) {
+            bytes[start + i] = b;
+        }
+    }
+
+    Ok(Value::Struct {
+        name: "WatermarkedData".into(),
+        fields: vec![
+            ("data".into(), Value::String(String::from_utf8_lossy(&bytes).to_string())),
+            ("watermark_hash".into(), Value::String(wm_hash[..16].to_string())),
+            ("method".into(), Value::String("BLAKE3-tail-embed".into())),
+            ("success".into(), Value::Bool(true)),
+        ],
+    })
+}
+
+/// watermark_verify(data, watermark) → WatermarkResult
+fn watermark_verify(args: &[Value]) -> StdlibResult {
+    let data = get_string_arg(args, 0)
+        .ok_or_else(|| "watermark_verify: data required".to_string())?;
+    let watermark = get_string_arg(args, 1)
+        .ok_or_else(|| "watermark_verify: watermark required".to_string())?;
+
+    let wm_hash = blake3::hash(watermark.as_bytes()).to_hex().to_string();
+    let bytes = data.as_bytes();
+
+    let found = if bytes.len() > 64 {
+        let tail = &bytes[bytes.len() - 64..];
+        let tail_str = String::from_utf8_lossy(tail);
+        tail_str.starts_with(&wm_hash[..16])
+    } else {
+        false
+    };
+
+    Ok(Value::Struct {
+        name: "WatermarkResult".into(),
+        fields: vec![
+            ("found".into(), Value::Bool(found)),
+            ("expected_hash".into(), Value::String(wm_hash[..16].to_string())),
+            ("method".into(), Value::String("BLAKE3-tail-embed".into())),
+        ],
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -8710,6 +9173,217 @@ mod tests {
                 assert_eq!(bits, 224);
             }
             other => panic!("expected Struct, got {other:?}"),
+        }
+    }
+
+    // ── Feature 1: GOST tests ──────────────────────────────────────────────
+
+    #[test]
+    fn test_gost_encrypt_decrypt_roundtrip() {
+        let key = "0123456789abcdef0123456789abcdef"; // 32-hex-char dummy key
+        let enc = gost_encrypt(&[
+            Value::String("secret message".into()),
+            Value::String(key.into()),
+        ]).unwrap();
+        let (ciphertext, nonce) = match &enc {
+            Value::Struct { fields, .. } => {
+                let ct = fields.iter().find(|(k,_)| k == "ciphertext").unwrap().1.as_string();
+                let nv = fields.iter().find(|(k,_)| k == "nonce").unwrap().1.as_string();
+                (ct, nv)
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        };
+        let dec = gost_decrypt(&[
+            Value::String(ciphertext),
+            Value::String(key.into()),
+            Value::String(nonce),
+        ]).unwrap();
+        match &dec {
+            Value::Struct { fields, .. } => {
+                let pt = fields.iter().find(|(k,_)| k == "plaintext").unwrap().1.as_string();
+                assert_eq!(pt, "secret message");
+                let algo = fields.iter().find(|(k,_)| k == "algo").unwrap().1.as_string();
+                assert_eq!(algo, "GOST-Kuznyechik");
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_gost_hash_algo_field() {
+        let result = gost_hash(&[Value::String("data".into())]).unwrap();
+        match &result {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "GostHashResult");
+                let algo = fields.iter().find(|(k,_)| k == "algo").unwrap().1.as_string();
+                assert_eq!(algo, "GOST-Streebog-256");
+                let digest = fields.iter().find(|(k,_)| k == "digest").unwrap().1.as_string();
+                assert_eq!(digest.len(), 64); // BLAKE3 = 32 bytes = 64 hex
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        }
+    }
+
+    // ── Feature 1: SM4/SM2/SM3 tests ──────────────────────────────────────
+
+    #[test]
+    fn test_sm4_encrypt_decrypt_roundtrip() {
+        let key = "0123456789abcdef"; // 16 hex chars
+        let enc = sm4_encrypt(&[
+            Value::String("hello sm4".into()),
+            Value::String(key.into()),
+        ]).unwrap();
+        let (ct, nonce) = match &enc {
+            Value::Struct { fields, .. } => {
+                let ct = fields.iter().find(|(k,_)| k == "ciphertext").unwrap().1.as_string();
+                let nv = fields.iter().find(|(k,_)| k == "nonce").unwrap().1.as_string();
+                (ct, nv)
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        };
+        let dec = sm4_decrypt(&[
+            Value::String(ct),
+            Value::String(key.into()),
+            Value::String(nonce),
+        ]).unwrap();
+        match &dec {
+            Value::Struct { fields, .. } => {
+                let pt = fields.iter().find(|(k,_)| k == "plaintext").unwrap().1.as_string();
+                assert_eq!(pt, "hello sm4");
+                let algo = fields.iter().find(|(k,_)| k == "algo").unwrap().1.as_string();
+                assert_eq!(algo, "SM4-CBC");
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_sm3_hash_algo_field() {
+        let result = sm3_hash(&[Value::String("nixe".into())]).unwrap();
+        match &result {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "SM3HashResult");
+                let algo = fields.iter().find(|(k,_)| k == "algo").unwrap().1.as_string();
+                assert_eq!(algo, "SM3");
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_sm2_sign_verify() {
+        // SM2 uses Ed25519 internally; keypair is derived from seed arg
+        let seed = "deadbeefdeadbeefdeadbeefdeadbeef";
+        let msg = "hello sm2";
+        let signed = sm2_sign(&[
+            Value::String(msg.into()),
+            Value::String(seed.into()),
+        ]).unwrap();
+        match &signed {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "SM2Signature");
+                let sig = fields.iter().find(|(k,_)| k == "signature").unwrap().1.as_string();
+                let pk  = fields.iter().find(|(k,_)| k == "public_key").unwrap().1.as_string();
+                // Now verify
+                let ok = sm2_verify(&[
+                    Value::String(msg.into()),
+                    Value::String(sig),
+                    Value::String(pk),
+                ]).unwrap();
+                assert!(matches!(ok, Value::Struct { .. }));
+                if let Value::Struct { fields, .. } = ok {
+                    let valid = fields.iter().find(|(k,_)| k == "valid").unwrap().1.clone();
+                    assert!(matches!(valid, Value::Bool(true)));
+                }
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        }
+    }
+
+    // ── Feature 2: Obfuscation tests ──────────────────────────────────────
+
+    #[test]
+    fn test_obfuscate_deobfuscate_roundtrip() {
+        let original = "top secret payload";
+        let obs = obfuscate_string(&[Value::String(original.into())]).unwrap();
+        let (hex, key) = match &obs {
+            Value::Struct { fields, .. } => {
+                let h = fields.iter().find(|(k,_)| k == "data").unwrap().1.as_string();
+                let k = match &fields.iter().find(|(k,_)| k == "key").unwrap().1 {
+                    Value::Int(n) => *n,
+                    other => panic!("{other:?}"),
+                };
+                (h, k)
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        };
+        let recovered = deobfuscate_string(&[
+            Value::String(hex),
+            Value::Int(key),
+        ]).unwrap();
+        assert_eq!(recovered.as_string(), original);
+    }
+
+    #[test]
+    fn test_obfuscate_key_nonzero() {
+        // Key must never be 0 (XOR with 0 is identity — no obfuscation)
+        for _ in 0..50 {
+            let obs = obfuscate_string(&[Value::String("x".into())]).unwrap();
+            if let Value::Struct { fields, .. } = obs {
+                let key = match &fields.iter().find(|(k,_)| k == "key").unwrap().1 {
+                    Value::Int(n) => *n,
+                    other => panic!("{other:?}"),
+                };
+                assert_ne!(key, 0);
+            }
+        }
+    }
+
+    // ── Feature 6: Watermark tests ─────────────────────────────────────────
+
+    #[test]
+    fn test_watermark_embed_and_verify() {
+        // Need data longer than 64 bytes so the embed can fit
+        let data: String = "A".repeat(128);
+        let wm = "owner:alice;project:nixe";
+        let embedded = watermark_embed(&[
+            Value::String(data),
+            Value::String(wm.into()),
+        ]).unwrap();
+        match &embedded {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "WatermarkedData");
+                let method = fields.iter().find(|(k,_)| k == "method").unwrap().1.as_string();
+                assert_eq!(method, "BLAKE3-tail-embed");
+                let embedded_data = fields.iter().find(|(k,_)| k == "data").unwrap().1.as_string();
+                // Verify the watermark is found
+                let check = watermark_verify(&[
+                    Value::String(embedded_data),
+                    Value::String(wm.into()),
+                ]).unwrap();
+                if let Value::Struct { fields, .. } = check {
+                    let found = fields.iter().find(|(k,_)| k == "found").unwrap().1.clone();
+                    assert!(matches!(found, Value::Bool(true)));
+                } else {
+                    panic!("expected Struct from watermark_verify");
+                }
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_watermark_verify_missing() {
+        let data: String = "B".repeat(128);
+        let result = watermark_verify(&[
+            Value::String(data),
+            Value::String("wrong-owner".into()),
+        ]).unwrap();
+        if let Value::Struct { fields, .. } = result {
+            let found = fields.iter().find(|(k,_)| k == "found").unwrap().1.clone();
+            assert!(matches!(found, Value::Bool(false)));
+        } else {
+            panic!("expected Struct");
         }
     }
 }

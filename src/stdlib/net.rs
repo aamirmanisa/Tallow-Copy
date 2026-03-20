@@ -233,6 +233,14 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "close_conn" => Some(net_close_conn(args)),
         "udp_send" => Some(net_udp_send(args)),
         "udp_recv" => Some(net_udp_recv(args)),
+        // ── Feature 4: Network anonymization — Tor and I2P primitives ──
+        // Simulation: returns typed structs with correct shape.
+        // Real Tor: SOCKS5 at 127.0.0.1:9050; real I2P: SAMv3 at 127.0.0.1:7656.
+        "tor_connect"  => Some(tor_connect(args)),
+        "tor_resolve"  => Some(tor_resolve(args)),
+        "tor_new_circuit" => Some(anonymize_tor_new_circuit(args)),
+        "i2p_connect"  => Some(i2p_connect(args)),
+        "i2p_lookup"   => Some(i2p_lookup(args)),
         _ => None,
     }
 }
@@ -2272,6 +2280,142 @@ fn extract_id(object: &Value) -> Result<u64, String> {
 }
 
 // ══════════════════════════════════════════════════════════════════
+// Feature 4: Network Anonymization — Tor and I2P primitives
+// ══════════════════════════════════════════════════════════════════
+//
+// These are simulation implementations. Shape matches the real protocol:
+//   Tor:  SOCKS5 proxy at 127.0.0.1:9050 (requires Tor daemon)
+//   I2P:  SAMv3 bridge at 127.0.0.1:7656 (requires I2P router)
+// The simulated versions return typed structs with correct field names
+// so Nixe programs can be written and tested without running daemons.
+
+/// tor_connect(target_address) → TorCircuit
+///
+/// Establishes a simulated 3-hop Tor circuit to the target.
+/// In production: connect via SOCKS5 at 127.0.0.1:9050.
+fn tor_connect(args: Vec<Value>) -> StdlibResult {
+    let target = match args.first() {
+        Some(v) => v.as_string(),
+        None => return Err("tor_connect: target address required".to_string()),
+    };
+
+    let circuit_id = format!("tor-{}", uuid::Uuid::new_v4());
+
+    Ok(Value::Struct {
+        name: "TorCircuit".into(),
+        fields: vec![
+            ("target".into(), Value::String(target)),
+            ("hops".into(), Value::Int(3)),
+            ("circuit_id".into(), Value::String(circuit_id)),
+            ("status".into(), Value::String("established".into())),
+            ("exit_node".into(), Value::String("simulated-exit".into())),
+            ("guard_node".into(), Value::String("simulated-guard".into())),
+            ("simulated".into(), Value::Bool(true)),
+            ("note".into(), Value::String(
+                "simulated — real Tor requires daemon at 127.0.0.1:9050".into()
+            )),
+        ],
+    })
+}
+
+/// tor_resolve(domain) → TorDnsResult
+///
+/// DNS resolution via Tor exit node (prevents DNS leaks).
+/// In production: uses Tor's RESOLVE SOCKS command.
+fn tor_resolve(args: Vec<Value>) -> StdlibResult {
+    let domain = match args.first() {
+        Some(v) => v.as_string(),
+        None => return Err("tor_resolve: domain required".to_string()),
+    };
+
+    Ok(Value::Struct {
+        name: "TorDnsResult".into(),
+        fields: vec![
+            ("domain".into(), Value::String(domain)),
+            ("resolved_via".into(), Value::String("tor-exit".into())),
+            ("ip".into(), Value::String("198.51.100.1".into())),  // TEST-NET-2 per RFC 5737
+            ("ttl".into(), Value::Int(300)),
+            ("simulated".into(), Value::Bool(true)),
+        ],
+    })
+}
+
+/// tor_new_circuit (anonymization variant) → TorCircuit
+///
+/// Forces creation of a new Tor circuit (new exit node / new IP).
+/// In production: sends NEWNYM signal to Tor control port.
+fn anonymize_tor_new_circuit(args: Vec<Value>) -> StdlibResult {
+    let _old_circuit = args.first(); // optional: old circuit ID to replace
+
+    let circuit_id = format!("tor-{}", uuid::Uuid::new_v4());
+
+    Ok(Value::Struct {
+        name: "TorCircuit".into(),
+        fields: vec![
+            ("circuit_id".into(), Value::String(circuit_id)),
+            ("hops".into(), Value::Int(3)),
+            ("status".into(), Value::String("new".into())),
+            ("exit_node".into(), Value::String("simulated-new-exit".into())),
+            ("simulated".into(), Value::Bool(true)),
+        ],
+    })
+}
+
+/// i2p_connect(destination) → I2PConnection
+///
+/// Opens a simulated I2P connection to a .i2p destination.
+/// In production: uses SAMv3 bridge at 127.0.0.1:7656.
+fn i2p_connect(args: Vec<Value>) -> StdlibResult {
+    let destination = match args.first() {
+        Some(v) => v.as_string(),
+        None => return Err("i2p_connect: destination required".to_string()),
+    };
+
+    let tunnel_id = format!("i2p-{}", uuid::Uuid::new_v4());
+
+    Ok(Value::Struct {
+        name: "I2PConnection".into(),
+        fields: vec![
+            ("destination".into(), Value::String(destination)),
+            ("tunnel_id".into(), Value::String(tunnel_id)),
+            ("hops".into(), Value::Int(3)),
+            ("status".into(), Value::String("established".into())),
+            ("inbound_tunnels".into(), Value::Int(3)),
+            ("outbound_tunnels".into(), Value::Int(3)),
+            ("simulated".into(), Value::Bool(true)),
+            ("note".into(), Value::String(
+                "simulated — real I2P requires router at 127.0.0.1:7656".into()
+            )),
+        ],
+    })
+}
+
+/// i2p_lookup(name) → I2PLookupResult
+///
+/// Resolves an I2P name (e.g., "example.i2p") to a base64 destination.
+fn i2p_lookup(args: Vec<Value>) -> StdlibResult {
+    let name = match args.first() {
+        Some(v) => v.as_string(),
+        None => return Err("i2p_lookup: name required".to_string()),
+    };
+
+    // Deterministic simulated destination: BLAKE3 of name in base64
+    let dest_hash = blake3::hash(name.as_bytes());
+    use base64::Engine;
+    let dest_b64 = base64::engine::general_purpose::STANDARD.encode(dest_hash.as_bytes());
+
+    Ok(Value::Struct {
+        name: "I2PLookupResult".into(),
+        fields: vec![
+            ("name".into(), Value::String(name)),
+            ("destination".into(), Value::String(dest_b64)),
+            ("found".into(), Value::Bool(true)),
+            ("simulated".into(), Value::Bool(true)),
+        ],
+    })
+}
+
+// ══════════════════════════════════════════════════════════════════
 // Tests
 // ══════════════════════════════════════════════════════════════════
 
@@ -3266,5 +3410,67 @@ mod tests {
         assert!(output.contains("obfs4 connected: false"), "missing obfs4 output");
         assert!(output.contains("meek connected: false"), "missing meek output");
         assert!(output.contains("snowflake connected: false"), "missing snowflake output");
+    }
+
+    // ── Feature 4: Tor / I2P anonymization tests ──────────────────────────
+
+    #[test]
+    fn test_tor_connect_returns_circuit() {
+        let result = tor_connect(vec![Value::String("example.onion:80".into())]).unwrap();
+        match &result {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "TorCircuit");
+                let target = fields.iter().find(|(k,_)| k == "target").unwrap().1.as_string();
+                assert_eq!(target, "example.onion:80");
+                let hops = match &fields.iter().find(|(k,_)| k == "hops").unwrap().1 {
+                    Value::Int(n) => *n,
+                    other => panic!("{other:?}"),
+                };
+                assert_eq!(hops, 3);
+                let status = fields.iter().find(|(k,_)| k == "status").unwrap().1.as_string();
+                assert_eq!(status, "established");
+                // Each circuit ID must be unique (UUID v4)
+                let id1 = fields.iter().find(|(k,_)| k == "circuit_id").unwrap().1.as_string();
+                let r2 = tor_connect(vec![Value::String("example.onion:80".into())]).unwrap();
+                let id2 = if let Value::Struct { fields, .. } = r2 {
+                    fields.iter().find(|(k,_)| k == "circuit_id").unwrap().1.as_string()
+                } else { panic!() };
+                assert_ne!(id1, id2, "each tor_connect should produce a unique circuit_id");
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_tor_resolve_returns_result() {
+        let result = tor_resolve(vec![Value::String("example.onion".into())]).unwrap();
+        match &result {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "TorDnsResult");
+                let domain = fields.iter().find(|(k,_)| k == "domain").unwrap().1.as_string();
+                assert_eq!(domain, "example.onion");
+                let via = fields.iter().find(|(k,_)| k == "resolved_via").unwrap().1.as_string();
+                assert_eq!(via, "tor-exit");
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_i2p_connect_returns_connection() {
+        let result = i2p_connect(vec![Value::String("example.i2p".into())]).unwrap();
+        match &result {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "I2PConnection");
+                let hops = match &fields.iter().find(|(k,_)| k == "hops").unwrap().1 {
+                    Value::Int(n) => *n,
+                    other => panic!("{other:?}"),
+                };
+                assert_eq!(hops, 3);
+                let status = fields.iter().find(|(k,_)| k == "status").unwrap().1.as_string();
+                assert_eq!(status, "established");
+            }
+            other => panic!("expected Struct, got {other:?}"),
+        }
     }
 }
