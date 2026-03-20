@@ -53,6 +53,148 @@ fn show_version() {
     print("Target: {nixe_sh_target_triple()}")
 }
 
+// ── Import resolution (Gap 9) ──
+//
+// When an import statement is encountered, read the imported file,
+// lex + parse it, and merge its arena nodes into the current program.
+// This is a simple single-level import (no circular import detection yet).
+
+fn get_base_dir(file_path: String) -> String {
+    // Find the last '/' or '\' and return everything before it
+    var last_sep = -1
+    var i = 0
+    while i < file_path.len {
+        let c = file_path.substring(i, i + 1)
+        if c == "/" || c == "\\" {
+            last_sep = i
+        }
+        i = i + 1
+    }
+    if last_sep >= 0 {
+        return file_path.substring(0, last_sep + 1)
+    }
+    ""
+}
+
+fn resolve_imports(program: Program) -> Program {
+    let base_dir = get_base_dir(program.source_file)
+    var arena = program.arena
+    var imported_count = 0
+
+    // Scan for IK_IMPORT items
+    var i = 0
+    while i < arena.items.len {
+        let item = arena.items[i]
+        if item.kind == IK_IMPORT {
+            let import_path = item.str_val
+            if import_path != "" {
+                // Resolve relative to source file's directory
+                let full_path = base_dir + import_path + ".nx"
+                if let Ok(import_source) = read_file(full_path) {
+                    print("  import: {import_path} ({import_source.len} bytes)")
+                    let import_tokens = lex(import_source, full_path)
+                    let import_result = parse(import_tokens, full_path)
+                    let import_diags = get_parse_diagnostics(import_result)
+                    if !import_diags.has_errors {
+                        // Merge imported arena into current arena
+                        // For simplicity, we merge items (declarations) only.
+                        // The imported program's fn_decls, struct_decls, etc.
+                        // need to be offset-adjusted. This is a simplified
+                        // merge that just adds imported items.
+                        let imp_arena = import_result.program.arena
+                        let fn_offset = arena.fn_decls.len
+                        let struct_offset = arena.struct_decls.len
+                        let enum_offset = arena.enum_decls.len
+                        let impl_offset = arena.impl_decls.len
+                        let const_offset = arena.const_decls.len
+
+                        // Append declaration arrays
+                        var fi = 0
+                        while fi < imp_arena.fn_decls.len {
+                            arena = Arena { ...arena, fn_decls: arena.fn_decls + [imp_arena.fn_decls[fi]] }
+                            fi = fi + 1
+                        }
+                        fi = 0
+                        while fi < imp_arena.struct_decls.len {
+                            arena = Arena { ...arena, struct_decls: arena.struct_decls + [imp_arena.struct_decls[fi]] }
+                            fi = fi + 1
+                        }
+                        fi = 0
+                        while fi < imp_arena.enum_decls.len {
+                            arena = Arena { ...arena, enum_decls: arena.enum_decls + [imp_arena.enum_decls[fi]] }
+                            fi = fi + 1
+                        }
+                        fi = 0
+                        while fi < imp_arena.const_decls.len {
+                            arena = Arena { ...arena, const_decls: arena.const_decls + [imp_arena.const_decls[fi]] }
+                            fi = fi + 1
+                        }
+
+                        // Append items with adjusted indices
+                        var ii = 0
+                        while ii < imp_arena.items.len {
+                            let imp_item = imp_arena.items[ii]
+                            if imp_item.kind == IK_FN {
+                                arena = Arena { ...arena, items: arena.items + [ItemNode { kind: IK_FN, span: imp_item.span, idx: imp_item.idx + fn_offset, str_val: "" }] }
+                            }
+                            if imp_item.kind == IK_STRUCT {
+                                arena = Arena { ...arena, items: arena.items + [ItemNode { kind: IK_STRUCT, span: imp_item.span, idx: imp_item.idx + struct_offset, str_val: "" }] }
+                            }
+                            if imp_item.kind == IK_ENUM {
+                                arena = Arena { ...arena, items: arena.items + [ItemNode { kind: IK_ENUM, span: imp_item.span, idx: imp_item.idx + enum_offset, str_val: "" }] }
+                            }
+                            if imp_item.kind == IK_CONST {
+                                arena = Arena { ...arena, items: arena.items + [ItemNode { kind: IK_CONST, span: imp_item.span, idx: imp_item.idx + const_offset, str_val: "" }] }
+                            }
+                            ii = ii + 1
+                        }
+
+                        // Also merge sub-arrays needed by declarations
+                        fi = 0
+                        while fi < imp_arena.params.len {
+                            arena = Arena { ...arena, params: arena.params + [imp_arena.params[fi]] }
+                            fi = fi + 1
+                        }
+                        fi = 0
+                        while fi < imp_arena.fields.len {
+                            arena = Arena { ...arena, fields: arena.fields + [imp_arena.fields[fi]] }
+                            fi = fi + 1
+                        }
+                        fi = 0
+                        while fi < imp_arena.types.len {
+                            arena = Arena { ...arena, types: arena.types + [imp_arena.types[fi]] }
+                            fi = fi + 1
+                        }
+                        fi = 0
+                        while fi < imp_arena.exprs.len {
+                            arena = Arena { ...arena, exprs: arena.exprs + [imp_arena.exprs[fi]] }
+                            fi = fi + 1
+                        }
+                        fi = 0
+                        while fi < imp_arena.stmts.len {
+                            arena = Arena { ...arena, stmts: arena.stmts + [imp_arena.stmts[fi]] }
+                            fi = fi + 1
+                        }
+                        fi = 0
+                        while fi < imp_arena.variants.len {
+                            arena = Arena { ...arena, variants: arena.variants + [imp_arena.variants[fi]] }
+                            fi = fi + 1
+                        }
+
+                        imported_count = imported_count + 1
+                    }
+                }
+            }
+        }
+        i = i + 1
+    }
+
+    if imported_count > 0 {
+        print("  resolved {imported_count} imports")
+    }
+    Program { ...program, arena: arena }
+}
+
 // ── Compile pipeline: lex -> parse -> typecheck -> codegen ──
 
 fn compile_file(source_file: String, output_file: String, emit_tokens: bool, emit_ast: bool) -> String {
@@ -82,7 +224,7 @@ fn compile_file(source_file: String, output_file: String, emit_tokens: bool, emi
         print("  parsing...")
         let result = parse(tokens, source_file)
         let diags = get_parse_diagnostics(result)
-        let program = result.program
+        var program = result.program
 
         if diags.has_errors {
             print("")
@@ -91,6 +233,9 @@ fn compile_file(source_file: String, output_file: String, emit_tokens: bool, emi
             print("nixe-sh: parse failed with errors")
             return ""
         }
+
+        // -- Resolve Imports (Gap 9) --
+        program = resolve_imports(program)
 
         print_ast_summary(program)
 

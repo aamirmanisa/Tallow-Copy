@@ -1426,7 +1426,7 @@ fn parse_if_expr(s: PS) -> PS {
                 else_id = st.arena.else_branches.len - 1
             }
         }
-        return ps_add_expr(st, ExprNode { kind: EK_IF_LET, span: sp, int_val: 0, float_val: 0.0, str_val: "", left: scrutinee, right: then_start, extra: else_id, children_start: then_start, children_count: then_count })
+        return ps_add_expr(st, ExprNode { kind: EK_IF_LET, span: sp, int_val: pat, float_val: 0.0, str_val: "", left: scrutinee, right: then_start, extra: else_id, children_start: then_start, children_count: then_count })
     }
 
     st = parse_expr(st)

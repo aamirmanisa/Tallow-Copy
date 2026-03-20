@@ -227,6 +227,47 @@ fn is_stmt_owned(arena: Arena, stmt_idx: i32, body_start: i32, body_count: i32) 
                     }
                 }
             }
+            // Check if-expression, if-let, and match bodies (stmts stored inline)
+            if s.kind == SK_EXPR && s.left >= 0 && s.left < arena.exprs.len {
+                let e = arena.exprs[s.left]
+                if e.kind == EK_IF || e.kind == EK_IF_LET {
+                    // Then body
+                    if e.children_count > 0 {
+                        if stmt_idx >= e.children_start && stmt_idx < e.children_start + e.children_count {
+                            return true
+                        }
+                    }
+                    // Else body
+                    if e.extra >= 0 && e.extra < arena.else_branches.len {
+                        let eb = arena.else_branches[e.extra]
+                        if eb.kind == EB_BLOCK {
+                            if stmt_idx >= eb.target && stmt_idx < eb.target + eb.count {
+                                return true
+                            }
+                        }
+                    }
+                }
+                // Match expression: arm bodies may contain stmts
+                if e.kind == EK_MATCH {
+                    var mi = 0
+                    while mi < e.children_count {
+                        let arm_idx = e.children_start + mi
+                        if arm_idx < arena.match_arms.len {
+                            let arm = arena.match_arms[arm_idx]
+                            if arm.body >= 0 && arm.body < arena.exprs.len {
+                                let body_expr = arena.exprs[arm.body]
+                                if body_expr.kind == EK_BLOCK && body_expr.children_count > 0 {
+                                    // EK_BLOCK children_start/count are raw stmt indices
+                                    if stmt_idx >= body_expr.children_start && stmt_idx < body_expr.children_start + body_expr.children_count {
+                                        return true
+                                    }
+                                }
+                            }
+                        }
+                        mi = mi + 1
+                    }
+                }
+            }
         }
         i = i + 1
     }
@@ -406,6 +447,29 @@ fn collect_declarations(ts: TypeState) -> TypeState {
             let saved_scope = s.current_scope
             s = TypeState { ...s, current_scope: 0 }
             s = ts_define_var(s, ed.name, ed.name, false, QUAL_NONE)
+            // Register each variant as a function signature for constructor calls
+            var vi = 0
+            while vi < ed.variants_count {
+                let v = s.arena.variants[ed.variants_start + vi]
+                if v.fields_count > 0 {
+                    // Variant with fields: register as function returning the enum type
+                    var vpnames: []String = []
+                    var vptypes: []String = []
+                    var fi = 0
+                    while fi < v.fields_count {
+                        let field = s.arena.fields[v.fields_start + fi]
+                        let ft = resolve_type_name(s, field.type_idx)
+                        vpnames = vpnames + [field.name]
+                        vptypes = vptypes + [ft]
+                        fi = fi + 1
+                    }
+                    s = ts_add_fn_sig(s, FnSig { name: v.name, param_names: vpnames, param_types: vptypes, return_type: ed.name })
+                } else {
+                    // Unit variant: register as variable
+                    s = ts_define_var(s, v.name, ed.name, false, QUAL_NONE)
+                }
+                vi = vi + 1
+            }
             s = TypeState { ...s, current_scope: saved_scope }
         }
 
@@ -598,7 +662,29 @@ fn infer_expr_type(ts: TypeState, expr_idx: i32) -> InferResult {
                 let expected = sig.param_names.len
                 s = ts_error(s, "E0520", "function {fn_name} expects {expected} arguments, got {arg_count}", expr.span.start, 0)
             }
-            return InferResult { ts: s, result: sig.return_type }
+            // Gap 12: Generic type inference — if the return type is a type parameter
+            // and we can infer it from the first argument, substitute it.
+            var ret_type = sig.return_type
+            if ret_type == "T" || ret_type == "T?" {
+                // Infer T from first argument type
+                if arg_count > 0 && sig.param_types.len > 0 {
+                    let first_param_type = sig.param_types[0]
+                    let first_arg_idx = s.arena.children[expr.children_start]
+                    let first_arg_r = infer_expr_type(s, first_arg_idx)
+                    s = first_arg_r.ts
+                    var inferred_t = first_arg_r.result
+                    // If param is []T and arg is []X, infer T=X
+                    if first_param_type == "[]T" && inferred_t.starts_with("[]") {
+                        inferred_t = inferred_t.substring(2, inferred_t.len)
+                    }
+                    if ret_type == "T?" {
+                        ret_type = "{inferred_t}?"
+                    } else {
+                        ret_type = inferred_t
+                    }
+                }
+            }
+            return InferResult { ts: s, result: ret_type }
         }
         return InferResult { ts: s, result: "unknown" }
     }
@@ -726,8 +812,11 @@ fn infer_expr_type(ts: TypeState, expr_idx: i32) -> InferResult {
         s = ts_push_scope(s)
         var bi = 0
         while bi < expr.children_count {
-            let stmt_idx = s.arena.children[expr.children_start + bi]
-            s = check_stmt(s, stmt_idx)
+            // EK_BLOCK's children_start/count are raw stmt indices
+            let stmt_idx = expr.children_start + bi
+            if stmt_idx < s.arena.stmts.len {
+                s = check_stmt(s, stmt_idx)
+            }
             bi = bi + 1
         }
         s = ts_pop_scope(s)
@@ -819,7 +908,12 @@ fn infer_expr_type(ts: TypeState, expr_idx: i32) -> InferResult {
     // -- Try (?) expression --
     if expr.kind == EK_TRY {
         let inner_r = infer_expr_type(ts, expr.left)
-        return InferResult { ts: inner_r.ts, result: inner_r.result }
+        // The ? operator unwraps a Result: if inner is Result, return the Ok payload type.
+        // Since we don't track full generic types yet, approximate:
+        // If the inner type is "Result" or an enum name, return "unknown" (the unwrapped value).
+        var unwrapped = inner_r.result
+        if unwrapped == "Result" { unwrapped = "unknown" }
+        return InferResult { ts: inner_r.ts, result: unwrapped }
     }
 
     // -- Await expression --
@@ -892,7 +986,64 @@ fn infer_expr_type(ts: TypeState, expr_idx: i32) -> InferResult {
 
     // -- If-let --
     if expr.kind == EK_IF_LET {
-        return InferResult { ts: ts, result: "unknown" }
+        var s = ts
+        // Evaluate scrutinee
+        let scr_r = infer_expr_type(s, expr.left)
+        s = scr_r.ts
+        // Push scope for then-block and define pattern bindings
+        s = ts_push_scope(s)
+        let pat_idx = expr.int_val
+        if pat_idx >= 0 && pat_idx < s.arena.patterns.len {
+            let pat = s.arena.patterns[pat_idx]
+            if pat.kind == PK_VARIANT && pat.children_count > 0 {
+                var pi = 0
+                while pi < pat.children_count {
+                    let ch_idx = pat.children_start + pi
+                    if ch_idx < s.arena.children.len {
+                        let sub_pat_idx = s.arena.children[ch_idx]
+                        if sub_pat_idx >= 0 && sub_pat_idx < s.arena.patterns.len {
+                            let sub_pat = s.arena.patterns[sub_pat_idx]
+                            if sub_pat.kind == PK_IDENT {
+                                s = ts_define_var(s, sub_pat.str_val, "unknown", false, QUAL_NONE)
+                            }
+                        }
+                    }
+                    pi = pi + 1
+                }
+            }
+            if pat.kind == PK_IDENT {
+                s = ts_define_var(s, pat.str_val, "unknown", false, QUAL_NONE)
+            }
+        }
+        // Check then body stmts
+        var bi = 0
+        while bi < expr.children_count {
+            let stmt_idx = expr.children_start + bi
+            if stmt_idx < s.arena.stmts.len {
+                if !is_stmt_owned(s.arena, stmt_idx, expr.children_start, expr.children_count) {
+                    s = check_stmt(s, stmt_idx)
+                }
+            }
+            bi = bi + 1
+        }
+        s = ts_pop_scope(s)
+        // Check else branch if present
+        if expr.extra >= 0 && expr.extra < s.arena.else_branches.len {
+            let eb = s.arena.else_branches[expr.extra]
+            if eb.kind == EB_BLOCK {
+                s = ts_push_scope(s)
+                var ei = 0
+                while ei < eb.count {
+                    let stmt_idx = eb.target + ei
+                    if stmt_idx < s.arena.stmts.len {
+                        s = check_stmt(s, stmt_idx)
+                    }
+                    ei = ei + 1
+                }
+                s = ts_pop_scope(s)
+            }
+        }
+        return InferResult { ts: s, result: "unknown" }
     }
 
     // Fallback
@@ -1198,6 +1349,13 @@ fn check_all_functions(ts: TypeState) -> TypeState {
 
         if item.kind == IK_IMPL {
             let impl_decl = s.arena.impl_decls[item.idx]
+
+            // Gap 12 (traits): If this impl has a trait_name, verify all
+            // required trait methods are implemented
+            if impl_decl.trait_name != "" {
+                s = check_trait_impl(s, impl_decl)
+            }
+
             var mi = 0
             while mi < impl_decl.methods_count {
                 let method_idx = impl_decl.methods_start + mi
@@ -1207,6 +1365,59 @@ fn check_all_functions(ts: TypeState) -> TypeState {
         }
 
         i = i + 1
+    }
+    s
+}
+
+// ======================================================================
+//  Trait implementation checking
+// ======================================================================
+
+fn check_trait_impl(ts: TypeState, impl_decl: ImplDeclNode) -> TypeState {
+    var s = ts
+    let trait_name = impl_decl.trait_name
+    let target_name = impl_decl.target_name
+
+    // Find the trait declaration
+    var ti = 0
+    while ti < s.arena.items.len {
+        let item = s.arena.items[ti]
+        if item.kind == IK_TRAIT {
+            let td = s.arena.trait_decls[item.idx]
+            if td.name == trait_name {
+                // Check that each required trait method is present in the impl
+                var mi = 0
+                while mi < td.methods_count {
+                    let tm = s.arena.trait_methods[td.methods_start + mi]
+                    if !tm.has_default {
+                        // This method must be in the impl
+                        var found = false
+                        var ii = 0
+                        while ii < impl_decl.methods_count {
+                            let impl_fd = s.arena.fn_decls[impl_decl.methods_start + ii]
+                            if impl_fd.name == tm.name {
+                                found = true
+                                // Verify param count matches (excluding self)
+                                let expected_params = tm.params_count
+                                let actual_params = impl_fd.params_count
+                                if expected_params != actual_params {
+                                    let mname = tm.name
+                                    s = ts_error(s, "E0560", "trait method '{mname}' in impl {target_name}: expected {expected_params} params, got {actual_params}", impl_decl.span.start, 0)
+                                }
+                            }
+                            ii = ii + 1
+                        }
+                        if !found {
+                            let mname = tm.name
+                            s = ts_error(s, "E0561", "missing trait method '{mname}' in impl {trait_name} for {target_name}", impl_decl.span.start, 0)
+                        }
+                    }
+                    mi = mi + 1
+                }
+                return s
+            }
+        }
+        ti = ti + 1
     }
     s
 }

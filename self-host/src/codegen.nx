@@ -340,7 +340,9 @@ fn nixe_type_to_llvm(type_name: String) -> String {
     if type_name == "String" { return "ptr" }
     if type_name == ""       { return "void" }
     if type_name == "()"     { return "void" }
-    "i64"  // default: treat unknown types as i64
+    // Note: enum/struct types with payloads resolved in resolve_return_type
+    // which has access to CodegenState. This default catches simple enums.
+    "i64"
 }
 
 fn resolve_return_type(cg: CodegenState, type_idx: i32) -> String {
@@ -348,6 +350,11 @@ fn resolve_return_type(cg: CodegenState, type_idx: i32) -> String {
     if type_idx >= cg.arena.types.len { return "i64" }
     let tnode = cg.arena.types[type_idx]
     if tnode.kind == TEK_NAMED {
+        // Check if the type is an enum with data variants -> return ptr
+        let ei = cg_lookup_enum(cg, tnode.str_val)
+        if ei.enum_name != "" && ei.max_payload > 0 {
+            return "ptr"
+        }
         return nixe_type_to_llvm(tnode.str_val)
     }
     "i64"
@@ -363,7 +370,21 @@ fn resolve_type_name_cg(cg: CodegenState, type_idx: i32) -> String {
     if tnode.kind == TEK_SLICE {
         return "slice"
     }
+    if tnode.kind == TEK_GENERIC {
+        // Generic type like Result<i64> - return base name
+        return tnode.str_val
+    }
     "unknown"
+}
+
+// Enhanced type mapping that knows about enums
+fn nixe_type_to_llvm_cg(cg: CodegenState, type_name: String) -> String {
+    // Check if type_name is an enum with data variants
+    let ei = cg_lookup_enum(cg, type_name)
+    if ei.enum_name != "" && ei.max_payload > 0 {
+        return "ptr"
+    }
+    nixe_type_to_llvm(type_name)
 }
 
 // ======================================================================
@@ -409,7 +430,7 @@ fn collect_fn_signatures(cg: CodegenState) -> CodegenState {
             while pi < fd.params_count {
                 let param = s.arena.params[fd.params_start + pi]
                 let pt = resolve_type_name_cg(s, param.type_idx)
-                let llvm_t = nixe_type_to_llvm(pt)
+                let llvm_t = nixe_type_to_llvm_cg(s, pt)
                 param_types = param_types + [llvm_t]
                 pi = pi + 1
             }
@@ -519,6 +540,7 @@ fn emit_header(cg: CodegenState) -> CodegenState {
     s = cg_emit_global(s, "declare i32 @strncmp(ptr, ptr, i64)")
     s = cg_emit_global(s, "declare i32 @toupper(i32)")
     s = cg_emit_global(s, "declare i32 @tolower(i32)")
+    s = cg_emit_global(s, "declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)")
     s = cg_emit_global(s, "")
     s
 }
@@ -599,6 +621,24 @@ fn emit_expr(cg: CodegenState, expr_idx: i32) -> EmitResult {
             let cg3 = cg_emit(cg2, reg + " = load " + vi.var_type + ", ptr " + vi.reg)
             return EmitResult { cg: cg3, reg: reg, reg_type: vi.var_type }
         }
+        // Check if this is an enum variant name
+        let disc = cg_variant_discriminant(cg, expr.str_val)
+        if disc >= 0 {
+            let max_p = cg_variant_max_payload(cg, expr.str_val)
+            if max_p == 0 {
+                // Unit variant: just the discriminant
+                return EmitResult { cg: cg, reg: to_string(disc), reg_type: "i64" }
+            }
+            // Data variant without args: allocate tagged union with zero payload
+            let struct_size = (1 + max_p) * 8
+            var s = cg
+            let (s2, ptr_reg) = cg_next_reg(s)
+            s = cg_emit(s2, ptr_reg + " = call ptr @malloc(i64 " + to_string(struct_size) + ")")
+            let (s3, disc_gep) = cg_next_reg(s)
+            s = cg_emit(s3, disc_gep + " = getelementptr i64, ptr " + ptr_reg + ", i64 0")
+            s = cg_emit(s, "store i64 " + to_string(disc) + ", ptr " + disc_gep)
+            return EmitResult { cg: s, reg: ptr_reg, reg_type: "ptr" }
+        }
         // Could be a constant or function name -- return 0 as fallback
         return EmitResult { cg: cg, reg: "0", reg_type: "i64" }
     }
@@ -621,6 +661,16 @@ fn emit_expr(cg: CodegenState, expr_idx: i32) -> EmitResult {
     // -- If expression --
     if expr.kind == EK_IF {
         return emit_if_expr(cg, expr)
+    }
+
+    // -- If-let expression (Gap 7) --
+    if expr.kind == EK_IF_LET {
+        return emit_if_let_expr(cg, expr)
+    }
+
+    // -- Try (?) expression (Gap 8) --
+    if expr.kind == EK_TRY {
+        return emit_try_expr(cg, expr)
     }
 
     // -- Block expression --
@@ -1373,10 +1423,24 @@ fn emit_block_expr(cg: CodegenState, expr: ExprNode) -> EmitResult {
     var last_type = "i64"
     var bi = 0
     while bi < expr.children_count {
-        let child_idx = s.arena.children[expr.children_start + bi]
-        // Block children can be either statements or expressions
-        // In the arena, block children point to stmts
-        s = emit_stmt(s, child_idx)
+        // EK_BLOCK's children_start/count are raw stmt indices (not children[] array)
+        let stmt_idx = expr.children_start + bi
+        if stmt_idx < s.arena.stmts.len {
+            // Check if this is the last stmt and it's an expression (implicit return of block)
+            if bi == expr.children_count - 1 {
+                let stmt = s.arena.stmts[stmt_idx]
+                if stmt.kind == SK_EXPR {
+                    let r = emit_expr(s, stmt.left)
+                    s = r.cg
+                    last_reg = r.reg
+                    last_type = r.reg_type
+                } else {
+                    s = emit_stmt(s, stmt_idx)
+                }
+            } else {
+                s = emit_stmt(s, stmt_idx)
+            }
+        }
         bi = bi + 1
     }
     EmitResult { cg: s, reg: last_reg, reg_type: last_type }
@@ -1697,7 +1761,8 @@ fn emit_int_match(cg: CodegenState, subj_reg: String, subj_type: String, expr: E
 
         // Bind subject value to ident pattern variable
         if pat.kind == PK_IDENT && !cg_is_variant_name(s, pat.str_val) && pat.str_val != "_" {
-            let alloca_name = "%" + pat.str_val + ".addr"
+            let alloca_name = "%" + pat.str_val + "." + to_string(s.reg_count) + ".addr"
+            s = CodegenState { ...s, reg_count: s.reg_count + 1 }
             s = cg_emit(s, alloca_name + " = alloca i64")
             s = cg_emit(s, "store i64 " + switch_reg + ", ptr " + alloca_name)
             s = cg_add_var(s, pat.str_val, alloca_name, "i64")
@@ -1815,7 +1880,8 @@ fn emit_string_match_expr(cg: CodegenState, subj_reg: String, expr: ExprNode) ->
             had_default = true
             // Bind ident
             if pat.kind == PK_IDENT && pat.str_val != "_" {
-                let alloca_name = "%" + pat.str_val + ".addr"
+                let alloca_name = "%" + pat.str_val + "." + to_string(s.reg_count) + ".addr"
+                s = CodegenState { ...s, reg_count: s.reg_count + 1 }
                 s = cg_emit(s, alloca_name + " = alloca ptr")
                 s = cg_emit(s, "store ptr " + subj_reg + ", ptr " + alloca_name)
                 s = cg_add_var(s, pat.str_val, alloca_name, "ptr")
@@ -1972,7 +2038,9 @@ fn emit_enum_match(cg: CodegenState, subj_reg: String, subj_type: String, expr: 
                     s = cg_emit(s7, pay_gep + " = getelementptr i64, ptr " + subj_reg + ", i64 " + to_string(fi + 1))
                     let (s8, pay_val) = cg_next_reg(s)
                     s = cg_emit(s8, pay_val + " = load i64, ptr " + pay_gep)
-                    let alloca_name = "%" + child_pat.str_val + ".addr"
+                    // Use reg counter to make alloca unique (avoid duplicate names)
+                    let alloca_name = "%" + child_pat.str_val + "." + to_string(s.reg_count) + ".addr"
+                    s = CodegenState { ...s, reg_count: s.reg_count + 1 }
                     s = cg_emit(s, alloca_name + " = alloca i64")
                     s = cg_emit(s, "store i64 " + pay_val + ", ptr " + alloca_name)
                     s = cg_add_var(s, child_pat.str_val, alloca_name, "i64")
@@ -1983,7 +2051,8 @@ fn emit_enum_match(cg: CodegenState, subj_reg: String, subj_type: String, expr: 
 
         // Bind ident to discriminant for non-variant ident patterns
         if pat.kind == PK_IDENT && !cg_is_variant_name(s, pat.str_val) && pat.str_val != "_" {
-            let alloca_name = "%" + pat.str_val + ".addr"
+            let alloca_name = "%" + pat.str_val + "." + to_string(s.reg_count) + ".addr"
+            s = CodegenState { ...s, reg_count: s.reg_count + 1 }
             s = cg_emit(s, alloca_name + " = alloca i64")
             s = cg_emit(s, "store i64 " + disc_reg + ", ptr " + alloca_name)
             s = cg_add_var(s, pat.str_val, alloca_name, "i64")
@@ -3056,6 +3125,335 @@ fn emit_array_filter(cg: CodegenState, arr_reg: String, expr: ExprNode) -> EmitR
 }
 
 // ======================================================================
+//  If-Let expression emission (Gap 7)
+// ======================================================================
+//
+// if let Ok(x) = result { use(x) } else { ... }
+//
+// EK_IF_LET layout:
+//   int_val = pattern index (into patterns[])
+//   left    = scrutinee expression index
+//   extra   = else branch index (-1 if none)
+//   children_start/count = then body stmts
+
+fn emit_if_let_expr(cg: CodegenState, expr: ExprNode) -> EmitResult {
+    var s = cg
+    let pat_idx = expr.int_val
+    let scrutinee_idx = expr.left
+
+    // Emit the scrutinee expression
+    let subj_r = emit_expr(s, scrutinee_idx)
+    s = subj_r.cg
+
+    // Generate labels
+    let (s2, then_label) = cg_next_label(s, "iflet.then")
+    s = s2
+    let (s3, else_label) = cg_next_label(s, "iflet.else")
+    s = s3
+    let (s4, end_label) = cg_next_label(s, "iflet.end")
+    s = s4
+
+    // Get the pattern to determine which variant we're matching
+    var target_disc: i64 = 0
+    var has_payload_binding = false
+    var payload_bind_name = ""
+
+    if pat_idx >= 0 && pat_idx < s.arena.patterns.len {
+        let pat = s.arena.patterns[pat_idx]
+        if pat.kind == PK_VARIANT {
+            // Variant pattern like Ok(x) or Err(e)
+            let disc = cg_variant_discriminant(s, pat.str_val)
+            if disc >= 0 {
+                target_disc = disc
+            }
+            // Check for payload bindings
+            if pat.children_count > 0 {
+                let child_pat_idx = s.arena.children[pat.children_start]
+                if child_pat_idx >= 0 && child_pat_idx < s.arena.patterns.len {
+                    let child_pat = s.arena.patterns[child_pat_idx]
+                    if child_pat.kind == PK_IDENT && child_pat.str_val != "_" {
+                        has_payload_binding = true
+                        payload_bind_name = child_pat.str_val
+                    }
+                }
+            }
+        }
+        if pat.kind == PK_IDENT && cg_is_variant_name(s, pat.str_val) {
+            let disc = cg_variant_discriminant(s, pat.str_val)
+            if disc >= 0 {
+                target_disc = disc
+            }
+        }
+    }
+
+    // Check discriminant: load from tagged union (offset 0)
+    if subj_r.reg_type == "ptr" {
+        // Tagged union: load disc from ptr[0]
+        let (s5, disc_gep) = cg_next_reg(s)
+        s = cg_emit(s5, disc_gep + " = getelementptr i64, ptr " + subj_r.reg + ", i64 0")
+        let (s6, disc_reg) = cg_next_reg(s)
+        s = cg_emit(s6, disc_reg + " = load i64, ptr " + disc_gep)
+        let (s7, is_match) = cg_next_reg(s)
+        s = cg_emit(s7, is_match + " = icmp eq i64 " + disc_reg + ", " + to_string(target_disc))
+        s = cg_emit(s, "br i1 " + is_match + ", label %" + then_label + ", label %" + else_label)
+
+        // Then block: extract payload and bind it
+        s = cg_emit_raw(s, then_label + ":")
+        if has_payload_binding {
+            let (s8, pay_gep) = cg_next_reg(s)
+            s = cg_emit(s8, pay_gep + " = getelementptr i64, ptr " + subj_r.reg + ", i64 1")
+            let (s9, pay_val) = cg_next_reg(s)
+            s = cg_emit(s9, pay_val + " = load i64, ptr " + pay_gep)
+            let alloca_name = "%" + payload_bind_name + "." + to_string(s.reg_count) + ".addr"
+            s = CodegenState { ...s, reg_count: s.reg_count + 1 }
+            s = cg_emit(s, alloca_name + " = alloca i64")
+            s = cg_emit(s, "store i64 " + pay_val + ", ptr " + alloca_name)
+            s = cg_add_var(s, payload_bind_name, alloca_name, "i64")
+        }
+    } else {
+        // Non-pointer subject: compare directly
+        let (s5b, is_match) = cg_next_reg(s)
+        s = cg_emit(s5b, is_match + " = icmp eq i64 " + subj_r.reg + ", " + to_string(target_disc))
+        s = cg_emit(s, "br i1 " + is_match + ", label %" + then_label + ", label %" + else_label)
+
+        s = cg_emit_raw(s, then_label + ":")
+    }
+
+    // Emit then body stmts
+    var ti = 0
+    while ti < expr.children_count {
+        let stmt_idx = expr.children_start + ti
+        if stmt_idx < s.arena.stmts.len {
+            if !is_stmt_owned_by_expr(s.arena, stmt_idx, expr.children_start, expr.children_count) {
+                s = emit_stmt(s, stmt_idx)
+            }
+        }
+        ti = ti + 1
+    }
+    s = cg_emit(s, "br label %" + end_label)
+
+    // Else block
+    s = cg_emit_raw(s, else_label + ":")
+    if expr.extra >= 0 && expr.extra < s.arena.else_branches.len {
+        let eb = s.arena.else_branches[expr.extra]
+        if eb.kind == EB_BLOCK {
+            var bi = 0
+            while bi < eb.count {
+                let stmt_idx = eb.target + bi
+                if stmt_idx < s.arena.stmts.len {
+                    if !is_stmt_owned_by_expr(s.arena, stmt_idx, eb.target, eb.count) {
+                        s = emit_stmt(s, stmt_idx)
+                    }
+                }
+                bi = bi + 1
+            }
+        } else if eb.kind == EB_ELSE_IF {
+            let else_if_r = emit_expr(s, eb.target)
+            s = else_if_r.cg
+        }
+    }
+    s = cg_emit(s, "br label %" + end_label)
+
+    // Merge
+    s = cg_emit_raw(s, end_label + ":")
+    EmitResult { cg: s, reg: "0", reg_type: "i64" }
+}
+
+// ======================================================================
+//  While-let statement emission (Gap 7)
+// ======================================================================
+//
+// while let Ok(x) = expr { body }
+//
+// SK_WHILE_LET layout:
+//   left  = scrutinee expr
+//   extra = pattern index
+//   children_start/count = body stmts
+
+fn emit_while_let_stmt(cg: CodegenState, stmt: StmtNode) -> CodegenState {
+    var s = cg
+    let pat_idx = stmt.extra
+
+    let (s2, cond_label) = cg_next_label(s, "whilelet.cond")
+    s = s2
+    let (s3, body_label) = cg_next_label(s, "whilelet.body")
+    s = s3
+    let (s4, end_label) = cg_next_label(s, "whilelet.end")
+    s = s4
+
+    s = cg_emit(s, "br label %" + cond_label)
+    s = cg_emit_raw(s, cond_label + ":")
+
+    // Emit the scrutinee expression
+    let subj_r = emit_expr(s, stmt.left)
+    s = subj_r.cg
+
+    // Determine target discriminant from pattern
+    var target_disc: i64 = 0
+    var has_payload_binding = false
+    var payload_bind_name = ""
+
+    if pat_idx >= 0 && pat_idx < s.arena.patterns.len {
+        let pat = s.arena.patterns[pat_idx]
+        if pat.kind == PK_VARIANT {
+            let disc = cg_variant_discriminant(s, pat.str_val)
+            if disc >= 0 { target_disc = disc }
+            if pat.children_count > 0 {
+                let child_pat_idx = s.arena.children[pat.children_start]
+                if child_pat_idx >= 0 && child_pat_idx < s.arena.patterns.len {
+                    let child_pat = s.arena.patterns[child_pat_idx]
+                    if child_pat.kind == PK_IDENT && child_pat.str_val != "_" {
+                        has_payload_binding = true
+                        payload_bind_name = child_pat.str_val
+                    }
+                }
+            }
+        }
+        if pat.kind == PK_IDENT && cg_is_variant_name(s, pat.str_val) {
+            let disc = cg_variant_discriminant(s, pat.str_val)
+            if disc >= 0 { target_disc = disc }
+        }
+    }
+
+    // Check discriminant
+    if subj_r.reg_type == "ptr" {
+        let (s5, disc_gep) = cg_next_reg(s)
+        s = cg_emit(s5, disc_gep + " = getelementptr i64, ptr " + subj_r.reg + ", i64 0")
+        let (s6, disc_reg) = cg_next_reg(s)
+        s = cg_emit(s6, disc_reg + " = load i64, ptr " + disc_gep)
+        let (s7, is_match) = cg_next_reg(s)
+        s = cg_emit(s7, is_match + " = icmp eq i64 " + disc_reg + ", " + to_string(target_disc))
+        s = cg_emit(s, "br i1 " + is_match + ", label %" + body_label + ", label %" + end_label)
+
+        // Body: bind payload
+        s = cg_emit_raw(s, body_label + ":")
+        if has_payload_binding {
+            let (s8, pay_gep) = cg_next_reg(s)
+            s = cg_emit(s8, pay_gep + " = getelementptr i64, ptr " + subj_r.reg + ", i64 1")
+            let (s9, pay_val) = cg_next_reg(s)
+            s = cg_emit(s9, pay_val + " = load i64, ptr " + pay_gep)
+            let alloca_name = "%" + payload_bind_name + "." + to_string(s.reg_count) + ".addr"
+            s = CodegenState { ...s, reg_count: s.reg_count + 1 }
+            s = cg_emit(s, alloca_name + " = alloca i64")
+            s = cg_emit(s, "store i64 " + pay_val + ", ptr " + alloca_name)
+            s = cg_add_var(s, payload_bind_name, alloca_name, "i64")
+        }
+    } else {
+        let (s5b, is_match) = cg_next_reg(s)
+        s = cg_emit(s5b, is_match + " = icmp eq i64 " + subj_r.reg + ", " + to_string(target_disc))
+        s = cg_emit(s, "br i1 " + is_match + ", label %" + body_label + ", label %" + end_label)
+        s = cg_emit_raw(s, body_label + ":")
+    }
+
+    s = cg_push_loop(s, cond_label, end_label)
+
+    // Emit body stmts
+    var bi = 0
+    while bi < stmt.children_count {
+        let body_idx = stmt.children_start + bi
+        if body_idx < s.arena.stmts.len {
+            if !is_stmt_owned_by_expr(s.arena, body_idx, stmt.children_start, stmt.children_count) {
+                s = emit_stmt(s, body_idx)
+            }
+        }
+        bi = bi + 1
+    }
+
+    s = cg_pop_loop(s)
+    s = cg_emit(s, "br label %" + cond_label)
+
+    // End
+    s = cg_emit_raw(s, end_label + ":")
+    s
+}
+
+// ======================================================================
+//  Try (?) expression emission (Gap 8)
+// ======================================================================
+//
+// expr? evaluates the inner expression (which returns a Result / tagged union).
+// If it's Ok (disc=0), extract payload and continue.
+// If it's Err (disc=1), early-return from the current function with the Err.
+
+fn emit_try_expr(cg: CodegenState, expr: ExprNode) -> EmitResult {
+    var s = cg
+
+    // Emit the inner expression
+    let inner_r = emit_expr(s, expr.left)
+    s = inner_r.cg
+
+    // Generate labels
+    let (s2, ok_label) = cg_next_label(s, "try.ok")
+    s = s2
+    let (s3, err_label) = cg_next_label(s, "try.err")
+    s = s3
+    let (s4, cont_label) = cg_next_label(s, "try.continue")
+    s = s4
+
+    if inner_r.reg_type == "ptr" {
+        // Tagged union: load discriminant from [0]
+        let (s5, disc_gep) = cg_next_reg(s)
+        s = cg_emit(s5, disc_gep + " = getelementptr i64, ptr " + inner_r.reg + ", i64 0")
+        let (s6, disc_reg) = cg_next_reg(s)
+        s = cg_emit(s6, disc_reg + " = load i64, ptr " + disc_gep)
+        let (s7, is_err) = cg_next_reg(s)
+        s = cg_emit(s7, is_err + " = icmp eq i64 " + disc_reg + ", 1")
+        s = cg_emit(s, "br i1 " + is_err + ", label %" + err_label + ", label %" + ok_label)
+
+        // Err path: early return the entire Result (propagate)
+        s = cg_emit_raw(s, err_label + ":")
+        s = cg_emit(s, "ret ptr " + inner_r.reg)
+
+        // Ok path: extract payload from [1]
+        s = cg_emit_raw(s, ok_label + ":")
+        let (s8, pay_gep) = cg_next_reg(s)
+        s = cg_emit(s8, pay_gep + " = getelementptr i64, ptr " + inner_r.reg + ", i64 1")
+        let (s9, pay_val) = cg_next_reg(s)
+        s = cg_emit(s9, pay_val + " = load i64, ptr " + pay_gep)
+        s = cg_emit(s, "br label %" + cont_label)
+
+        s = cg_emit_raw(s, cont_label + ":")
+        return EmitResult { cg: s, reg: pay_val, reg_type: "i64" }
+    }
+
+    // Non-pointer: can't really do try on non-Result; just pass through
+    EmitResult { cg: s, reg: inner_r.reg, reg_type: inner_r.reg_type }
+}
+
+// ======================================================================
+//  @legal audit log emission (Gap 10)
+// ======================================================================
+//
+// When a function has @legal annotation, emit a printf call at function entry
+// that logs the function name, legal basis, and purpose.
+
+fn emit_audit_entry(cg: CodegenState, fn_name: String, basis: String, purpose: String) -> CodegenState {
+    var s = cg
+    // Build audit log message
+    let audit_msg = "[AUDIT] fn=" + fn_name + " basis=" + basis + " purpose=" + purpose + "\n"
+    let (s2, msg_idx) = cg_add_string(s, audit_msg)
+    s = s2
+    let msg_len = audit_msg.len + 1
+    let (s3, msg_reg) = cg_next_reg(s)
+    s = cg_emit(s3, msg_reg + " = getelementptr [" + to_string(msg_len) + " x i8], ptr @.str." + to_string(msg_idx) + ", i64 0, i64 0")
+    let (s4, _pr) = cg_next_reg(s)
+    s = cg_emit(s4, _pr + " = call i32 (ptr, ...) @printf(ptr " + msg_reg + ")")
+    s
+}
+
+// ======================================================================
+//  Privacy enforcement helpers (Gap 11)
+// ======================================================================
+
+// Emit memset zero-wipe for a secret variable at scope exit.
+// Requires llvm.memset intrinsic in the header.
+fn emit_secret_wipe(cg: CodegenState, var_reg: String, size: i32) -> CodegenState {
+    var s = cg
+    s = cg_emit(s, "call void @llvm.memset.p0.i64(ptr " + var_reg + ", i8 0, i64 " + to_string(size) + ", i1 false)")
+    s
+}
+
+// ======================================================================
 //  Statement emission
 // ======================================================================
 
@@ -3114,6 +3512,11 @@ fn emit_stmt(cg: CodegenState, stmt_idx: i32) -> CodegenState {
         return cg
     }
 
+    // -- While-let loop (Gap 7) --
+    if stmt.kind == SK_WHILE_LET {
+        return emit_while_let_stmt(cg, stmt)
+    }
+
     // -- Loop (infinite) --
     if stmt.kind == SK_LOOP {
         return emit_loop_stmt(cg, stmt)
@@ -3132,10 +3535,31 @@ fn emit_stmt(cg: CodegenState, stmt_idx: i32) -> CodegenState {
 
     // -- Let destructure --
     if stmt.kind == SK_LET_DESTRUCT {
-        // Placeholder: emit value, ignore destructuring
         if stmt.left >= 0 {
             let r = emit_expr(cg, stmt.left)
-            return r.cg
+            var s = r.cg
+            // If the result is a pointer (tuple/struct), extract each field
+            if r.reg_type == "ptr" {
+                var di = 0
+                while di < stmt.children_count {
+                    let str_idx = stmt.children_start + di
+                    if str_idx < s.arena.strings.len {
+                        let name = s.arena.strings[str_idx]
+                        if name != "_" {
+                            let (s2, gep_reg) = cg_next_reg(s)
+                            s = cg_emit(s2, gep_reg + " = getelementptr i64, ptr " + r.reg + ", i64 " + to_string(di))
+                            let (s3, val_reg) = cg_next_reg(s)
+                            s = cg_emit(s3, val_reg + " = load i64, ptr " + gep_reg)
+                            let alloca_name = "%" + name + ".addr"
+                            s = cg_emit(s, alloca_name + " = alloca i64")
+                            s = cg_emit(s, "store i64 " + val_reg + ", ptr " + alloca_name)
+                            s = cg_add_var(s, name, alloca_name, "i64")
+                        }
+                    }
+                    di = di + 1
+                }
+            }
+            return s
         }
         return cg
     }
@@ -3479,7 +3903,7 @@ fn emit_function(cg: CodegenState, fn_idx: i32) -> CodegenState {
     while pi < fd.params_count {
         let param = s.arena.params[fd.params_start + pi]
         let pt_name = resolve_type_name_cg(s, param.type_idx)
-        let pt = nixe_type_to_llvm(pt_name)
+        let pt = nixe_type_to_llvm_cg(s, pt_name)
         if pi > 0 { param_str = param_str + ", " }
         param_str = param_str + pt + " %" + param.name + ".arg"
         param_names = param_names + [param.name]
@@ -3502,6 +3926,47 @@ fn emit_function(cg: CodegenState, fn_idx: i32) -> CodegenState {
         s = cg_emit(s, "store " + ptype + " %" + pname + ".arg, ptr " + alloca_name)
         s = cg_add_var(s, pname, alloca_name, ptype)
         pi = pi + 1
+    }
+
+    // Gap 10: Emit @legal audit log at function entry if annotated
+    if fd.annotations_count > 0 {
+        var ann_i = 0
+        while ann_i < fd.annotations_count {
+            let ann_idx = fd.annotations_start + ann_i
+            if ann_idx < s.arena.annotations.len {
+                let ann = s.arena.annotations[ann_idx]
+                if ann.name == "legal" {
+                    // Extract basis and purpose from annotation args
+                    var basis = "unknown"
+                    var purpose = "unspecified"
+                    var arg_i = 0
+                    while arg_i < ann.args_count {
+                        let arg_idx = ann.args_start + arg_i
+                        if arg_idx < s.arena.annotation_args.len {
+                            let arg = s.arena.annotation_args[arg_idx]
+                            if arg.name == "basis" && arg.value >= 0 && arg.value < s.arena.exprs.len {
+                                let val_expr = s.arena.exprs[arg.value]
+                                if val_expr.kind == EK_DOT_IDENT {
+                                    basis = val_expr.str_val
+                                }
+                                if val_expr.kind == EK_STRING_LIT {
+                                    basis = val_expr.str_val
+                                }
+                            }
+                            if arg.name == "purpose" && arg.value >= 0 && arg.value < s.arena.exprs.len {
+                                let val_expr = s.arena.exprs[arg.value]
+                                if val_expr.kind == EK_STRING_LIT {
+                                    purpose = val_expr.str_val
+                                }
+                            }
+                        }
+                        arg_i = arg_i + 1
+                    }
+                    s = emit_audit_entry(s, fd.name, basis, purpose)
+                }
+            }
+            ann_i = ann_i + 1
+        }
     }
 
     // Emit body statements (skip stmts owned by nested compounds/if-exprs)
