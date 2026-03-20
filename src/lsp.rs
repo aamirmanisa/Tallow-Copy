@@ -532,7 +532,22 @@ fn collect_definitions(program: &Program, _source: &str) -> Vec<SymbolDef> {
                 });
             }
             Item::Import(_) => {}
-            Item::Trait(_) => {} // TODO: expose trait symbols when trait support matures
+            Item::Trait(t) => {
+                defs.push(SymbolDef {
+                    name: t.name.clone(),
+                    kind: SymbolKind::INTERFACE,
+                    span: t.span,
+                    detail: format!("trait {} ({} methods)", t.name, t.methods.len()),
+                });
+                for method in &t.methods {
+                    defs.push(SymbolDef {
+                        name: format!("{}.{}", t.name, method.name),
+                        kind: SymbolKind::METHOD,
+                        span: method.span,
+                        detail: format!("fn {}({})", method.name, method.params.iter().map(|p| p.name.clone()).collect::<Vec<_>>().join(", ")),
+                    });
+                }
+            }
         }
     }
 

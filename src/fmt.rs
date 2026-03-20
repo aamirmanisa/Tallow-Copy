@@ -65,7 +65,7 @@ impl Formatter {
             Item::Const(c) => self.format_const(c),
             Item::TypeAlias(t) => self.format_type_alias(t),
             Item::Import(i) => self.format_import(i),
-            Item::Trait(_) => {} // TODO: format trait declarations
+            Item::Trait(t) => self.format_trait(t),
         }
     }
 
@@ -215,6 +215,46 @@ impl Formatter {
                 self.newline();
             }
             self.format_fn(method);
+        }
+        self.indent -= 1;
+        self.writeln("}");
+    }
+
+    fn format_trait(&mut self, t: &crate::ast::TraitDecl) {
+        self.write_indent();
+        self.write("trait ");
+        self.write(&t.name);
+        if !t.type_params.is_empty() {
+            self.write("<");
+            for (i, tp) in t.type_params.iter().enumerate() {
+                if i > 0 { self.write(", "); }
+                self.write(tp);
+            }
+            self.write(">");
+        }
+        self.write(" {\n");
+        self.indent += 1;
+        for (idx, method) in t.methods.iter().enumerate() {
+            if idx > 0 { self.newline(); }
+            self.write_indent();
+            self.write("fn ");
+            self.write(&method.name);
+            self.write("(");
+            for (i, p) in method.params.iter().enumerate() {
+                if i > 0 { self.write(", "); }
+                self.write(&p.name);
+                self.write(": ");
+                self.format_type_expr(&p.ty);
+            }
+            self.write(")");
+            if let Some(ref ret) = method.return_type {
+                self.write(" -> ");
+                self.format_type_expr(ret);
+            }
+            if method.has_default {
+                self.write(" { ... }");
+            }
+            self.write("\n");
         }
         self.indent -= 1;
         self.writeln("}");

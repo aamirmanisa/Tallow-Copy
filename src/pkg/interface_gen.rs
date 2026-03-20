@@ -50,8 +50,18 @@ pub fn generate_interface(items: &[Item]) -> String {
             Item::Import(_) => {
                 // Skip imports -- interface consumers manage their own
             }
-            Item::Trait(_) => {
-                // TODO: emit trait signatures when trait support matures
+            Item::Trait(t) => {
+                out.push_str(&format!("trait {} {{\n", t.name));
+                for method in &t.methods {
+                    out.push_str(&format!("    fn {}(", method.name));
+                    for (i, p) in method.params.iter().enumerate() {
+                        if i > 0 { out.push_str(", "); }
+                        out.push_str(&p.name);
+                    }
+                    out.push(')');
+                    out.push('\n');
+                }
+                out.push_str("}\n\n");
             }
         }
     }
