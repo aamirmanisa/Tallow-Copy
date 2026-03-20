@@ -35,7 +35,7 @@ key-files:
     - Cargo.toml
 
 key-decisions:
-  - "Keep lib name as 'nixe' (not 'nixe_runtime') to avoid breaking existing imports"
+  - "Keep lib name as 'tallow' (not 'tallow_runtime') to avoid breaking existing imports"
   - "Always emit FFI declarations in IR (no-ops if unused) to avoid compile-time usage detection"
   - "Browser variable tracking via HashMap<String,String> checked BEFORE string/array method dispatch"
   - "Response handle for fetch stores status/body/url as Rust struct behind opaque pointer"
@@ -83,7 +83,7 @@ Each task committed atomically:
    - src/codegen.rs (366 lines added: declarations, browser variable tracking, emit_browser_method_call, find_runtime_lib, 12 unit tests)
 
 ## Files Created/Modified
-- `src/runtime/mod.rs` - Global tokio runtime (OnceLock), C string helpers, error reporting, nixe_last_error/nixe_free_string FFI (88 lines)
+- `src/runtime/mod.rs` - Global tokio runtime (OnceLock), C string helpers, error reporting, tallow_last_error/tallow_free_string FFI (88 lines)
 - `src/runtime/browser.rs` - extern C wrappers for browser launch/close, new_page, page goto/title/url/reload, query_selector/query_selector_all, element text/inner_html/attribute/click/type_text, array len/get/free (451 lines)
 - `src/runtime/fetch.rs` - extern C wrapper for HTTP GET via ureq with response handle lifecycle (status/body/url/free) (102 lines)
 - `src/lib.rs` - Added `pub mod runtime` declaration
@@ -91,7 +91,7 @@ Each task committed atomically:
 - `Cargo.toml` - Added [lib] section with crate-type = ["lib", "staticlib"]
 
 ## Decisions Made
-- **Kept lib name as "nixe"**: Using `nixe_runtime` as the lib name would break all `use nixe::` imports in main.rs. The staticlib output is `nixe.lib` (Windows) / `libnixe.a` (Linux).
+- **Kept lib name as "tallow"**: Using `tallow_runtime` as the lib name would break all `use tallow::` imports in main.rs. The staticlib output is `tallow.lib` (Windows) / `libtallow.a` (Linux).
 - **Always emit FFI declarations**: All 26 runtime function declarations are emitted in every .ll file regardless of whether browser/fetch operations are used. They are no-ops if unused, avoiding complex compile-time usage detection.
 - **Browser variable tracking before method dispatch**: The browser_variables HashMap check is placed BEFORE emit_expr(object) and string/array method matching, preventing opaque browser pointers from being misinterpreted as strings or arrays.
 - **unsafe(no_mangle) for Rust 2024**: The `#[no_mangle]` attribute requires `#[unsafe(no_mangle)]` in Rust 2024 edition. All 25 FFI functions use this syntax.
@@ -129,13 +129,13 @@ Each task committed atomically:
 
 ## Issues Encountered
 - Pre-existing `power_function` test causes stack overflow on default Windows thread stack size; all tests pass with RUST_MIN_STACK=16777216 (16MB)
-- Staticlib is 61MB (nixe.lib) due to bundling all Rust standard library + tokio + tungstenite + TLS; the final linked binary will be smaller after LTO
+- Staticlib is 61MB (tallow.lib) due to bundling all Rust standard library + tokio + tungstenite + TLS; the final linked binary will be smaller after LTO
 
 ## User Setup Required
 None - no external service configuration required.
 
 ## Next Phase Readiness
-- Runtime staticlib is produced alongside the nixe binary by `cargo build --release`
+- Runtime staticlib is produced alongside the tallow binary by `cargo build --release`
 - Codegen emits correct FFI calls for all browser and fetch operations
 - Next: 05-03 (interpreter browser integration) can proceed independently
 - System library list for clang linking may need refinement based on actual link testing with the staticlib

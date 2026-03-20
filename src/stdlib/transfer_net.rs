@@ -1,4 +1,4 @@
-//! NixeTransfer network module -- real QUIC file transfer via quinn.
+//! TallowTransfer network module -- real QUIC file transfer via quinn.
 //!
 //! Phase 59: Provides QuicTransfer.listen, connect, send_file, receive,
 //! send_bytes, and status operations backed by real QUIC (quinn + rustls TLS 1.3).
@@ -26,7 +26,7 @@ fn create_server_config() -> Result<quinn::ServerConfig, String> {
     // Ensure ring provider is installed
     let _ = rustls::crypto::ring::default_provider().install_default();
 
-    let subject_alt_names = vec!["localhost".to_string(), "nixe-transfer".to_string()];
+    let subject_alt_names = vec!["localhost".to_string(), "tallow-transfer".to_string()];
     let cert = rcgen::generate_simple_self_signed(subject_alt_names)
         .map_err(|e| format!("cert gen failed: {e}"))?;
     let cert_der = rustls::pki_types::CertificateDer::from(cert.cert.der().to_vec());
@@ -256,7 +256,7 @@ fn relay_start(args: &[Value]) -> StdlibResult {
 /// Send via relay: connect to relay, send code phrase for matching, then stream file.
 fn relay_send(args: &[Value]) -> StdlibResult {
     let file_path = get_str(args, 0).ok_or("relay_send: file path required")?;
-    let relay_addr = get_str(args, 1).unwrap_or_else(|| "relay.nixe-lang.org:6880".to_string());
+    let relay_addr = get_str(args, 1).unwrap_or_else(|| "relay.tallow-lang.org:6880".to_string());
     let code = get_str(args, 2).unwrap_or_else(generate_code_phrase);
 
     let data = std::fs::read(&file_path)
@@ -272,8 +272,8 @@ fn relay_send(args: &[Value]) -> StdlibResult {
 
         use tokio::io::AsyncWriteExt;
 
-        // Protocol: "NIXE-SEND\n" + code + "\n" + file_size(8) + hash(32) + filename_len(2) + filename + data
-        stream.write_all(b"NIXE-SEND\n").await.map_err(|e| format!("write: {e}"))?;
+        // Protocol: "TALLOW-SEND\n" + code + "\n" + file_size(8) + hash(32) + filename_len(2) + filename + data
+        stream.write_all(b"TALLOW-SEND\n").await.map_err(|e| format!("write: {e}"))?;
         stream.write_all(code.as_bytes()).await.map_err(|e| format!("write: {e}"))?;
         stream.write_all(b"\n").await.map_err(|e| format!("write: {e}"))?;
         stream.write_all(&(size as u64).to_le_bytes()).await.map_err(|e| format!("write: {e}"))?;
@@ -312,7 +312,7 @@ fn relay_send(args: &[Value]) -> StdlibResult {
 fn relay_receive(args: &[Value]) -> StdlibResult {
     let code = get_str(args, 0).ok_or("relay_receive: code phrase required")?;
     let output_dir = get_str(args, 1).unwrap_or_else(|| ".".to_string());
-    let relay_addr = get_str(args, 2).unwrap_or_else(|| "relay.nixe-lang.org:6880".to_string());
+    let relay_addr = get_str(args, 2).unwrap_or_else(|| "relay.tallow-lang.org:6880".to_string());
 
     let rt = tokio::runtime::Runtime::new().map_err(|e| format!("runtime: {e}"))?;
 
@@ -322,8 +322,8 @@ fn relay_receive(args: &[Value]) -> StdlibResult {
 
         use tokio::io::{AsyncWriteExt, AsyncReadExt};
 
-        // Protocol: "NIXE-RECV\n" + code + "\n"
-        stream.write_all(b"NIXE-RECV\n").await.map_err(|e| format!("write: {e}"))?;
+        // Protocol: "TALLOW-RECV\n" + code + "\n"
+        stream.write_all(b"TALLOW-RECV\n").await.map_err(|e| format!("write: {e}"))?;
         stream.write_all(code.as_bytes()).await.map_err(|e| format!("write: {e}"))?;
         stream.write_all(b"\n").await.map_err(|e| format!("write: {e}"))?;
         stream.flush().await.map_err(|e| format!("flush: {e}"))?;
@@ -356,7 +356,7 @@ fn relay_receive(args: &[Value]) -> StdlibResult {
 
         // Write file atomically
         let output_path = std::path::Path::new(&output_dir).join(&filename);
-        let tmp_path = format!("{}.nixe-tmp", output_path.display());
+        let tmp_path = format!("{}.tallow-tmp", output_path.display());
         std::fs::write(&tmp_path, &data).map_err(|e| format!("write: {e}"))?;
         std::fs::rename(&tmp_path, &output_path).map_err(|e| format!("rename: {e}"))?;
 
@@ -422,7 +422,7 @@ fn quic_send_file_resume(args: &[Value]) -> StdlibResult {
 
         let addr: SocketAddr = dest_addr.parse().map_err(|e| format!("addr: {e}"))?;
         let conn = endpoint
-            .connect(addr, "nixe-transfer")
+            .connect(addr, "tallow-transfer")
             .map_err(|e| format!("connect: {e}"))?
             .await
             .map_err(|e| format!("conn: {e}"))?;
@@ -608,7 +608,7 @@ fn quic_listen(args: &[Value]) -> StdlibResult {
 
 fn quic_connect(args: &[Value]) -> StdlibResult {
     let addr_str = get_str(args, 0).ok_or("quic_connect: address required")?;
-    let server_name = get_str(args, 1).unwrap_or_else(|| "nixe-transfer".to_string());
+    let server_name = get_str(args, 1).unwrap_or_else(|| "tallow-transfer".to_string());
 
     let addr: SocketAddr = addr_str
         .parse()
@@ -690,7 +690,7 @@ fn quic_send_file(args: &[Value]) -> StdlibResult {
             .map_err(|e| format!("invalid addr: {e}"))?;
 
         let conn = endpoint
-            .connect(addr, "nixe-transfer")
+            .connect(addr, "tallow-transfer")
             .map_err(|e| format!("connect: {e}"))?
             .await
             .map_err(|e| format!("connection: {e}"))?;
@@ -825,7 +825,7 @@ fn quic_receive_file(args: &[Value]) -> StdlibResult {
 
         // Read file data
         let output_path = std::path::Path::new(&output_dir).join(&filename);
-        let tmp_path = format!("{}.nixe-tmp", output_path.display());
+        let tmp_path = format!("{}.tallow-tmp", output_path.display());
 
         let mut file = tokio::fs::File::create(&tmp_path)
             .await
@@ -911,7 +911,7 @@ fn quic_send_bytes(args: &[Value]) -> StdlibResult {
             .parse()
             .map_err(|e| format!("addr: {e}"))?;
         let conn = endpoint
-            .connect(addr, "nixe-transfer")
+            .connect(addr, "tallow-transfer")
             .map_err(|e| format!("connect: {e}"))?
             .await
             .map_err(|e| format!("connection: {e}"))?;
@@ -1580,7 +1580,7 @@ fn generate_qr_text(args: &[Value]) -> StdlibResult {
 
     let mut lines = Vec::new();
     lines.push("\u{2554}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2550}\u{2557}".to_string());
-    lines.push(format!("\u{2551}  NIXE TRANSFER                   \u{2551}"));
+    lines.push(format!("\u{2551}  TALLOW TRANSFER                   \u{2551}"));
     lines.push(format!("\u{2551}                                   \u{2551}"));
     for row in 0..8 {
         let mut line = format!("\u{2551}  ");
@@ -1972,7 +1972,7 @@ fn hole_punch(args: &[Value]) -> StdlibResult {
         Ok(socket) => {
             let peer_addr = format!("{}:{}", peer_ip, peer_port);
             // Send punch packet
-            let _ = socket.send_to(b"NIXE-PUNCH", &peer_addr);
+            let _ = socket.send_to(b"TALLOW-PUNCH", &peer_addr);
             let local = socket
                 .local_addr()
                 .map(|a| a.to_string())
@@ -2026,7 +2026,7 @@ fn quic_send_file_streaming(args: &[Value]) -> StdlibResult {
         endpoint.set_default_client_config(client_config);
 
         let addr: std::net::SocketAddr = dest_addr.parse().map_err(|e| format!("addr: {e}"))?;
-        let conn = endpoint.connect(addr, "nixe-transfer")
+        let conn = endpoint.connect(addr, "tallow-transfer")
             .map_err(|e| format!("connect: {e}"))?
             .await.map_err(|e| format!("conn: {e}"))?;
 
@@ -2117,7 +2117,7 @@ fn detect_mime(data: &[u8]) -> (&'static str, bool) {
         [0x7F, 0x45, 0x4C, 0x46] => ("application/x-elf", false),
         _ if data.starts_with(b"{") || data.starts_with(b"[") => ("application/json", true),
         _ if data.starts_with(b"<?xml") || data.starts_with(b"<html") => ("text/html", true),
-        _ if data.starts_with(b"NIXV") => ("application/x-nixe-vault", false),
+        _ if data.starts_with(b"NIXV") => ("application/x-tallow-vault", false),
         _ => {
             let sample_len = data.len().min(1024).max(1);
             let printable = data.iter().take(sample_len)
@@ -2253,7 +2253,7 @@ fn speed_test(args: &[Value]) -> StdlibResult {
     let data: Vec<u8> = (0..test_size).map(|i| (i % 256) as u8).collect();
 
     // Write speed
-    let tmp = std::env::temp_dir().join("nixe_speed_test.tmp");
+    let tmp = std::env::temp_dir().join("tallow_speed_test.tmp");
     let start = std::time::Instant::now();
     std::fs::write(&tmp, &data).map_err(|e| format!("write: {e}"))?;
     let write_ms = start.elapsed().as_millis() as f64;
@@ -2466,7 +2466,7 @@ fn unpack_nixd_archive(
             let _ = std::fs::create_dir_all(parent);
         }
         // Atomic write: temp file then rename
-        let tmp = format!("{}.nixe-tmp", full.display());
+        let tmp = format!("{}.tallow-tmp", full.display());
         std::fs::write(&tmp, file_data)
             .map_err(|e| format!("write '{}': {e}", full.display()))?;
         std::fs::rename(&tmp, &full).map_err(|e| format!("rename: {e}"))?;
@@ -2527,7 +2527,7 @@ fn quic_send_dir_structured(args: &[Value]) -> StdlibResult {
         let addr: std::net::SocketAddr =
             dest_addr.parse().map_err(|e| format!("addr: {e}"))?;
         let conn = endpoint
-            .connect(addr, "nixe-transfer")
+            .connect(addr, "tallow-transfer")
             .map_err(|e| format!("connect: {e}"))?
             .await
             .map_err(|e| format!("conn: {e}"))?;
@@ -2902,7 +2902,7 @@ fn share_by_link(args: &[Value]) -> StdlibResult {
                             // Serve password form
                             let form = format!(
                                 "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n\
-                                <!DOCTYPE html><html><head><title>Nixe Transfer</title>\
+                                <!DOCTYPE html><html><head><title>Tallow Transfer</title>\
                                 <style>body{{font-family:system-ui;max-width:500px;margin:50px auto;padding:20px;\
                                 background:#0f172a;color:#e2e8f0}}\
                                 input{{padding:10px;margin:5px;width:100%;box-sizing:border-box;\
@@ -2934,7 +2934,7 @@ fn share_by_link(args: &[Value]) -> StdlibResult {
                             Content-Type: application/octet-stream\r\n\
                             Content-Disposition: attachment; filename=\"{}\"\r\n\
                             Content-Length: {}\r\n\
-                            X-Nixe-Hash: {}\r\n\
+                            X-Tallow-Hash: {}\r\n\
                             \r\n",
                             filename_clone,
                             data.len(),
@@ -2948,20 +2948,20 @@ fn share_by_link(args: &[Value]) -> StdlibResult {
                     // Serve landing page
                     let html = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n\
-                        <!DOCTYPE html><html><head><title>Nixe Transfer</title>\
+                        <!DOCTYPE html><html><head><title>Tallow Transfer</title>\
                         <style>body{{font-family:system-ui;max-width:600px;margin:50px auto;padding:20px;\
                         background:#0f172a;color:#e2e8f0}}\
                         a{{color:#60a5fa;font-size:1.2em}} .hash{{font-family:monospace;color:#94a3b8;font-size:0.85em}}\
                         .card{{background:#1e293b;border-radius:12px;padding:24px;margin:20px 0}}\
                         </style></head><body>\
-                        <h1>Nixe Transfer</h1>\
+                        <h1>Tallow Transfer</h1>\
                         <div class='card'>\
                         <p>File: <strong>{}</strong></p>\
                         <p>Size: {}</p>\
                         <p class='hash'>BLAKE3: {}</p>\
                         <p><a href='/dl/{}'>Download</a></p>\
                         </div>\
-                        <p style='color:#64748b'>Encrypted transfer powered by Nixe</p>\
+                        <p style='color:#64748b'>Encrypted transfer powered by Tallow</p>\
                         </body></html>",
                         filename_clone,
                         format_size(file_size),
@@ -3005,7 +3005,7 @@ fn share_dir_by_link(args: &[Value]) -> StdlibResult {
 
     // Pack to temp NIXD archive
     let tmp_archive = std::env::temp_dir().join(format!(
-        "nixe-share-{}.nixd",
+        "tallow-share-{}.nixd",
         rand::random::<u32>()
     ));
     let _pack_result = pack_directory(&[
@@ -3055,7 +3055,7 @@ fn browser_live_share(args: &[Value]) -> StdlibResult {
     let view_url = format!("http://{}:{}", local_ip, local_addr.port());
 
     let screenshot_path_str = std::env::temp_dir()
-        .join("nixe-live-screenshot.png")
+        .join("tallow-live-screenshot.png")
         .to_string_lossy()
         .to_string();
 
@@ -3079,7 +3079,7 @@ fn browser_live_share(args: &[Value]) -> StdlibResult {
 
                 if path == "/screenshot" || path.starts_with("/screenshot?") {
                     // Serve latest screenshot as PNG
-                    let ss_path = std::env::temp_dir().join("nixe-live-screenshot.png");
+                    let ss_path = std::env::temp_dir().join("tallow-live-screenshot.png");
                     if let Ok(data) = std::fs::read(&ss_path) {
                         let response = format!(
                             "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\n\
@@ -3106,7 +3106,7 @@ fn browser_live_share(args: &[Value]) -> StdlibResult {
                     // Serve the viewer page
                     let html = format!(
                         "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n\
-                        <!DOCTYPE html><html><head><title>Nixe Live Browser</title>\
+                        <!DOCTYPE html><html><head><title>Tallow Live Browser</title>\
                         <style>\
                         * {{margin:0;padding:0;box-sizing:border-box}}\
                         body {{background:#0f172a;color:#e2e8f0;font-family:system-ui;\
@@ -3118,9 +3118,9 @@ fn browser_live_share(args: &[Value]) -> StdlibResult {
                         .live {{color:#22c55e;animation:blink 1s infinite}}\
                         @keyframes blink {{50%{{opacity:0.5}}}}\
                         </style></head><body>\
-                        <h1><span class='live'>LIVE</span> Nixe Browser Session</h1>\
+                        <h1><span class='live'>LIVE</span> Tallow Browser Session</h1>\
                         <img id='viewer' src='/screenshot' alt='Live browser view'>\
-                        <div class='status'>Auto-refreshing every {}ms | Powered by Nixe</div>\
+                        <div class='status'>Auto-refreshing every {}ms | Powered by Tallow</div>\
                         <script>\
                         setInterval(() => {{\
                             document.getElementById('viewer').src = '/screenshot?' + Date.now();\
@@ -3153,7 +3153,7 @@ fn browser_live_share(args: &[Value]) -> StdlibResult {
 /// Update the live screenshot (call this periodically from browser automation).
 fn browser_live_update(args: &[Value]) -> StdlibResult {
     let screenshot_base64 = get_str(args, 0).ok_or("screenshot base64 required")?;
-    let screenshot_path = std::env::temp_dir().join("nixe-live-screenshot.png");
+    let screenshot_path = std::env::temp_dir().join("tallow-live-screenshot.png");
 
     // Decode base64 to PNG bytes
     let bytes = base64_decode_bytes(&screenshot_base64)?;
@@ -3253,7 +3253,7 @@ mod tests {
         thread::sleep(Duration::from_millis(200));
 
         // Send data (this runs on main thread, Value stays here)
-        let test_data = "Hello from NixeTransfer QUIC!";
+        let test_data = "Hello from TallowTransfer QUIC!";
         let result = quic_send_bytes(&[
             Value::String(test_data.to_string()),
             Value::String(addr.clone()),
@@ -3288,7 +3288,7 @@ mod tests {
         // Create a temp file to send
         let tmp_dir = tempfile::tempdir().unwrap();
         let test_file = tmp_dir.path().join("test_transfer.dat");
-        let test_content = b"NixeTransfer QUIC file transfer test data -- 1234567890 abcdef";
+        let test_content = b"TallowTransfer QUIC file transfer test data -- 1234567890 abcdef";
         std::fs::write(&test_file, test_content).unwrap();
 
         let output_dir = tempfile::tempdir().unwrap();
@@ -3333,7 +3333,7 @@ mod tests {
 
                 // Read data
                 let output_path = recv_out.join(&filename);
-                let tmp_path = format!("{}.nixe-tmp", output_path.display());
+                let tmp_path = format!("{}.tallow-tmp", output_path.display());
                 let mut file = tokio::fs::File::create(&tmp_path).await
                     .map_err(|e| format!("create: {e}"))?;
 
@@ -4044,7 +4044,7 @@ mod tests {
         let result = generate_qr_text(&[Value::String("742-falcon-ember-crystal".to_string())]);
         assert!(result.is_ok(), "generate_qr failed: {:?}", result);
         if let Ok(Value::String(qr)) = &result {
-            assert!(qr.contains("NIXE TRANSFER"), "should contain header");
+            assert!(qr.contains("TALLOW TRANSFER"), "should contain header");
             assert!(qr.contains("742-falcon-ember-crystal"), "should contain code");
             // Should have box drawing characters
             assert!(qr.contains('\u{2554}'), "should contain top-left corner");
@@ -4944,9 +4944,9 @@ mod tests {
         let src = tmp.path().join("project");
         std::fs::create_dir_all(src.join("src/utils")).unwrap();
         std::fs::create_dir_all(src.join("tests")).unwrap();
-        std::fs::write(src.join("src/main.nx"), b"fn main() {}").unwrap();
-        std::fs::write(src.join("src/utils/helper.nx"), b"fn help() {}").unwrap();
-        std::fs::write(src.join("tests/test.nx"), b"fn test() {}").unwrap();
+        std::fs::write(src.join("src/main.tl"), b"fn main() {}").unwrap();
+        std::fs::write(src.join("src/utils/helper.tl"), b"fn help() {}").unwrap();
+        std::fs::write(src.join("tests/test.tl"), b"fn test() {}").unwrap();
 
         let archive_path = tmp.path().join("project.nixd");
         let _ = pack_directory(&[
@@ -4966,9 +4966,9 @@ mod tests {
         // Verify directory structure
         assert!(unpack_dir.join("project/src/utils").is_dir());
         assert!(unpack_dir.join("project/tests").is_dir());
-        assert!(unpack_dir.join("project/src/main.nx").is_file());
-        assert!(unpack_dir.join("project/src/utils/helper.nx").is_file());
-        assert!(unpack_dir.join("project/tests/test.nx").is_file());
+        assert!(unpack_dir.join("project/src/main.tl").is_file());
+        assert!(unpack_dir.join("project/src/utils/helper.tl").is_file());
+        assert!(unpack_dir.join("project/tests/test.tl").is_file());
     }
 
     #[test]
@@ -5281,9 +5281,9 @@ mod tests {
 
     #[test]
     fn test_base64_decode_valid() {
-        let encoded = "SGVsbG8gTml4ZQ=="; // "Hello Nixe"
+        let encoded = "SGVsbG8gTml4ZQ=="; // "Hello Tallow"
         let decoded = base64_decode_bytes(encoded).unwrap();
-        assert_eq!(decoded, b"Hello Nixe");
+        assert_eq!(decoded, b"Hello Tallow");
     }
 
     #[test]
@@ -5303,7 +5303,7 @@ mod tests {
     fn test_share_by_link_creates_server() {
         let tmp = tempfile::tempdir().unwrap();
         let file = tmp.path().join("test-share.txt");
-        std::fs::write(&file, "hello from nixe share").unwrap();
+        std::fs::write(&file, "hello from tallow share").unwrap();
 
         let result = share_by_link(&[
             Value::String(file.to_string_lossy().to_string()),
@@ -5487,7 +5487,7 @@ mod tests {
                 .find(|(k, _)| k == "screenshot_path")
                 .map(|(_, v)| v.as_string())
                 .unwrap();
-            assert!(ss_path.contains("nixe-live-screenshot.png"));
+            assert!(ss_path.contains("tallow-live-screenshot.png"));
         }
     }
 
@@ -5503,7 +5503,7 @@ mod tests {
         assert!(matches!(result.unwrap(), Value::Bool(true)));
 
         // Verify the file was written
-        let ss_path = std::env::temp_dir().join("nixe-live-screenshot.png");
+        let ss_path = std::env::temp_dir().join("tallow-live-screenshot.png");
         let written = std::fs::read(&ss_path).unwrap();
         assert_eq!(written, test_data);
 

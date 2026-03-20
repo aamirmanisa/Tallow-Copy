@@ -6,7 +6,7 @@
 
 ## Summary
 
-Phase 43 brings hardware-rooted security primitives into Nixe: TPM 2.0 attestation (PCR quoting, sealed storage), FIDO2/passkey authentication (WebAuthn registration and authentication flows), HSM/PKCS#11 key operations (expanding the Phase 29 stub), platform attestation in `@legal` annotations, ARM MTE runtime integration (expanding the Phase 28 `@mte_tagged` pass), and secure boot chain verification.
+Phase 43 brings hardware-rooted security primitives into Tallow: TPM 2.0 attestation (PCR quoting, sealed storage), FIDO2/passkey authentication (WebAuthn registration and authentication flows), HSM/PKCS#11 key operations (expanding the Phase 29 stub), platform attestation in `@legal` annotations, ARM MTE runtime integration (expanding the Phase 28 `@mte_tagged` pass), and secure boot chain verification.
 
 The existing codebase already has substantial scaffolding: `hw_safety_pass.rs` handles `@mte_tagged` and CHERI capability checks (E17xx), `enclave_pass.rs` handles `@enclave` TEE validation (E16xx), and `stdlib/crypto.rs` has simulated HSM/PKCS#11 stubs (`hsm_connect`, `hsm_sign`, `hsm_encrypt`, `hsm_list_keys`). Phase 43 extends these into proper domain-specific modules.
 
@@ -220,7 +220,7 @@ fn fido2_register(args: &[Value]) -> StdlibResult {
 ```
 
 ### @legal with platform_attestation
-```nixe
+```tallow
 @legal(
     basis: .contract,
     purpose: "authenticated key exchange",
@@ -234,7 +234,7 @@ fn secure_handshake(peer: String) -> Result<Session> {
 ```
 
 ### ARM MTE Runtime Methods
-```nixe
+```tallow
 // Existing Phase 28: @mte_tagged annotation (compile-time)
 @mte_tagged
 fn safe_buffer() {
@@ -252,7 +252,7 @@ fn safe_buffer() {
 | U2F (FIDO 1.0) | FIDO2/WebAuthn with passkeys | 2022+ | Passwordless, cross-device sync |
 | PKCS#11 v2.40 | PKCS#11 v3.0 (2020) | 2020 | Message-based API, TLS 1.3 key types |
 | ARM MTE SYNC only | MTE ASYNC + ASYMM modes | ARMv8.5-A+ | Perf vs detection tradeoff |
-| Manual side-channel audit | Compiler-enforced constant-time | 2023+ | Nixe already has E12xx consttime pass |
+| Manual side-channel audit | Compiler-enforced constant-time | 2023+ | Tallow already has E12xx consttime pass |
 
 **Deprecated/outdated:**
 - FIDO U2F: Superseded by FIDO2/WebAuthn, though backward-compatible

@@ -22,9 +22,9 @@ struct FetchResponse {
 
 /// Perform an HTTP GET request. Returns an opaque response handle, or null on error.
 ///
-/// The caller must free the handle with nixe_response_free().
+/// The caller must free the handle with tallow_response_free().
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_fetch(url: *const c_char) -> *mut c_void {
+pub extern "C" fn tallow_fetch(url: *const c_char) -> *mut c_void {
     let url_str = match unsafe { cstr_to_str(url) } {
         Some(s) => s,
         None => {
@@ -60,7 +60,7 @@ pub extern "C" fn nixe_fetch(url: *const c_char) -> *mut c_void {
 /// Get the HTTP status code from a response handle.
 /// Returns -1 if the handle is null.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_response_status(handle: *mut c_void) -> i32 {
+pub extern "C" fn tallow_response_status(handle: *mut c_void) -> i32 {
     if handle.is_null() {
         return -1;
     }
@@ -68,10 +68,10 @@ pub extern "C" fn nixe_response_status(handle: *mut c_void) -> i32 {
     resp.status as i32
 }
 
-/// Get the response body as a C string. Caller must free with nixe_free_string().
+/// Get the response body as a C string. Caller must free with tallow_free_string().
 /// Returns null if the handle is null.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_response_body(handle: *mut c_void) -> *mut c_char {
+pub extern "C" fn tallow_response_body(handle: *mut c_void) -> *mut c_char {
     if handle.is_null() {
         return std::ptr::null_mut();
     }
@@ -79,10 +79,10 @@ pub extern "C" fn nixe_response_body(handle: *mut c_void) -> *mut c_char {
     string_to_cstr(&resp.body)
 }
 
-/// Get the final URL (after redirects) as a C string. Caller must free with nixe_free_string().
+/// Get the final URL (after redirects) as a C string. Caller must free with tallow_free_string().
 /// Returns null if the handle is null.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_response_url(handle: *mut c_void) -> *mut c_char {
+pub extern "C" fn tallow_response_url(handle: *mut c_void) -> *mut c_char {
     if handle.is_null() {
         return std::ptr::null_mut();
     }
@@ -90,10 +90,10 @@ pub extern "C" fn nixe_response_url(handle: *mut c_void) -> *mut c_char {
     string_to_cstr(&resp.url)
 }
 
-/// Free a response handle previously returned by nixe_fetch().
+/// Free a response handle previously returned by tallow_fetch().
 /// Safe to call with null.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_response_free(handle: *mut c_void) {
+pub extern "C" fn tallow_response_free(handle: *mut c_void) {
     if !handle.is_null() {
         unsafe {
             drop(Box::from_raw(handle as *mut FetchResponse));

@@ -1,4 +1,4 @@
-//! Opinionated code formatter for Nixe.
+//! Opinionated code formatter for Tallow.
 //!
 //! Re-prints the AST with consistent style:
 //! - 4-space indentation
@@ -919,8 +919,8 @@ mod tests {
 
     #[test]
     fn fmt_import() {
-        let result = fmt("import nixe.http");
-        assert!(result.contains("import nixe.http"), "should contain import: {result}");
+        let result = fmt("import tallow.http");
+        assert!(result.contains("import tallow.http"), "should contain import: {result}");
     }
 
     // ── Additional formatter tests ────────────────────────────────────────
@@ -996,10 +996,10 @@ mod tests {
 
     #[test]
     fn fmt_multiple_imports() {
-        let result = fmt("import nixe.http\nimport nixe.crypto\nimport nixe.json");
-        assert!(result.contains("import nixe.http"), "should contain http: {result}");
-        assert!(result.contains("import nixe.crypto"), "should contain crypto: {result}");
-        assert!(result.contains("import nixe.json"), "should contain json: {result}");
+        let result = fmt("import tallow.http\nimport tallow.crypto\nimport tallow.json");
+        assert!(result.contains("import tallow.http"), "should contain http: {result}");
+        assert!(result.contains("import tallow.crypto"), "should contain crypto: {result}");
+        assert!(result.contains("import tallow.json"), "should contain json: {result}");
     }
 
     #[test]
@@ -1163,9 +1163,9 @@ fn scrape() { }"#);
     /// 1. Simple immutable variable declaration with inferred type.
     #[test]
     fn fmt_let_simple() {
-        let result = fmt(r#"fn main() { let name = "nixe" }"#);
+        let result = fmt(r#"fn main() { let name = "tallow" }"#);
         assert!(result.contains("let name ="), "should contain let decl: {result}");
-        assert!(result.contains("nixe"), "should contain value: {result}");
+        assert!(result.contains("tallow"), "should contain value: {result}");
     }
 
     /// 2. Mutable variable with explicit integer type annotation.
@@ -1572,7 +1572,7 @@ fn scrape() { }"#);
 
     #[test]
     fn fmt_const_string_value() {
-        let result = fmt(r#"const NAME = "nixe""#);
+        let result = fmt(r#"const NAME = "tallow""#);
         assert!(result.contains("const NAME ="));
     }
 
@@ -1584,8 +1584,8 @@ fn scrape() { }"#);
 
     #[test]
     fn fmt_import_statement() {
-        let result = fmt("import nixe.http");
-        assert!(result.contains("import nixe.http"));
+        let result = fmt("import tallow.http");
+        assert!(result.contains("import tallow.http"));
     }
 
     #[test]

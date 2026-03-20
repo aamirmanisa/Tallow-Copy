@@ -6,21 +6,21 @@
 //! **PEP 723 style** (auto-detected, no `--script` flag required):
 //! ```nx
 //! // /// script
-//! // requires = ["nixe-html ^0.3", "nixe-db ^0.2"]
+//! // requires = ["tallow-html ^0.3", "tallow-db ^0.2"]
 //! // ///
 //! ```
 //!
 //! **TOML doc-comment style** (used with `--script`):
 //! ```nx
 //! //! [dependencies]
-//! //! nixe-html = "^0.3"
-//! //! nixe-db = "^0.2"
+//! //! tallow-html = "^0.3"
+//! //! tallow-db = "^0.2"
 //! ```
 //!
 //! The script runner:
 //! 1. Detects inline dependency declarations
 //! 2. Creates a temporary project directory
-//! 3. Generates a nixe.toml with the declared dependencies
+//! 3. Generates a tallow.toml with the declared dependencies
 //! 4. Installs dependencies via the package manager
 //! 5. Returns the path to run the script from the temp project
 
@@ -38,8 +38,8 @@ pub struct ScriptManifest {
 /// Looks for lines starting with `//!` that form a TOML `[dependencies]` section:
 /// ```text
 /// //! [dependencies]
-/// //! nixe-html = "^0.3"
-/// //! nixe-db = "^0.2"
+/// //! tallow-html = "^0.3"
+/// //! tallow-db = "^0.2"
 /// ```
 ///
 /// Returns `None` if no inline deps block is found.
@@ -99,7 +99,7 @@ pub fn parse_script_manifest(source: &str) -> Option<ScriptManifest> {
 /// Recognises the block format:
 /// ```text
 /// // /// script
-/// // requires = ["nixe-html ^0.3", "nixe-db ^0.2"]
+/// // requires = ["tallow-html ^0.3", "tallow-db ^0.2"]
 /// // ///
 /// ```
 ///
@@ -160,9 +160,9 @@ pub fn parse_pep723_manifest(source: &str) -> Option<HashMap<String, String>> {
 ///
 /// If the script has no inline dependencies, returns the original path unchanged.
 /// If it has inline deps:
-/// 1. Creates a temp project at `{temp}/nixe-script-{hash}/`
-/// 2. Generates nixe.toml with the declared dependencies
-/// 3. Copies the script to the temp project as main.nx
+/// 1. Creates a temp project at `{temp}/tallow-script-{hash}/`
+/// 2. Generates tallow.toml with the declared dependencies
+/// 3. Copies the script to the temp project as main.tl
 /// 4. Runs auto_install to fetch dependencies
 /// 5. Returns the path to main.nx in the temp project
 pub fn prepare_script(script_path: &Path, registry_path: &Path) -> Result<PathBuf, String> {
@@ -194,11 +194,11 @@ pub fn prepare_script(script_path: &Path, registry_path: &Path) -> Result<PathBu
         format!("{:016x}", h)
     };
 
-    let temp_dir = std::env::temp_dir().join(format!("nixe-script-{}", hash));
+    let temp_dir = std::env::temp_dir().join(format!("tallow-script-{}", hash));
     std::fs::create_dir_all(&temp_dir)
         .map_err(|e| format!("failed to create temp dir: {}", e))?;
 
-    // Generate nixe.toml
+    // Generate tallow.toml
     let mut toml_content = String::new();
     toml_content.push_str("[package]\n");
     toml_content.push_str("name = \"script\"\n");
@@ -208,11 +208,11 @@ pub fn prepare_script(script_path: &Path, registry_path: &Path) -> Result<PathBu
         toml_content.push_str(&format!("{} = \"{}\"\n", name, version));
     }
 
-    std::fs::write(temp_dir.join("nixe.toml"), &toml_content)
-        .map_err(|e| format!("failed to write nixe.toml: {}", e))?;
+    std::fs::write(temp_dir.join("tallow.toml"), &toml_content)
+        .map_err(|e| format!("failed to write tallow.toml: {}", e))?;
 
     // Copy script to temp project
-    let main_path = temp_dir.join("main.nx");
+    let main_path = temp_dir.join("main.tl");
     std::fs::copy(script_path, &main_path)
         .map_err(|e| format!("failed to copy script: {}", e))?;
 
@@ -296,7 +296,7 @@ fn main() {}
     #[test]
     fn test_prepare_script_no_deps() {
         let tmp = tempfile::tempdir().unwrap();
-        let script = tmp.path().join("test.nx");
+        let script = tmp.path().join("test.tl");
         std::fs::write(&script, "fn main() { print(\"hello\") }").unwrap();
 
         let reg = tmp.path().join("registry");
@@ -309,11 +309,11 @@ fn main() {}
     #[test]
     fn test_prepare_script_with_deps() {
         let tmp = tempfile::tempdir().unwrap();
-        let script = tmp.path().join("test.nx");
+        let script = tmp.path().join("test.tl");
         std::fs::write(
             &script,
             r#"//! [dependencies]
-//! nixe-html = "^0.3"
+//! tallow-html = "^0.3"
 
 fn main() { print("hello") }
 "#,
@@ -329,11 +329,11 @@ fn main() { print("hello") }
         match result {
             Ok(path) => {
                 // If it succeeds (no deps to actually fetch), verify temp dir
-                assert!(path.parent().unwrap().join("nixe.toml").exists());
+                assert!(path.parent().unwrap().join("tallow.toml").exists());
             }
             Err(e) => {
                 // Expected: registry doesn't have the package
-                // Verify the temp dir WAS created with nixe.toml
+                // Verify the temp dir WAS created with tallow.toml
                 let hash = {
                     let path_str = script.to_string_lossy();
                     let mut h: u64 = 0;
@@ -342,14 +342,14 @@ fn main() { print("hello") }
                     }
                     format!("{:016x}", h)
                 };
-                let temp_dir = std::env::temp_dir().join(format!("nixe-script-{}", hash));
+                let temp_dir = std::env::temp_dir().join(format!("tallow-script-{}", hash));
                 assert!(
-                    temp_dir.join("nixe.toml").exists(),
-                    "temp nixe.toml should exist even if install fails: {}",
+                    temp_dir.join("tallow.toml").exists(),
+                    "temp tallow.toml should exist even if install fails: {}",
                     e
                 );
-                let toml_content = std::fs::read_to_string(temp_dir.join("nixe.toml")).unwrap();
-                assert!(toml_content.contains("nixe-html"));
+                let toml_content = std::fs::read_to_string(temp_dir.join("tallow.toml")).unwrap();
+                assert!(toml_content.contains("tallow-html"));
             }
         }
     }
@@ -365,20 +365,20 @@ fn main() { print("hello") }
 
     #[test]
     fn test_parse_pep723_single_dep() {
-        let source = "// /// script\n// requires = [\"nixe-html ^0.3\"]\n// ///\n\nfn main() {}\n";
+        let source = "// /// script\n// requires = [\"tallow-html ^0.3\"]\n// ///\n\nfn main() {}\n";
         let deps = parse_pep723_manifest(source).unwrap();
         assert_eq!(deps.len(), 1);
-        assert_eq!(deps.get("nixe-html").unwrap(), "^0.3");
+        assert_eq!(deps.get("tallow-html").unwrap(), "^0.3");
     }
 
     #[test]
     fn test_parse_pep723_multiple_deps() {
         let source =
-            "// /// script\n// requires = [\"nixe-html ^0.3\", \"nixe-db ^0.2\"]\n// ///\n\nfn main() {}\n";
+            "// /// script\n// requires = [\"tallow-html ^0.3\", \"tallow-db ^0.2\"]\n// ///\n\nfn main() {}\n";
         let deps = parse_pep723_manifest(source).unwrap();
         assert_eq!(deps.len(), 2);
-        assert_eq!(deps.get("nixe-html").unwrap(), "^0.3");
-        assert_eq!(deps.get("nixe-db").unwrap(), "^0.2");
+        assert_eq!(deps.get("tallow-html").unwrap(), "^0.3");
+        assert_eq!(deps.get("tallow-db").unwrap(), "^0.2");
     }
 
     #[test]

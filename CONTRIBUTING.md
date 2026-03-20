@@ -1,10 +1,10 @@
-# Contributing to Nixe
+# Contributing to Tallow
 
 ## Getting Started
 
 ```bash
-git clone https://github.com/nixe-lang/nixe.git
-cd nixe
+git clone https://github.com/tallow-lang/tallow.git
+cd tallow
 cargo build
 cargo test --lib
 ```

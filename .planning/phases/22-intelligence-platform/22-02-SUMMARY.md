@@ -20,8 +20,8 @@ tech-stack:
 key-files:
   created:
     - src/opsec_pass.rs
-    - tests/fixtures/opsec_valid.nx
-    - tests/fixtures/opsec_invalid.nx
+    - tests/fixtures/opsec_valid.tl
+    - tests/fixtures/opsec_invalid.tl
   modified:
     - src/lib.rs
     - src/main.rs
@@ -70,8 +70,8 @@ Each task was committed atomically:
 - `src/opsec_pass.rs` - OpsecPass with two-phase collect+validate, E0900 cross-profile detection
 - `src/lib.rs` - Added `pub mod opsec_pass` declaration
 - `src/main.rs` - Wired OpsecPass as Phase 11, added opsec diagnostics collection, 2 integration tests
-- `tests/fixtures/opsec_valid.nx` - Same-profile + shared utility calls (no errors expected)
-- `tests/fixtures/opsec_invalid.nx` - Cross-profile call (E0900 expected)
+- `tests/fixtures/opsec_valid.tl` - Same-profile + shared utility calls (no errors expected)
+- `tests/fixtures/opsec_invalid.tl` - Cross-profile call (E0900 expected)
 
 ## Decisions Made
 - OpsecPass follows the established two-phase pattern from dp_pass.rs (collect annotations, then validate call graph)

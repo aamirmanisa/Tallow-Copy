@@ -221,7 +221,7 @@ impl<'a> ZkPass<'a> {
                 }
             }
             ExprKind::MethodCall { object, method, args, .. } => {
-                // Check for log.* and nixe.* I/O calls
+                // Check for log.* and tallow.* I/O calls
                 if let ExprKind::Ident(ref obj_name) = object.kind {
                     let full_name = format!("{obj_name}.{method}");
                     if IO_FUNCTIONS.contains(&full_name.as_str()) {
@@ -234,14 +234,14 @@ impl<'a> ZkPass<'a> {
                             expr.span,
                         );
                     }
-                    // Check for nixe.* stdlib calls (network/fs)
-                    if obj_name == "nixe" {
+                    // Check for tallow.* stdlib calls (network/fs)
+                    if obj_name == "tallow" {
                         let io_methods = ["fetch", "read_file", "write_file", "connect", "send"];
                         if io_methods.contains(&method.as_str()) {
                             self.diags.error(
                                 "E1500",
                                 format!(
-                                    "I/O operation 'nixe.{method}' in @zk function '{fn_name}' \
+                                    "I/O operation 'tallow.{method}' in @zk function '{fn_name}' \
                                      — @zk functions must be pure"
                                 ),
                                 expr.span,

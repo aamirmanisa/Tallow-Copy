@@ -6,11 +6,11 @@
 
 ## Summary
 
-Phase 45 builds quantum-safe infrastructure on top of Nixe's existing cryptographic foundation (Phase 29: real ML-KEM-768, X25519, HKDF, AES-GCM-SIV, etc.) and the NIS2 crypto inventory pass (Phase 30: `Nis2Pass::collect_crypto_inventory()`, BSI TR-02102 table with 33 algorithms). The phase adds three layers: (1) a `[crypto_policy]` section in nixe.toml with `warn_classical`, `reject_classical`, and `min_sym_bits` configuration that integrates with the existing NIS2 pass to make W2002 warnings upgradable to errors, (2) a `nixe crypto-inventory` CLI command that reuses `collect_crypto_inventory()` to produce a structured report with quantum-safety status for each algorithm, and (3) interpreter-level types: `SealedData<Algo>` for algorithm-versioned sealed envelopes, `CryptoAgility.migrate()` for automated re-encryption, `HarvestGuard.protect()` for HNDL defense, and `HybridCert.generate()` for dual-key X.509 certificates.
+Phase 45 builds quantum-safe infrastructure on top of Tallow's existing cryptographic foundation (Phase 29: real ML-KEM-768, X25519, HKDF, AES-GCM-SIV, etc.) and the NIS2 crypto inventory pass (Phase 30: `Nis2Pass::collect_crypto_inventory()`, BSI TR-02102 table with 33 algorithms). The phase adds three layers: (1) a `[crypto_policy]` section in tallow.toml with `warn_classical`, `reject_classical`, and `min_sym_bits` configuration that integrates with the existing NIS2 pass to make W2002 warnings upgradable to errors, (2) a `tallow crypto-inventory` CLI command that reuses `collect_crypto_inventory()` to produce a structured report with quantum-safety status for each algorithm, and (3) interpreter-level types: `SealedData<Algo>` for algorithm-versioned sealed envelopes, `CryptoAgility.migrate()` for automated re-encryption, `HarvestGuard.protect()` for HNDL defense, and `HybridCert.generate()` for dual-key X.509 certificates.
 
 The existing codebase provides most building blocks: the `Manifest` struct needs a `crypto_policy` field, the NIS2 pass's `BSI_TR_02102_TABLE` and `CLASSICAL_ENCRYPT_WITH_PQC_ALT` already classify algorithms, and `crypto.rs` dispatch handles all crypto operations. The new work is primarily: manifest parsing extension, a compiler pass that reads policy and upgrades warnings to errors, a CLI subcommand, and new crypto dispatch functions for sealed data and key rotation.
 
-**Primary recommendation:** Split into 3 plans: Plan 45-01 (`[crypto_policy]` in nixe.toml + `nixe crypto-inventory` CLI), Plan 45-02 (`SealedData<Algo>` algorithm-versioned types + hybrid default enforcement), Plan 45-03 (key rotation primitives + HNDL protection).
+**Primary recommendation:** Split into 3 plans: Plan 45-01 (`[crypto_policy]` in tallow.toml + `tallow crypto-inventory` CLI), Plan 45-02 (`SealedData<Algo>` algorithm-versioned types + hybrid default enforcement), Plan 45-03 (key rotation primitives + HNDL protection).
 
 <phase_requirements>
 ## Phase Requirements
@@ -37,7 +37,7 @@ The existing codebase provides most building blocks: the `Manifest` struct needs
 | hkdf | 0.12 | Key derivation for re-encryption | Already used (Phase 29) |
 | aes-gcm | 0.10 | AES-256-GCM symmetric AEAD | Already used |
 | chacha20poly1305 | 0.10 | XChaCha20-Poly1305 AEAD | Already used |
-| toml | 1.0 | nixe.toml parsing (manifest extension) | Already used |
+| toml | 1.0 | tallow.toml parsing (manifest extension) | Already used |
 | serde_json | * | JSON output for crypto-inventory CLI | Already used |
 
 ### New Dependencies
@@ -64,7 +64,7 @@ src/interp.rs                # Add sentinels: SealedData.encrypt, SealedData.dec
                              #   HybridCert.generate
 src/main.rs                  # Add Command::CryptoInventory + run_crypto_inventory()
 src/nis2_pass.rs             # Add is_quantum_safe() helper (reusable by crypto-inventory)
-stdlib/crypto.nx             # Update API stubs
+stdlib/crypto.tl             # Update API stubs
 ```
 
 ### Pattern 1: Manifest Extension for [crypto_policy]
@@ -191,7 +191,7 @@ fn crypto_sealed_data_encrypt(args: &[Value]) -> StdlibResult {
 - **Adding new crate dependencies:** Phase 45 builds entirely on existing deps. Do not add QKD or CBOM crates.
 - **Duplicating NIS2 logic:** Reuse `Nis2Pass::collect_crypto_inventory()` and `BSI_TR_02102_TABLE` rather than reimplementing algorithm scanning.
 - **Breaking existing W2002 behavior:** The crypto_policy pass ADDS E2003/E2004 errors when policy demands it, but the NIS2 pass's W2002 continues to function independently.
-- **Hard-coding policy in compiler:** Policy comes from nixe.toml's `[crypto_policy]` section, not compile-time constants. When section is absent, no policy enforcement occurs (backward compatible).
+- **Hard-coding policy in compiler:** Policy comes from tallow.toml's `[crypto_policy]` section, not compile-time constants. When section is absent, no policy enforcement occurs (backward compatible).
 
 ## Don't Hand-Roll
 
@@ -209,15 +209,15 @@ fn crypto_sealed_data_encrypt(args: &[Value]) -> StdlibResult {
 ## Common Pitfalls
 
 ### Pitfall 1: Manifest Parse Breaking Backward Compatibility
-**What goes wrong:** Adding `[crypto_policy]` to manifest parser rejects old nixe.toml files without the section
+**What goes wrong:** Adding `[crypto_policy]` to manifest parser rejects old tallow.toml files without the section
 **Why it happens:** Making crypto_policy a required field
-**How to avoid:** `CryptoPolicy` must have `Default` impl with `ClassicalPolicy::Allow` and `min_sym_bits: 128`. When `[crypto_policy]` is absent from nixe.toml, use defaults (no enforcement). Parse failure for unknown keys in existing sections would also break compat.
+**How to avoid:** `CryptoPolicy` must have `Default` impl with `ClassicalPolicy::Allow` and `min_sym_bits: 128`. When `[crypto_policy]` is absent from tallow.toml, use defaults (no enforcement). Parse failure for unknown keys in existing sections would also break compat.
 **Warning signs:** Existing tests in manifest.rs fail
 
 ### Pitfall 2: Crypto Policy Pass Without Manifest Access
 **What goes wrong:** Compiler passes receive `&Program` (AST), not the manifest. How does crypto_policy_pass get the policy?
 **Why it happens:** Other passes (legal, privacy, NIS2) only need the AST
-**How to avoid:** In main.rs, parse nixe.toml (if exists in project dir) before running passes, and pass `CryptoPolicy` as constructor argument to the pass. This is how legal config (`default_jurisdiction`, etc.) would work. In main.rs, try-parse manifest from project root, extract crypto_policy, pass to the pass constructor.
+**How to avoid:** In main.rs, parse tallow.toml (if exists in project dir) before running passes, and pass `CryptoPolicy` as constructor argument to the pass. This is how legal config (`default_jurisdiction`, etc.) would work. In main.rs, try-parse manifest from project root, extract crypto_policy, pass to the pass constructor.
 **Warning signs:** Policy defaults always used because manifest not loaded
 
 ### Pitfall 3: SealedData Re-encryption Key Management
@@ -233,14 +233,14 @@ fn crypto_sealed_data_encrypt(args: &[Value]) -> StdlibResult {
 **Warning signs:** AES-256-GCM flagged as "not quantum safe"
 
 ### Pitfall 5: CLI Subcommand Naming Collision
-**What goes wrong:** `nixe crypto-inventory` as a clap subcommand needs special handling for hyphens
+**What goes wrong:** `tallow crypto-inventory` as a clap subcommand needs special handling for hyphens
 **Why it happens:** Clap treats hyphens and underscores differently
 **How to avoid:** Use `CryptoInventory` as the enum variant name, clap auto-converts to `crypto-inventory` CLI name. Or explicitly set `#[command(name = "crypto-inventory")]`.
 **Warning signs:** `unrecognized subcommand 'crypto-inventory'`
 
 ## Code Examples
 
-### [crypto_policy] Section in nixe.toml
+### [crypto_policy] Section in tallow.toml
 ```toml
 [crypto_policy]
 # "allow" (default), "warn", or "reject"
@@ -342,9 +342,9 @@ fn crypto_sealed_data_encrypt(args: &[Value]) -> StdlibResult {
 }
 ```
 
-### nixe crypto-inventory CLI Output
+### tallow crypto-inventory CLI Output
 ```
-nixe crypto-inventory: src/main.nx
+tallow crypto-inventory: src/main.tl
 Cryptographic Algorithm Inventory
 ══════════════════════════════════════════════════
 
@@ -364,7 +364,7 @@ Summary:
 Migration Recommendations:
   ed25519 → ml_dsa (PQC digital signatures, FIPS 204)
 
-Policy Status: [crypto_policy] not configured in nixe.toml
+Policy Status: [crypto_policy] not configured in tallow.toml
 ```
 
 ## State of the Art
@@ -392,7 +392,7 @@ Policy Status: [crypto_policy] not configured in nixe.toml
 1. **CBOM format integration**
    - What we know: CycloneDX 1.6+ supports CBOM as a standard format
    - What's unclear: Whether Phase 45's crypto-inventory should output CycloneDX CBOM JSON or a simpler custom format
-   - Recommendation: Start with custom text/JSON format for `nixe crypto-inventory`. CBOM CycloneDX integration is Phase 36 (SCI-02) scope. Add `--format cbom` flag as future work.
+   - Recommendation: Start with custom text/JSON format for `tallow crypto-inventory`. CBOM CycloneDX integration is Phase 36 (SCI-02) scope. Add `--format cbom` flag as future work.
 
 2. **crypto_policy interaction with NIS2 pass**
    - What we know: NIS2 pass already produces W2002 for classical crypto. Crypto policy pass would produce E2003/E2004.
@@ -416,28 +416,28 @@ Policy Status: [crypto_policy] not configured in nixe.toml
 |----------|-------|
 | Framework | Rust #[test] (cargo test) |
 | Config file | Cargo.toml (existing) |
-| Quick run command | `cargo test crypto_policy -p nixe` |
+| Quick run command | `cargo test crypto_policy -p tallow` |
 | Full suite command | `cargo test` |
 
 ### Phase Requirements -> Test Map
 | Req ID | Behavior | Test Type | Automated Command | File Exists? |
 |--------|----------|-----------|-------------------|-------------|
-| QSAFE-01 | CryptoAgility.migrate re-encrypts data | unit | `cargo test crypto_agility_migrate -p nixe` | Wave 0 |
-| QSAFE-01 | SealedData.encrypt/decrypt roundtrip | unit | `cargo test sealed_data -p nixe` | Wave 0 |
-| QSAFE-02 | HarvestGuard.protect produces PQC-sealed data | unit | `cargo test harvest_guard -p nixe` | Wave 0 |
-| QSAFE-03 | QKD session returns shared key struct | unit | `cargo test qkd_session -p nixe` | Wave 0 |
-| QSAFE-04 | PqcMigration.audit lists classical algorithms | unit | `cargo test pqc_migration_audit -p nixe` | Wave 0 |
-| QSAFE-05 | HybridCert.generate produces dual-key cert | unit | `cargo test hybrid_cert -p nixe` | Wave 0 |
-| QSAFE-01 | [crypto_policy] parsed from nixe.toml | unit | `cargo test parse_crypto_policy -p nixe` | Wave 0 |
-| QSAFE-01 | crypto_policy reject_classical produces E2003 | unit | `cargo test crypto_policy_reject -p nixe` | Wave 0 |
-| QSAFE-01 | crypto_policy warn_classical produces W2003 | unit | `cargo test crypto_policy_warn -p nixe` | Wave 0 |
-| QSAFE-01 | crypto_policy min_sym_bits enforced | unit | `cargo test crypto_policy_min_bits -p nixe` | Wave 0 |
-| QSAFE-01 | nixe crypto-inventory text output | integration | `cargo test crypto_inventory_cli -p nixe` | Wave 0 |
-| QSAFE-01 | nixe crypto-inventory JSON output | integration | `cargo test crypto_inventory_json -p nixe` | Wave 0 |
-| QSAFE-04 | is_quantum_safe() classifier correctness | unit | `cargo test is_quantum_safe -p nixe` | Wave 0 |
+| QSAFE-01 | CryptoAgility.migrate re-encrypts data | unit | `cargo test crypto_agility_migrate -p tallow` | Wave 0 |
+| QSAFE-01 | SealedData.encrypt/decrypt roundtrip | unit | `cargo test sealed_data -p tallow` | Wave 0 |
+| QSAFE-02 | HarvestGuard.protect produces PQC-sealed data | unit | `cargo test harvest_guard -p tallow` | Wave 0 |
+| QSAFE-03 | QKD session returns shared key struct | unit | `cargo test qkd_session -p tallow` | Wave 0 |
+| QSAFE-04 | PqcMigration.audit lists classical algorithms | unit | `cargo test pqc_migration_audit -p tallow` | Wave 0 |
+| QSAFE-05 | HybridCert.generate produces dual-key cert | unit | `cargo test hybrid_cert -p tallow` | Wave 0 |
+| QSAFE-01 | [crypto_policy] parsed from tallow.toml | unit | `cargo test parse_crypto_policy -p tallow` | Wave 0 |
+| QSAFE-01 | crypto_policy reject_classical produces E2003 | unit | `cargo test crypto_policy_reject -p tallow` | Wave 0 |
+| QSAFE-01 | crypto_policy warn_classical produces W2003 | unit | `cargo test crypto_policy_warn -p tallow` | Wave 0 |
+| QSAFE-01 | crypto_policy min_sym_bits enforced | unit | `cargo test crypto_policy_min_bits -p tallow` | Wave 0 |
+| QSAFE-01 | tallow crypto-inventory text output | integration | `cargo test crypto_inventory_cli -p tallow` | Wave 0 |
+| QSAFE-01 | tallow crypto-inventory JSON output | integration | `cargo test crypto_inventory_json -p tallow` | Wave 0 |
+| QSAFE-04 | is_quantum_safe() classifier correctness | unit | `cargo test is_quantum_safe -p tallow` | Wave 0 |
 
 ### Sampling Rate
-- **Per task commit:** `cargo test crypto_policy -p nixe && cargo test sealed_data -p nixe && cargo test harvest_guard -p nixe`
+- **Per task commit:** `cargo test crypto_policy -p tallow && cargo test sealed_data -p tallow && cargo test harvest_guard -p tallow`
 - **Per wave merge:** `cargo test`
 - **Phase gate:** Full suite green before `/gsd:verify-work`
 
@@ -446,7 +446,7 @@ Policy Status: [crypto_policy] not configured in nixe.toml
 - [ ] Tests in `crypto_policy_pass.rs` mod tests -- covers E2003/E2004/W2003
 - [ ] Tests in `crypto.rs` mod tests -- covers SealedData, CryptoAgility, HarvestGuard, QKD, HybridCert
 - [ ] Tests in `manifest.rs` mod tests -- covers [crypto_policy] parsing
-- [ ] `nixe crypto-inventory` CLI handler in main.rs -- covers inventory output
+- [ ] `tallow crypto-inventory` CLI handler in main.rs -- covers inventory output
 
 ## Sources
 

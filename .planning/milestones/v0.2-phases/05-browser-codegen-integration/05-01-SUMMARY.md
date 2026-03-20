@@ -33,7 +33,7 @@ key-files:
 key-decisions:
   - "Single BrowserObject variant with kind string dispatch instead of per-type Value variants"
   - "Separate current_thread tokio runtime (OnceLock) to avoid nested runtime panics with LSP"
-  - "Browser.launch returns Result (Ok/Err) consistent with all fallible Nixe operations"
+  - "Browser.launch returns Result (Ok/Err) consistent with all fallible Tallow operations"
   - "close() method handler updated to support both DbConnection and BrowserObject"
 
 patterns-established:
@@ -61,11 +61,11 @@ completed: 2026-03-03
 - **Files modified:** 2
 
 ## Accomplishments
-- Browser operations fully functional in interpreter mode via `nixe run`
+- Browser operations fully functional in interpreter mode via `tallow run`
 - Single BrowserObject Value variant handles Browser, Page, and Element objects cleanly
 - 20+ browser methods dispatched: navigate, title, url, query_selector, query_selector_all, wait_for_selector, reload, go_back, go_forward, scroll_by, scroll_to_bottom, text, inner_html, attribute, click, type_text, hover, is_visible, close
 - Tokio runtime singleton avoids nested runtime panics (separate from LSP runtime)
-- All operations return Result values (Ok/Err) consistent with Nixe error handling
+- All operations return Result values (Ok/Err) consistent with Tallow error handling
 - Live browser test confirms Chrome launches and operates correctly
 
 ## Task Commits
@@ -121,7 +121,7 @@ Each task was committed atomically:
 None - no external service configuration required.
 
 ## Next Phase Readiness
-- Interpreter browser integration complete; `nixe run` can execute browser automation programs
+- Interpreter browser integration complete; `tallow run` can execute browser automation programs
 - Ready for Plan 02 (runtime shim library for codegen) and Plan 03 (codegen browser emission)
 - Chrome must be installed on the machine for browser operations to succeed (graceful Err on missing Chrome)
 

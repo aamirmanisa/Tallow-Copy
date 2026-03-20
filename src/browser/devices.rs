@@ -19,7 +19,7 @@ pub struct DeviceDescriptor {
 }
 
 impl DeviceDescriptor {
-    /// Convert this descriptor to a Nixe `Value::Struct`.
+    /// Convert this descriptor to a Tallow `Value::Struct`.
     pub fn to_value(&self) -> Value {
         Value::Struct {
             name: "DeviceProfile".to_string(),

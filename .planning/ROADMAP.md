@@ -1,4 +1,4 @@
-# Roadmap: Nixe Programming Language
+# Roadmap: Tallow Programming Language
 
 ## Milestones
 
@@ -43,7 +43,7 @@
 
 ### v0.4 Security Intelligence Platform
 
-**Milestone Goal:** Make Nixe the definitive language for security research, intelligence gathering, and privacy-preserving computation -- with every operation compiler-enforced for legality and privacy.
+**Milestone Goal:** Make Tallow the definitive language for security research, intelligence gathering, and privacy-preserving computation -- with every operation compiler-enforced for legality and privacy.
 
 - [x] **Phase 18: Binary Hardening** - LLVM-level CFI, shadow stacks, canaries, W^X for attack-resistant binaries (completed 2026-03-06)
 - [x] **Phase 19: Core Networking** - QUIC/HTTP3, DNS-over-HTTPS, JA3 fingerprint control, WebSocket, PacketCapture (completed 2026-03-06)
@@ -57,13 +57,13 @@
 - [x] **Phase 27: Language Evolution** - Self-hosting, async runtime, generics codegen, trait system, testing framework, cross-compilation, WebAssembly, macOS (completed 2026-03-07)
 - [x] **Phase 28: Research Security** - ZK proof circuits, SGX/TDX enclaves, ARM MTE, CHERI capabilities, homomorphic encryption, MPC, mesh networking (completed 2026-03-07)
 - [x] **Phase 29: Core Cryptography Suite** - PQC extended (SLH-DSA, FALCON, FrodoKEM, Classic McEliece), symmetric extensions (AEGIS, AES-GCM-SIV, XChaCha20), key infrastructure (HSM, HKDF, X.509, PASETO) (completed 2026-03-07)
-- [x] **Phase 30: EU Regulatory Compliance Suite** - CRA SBOM mandate (CycloneDX/SPDX), NIS2 Art.21 crypto policy mapping, DORA ICT incident logging, BSI TR-02102 algorithm warnings, @cra_class annotation, nixe audit --cra/--nis2/--dora reports (completed 2026-03-17)
+- [x] **Phase 30: EU Regulatory Compliance Suite** - CRA SBOM mandate (CycloneDX/SPDX), NIS2 Art.21 crypto policy mapping, DORA ICT incident logging, BSI TR-02102 algorithm warnings, @cra_class annotation, tallow audit --cra/--nis2/--dora reports (completed 2026-03-17)
 - [ ] **Phase 31: EU AI Act Agent Compliance** - @ai_system annotation (Art.9 risk mgmt, Art.12 logging, Art.13 transparency, Art.14 human oversight), @requires_human_approval gate, @explainable annotation, model provenance tracking, EU AI Act compliance report generation
 - [ ] **Phase 32: Formal Contracts & Safety Levels** - requires/ensures/invariant contract syntax, @safety_critical(level: .asil_d|.sil_4|.dal_a), SMT verification condition export (Z3), runtime assertion injection, DO-178C/ISO 26262/IEC 61508 compliance modes
 - [ ] **Phase 33: Advanced Crypto Protocols** - FROST threshold signatures (RFC 9591), OPAQUE password auth (RFC 9807), BBS+ anonymous credentials (W3C VC), Noise Framework pattern types, blind signatures (RFC 9474), SPAKE2 (RFC 9382)
 - [ ] **Phase 34: Privacy Crypto & Primitives** - VRF (RFC 9381), Shamir/Feldman secret sharing, FF1/FF3-1 format-preserving encryption (.tokenize()), BLS signature aggregation, SLH-DSA conservative signing, OPRF, Double Ratchet for agent comms
 - [ ] **Phase 35: Constant-Time IR & Verified Crypto** - LLVM __builtin_ct_select for secret ops, HACL* FFI bindings, IR-level timing verification, secret-dependent branch elimination, KyberSlash-class defense, compiler-guaranteed CT semantics
-- [ ] **Phase 36: Supply Chain Integrity** - SBOM generation (SPDX 3.0/CycloneDX), CBOM (Cryptography Bill of Materials), Sigstore keyless signing, SLSA provenance, author key pinning, maintainer change alerts, nixe audit --supply-chain
+- [ ] **Phase 36: Supply Chain Integrity** - SBOM generation (SPDX 3.0/CycloneDX), CBOM (Cryptography Bill of Materials), Sigstore keyless signing, SLSA provenance, author key pinning, maintainer change alerts, tallow audit --supply-chain
 - [ ] **Phase 37: SAST & Taint Analysis** - Untrusted<T> provenance types (Pegasus-class defense), SQLQuery parameterized type, Path jail type, @unsafe_shell annotation, interprocedural taint flow, SARIF output, CWE cross-references on error codes
 - [ ] **Phase 38: Digital Forensics & STIX Types** - STIX 2.1 first-class types with compile-time schema validation, MITRE ATT&CK technique taxonomy, EvidenceChain type, forensic artifact parsing (EVTX/MFT/Prefetch/PCAP), timeline construction
 - [ ] **Phase 39: Threat Hunting & Detection Engineering** - YARA-X integration, Sigma rule type system with multi-target emission (Splunk/Elastic/Sentinel), @detection annotation with ATT&CK mapping, detection-as-code CI/CD, detection coverage audit
@@ -72,17 +72,17 @@
 - [ ] **Phase 42: Container & Cloud Security** - IaC type system with K8s RBAC validation, @sandboxed annotation with seccomp emission, container image hash verification, IAM policy types, eBPF security policy compilation target
 - [ ] **Phase 43: Hardware Security & Identity** - TPM 2.0 attestation API, FIDO2/passkey stdlib, platform attestation in @legal, HSM/PKCS#11 key operations, ARM MTE runtime integration, secure boot chain verification
 - [ ] **Phase 44: Safety-Critical & IoT** - SIL/ASIL safety types with bounded_by loops, @no_heap/@no_recursion annotations, MISRA-equivalent rule enforcement, ICS protocol types (Modbus/DNP3/OPC-UA), firmware signing, secure OTA
-- [ ] **Phase 45: Quantum-Safe Infrastructure** - [crypto_policy] in nixe.toml (warn_classical/reject_classical/min_sym_bits), nixe crypto-inventory CLI, algorithm version in types SealedData<Algo>, hybrid X25519+ML-KEM as default, key rotation primitives
+- [ ] **Phase 45: Quantum-Safe Infrastructure** - [crypto_policy] in tallow.toml (warn_classical/reject_classical/min_sym_bits), tallow crypto-inventory CLI, algorithm version in types SealedData<Algo>, hybrid X25519+ML-KEM as default, key rotation primitives
 - [ ] **Phase 46: Privacy-Enhancing Computation** - Unified ZK/MPC/FHE framework with real crate integration, anon.MixChannel (Nym/mixnet), Rosenpass WireGuard PQ mode, ECH on TLSConn, MetaPrivate<T> metadata-private type, MLS group key for agent swarms
 
 ## Phase Details
 
 ### Phase 18: Binary Hardening
-**Goal**: Compiled Nixe binaries resist exploitation through hardware and compiler-enforced memory safety mechanisms
+**Goal**: Compiled Tallow binaries resist exploitation through hardware and compiler-enforced memory safety mechanisms
 **Depends on**: Nothing (first v0.4 phase, builds on existing LLVM codegen)
 **Requirements**: HARDEN-01, HARDEN-02, HARDEN-03, HARDEN-04
 **Success Criteria** (what must be TRUE):
-  1. `nixe build --release` produces binaries with LLVM CFI metadata on all indirect call sites, verified via `llvm-objdump`
+  1. `tallow build --release` produces binaries with LLVM CFI metadata on all indirect call sites, verified via `llvm-objdump`
   2. Shadow stack protection is emitted for all functions, protecting return addresses from ROP attacks
   3. Stack canaries are present on all non-leaf functions (`-fstack-protector-strong` equivalent in emitted IR)
   4. No memory page in the emitted binary is simultaneously writable and executable (W^X verified via PE/ELF analysis)
@@ -138,7 +138,7 @@ Plans:
 Plans:
 - [x] 21-01-PLAN.md — DP epsilon tracking, @purpose enforcement, add_noise primitives (PRIV-01, PRIV-02, PRIV-03, PRIV-04)
 - [x] 21-02-PLAN.md — Consent<T> wrapper type, @jurisdiction enforcement (PRIV-05, PRIVX-01)
-- [ ] 21-03-PLAN.md — @erasable copy tracking, purge verification, nixe pia CLI (PRIVX-02, PRIVX-05)
+- [ ] 21-03-PLAN.md — @erasable copy tracking, purge verification, tallow pia CLI (PRIVX-02, PRIVX-05)
 
 ### Phase 22: Intelligence Platform
 **Goal**: Analysts can build typed intelligence graphs, enrich IOCs, query web archives, scan authorized networks, and produce structured intelligence reports -- all with compile-time scope enforcement
@@ -165,7 +165,7 @@ Plans:
 **Success Criteria** (what must be TRUE):
   1. `ProxyChain([socks5, http, tor])` routes traffic through multi-hop chains with per-hop rotation
   2. `Tunnel.wireguard(endpoint, key)` creates first-class WireGuard VPN tunnel connections
-  3. `PacketCapture.start(interface)` captures network packets as typed Nixe values with protocol dissection
+  3. `PacketCapture.start(interface)` captures network packets as typed Tallow values with protocol dissection
   4. `@identity` annotation attaches SPIFFE identity to connections for mTLS/zero-trust verification
   5. `Transport.obfs4()` / `.meek()` / `.snowflake()` pluggable transports work for censorship resistance
 **Plans**: 5 plans
@@ -176,12 +176,12 @@ Plans:
 - [ ] 23-03-PLAN.md -- TrafficShape + pluggable transports (NET-11, NET-12)
 
 ### Phase 24: Supply Chain & Audit
-**Goal**: Nixe projects produce verifiable software supply chain artifacts, with tamper-evident audit trails and data lineage tracking
+**Goal**: Tallow projects produce verifiable software supply chain artifacts, with tamper-evident audit trails and data lineage tracking
 **Depends on**: Phase 18 (binary hardening), Phase 21 (privacy tracking for lineage)
 **Requirements**: HARDEN-05, HARDEN-06, HARDEN-07, AUDIT-01, AUDIT-02, AUDIT-03
 **Success Criteria** (what must be TRUE):
-  1. `nixe sbom` generates CycloneDX or SPDX bill of materials listing all Rust crate and Nixe package dependencies
-  2. Building the same source with the same nixe version produces byte-identical binary output
+  1. `tallow sbom` generates CycloneDX or SPDX bill of materials listing all Rust crate and Tallow package dependencies
+  2. Building the same source with the same tallow version produces byte-identical binary output
   3. Published packages carry Sigstore/cosign signatures with SLSA provenance attestation
   4. `@sandbox` annotation restricts a function's available syscalls via seccomp-bpf at runtime (Linux)
   5. Audit logs use hash-chained Merkle tree structure, and every data value carries a provenance chain tracking origin, transformations, and handlers
@@ -199,7 +199,7 @@ Plans:
 **Success Criteria** (what must be TRUE):
   1. Constant-time compiler pass rejects cryptographic functions with secret-dependent branches or variable-time memory access patterns
   2. `@requires` / `@ensures` / `@invariant` annotations cause compile-time verification of function pre/post conditions
-  3. `@property fn(x: i32) { assert(...) }` runs property-based tests via `nixe test` with random input generation
+  3. `@property fn(x: i32) { assert(...) }` runs property-based tests via `tallow test` with random input generation
   4. `data.anonymize(k: 5)` generalizes/suppresses data until k-anonymous; `Dataset.synthesize(schema, n: 1000)` generates synthetic data with zero PII
   5. `@ai_risk_level(.high)` annotation classifies AI systems per EU AI Act requirements
 **Plans**: 5 plans
@@ -214,8 +214,8 @@ Plans:
 **Depends on**: Phase 24 (supply chain for package signing), Phase 19 (networking for registry)
 **Requirements**: PKGX-01, PKGX-02, PKGX-03, PKGX-04, PKGX-05, STDX-01, STDX-02, STDX-03, STDX-04, STDX-05
 **Success Criteria** (what must be TRUE):
-  1. Workspace `nixe.toml` manages multiple packages with shared lockfile and inter-package dependencies
-  2. `pkg.nixe-lang.org` serves packages for `nixe add`, `nixe publish`, and `nixe search`
+  1. Workspace `tallow.toml` manages multiple packages with shared lockfile and inter-package dependencies
+  2. `pkg.tallow-lang.org` serves packages for `tallow add`, `tallow publish`, and `tallow search`
   3. `@legal` requirements compose through transitive dependencies -- importing a package with `@legal(basis: .consent)` propagates that requirement to the consumer
   4. `fs.watch(path)` delivers filesystem change notifications; `html.parse(str).select(".class")` returns typed DOM nodes
   5. `net.listen()` creates raw TCP/UDP socket servers; ML-DSA post-quantum signatures work for generation and verification
@@ -227,15 +227,15 @@ Plans:
 - [ ] 26-03: Script runner and stdlib extensions (fs.watch, io_uring, HTML, ML-DSA, raw sockets)
 
 ### Phase 27: Language Evolution
-**Goal**: The Nixe language gains async/await, generics in compiled code, a trait system, a real testing framework, cross-compilation, WebAssembly output, macOS support, and self-hosting
+**Goal**: The Tallow language gains async/await, generics in compiled code, a trait system, a real testing framework, cross-compilation, WebAssembly output, macOS support, and self-hosting
 **Depends on**: Phase 18 (codegen hardening), Phase 26 (stdlib foundation)
 **Requirements**: LANG-01, LANG-02, LANG-03, LANG-04, LANG-05, LANG-06, LANG-07, LANG-08
 **Success Criteria** (what must be TRUE):
   1. `async fn` and `await` work with io_uring (Linux) or IOCP (Windows) backend for concurrent I/O
   2. Generic functions and structs compile to native code via LLVM monomorphization
   3. Trait definitions with `impl Trait for Type` enable polymorphism with compile-time dispatch
-  4. `nixe test` discovers and runs `.nx` test files with assertions, setup/teardown, and coverage reporting
-  5. `nixe build --target arm64-linux` cross-compiles, `nixe build --target wasm` emits WebAssembly, `nixe build` works on macOS, and the Nixe compiler can compile itself
+  4. `tallow test` discovers and runs `.tl` test files with assertions, setup/teardown, and coverage reporting
+  5. `tallow build --target arm64-linux` cross-compiles, `tallow build --target wasm` emits WebAssembly, `tallow build` works on macOS, and the Tallow compiler can compile itself
 **Plans**: 5 plans
 
 Plans:
@@ -246,11 +246,11 @@ Plans:
 - [ ] 27-05-PLAN.md — Self-hosting bootstrap subset compiler (LANG-01)
 
 ### Phase 28: Research Security
-**Goal**: Nixe supports cutting-edge security primitives -- zero-knowledge proofs, trusted execution, hardware memory safety, homomorphic encryption, multi-party computation, and mesh networking
+**Goal**: Tallow supports cutting-edge security primitives -- zero-knowledge proofs, trusted execution, hardware memory safety, homomorphic encryption, multi-party computation, and mesh networking
 **Depends on**: Phase 25 (security compiler passes), Phase 23 (advanced networking)
 **Requirements**: ADVSEC-01, ADVSEC-02, ADVSEC-03, ADVSEC-04, PRIVX-07, PRIVX-08, NET-13
 **Success Criteria** (what must be TRUE):
-  1. Annotated Nixe functions compile to ZK-SNARK/STARK circuits for zero-knowledge proof generation and verification
+  1. Annotated Tallow functions compile to ZK-SNARK/STARK circuits for zero-knowledge proof generation and verification
   2. `@enclave` annotation marks code for SGX/TDX trusted execution environments with attestation support
   3. ARM MTE integration detects use-after-free at hardware level; CHERI capability pointers enforce spatial/temporal memory safety
   4. `encrypted<T>` type enables computation on ciphertext without decryption; `@mpc` annotation enables secret sharing across N parties
@@ -264,7 +264,7 @@ Plans:
 - [ ] 28-04-PLAN.md — Mesh networking with gossip and DHT
 
 ### Phase 29: Core Cryptography Suite
-**Goal**: Nixe ships the most comprehensive cryptographic primitive library of any systems language -- every NIST-standardized PQC algorithm, nonce-misuse-resistant AEAD, hardware-accelerated ciphers, and full key infrastructure
+**Goal**: Tallow ships the most comprehensive cryptographic primitive library of any systems language -- every NIST-standardized PQC algorithm, nonce-misuse-resistant AEAD, hardware-accelerated ciphers, and full key infrastructure
 **Depends on**: Phase 18 (binary hardening), Phase 26 (stdlib for crypto module hosting)
 **Requirements**: PQC-01, PQC-02, PQC-03, PQC-04, PQC-05, KINF-01, KINF-02, KINF-03, KINF-04, KINF-05, SYM-01, SYM-02, SYM-03, SYM-04, SYM-05, SYM-06
 **Success Criteria** (what must be TRUE):
@@ -281,15 +281,15 @@ Plans:
 - [ ] 29-03: Key infrastructure (HSM/PKCS#11, key wrapping, HKDF, X.509, PASETO)
 
 ### Phase 30: EU Regulatory Compliance Suite
-**Goal**: Nixe enforces CRA, NIS2, and DORA compliance at compile time — SBOM generation, crypto policy mapping, incident logging, and algorithm warnings are built into the toolchain
+**Goal**: Tallow enforces CRA, NIS2, and DORA compliance at compile time — SBOM generation, crypto policy mapping, incident logging, and algorithm warnings are built into the toolchain
 **Depends on**: Phase 24 (supply chain/SBOM), Phase 29 (core crypto for algorithm inventory)
 **Requirements**: CRA-01 through CRA-05, NIS2-01 through NIS2-03, DORA-01 through DORA-03
 **Success Criteria** (what must be TRUE):
-  1. `nixe audit --cra` generates CycloneDX/SPDX SBOM with vulnerability cross-references meeting CRA Annex I
+  1. `tallow audit --cra` generates CycloneDX/SPDX SBOM with vulnerability cross-references meeting CRA Annex I
   2. `@cra_class(level)` annotation classifies software products; class II triggers additional security requirements
   3. NIS2 Art.21 crypto policy mapping warns on non-compliant algorithm usage based on BSI TR-02102
   4. DORA ICT incident logging captures all required fields per Art.19 with automatic severity classification
-  5. `nixe audit --nis2` and `nixe audit --dora` produce jurisdiction-specific compliance reports
+  5. `tallow audit --nis2` and `tallow audit --dora` produce jurisdiction-specific compliance reports
 **Plans**: 3 plans
 
 Plans:
@@ -298,7 +298,7 @@ Plans:
 - [x] 30-03: DORA ICT incident logging, severity classification, and audit reports (completed 2026-03-17)
 
 ### Phase 31: EU AI Act Agent Compliance
-**Goal**: AI systems built in Nixe satisfy EU AI Act requirements — risk management, logging, transparency, and human oversight are compile-time enforced via annotations
+**Goal**: AI systems built in Tallow satisfy EU AI Act requirements — risk management, logging, transparency, and human oversight are compile-time enforced via annotations
 **Depends on**: Phase 30 (EU regulatory framework), Phase 9 (agent task system)
 **Requirements**: AIAC-01 through AIAC-08
 **Success Criteria** (what must be TRUE):
@@ -315,7 +315,7 @@ Plans:
 - [ ] 31-03: Model provenance tracking and EU AI Act compliance report generation
 
 ### Phase 32: Formal Contracts & Safety Levels
-**Goal**: Nixe supports requires/ensures/invariant contract syntax with SMT export and safety-critical annotations for DO-178C, ISO 26262, and IEC 61508
+**Goal**: Tallow supports requires/ensures/invariant contract syntax with SMT export and safety-critical annotations for DO-178C, ISO 26262, and IEC 61508
 **Depends on**: Phase 25 (security compiler passes)
 **Requirements**: FCON-01 through FCON-06, SAFE-01 through SAFE-04
 **Success Criteria** (what must be TRUE):
@@ -328,11 +328,11 @@ Plans:
 
 Plans:
 - [ ] 32-01-PLAN.md — @safety_critical annotation with unified safety level lattice (SAFE-01, SAFE-02, SAFE-03)
-- [ ] 32-02-PLAN.md — SMT-LIB2 verification condition export and nixe smt-export CLI (FCON-05, FCON-06)
+- [ ] 32-02-PLAN.md — SMT-LIB2 verification condition export and tallow smt-export CLI (FCON-05, FCON-06)
 - [ ] 32-03-PLAN.md — Build-profile contract toggle and integration tests (FCON-01..04, SAFE-04)
 
 ### Phase 33: Advanced Crypto Protocols
-**Goal**: Nixe supports FROST threshold signatures, OPAQUE password auth, BBS+ anonymous credentials, Noise Framework, blind signatures, and SPAKE2 as first-class primitives
+**Goal**: Tallow supports FROST threshold signatures, OPAQUE password auth, BBS+ anonymous credentials, Noise Framework, blind signatures, and SPAKE2 as first-class primitives
 **Depends on**: Phase 29 (core crypto primitives)
 **Requirements**: TSIG-01, TSIG-02, CPROT-01, CPROT-03, CPROT-05, APRIM-05
 **Success Criteria** (what must be TRUE):
@@ -386,7 +386,7 @@ Plans:
 **Depends on**: Phase 24 (supply chain basics), Phase 30 (CRA SBOM mandate)
 **Requirements**: SCI-01 through SCI-07
 **Success Criteria** (what must be TRUE):
-  1. `nixe sbom` generates SPDX 3.0 and CycloneDX 1.6 with full dependency graph
+  1. `tallow sbom` generates SPDX 3.0 and CycloneDX 1.6 with full dependency graph
   2. CBOM (Cryptography Bill of Materials) inventories all crypto algorithms used in the binary
   3. Sigstore keyless signing produces verifiable build provenance without long-lived keys
   4. SLSA Level 3 provenance attestation accompanies every release build
@@ -396,7 +396,7 @@ Plans:
 Plans:
 - [ ] 36-01: SBOM generation (SPDX 3.0, CycloneDX 1.6) and CBOM crypto inventory
 - [ ] 36-02: Sigstore keyless signing and SLSA provenance attestation
-- [ ] 36-03: Author key pinning, maintainer trust, and nixe audit --supply-chain
+- [ ] 36-03: Author key pinning, maintainer trust, and tallow audit --supply-chain
 
 ### Phase 37: SAST & Taint Analysis
 **Goal**: SQL injection, XSS, command injection, and path traversal are type errors — the compiler tracks untrusted data flow and rejects unsafe patterns
@@ -430,7 +430,7 @@ Plans:
 Plans:
 - [ ] 38-01-PLAN.md — STIX 2.1 SDO types, MITRE ATT&CK enum, EvidenceChain with BLAKE3 hash linking (FORS-01)
 - [ ] 38-02-PLAN.md — Forensic artifact parsers: MemoryDump, DiskImage, FileCarver, NetworkCapture, VolatileData (FORS-02 through FORS-06)
-- [ ] 38-03-PLAN.md — Timeline.build multi-source merge, stdlib/forensics.nx stubs, integration test fixture (FORS-01 through FORS-06)
+- [ ] 38-03-PLAN.md — Timeline.build multi-source merge, stdlib/forensics.tl stubs, integration test fixture (FORS-01 through FORS-06)
 
 ### Phase 39: Threat Hunting & Detection Engineering
 **Goal**: YARA-X integration, Sigma rule type system, detection-as-code CI/CD, and detection coverage auditing
@@ -441,7 +441,7 @@ Plans:
   2. `SigmaRule` type system validates rules at compile time with multi-target emission (Splunk/Elastic/Sentinel)
   3. `@detection` annotation maps rules to ATT&CK techniques with coverage tracking
   4. Detection-as-code CI/CD validates rule quality before deployment
-  5. `nixe audit --detection-coverage` reports ATT&CK technique coverage gaps
+  5. `tallow audit --detection-coverage` reports ATT&CK technique coverage gaps
 **Plans**: 3 plans
 
 Plans:
@@ -492,7 +492,7 @@ Plans:
   2. `@sandboxed` annotation emits seccomp BPF profiles restricting syscalls
   3. Container image hash verification ensures only attested images deploy
   4. IAM policy types detect privilege escalation paths at compile time
-  5. eBPF security policies compile from Nixe source to kernel bytecode
+  5. eBPF security policies compile from Tallow source to kernel bytecode
 **Plans**: 3 plans
 
 Plans:
@@ -535,19 +535,19 @@ Plans:
 - [ ] 44-03-PLAN.md — IoT security: FirmwareSigner, SecureOta, DeviceIdentity, LightweightCrypto (IOT-01, IOT-02, IOT-03, IOT-04)
 
 ### Phase 45: Quantum-Safe Infrastructure
-**Goal**: Crypto policy in nixe.toml, crypto-inventory CLI, algorithm-versioned types, and key rotation primitives
+**Goal**: Crypto policy in tallow.toml, crypto-inventory CLI, algorithm-versioned types, and key rotation primitives
 **Depends on**: Phase 29 (core crypto), Phase 36 (supply chain/CBOM)
 **Requirements**: QSAFE-01 through QSAFE-05
 **Success Criteria** (what must be TRUE):
-  1. `[crypto_policy]` in nixe.toml with warn_classical / reject_classical / min_sym_bits modes
-  2. `nixe crypto-inventory` CLI lists all algorithms used with quantum-safety status
+  1. `[crypto_policy]` in tallow.toml with warn_classical / reject_classical / min_sym_bits modes
+  2. `tallow crypto-inventory` CLI lists all algorithms used with quantum-safety status
   3. `SealedData<Algo>` carries algorithm version for future-proof deserialization
   4. Hybrid X25519+ML-KEM is default key exchange with configurable fallback
   5. Key rotation primitives support automated re-encryption of long-lived data
 **Plans**: 3 plans
 
 Plans:
-- [ ] 45-01: [crypto_policy] in nixe.toml and nixe crypto-inventory CLI
+- [ ] 45-01: [crypto_policy] in tallow.toml and tallow crypto-inventory CLI
 - [ ] 45-02: SealedData<Algo> algorithm-versioned types and hybrid default
 - [ ] 45-03: Key rotation primitives and harvest-now-decrypt-later protection
 
@@ -566,7 +566,7 @@ Plans:
 Plans:
 - [ ] 46-01-PLAN.md — Unified PEC namespace dispatch + MetaPrivate<T> compiler pass (PEC-01, PEC-04)
 - [ ] 46-02-PLAN.md — anon.MixChannel, Rosenpass PQ WireGuard, ECH on TLSConn (PEC-02, PEC-03)
-- [ ] 46-03-PLAN.md — MLS group key management + stdlib/pec.nx API stubs (PEC-05, PEC-06)
+- [ ] 46-03-PLAN.md — MLS group key management + stdlib/pec.tl API stubs (PEC-05, PEC-06)
 
 ## Progress
 
@@ -609,7 +609,7 @@ Phases execute in numeric order: 18 -> 19 -> 20 -> ... -> 46
 
 ### Phase 47: Codegen Parity
 
-**Goal**: Close the codegen gap from 32% to 90%+ — while/for loops, string/array/map methods, enum data variants, imports, and stdlib codegen for all 13 missing modules. Self_host.nx compiles via `nixe build`, compiled binaries pass same tests as interpreter.
+**Goal**: Close the codegen gap from 32% to 90%+ — while/for loops, string/array/map methods, enum data variants, imports, and stdlib codegen for all 13 missing modules. Self_host.tl compiles via `tallow build`, compiled binaries pass same tests as interpreter.
 **Depends on**: Phase 27 (language evolution), Phase 46 (final v0.4 phase)
 **Requirements**: CGEN-01, CGEN-02, CGEN-03, CGEN-04, CGEN-05, CGEN-06, CGEN-07, CGEN-08
 **Success Criteria** (what must be TRUE):
@@ -620,7 +620,7 @@ Phases execute in numeric order: 18 -> 19 -> 20 -> ... -> 46
   5. Multi-file imports work in codegen (`import module` resolves and links)
   6. Stdlib modules regex, process, rand, log, url, compress compile via FFI
   7. Stdlib modules crypto, http, net, db compile via FFI
-  8. `nixe build examples/self_host.nx` produces a working binary that can compile hello_simple.nx
+  8. `tallow build examples/self_host.tl` produces a working binary that can compile hello_simple.tl
 **Plans**: 6 plans
 
 Plans:
@@ -629,4 +629,4 @@ Plans:
 - [x] 47-03-PLAN.md — Import system (single-unit compilation) + stdlib tier 1 (rand, log, process, url)
 - [x] 47-04-PLAN.md — Stdlib tier 2 stubs (crypto, http, net, db, compress, regex) + parity test
 - [ ] 47-05-PLAN.md — Gap closure: 8 missing array methods + real regex/compress FFI
-- [ ] 47-06-PLAN.md — Gap closure: self_host.nx compilation + parity verification
+- [ ] 47-06-PLAN.md — Gap closure: self_host.tl compilation + parity verification

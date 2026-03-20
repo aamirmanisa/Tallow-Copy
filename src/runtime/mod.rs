@@ -1,7 +1,7 @@
-//! Nixe runtime shim library.
+//! Tallow runtime shim library.
 //!
 //! Provides `extern "C"` wrappers around browser and fetch operations
-//! for use by compiled Nixe binaries. The codegen emits LLVM IR `call`
+//! for use by compiled Tallow binaries. The codegen emits LLVM IR `call`
 //! instructions targeting these functions, and clang links against the
 //! static library produced from this module.
 //!
@@ -39,7 +39,7 @@ thread_local! {
     static LAST_ERROR: std::cell::RefCell<Option<CString>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Store an error message for retrieval via nixe_last_error().
+/// Store an error message for retrieval via tallow_last_error().
 pub(crate) fn set_last_error(msg: String) {
     LAST_ERROR.with(|e| {
         *e.borrow_mut() = CString::new(msg).ok();
@@ -60,7 +60,7 @@ pub(crate) unsafe fn cstr_to_str<'a>(ptr: *const c_char) -> Option<&'a str> {
     unsafe { CStr::from_ptr(ptr).to_str().ok() }
 }
 
-/// Allocate a C string on the heap. Caller must free with nixe_free_string.
+/// Allocate a C string on the heap. Caller must free with tallow_free_string.
 pub(crate) fn string_to_cstr(s: &str) -> *mut c_char {
     CString::new(s)
         .map(|c| c.into_raw())
@@ -72,7 +72,7 @@ pub(crate) fn string_to_cstr(s: &str) -> *mut c_char {
 /// Retrieve the last error message. Returns null if no error.
 /// The returned pointer is valid until the next error is set.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_last_error() -> *const c_char {
+pub extern "C" fn tallow_last_error() -> *const c_char {
     LAST_ERROR.with(|e| match &*e.borrow() {
         Some(cstr) => cstr.as_ptr(),
         None => std::ptr::null(),
@@ -82,7 +82,7 @@ pub extern "C" fn nixe_last_error() -> *const c_char {
 /// Free a string previously returned by a runtime function.
 /// Safe to call with null.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_free_string(ptr: *mut c_char) {
+pub extern "C" fn tallow_free_string(ptr: *mut c_char) {
     if !ptr.is_null() {
         unsafe {
             drop(CString::from_raw(ptr));

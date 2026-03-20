@@ -6,9 +6,9 @@
 
 ## Summary
 
-Phase 34 adds seven privacy-enhancing cryptographic primitives to Nixe: Verifiable Random Functions (VRF per RFC 9381), Shamir/Feldman secret sharing with verifiable commitments, Format-Preserving Encryption (FF1/FF3-1 for data tokenization), BLS signature aggregation (N signatures into 1), SLH-DSA conservative mode signing, Oblivious Pseudorandom Functions (OPRF per RFC 9497), and the Double Ratchet algorithm for forward-secret agent communications.
+Phase 34 adds seven privacy-enhancing cryptographic primitives to Tallow: Verifiable Random Functions (VRF per RFC 9381), Shamir/Feldman secret sharing with verifiable commitments, Format-Preserving Encryption (FF1/FF3-1 for data tokenization), BLS signature aggregation (N signatures into 1), SLH-DSA conservative mode signing, Oblivious Pseudorandom Functions (OPRF per RFC 9497), and the Double Ratchet algorithm for forward-secret agent communications.
 
-The implementation extends `src/stdlib/crypto.rs` (currently 3,362 lines, 63 dispatch arms) with new function entries and follows the established sentinel-dispatch pattern from Phase 29. New primitives are registered via `__module_crypto__` sentinel in `src/interp.rs`, dispatched through `crypto::dispatch()`, and exposed via `stdlib/crypto.nx` type stubs. Each primitive can be implemented with a mixture of real crate bindings (where mature Rust crates exist) and BLAKE3-based simulations (for primitives without stable, lightweight crate options), following the project's established pattern for simulated crypto (SLH-DSA, FALCON, FrodoKEM, McEliece, AEGIS, KMAC, etc.).
+The implementation extends `src/stdlib/crypto.rs` (currently 3,362 lines, 63 dispatch arms) with new function entries and follows the established sentinel-dispatch pattern from Phase 29. New primitives are registered via `__module_crypto__` sentinel in `src/interp.rs`, dispatched through `crypto::dispatch()`, and exposed via `stdlib/crypto.tl` type stubs. Each primitive can be implemented with a mixture of real crate bindings (where mature Rust crates exist) and BLAKE3-based simulations (for primitives without stable, lightweight crate options), following the project's established pattern for simulated crypto (SLH-DSA, FALCON, FrodoKEM, McEliece, AEGIS, KMAC, etc.).
 
 **Primary recommendation:** Implement in three plans matching the ROADMAP: (1) VRF + Shamir/Feldman secret sharing, (2) FF1/FF3-1 FPE + BLS signature aggregation, (3) SLH-DSA conservative + OPRF + Double Ratchet for agent comms.
 
@@ -34,7 +34,7 @@ The implementation extends `src/stdlib/crypto.rs` (currently 3,362 lines, 63 dis
 |-----------|---------------|---------|
 | `src/stdlib/crypto.rs` | Extended (~400 lines) | New dispatch arms for VRF, secret sharing, FPE, BLS, OPRF, Double Ratchet |
 | `src/interp.rs` | Extended (~200 lines) | Sentinel dispatch for new type constructors (Vrf, SecretSharing, BlsSig, DoubleRatchet) |
-| `stdlib/crypto.nx` | Extended | Type stubs for all new primitives |
+| `stdlib/crypto.tl` | Extended | Type stubs for all new primitives |
 
 ### Supporting (Already in Cargo.toml)
 
@@ -79,7 +79,7 @@ src/
     crypto.rs         # +400 lines: 14 new dispatch arms
   interp.rs           # +200 lines: type sentinels + constructor dispatch
 stdlib/
-  crypto.nx           # +80 lines: new type stubs
+  crypto.tl           # +80 lines: new type stubs
 ```
 
 ### Pattern 1: Sentinel-Dispatch for New Crypto Types
@@ -119,14 +119,14 @@ fn crypto_vrf_prove(args: &[Value]) -> StdlibResult {
 
     // Domain-separated BLAKE3 for simulation
     let mut hasher = blake3::Hasher::new();
-    hasher.update(b"nixe-vrf-prove-v1");
+    hasher.update(b"tallow-vrf-prove-v1");
     hasher.update(secret_key.as_bytes());
     hasher.update(alpha.as_bytes());
     let beta = hex_encode(&hasher.finalize().as_bytes()[..32]);
 
     // Proof is a tag binding (sk, alpha, beta)
     let mut proof_hasher = blake3::Hasher::new();
-    proof_hasher.update(b"nixe-vrf-proof-v1");
+    proof_hasher.update(b"tallow-vrf-proof-v1");
     proof_hasher.update(secret_key.as_bytes());
     proof_hasher.update(alpha.as_bytes());
     proof_hasher.update(beta.as_bytes());
@@ -165,7 +165,7 @@ fn crypto_vrf_prove(args: &[Value]) -> StdlibResult {
 
 - **Adding heavy C dependencies (blst, libsodium):** The project has established a simulation-first pattern; real crate bindings are added later when the API surface is validated.
 - **Mutable state in crypto objects:** All crypto struct methods should follow the immutable-update pattern (MpcSession, DoraCitIncident).
-- **Missing domain separation in simulations:** Every BLAKE3 simulation MUST use a unique domain prefix (e.g., `nixe-vrf-prove-v1`) to prevent cross-primitive collisions.
+- **Missing domain separation in simulations:** Every BLAKE3 simulation MUST use a unique domain prefix (e.g., `tallow-vrf-prove-v1`) to prevent cross-primitive collisions.
 
 ## Don't Hand-Roll
 
@@ -260,8 +260,8 @@ fn crypto_double_ratchet_init(args: &[Value]) -> StdlibResult {
     // Initialize with shared secret (from X3DH or pre-shared key)
     let shared_secret = get_string_arg(args, 0).ok_or("init: shared_secret required")?;
     // Derive root key and chain key via HKDF
-    let root_key = hkdf_derive(&shared_secret, "nixe-dr-root-v1");
-    let chain_key = hkdf_derive(&shared_secret, "nixe-dr-chain-v1");
+    let root_key = hkdf_derive(&shared_secret, "tallow-dr-root-v1");
+    let chain_key = hkdf_derive(&shared_secret, "tallow-dr-chain-v1");
     // Generate initial DH keypair
     Ok(Value::Struct {
         name: "DoubleRatchet".to_string(),

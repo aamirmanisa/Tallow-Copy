@@ -1,7 +1,7 @@
 //! Browser automation runtime wrappers.
 //!
 //! Provides `extern "C"` functions wrapping the async browser module
-//! for use by compiled Nixe binaries. Each function uses the global
+//! for use by compiled Tallow binaries. Each function uses the global
 //! tokio runtime via `get_runtime().block_on()` to bridge async → sync.
 //!
 //! Opaque handles are `Box::into_raw()` pointers. The caller must
@@ -34,9 +34,9 @@ static ATEXIT_REGISTERED: AtomicBool = AtomicBool::new(false);
 
 /// Launch a browser process. Returns an opaque handle (pointer).
 /// `headless`: 1 = headless, 0 = headed.
-/// Returns null on error (call nixe_last_error() for details).
+/// Returns null on error (call tallow_last_error() for details).
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_browser_launch(headless: i32) -> *mut c_void {
+pub extern "C" fn tallow_browser_launch(headless: i32) -> *mut c_void {
     let rt = get_runtime();
 
     let config = BrowserConfig {
@@ -73,7 +73,7 @@ pub extern "C" fn nixe_browser_launch(headless: i32) -> *mut c_void {
 /// Close a browser and free its handle.
 /// Safe to call with null.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_browser_close(handle: *mut c_void) {
+pub extern "C" fn tallow_browser_close(handle: *mut c_void) {
     if handle.is_null() {
         return;
     }
@@ -86,7 +86,7 @@ pub extern "C" fn nixe_browser_close(handle: *mut c_void) {
 /// Create a new page (tab) in the browser. Returns an opaque page handle.
 /// Returns null on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_browser_new_page(handle: *mut c_void) -> *mut c_void {
+pub extern "C" fn tallow_browser_new_page(handle: *mut c_void) -> *mut c_void {
     if handle.is_null() {
         set_last_error("new_page: null browser handle".to_string());
         return std::ptr::null_mut();
@@ -110,7 +110,7 @@ pub extern "C" fn nixe_browser_new_page(handle: *mut c_void) -> *mut c_void {
 
 /// Navigate a page to a URL. Returns 0 on success, -1 on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_page_goto(page: *mut c_void, url: *const c_char) -> i32 {
+pub extern "C" fn tallow_page_goto(page: *mut c_void, url: *const c_char) -> i32 {
     if page.is_null() {
         set_last_error("goto: null page handle".to_string());
         return -1;
@@ -137,7 +137,7 @@ pub extern "C" fn nixe_page_goto(page: *mut c_void, url: *const c_char) -> i32 {
 
 /// Get the page title. Returns a C string (caller must free) or null on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_page_title(page: *mut c_void) -> *mut c_char {
+pub extern "C" fn tallow_page_title(page: *mut c_void) -> *mut c_char {
     if page.is_null() {
         set_last_error("title: null page handle".to_string());
         return std::ptr::null_mut();
@@ -156,7 +156,7 @@ pub extern "C" fn nixe_page_title(page: *mut c_void) -> *mut c_char {
 
 /// Get the current page URL. Returns a C string (caller must free) or null on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_page_url(page: *mut c_void) -> *mut c_char {
+pub extern "C" fn tallow_page_url(page: *mut c_void) -> *mut c_char {
     if page.is_null() {
         set_last_error("url: null page handle".to_string());
         return std::ptr::null_mut();
@@ -175,7 +175,7 @@ pub extern "C" fn nixe_page_url(page: *mut c_void) -> *mut c_char {
 
 /// Reload the current page. Returns 0 on success, -1 on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_page_reload(page: *mut c_void) -> i32 {
+pub extern "C" fn tallow_page_reload(page: *mut c_void) -> i32 {
     if page.is_null() {
         set_last_error("reload: null page handle".to_string());
         return -1;
@@ -197,7 +197,7 @@ pub extern "C" fn nixe_page_reload(page: *mut c_void) -> i32 {
 /// Query a single element by CSS selector. Returns an opaque element handle.
 /// Returns null if no element matches or on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_page_query_selector(
+pub extern "C" fn tallow_page_query_selector(
     page: *mut c_void,
     selector: *const c_char,
 ) -> *mut c_void {
@@ -229,9 +229,9 @@ pub extern "C" fn nixe_page_query_selector(
 }
 
 /// Query all elements matching a CSS selector. Returns an opaque array handle.
-/// Returns null on error. Use nixe_array_len/nixe_array_get to iterate.
+/// Returns null on error. Use tallow_array_len/tallow_array_get to iterate.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_page_query_selector_all(
+pub extern "C" fn tallow_page_query_selector_all(
     page: *mut c_void,
     selector: *const c_char,
 ) -> *mut c_void {
@@ -267,10 +267,10 @@ pub extern "C" fn nixe_page_query_selector_all(
 
 // ── Element Interaction ─────────────────────────────────────────────────────
 
-/// Get the text content of an element. Caller must free with nixe_free_string().
+/// Get the text content of an element. Caller must free with tallow_free_string().
 /// Returns null on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_element_text(el: *mut c_void) -> *mut c_char {
+pub extern "C" fn tallow_element_text(el: *mut c_void) -> *mut c_char {
     if el.is_null() {
         set_last_error("text: null element handle".to_string());
         return std::ptr::null_mut();
@@ -287,10 +287,10 @@ pub extern "C" fn nixe_element_text(el: *mut c_void) -> *mut c_char {
     }
 }
 
-/// Get the inner HTML of an element. Caller must free with nixe_free_string().
+/// Get the inner HTML of an element. Caller must free with tallow_free_string().
 /// Returns null on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_element_inner_html(el: *mut c_void) -> *mut c_char {
+pub extern "C" fn tallow_element_inner_html(el: *mut c_void) -> *mut c_char {
     if el.is_null() {
         set_last_error("inner_html: null element handle".to_string());
         return std::ptr::null_mut();
@@ -307,10 +307,10 @@ pub extern "C" fn nixe_element_inner_html(el: *mut c_void) -> *mut c_char {
     }
 }
 
-/// Get an attribute value from an element. Caller must free with nixe_free_string().
+/// Get an attribute value from an element. Caller must free with tallow_free_string().
 /// Returns null if the attribute doesn't exist or on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_element_attribute(
+pub extern "C" fn tallow_element_attribute(
     el: *mut c_void,
     name: *const c_char,
 ) -> *mut c_char {
@@ -340,7 +340,7 @@ pub extern "C" fn nixe_element_attribute(
 
 /// Click an element. Returns 0 on success, -1 on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_element_click(el: *mut c_void) -> i32 {
+pub extern "C" fn tallow_element_click(el: *mut c_void) -> i32 {
     if el.is_null() {
         set_last_error("click: null element handle".to_string());
         return -1;
@@ -361,7 +361,7 @@ pub extern "C" fn nixe_element_click(el: *mut c_void) -> i32 {
 /// `delay_ms`: delay between keystrokes in milliseconds (0 = no delay).
 /// Returns 0 on success, -1 on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_element_type_text(
+pub extern "C" fn tallow_element_type_text(
     el: *mut c_void,
     text: *const c_char,
     delay_ms: i32,
@@ -396,7 +396,7 @@ pub extern "C" fn nixe_element_type_text(
 
 /// Free an element handle. Safe to call with null.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_element_free(el: *mut c_void) {
+pub extern "C" fn tallow_element_free(el: *mut c_void) {
     if !el.is_null() {
         unsafe {
             drop(Box::from_raw(el as *mut ElementHandle));
@@ -409,7 +409,7 @@ pub extern "C" fn nixe_element_free(el: *mut c_void) {
 /// Get the length of an element array returned by query_selector_all.
 /// Returns -1 if the handle is null.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_array_len(arr: *mut c_void) -> i32 {
+pub extern "C" fn tallow_array_len(arr: *mut c_void) -> i32 {
     if arr.is_null() {
         return -1;
     }
@@ -420,7 +420,7 @@ pub extern "C" fn nixe_array_len(arr: *mut c_void) -> i32 {
 /// Get an element at index from an array. Does NOT remove it.
 /// Returns null if index is out of bounds or array is null.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_array_get(arr: *mut c_void, index: i32) -> *mut c_void {
+pub extern "C" fn tallow_array_get(arr: *mut c_void, index: i32) -> *mut c_void {
     if arr.is_null() || index < 0 {
         return std::ptr::null_mut();
     }
@@ -435,7 +435,7 @@ pub extern "C" fn nixe_array_get(arr: *mut c_void, index: i32) -> *mut c_void {
 /// Free an element array and all elements it contains.
 /// Safe to call with null.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_array_free(arr: *mut c_void) {
+pub extern "C" fn tallow_array_free(arr: *mut c_void) {
     if arr.is_null() {
         return;
     }
@@ -453,10 +453,10 @@ pub extern "C" fn nixe_array_free(arr: *mut c_void) {
 
 // ── Page Content ──────────────────────────────────────────────────────────
 
-/// Get the full page HTML content. Caller must free with nixe_free_string().
+/// Get the full page HTML content. Caller must free with tallow_free_string().
 /// Returns null on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_page_content(page: *mut c_void) -> *mut c_char {
+pub extern "C" fn tallow_page_content(page: *mut c_void) -> *mut c_char {
     if page.is_null() {
         set_last_error("page_content: null page handle".to_string());
         return std::ptr::null_mut();
@@ -474,7 +474,7 @@ pub extern "C" fn nixe_page_content(page: *mut c_void) -> *mut c_char {
 
 /// Set the page HTML content. Returns 0 on success, -1 on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_page_set_content(page: *mut c_void, html: *const c_char) -> i32 {
+pub extern "C" fn tallow_page_set_content(page: *mut c_void, html: *const c_char) -> i32 {
     if page.is_null() {
         set_last_error("set_content: null page handle".to_string());
         return -1;
@@ -504,9 +504,9 @@ pub extern "C" fn nixe_page_set_content(page: *mut c_void, html: *const c_char) 
 // ── Screenshots ───────────────────────────────────────────────────────────
 
 /// Capture a full-page screenshot as base64-encoded PNG.
-/// Caller must free with nixe_free_string(). Returns null on error.
+/// Caller must free with tallow_free_string(). Returns null on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_page_screenshot(page: *mut c_void) -> *mut c_char {
+pub extern "C" fn tallow_page_screenshot(page: *mut c_void) -> *mut c_char {
     if page.is_null() {
         set_last_error("screenshot: null page handle".to_string());
         return std::ptr::null_mut();
@@ -530,9 +530,9 @@ pub extern "C" fn nixe_page_screenshot(page: *mut c_void) -> *mut c_char {
 }
 
 /// Generate a PDF of the page as base64-encoded data.
-/// Caller must free with nixe_free_string(). Returns null on error.
+/// Caller must free with tallow_free_string(). Returns null on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_page_pdf(page: *mut c_void) -> *mut c_char {
+pub extern "C" fn tallow_page_pdf(page: *mut c_void) -> *mut c_char {
     if page.is_null() {
         set_last_error("pdf: null page handle".to_string());
         return std::ptr::null_mut();
@@ -560,9 +560,9 @@ pub extern "C" fn nixe_page_pdf(page: *mut c_void) -> *mut c_char {
 // ── Cookies ───────────────────────────────────────────────────────────────
 
 /// Get all cookies as a JSON array string.
-/// Caller must free with nixe_free_string(). Returns null on error.
+/// Caller must free with tallow_free_string(). Returns null on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_page_get_cookies(page: *mut c_void) -> *mut c_char {
+pub extern "C" fn tallow_page_get_cookies(page: *mut c_void) -> *mut c_char {
     if page.is_null() {
         set_last_error("get_cookies: null page handle".to_string());
         return std::ptr::null_mut();
@@ -586,7 +586,7 @@ pub extern "C" fn nixe_page_get_cookies(page: *mut c_void) -> *mut c_char {
 
 /// Clear all cookies. Returns 0 on success, -1 on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_page_clear_cookies(page: *mut c_void) -> i32 {
+pub extern "C" fn tallow_page_clear_cookies(page: *mut c_void) -> i32 {
     if page.is_null() {
         set_last_error("clear_cookies: null page handle".to_string());
         return -1;
@@ -609,7 +609,7 @@ pub extern "C" fn nixe_page_clear_cookies(page: *mut c_void) -> i32 {
 
 /// Set viewport size and device scale factor. Returns 0 on success, -1 on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_page_set_viewport(
+pub extern "C" fn tallow_page_set_viewport(
     page: *mut c_void,
     width: i32,
     height: i32,
@@ -639,7 +639,7 @@ pub extern "C" fn nixe_page_set_viewport(
 
 /// Override user-agent string. Returns 0 on success, -1 on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_page_set_user_agent(page: *mut c_void, ua: *const c_char) -> i32 {
+pub extern "C" fn tallow_page_set_user_agent(page: *mut c_void, ua: *const c_char) -> i32 {
     if page.is_null() {
         set_last_error("set_user_agent: null page handle".to_string());
         return -1;
@@ -670,7 +670,7 @@ pub extern "C" fn nixe_page_set_user_agent(page: *mut c_void, ua: *const c_char)
 
 /// Override geolocation coordinates. Returns 0 on success, -1 on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_page_set_geolocation(
+pub extern "C" fn tallow_page_set_geolocation(
     page: *mut c_void,
     lat: f64,
     lon: f64,
@@ -699,10 +699,10 @@ pub extern "C" fn nixe_page_set_geolocation(
 
 // ── Element Operations ────────────────────────────────────────────────────
 
-/// Get the outer HTML of an element. Caller must free with nixe_free_string().
+/// Get the outer HTML of an element. Caller must free with tallow_free_string().
 /// Returns null on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_element_outer_html(el: *mut c_void) -> *mut c_char {
+pub extern "C" fn tallow_element_outer_html(el: *mut c_void) -> *mut c_char {
     if el.is_null() {
         set_last_error("outer_html: null element handle".to_string());
         return std::ptr::null_mut();
@@ -718,10 +718,10 @@ pub extern "C" fn nixe_element_outer_html(el: *mut c_void) -> *mut c_char {
     }
 }
 
-/// Get the tag name of an element. Caller must free with nixe_free_string().
+/// Get the tag name of an element. Caller must free with tallow_free_string().
 /// Returns null on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_element_tag_name(el: *mut c_void) -> *mut c_char {
+pub extern "C" fn tallow_element_tag_name(el: *mut c_void) -> *mut c_char {
     if el.is_null() {
         set_last_error("tag_name: null element handle".to_string());
         return std::ptr::null_mut();
@@ -740,7 +740,7 @@ pub extern "C" fn nixe_element_tag_name(el: *mut c_void) -> *mut c_char {
 /// Get the bounding box of an element. Writes to x, y, w, h pointers.
 /// Returns 0 on success, -1 on error or if element is not visible.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_element_bounding_box(
+pub extern "C" fn tallow_element_bounding_box(
     el: *mut c_void,
     x: *mut f64,
     y: *mut f64,
@@ -776,7 +776,7 @@ pub extern "C" fn nixe_element_bounding_box(
 
 /// Focus an element. Returns 0 on success, -1 on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_element_focus(el: *mut c_void) -> i32 {
+pub extern "C" fn tallow_element_focus(el: *mut c_void) -> i32 {
     if el.is_null() {
         set_last_error("focus: null element handle".to_string());
         return -1;
@@ -794,7 +794,7 @@ pub extern "C" fn nixe_element_focus(el: *mut c_void) -> i32 {
 
 /// Clear an input element's value. Returns 0 on success, -1 on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_element_clear(el: *mut c_void) -> i32 {
+pub extern "C" fn tallow_element_clear(el: *mut c_void) -> i32 {
     if el.is_null() {
         set_last_error("clear: null element handle".to_string());
         return -1;
@@ -812,7 +812,7 @@ pub extern "C" fn nixe_element_clear(el: *mut c_void) -> i32 {
 
 /// Scroll an element into view. Returns 0 on success, -1 on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_element_scroll_into_view(el: *mut c_void) -> i32 {
+pub extern "C" fn tallow_element_scroll_into_view(el: *mut c_void) -> i32 {
     if el.is_null() {
         set_last_error("scroll_into_view: null element handle".to_string());
         return -1;
@@ -830,7 +830,7 @@ pub extern "C" fn nixe_element_scroll_into_view(el: *mut c_void) -> i32 {
 
 /// Check if an element is enabled. Returns 1 if enabled, 0 if disabled, -1 on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_element_is_enabled(el: *mut c_void) -> i32 {
+pub extern "C" fn tallow_element_is_enabled(el: *mut c_void) -> i32 {
     if el.is_null() {
         set_last_error("is_enabled: null element handle".to_string());
         return -1;
@@ -850,9 +850,9 @@ pub extern "C" fn nixe_element_is_enabled(el: *mut c_void) -> i32 {
 // ── Batch Extraction ──────────────────────────────────────────────────────
 
 /// Extract text from all elements matching a selector. Returns JSON array string.
-/// Caller must free with nixe_free_string(). Returns null on error.
+/// Caller must free with tallow_free_string(). Returns null on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_page_extract_all_text(
+pub extern "C" fn tallow_page_extract_all_text(
     page: *mut c_void,
     selector: *const c_char,
 ) -> *mut c_char {
@@ -884,9 +884,9 @@ pub extern "C" fn nixe_page_extract_all_text(
 // ── JavaScript Evaluation ─────────────────────────────────────────────────
 
 /// Evaluate a JavaScript expression on the page. Returns result as string.
-/// Caller must free with nixe_free_string(). Returns null on error.
+/// Caller must free with tallow_free_string(). Returns null on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_page_evaluate(
+pub extern "C" fn tallow_page_evaluate(
     page: *mut c_void,
     expression: *const c_char,
 ) -> *mut c_char {
@@ -915,9 +915,9 @@ pub extern "C" fn nixe_page_evaluate(
 // ── Accessibility ─────────────────────────────────────────────────────────
 
 /// Get the accessibility tree as a JSON string.
-/// Caller must free with nixe_free_string(). Returns null on error.
+/// Caller must free with tallow_free_string(). Returns null on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_page_accessibility_tree(page: *mut c_void) -> *mut c_char {
+pub extern "C" fn tallow_page_accessibility_tree(page: *mut c_void) -> *mut c_char {
     if page.is_null() {
         set_last_error("accessibility_tree: null page handle".to_string());
         return std::ptr::null_mut();
@@ -942,9 +942,9 @@ pub extern "C" fn nixe_page_accessibility_tree(page: *mut c_void) -> *mut c_char
 // ── CAPTCHA Detection ─────────────────────────────────────────────────────
 
 /// Detect CAPTCHA on the current page. Returns JSON object string or "null" if none.
-/// Caller must free with nixe_free_string(). Returns null ptr on error.
+/// Caller must free with tallow_free_string(). Returns null ptr on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_page_detect_captcha(page: *mut c_void) -> *mut c_char {
+pub extern "C" fn tallow_page_detect_captcha(page: *mut c_void) -> *mut c_char {
     if page.is_null() {
         set_last_error("detect_captcha: null page handle".to_string());
         return std::ptr::null_mut();
@@ -979,7 +979,7 @@ pub extern "C" fn nixe_page_detect_captcha(page: *mut c_void) -> *mut c_char {
 
 /// Apply a Chrome/Windows stealth profile to the page. Returns 0 on success, -1 on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_page_apply_stealth(page: *mut c_void) -> i32 {
+pub extern "C" fn tallow_page_apply_stealth(page: *mut c_void) -> i32 {
     if page.is_null() {
         set_last_error("apply_stealth: null page handle".to_string());
         return -1;
@@ -999,9 +999,9 @@ pub extern "C" fn nixe_page_apply_stealth(page: *mut c_void) -> i32 {
 // ── Frames ────────────────────────────────────────────────────────────────
 
 /// Enter an iframe by CSS selector. Returns a new page handle scoped to the iframe.
-/// Returns null on error. Caller must free with nixe_browser_close or let it drop.
+/// Returns null on error. Caller must free with tallow_browser_close or let it drop.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_page_enter_iframe(
+pub extern "C" fn tallow_page_enter_iframe(
     page: *mut c_void,
     selector: *const c_char,
 ) -> *mut c_void {
@@ -1031,7 +1031,7 @@ pub extern "C" fn nixe_page_enter_iframe(
 
 /// Block non-essential resources (images, fonts, media). Returns 0 on success, -1 on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_page_block_resources(page: *mut c_void) -> i32 {
+pub extern "C" fn tallow_page_block_resources(page: *mut c_void) -> i32 {
     if page.is_null() {
         set_last_error("block_resources: null page handle".to_string());
         return -1;
@@ -1053,7 +1053,7 @@ pub extern "C" fn nixe_page_block_resources(page: *mut c_void) -> i32 {
 /// `strategy`: 0 = reject non-essential, 1 = accept all, 2 = dismiss.
 /// Returns 1 if banner found and handled, 0 if no banner found, -1 on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_page_handle_cookie_consent(page: *mut c_void, strategy: i32) -> i32 {
+pub extern "C" fn tallow_page_handle_cookie_consent(page: *mut c_void, strategy: i32) -> i32 {
     if page.is_null() {
         set_last_error("handle_cookie_consent: null page handle".to_string());
         return -1;
@@ -1081,7 +1081,7 @@ pub extern "C" fn nixe_page_handle_cookie_consent(page: *mut c_void, strategy: i
 /// `timeout_ms`: max time to wait. `quiesce_ms`: quiet period before declaring stable.
 /// Returns 0 on success, -1 on timeout/error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_page_wait_stable(
+pub extern "C" fn tallow_page_wait_stable(
     page: *mut c_void,
     timeout_ms: u64,
     quiesce_ms: u64,
@@ -1107,9 +1107,9 @@ pub extern "C" fn nixe_page_wait_stable(
 // ── Pagination Detection ──────────────────────────────────────────────────
 
 /// Detect pagination on the current page. Returns JSON object or "null".
-/// Caller must free with nixe_free_string(). Returns null ptr on error.
+/// Caller must free with tallow_free_string(). Returns null ptr on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_page_detect_pagination(page: *mut c_void) -> *mut c_char {
+pub extern "C" fn tallow_page_detect_pagination(page: *mut c_void) -> *mut c_char {
     if page.is_null() {
         set_last_error("detect_pagination: null page handle".to_string());
         return std::ptr::null_mut();
@@ -1141,9 +1141,9 @@ pub extern "C" fn nixe_page_detect_pagination(page: *mut c_void) -> *mut c_char 
 
 /// Get all console messages as a JSON array string.
 /// Each element: `{"level":"log","text":"...","timestamp":1234567.89}`.
-/// Caller must free with nixe_free_string(). Returns null on error.
+/// Caller must free with tallow_free_string(). Returns null on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_page_console_messages(page: *mut c_void) -> *mut c_char {
+pub extern "C" fn tallow_page_console_messages(page: *mut c_void) -> *mut c_char {
     if page.is_null() {
         set_last_error("console_messages: null page handle".to_string());
         return std::ptr::null_mut();
@@ -1165,7 +1165,7 @@ pub extern "C" fn nixe_page_console_messages(page: *mut c_void) -> *mut c_char {
 
 /// Clear all captured console messages. Returns 0 on success, -1 on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_page_clear_console(page: *mut c_void) -> i32 {
+pub extern "C" fn tallow_page_clear_console(page: *mut c_void) -> i32 {
     if page.is_null() {
         set_last_error("clear_console: null page handle".to_string());
         return -1;
@@ -1188,7 +1188,7 @@ pub extern "C" fn nixe_page_clear_console(page: *mut c_void) -> i32 {
 ///
 /// Returns 0 on success, -1 on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_page_start_recording(
+pub extern "C" fn tallow_page_start_recording(
     page: *mut c_void,
     width: i32,
     height: i32,
@@ -1224,17 +1224,17 @@ pub extern "C" fn nixe_page_start_recording(
 /// `output_path` — path for the output file (e.g. `"out.mp4"`).
 ///
 /// Returns an opaque `RecordingResult` handle on success (free with
-/// `nixe_recording_result_free`), or null on error.
+/// `tallow_recording_result_free`), or null on error.
 ///
 /// Fields are accessed via:
-/// - `nixe_recording_result_frame_count`
-/// - `nixe_recording_result_duration_secs`
-/// - `nixe_recording_result_file_size`
-/// - `nixe_recording_result_output_path`
-/// - `nixe_recording_result_resolution`
-/// - `nixe_recording_result_encoding`
+/// - `tallow_recording_result_frame_count`
+/// - `tallow_recording_result_duration_secs`
+/// - `tallow_recording_result_file_size`
+/// - `tallow_recording_result_output_path`
+/// - `tallow_recording_result_resolution`
+/// - `tallow_recording_result_encoding`
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_page_stop_recording(
+pub extern "C" fn tallow_page_stop_recording(
     page: *mut c_void,
     output_path: *const c_char,
 ) -> *mut c_void {
@@ -1264,7 +1264,7 @@ pub extern "C" fn nixe_page_stop_recording(
 
 /// Get the frame count from a RecordingResult handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_recording_result_frame_count(result: *const c_void) -> i64 {
+pub extern "C" fn tallow_recording_result_frame_count(result: *const c_void) -> i64 {
     if result.is_null() {
         return -1;
     }
@@ -1274,7 +1274,7 @@ pub extern "C" fn nixe_recording_result_frame_count(result: *const c_void) -> i6
 
 /// Get the duration in seconds from a RecordingResult handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_recording_result_duration_secs(result: *const c_void) -> f64 {
+pub extern "C" fn tallow_recording_result_duration_secs(result: *const c_void) -> f64 {
     if result.is_null() {
         return -1.0;
     }
@@ -1284,7 +1284,7 @@ pub extern "C" fn nixe_recording_result_duration_secs(result: *const c_void) -> 
 
 /// Get the file size in bytes from a RecordingResult handle.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_recording_result_file_size(result: *const c_void) -> i64 {
+pub extern "C" fn tallow_recording_result_file_size(result: *const c_void) -> i64 {
     if result.is_null() {
         return -1;
     }
@@ -1293,9 +1293,9 @@ pub extern "C" fn nixe_recording_result_file_size(result: *const c_void) -> i64 
 }
 
 /// Get the output path from a RecordingResult handle.
-/// Caller must free with nixe_free_string(). Returns null if handle is null.
+/// Caller must free with tallow_free_string(). Returns null if handle is null.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_recording_result_output_path(
+pub extern "C" fn tallow_recording_result_output_path(
     result: *const c_void,
 ) -> *mut c_char {
     if result.is_null() {
@@ -1306,9 +1306,9 @@ pub extern "C" fn nixe_recording_result_output_path(
 }
 
 /// Get the resolution string (e.g. `"3840x2160"`) from a RecordingResult.
-/// Caller must free with nixe_free_string(). Returns null if handle is null.
+/// Caller must free with tallow_free_string(). Returns null if handle is null.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_recording_result_resolution(
+pub extern "C" fn tallow_recording_result_resolution(
     result: *const c_void,
 ) -> *mut c_char {
     if result.is_null() {
@@ -1319,9 +1319,9 @@ pub extern "C" fn nixe_recording_result_resolution(
 }
 
 /// Get the encoding strategy used (e.g. `"ffmpeg"`, `"avi_mjpeg"`, `"frames"`).
-/// Caller must free with nixe_free_string(). Returns null if handle is null.
+/// Caller must free with tallow_free_string(). Returns null if handle is null.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_recording_result_encoding(
+pub extern "C" fn tallow_recording_result_encoding(
     result: *const c_void,
 ) -> *mut c_char {
     if result.is_null() {
@@ -1333,7 +1333,7 @@ pub extern "C" fn nixe_recording_result_encoding(
 
 /// Free a RecordingResult handle. Safe to call with null.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_recording_result_free(result: *mut c_void) {
+pub extern "C" fn tallow_recording_result_free(result: *mut c_void) {
     if !result.is_null() {
         unsafe {
             drop(Box::from_raw(
@@ -1352,7 +1352,7 @@ pub extern "C" fn nixe_recording_result_free(result: *mut c_void) {
 ///
 /// Returns 0 on success, -1 if the page handle is null.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_page_recording_status(
+pub extern "C" fn tallow_page_recording_status(
     page: *mut c_void,
     active_out: *mut i32,
     frame_count_out: *mut i64,
@@ -1383,7 +1383,7 @@ pub extern "C" fn nixe_page_recording_status(
 
 /// Free a page handle. Safe to call with null.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_page_free(page: *mut c_void) {
+pub extern "C" fn tallow_page_free(page: *mut c_void) {
     if !page.is_null() {
         unsafe {
             drop(Box::from_raw(page as *mut Page));
@@ -1399,64 +1399,64 @@ mod tests {
 
     #[test]
     fn test_page_content_null_page() {
-        let result = nixe_page_content(std::ptr::null_mut());
+        let result = tallow_page_content(std::ptr::null_mut());
         assert!(result.is_null());
     }
 
     #[test]
     fn test_page_set_content_null_page() {
         let html = std::ffi::CString::new("<p>test</p>").unwrap();
-        assert_eq!(nixe_page_set_content(std::ptr::null_mut(), html.as_ptr()), -1);
+        assert_eq!(tallow_page_set_content(std::ptr::null_mut(), html.as_ptr()), -1);
     }
 
     #[test]
     fn test_screenshot_null_page() {
-        let result = nixe_page_screenshot(std::ptr::null_mut());
+        let result = tallow_page_screenshot(std::ptr::null_mut());
         assert!(result.is_null());
     }
 
     #[test]
     fn test_pdf_null_page() {
-        let result = nixe_page_pdf(std::ptr::null_mut());
+        let result = tallow_page_pdf(std::ptr::null_mut());
         assert!(result.is_null());
     }
 
     #[test]
     fn test_get_cookies_null_page() {
-        let result = nixe_page_get_cookies(std::ptr::null_mut());
+        let result = tallow_page_get_cookies(std::ptr::null_mut());
         assert!(result.is_null());
     }
 
     #[test]
     fn test_clear_cookies_null_page() {
-        assert_eq!(nixe_page_clear_cookies(std::ptr::null_mut()), -1);
+        assert_eq!(tallow_page_clear_cookies(std::ptr::null_mut()), -1);
     }
 
     #[test]
     fn test_set_viewport_null_page() {
-        assert_eq!(nixe_page_set_viewport(std::ptr::null_mut(), 1920, 1080, 1.0), -1);
+        assert_eq!(tallow_page_set_viewport(std::ptr::null_mut(), 1920, 1080, 1.0), -1);
     }
 
     #[test]
     fn test_set_user_agent_null_page() {
         let ua = std::ffi::CString::new("Mozilla/5.0").unwrap();
-        assert_eq!(nixe_page_set_user_agent(std::ptr::null_mut(), ua.as_ptr()), -1);
+        assert_eq!(tallow_page_set_user_agent(std::ptr::null_mut(), ua.as_ptr()), -1);
     }
 
     #[test]
     fn test_set_geolocation_null_page() {
-        assert_eq!(nixe_page_set_geolocation(std::ptr::null_mut(), 40.7, -74.0, 10.0), -1);
+        assert_eq!(tallow_page_set_geolocation(std::ptr::null_mut(), 40.7, -74.0, 10.0), -1);
     }
 
     #[test]
     fn test_element_outer_html_null() {
-        let result = nixe_element_outer_html(std::ptr::null_mut());
+        let result = tallow_element_outer_html(std::ptr::null_mut());
         assert!(result.is_null());
     }
 
     #[test]
     fn test_element_tag_name_null() {
-        let result = nixe_element_tag_name(std::ptr::null_mut());
+        let result = tallow_element_tag_name(std::ptr::null_mut());
         assert!(result.is_null());
     }
 
@@ -1467,107 +1467,107 @@ mod tests {
         let mut w = 0.0f64;
         let mut h = 0.0f64;
         assert_eq!(
-            nixe_element_bounding_box(std::ptr::null_mut(), &mut x, &mut y, &mut w, &mut h),
+            tallow_element_bounding_box(std::ptr::null_mut(), &mut x, &mut y, &mut w, &mut h),
             -1
         );
     }
 
     #[test]
     fn test_element_focus_null() {
-        assert_eq!(nixe_element_focus(std::ptr::null_mut()), -1);
+        assert_eq!(tallow_element_focus(std::ptr::null_mut()), -1);
     }
 
     #[test]
     fn test_element_clear_null() {
-        assert_eq!(nixe_element_clear(std::ptr::null_mut()), -1);
+        assert_eq!(tallow_element_clear(std::ptr::null_mut()), -1);
     }
 
     #[test]
     fn test_element_scroll_into_view_null() {
-        assert_eq!(nixe_element_scroll_into_view(std::ptr::null_mut()), -1);
+        assert_eq!(tallow_element_scroll_into_view(std::ptr::null_mut()), -1);
     }
 
     #[test]
     fn test_element_is_enabled_null() {
-        assert_eq!(nixe_element_is_enabled(std::ptr::null_mut()), -1);
+        assert_eq!(tallow_element_is_enabled(std::ptr::null_mut()), -1);
     }
 
     #[test]
     fn test_page_extract_all_text_null_page() {
         let sel = std::ffi::CString::new("p").unwrap();
-        let result = nixe_page_extract_all_text(std::ptr::null_mut(), sel.as_ptr());
+        let result = tallow_page_extract_all_text(std::ptr::null_mut(), sel.as_ptr());
         assert!(result.is_null());
     }
 
     #[test]
     fn test_page_evaluate_null_page() {
         let expr = std::ffi::CString::new("1+1").unwrap();
-        let result = nixe_page_evaluate(std::ptr::null_mut(), expr.as_ptr());
+        let result = tallow_page_evaluate(std::ptr::null_mut(), expr.as_ptr());
         assert!(result.is_null());
     }
 
     #[test]
     fn test_page_accessibility_tree_null() {
-        let result = nixe_page_accessibility_tree(std::ptr::null_mut());
+        let result = tallow_page_accessibility_tree(std::ptr::null_mut());
         assert!(result.is_null());
     }
 
     #[test]
     fn test_page_detect_captcha_null() {
-        let result = nixe_page_detect_captcha(std::ptr::null_mut());
+        let result = tallow_page_detect_captcha(std::ptr::null_mut());
         assert!(result.is_null());
     }
 
     #[test]
     fn test_page_apply_stealth_null() {
-        assert_eq!(nixe_page_apply_stealth(std::ptr::null_mut()), -1);
+        assert_eq!(tallow_page_apply_stealth(std::ptr::null_mut()), -1);
     }
 
     #[test]
     fn test_page_enter_iframe_null() {
         let sel = std::ffi::CString::new("iframe").unwrap();
-        let result = nixe_page_enter_iframe(std::ptr::null_mut(), sel.as_ptr());
+        let result = tallow_page_enter_iframe(std::ptr::null_mut(), sel.as_ptr());
         assert!(result.is_null());
     }
 
     #[test]
     fn test_page_block_resources_null() {
-        assert_eq!(nixe_page_block_resources(std::ptr::null_mut()), -1);
+        assert_eq!(tallow_page_block_resources(std::ptr::null_mut()), -1);
     }
 
     #[test]
     fn test_page_handle_cookie_consent_null() {
-        assert_eq!(nixe_page_handle_cookie_consent(std::ptr::null_mut(), 0), -1);
+        assert_eq!(tallow_page_handle_cookie_consent(std::ptr::null_mut(), 0), -1);
     }
 
     #[test]
     fn test_page_wait_stable_null() {
-        assert_eq!(nixe_page_wait_stable(std::ptr::null_mut(), 5000, 500), -1);
+        assert_eq!(tallow_page_wait_stable(std::ptr::null_mut(), 5000, 500), -1);
     }
 
     #[test]
     fn test_page_detect_pagination_null() {
-        let result = nixe_page_detect_pagination(std::ptr::null_mut());
+        let result = tallow_page_detect_pagination(std::ptr::null_mut());
         assert!(result.is_null());
     }
 
     #[test]
     fn test_page_free_null() {
         // Should not panic or crash
-        nixe_page_free(std::ptr::null_mut());
+        tallow_page_free(std::ptr::null_mut());
     }
 
     // ── Gap 1: Console message FFI null-safety ───────────────────────────
 
     #[test]
     fn test_console_messages_null_page() {
-        let result = nixe_page_console_messages(std::ptr::null_mut());
+        let result = tallow_page_console_messages(std::ptr::null_mut());
         assert!(result.is_null());
     }
 
     #[test]
     fn test_clear_console_null_page() {
-        assert_eq!(nixe_page_clear_console(std::ptr::null_mut()), -1);
+        assert_eq!(tallow_page_clear_console(std::ptr::null_mut()), -1);
     }
 
     // ── Recording FFI null-safety ─────────────────────────────────────────
@@ -1575,7 +1575,7 @@ mod tests {
     #[test]
     fn test_start_recording_null_page() {
         assert_eq!(
-            nixe_page_start_recording(std::ptr::null_mut(), 3840, 2160, 30, 90),
+            tallow_page_start_recording(std::ptr::null_mut(), 3840, 2160, 30, 90),
             -1
         );
     }
@@ -1583,27 +1583,27 @@ mod tests {
     #[test]
     fn test_stop_recording_null_page() {
         let path = std::ffi::CString::new("out.mp4").unwrap();
-        let result = nixe_page_stop_recording(std::ptr::null_mut(), path.as_ptr());
+        let result = tallow_page_stop_recording(std::ptr::null_mut(), path.as_ptr());
         assert!(result.is_null());
     }
 
     #[test]
     fn test_recording_result_null_handle() {
-        assert_eq!(nixe_recording_result_frame_count(std::ptr::null()), -1);
+        assert_eq!(tallow_recording_result_frame_count(std::ptr::null()), -1);
         assert!(
-            (nixe_recording_result_duration_secs(std::ptr::null()) - (-1.0)).abs()
+            (tallow_recording_result_duration_secs(std::ptr::null()) - (-1.0)).abs()
                 < f64::EPSILON
         );
-        assert_eq!(nixe_recording_result_file_size(std::ptr::null()), -1);
-        assert!(nixe_recording_result_output_path(std::ptr::null()).is_null());
-        assert!(nixe_recording_result_resolution(std::ptr::null()).is_null());
-        assert!(nixe_recording_result_encoding(std::ptr::null()).is_null());
+        assert_eq!(tallow_recording_result_file_size(std::ptr::null()), -1);
+        assert!(tallow_recording_result_output_path(std::ptr::null()).is_null());
+        assert!(tallow_recording_result_resolution(std::ptr::null()).is_null());
+        assert!(tallow_recording_result_encoding(std::ptr::null()).is_null());
     }
 
     #[test]
     fn test_recording_result_free_null() {
         // Must not panic or crash
-        nixe_recording_result_free(std::ptr::null_mut());
+        tallow_recording_result_free(std::ptr::null_mut());
     }
 
     #[test]
@@ -1612,7 +1612,7 @@ mod tests {
         let mut count = 0i64;
         let mut elapsed = 0.0f64;
         assert_eq!(
-            nixe_page_recording_status(
+            tallow_page_recording_status(
                 std::ptr::null_mut(),
                 &mut active,
                 &mut count,

@@ -6,7 +6,7 @@
 
 ## Summary
 
-Phase 22 builds on the OSINT type system from Phase 20 to deliver a full intelligence analyst platform within Nixe's stdlib and compiler. The phase covers seven requirements (OSINT-07 through OSINT-13) spanning: typed intelligence graphs with STIX 2.1 export, multi-source IOC enrichment, Wayback Machine integration, port scanning with compile-time scope enforcement, unified scan database queries, OPSEC profile compartmentalization via a new compiler pass, and structured intelligence report generation.
+Phase 22 builds on the OSINT type system from Phase 20 to deliver a full intelligence analyst platform within Tallow's stdlib and compiler. The phase covers seven requirements (OSINT-07 through OSINT-13) spanning: typed intelligence graphs with STIX 2.1 export, multi-source IOC enrichment, Wayback Machine integration, port scanning with compile-time scope enforcement, unified scan database queries, OPSEC profile compartmentalization via a new compiler pass, and structured intelligence report generation.
 
 The implementation follows established patterns: stdlib dispatch/dispatch_method in `src/stdlib/osint.rs` for runtime operations, a new `OpsecPass` compiler pass (following dp_pass.rs/consent_pass.rs patterns) for `@opsec` annotation enforcement, and Value::Struct-based typed results throughout. All external API integrations (VirusTotal, AbuseIPDB, Shodan, Censys, Wayback Machine) use `ureq` (already a dependency) with serde_json for response parsing.
 
@@ -266,7 +266,7 @@ E0902: Missing @opsec annotation on function called from opsec-annotated functio
 | STIX 1.x (XML) | STIX 2.1 (JSON) | 2021 | JSON-native, simpler tooling |
 | Raw sockets for scanning | TCP connect scan | Always available | No privileges needed, cross-platform |
 | Manual threat intel | Structured IOC enrichment APIs | 2020+ | VirusTotal v3, AbuseIPDB v2 standardized |
-| Ad-hoc OPSEC | Compiler-enforced compartmentalization | Nixe-novel | Prevents human error in identity separation |
+| Ad-hoc OPSEC | Compiler-enforced compartmentalization | Tallow-novel | Prevents human error in identity separation |
 
 ## Open Questions
 
@@ -314,7 +314,7 @@ E0902: Missing @opsec annotation on function called from opsec-annotated functio
 ### Wave 0 Gaps
 - [ ] Tests in `src/stdlib/osint.rs` -- OSINT-07 through OSINT-11, OSINT-13 unit tests
 - [ ] Tests in `src/opsec_pass.rs` -- OSINT-12 compiler pass tests
-- [ ] Test fixtures in `tests/fixtures/` -- .nx files exercising @opsec annotation
+- [ ] Test fixtures in `tests/fixtures/` -- .tl files exercising @opsec annotation
 
 ## Sources
 

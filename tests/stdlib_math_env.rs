@@ -5,9 +5,9 @@
 //! 2. New env functions: set, all
 //! 3. Backward compatibility with existing inline implementations
 
-use nixe::interp::Interpreter;
-use nixe::lexer;
-use nixe::parser;
+use tallow::interp::Interpreter;
+use tallow::lexer;
+use tallow::parser;
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -192,12 +192,12 @@ fn test_math_existing_pi_still_works() {
 fn test_env_set_and_get() {
     let out = run_output(
         r#"fn main() {
-            env.set("NIXE_TEST_12_01", "hello_from_nixe")
-            let val = env.get("NIXE_TEST_12_01")
+            env.set("TALLOW_TEST_12_01", "hello_from_tallow")
+            let val = env.get("TALLOW_TEST_12_01")
             print(val)
         }"#,
     );
-    assert_eq!(out, vec!["hello_from_nixe"]);
+    assert_eq!(out, vec!["hello_from_tallow"]);
 }
 
 #[test]

@@ -13,7 +13,7 @@ requires:
 provides:
   - "Constitution struct with 10 safety constraint fields"
   - "Global constitution hardcoded in compiler (immutable safety floor)"
-  - "TOML parsing for [constitution] section in nixe.toml"
+  - "TOML parsing for [constitution] section in tallow.toml"
   - "Annotation parsing for constitution: .project/.global/path references"
   - "Three-layer merge validation (global > project > agent, restriction-only)"
   - "ConstitutionPass compiler pass with E0800-E0805 error codes"
@@ -37,9 +37,9 @@ key-decisions:
   - "Prohibited action detection walks full AST including closures, if-let, match arms"
 
 patterns-established:
-  - "Three-layer constitution hierarchy: global (hardcoded) > project (nixe.toml) > agent (annotation)"
+  - "Three-layer constitution hierarchy: global (hardcoded) > project (tallow.toml) > agent (annotation)"
   - "Constitution merge is restriction-only: child value must be <= parent for numerics, cannot weaken bools, domains must be subset"
-  - "nixe.toml [constitution] section parsed via simple line-by-line string parsing (no TOML crate)"
+  - "tallow.toml [constitution] section parsed via simple line-by-line string parsing (no TOML crate)"
 
 requirements-completed: [AGCO-01, AGCO-02, AGCO-03, AGCO-04]
 
@@ -61,7 +61,7 @@ completed: 2026-03-04
 - **Files modified:** 3
 
 ## Accomplishments
-- Hierarchical constitution enforcement with three immutable layers: global (hardcoded), project (nixe.toml), agent (annotation)
+- Hierarchical constitution enforcement with three immutable layers: global (hardcoded), project (tallow.toml), agent (annotation)
 - Each layer can only restrict the layer above -- never expand -- validated at compile time
 - 6 error codes: E0800 (L5 missing constitution), E0801 (agent exceeds effective), E0802 (project exceeds global), E0804 (prohibited action called), E0805 (missing @legal when constitution requires it)
 - Full AST walker for prohibited action detection in agent function bodies
@@ -79,13 +79,13 @@ _Note: Commits pending git write permission approval_
 ## Files Created/Modified
 - `src/constitution_pass.rs` - Constitution struct, global constitution, TOML/annotation parsing, merge logic, ConstitutionPass compiler pass, AST walker for prohibited actions, 36 tests
 - `src/lib.rs` - Added `pub mod constitution_pass` module registration
-- `src/main.rs` - Wired ConstitutionPass into compiler pipeline after AgentSafetyPass, reads nixe.toml for project constitution
+- `src/main.rs` - Wired ConstitutionPass into compiler pipeline after AgentSafetyPass, reads tallow.toml for project constitution
 
 ## Decisions Made
-- **ConstitutionRef enum**: Three modes for annotation: `.project` (inherit from nixe.toml), `.global` (use global only), `"path"` (existing path-based reference)
+- **ConstitutionRef enum**: Three modes for annotation: `.project` (inherit from tallow.toml), `.global` (use global only), `"path"` (existing path-based reference)
 - **L5 with constitution fields**: L5 agents that specify individual constitution fields (max_spawn_depth, etc.) in the annotation satisfy E0800 even without explicit `constitution: .project/.global`
 - **Global defaults**: require_encryption_output=true and require_legal_annotation=true are global defaults, meaning all agents need @legal annotations
-- **nixe.toml lookup**: Searches same directory as source file first, then parent directory (handles both `src/main.nx` and `main.nx` layouts)
+- **tallow.toml lookup**: Searches same directory as source file first, then parent directory (handles both `src/main.tl` and `main.tl` layouts)
 - **Prohibited action walk**: Full recursive AST traversal covering Call, MethodCall, closures, if/else, match arms, for/while loops, and all expression types
 
 ## Deviations from Plan

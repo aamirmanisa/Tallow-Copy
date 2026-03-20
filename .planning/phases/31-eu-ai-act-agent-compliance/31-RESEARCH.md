@@ -6,13 +6,13 @@
 
 ## Summary
 
-Phase 31 extends Nixe's existing `@ai_risk_level` annotation system (Phase 25, `src/ai_act_pass.rs`) into a comprehensive EU AI Act compliance framework covering the five core obligations for high-risk AI systems: Art.9 risk management, Art.12 record-keeping, Art.13 transparency, Art.14 human oversight, and Annex IV model provenance documentation. The existing pass validates risk level classification and required fields but lacks runtime enforcement -- it has no logging, no transparency generation, no human gate mechanism, and no provenance tracking.
+Phase 31 extends Tallow's existing `@ai_risk_level` annotation system (Phase 25, `src/ai_act_pass.rs`) into a comprehensive EU AI Act compliance framework covering the five core obligations for high-risk AI systems: Art.9 risk management, Art.12 record-keeping, Art.13 transparency, Art.14 human oversight, and Annex IV model provenance documentation. The existing pass validates risk level classification and required fields but lacks runtime enforcement -- it has no logging, no transparency generation, no human gate mechanism, and no provenance tracking.
 
-The implementation splits into three plans: (1) Replace the current `@ai_risk_level` pass with a richer `@ai_system` annotation that captures risk classification and Art.9 risk management declarations; (2) Add Art.12 inference logging via interpreter sentinels, Art.13 transparency via an `@explainable` annotation, and Art.14 human oversight via a `@requires_human_approval` gate; (3) Model provenance tracking linking training data to model to deployment with cryptographic attestation, plus a `nixe audit --ai-act` report generator.
+The implementation splits into three plans: (1) Replace the current `@ai_risk_level` pass with a richer `@ai_system` annotation that captures risk classification and Art.9 risk management declarations; (2) Add Art.12 inference logging via interpreter sentinels, Art.13 transparency via an `@explainable` annotation, and Art.14 human oversight via a `@requires_human_approval` gate; (3) Model provenance tracking linking training data to model to deployment with cryptographic attestation, plus a `tallow audit --ai-act` report generator.
 
 All implementations follow established patterns: compiler passes follow the `AiActPass`/`CraPass` struct pattern, interpreter types follow the `DoraCitIncident` sentinel pattern, and audit reports follow the `run_dora_audit()` pattern in `main.rs`. Zero new dependencies required.
 
-**Primary recommendation:** Evolve `src/ai_act_pass.rs` in-place (it already owns the E14xx error code range), add `AiInferenceLog` and `ModelProvenance` interpreter sentinels, add `@explainable` and `@requires_human_approval` annotation validation, and extend `nixe audit` with `--ai-act` flag.
+**Primary recommendation:** Evolve `src/ai_act_pass.rs` in-place (it already owns the E14xx error code range), add `AiInferenceLog` and `ModelProvenance` interpreter sentinels, add `@explainable` and `@requires_human_approval` annotation validation, and extend `tallow audit` with `--ai-act` flag.
 
 <phase_requirements>
 ## Phase Requirements
@@ -28,7 +28,7 @@ The roadmap specifies "AIAC-01 through AIAC-08" but these IDs are not yet define
 | AIAC-05 | `@requires_human_approval` gate blocks autonomous high-risk decisions per Art.14 | New annotation validated in `ai_act_pass.rs`; functions with this annotation must include a `HumanApproval.request()` call before returning; compile error if omitted |
 | AIAC-06 | Human oversight measures include stop/override capability per Art.14(4) | `@requires_human_approval` pass validates that annotated functions have accessible override/stop mechanisms (parameterized or via approval gate) |
 | AIAC-07 | Model provenance tracking links training data -> model -> deployment with cryptographic attestation | `ModelProvenance` interpreter sentinel with `ModelProvenance.create(model_id, training_data, pipeline)` producing BLAKE3-attested provenance chain |
-| AIAC-08 | `nixe audit --ai-act` generates EU AI Act compliance report | Report covers: system inventory with risk classifications, Art.9 risk management status, Art.12 logging status, Art.13 transparency status, Art.14 human oversight status, model provenance status |
+| AIAC-08 | `tallow audit --ai-act` generates EU AI Act compliance report | Report covers: system inventory with risk classifications, Art.9 risk management status, Art.12 logging status, Art.13 transparency status, Art.14 human oversight status, model provenance status |
 </phase_requirements>
 
 ## Standard Stack
@@ -41,7 +41,7 @@ The roadmap specifies "AIAC-01 through AIAC-08" but these IDs are not yet define
 | `src/interp.rs` | Extended | `AiInferenceLog` and `ModelProvenance` type sentinels |
 | `src/main.rs` | Extended | `--ai-act` audit flag, `AiSystemPass` integration, report generation |
 | `src/lib.rs` | Already registered | `pub mod ai_act_pass;` already exists |
-| `stdlib/legal.nx` | Extended | AI Act type stubs (AiInferenceLog, ModelProvenance, HumanApproval) |
+| `stdlib/legal.tl` | Extended | AI Act type stubs (AiInferenceLog, ModelProvenance, HumanApproval) |
 
 ### Supporting (Already in Cargo.toml)
 
@@ -70,7 +70,7 @@ src/
   interp.rs           # Extended: AiInferenceLog, ModelProvenance, HumanApproval sentinels
   main.rs             # Extended: --ai-act audit flag + report generator
 stdlib/
-  legal.nx            # Extended: AI Act type stubs
+  legal.tl            # Extended: AI Act type stubs
 ```
 
 ### Pattern 1: @ai_system Annotation (Compiler Pass Evolution)
@@ -293,7 +293,7 @@ ModelProvenance struct fields:
 - `attestation: String` -- BLAKE3 hash of all fields (empty until attest())
 - `attested_at: String` -- ISO 8601 timestamp of attestation
 
-### Pattern 6: nixe audit --ai-act Report
+### Pattern 6: tallow audit --ai-act Report
 
 **What:** Extend the audit command with `--ai-act` flag for EU AI Act compliance report.
 **Follows:** `run_dora_audit()` pattern in `main.rs`.
@@ -465,7 +465,7 @@ let doc = ModelProvenance.export(prov)
 3. **AiInferenceLog storage of raw inputs**
    - What we know: Art.12 requires recording inputs/outputs. But inputs may be private types (PII).
    - What's unclear: Should logs store raw values or hashes?
-   - Recommendation: Store BLAKE3 hashes of inputs by default (privacy-safe). Provide `log_inference_raw()` variant for non-PII inputs. This aligns with Nixe's privacy-by-default philosophy.
+   - Recommendation: Store BLAKE3 hashes of inputs by default (privacy-safe). Provide `log_inference_raw()` variant for non-PII inputs. This aligns with Tallow's privacy-by-default philosophy.
 
 4. **@ai_system vs @ai_risk_level naming**
    - What we know: Phase 25 introduced `@ai_risk_level`. Phase 31 adds richer semantics.
@@ -492,7 +492,7 @@ let doc = ModelProvenance.export(prov)
 | AIAC-05 | @requires_human_approval requires HumanApproval call | unit | `cargo test --lib ai_act_pass -- human_approval` | No -- Wave 0 |
 | AIAC-06 | HumanApproval override/stop capability | unit | `cargo test --lib -- human_approval_override` | No -- Wave 0 |
 | AIAC-07 | ModelProvenance create/attest/verify chain | unit | `cargo test --lib -- model_provenance` | No -- Wave 0 |
-| AIAC-08 | nixe audit --ai-act report generation | integration | `cargo test --lib -- ai_act_audit` | No -- Wave 0 |
+| AIAC-08 | tallow audit --ai-act report generation | integration | `cargo test --lib -- ai_act_audit` | No -- Wave 0 |
 
 ### Sampling Rate
 - **Per task commit:** `cargo test --lib -- ai_act_pass ai_inference model_provenance human_approval`
@@ -503,7 +503,7 @@ let doc = ModelProvenance.export(prov)
 - [ ] `src/ai_act_pass.rs` -- extend with @ai_system, @explainable, @requires_human_approval validation + tests
 - [ ] `src/interp.rs` -- AiInferenceLog, ModelProvenance, HumanApproval sentinels + tests
 - [ ] `src/main.rs` -- `--ai-act` audit flag + report generation
-- [ ] `stdlib/legal.nx` -- AI Act type stubs (AiInferenceLog, ModelProvenance, HumanApproval)
+- [ ] `stdlib/legal.tl` -- AI Act type stubs (AiInferenceLog, ModelProvenance, HumanApproval)
 
 *(Existing test infrastructure covers framework needs -- no new test config required)*
 

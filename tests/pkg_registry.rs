@@ -1,11 +1,11 @@
-use nixe::pkg::registry::LocalRegistry;
-use nixe::pkg::resolver::PackageRegistry;
-use nixe::pkg::cache::GlobalCache;
+use tallow::pkg::registry::LocalRegistry;
+use tallow::pkg::resolver::PackageRegistry;
+use tallow::pkg::cache::GlobalCache;
 use semver::Version;
 use std::fs;
 use std::path::Path;
 
-/// Helper: create a minimal project directory with nixe.toml and src/main.nx
+/// Helper: create a minimal project directory with tallow.toml and src/main.nx
 fn create_test_project(dir: &Path, name: &str, version: &str, deps: &[(&str, &str)]) {
     fs::create_dir_all(dir.join("src")).unwrap();
     let dep_lines: Vec<String> = deps.iter().map(|(n, v)| format!("{n} = \"{v}\"")).collect();
@@ -20,7 +20,7 @@ name = "{name}"
 version = "{version}"
 {dep_section}"#
     );
-    fs::write(dir.join("nixe.toml"), toml).unwrap();
+    fs::write(dir.join("tallow.toml"), toml).unwrap();
     fs::write(dir.join("src").join("main.nx"), "fn main() { print(\"hello\") }\n").unwrap();
 }
 
@@ -105,8 +105,8 @@ fn test_fetch_package_stores_in_cache() {
     let cache_path = registry.fetch_package("mypkg", &Version::new(1, 0, 0)).unwrap();
     assert!(cache_path.exists(), "cached path should exist: {}", cache_path.display());
 
-    // Verify the cached content includes nixe.toml
-    assert!(cache_path.join("nixe.toml").exists(), "cached package should contain nixe.toml");
+    // Verify the cached content includes tallow.toml
+    assert!(cache_path.join("tallow.toml").exists(), "cached package should contain tallow.toml");
 }
 
 #[test]

@@ -8,7 +8,7 @@ requires:
   - phase: 16-codegen-stdlib
     provides: LLVM IR codegen infrastructure + clang compilation pipeline
 provides:
-  - Async fn codegen via FFI runtime bridge (nixe_async_spawn/await)
+  - Async fn codegen via FFI runtime bridge (tallow_async_spawn/await)
   - Stub async runtime for synchronous execution
   - has_async flag for conditional async plumbing
 affects: [27-02 (generics codegen), future io_uring/IOCP runtime]
@@ -40,7 +40,7 @@ completed: 2026-03-07
 
 # Phase 27 Plan 01: Async/Await Codegen Summary
 
-**Async fn compiles to LLVM IR via FFI runtime bridge (nixe_async_spawn/await) with synchronous stub runtime for linking**
+**Async fn compiles to LLVM IR via FFI runtime bridge (tallow_async_spawn/await) with synchronous stub runtime for linking**
 
 ## What Was Built
 
@@ -48,11 +48,11 @@ completed: 2026-03-07
 - Added `has_async` flag and `async_functions` HashSet to CodeGen struct
 - `scan_async_functions()` phase detects async functions from AST
 - Async functions emit two LLVM IR functions:
-  - `@nixe.<name>.body` -- the actual function body with original params/return type
-  - `@nixe.<name>` -- wrapper that packages args and calls `@nixe_async_spawn`
-- `Await(expr)` compiles to `call ptr @nixe_async_await(ptr <handle>)`
-- FFI declarations (`nixe_async_spawn`, `nixe_async_await`, `nixe_async_runtime_init`, `nixe_async_runtime_shutdown`) only emitted when `has_async` is true
-- Main entry point wraps `nixe.main()` with runtime init/shutdown when async is used
+  - `@tallow.<name>.body` -- the actual function body with original params/return type
+  - `@tallow.<name>` -- wrapper that packages args and calls `@tallow_async_spawn`
+- `Await(expr)` compiles to `call ptr @tallow_async_await(ptr <handle>)`
+- FFI declarations (`tallow_async_spawn`, `tallow_async_await`, `tallow_async_runtime_init`, `tallow_async_runtime_shutdown`) only emitted when `has_async` is true
+- Main entry point wraps `tallow.main()` with runtime init/shutdown when async is used
 - Non-async code is completely unaffected -- no FFI overhead
 
 ### Task 2: Async Stub Runtime Library for Linking
@@ -68,7 +68,7 @@ completed: 2026-03-07
 8 new tests added (5 for Task 1, 3 for Task 2):
 - `async_codegen_ffi_declarations` -- FFI declarations present
 - `async_codegen_spawn_wrapper` -- body function + spawn wrapper emitted
-- `async_codegen_await_call` -- await compiles to nixe_async_await
+- `async_codegen_await_call` -- await compiles to tallow_async_await
 - `async_codegen_non_async_unchanged` -- no async plumbing for sync code
 - `async_codegen_main_runtime_init_shutdown` -- entry point has init/shutdown
 - `async_runtime_stub_generated` -- stub C source is valid

@@ -4,16 +4,16 @@
 //! These tests exercise the full pipeline: lex -> parse -> typecheck -> codegen/interpret
 //! without requiring Chrome or network access.
 
-use nixe::codegen::CodeGen;
-use nixe::interp::{BrowserHandle, Value};
-use nixe::lexer;
-use nixe::parser;
-use nixe::typeck::TypeChecker;
+use tallow::codegen::CodeGen;
+use tallow::interp::{BrowserHandle, Value};
+use tallow::lexer;
+use tallow::parser;
+use tallow::typeck::TypeChecker;
 use std::sync::Arc;
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-fn parse_and_typecheck(source: &str) -> (nixe::typeck::TypeEnv, nixe::error::Diagnostics) {
+fn parse_and_typecheck(source: &str) -> (tallow::typeck::TypeEnv, tallow::error::Diagnostics) {
     let (tokens, errors) = lexer::tokenize(source);
     assert!(errors.is_empty(), "lex errors: {errors:?}");
     let program = parser::Parser::parse(tokens).expect("parse error");
@@ -126,16 +126,16 @@ fn codegen_emits_browser_launch_declaration() {
 }"#,
     );
     assert!(
-        ir.contains("declare ptr @nixe_browser_launch(i32)"),
-        "IR should declare nixe_browser_launch"
+        ir.contains("declare ptr @tallow_browser_launch(i32)"),
+        "IR should declare tallow_browser_launch"
     );
     assert!(
-        ir.contains("call ptr @nixe_browser_launch"),
-        "IR should call nixe_browser_launch"
+        ir.contains("call ptr @tallow_browser_launch"),
+        "IR should call tallow_browser_launch"
     );
     assert!(
-        ir.contains("call void @nixe_browser_close"),
-        "IR should call nixe_browser_close"
+        ir.contains("call void @tallow_browser_close"),
+        "IR should call tallow_browser_close"
     );
 }
 
@@ -149,16 +149,16 @@ fn codegen_emits_fetch_declaration() {
 }"#,
     );
     assert!(
-        ir.contains("declare ptr @nixe_fetch(ptr)"),
-        "IR should declare nixe_fetch"
+        ir.contains("declare ptr @tallow_fetch(ptr)"),
+        "IR should declare tallow_fetch"
     );
     assert!(
-        ir.contains("call ptr @nixe_fetch"),
-        "IR should call nixe_fetch"
+        ir.contains("call ptr @tallow_fetch"),
+        "IR should call tallow_fetch"
     );
     assert!(
-        ir.contains("call i32 @nixe_response_status"),
-        "IR should call nixe_response_status for resp.status()"
+        ir.contains("call i32 @tallow_response_status"),
+        "IR should call tallow_response_status for resp.status()"
     );
 }
 
@@ -175,14 +175,14 @@ fn codegen_emits_page_goto_and_query_selector() {
     browser.close()
 }"#,
     );
-    assert!(ir.contains("@nixe_page_goto"), "IR should contain nixe_page_goto");
+    assert!(ir.contains("@tallow_page_goto"), "IR should contain tallow_page_goto");
     assert!(
-        ir.contains("@nixe_page_query_selector"),
-        "IR should contain nixe_page_query_selector"
+        ir.contains("@tallow_page_query_selector"),
+        "IR should contain tallow_page_query_selector"
     );
     assert!(
-        ir.contains("@nixe_element_text"),
-        "IR should contain nixe_element_text"
+        ir.contains("@tallow_element_text"),
+        "IR should contain tallow_element_text"
     );
 }
 
@@ -203,13 +203,13 @@ fn codegen_fetch_and_browser_coexist() {
 }"#,
     );
     // Both fetch and browser FFI calls should be present
-    assert!(ir.contains("call ptr @nixe_fetch"), "IR should have fetch call");
+    assert!(ir.contains("call ptr @tallow_fetch"), "IR should have fetch call");
     assert!(
-        ir.contains("call ptr @nixe_browser_launch"),
+        ir.contains("call ptr @tallow_browser_launch"),
         "IR should have browser_launch call"
     );
-    assert!(ir.contains("call i32 @nixe_page_goto"), "IR should have page_goto call");
-    assert!(ir.contains("call ptr @nixe_page_title"), "IR should have page_title call");
+    assert!(ir.contains("call i32 @tallow_page_goto"), "IR should have page_goto call");
+    assert!(ir.contains("call ptr @tallow_page_title"), "IR should have page_title call");
 }
 
 #[test]
@@ -225,8 +225,8 @@ fn codegen_browser_element_click() {
 }"#,
     );
     assert!(
-        ir.contains("call i32 @nixe_element_click"),
-        "IR should call nixe_element_click"
+        ir.contains("call i32 @tallow_element_click"),
+        "IR should call tallow_element_click"
     );
 }
 
@@ -244,8 +244,8 @@ fn codegen_browser_element_attribute() {
 }"#,
     );
     assert!(
-        ir.contains("call ptr @nixe_element_attribute"),
-        "IR should call nixe_element_attribute"
+        ir.contains("call ptr @tallow_element_attribute"),
+        "IR should call tallow_element_attribute"
     );
 }
 
@@ -261,8 +261,8 @@ fn codegen_browser_page_reload() {
 }"#,
     );
     assert!(
-        ir.contains("call i32 @nixe_page_reload"),
-        "IR should call nixe_page_reload"
+        ir.contains("call i32 @tallow_page_reload"),
+        "IR should call tallow_page_reload"
     );
 }
 
@@ -335,7 +335,7 @@ fn main() { collect("x") }"#;
     let (env, typeck_diags) = TypeChecker::new(&program).check();
     assert!(!typeck_diags.has_errors());
 
-    let legal = nixe::legal_pass::LegalPass::new(&program, &env);
+    let legal = tallow::legal_pass::LegalPass::new(&program, &env);
     let (legal_diags, _audit) = legal.check();
 
     // Should have W0100 warning but no errors
@@ -357,7 +357,7 @@ fn main() { collect("x") }"#;
     let program = parser::Parser::parse(tokens).expect("parse error");
     let (env, _) = TypeChecker::new(&program).check();
 
-    let legal = nixe::legal_pass::LegalPass::new(&program, &env);
+    let legal = tallow::legal_pass::LegalPass::new(&program, &env);
     let (legal_diags, _) = legal.check();
 
     assert!(
@@ -371,8 +371,8 @@ fn main() { collect("x") }"#;
 #[test]
 #[ignore] // Requires Chrome installed
 fn interpreter_codegen_parity() {
-    // This test would write a Nixe program to a temp file,
-    // run it via the interpreter (nixe run), compile it (nixe build),
+    // This test would write a Tallow program to a temp file,
+    // run it via the interpreter (tallow run), compile it (tallow build),
     // execute the compiled binary, and compare outputs.
     //
     // Program:

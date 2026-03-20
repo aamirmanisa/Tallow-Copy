@@ -19,7 +19,7 @@ gaps:
     artifacts:
       - path: "src/interp.rs"
         issue: "FieldAccess on module sentinels produces __module_math.pi__ instead of resolving to the constant"
-      - path: "examples/stdlib_codegen_test.nx"
+      - path: "examples/stdlib_codegen_test.tl"
         issue: "Uses math.pi (field access) which diverges between interpreter and compiled output"
     missing:
       - "Interpreter should resolve math.pi field access to the PI constant, or parity test should use math.pi() syntax"
@@ -56,8 +56,8 @@ gaps:
 | Artifact | Expected | Status | Details |
 |----------|----------|--------|---------|
 | `src/codegen.rs` | Stdlib dispatch + C library declarations | VERIFIED | `emit_stdlib_module_call` (line 5033), `emit_stdlib_field_access` (line 5006), 18 C library declarations (lines 374-399), 10 tests (lines 11622-11881) |
-| `examples/stdlib_codegen_test.nx` | Parity test fixture | VERIFIED | 36-line fixture exercising math/env/fs functions |
-| `tests/fixtures/stdlib_codegen_test.nx` | Test fixture (second copy) | VERIFIED | Exists at both paths |
+| `examples/stdlib_codegen_test.tl` | Parity test fixture | VERIFIED | 36-line fixture exercising math/env/fs functions |
+| `tests/fixtures/stdlib_codegen_test.tl` | Test fixture (second copy) | VERIFIED | Exists at both paths |
 
 ### Key Link Verification
 
@@ -68,7 +68,7 @@ gaps:
 | `emit_stdlib_module_call` | C math library | LLVM IR declare + call | WIRED | `declare double @sin(double)` etc. (7 C math functions) |
 | `emit_stdlib_module_call` | C stdlib (getenv/_getcwd/time) | LLVM IR declare + call | WIRED | `declare ptr @getenv(ptr)` etc. |
 | `emit_stdlib_module_call` | C stdio (fopen/fread/fwrite/fclose/fseek/ftell/_access/remove) | LLVM IR declare + call | WIRED | 8 C stdio declarations for fs module |
-| `stdlib_codegen_test.nx` | `codegen_interpreter_parity` test | `include_str!` | WIRED | Test includes fixture, runs interpreter, compiles to IR, verifies both |
+| `stdlib_codegen_test.tl` | `codegen_interpreter_parity` test | `include_str!` | WIRED | Test includes fixture, runs interpreter, compiles to IR, verifies both |
 
 ### Requirements Coverage
 
@@ -88,9 +88,9 @@ gaps:
 
 ### 1. Compiled Binary End-to-End Run
 
-**Test:** Run `nixe build examples/stdlib_codegen_test.nx` and execute the resulting binary
-**Expected:** Output includes correct math values (0, 1, 0, 2, 1024, 42.5, 3, 4, 4, 0, 3.14159..., 2.71828...), "env_path_ok", "env_cwd_ok", "hello from nixe codegen", "true", "false"
-**Why human:** The parity test optionally compiles if clang is on PATH but the full nixe CLI build flow may have different behavior
+**Test:** Run `tallow build examples/stdlib_codegen_test.tl` and execute the resulting binary
+**Expected:** Output includes correct math values (0, 1, 0, 2, 1024, 42.5, 3, 4, 4, 0, 3.14159..., 2.71828...), "env_path_ok", "env_cwd_ok", "hello from tallow codegen", "true", "false"
+**Why human:** The parity test optionally compiles if clang is on PATH but the full tallow CLI build flow may have different behavior
 
 ### 2. Cross-Platform fs.exists Behavior
 

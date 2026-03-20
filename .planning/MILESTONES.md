@@ -28,7 +28,7 @@
 2. **14 real stdlib modules** -- fs, json, time, env, math, rand, log, url, process, regex, crypto, compress, http, net -- all with working runtime implementations
 3. **Full crypto suite** -- BLAKE3, AES-256-GCM, ChaCha20-Poly1305, Argon2id, bcrypt, scrypt, Ed25519, X25519 -- all real cryptographic operations
 4. **Package manager** -- PubGrub SAT resolver, deterministic lockfile with BLAKE3 hashes, content-addressed global cache, .tar.zst archive format, file-based local registry
-5. **Package CLI** -- `nixe add/remove/update/install` with toml_edit formatting preservation, auto-install on `nixe run`
+5. **Package CLI** -- `tallow add/remove/update/install` with toml_edit formatting preservation, auto-install on `tallow run`
 6. **Codegen stdlib** -- Compiled binaries call math/env/time/fs/json via C library FFI, interpreter-codegen parity verified
 7. **Performance** -- Cold install <2s, warm install <500ms (Windows junctions), startup <1ms, binary 11.6MB
 
@@ -39,7 +39,7 @@
 ## v0.4 Security Intelligence Platform (In Progress)
 
 **Phases:** 29 (18-46) | **Plans:** 101 | **Requirements:** 325 across 37 domains
-**Goal:** Make Nixe the definitive security intelligence platform -- forensics, incident response, compliance, AI safety, and every security domain as compile-time enforced language primitives.
+**Goal:** Make Tallow the definitive security intelligence platform -- forensics, incident response, compliance, AI safety, and every security domain as compile-time enforced language primitives.
 
 **Planned capabilities:**
 1. **Binary hardening** -- CFI, shadow stacks, stack canaries, W^X enforcement via LLVM

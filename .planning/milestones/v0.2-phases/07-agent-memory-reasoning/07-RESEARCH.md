@@ -6,7 +6,7 @@
 
 ## Summary
 
-Phase 7 adds two major subsystems to the Nixe agent infrastructure: (1) a cognitive memory system modeled as a `Brain` struct with four memory regions (working, episodic, semantic, procedural), each with distinct storage characteristics and lifecycle rules, and (2) a pluggable reasoning engine behind a `reason()` trait interface that supports cloud LLM, local LLM (Ollama), and rule-based backends.
+Phase 7 adds two major subsystems to the Tallow agent infrastructure: (1) a cognitive memory system modeled as a `Brain` struct with four memory regions (working, episodic, semantic, procedural), each with distinct storage characteristics and lifecycle rules, and (2) a pluggable reasoning engine behind a `reason()` trait interface that supports cloud LLM, local LLM (Ollama), and rule-based backends.
 
 The existing codebase provides strong foundations. The interpreter already supports: `Value::Struct` with field access and impl method dispatch, `Value::DbConnection` wrapping rusqlite for SQLite persistence, `AgentRuntime` with budget tracking/heartbeat/checkpoints, and a mature annotation parsing pipeline. The memory system maps cleanly to these patterns -- `Brain` becomes a `Value::Struct` with four region fields, each region is itself a `Value::Struct` with builtin methods. Reasoning backends use the existing `ureq` HTTP client for API calls (both cloud LLM and Ollama share an HTTP/JSON interface) and can be dispatched via a simple string-keyed backend selector.
 
@@ -72,7 +72,7 @@ src/
 
 ### Pattern 1: Memory Region as Interpreter-Native Struct
 
-**What:** Each memory region (Working, Episodic, Semantic, Procedural) is a Rust struct with methods, exposed to Nixe code as `Value::Struct` with builtin method dispatch in `call_method()`.
+**What:** Each memory region (Working, Episodic, Semantic, Procedural) is a Rust struct with methods, exposed to Tallow code as `Value::Struct` with builtin method dispatch in `call_method()`.
 
 **When to use:** For all four memory regions and the Brain container.
 
@@ -140,7 +140,7 @@ Brain(BrainHandle),
 
 **What:** The reasoning backend is selected at Brain construction time, stored as an enum, and dispatched through a single `reason()` entry point.
 
-**When to use:** For all reasoning calls from Nixe agent code.
+**When to use:** For all reasoning calls from Tallow agent code.
 
 ```rust
 pub enum ReasoningBackend {
@@ -237,10 +237,10 @@ pub struct Rule {
 
 ## Code Examples
 
-### Brain Construction in Nixe
+### Brain Construction in Tallow
 
 ```nx
-// User-facing Nixe syntax
+// User-facing Tallow syntax
 let brain = Brain {
     working_capacity: 100,
     persistence: "agent_memory.db",
@@ -265,7 +265,7 @@ let brain = Brain {
 }
 ```
 
-### Memory Operations in Nixe
+### Memory Operations in Tallow
 
 ```nx
 // Working memory
@@ -485,13 +485,13 @@ CREATE TABLE IF NOT EXISTS reasoning_chain (
 
 4. **Rule engine rule source**
    - What we know: AGRN-04 requires a rule-based reasoning backend.
-   - What's unclear: Where do rules come from? Hardcoded in Nixe source? Loaded from file? Learned and stored in procedural memory?
-   - Recommendation: Rules can be defined in Nixe source as struct literals and passed to Brain constructor, OR loaded from procedural memory. Both paths should work.
+   - What's unclear: Where do rules come from? Hardcoded in Tallow source? Loaded from file? Learned and stored in procedural memory?
+   - Recommendation: Rules can be defined in Tallow source as struct literals and passed to Brain constructor, OR loaded from procedural memory. Both paths should work.
 
 ## Sources
 
 ### Primary (HIGH confidence)
-- Nixe codebase direct inspection: `src/interp.rs`, `src/agent_runtime.rs`, `src/ast.rs`, `Cargo.toml` -- all architecture patterns, Value types, method dispatch, dependency availability
+- Tallow codebase direct inspection: `src/interp.rs`, `src/agent_runtime.rs`, `src/ast.rs`, `Cargo.toml` -- all architecture patterns, Value types, method dispatch, dependency availability
 - [Ollama API documentation](https://github.com/ollama/ollama/blob/main/docs/api.md) -- /api/generate endpoint format
 - [Rig.rs documentation](https://docs.rig.rs/docs/concepts/completion) -- trait-based LLM provider abstraction pattern
 - rusqlite 0.34 -- already bundled in project, recursive CTEs confirmed working

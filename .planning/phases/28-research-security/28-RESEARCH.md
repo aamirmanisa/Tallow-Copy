@@ -6,9 +6,9 @@
 
 ## Summary
 
-Phase 28 covers six distinct advanced security domains that must be implemented as compiler annotations, type system extensions, interpreter builtins, and (where applicable) codegen support. The core challenge is that these are all DEEP research-grade cryptographic/hardware topics, but Nixe's implementation pattern is well-established: add AST annotations/types in parser, validate in compiler passes, simulate in interpreter, stub in codegen.
+Phase 28 covers six distinct advanced security domains that must be implemented as compiler annotations, type system extensions, interpreter builtins, and (where applicable) codegen support. The core challenge is that these are all DEEP research-grade cryptographic/hardware topics, but Tallow's implementation pattern is well-established: add AST annotations/types in parser, validate in compiler passes, simulate in interpreter, stub in codegen.
 
-The key insight is that ALL of these features will be **simulated** at the interpreter level (the Nixe compiler does not actually generate ZK circuits or run on ARM MTE hardware). The implementation adds type-level guarantees and compile-time validation, with runtime simulation that demonstrates the programming model. This matches the project's established pattern from phases 19-27 where features like Tor, WireGuard, gRPC, SGX, etc. are simulated without real external dependencies.
+The key insight is that ALL of these features will be **simulated** at the interpreter level (the Tallow compiler does not actually generate ZK circuits or run on ARM MTE hardware). The implementation adds type-level guarantees and compile-time validation, with runtime simulation that demonstrates the programming model. This matches the project's established pattern from phases 19-27 where features like Tor, WireGuard, gRPC, SGX, etc. are simulated without real external dependencies.
 
 **Primary recommendation:** Implement each domain as: (1) new annotation(s) or type(s) in the parser/AST, (2) a compiler validation pass, (3) interpreter builtins that simulate the behavior with realistic data structures, (4) tests proving the type system catches misuse. Do NOT add heavy external crate dependencies -- keep it simulated.
 
@@ -17,7 +17,7 @@ The key insight is that ALL of these features will be **simulated** at the inter
 
 | ID | Description | Research Support |
 |----|-------------|-----------------|
-| ADVSEC-01 | ZK-SNARK/STARK circuit compilation from annotated Nixe functions | `@zk` annotation + ZkCircuit type + proof generation/verification builtins |
+| ADVSEC-01 | ZK-SNARK/STARK circuit compilation from annotated Tallow functions | `@zk` annotation + ZkCircuit type + proof generation/verification builtins |
 | ADVSEC-02 | `@enclave` annotation for SGX/TDX trusted execution environments | Compiler pass validates enclave constraints + attestation API |
 | ADVSEC-03 | ARM MTE integration for hardware use-after-free detection | MTE type qualifier + compiler pass for tagged pointer validation |
 | ADVSEC-04 | CHERI capability hardware pointer support | Capability type + spatial/temporal safety checks in compiler pass |
@@ -437,7 +437,7 @@ let peers = node.peers()  // []PeerInfo
 ## Sources
 
 ### Primary (HIGH confidence)
-- Nixe compiler source code (src/ast.rs, src/sandbox_pass.rs, src/consttime_pass.rs, src/stdlib/net.rs) -- established patterns
+- Tallow compiler source code (src/ast.rs, src/sandbox_pass.rs, src/consttime_pass.rs, src/stdlib/net.rs) -- established patterns
 - Project REQUIREMENTS.md -- exact requirement definitions for ADVSEC-01..04, PRIVX-07..08, NET-13
 - Project STATE.md -- decisions from phases 18-27 establishing simulation patterns
 
@@ -456,7 +456,7 @@ let peers = node.peers()  // []PeerInfo
 ## Metadata
 
 **Confidence breakdown:**
-- Standard stack: HIGH -- follows established Nixe project patterns exactly (annotation pass + interpreter simulation)
+- Standard stack: HIGH -- follows established Tallow project patterns exactly (annotation pass + interpreter simulation)
 - Architecture: HIGH -- 27 prior phases establish the pattern; no deviation needed
 - Pitfalls: MEDIUM -- encrypted<T> type integration is novel for this codebase; type checker changes need care
 - Domain knowledge: MEDIUM -- ZK/FHE/MPC are deep topics but we're simulating, not implementing real crypto

@@ -1,4 +1,4 @@
-//! Browser error types for the Nixe browser automation module.
+//! Browser error types for the Tallow browser automation module.
 //!
 //! Provides typed error variants for all browser operations including
 //! navigation, CDP protocol errors, process crashes, and timeouts.

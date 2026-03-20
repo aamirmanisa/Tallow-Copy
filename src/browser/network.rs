@@ -1,4 +1,4 @@
-//! Network interception and HAR recording for Nixe browser automation.
+//! Network interception and HAR recording for Tallow browser automation.
 //!
 //! Provides `NetworkInterceptor` for HTTP request/response interception via CDP
 //! Fetch domain and `HarRecorder` for passive traffic recording via CDP Network
@@ -790,7 +790,7 @@ impl HarRecorderState {
             log: HarLogInner {
                 version: "1.2".to_string(),
                 creator: HarCreator {
-                    name: "Nixe".to_string(),
+                    name: "Tallow".to_string(),
                     version: "0.3.0".to_string(),
                 },
                 pages: Vec::new(),
@@ -1624,7 +1624,7 @@ mod tests {
             log: HarLogInner {
                 version: "1.2".to_string(),
                 creator: HarCreator {
-                    name: "Nixe".to_string(),
+                    name: "Tallow".to_string(),
                     version: "0.3.0".to_string(),
                 },
                 pages: Vec::new(),
@@ -1636,7 +1636,7 @@ mod tests {
         let parsed: Value = serde_json::from_str(&json_str).unwrap();
 
         assert_eq!(parsed["log"]["version"], "1.2");
-        assert_eq!(parsed["log"]["creator"]["name"], "Nixe");
+        assert_eq!(parsed["log"]["creator"]["name"], "Tallow");
         assert_eq!(parsed["log"]["creator"]["version"], "0.3.0");
         assert!(parsed["log"]["entries"].as_array().unwrap().is_empty());
         // pages should be absent because of skip_serializing_if
@@ -1649,7 +1649,7 @@ mod tests {
             log: HarLogInner {
                 version: "1.2".to_string(),
                 creator: HarCreator {
-                    name: "Nixe".to_string(),
+                    name: "Tallow".to_string(),
                     version: "0.3.0".to_string(),
                 },
                 pages: Vec::new(),
@@ -1660,7 +1660,7 @@ mod tests {
         let json_str = serde_json::to_string(&har).unwrap();
         let parsed: Value = serde_json::from_str(&json_str).unwrap();
 
-        assert_eq!(parsed["log"]["creator"]["name"], "Nixe");
+        assert_eq!(parsed["log"]["creator"]["name"], "Tallow");
         assert_eq!(parsed["log"]["version"], "1.2");
     }
 
@@ -1758,7 +1758,7 @@ mod tests {
                 "url": "https://example.com/page",
                 "method": "GET",
                 "headers": {
-                    "User-Agent": "Nixe/0.1",
+                    "User-Agent": "Tallow/0.1",
                     "Accept": "text/html"
                 }
             },
@@ -1943,7 +1943,7 @@ mod tests {
         // HAR 1.2 structure
         assert!(parsed.get("log").is_some());
         assert_eq!(parsed["log"]["version"], "1.2");
-        assert_eq!(parsed["log"]["creator"]["name"], "Nixe");
+        assert_eq!(parsed["log"]["creator"]["name"], "Tallow");
 
         let entries = parsed["log"]["entries"].as_array().unwrap();
         assert_eq!(entries.len(), 1);

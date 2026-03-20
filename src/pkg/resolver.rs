@@ -63,14 +63,14 @@ impl PackageRegistry for InMemoryRegistry {
 }
 
 /// PubGrub DependencyProvider implementation wrapping a PackageRegistry.
-struct NixeProvider<'a> {
+struct TallowProvider<'a> {
     registry: &'a dyn PackageRegistry,
     root_package: String,
     root_version: Version,
     root_deps: HashMap<String, VersionReq>,
 }
 
-impl DependencyProvider for NixeProvider<'_> {
+impl DependencyProvider for TallowProvider<'_> {
     type P = String;
     type V = Version;
     type VS = SemverRanges;
@@ -145,7 +145,7 @@ pub fn resolve_dependencies(
         .map(|(name, spec)| (name.clone(), spec.parsed.clone()))
         .collect();
 
-    let provider = NixeProvider {
+    let provider = TallowProvider {
         registry,
         root_package: manifest.name.clone(),
         root_version: manifest.version.clone(),

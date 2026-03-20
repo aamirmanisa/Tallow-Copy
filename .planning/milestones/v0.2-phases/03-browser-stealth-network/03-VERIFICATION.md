@@ -4,7 +4,7 @@ verified: 2026-03-03T20:00:00Z
 status: gaps_found
 score: 13/16 must-haves verified
 gaps:
-  - truth: "A Nixe-driven browser passes common bot detection checks (navigator.webdriver hidden, consistent fingerprint profiles, TLS JA3/JA4 matching real Chrome)"
+  - truth: "A Tallow-driven browser passes common bot detection checks (navigator.webdriver hidden, consistent fingerprint profiles, TLS JA3/JA4 matching real Chrome)"
     status: partial
     reason: "navigator.webdriver evasion, fingerprint profiles, and Chrome flag injection are fully implemented. TLS JA3/JA4 has no code-level artifact — the plan claims it is covered by architecture (real Chrome process), but this is unverifiable from code and is not documented as a deliberate architectural decision in any phase artifact visible to consumers."
     artifacts:

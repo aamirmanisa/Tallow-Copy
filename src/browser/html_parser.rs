@@ -394,7 +394,7 @@ mod tests {
                 <title>My Page</title>
                 <meta name="description" content="A great page">
                 <meta name="keywords" content="rust, html, parser">
-                <meta name="author" content="Nixe Team">
+                <meta name="author" content="Tallow Team">
             </head>
             <body></body>
             </html>
@@ -403,7 +403,7 @@ mod tests {
         assert!(meta.contains(&("title".to_string(), "My Page".to_string())));
         assert!(meta.contains(&("description".to_string(), "A great page".to_string())));
         assert!(meta.contains(&("keywords".to_string(), "rust, html, parser".to_string())));
-        assert!(meta.contains(&("author".to_string(), "Nixe Team".to_string())));
+        assert!(meta.contains(&("author".to_string(), "Tallow Team".to_string())));
     }
 
     #[test]

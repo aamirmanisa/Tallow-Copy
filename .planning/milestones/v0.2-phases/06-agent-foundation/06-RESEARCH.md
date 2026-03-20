@@ -6,11 +6,11 @@
 
 ## Summary
 
-Phase 6 extends Nixe's existing `@agent_task` annotation system from a flat boolean permission model to a five-level autonomy hierarchy with compile-time safety guarantees, trust/temporal types, and hierarchical constitutions. The existing infrastructure is substantial: `agent_pass.rs` (1268 lines) already validates `can_write`, `can_store`, `can_spawn`, `can_network`, `can_execute` permissions with error codes E0300-E0305. The AST supports annotations with arbitrary named args parsed by the generic annotation parser. The compiler pass pattern is deeply established across four passes (legal, privacy, agent, stealth) that all follow the same `Pass::new(&program, ...).check() -> Diagnostics` architecture.
+Phase 6 extends Tallow's existing `@agent_task` annotation system from a flat boolean permission model to a five-level autonomy hierarchy with compile-time safety guarantees, trust/temporal types, and hierarchical constitutions. The existing infrastructure is substantial: `agent_pass.rs` (1268 lines) already validates `can_write`, `can_store`, `can_spawn`, `can_network`, `can_execute` permissions with error codes E0300-E0305. The AST supports annotations with arbitrary named args parsed by the generic annotation parser. The compiler pass pattern is deeply established across four passes (legal, privacy, agent, stealth) that all follow the same `Pass::new(&program, ...).check() -> Diagnostics` architecture.
 
 The core technical challenge is NOT parsing or pass architecture (those are solved) -- it is designing the correct compile-time invariants for five new concepts: (1) autonomy level capability restrictions, (2) permission non-escalation across parent-child agent boundaries, (3) information flow control across agent boundaries, (4) trust/temporal type wrappers, and (5) hierarchical constitution enforcement. Each of these maps to established computer science patterns (capability-based security monotonicity, information flow lattices, phantom type state machines, hierarchical policy engines) that have been implemented in systems like CHERI, Jif, Rust's typestate pattern, and Anthropic's constitutional AI framework.
 
-**Primary recommendation:** Extend `@agent_task` with a `level:` field (L1-L5) that maps to capability presets, refactor `agent_pass.rs` into a richer `AgentSafetyPass` that validates non-escalation/isolation/budget invariants, add `Trusted<T>`/`Unverified<T>`/`Fresh<T, Duration>` as new `TypeExprKind` variants, and implement constitutions as a three-layer config hierarchy parsed from `nixe.toml` + inline annotations. Runtime safety (heartbeats, checkpoints, budgets) goes into `interp.rs` and a new `agent_runtime.rs` module.
+**Primary recommendation:** Extend `@agent_task` with a `level:` field (L1-L5) that maps to capability presets, refactor `agent_pass.rs` into a richer `AgentSafetyPass` that validates non-escalation/isolation/budget invariants, add `Trusted<T>`/`Unverified<T>`/`Fresh<T, Duration>` as new `TypeExprKind` variants, and implement constitutions as a three-layer config hierarchy parsed from `tallow.toml` + inline annotations. Runtime safety (heartbeats, checkpoints, budgets) goes into `interp.rs` and a new `agent_runtime.rs` module.
 
 <phase_requirements>
 ## Phase Requirements
@@ -35,7 +35,7 @@ The core technical challenge is NOT parsing or pass architecture (those are solv
 | AGTT-03 | Fresh<T, Duration> -- value expires after duration | TypeExprKind::Generic with duration param + staleness check in agent pass |
 | AGTT-04 | Runtime trust scores between agent pairs | Runtime trust score map in agent_runtime.rs |
 | AGCO-01 | Global constitution (language-level, cannot be overridden) | Hardcoded constitution rules in agent_safety_pass.rs |
-| AGCO-02 | Project constitution (nixe.toml, overrides project defaults) | Parse `[constitution]` section from nixe.toml |
+| AGCO-02 | Project constitution (tallow.toml, overrides project defaults) | Parse `[constitution]` section from tallow.toml |
 | AGCO-03 | Agent-level constitution (per-agent within project bounds) | `@constitution` annotation or inline `constitution:` field |
 | AGCO-04 | Constitution violation is a compile error | Constitution pass emits E06xx errors |
 </phase_requirements>
@@ -141,7 +141,7 @@ impl AgentLevel {
 }
 ```
 
-**Nixe syntax:**
+**Tallow syntax:**
 ```nx
 // L1: Tool -- single function, immediate return
 @agent_task(id: price_check, level: .L1, timeout: 5.seconds)
@@ -237,7 +237,7 @@ impl Type {
 }
 ```
 
-**Nixe syntax:**
+**Tallow syntax:**
 ```nx
 // External data arrives as Unverified
 fn fetch_price(url: URL) -> Unverified<f64> {
@@ -270,7 +270,7 @@ fn trade(data: Fresh<MarketData, 5.minutes>) {
 
 ### Pattern 4: Hierarchical Constitutions
 
-**What:** Three-level constitution hierarchy: global (hardcoded in compiler), project (`nixe.toml`), agent-level (annotation). Each level can only restrict, never expand, the level above.
+**What:** Three-level constitution hierarchy: global (hardcoded in compiler), project (`tallow.toml`), agent-level (annotation). Each level can only restrict, never expand, the level above.
 
 **When to use:** L5 agents require constitution. L4 agents optionally take constitution. Lower levels inherit project defaults.
 
@@ -302,7 +302,7 @@ const GLOBAL_CONSTITUTION: Constitution = Constitution {
 };
 ```
 
-**nixe.toml syntax:**
+**tallow.toml syntax:**
 ```toml
 [constitution]
 max_autonomy = "L4"              # Project caps autonomy at L4
@@ -393,7 +393,7 @@ impl AgentRuntime {
 
 - **Stringly-typed levels:** Do NOT represent autonomy levels as strings like `"L3"`. Use a proper enum with `PartialOrd` for comparison. The existing codebase uses `DotIdent` for `.respect`/`.ignore` patterns -- use `.L1`/`.L2` etc. via the same mechanism, then map to enum in the pass.
 - **Runtime-only permission checks:** The existing agent_pass checks permissions at compile time via AST walking. Do NOT regress to runtime-only checks for non-escalation. Keep compile-time as primary, runtime as secondary.
-- **Mutable global constitution:** The global constitution MUST be immutable/hardcoded. If it were configurable, a malicious `nixe.toml` could disable safety guarantees.
+- **Mutable global constitution:** The global constitution MUST be immutable/hardcoded. If it were configurable, a malicious `tallow.toml` could disable safety guarantees.
 - **Trust types as runtime wrappers only:** `Trusted<T>` and `Unverified<T>` MUST be compile-time types, not runtime wrapper structs. The compiler should reject `Unverified<T>` where `Trusted<T>` is expected -- don't defer this to runtime.
 - **Monolithic agent pass:** Don't try to cram all new checks into the existing 1268-line `agent_pass.rs`. Create `agent_safety_pass.rs` for the new, richer checks. Keep backward compat by having both passes run.
 
@@ -406,9 +406,9 @@ impl AgentRuntime {
 | Diagnostic emission | Custom error reporting | Existing `Diagnostic::error("E0310", msg, span)` pattern | Consistent error rendering, LSP integration |
 | Type resolution for trust wrappers | Custom type resolver | Extend existing `resolve_type_expr()` in typeck.rs | TypeExprKind::Generic already handles `Result<T>`, `Map<K,V>` -- add Trusted/Unverified/Fresh |
 | Pass pipeline orchestration | Custom pass runner | Follow main.rs pattern: `AgentSafetyPass::new(&program, &env).check()` | Every pass follows this exact interface |
-| Constitution TOML parsing | Custom TOML parser | Existing project manifest parsing pattern from `nixe.toml` | Build toolchain already reads nixe.toml |
+| Constitution TOML parsing | Custom TOML parser | Existing project manifest parsing pattern from `tallow.toml` | Build toolchain already reads tallow.toml |
 
-**Key insight:** The Nixe compiler already has four annotation-driven passes with the exact same architecture. Phase 6 adds two more passes following the identical pattern. The planner should treat this as "more of the same" -- not a new paradigm.
+**Key insight:** The Tallow compiler already has four annotation-driven passes with the exact same architecture. Phase 6 adds two more passes following the identical pattern. The planner should treat this as "more of the same" -- not a new paradigm.
 
 ## Common Pitfalls
 
@@ -565,7 +565,7 @@ pub struct ConstitutionPass<'a> {
     program: &'a Program,
     env: &'a TypeEnv,
     global: Constitution,      // hardcoded
-    project: Option<Constitution>, // from nixe.toml
+    project: Option<Constitution>, // from tallow.toml
     diags: Diagnostics,
 }
 
@@ -663,7 +663,7 @@ impl<'a> ConstitutionPass<'a> {
    - Recommendation: Compile-time checks: (a) Duration param exists and is positive, (b) Fresh values aren't stored in struct fields without Fresh wrapper, (c) Fresh values aren't returned from functions that don't declare Fresh return type. Runtime checks: actual elapsed time comparison.
 
 3. **Constitution TOML parsing -- new crate or manual?**
-   - What we know: Nixe already reads `nixe.toml` for project manifest
+   - What we know: Tallow already reads `tallow.toml` for project manifest
    - What's unclear: Does the existing TOML parsing handle nested `[constitution]` sections?
    - Recommendation: Check existing TOML parsing. If it uses a TOML library, add constitution section. If it's manual string parsing, extend it for the new section.
 
@@ -675,13 +675,13 @@ impl<'a> ConstitutionPass<'a> {
 ## Sources
 
 ### Primary (HIGH confidence)
-- Nixe `src/agent_pass.rs` -- existing 1268-line pass with E0300-E0305 validation
-- Nixe `src/typeck.rs` -- Type enum with Privacy/Secret wrappers, TypeEnv with function registry
-- Nixe `src/legal_pass.rs` -- pattern for pass that takes (Program, TypeEnv) and returns Diagnostics
-- Nixe `src/stealth_pass.rs` -- pattern for annotation parsing with DotIdent
-- Nixe `src/ast.rs` -- TypeExprKind::Generic already handles parameterized types
-- Nixe `src/parser.rs` -- annotation parser handles all value types in args
-- Nixe `src/error.rs` -- Diagnostic/Diagnostics types with error/warning/help
+- Tallow `src/agent_pass.rs` -- existing 1268-line pass with E0300-E0305 validation
+- Tallow `src/typeck.rs` -- Type enum with Privacy/Secret wrappers, TypeEnv with function registry
+- Tallow `src/legal_pass.rs` -- pattern for pass that takes (Program, TypeEnv) and returns Diagnostics
+- Tallow `src/stealth_pass.rs` -- pattern for annotation parsing with DotIdent
+- Tallow `src/ast.rs` -- TypeExprKind::Generic already handles parameterized types
+- Tallow `src/parser.rs` -- annotation parser handles all value types in args
+- Tallow `src/error.rs` -- Diagnostic/Diagnostics types with error/warning/help
 
 ### Secondary (MEDIUM confidence)
 - [CHERI Architecture](https://en.wikipedia.org/wiki/Capability_Hardware_Enhanced_RISC_Instructions) -- capability monotonicity principle

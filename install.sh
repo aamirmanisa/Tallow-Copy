@@ -1,8 +1,8 @@
 #!/bin/sh
 set -e
 
-REPO="nixe-lang/nixe"
-INSTALL_DIR="${NIXE_INSTALL_DIR:-$HOME/.nixe/bin}"
+REPO="tallow-lang/tallow"
+INSTALL_DIR="${TALLOW_INSTALL_DIR:-$HOME/.tallow/bin}"
 
 # Detect OS and arch
 OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
@@ -22,9 +22,9 @@ esac
 
 # Use musl for Linux (static binary, runs everywhere)
 if [ "$PLATFORM" = "linux" ]; then
-    ARCHIVE="nixe-${PLATFORM}-${ARCH}-musl.tar.gz"
+    ARCHIVE="tallow-${PLATFORM}-${ARCH}-musl.tar.gz"
 else
-    ARCHIVE="nixe-${PLATFORM}-${ARCH}.tar.gz"
+    ARCHIVE="tallow-${PLATFORM}-${ARCH}.tar.gz"
 fi
 
 # Get latest release URL
@@ -36,12 +36,12 @@ if [ -z "$LATEST" ]; then
     exit 1
 fi
 
-echo "Downloading Nixe for ${PLATFORM}/${ARCH}..."
+echo "Downloading Tallow for ${PLATFORM}/${ARCH}..."
 mkdir -p "$INSTALL_DIR"
 curl -sL "$LATEST" | tar xz -C "$INSTALL_DIR"
 
 echo ""
-echo "Nixe installed to: ${INSTALL_DIR}/nixe"
+echo "Tallow installed to: ${INSTALL_DIR}/tallow"
 echo ""
 echo "Add to PATH:"
 echo "  export PATH=\"${INSTALL_DIR}:\$PATH\""
@@ -49,7 +49,7 @@ echo ""
 echo "Or add to your shell profile:"
 echo "  echo 'export PATH=\"${INSTALL_DIR}:\$PATH\"' >> ~/.bashrc"
 echo ""
-nixe_path="${INSTALL_DIR}/nixe"
-if [ -x "$nixe_path" ]; then
-    "$nixe_path" version
+tallow_path="${INSTALL_DIR}/tallow"
+if [ -x "$tallow_path" ]; then
+    "$tallow_path" version
 fi

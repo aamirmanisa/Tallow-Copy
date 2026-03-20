@@ -7,16 +7,16 @@
 //! 3. Privacy pass catches secret/private data in I/O sinks (fs.write_file, log.info)
 //! 4. Typeck detects http.get/http.post as network-touching (requiring @legal)
 
-use nixe::interp::Interpreter;
-use nixe::legal_pass::LegalPass;
-use nixe::lexer;
-use nixe::parser;
-use nixe::privacy_pass::PrivacyPass;
-use nixe::typeck::TypeChecker;
+use tallow::interp::Interpreter;
+use tallow::legal_pass::LegalPass;
+use tallow::lexer;
+use tallow::parser;
+use tallow::privacy_pass::PrivacyPass;
+use tallow::typeck::TypeChecker;
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
-fn run_interp(source: &str) -> Result<nixe::interp::Value, nixe::interp::RuntimeError> {
+fn run_interp(source: &str) -> Result<tallow::interp::Value, tallow::interp::RuntimeError> {
     let (tokens, lex_errors) = lexer::tokenize(source);
     assert!(lex_errors.is_empty(), "lex errors: {lex_errors:?}");
     let program = parser::Parser::parse(tokens).expect("parse error");
@@ -24,7 +24,7 @@ fn run_interp(source: &str) -> Result<nixe::interp::Value, nixe::interp::Runtime
     interp.run(&program)
 }
 
-fn run_interp_output(source: &str) -> (nixe::interp::Value, Vec<String>) {
+fn run_interp_output(source: &str) -> (tallow::interp::Value, Vec<String>) {
     let (tokens, lex_errors) = lexer::tokenize(source);
     assert!(lex_errors.is_empty(), "lex errors: {lex_errors:?}");
     let program = parser::Parser::parse(tokens).expect("parse error");
@@ -33,14 +33,14 @@ fn run_interp_output(source: &str) -> (nixe::interp::Value, Vec<String>) {
     (result, interp.output)
 }
 
-fn run_privacy_pass(source: &str) -> nixe::error::Diagnostics {
+fn run_privacy_pass(source: &str) -> tallow::error::Diagnostics {
     let (tokens, _) = lexer::tokenize(source);
     let program = parser::Parser::parse(tokens).unwrap();
     let (env, _) = TypeChecker::new(&program).check();
     PrivacyPass::new(&program, &env).check()
 }
 
-fn run_legal_pass(source: &str) -> nixe::error::Diagnostics {
+fn run_legal_pass(source: &str) -> tallow::error::Diagnostics {
     let (tokens, errors) = lexer::tokenize(source);
     assert!(errors.is_empty(), "lex errors: {errors:?}");
     let program = parser::Parser::parse(tokens).expect("parse error");
@@ -77,7 +77,7 @@ fn stdlib_dispatch_fs_read_file_routes_through_stdlib() {
 #[test]
 fn stdlib_dispatch_fs_write_file_works() {
     // fs.write_file is now implemented (Phase 12-05). Writing to a valid temp path should work.
-    let tmp = std::env::temp_dir().join("nixe_dispatch_test.txt");
+    let tmp = std::env::temp_dir().join("tallow_dispatch_test.txt");
     let path_str = tmp.to_string_lossy().replace('\\', "/");
     let result = run_interp(
         &format!(

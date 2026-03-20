@@ -99,7 +99,7 @@ None - no external service configuration required.
 ## Next Phase Readiness
 - BrowserPool ready for integration with session management and advanced browser features
 - Pool can be extended with with_browser() higher-order function for automatic crash recovery in closures
-- Proxy rotation integrates cleanly with IPPool concept from Nixe language spec
+- Proxy rotation integrates cleanly with IPPool concept from Tallow language spec
 
 ## Self-Check: PASSED
 

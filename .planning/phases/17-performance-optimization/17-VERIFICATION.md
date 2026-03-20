@@ -18,7 +18,7 @@ gaps:
 
 # Phase 17: Performance Optimization Verification Report
 
-**Phase Goal:** Nixe package manager beats uv/pnpm benchmarks and binary stays lean
+**Phase Goal:** Tallow package manager beats uv/pnpm benchmarks and binary stays lean
 **Verified:** 2026-03-05T23:45:00Z
 **Status:** gaps_found
 **Re-verification:** No -- initial verification
@@ -49,7 +49,7 @@ gaps:
 | From | To | Via | Status | Details |
 |------|----|-----|--------|---------|
 | tests/perf_binary_startup.rs | Cargo.toml | release profile settings | WIRED | Cargo.toml has lto/strip/codegen-units/panic settings at lines 67-70 |
-| tests/perf_install.rs | src/pkg/cli.rs | pkg_install, pkg_update | WIRED | imports `nixe::pkg::cli::pkg_install`, calls `pkg_install()` at line 135, cold_install uses `pkg_update` |
+| tests/perf_install.rs | src/pkg/cli.rs | pkg_install, pkg_update | WIRED | imports `tallow::pkg::cli::pkg_install`, calls `pkg_install()` at line 135, cold_install uses `pkg_update` |
 | src/pkg/cli.rs | src/pkg/cache.rs | link_all, is_cached | WIRED | cli.rs calls `cache.link_all()` at lines 88,331 and `cache.is_cached()` at lines 315,323 |
 
 ### Requirements Coverage
@@ -72,7 +72,7 @@ gaps:
 
 ### 1. Release binary size on fresh build
 
-**Test:** Run `cargo build --release` from clean state and measure nixe.exe size
+**Test:** Run `cargo build --release` from clean state and measure tallow.exe size
 **Expected:** Under 12MB (11.61MB reported)
 **Why human:** Cached builds may differ from clean builds; dependency updates could change size
 

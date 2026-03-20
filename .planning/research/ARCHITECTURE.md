@@ -11,7 +11,7 @@
 ### High-Level Component Map
 
 ```
-nixe.toml (manifest)
+tallow.toml (manifest)
      |
      v
 +------------------+     +------------------+     +------------------+
@@ -22,7 +22,7 @@ nixe.toml (manifest)
      v                                                    v
 +------------------+     +------------------+     +------------------+
 | Lockfile         |     | Import Resolver   |<----| Local Vendor     |
-| (nixe.lock)      |     | (main.rs updated) |     | (nixe_modules/)  |
+| (tallow.lock)      |     | (main.rs updated) |     | (tallow_modules/)  |
 +------------------+     +------------------+     +------------------+
                                |
               +----------------+----------------+
@@ -46,25 +46,25 @@ nixe.toml (manifest)
 
 | Component | Responsibility | Communicates With | New/Modified |
 |-----------|---------------|-------------------|--------------|
-| `src/pkg/manifest.rs` | Parse `nixe.toml` `[dependencies]` section into typed structs | resolver, CLI | **NEW** |
+| `src/pkg/manifest.rs` | Parse `tallow.toml` `[dependencies]` section into typed structs | resolver, CLI | **NEW** |
 | `src/pkg/resolver.rs` | SAT-based dependency resolution, version constraint solving | manifest, registry, cache | **NEW** |
-| `src/pkg/lockfile.rs` | Read/write `nixe.lock` (deterministic, content-hashed) | resolver, cache | **NEW** |
+| `src/pkg/lockfile.rs` | Read/write `tallow.lock` (deterministic, content-hashed) | resolver, cache | **NEW** |
 | `src/pkg/registry.rs` | Registry client (HTTP + local filesystem registries) | resolver, cache | **NEW** |
-| `src/pkg/cache.rs` | Content-addressed global cache (`~/.nixe/cache/`) | resolver, lockfile, vendor | **NEW** |
+| `src/pkg/cache.rs` | Content-addressed global cache (`~/.tallow/cache/`) | resolver, lockfile, vendor | **NEW** |
 | `src/pkg/mod.rs` | Re-exports, `PackageManager` facade struct | main.rs CLI | **NEW** |
 | `src/stdlib/` | Rust implementations of all stdlib module functions | interp.rs, runtime/ | **NEW** |
-| `src/stdlib/fs.rs` | `nixe.fs` runtime: read_file, write_file, mkdir, stat, etc. | interp.rs | **NEW** |
-| `src/stdlib/time.rs` | `nixe.time` runtime: now(), sleep(), Duration, Timestamp | interp.rs | **NEW** |
-| `src/stdlib/env.rs` | `nixe.env` runtime: get, set, cwd, home, args | interp.rs | **NEW** |
-| `src/stdlib/process.rs` | `nixe.process` runtime: exec, spawn, kill | interp.rs | **NEW** |
-| `src/stdlib/json_rt.rs` | `nixe.json` runtime: parse, stringify, JsonValue | interp.rs | **NEW** |
-| `src/stdlib/regex_rt.rs` | `nixe.regex` runtime: compile, match, replace | interp.rs | **NEW** |
-| `src/stdlib/math_rt.rs` | `nixe.math` runtime: trig, exp, log, rounding | interp.rs | **NEW** |
-| `src/stdlib/log_rt.rs` | `nixe.log` runtime: structured logging with privacy | interp.rs | **NEW** |
-| `src/stdlib/url_rt.rs` | `nixe.url` runtime: parse, encode, decode | interp.rs | **NEW** |
-| `src/stdlib/html_rt.rs` | `nixe.html` runtime: parse HTML, CSS selectors | interp.rs | **NEW** |
-| `src/stdlib/compress_rt.rs` | `nixe.compress` runtime: gzip, zstd, brotli | interp.rs | **NEW** |
-| `src/stdlib/crypto_rt.rs` | `nixe.crypto` runtime: hash, encrypt (extends existing) | interp.rs | **NEW** |
+| `src/stdlib/fs.rs` | `tallow.fs` runtime: read_file, write_file, mkdir, stat, etc. | interp.rs | **NEW** |
+| `src/stdlib/time.rs` | `tallow.time` runtime: now(), sleep(), Duration, Timestamp | interp.rs | **NEW** |
+| `src/stdlib/env.rs` | `tallow.env` runtime: get, set, cwd, home, args | interp.rs | **NEW** |
+| `src/stdlib/process.rs` | `tallow.process` runtime: exec, spawn, kill | interp.rs | **NEW** |
+| `src/stdlib/json_rt.rs` | `tallow.json` runtime: parse, stringify, JsonValue | interp.rs | **NEW** |
+| `src/stdlib/regex_rt.rs` | `tallow.regex` runtime: compile, match, replace | interp.rs | **NEW** |
+| `src/stdlib/math_rt.rs` | `tallow.math` runtime: trig, exp, log, rounding | interp.rs | **NEW** |
+| `src/stdlib/log_rt.rs` | `tallow.log` runtime: structured logging with privacy | interp.rs | **NEW** |
+| `src/stdlib/url_rt.rs` | `tallow.url` runtime: parse, encode, decode | interp.rs | **NEW** |
+| `src/stdlib/html_rt.rs` | `tallow.html` runtime: parse HTML, CSS selectors | interp.rs | **NEW** |
+| `src/stdlib/compress_rt.rs` | `tallow.compress` runtime: gzip, zstd, brotli | interp.rs | **NEW** |
+| `src/stdlib/crypto_rt.rs` | `tallow.crypto` runtime: hash, encrypt (extends existing) | interp.rs | **NEW** |
 | `src/stdlib/mod.rs` | Dispatch table mapping module paths to implementations | interp.rs | **NEW** |
 | `src/runtime/` | FFI shim layer for compiled binaries (extends existing) | codegen.rs, clang | **MODIFIED** |
 | `src/interp.rs` | Stdlib dispatch via module-qualified names | stdlib/ | **MODIFIED** |
@@ -76,23 +76,23 @@ nixe.toml (manifest)
 
 ## Data Flow: Package Resolution
 
-### 1. `nixe add some-package` Flow
+### 1. `tallow add some-package` Flow
 
 ```
-User runs: nixe add some-package@^1.0
+User runs: tallow add some-package@^1.0
 
 main.rs (CLI)
   |
   v
 pkg/manifest.rs
-  |- Read nixe.toml
+  |- Read tallow.toml
   |- Parse [dependencies] section
   |- Add "some-package = \"^1.0\"" to [dependencies]
-  |- Write updated nixe.toml
+  |- Write updated tallow.toml
   |
   v
 pkg/resolver.rs
-  |- Read existing nixe.lock (if any)
+  |- Read existing tallow.lock (if any)
   |- Query registry for some-package versions
   |- Resolve version constraints (SAT solver)
   |- Build full dependency graph
@@ -100,33 +100,33 @@ pkg/resolver.rs
   |
   v
 pkg/lockfile.rs
-  |- Write nixe.lock with exact versions + content hashes
+  |- Write tallow.lock with exact versions + content hashes
   |
   v
 pkg/cache.rs
-  |- Check global cache ~/.nixe/cache/<hash>/
+  |- Check global cache ~/.tallow/cache/<hash>/
   |- If miss: download tarball from registry
   |- Extract to cache (content-addressed by SHA-256)
-  |- Symlink/copy to local nixe_modules/<name>/
+  |- Symlink/copy to local tallow_modules/<name>/
 ```
 
-### 2. `nixe run main.nx` Flow (with dependencies)
+### 2. `tallow run main.tl` Flow (with dependencies)
 
 ```
 main.rs
   |
   v
 resolve_imports()
-  |- For "import nixe.*": dispatch to stdlib (unchanged)
+  |- For "import tallow.*": dispatch to stdlib (unchanged)
   |- For "import foo.bar":
-  |   |- First check src/foo/bar.nx (local, unchanged)
-  |   |- Then check nixe_modules/foo/src/bar.nx (package)
-  |   |- Then check nixe_modules/foo/bar.nx (package flat)
+  |   |- First check src/foo/bar.tl (local, unchanged)
+  |   |- Then check tallow_modules/foo/src/bar.tl (package)
+  |   |- Then check tallow_modules/foo/bar.tl (package flat)
   |
   v
 Interpreter.run()
   |- For stdlib calls (e.g., "fs.read_file"):
-  |   |- check imports list for "nixe.fs"
+  |   |- check imports list for "tallow.fs"
   |   |- dispatch to stdlib::fs::read_file() (Rust impl)
   |
   |- For package calls:
@@ -134,7 +134,7 @@ Interpreter.run()
   |   |- Execute as normal user-defined functions
 ```
 
-### 3. `nixe build main.nx` Flow (with stdlib)
+### 3. `tallow build main.tl` Flow (with stdlib)
 
 ```
 main.rs
@@ -143,35 +143,35 @@ main.rs
 codegen.rs
   |- Emit LLVM IR for user code
   |- For stdlib calls (e.g., fs.read_file):
-  |   |- Emit: call ptr @nixe_fs_read_file(ptr %path)
+  |   |- Emit: call ptr @tallow_fs_read_file(ptr %path)
   |
   v
 Runtime shim (src/runtime/)
-  |- runtime/fs.rs exports extern "C" fn nixe_fs_read_file()
-  |- runtime/time.rs exports extern "C" fn nixe_time_now()
+  |- runtime/fs.rs exports extern "C" fn tallow_fs_read_file()
+  |- runtime/time.rs exports extern "C" fn tallow_time_now()
   |- etc.
   |
   v
-clang links: user.ll + libnixe.a -> native binary
+clang links: user.ll + libtallow.a -> native binary
 ```
 
 ---
 
 ## Detailed Design: Package Manager (`src/pkg/`)
 
-### Manifest Format (nixe.toml extensions)
+### Manifest Format (tallow.toml extensions)
 
-The existing `nixe.toml` already has a `[dependencies]` section (empty). The format:
+The existing `tallow.toml` already has a `[dependencies]` section (empty). The format:
 
 ```toml
 [dependencies]
-nixe-html = "0.3"              # exact or semver
-nixe-db   = "^0.2"             # caret range
+tallow-html = "0.3"              # exact or semver
+tallow-db   = "^0.2"             # caret range
 some-lib  = { version = "1.0", git = "https://..." }  # git dep
 local-lib = { path = "../my-lib" }                     # path dep
 
 [dev-dependencies]
-nixe-test-helpers = "0.1"
+tallow-test-helpers = "0.1"
 ```
 
 ### `src/pkg/manifest.rs`
@@ -212,7 +212,7 @@ impl Manifest {
 }
 ```
 
-**Why IndexMap:** Preserves insertion order when serializing back to TOML, so the file doesn't get shuffled on every `nixe add`.
+**Why IndexMap:** Preserves insertion order when serializing back to TOML, so the file doesn't get shuffled on every `tallow add`.
 
 **TOML parsing approach:** Use hand-written parser (the constitution_pass already does basic TOML parsing). For v0.3, a simple hand-written TOML parser is sufficient since we only need `[dependencies]` key-value pairs. This avoids adding the `toml` crate as a dependency. If the hand-written approach becomes unwieldy for nested tables, add `toml` crate later.
 
@@ -247,7 +247,7 @@ impl Resolver {
 }
 ```
 
-**Resolution algorithm:** Use a greedy resolution strategy (not full SAT) for v0.3. Nixe's package ecosystem starts fresh, so complex version conflicts are unlikely initially. Walk the dependency tree depth-first, pick the highest compatible version, fail on conflict. This matches Go modules' MVS (Minimum Version Selection) philosophy. Upgrade to SAT (like pubgrub) if/when the ecosystem requires it.
+**Resolution algorithm:** Use a greedy resolution strategy (not full SAT) for v0.3. Tallow's package ecosystem starts fresh, so complex version conflicts are unlikely initially. Walk the dependency tree depth-first, pick the highest compatible version, fail on conflict. This matches Go modules' MVS (Minimum Version Selection) philosophy. Upgrade to SAT (like pubgrub) if/when the ecosystem requires it.
 
 ### `src/pkg/lockfile.rs`
 
@@ -274,20 +274,20 @@ impl Lockfile {
 **Lockfile format:** Plain text, deterministic ordering (sorted by name). Human-readable, diffable. Format:
 
 ```
-# This file is auto-generated by nixe. Do not edit.
-# nixe.lock v1
+# This file is auto-generated by tallow. Do not edit.
+# tallow.lock v1
 
 [[package]]
-name = "nixe-html"
+name = "tallow-html"
 version = "0.3.1"
-source = "registry+https://pkg.nixe-lang.org"
+source = "registry+https://pkg.tallow-lang.org"
 checksum = "sha256:abc123..."
-dependencies = ["nixe-http"]
+dependencies = ["tallow-http"]
 
 [[package]]
-name = "nixe-http"
+name = "tallow-http"
 version = "0.2.0"
-source = "registry+https://pkg.nixe-lang.org"
+source = "registry+https://pkg.tallow-lang.org"
 checksum = "sha256:def456..."
 ```
 
@@ -295,7 +295,7 @@ checksum = "sha256:def456..."
 
 ```rust
 pub struct Cache {
-    root: PathBuf,  // ~/.nixe/cache/
+    root: PathBuf,  // ~/.tallow/cache/
 }
 
 impl Cache {
@@ -311,23 +311,23 @@ impl Cache {
 **Cache layout:**
 
 ```
-~/.nixe/
+~/.tallow/
   cache/
     sha256-abc123.../           # content-addressed
-      nixe-html-0.3.1/
-        nixe.toml
+      tallow-html-0.3.1/
+        tallow.toml
         src/
-          mod.nx
-          parser.nx
+          mod.tl
+          parser.tl
     sha256-def456.../
-      nixe-http-0.2.0/
+      tallow-http-0.2.0/
         ...
   registries/
-    pkg.nixe-lang.org/
+    pkg.tallow-lang.org/
       index.json                # cached registry index
 ```
 
-**Why content-addressed:** Same package content = same hash = shared across all projects on the machine. Exactly like pnpm's approach. Eliminates duplication. `link_to_project` creates a symlink (Unix) or junction (Windows) from `nixe_modules/` to the cache entry.
+**Why content-addressed:** Same package content = same hash = shared across all projects on the machine. Exactly like pnpm's approach. Eliminates duplication. `link_to_project` creates a symlink (Unix) or junction (Windows) from `tallow_modules/` to the cache entry.
 
 ### `src/pkg/registry.rs`
 
@@ -354,7 +354,7 @@ pub struct PackageVersion {
 }
 ```
 
-**v0.3 scope:** Ship with `LocalRegistry` (filesystem-based, for testing) + `HttpRegistry` client. The hosted registry server (`pkg.nixe-lang.org`) is explicitly out of scope per PROJECT.md. The HTTP registry client is ready for when the server ships in v0.4.
+**v0.3 scope:** Ship with `LocalRegistry` (filesystem-based, for testing) + `HttpRegistry` client. The hosted registry server (`pkg.tallow-lang.org`) is explicitly out of scope per PROJECT.md. The HTTP registry client is ready for when the server ships in v0.4.
 
 ---
 
@@ -591,7 +591,7 @@ if let Some(dot_pos) = name.find('.') {
 
     // Check if this module was imported
     let module_imported = self.imports.iter().any(|i| {
-        i == &format!("nixe.{module}") || i.starts_with(&format!("nixe.{module}."))
+        i == &format!("tallow.{module}") || i.starts_with(&format!("tallow.{module}."))
     });
 
     if module_imported {
@@ -631,25 +631,25 @@ src/runtime/
   mod.rs          (existing — add new module declarations)
   browser.rs      (existing)
   fetch.rs        (existing)
-  fs.rs           (NEW — extern "C" fn nixe_fs_read_file, etc.)
-  time.rs         (NEW — extern "C" fn nixe_time_now, etc.)
-  env.rs          (NEW — extern "C" fn nixe_env_get, etc.)
-  process.rs      (NEW — extern "C" fn nixe_process_exec, etc.)
-  json.rs         (NEW — extern "C" fn nixe_json_parse, etc.)
-  regex.rs        (NEW — extern "C" fn nixe_regex_compile, etc.)
-  math.rs         (NEW — extern "C" fn nixe_math_sin, etc.)
+  fs.rs           (NEW — extern "C" fn tallow_fs_read_file, etc.)
+  time.rs         (NEW — extern "C" fn tallow_time_now, etc.)
+  env.rs          (NEW — extern "C" fn tallow_env_get, etc.)
+  process.rs      (NEW — extern "C" fn tallow_process_exec, etc.)
+  json.rs         (NEW — extern "C" fn tallow_json_parse, etc.)
+  regex.rs        (NEW — extern "C" fn tallow_regex_compile, etc.)
+  math.rs         (NEW — extern "C" fn tallow_math_sin, etc.)
 ```
 
 In `codegen.rs`, add FFI declarations:
 
 ```rust
 // In emit_preamble(), extend FFI declarations:
-ir.push_str("declare ptr @nixe_fs_read_file(ptr)\n");
-ir.push_str("declare i32 @nixe_fs_write_file(ptr, ptr)\n");
-ir.push_str("declare i1 @nixe_fs_exists(ptr)\n");
-ir.push_str("declare i64 @nixe_time_now()\n");
-ir.push_str("declare void @nixe_time_sleep(i64)\n");
-ir.push_str("declare ptr @nixe_env_get(ptr)\n");
+ir.push_str("declare ptr @tallow_fs_read_file(ptr)\n");
+ir.push_str("declare i32 @tallow_fs_write_file(ptr, ptr)\n");
+ir.push_str("declare i1 @tallow_fs_exists(ptr)\n");
+ir.push_str("declare i64 @tallow_time_now()\n");
+ir.push_str("declare void @tallow_time_sleep(i64)\n");
+ir.push_str("declare ptr @tallow_env_get(ptr)\n");
 // ... etc.
 ```
 
@@ -661,7 +661,7 @@ In call emission:
     let path = self.emit_expr(&args[0].value)?;
     let path_str = self.coerce_to_string(&path)?;
     let result = self.fresh_reg();
-    self.emit_line(&format!("{result} = call ptr @nixe_fs_read_file(ptr {path_str})"));
+    self.emit_line(&format!("{result} = call ptr @tallow_fs_read_file(ptr {path_str})"));
     return Ok(LLValue::new(result, LLType::I8Ptr));
 }
 ```
@@ -671,21 +671,21 @@ In call emission:
 ## Integration Point: Import Resolution Enhancement
 
 The existing `resolve_imports()` in `main.rs` (line 460-577) handles:
-1. `import nixe.*` -- skipped (stdlib builtins)
-2. `import foo.bar` -- resolves to `src/foo/bar.nx`
+1. `import tallow.*` -- skipped (stdlib builtins)
+2. `import foo.bar` -- resolves to `src/foo/bar.tl`
 
 Must be extended to also check:
-3. `import foo.bar` -- resolves to `nixe_modules/foo/src/bar.nx` (package dependency)
+3. `import foo.bar` -- resolves to `tallow_modules/foo/src/bar.tl` (package dependency)
 
 ```rust
-// In resolve_imports_recursive(), after "Skip stdlib imports (nixe.*)"
+// In resolve_imports_recursive(), after "Skip stdlib imports (tallow.*)"
 // and after checking src/ candidates, add package resolution:
 
-// Check nixe_modules/ (package dependencies)
+// Check tallow_modules/ (package dependencies)
 let pkg_candidates = [
-    project_root.join("nixe_modules").join(&import.path[0]).join("src").join(&rel_path.strip_prefix(&import.path[0]).unwrap_or(&rel_path)).with_extension("nx"),
-    project_root.join("nixe_modules").join(&import.path.iter().collect::<PathBuf>()).with_extension("nx"),
-    project_root.join("nixe_modules").join(&import.path[0]).join("src/mod.nx"),
+    project_root.join("tallow_modules").join(&import.path[0]).join("src").join(&rel_path.strip_prefix(&import.path[0]).unwrap_or(&rel_path)).with_extension("nx"),
+    project_root.join("tallow_modules").join(&import.path.iter().collect::<PathBuf>()).with_extension("nx"),
+    project_root.join("tallow_modules").join(&import.path[0]).join("src/mod.tl"),
 ];
 ```
 
@@ -739,7 +739,7 @@ enum Command {
 
 **What:** Each stdlib module has its own `dispatch()` function that maps function names to implementations. A central dispatcher routes by module name.
 
-**When:** Any time a Nixe program calls a function from `nixe.*` module.
+**When:** Any time a Tallow program calls a function from `tallow.*` module.
 
 **Why:** Keeps the interpreter's match statement manageable. Each module is independently testable. Adding new stdlib functions doesn't require touching the central dispatcher.
 
@@ -769,7 +769,7 @@ fn now(_args: Vec<Value>) -> StdlibResult {
 
 ### Pattern 2: Content-Addressed Cache with Symlinks
 
-**What:** Store package tarballs/sources in a global cache keyed by content hash. Project-local `nixe_modules/` contains symlinks to cache entries.
+**What:** Store package tarballs/sources in a global cache keyed by content hash. Project-local `tallow_modules/` contains symlinks to cache entries.
 
 **When:** Package installation and dependency resolution.
 
@@ -800,7 +800,7 @@ fn link_to_project(&self, cache_path: &Path, modules_dir: &Path, name: &str) -> 
 
 ### Pattern 3: Layered Import Resolution
 
-**What:** Import statements resolve through a priority chain: stdlib -> local src/ -> nixe_modules/ packages.
+**What:** Import statements resolve through a priority chain: stdlib -> local src/ -> tallow_modules/ packages.
 
 **When:** Every `import` statement at compile time.
 
@@ -808,27 +808,27 @@ fn link_to_project(&self, cache_path: &Path, modules_dir: &Path, name: &str) -> 
 
 ```
 Resolution order:
-1. import nixe.fs     -> built-in stdlib dispatch (highest priority)
-2. import utils.math  -> src/utils/math.nx (local project)
-3. import html_parser -> nixe_modules/html_parser/src/mod.nx (package)
+1. import tallow.fs     -> built-in stdlib dispatch (highest priority)
+2. import utils.math  -> src/utils/math.tl (local project)
+3. import html_parser -> tallow_modules/html_parser/src/mod.tl (package)
 ```
 
 ### Pattern 4: Dual-Path Stdlib (Interpreter + Codegen)
 
 **What:** Every stdlib function has two implementations: one in `src/stdlib/` (Rust, used by interpreter) and one in `src/runtime/` (extern "C" FFI, used by compiled binaries).
 
-**When:** All stdlib functions that need to work in both `nixe run` and `nixe build`.
+**When:** All stdlib functions that need to work in both `tallow run` and `tallow build`.
 
 **Why:** The interpreter calls Rust functions directly (fast, no FFI overhead). Compiled binaries call through C FFI (links via clang). This matches the existing pattern used for `fetch()` and browser operations.
 
 ```
-nixe.fs.read_file()
+tallow.fs.read_file()
   |
   +--> Interpreter: crate::stdlib::fs::read_file()  [direct Rust call]
   |
-  +--> Codegen:     @nixe_fs_read_file()             [LLVM IR -> FFI]
+  +--> Codegen:     @tallow_fs_read_file()             [LLVM IR -> FFI]
               |
-              +--> runtime::fs::nixe_fs_read_file()  [extern "C"]
+              +--> runtime::fs::tallow_fs_read_file()  [extern "C"]
 ```
 
 ---
@@ -845,27 +845,27 @@ nixe.fs.read_file()
 
 ### Anti-Pattern 2: Node-Modules Style Copy
 
-**What:** Copying full package contents to every project's `nixe_modules/` directory.
+**What:** Copying full package contents to every project's `tallow_modules/` directory.
 
-**Why bad:** Duplicates storage across projects. 100 projects using `nixe-html@0.3.1` = 100 copies. Slow installs (I/O bound on copy).
+**Why bad:** Duplicates storage across projects. 100 projects using `tallow-html@0.3.1` = 100 copies. Slow installs (I/O bound on copy).
 
 **Instead:** Content-addressed global cache with symlinks. One copy per unique version, shared by all projects.
 
 ### Anti-Pattern 3: Lazy Registry Queries at Runtime
 
-**What:** Resolving or downloading packages during `nixe run` or `nixe build`.
+**What:** Resolving or downloading packages during `tallow run` or `tallow build`.
 
 **Why bad:** Makes builds non-deterministic and slow. Network failures break builds. Can't work offline.
 
-**Instead:** All resolution happens in `nixe add` / `nixe install`. Build and run only use what's already in `nixe_modules/`. Lockfile ensures reproducibility.
+**Instead:** All resolution happens in `tallow add` / `tallow install`. Build and run only use what's already in `tallow_modules/`. Lockfile ensures reproducibility.
 
 ### Anti-Pattern 4: Breaking Flat-Namespace Builtins
 
-**What:** Requiring `import nixe.fs` before `read_file()` works.
+**What:** Requiring `import tallow.fs` before `read_file()` works.
 
 **Why bad:** Breaks 2,945 existing tests and all example code. The existing builtins (`read_file`, `write_file`, `fetch`, `db.memory`) work without imports.
 
-**Instead:** Keep flat-namespace builtins as aliases. `read_file()` works with or without `import nixe.fs`. Module-qualified `fs.read_file()` requires the import.
+**Instead:** Keep flat-namespace builtins as aliases. `read_file()` works with or without `import tallow.fs`. Module-qualified `fs.read_file()` requires the import.
 
 ---
 
@@ -876,10 +876,10 @@ nixe.fs.read_file()
 | `semver` | Version parsing and comparison | Standard, used by Cargo itself | No, **ADD** |
 | `flate2` | gzip for tarball extraction | Light, well-maintained | No, **ADD** |
 | `tar` | Tarball extraction for packages | Standard approach | No, **ADD** |
-| `regex` | `nixe.regex` runtime | The Rust regex crate, battle-tested | No, **ADD** |
+| `regex` | `tallow.regex` runtime | The Rust regex crate, battle-tested | No, **ADD** |
 | `sha2` | Content hashing for cache | Already present | **YES** |
 | `ureq` | Registry HTTP client | Already present | **YES** |
-| `dirs` | Global cache directory (`~/.nixe/`) | Already present | **YES** |
+| `dirs` | Global cache directory (`~/.tallow/`) | Already present | **YES** |
 | `serde_json` | JSON runtime + registry index | Already present | **YES** |
 | `chrono` | Time stdlib (formatting, parsing) | Already present | **YES** |
 | `base64` | Already present | Already present | **YES** |
@@ -888,10 +888,10 @@ nixe.fs.read_file()
 
 | Crate | Purpose | When |
 |-------|---------|------|
-| `zstd` | `nixe.compress` zstd support | When compress stdlib ships |
-| `brotli` | `nixe.compress` brotli support | When compress stdlib ships |
+| `zstd` | `tallow.compress` zstd support | When compress stdlib ships |
+| `brotli` | `tallow.compress` brotli support | When compress stdlib ships |
 | `toml` | Full TOML parsing (if hand-written gets unwieldy) | If needed |
-| `scraper` or `ego-tree` | HTML DOM parsing for `nixe.html` | When HTML stdlib ships |
+| `scraper` or `ego-tree` | HTML DOM parsing for `tallow.html` | When HTML stdlib ships |
 | `junction` (Windows) | Windows NTFS junctions for cache links | Package manager Windows support |
 
 ---
@@ -904,12 +904,12 @@ The following build order respects dependencies between components. Each phase c
 
 ```
 1.1  src/pkg/mod.rs          — module declaration
-1.2  src/pkg/manifest.rs     — nixe.toml parsing
+1.2  src/pkg/manifest.rs     — tallow.toml parsing
 1.3  src/stdlib/mod.rs       — dispatch table skeleton
 1.4  src/lib.rs              — add `pub mod pkg; pub mod stdlib;`
 ```
 
-**Testing:** Parse existing nixe.toml files, verify round-trip.
+**Testing:** Parse existing tallow.toml files, verify round-trip.
 
 ### Phase 2: Core Stdlib (interpreter-only, no codegen)
 
@@ -936,7 +936,7 @@ Build in order of increasing complexity. Each module is independently testable.
 3.1  Modify interp.rs        — add stdlib dispatch hook in call_function()
 3.2  Modify interp.rs        — add stdlib method dispatch in call_method()
 3.3  Migration                — move existing read_file/write_file to stdlib::fs, keep aliases
-3.4  Integration tests        — verify all stdlib modules work via nixe run
+3.4  Integration tests        — verify all stdlib modules work via tallow run
 ```
 
 **Testing:** Existing 2,945 tests MUST still pass. Add new tests for module-qualified calls.
@@ -956,8 +956,8 @@ Build in order of increasing complexity. Each module is independently testable.
 
 ```
 5.1  Modify main.rs          — add add/remove/update/install subcommands
-5.2  Modify main.rs          — enhance resolve_imports() for nixe_modules/
-5.3  End-to-end tests        — nixe new -> nixe add -> nixe run with dependency
+5.2  Modify main.rs          — enhance resolve_imports() for tallow_modules/
+5.3  End-to-end tests        — tallow new -> tallow add -> tallow run with dependency
 ```
 
 ### Phase 6: Codegen Stdlib (compiled binaries)
@@ -968,7 +968,7 @@ Build in order of increasing complexity. Each module is independently testable.
 6.3  src/runtime/env.rs      — extern "C" wrappers for env
 6.4  src/runtime/json.rs     — extern "C" wrappers for json
 6.5  Modify codegen.rs       — emit FFI declarations + call sites
-6.6  Integration tests       — verify nixe build produces working binaries with stdlib
+6.6  Integration tests       — verify tallow build produces working binaries with stdlib
 ```
 
 ### Phase 7: Advanced Stdlib Modules
@@ -1001,4 +1001,4 @@ Build in order of increasing complexity. Each module is independently testable.
 - pnpm architecture (HIGH confidence): content-addressed store with symlinks, avoiding duplication
 - Go modules MVS algorithm (HIGH confidence): Minimum Version Selection for simpler resolution
 - uv architecture (MEDIUM confidence): Rust-based package manager, parallel resolution, global cache -- based on training data, not verified against latest docs
-- Existing nixe.toml format and constitution_pass.rs TOML parsing patterns (HIGH confidence)
+- Existing tallow.toml format and constitution_pass.rs TOML parsing patterns (HIGH confidence)

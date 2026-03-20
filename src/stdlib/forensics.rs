@@ -1,4 +1,4 @@
-//! Standard library: `nixe.forensics` -- Digital Forensics & STIX 2.1 Types.
+//! Standard library: `tallow.forensics` -- Digital Forensics & STIX 2.1 Types.
 //!
 //! Provides: EvidenceChain (cryptographic chain of custody), MemoryDump,
 //! DiskImage, FileCarver, NetworkCapture, VolatileData (simulated forensics),

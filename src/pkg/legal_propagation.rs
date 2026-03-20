@@ -10,7 +10,7 @@ use std::collections::HashSet;
 
 // ── Legal Metadata (per-package) ────────────────────────────────────────────
 
-/// Legal metadata extracted from a package's nixe.toml `[legal]` section.
+/// Legal metadata extracted from a package's tallow.toml `[legal]` section.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LegalMetadata {
     pub basis: Option<String>,
@@ -30,7 +30,7 @@ impl Default for LegalMetadata {
     }
 }
 
-/// Parse `[legal]` section from a nixe.toml string.
+/// Parse `[legal]` section from a tallow.toml string.
 pub fn parse_legal_metadata(manifest_content: &str) -> Option<LegalMetadata> {
     let table: toml::Table = manifest_content.parse().ok()?;
     let legal = table.get("legal")?.as_table()?;

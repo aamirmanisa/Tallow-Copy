@@ -10,7 +10,7 @@ Phase 5 bridges the 16,000-line Rust browser module (CDP over WebSocket, async t
 
 The recommended architecture is a **Rust runtime shim library** compiled as a `staticlib` (.lib on Windows, .a on Linux) that exposes `extern "C" #[no_mangle]` functions wrapping every browser operation. The codegen emits `declare` + `call` instructions targeting these C-ABI functions. Clang links the generated `.ll` file against the prebuilt static library. For the interpreter, the same browser operations are called directly from Rust code in `interp.rs` using `tokio::runtime::Runtime::block_on()`. The fetch()/browser.goto() boundary is enforced at the type system level -- the type checker already tracks browser navigation methods separately from fetch, and this should be formalized into distinct return types.
 
-**Primary recommendation:** Build a `nixe-runtime` static library crate with `extern "C"` wrappers around browser operations, each using a global `tokio::runtime::Runtime` initialized on first call. Codegen emits `declare` statements for these functions and clang links against the .lib/.a. Interpreter calls the same Rust browser functions directly via `block_on()`.
+**Primary recommendation:** Build a `tallow-runtime` static library crate with `extern "C"` wrappers around browser operations, each using a global `tokio::runtime::Runtime` initialized on first call. Codegen emits `declare` statements for these functions and clang links against the .lib/.a. Interpreter calls the same Rust browser functions directly via `block_on()`.
 
 <phase_requirements>
 ## Phase Requirements
@@ -41,7 +41,7 @@ The entire approach uses existing dependencies. The runtime shim is a **separate
 ### Alternatives Considered
 | Instead of | Could Use | Tradeoff |
 |------------|-----------|----------|
-| staticlib (recommended) | cdylib (dynamic) | Staticlib bundles everything into one binary matching Nixe's single-binary philosophy; cdylib requires distributing .dll/.so alongside |
+| staticlib (recommended) | cdylib (dynamic) | Staticlib bundles everything into one binary matching Tallow's single-binary philosophy; cdylib requires distributing .dll/.so alongside |
 | Global tokio runtime | Per-call runtime | Per-call is 10-50ms overhead each call; global singleton is near-zero after first init |
 | Runtime shim in same crate | Workspace crate | Same crate is simpler; workspace crate enables parallel compilation but adds build complexity |
 
@@ -88,7 +88,7 @@ fn get_runtime() -> &'static Runtime {
 /// Launch a browser process. Returns an opaque handle (pointer).
 /// Returns null on error, sets error string via last_error.
 #[no_mangle]
-pub extern "C" fn nixe_browser_launch(headless: i32) -> *mut std::ffi::c_void {
+pub extern "C" fn tallow_browser_launch(headless: i32) -> *mut std::ffi::c_void {
     let rt = get_runtime();
     let config = BrowserConfig {
         headless: headless != 0,
@@ -113,7 +113,7 @@ pub extern "C" fn nixe_browser_launch(headless: i32) -> *mut std::ffi::c_void {
 
 /// Navigate a page to a URL. Returns 0 on success, -1 on error.
 #[no_mangle]
-pub extern "C" fn nixe_page_goto(
+pub extern "C" fn tallow_page_goto(
     page_handle: *mut std::ffi::c_void,
     url: *const std::ffi::c_char,
 ) -> i32 {
@@ -124,26 +124,26 @@ pub extern "C" fn nixe_page_goto(
 **Codegen emits:**
 ```llvm
 ; External runtime declarations
-declare ptr @nixe_browser_launch(i32)
-declare i32 @nixe_page_goto(ptr, ptr)
-declare ptr @nixe_page_query_selector(ptr, ptr)
-declare ptr @nixe_element_text(ptr)
-declare void @nixe_browser_close(ptr)
-declare ptr @nixe_last_error()
+declare ptr @tallow_browser_launch(i32)
+declare i32 @tallow_page_goto(ptr, ptr)
+declare ptr @tallow_page_query_selector(ptr, ptr)
+declare ptr @tallow_element_text(ptr)
+declare void @tallow_browser_close(ptr)
+declare ptr @tallow_last_error()
 
 ; In user function:
-%browser = call ptr @nixe_browser_launch(i32 1)
+%browser = call ptr @tallow_browser_launch(i32 1)
 %url = ... ; string pointer
-%rc = call i32 @nixe_page_goto(ptr %browser, ptr %url)
+%rc = call i32 @tallow_page_goto(ptr %browser, ptr %url)
 ```
 
 **Linking:**
 ```bash
 # Step 1: Build runtime staticlib
-cargo build --release --lib  # produces target/release/nixe_runtime.lib
+cargo build --release --lib  # produces target/release/tallow_runtime.lib
 
 # Step 2: Compile user code
-clang user.ll -o user.exe -O2 -L target/release -lnixe_runtime \
+clang user.ll -o user.exe -O2 -L target/release -ltallow_runtime \
     -lws2_32 -lbcrypt -luserenv -lntdll  # Windows system libs for tokio
 ```
 
@@ -151,11 +151,11 @@ clang user.ll -o user.exe -O2 -L target/release -lnixe_runtime \
 
 **What:** New match arms in `interp.rs` for browser builtins, calling the Rust browser module directly.
 
-**When to use:** For BRCG-02 (interpreter mode via `nixe run`).
+**When to use:** For BRCG-02 (interpreter mode via `tallow run`).
 
 **How it works:**
 
-Browser operations in Nixe source are regular method calls (`page.goto(url)`, `browser.new_page()`, etc.) parsed as `ExprKind::MethodCall`. The interpreter needs to:
+Browser operations in Tallow source are regular method calls (`page.goto(url)`, `browser.new_page()`, etc.) parsed as `ExprKind::MethodCall`. The interpreter needs to:
 
 1. Recognize browser-typed values (new `Value::Browser`, `Value::Page`, `Value::Element` variants)
 2. Dispatch method calls on those types to actual browser module functions
@@ -237,7 +237,7 @@ The key is that these are **already different code paths** -- fetch() uses ureq 
 **What goes wrong:** Codegen emits browser handle as a pointer, user code doesn't call close, browser process leaks.
 **Why it happens:** LLVM IR has no destructors -- unlike Rust's Drop trait, there's no automatic cleanup.
 **How to avoid:**
-1. Every `nixe_browser_launch()` must have a corresponding `nixe_browser_close()` call
+1. Every `tallow_browser_launch()` must have a corresponding `tallow_browser_close()` call
 2. The codegen should emit cleanup calls in a defer-like pattern (emit at end of main or scope)
 3. The runtime shim can register an `atexit()` handler as a safety net
 **Warning signs:** Chrome processes lingering after compiled binary exits.
@@ -261,7 +261,7 @@ The key is that these are **already different code paths** -- fetch() uses ureq 
 **Warning signs:** Unresolved external symbol errors during clang linking.
 
 ### Pitfall 4: String Encoding Mismatch at FFI Boundary
-**What goes wrong:** Nixe strings are C-style null-terminated in LLVM IR, but Rust expects UTF-8 `&str`. Non-ASCII URLs or content cause crashes.
+**What goes wrong:** Tallow strings are C-style null-terminated in LLVM IR, but Rust expects UTF-8 `&str`. Non-ASCII URLs or content cause crashes.
 **Why it happens:** The runtime shim receives `*const c_char` but must convert to `&str` for Rust string operations.
 **How to avoid:**
 1. Always use `CStr::from_ptr()` + `.to_str()` with proper error handling
@@ -293,23 +293,23 @@ The key is that these are **already different code paths** -- fetch() uses ureq 
 
 ```llvm
 ; Browser runtime FFI declarations (emitted by codegen.rs)
-declare ptr  @nixe_browser_launch(i32)                     ; headless flag -> browser handle
-declare void @nixe_browser_close(ptr)                      ; browser handle -> void
-declare ptr  @nixe_browser_new_page(ptr)                   ; browser handle -> page handle
-declare i32  @nixe_page_goto(ptr, ptr)                     ; page, url -> status (0=ok, -1=err)
-declare ptr  @nixe_page_query_selector(ptr, ptr)           ; page, selector -> element handle
-declare ptr  @nixe_page_query_selector_all(ptr, ptr)       ; page, selector -> element array
-declare ptr  @nixe_element_text(ptr)                       ; element -> string
-declare ptr  @nixe_element_attribute(ptr, ptr)             ; element, attr_name -> string
-declare void @nixe_element_click(ptr)                      ; element -> void
-declare i32  @nixe_element_type_text(ptr, ptr, i32)        ; element, text, delay_ms -> status
-declare ptr  @nixe_page_title(ptr)                         ; page -> string
-declare ptr  @nixe_page_url(ptr)                           ; page -> string
-declare ptr  @nixe_fetch(ptr)                              ; url -> response handle (HTTP-only)
-declare i32  @nixe_response_status(ptr)                    ; response -> status code
-declare ptr  @nixe_response_body(ptr)                      ; response -> body string
-declare ptr  @nixe_last_error()                            ; -> last error string (or null)
-declare void @nixe_free_string(ptr)                        ; free a string returned by runtime
+declare ptr  @tallow_browser_launch(i32)                     ; headless flag -> browser handle
+declare void @tallow_browser_close(ptr)                      ; browser handle -> void
+declare ptr  @tallow_browser_new_page(ptr)                   ; browser handle -> page handle
+declare i32  @tallow_page_goto(ptr, ptr)                     ; page, url -> status (0=ok, -1=err)
+declare ptr  @tallow_page_query_selector(ptr, ptr)           ; page, selector -> element handle
+declare ptr  @tallow_page_query_selector_all(ptr, ptr)       ; page, selector -> element array
+declare ptr  @tallow_element_text(ptr)                       ; element -> string
+declare ptr  @tallow_element_attribute(ptr, ptr)             ; element, attr_name -> string
+declare void @tallow_element_click(ptr)                      ; element -> void
+declare i32  @tallow_element_type_text(ptr, ptr, i32)        ; element, text, delay_ms -> status
+declare ptr  @tallow_page_title(ptr)                         ; page -> string
+declare ptr  @tallow_page_url(ptr)                           ; page -> string
+declare ptr  @tallow_fetch(ptr)                              ; url -> response handle (HTTP-only)
+declare i32  @tallow_response_status(ptr)                    ; response -> status code
+declare ptr  @tallow_response_body(ptr)                      ; response -> body string
+declare ptr  @tallow_last_error()                            ; -> last error string (or null)
+declare void @tallow_free_string(ptr)                        ; free a string returned by runtime
 ```
 
 ### Example 2: Codegen Emit for browser.goto() Method Call
@@ -326,7 +326,7 @@ declare void @nixe_free_string(ptr)                        ; free a string retur
     // Call runtime function
     let status = self.fresh_reg();
     self.emit_line(&format!(
-        "{status} = call i32 @nixe_page_goto(ptr {}, ptr {url_str})",
+        "{status} = call i32 @tallow_page_goto(ptr {}, ptr {url_str})",
         obj.reg
     ));
 
@@ -382,8 +382,8 @@ cmd.args([&ll_str, "-o", &output_str, "-O2"]);
 
 // Check if the program uses browser operations
 if self.uses_browser_operations {
-    // Link against the nixe runtime static library
-    let runtime_lib = find_runtime_lib();  // target/release/nixe_runtime.lib
+    // Link against the tallow runtime static library
+    let runtime_lib = find_runtime_lib();  // target/release/tallow_runtime.lib
     cmd.arg(&runtime_lib);
 
     // Windows system libraries required by tokio + tungstenite
@@ -400,8 +400,8 @@ if self.uses_browser_operations {
 
 | Old Approach | Current Approach | When Changed | Impact |
 |--------------|------------------|--------------|--------|
-| Embed interpreter in binary | Compile to native + link runtime lib | Standard for language compilers | Nixe gets real native speed while keeping runtime features |
-| Link LLVM C API (inkwell) | Emit LLVM IR as text + invoke clang | Nixe v0.1 design decision | Much simpler build, no LLVM dev headers needed |
+| Embed interpreter in binary | Compile to native + link runtime lib | Standard for language compilers | Tallow gets real native speed while keeping runtime features |
+| Link LLVM C API (inkwell) | Emit LLVM IR as text + invoke clang | Tallow v0.1 design decision | Much simpler build, no LLVM dev headers needed |
 | Per-call tokio runtime | OnceLock global runtime | tokio 1.x best practice | Near-zero overhead after first call |
 | Separate workspace crate | Single crate, conditional compilation | Simpler for single-developer project | Less build complexity |
 
@@ -419,7 +419,7 @@ if self.uses_browser_operations {
    - What's unclear: Whether cargo can build both a binary and a staticlib from the same crate simultaneously
    - Recommendation: Start with same crate, conditional `#[cfg]` feature flag. If build complexity is too high, extract to workspace.
 
-2. **How to detect that a Nixe program uses browser operations at compile time?**
+2. **How to detect that a Tallow program uses browser operations at compile time?**
    - What we know: The type checker already tracks `browser_nav_functions` and `browser_network_methods`
    - What's unclear: Whether to always link the runtime lib (simpler) or conditionally (smaller binaries for non-browser programs)
    - Recommendation: Always link the runtime lib for v0.2 simplicity. Optimize later with conditional linking.
@@ -429,10 +429,10 @@ if self.uses_browser_operations {
    - What's unclear: Exact size after LTO and stripping
    - Recommendation: Measure during implementation. Target <20MB. If larger, consider cdylib as alternative.
 
-4. **Should there be a `browser.nx` stdlib stub file?**
+4. **Should there be a `browser.tl` stdlib stub file?**
    - What we know: There are 23 stdlib stubs but no browser one. The browser module exists only as Rust code.
    - What's unclear: Whether user-facing API docs should be in a stub or just in examples
-   - Recommendation: Create `stdlib/browser.nx` with type stubs for IDE support (LSP completion, hover docs).
+   - Recommendation: Create `stdlib/browser.tl` with type stubs for IDE support (LSP completion, hover docs).
 
 ## Sources
 

@@ -1,9 +1,9 @@
-//! Standard library: `nixe.env` -- Environment variables.
+//! Standard library: `tallow.env` -- Environment variables.
 
 use super::StdlibResult;
 use crate::interp::Value;
 
-/// Dispatch a `nixe.env.*` function call.
+/// Dispatch a `tallow.env.*` function call.
 ///
 /// Functions already implemented inline in interp.rs (get, cwd, home, args)
 /// return None to fall through.
@@ -28,7 +28,7 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
                 _ => return Some(Err("env.set expects (name: String, value: String)".into())),
             };
             // SAFETY: set_var is unsafe since Rust 1.78 due to potential data races
-            // in multi-threaded programs. The Nixe interpreter is single-threaded.
+            // in multi-threaded programs. The Tallow interpreter is single-threaded.
             unsafe {
                 std::env::set_var(&name, &value);
             }
@@ -46,7 +46,7 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
     }
 }
 
-/// Dispatch a method call on a `nixe.env` object.
+/// Dispatch a method call on a `tallow.env` object.
 pub fn dispatch_method(_object: &Value, _method: &str, _args: Vec<Value>) -> Option<StdlibResult> {
     None
 }

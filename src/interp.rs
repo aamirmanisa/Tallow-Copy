@@ -1,7 +1,7 @@
-//! Tree-walking interpreter for Nixe.
+//! Tree-walking interpreter for Tallow.
 //!
-//! Executes Nixe programs by walking the AST directly.
-//! Used for `nixe run` and as the reference semantics implementation.
+//! Executes Tallow programs by walking the AST directly.
+//! Used for `tallow run` and as the reference semantics implementation.
 //! The compiled (LLVM) backend will match these semantics exactly.
 
 use std::collections::HashMap;
@@ -516,8 +516,8 @@ pub enum ImportSource {
     Stdlib,
     /// Local .nx file relative to the source file's directory.
     LocalFile(std::path::PathBuf),
-    /// Package from nixe_modules/ directory.
-    NixeModule(std::path::PathBuf),
+    /// Package from tallow_modules/ directory.
+    TallowModule(std::path::PathBuf),
     /// Import could not be resolved.
     NotFound,
 }
@@ -537,7 +537,7 @@ pub struct Interpreter {
     enums: HashMap<String, Vec<EnumVariant>>,
     /// Type alias qualifiers (name → private/secret).
     type_qualifiers: HashMap<String, TypeQualifier>,
-    /// Registered imports (e.g., "nixe.http", "nixe.crypto").
+    /// Registered imports (e.g., "tallow.http", "tallow.crypto").
     imports: Vec<String>,
     /// Captured stdout for testing.
     pub output: Vec<String>,
@@ -555,7 +555,7 @@ pub struct Interpreter {
     pub idempotency_store: Option<crate::agent_observability::IdempotencyStore>,
     /// Shutdown flag set by Ctrl-C handler; checked before each agent step.
     pub shutdown_flag: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
-    /// Project root directory (found by searching for nixe.toml).
+    /// Project root directory (found by searching for tallow.toml).
     pub project_root: Option<std::path::PathBuf>,
     /// Source file path (set by CLI for import resolution).
     pub source_file: Option<std::path::PathBuf>,
@@ -604,7 +604,7 @@ impl Interpreter {
 
     /// Maximum recursion depth before the interpreter returns an error.
     ///
-    /// This is kept conservative because each Nixe function call creates
+    /// This is kept conservative because each Tallow function call creates
     /// multiple large Rust stack frames (exec_block → eval_expr → call_function),
     /// and in debug builds these frames can be very large due to the interpreter's
     /// big match blocks. With RUST_MIN_STACK=8MB, ~30 frames is safe.
@@ -633,15 +633,15 @@ impl Interpreter {
         self.shutdown_flag = Some(flag);
     }
 
-    /// Set the source file path and discover the project root (containing nixe.toml).
+    /// Set the source file path and discover the project root (containing tallow.toml).
     pub fn set_source_file(&mut self, path: &std::path::Path) {
         let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         self.source_file = Some(canonical.clone());
 
-        // Walk up from source file to find project root (directory containing nixe.toml)
+        // Walk up from source file to find project root (directory containing tallow.toml)
         let mut dir = canonical.parent().map(|p| p.to_path_buf());
         while let Some(d) = &dir {
-            if d.join("nixe.toml").exists() {
+            if d.join("tallow.toml").exists() {
                 self.project_root = Some(d.clone());
                 return;
             }
@@ -662,7 +662,7 @@ impl Interpreter {
 
     /// Resolve an import path to its source.
     ///
-    /// Priority chain: stdlib (highest) -> local src/ -> nixe_modules/ (lowest)
+    /// Priority chain: stdlib (highest) -> local src/ -> tallow_modules/ (lowest)
     fn resolve_import(&self, import_path: &[String]) -> ImportSource {
         if import_path.is_empty() {
             return ImportSource::NotFound;
@@ -670,8 +670,8 @@ impl Interpreter {
 
         let first = &import_path[0];
 
-        // Strip "nixe" prefix if present (e.g., `import nixe.fs` -> check `fs`)
-        let effective_path = if first == "nixe" && import_path.len() > 1 {
+        // Strip "tallow" prefix if present (e.g., `import tallow.fs` -> check `fs`)
+        let effective_path = if first == "tallow" && import_path.len() > 1 {
             &import_path[1..]
         } else {
             import_path
@@ -687,7 +687,7 @@ impl Interpreter {
         // 2. Local src/ check
         if let Some(source_file) = &self.source_file {
             if let Some(source_dir) = source_file.parent() {
-                // Try {source_dir}/{path}.nx
+                // Try {source_dir}/{path}.tl
                 let mut file_path = source_dir.to_path_buf();
                 for segment in effective_path {
                     file_path.push(segment);
@@ -697,44 +697,44 @@ impl Interpreter {
                     return ImportSource::LocalFile(nx_path);
                 }
 
-                // Try {source_dir}/{path}/mod.nx
-                let mod_path = file_path.join("mod.nx");
+                // Try {source_dir}/{path}/mod.tl
+                let mod_path = file_path.join("mod.tl");
                 if mod_path.exists() {
                     return ImportSource::LocalFile(mod_path);
                 }
             }
         }
 
-        // 3. nixe_modules/ check
+        // 3. tallow_modules/ check
         if let Some(project_root) = &self.project_root {
-            let modules_dir = project_root.join("nixe_modules");
+            let modules_dir = project_root.join("tallow_modules");
             if modules_dir.exists() {
                 let pkg_name = &effective_path[0];
                 let pkg_dir = modules_dir.join(pkg_name);
                 if pkg_dir.exists() {
                     if effective_path.len() > 1 {
-                        // import foo.bar -> nixe_modules/foo/src/bar.nx
+                        // import foo.bar -> tallow_modules/foo/src/bar.tl
                         let mut file_path = pkg_dir.join("src");
                         for segment in &effective_path[1..] {
                             file_path.push(segment);
                         }
                         let nx_path = file_path.with_extension("nx");
                         if nx_path.exists() {
-                            return ImportSource::NixeModule(nx_path);
+                            return ImportSource::TallowModule(nx_path);
                         }
-                        let mod_path = file_path.join("mod.nx");
+                        let mod_path = file_path.join("mod.tl");
                         if mod_path.exists() {
-                            return ImportSource::NixeModule(mod_path);
+                            return ImportSource::TallowModule(mod_path);
                         }
                     } else {
-                        // import foo -> nixe_modules/foo/src/lib.nx or src/main.nx
-                        let lib_path = pkg_dir.join("src").join("lib.nx");
+                        // import foo -> tallow_modules/foo/src/lib.nx or src/main.tl
+                        let lib_path = pkg_dir.join("src").join("lib.tl");
                         if lib_path.exists() {
-                            return ImportSource::NixeModule(lib_path);
+                            return ImportSource::TallowModule(lib_path);
                         }
-                        let main_path = pkg_dir.join("src").join("main.nx");
+                        let main_path = pkg_dir.join("src").join("main.tl");
                         if main_path.exists() {
-                            return ImportSource::NixeModule(main_path);
+                            return ImportSource::TallowModule(main_path);
                         }
                     }
                 }
@@ -839,10 +839,10 @@ impl Interpreter {
                 Item::Import(i) => {
                     // Register the import path
                     self.imports.push(i.path.join("."));
-                    // Resolve and load file-based imports (local src/ or nixe_modules/)
+                    // Resolve and load file-based imports (local src/ or tallow_modules/)
                     match self.resolve_import(&i.path) {
                         ImportSource::Stdlib => {} // handled by stdlib dispatch
-                        ImportSource::LocalFile(path) | ImportSource::NixeModule(path) => {
+                        ImportSource::LocalFile(path) | ImportSource::TallowModule(path) => {
                             self.load_import_file(&path)?;
                         }
                         ImportSource::NotFound => {} // may be handled elsewhere or unused
@@ -997,7 +997,7 @@ impl Interpreter {
 
                     // 4. Print shutdown message
                     eprintln!(
-                        "[nixe] Graceful shutdown: agent '{}' state persisted at step {}",
+                        "[tallow] Graceful shutdown: agent '{}' state persisted at step {}",
                         agent_id, steps
                     );
 
@@ -1018,7 +1018,7 @@ impl Interpreter {
                     let agent_id = runtime.agent_id.clone();
                     let steps = runtime.steps_executed;
                     eprintln!(
-                        "[nixe] Agent checkpoint: {agent_id} at step {steps}. Press Enter to continue..."
+                        "[tallow] Agent checkpoint: {agent_id} at step {steps}. Press Enter to continue..."
                     );
                     // In tests and non-interactive contexts, just continue
                     // In production, would read from stdin
@@ -1418,18 +1418,18 @@ impl Interpreter {
                     "Device" => Ok(Value::String("__module_Device__".to_string())),
                     "StealthProfile" => Ok(Value::String("__module_StealthProfile__".to_string())),
                     "AntiDetect" => Ok(Value::String("__module_AntiDetect__".to_string())),
-                    // Phase 55: NixeTransfer sentinels
+                    // Phase 55: TallowTransfer sentinels
                     "Transfer" => Ok(Value::String("__module_Transfer__".to_string())),
                     "FileCopy" => Ok(Value::String("__module_FileCopy__".to_string())),
                     "FileVault" => Ok(Value::String("__module_FileVault__".to_string())),
                     "DeltaSync" => Ok(Value::String("__module_DeltaSync__".to_string())),
                     "Compress" => Ok(Value::String("__module_Compress__".to_string())),
-                    // Phase 56: NixeTransfer Network sentinels
+                    // Phase 56: TallowTransfer Network sentinels
                     "TransferSession" => Ok(Value::String("__module_TransferSession__".to_string())),
                     "TransferStream" => Ok(Value::String("__module_TransferStream__".to_string())),
                     "ErasureCode" => Ok(Value::String("__module_ErasureCode__".to_string())),
                     "NetworkPath" => Ok(Value::String("__module_NetworkPath__".to_string())),
-                    // Phase 57: NixeTransfer Advanced sentinels
+                    // Phase 57: TallowTransfer Advanced sentinels
                     "Peer" => Ok(Value::String("__module_Peer__".to_string())),
                     "Swarm" => Ok(Value::String("__module_Swarm__".to_string())),
                     "Dht" => Ok(Value::String("__module_Dht__".to_string())),
@@ -3423,7 +3423,7 @@ impl Interpreter {
 
                 // Fixed simulated signer hash
                 let mrsigner = {
-                    let hash = blake3::hash(b"nixe-enclave-signer-v1");
+                    let hash = blake3::hash(b"tallow-enclave-signer-v1");
                     hash.to_hex().to_string()
                 };
 
@@ -5850,7 +5850,7 @@ impl Interpreter {
             // ── End Phase 45+46 sentinels ──
 
             // ══════════════════════════════════════════════════════════════════
-            // ── Phase 55: NixeTransfer sentinels ──
+            // ── Phase 55: TallowTransfer sentinels ──
             // ══════════════════════════════════════════════════════════════════
             "Transfer.hash" | "Transfer.chunk" | "Transfer.tree_hash" | "Transfer.manifest"
             | "FileCopy.copy" | "FileCopy.copy_dir"
@@ -5862,7 +5862,7 @@ impl Interpreter {
             }
             // ── End Phase 55 sentinels ──
 
-            // ── Phase 56: NixeTransfer Network sentinels ──
+            // ── Phase 56: TallowTransfer Network sentinels ──
             "TransferSession.send" | "TransferSession.receive" | "TransferSession.status"
             | "TransferStream.create" | "TransferStream.write" | "TransferStream.close"
             | "ErasureCode.encode" | "ErasureCode.decode" | "ErasureCode.status"
@@ -5871,7 +5871,7 @@ impl Interpreter {
             }
             // ── End Phase 56 sentinels ──
 
-            // ── Phase 58: NixeTransfer Real sentinels ──
+            // ── Phase 58: TallowTransfer Real sentinels ──
             "ProgressTracker.create" | "ProgressTracker.update"
             | "Checkpoint.save" | "Checkpoint.load" | "Checkpoint.delete"
             | "BandwidthLimit.create" | "BandwidthLimit.throttle"
@@ -6072,7 +6072,7 @@ impl Interpreter {
                 let user_agent = named_args.iter()
                     .find(|(n, _)| n.as_deref() == Some("user_agent"))
                     .map(|(_, v)| v.clone())
-                    .unwrap_or(Value::String("nixe/0.1".to_string()));
+                    .unwrap_or(Value::String("tallow/0.1".to_string()));
                 return Ok(Value::Struct {
                     name: "HttpClient".to_string(),
                     fields: vec![
@@ -6470,7 +6470,7 @@ impl Interpreter {
                     fields: vec![
                         ("running".into(), Value::Bool(false)),
                         ("instances".into(), Value::Int(0)),
-                        ("address".into(), Value::String("unix:///tmp/nixe-browser.sock".into())),
+                        ("address".into(), Value::String("unix:///tmp/tallow-browser.sock".into())),
                     ],
                 });
             }
@@ -7926,7 +7926,7 @@ impl Interpreter {
                                 }
 
                                 eprintln!(
-                                    "[nixe] Recovered agent '{}' from checkpoint (step {})",
+                                    "[tallow] Recovered agent '{}' from checkpoint (step {})",
                                     agent_id, cp.steps_executed
                                 );
                             }
@@ -8952,7 +8952,7 @@ impl Interpreter {
             "canary_check" => {
                 if matches!(object, Value::Secret(_)) {
                     eprintln!(
-                        "[NIXE CANARY] Secret value accessed — scope: runtime, value type: secret"
+                        "[TALLOW CANARY] Secret value accessed — scope: runtime, value type: secret"
                     );
                 }
                 Ok(Value::Bool(true))
@@ -9111,7 +9111,7 @@ impl Interpreter {
                 use hmac::{Hmac, Mac};
                 type HmacSha256 = Hmac<Sha256>;
                 let data = object.as_string();
-                let key = args.first().map(|v| v.as_string()).unwrap_or_else(|| "nixe-default-key".to_string());
+                let key = args.first().map(|v| v.as_string()).unwrap_or_else(|| "tallow-default-key".to_string());
                 let mut mac = HmacSha256::new_from_slice(key.as_bytes()).unwrap();
                 mac.update(data.as_bytes());
                 let result = mac.finalize().into_bytes();
@@ -9820,7 +9820,7 @@ impl Interpreter {
                 _ => Err(RuntimeError::TypeError("pad_right() requires string".to_string())),
             },
             // String: format("$0 is $1", args...) — positional placeholder substitution
-            // Uses $0, $1, $2... to avoid conflict with Nixe's {expr} interpolation
+            // Uses $0, $1, $2... to avoid conflict with Tallow's {expr} interpolation
             "format" => match &object {
                 Value::String(s) => {
                     let mut result = s.clone();
@@ -14944,7 +14944,7 @@ impl Interpreter {
             // ── RobotsChecker ───────────────────────────────────────────
             "RobotsChecker.check" => {
                 let url = positional.first().map(|v| v.as_string()).unwrap_or_default();
-                let user_agent = positional.get(1).map(|v| v.as_string()).unwrap_or_else(|| "nixe/0.1".into());
+                let user_agent = positional.get(1).map(|v| v.as_string()).unwrap_or_else(|| "tallow/0.1".into());
                 Some(Ok(Value::Struct { name: "RobotsResult".to_string(), fields: vec![("url".into(), Value::String(url)), ("user_agent".into(), Value::String(user_agent)), ("allowed".into(), Value::Bool(true)), ("crawl_delay".into(), Value::Int(0)), ("sitemap_urls".into(), Value::Array(vec![]))] }))
             }
             "RobotsChecker.find_sitemaps" => {
@@ -17532,7 +17532,7 @@ fn extract_mls_group(positional: &[Value]) -> Result<(String, i32, Vec<Value>), 
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
-// ── Phase 55: NixeTransfer sentinels ──
+// ── Phase 55: TallowTransfer sentinels ──
 // ══════════════════════════════════════════════════════════════════════════════
 
 #[inline(never)]
@@ -18248,7 +18248,7 @@ fn call_browser_enterprise_sentinel(name: &str, positional: Vec<Value>) -> Resul
         // ══════════════════════════════════════════════════════════════
         "StickySession.create" => {
             let proxy = positional.first().map(|v| v.as_string()).unwrap_or_default();
-            let user_agent = positional.get(1).map(|v| v.as_string()).unwrap_or_else(|| "nixe/0.1".into());
+            let user_agent = positional.get(1).map(|v| v.as_string()).unwrap_or_else(|| "tallow/0.1".into());
             let fingerprint_id = positional.get(2).map(|v| v.as_string()).unwrap_or_else(|| "default".into());
 
             let session_id = blake3::hash(
@@ -18336,7 +18336,7 @@ fn call_browser_enterprise_sentinel(name: &str, positional: Vec<Value>) -> Resul
         // ══════════════════════════════════════════════════════════════
         "BrowserIsolation.create_sandbox" => {
             let job_id = positional.first().map(|v| v.as_string()).unwrap_or_else(|| "job-0".into());
-            let temp_dir = format!("/tmp/nixe-sandbox-{job_id}-{}", std::time::SystemTime::now()
+            let temp_dir = format!("/tmp/tallow-sandbox-{job_id}-{}", std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis());
             let process_id = (std::process::id() as i128) + (std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as i128 % 100000);
@@ -18459,7 +18459,7 @@ fn call_browser_enterprise_sentinel(name: &str, positional: Vec<Value>) -> Resul
         // ── ScreenshotArchive — screenshot storage with retention ──
         // ══════════════════════════════════════════════════════════════
         "ScreenshotArchive.create" => {
-            let base_dir = positional.first().map(|v| v.as_string()).unwrap_or_else(|| "/tmp/nixe-screenshots".into());
+            let base_dir = positional.first().map(|v| v.as_string()).unwrap_or_else(|| "/tmp/tallow-screenshots".into());
             let retention_days = positional.get(1).and_then(|v| if let Value::Int(n) = v { Some(*n) } else { None }).unwrap_or(30);
 
             Ok(Value::Struct {
@@ -18560,7 +18560,7 @@ fn call_browser_enterprise_sentinel(name: &str, positional: Vec<Value>) -> Resul
         // ══════════════════════════════════════════════════════════════
         "RobotsTxtAudit.check" => {
             let url = positional.first().map(|v| v.as_string()).unwrap_or_default();
-            let user_agent = positional.get(1).map(|v| v.as_string()).unwrap_or_else(|| "nixe/0.1".into());
+            let user_agent = positional.get(1).map(|v| v.as_string()).unwrap_or_else(|| "tallow/0.1".into());
 
             Ok(Value::Struct {
                 name: "RobotsTxtResult".to_string(),
@@ -19151,7 +19151,7 @@ fn call_browser_enterprise2_sentinel(name: &str, positional: Vec<Value>) -> Resu
                 name: "DataProcessingAgreement".into(),
                 fields: vec![
                     ("version".into(), Value::String("1.0".into())),
-                    ("parties".into(), Value::Struct { name: "DpaParties".into(), fields: vec![("controller".into(), Value::String("Data Controller".into())), ("processor".into(), Value::String("Nixe Runtime".into()))] }),
+                    ("parties".into(), Value::Struct { name: "DpaParties".into(), fields: vec![("controller".into(), Value::String("Data Controller".into())), ("processor".into(), Value::String("Tallow Runtime".into()))] }),
                     ("data_categories".into(), data_categories),
                     ("processing_purposes".into(), purposes),
                     ("legal_basis".into(), Value::String("legitimate_interest".into())),
@@ -19161,7 +19161,7 @@ fn call_browser_enterprise2_sentinel(name: &str, positional: Vec<Value>) -> Resu
                     ("security_measures".into(), Value::Array(vec![Value::String("AES-256-GCM encryption".into()), Value::String("BLAKE3 integrity verification".into()), Value::String("PQC key exchange".into())])),
                     ("data_subject_rights".into(), Value::Struct { name: "DataSubjectRights".into(), fields: vec![("access".into(), Value::Bool(true)), ("erasure".into(), Value::Bool(true)), ("portability".into(), Value::Bool(true))] }),
                     ("generated_at".into(), Value::String(ts)),
-                    ("nixe_version".into(), Value::String("0.4".into())),
+                    ("tallow_version".into(), Value::String("0.4".into())),
                 ],
             })
         }
@@ -19766,8 +19766,8 @@ mod tests {
 
     #[test]
     fn hello_nx() {
-        let (_, output) = run(include_str!("../tests/fixtures/hello.nx"));
-        assert_eq!(output, vec!["hello from nixe"]);
+        let (_, output) = run(include_str!("../tests/fixtures/hello.tl"));
+        assert_eq!(output, vec!["hello from tallow"]);
     }
 
     #[test]
@@ -20062,10 +20062,10 @@ mod tests {
         let (_, output) = run(
             r#"fn main() {
                 let s = "hello world"
-                print(s.replace("world", "nixe"))
+                print(s.replace("world", "tallow"))
             }"#,
         );
-        assert_eq!(output, vec!["hello nixe"]);
+        assert_eq!(output, vec!["hello tallow"]);
     }
 
     #[test]
@@ -20496,15 +20496,15 @@ mod tests {
 
     #[test]
     fn e2e_comprehensive() {
-        let (_, output) = run(include_str!("../tests/fixtures/comprehensive.nx"));
-        assert!(output.contains(&"NixeTest".to_string()));
+        let (_, output) = run(include_str!("../tests/fixtures/comprehensive.tl"));
+        assert!(output.contains(&"TallowTest".to_string()));
         assert!(output.contains(&"ok".to_string()));
-        assert!(output.contains(&"NIXE".to_string()));
+        assert!(output.contains(&"TALLOW".to_string()));
     }
 
     #[test]
     fn e2e_closures() {
-        let (_, output) = run(include_str!("../tests/fixtures/closures.nx"));
+        let (_, output) = run(include_str!("../tests/fixtures/closures.tl"));
         assert_eq!(output[0], "10"); // apply(double, 5)
         assert_eq!(output[1], "[1, 4, 9, 16, 25]"); // squared
         assert_eq!(output[2], "[4, 5]"); // big
@@ -20512,8 +20512,8 @@ mod tests {
 
     #[test]
     fn e2e_interpolation() {
-        let (_, output) = run(include_str!("../tests/fixtures/interpolation.nx"));
-        assert_eq!(output[0], "Welcome to Nixe v0.3.0");
+        let (_, output) = run(include_str!("../tests/fixtures/interpolation.tl"));
+        assert_eq!(output[0], "Welcome to Tallow v0.3.0");
         assert_eq!(output[1], "Array has 3 items");
         assert_eq!(output[2], "10 + 20 = 30");
     }
@@ -20522,20 +20522,20 @@ mod tests {
     fn e2e_agent_valid() {
         // This should parse and run without errors (agent annotations are checked
         // by agent_pass, not the interpreter)
-        let (_, output) = run(include_str!("../tests/fixtures/agent_valid.nx"));
+        let (_, output) = run(include_str!("../tests/fixtures/agent_valid.tl"));
         assert_eq!(output[0], "results for: test query");
     }
 
     #[test]
     fn e2e_enums() {
-        let (_, output) = run(include_str!("../tests/fixtures/enums.nx"));
+        let (_, output) = run(include_str!("../tests/fixtures/enums.tl"));
         assert_eq!(output[0], "up"); // describe(North)
         assert!(output[1].contains("circle")); // Circle match
     }
 
     #[test]
     fn e2e_structs() {
-        let (_, output) = run(include_str!("../tests/fixtures/structs.nx"));
+        let (_, output) = run(include_str!("../tests/fixtures/structs.tl"));
         assert_eq!(output[0], "3"); // p.x
         assert_eq!(output[1], "4"); // p.y
         assert_eq!(output[2], "localhost"); // dev.host (spread)
@@ -20545,7 +20545,7 @@ mod tests {
 
     #[test]
     fn e2e_error_handling() {
-        let (_, output) = run(include_str!("../tests/fixtures/error_handling.nx"));
+        let (_, output) = run(include_str!("../tests/fixtures/error_handling.tl"));
         assert_eq!(output[0], "10/2 = 5");
         assert_eq!(output[1], "error: division by zero");
         assert_eq!(output[2], "safe = -1");
@@ -20554,7 +20554,7 @@ mod tests {
 
     #[test]
     fn e2e_functional() {
-        let (_, output) = run(include_str!("../tests/fixtures/functional.nx"));
+        let (_, output) = run(include_str!("../tests/fixtures/functional.tl"));
         assert_eq!(output[0], "10"); // double(5)
         assert_eq!(output[1], "15"); // add10(5)
         assert_eq!(output[2], "[4, 16, 36, 64, 100]"); // even squares
@@ -20852,7 +20852,7 @@ world
         // Read our own test fixture
         let (_, output) = run(
             r#"fn main() {
-                let result = read_file("tests/fixtures/compile_test.nx")
+                let result = read_file("tests/fixtures/compile_test.tl")
                 match result {
                     Ok(content) -> print(content.contains("main"))
                     Err(e) -> print("error: " + e)
@@ -20882,13 +20882,13 @@ world
     fn map_literal_string_keys() {
         let (_, output) = run(
             r#"fn main() {
-                let m = {"name": "nixe", "version": "0.1"}
+                let m = {"name": "tallow", "version": "0.1"}
                 print(m["name"])
                 print(m["version"])
                 print(m.len)
             }"#,
         );
-        assert_eq!(output, vec!["nixe", "0.1", "2"]);
+        assert_eq!(output, vec!["tallow", "0.1", "2"]);
     }
 
     #[test]
@@ -21048,17 +21048,17 @@ world
     fn env_builtin() {
         // Set an env var for this test
         // SAFETY: test-only, single-threaded test context
-        unsafe { std::env::set_var("NIXE_TEST_VAR", "hello_nixe"); }
+        unsafe { std::env::set_var("TALLOW_TEST_VAR", "hello_tallow"); }
         let (_, output) = run(
             r#"fn main() {
-                let result = env("NIXE_TEST_VAR")
+                let result = env("TALLOW_TEST_VAR")
                 match result {
                     Ok(val) -> print(val)
                     Err(e) -> print("missing")
                 }
             }"#,
         );
-        assert_eq!(output, vec!["hello_nixe"]);
+        assert_eq!(output, vec!["hello_tallow"]);
     }
 
     #[test]
@@ -21220,7 +21220,7 @@ world
     fn complex_map_word_count() {
         let (_, output) = run(
             r#"fn main() {
-                let words = ["hello", "world", "hello", "nixe", "world", "hello"]
+                let words = ["hello", "world", "hello", "tallow", "world", "hello"]
                 var counts = {}
                 for word in words {
                     let current = counts.get(word, 0)
@@ -21228,7 +21228,7 @@ world
                 }
                 print(counts["hello"])
                 print(counts["world"])
-                print(counts["nixe"])
+                print(counts["tallow"])
             }"#,
         );
         assert_eq!(output, vec!["3", "2", "1"]);
@@ -21492,8 +21492,8 @@ world
     #[test]
     fn import_does_not_crash() {
         let (_, output) = run(
-            r#"import nixe.http
-            import nixe.crypto
+            r#"import tallow.http
+            import tallow.crypto
             fn main() {
                 print("imports ok")
             }"#,
@@ -21592,7 +21592,7 @@ world
         let (_, output) = run(
             r#"
             fn main() {
-                let words = ["hello", "world", "hello", "nixe", "world", "hello"]
+                let words = ["hello", "world", "hello", "tallow", "world", "hello"]
                 var freq = {}
                 for w in words {
                     let count = freq.get(w, 0)
@@ -21600,7 +21600,7 @@ world
                 }
                 print(freq["hello"])
                 print(freq["world"])
-                print(freq["nixe"])
+                print(freq["tallow"])
             }"#,
         );
         assert_eq!(output, vec!["3", "2", "1"]);
@@ -22411,7 +22411,7 @@ world
         let port = listener.local_addr().unwrap().port();
         drop(listener); // free the port
 
-        // Start server in Nixe via stdlib
+        // Start server in Tallow via stdlib
         let port_val = port;
         let handle = thread::spawn(move || {
             let code = format!(
@@ -22420,7 +22420,7 @@ world
                     let req = server.accept()
                     print(req.method)
                     print(req.path)
-                    server.respond(req, 200, "hello from nixe")
+                    server.respond(req, 200, "hello from tallow")
                     server.close()
                 }}"#
             );
@@ -22444,7 +22444,7 @@ world
         assert_eq!(output[0], "GET");
         assert_eq!(output[1], "/test");
         assert!(response.contains("200 OK"));
-        assert!(response.contains("hello from nixe"));
+        assert!(response.contains("hello from tallow"));
     }
 
     // ── E2E: compliant price scraper pattern ─────────────────────────────
@@ -22506,11 +22506,11 @@ world
     fn to_json_map() {
         let (_, output) = run(
             r#"fn main() {
-                let m = {"name": "nixe", "version": 1}
+                let m = {"name": "tallow", "version": 1}
                 print(m.to_json())
             }"#,
         );
-        assert_eq!(output, vec![r#"{"name":"nixe","version":1}"#]);
+        assert_eq!(output, vec![r#"{"name":"tallow","version":1}"#]);
     }
 
     #[test]
@@ -22604,7 +22604,7 @@ world
         // Use to_json() to create JSON string, then parse it back
         let (_, output) = run(
             r#"fn main() {
-                let original = {"name": "nixe", "version": 1}
+                let original = {"name": "tallow", "version": 1}
                 let json_str = original.to_json()
                 let result = json_str.from_json()
                 if let Ok(data) = result {
@@ -22615,7 +22615,7 @@ world
                 }
             }"#,
         );
-        assert_eq!(output, vec!["nixe", "1"]);
+        assert_eq!(output, vec!["tallow", "1"]);
     }
 
     #[test]
@@ -23051,7 +23051,7 @@ world
     fn string_split_trim() {
         let (_, output) = run(
             r#"fn main() {
-                let s = "hello, world, nixe"
+                let s = "hello, world, tallow"
                 let parts = s.split(", ")
                 print(parts.len())
                 print(parts[2])
@@ -23061,7 +23061,7 @@ world
                 print(padded.trim_end())
             }"#,
         );
-        assert_eq!(output, vec!["3", "nixe", "hello", "hello  ", "  hello"]);
+        assert_eq!(output, vec!["3", "tallow", "hello", "hello  ", "  hello"]);
     }
 
     #[test]
@@ -23084,11 +23084,11 @@ world
         let (_, output) = run(
             r#"fn main() {
                 let s = "hello world"
-                print(s.replace("world", "nixe"))
+                print(s.replace("world", "tallow"))
                 print("ab".repeat(3))
             }"#,
         );
-        assert_eq!(output, vec!["hello nixe", "ababab"]);
+        assert_eq!(output, vec!["hello tallow", "ababab"]);
     }
 
     #[test]
@@ -24041,7 +24041,7 @@ world
     }
 
     #[test]
-    #[ignore] // Stack overflow on Windows — recursive Nixe function exceeds interpreter stack
+    #[ignore] // Stack overflow on Windows — recursive Tallow function exceeds interpreter stack
     fn power_function() {
         let (_, output) = run(r#"
             fn power(base: i32, exp: i32) -> i32 {
@@ -24094,11 +24094,11 @@ world
         let (_, output) = run(r#"
             fn main() {
                 let s = "hello world"
-                let replaced = s.replace("world", "nixe")
+                let replaced = s.replace("world", "tallow")
                 print(replaced)
             }
         "#);
-        assert_eq!(output, vec!["hello nixe"]);
+        assert_eq!(output, vec!["hello tallow"]);
     }
 
     #[test]
@@ -24591,7 +24591,7 @@ world
     fn e2e_word_frequency() {
         let (_, output) = run(r#"
             fn main() {
-                let words = ["hello", "world", "hello", "nixe", "world", "hello"]
+                let words = ["hello", "world", "hello", "tallow", "world", "hello"]
                 var counts = {}
                 for word in words {
                     if counts.contains_key(word) {
@@ -24602,7 +24602,7 @@ world
                 }
                 print(counts["hello"])
                 print(counts["world"])
-                print(counts["nixe"])
+                print(counts["tallow"])
             }
         "#);
         assert_eq!(output, vec!["3", "2", "1"]);
@@ -24804,7 +24804,7 @@ world
     fn e2e_string_processing_pipeline() {
         let (_, output) = run(r#"
             fn main() {
-                let raw = "  Hello, World! This is Nixe.  "
+                let raw = "  Hello, World! This is Tallow.  "
                 let processed = raw
                     .trim()
                     .lower()
@@ -24817,7 +24817,7 @@ world
                 print(words[4])
             }
         "#);
-        assert_eq!(output, vec!["5", "hello", "nixe"]);
+        assert_eq!(output, vec!["5", "hello", "tallow"]);
     }
 
     #[test]
@@ -25410,13 +25410,13 @@ world
     fn map_literal_access() {
         let (_, output) = run(r#"
             fn main() {
-                let m = {"name": "Nixe", "version": "0.1", "type": "lang"}
+                let m = {"name": "Tallow", "version": "0.1", "type": "lang"}
                 print(m["name"])
                 print(m["version"])
                 print(m.len())
             }
         "#);
-        assert_eq!(output, vec!["Nixe", "0.1", "3"]);
+        assert_eq!(output, vec!["Tallow", "0.1", "3"]);
     }
 
     #[test]
@@ -25521,8 +25521,8 @@ world
     fn array_contains_string() {
         let (_, output) = run(r#"
             fn main() {
-                let words = ["hello", "world", "nixe"]
-                print(words.contains("nixe"))
+                let words = ["hello", "world", "tallow"]
+                print(words.contains("tallow"))
                 print(words.contains("rust"))
             }
         "#);
@@ -25738,10 +25738,10 @@ world
         let (_, output) = run(r#"
             fn main() {
                 let s = "hello world"
-                print(s.replace("world", "nixe"))
+                print(s.replace("world", "tallow"))
             }
         "#);
-        assert_eq!(output, vec!["hello nixe"]);
+        assert_eq!(output, vec!["hello tallow"]);
     }
 
     #[test]
@@ -27473,7 +27473,7 @@ world
     }
 
     #[test]
-    #[ignore] // Stack overflow on Windows — deep recursive Nixe function exceeds interpreter stack
+    #[ignore] // Stack overflow on Windows — deep recursive Tallow function exceeds interpreter stack
     fn recursive_sum_nested_depth() {
         // Recursively sum a "triangle": sum(n) = n + sum(n-1), base 0.
         let (_, output) = run(r#"
@@ -27865,7 +27865,7 @@ world
                 print(is_palindrome("racecar"))
                 print(is_palindrome("hello"))
                 print(is_palindrome("level"))
-                print(is_palindrome("nixe"))
+                print(is_palindrome("tallow"))
             }
         "#);
         assert_eq!(output, vec!["true", "false", "true", "false"]);
@@ -29496,7 +29496,7 @@ world
                 print(client.follow_redirects)
             }
         "#);
-        assert_eq!(output, vec!["nixe/0.1", "true"]);
+        assert_eq!(output, vec!["tallow/0.1", "true"]);
     }
 
     #[test]
@@ -29514,12 +29514,12 @@ world
     fn http_response_ok() {
         let (_, output) = run(r#"
             fn main() {
-                let resp = http.Response.ok("hello from nixe")
+                let resp = http.Response.ok("hello from tallow")
                 print(resp.status)
                 print(resp.body)
             }
         "#);
-        assert_eq!(output, vec!["200", "hello from nixe"]);
+        assert_eq!(output, vec!["200", "hello from tallow"]);
     }
 
     #[test]
@@ -30076,10 +30076,10 @@ world
             fn greet(name: String) -> String { "hello {name}" }
             fn main() {
                 print(double(21))
-                print(greet("nixe"))
+                print(greet("tallow"))
             }
         "#);
-        assert_eq!(output, vec!["42", "hello nixe"]);
+        assert_eq!(output, vec!["42", "hello tallow"]);
     }
 
     // ── String interpolation edge cases ─────────────────────────────
@@ -30315,9 +30315,9 @@ world
     fn json_roundtrip_complex() {
         let (_, output) = run(r#"
             fn main() {
-                let data = {"name": "nixe", "version": 1, "active": true}
+                let data = {"name": "tallow", "version": 1, "active": true}
                 let json_str = data.to_json()
-                print(json_str.contains("nixe"))
+                print(json_str.contains("tallow"))
                 let parsed = json.parse(json_str)
                 match parsed {
                     Ok(v) -> print(v["name"])
@@ -30325,7 +30325,7 @@ world
                 }
             }
         "#);
-        assert_eq!(output, vec!["true", "nixe"]);
+        assert_eq!(output, vec!["true", "tallow"]);
     }
 
     // ── Random module ──────────────────────────────────────────────
@@ -30765,7 +30765,7 @@ world
     fn env_get_nonexistent() {
         let (_, output) = run(r#"
             fn main() {
-                let val = env.get("NIXE_NONEXISTENT_VAR_12345")
+                let val = env.get("TALLOW_NONEXISTENT_VAR_12345")
                 print(val.is_nil())
             }
         "#);
@@ -30861,11 +30861,11 @@ world
         // regex.replace args: (pattern, text, replacement)
         let (_, output) = run(r#"
             fn main() {
-                let result = regex.replace("world", "hello world", "nixe")
+                let result = regex.replace("world", "hello world", "tallow")
                 print(result)
             }
         "#);
-        assert_eq!(output, vec!["hello nixe"]);
+        assert_eq!(output, vec!["hello tallow"]);
     }
 
     #[test]
@@ -30963,13 +30963,13 @@ world
     fn config_parse_toml_basic() {
         let (_, output) = run(r#"
             fn main() {
-                let data = config.parse_toml("name = \"nixe\"\nversion = 1\nenabled = true")
+                let data = config.parse_toml("name = \"tallow\"\nversion = 1\nenabled = true")
                 print(data["name"])
                 print(data["version"])
                 print(data["enabled"])
             }
         "#);
-        assert_eq!(output, vec!["nixe", "1", "true"]);
+        assert_eq!(output, vec!["tallow", "1", "true"]);
     }
 
     #[test]
@@ -31901,9 +31901,9 @@ world
     fn json_stringify_and_parse() {
         let (_, output) = run(r#"
             fn main() {
-                let data = {"name": "nixe", "version": 1}
+                let data = {"name": "tallow", "version": 1}
                 let s = data.to_json()
-                print(s.contains("nixe"))
+                print(s.contains("tallow"))
             }
         "#);
         assert_eq!(output, vec!["true"]);
@@ -33007,7 +33007,7 @@ world
             fn main() {
                 let db = db.memory()
                 db.execute("CREATE TABLE kv (key TEXT, value TEXT)")
-                db.execute("INSERT INTO kv (key, value) VALUES (?, ?)", "name", "Nixe")
+                db.execute("INSERT INTO kv (key, value) VALUES (?, ?)", "name", "Tallow")
                 let row = db.query_row("SELECT value FROM kv WHERE key = ?", "name") match {
                     Ok(r) -> r
                     Err(e) -> "error"
@@ -33015,7 +33015,7 @@ world
                 print(row.value)
             }
         "#);
-        assert_eq!(output, vec!["Nixe"]);
+        assert_eq!(output, vec!["Tallow"]);
     }
 
     #[test]
@@ -33167,7 +33167,7 @@ world
 
     #[test]
     fn browser_launch_returns_result() {
-        // Browser.launch() should be callable from Nixe code
+        // Browser.launch() should be callable from Tallow code
         // It returns Ok(<Browser>) or Err("...") depending on Chrome availability
         let (_, output) = run(r#"
             fn main() {
@@ -34181,11 +34181,11 @@ world
 
     #[test]
     fn brain_persistence_across_instances() {
-        let dir = std::env::temp_dir().join("nixe_brain_interp_test.db");
+        let dir = std::env::temp_dir().join("tallow_brain_interp_test.db");
         let path = dir.to_string_lossy().to_string();
         let _ = std::fs::remove_file(&path);
 
-        // Use escaped path for Nixe code
+        // Use escaped path for Tallow code
         let escaped_path = path.replace('\\', "\\\\");
 
         // Create brain, store data, drop it
@@ -34194,7 +34194,7 @@ world
                 r#"fn main() {{
                     let brain = Brain {{ working_capacity: 10, persistence: "{escaped_path}" }}
                     brain.episodic.record("persistent event")
-                    brain.semantic.store("Nixe", "is", "fast")
+                    brain.semantic.store("Tallow", "is", "fast")
                     brain.procedural.store("skill1", "body1", "desc1")
                     print("stored")
                 }}"#
@@ -34671,7 +34671,7 @@ world
 
     #[test]
     fn test_agent_learn_function_basic() {
-        // Use \{ and \} to escape braces in Nixe strings (avoids string interpolation)
+        // Use \{ and \} to escape braces in Tallow strings (avoids string interpolation)
         let (_, output) = run(r#"
             fn main() {
                 let src = "fn double(x: i32) -> i32 \{ x * 2 \}"
@@ -35380,7 +35380,7 @@ world
 
     #[test]
     fn regex_real_pattern_matching() {
-        // \\d+ in Nixe source becomes \d+ regex pattern — proves real regex, not string contains
+        // \\d+ in Tallow source becomes \d+ regex pattern — proves real regex, not string contains
         let (_, output) = run(r#"
             fn main() {
                 print(regex.is_match("\\d+", "abc123"))
@@ -35633,14 +35633,14 @@ world
     #[test]
     fn test_add_noise_dp_valid_fixture() {
         // Run the dp_valid.nx fixture through interpreter
-        let source = include_str!("../tests/fixtures/dp_valid.nx");
+        let source = include_str!("../tests/fixtures/dp_valid.tl");
         let (tokens, lex_errors) = lexer::tokenize(source);
         assert!(lex_errors.is_empty(), "lex errors: {lex_errors:?}");
         let program = Parser::parse(tokens).unwrap();
         let mut interp = Interpreter::new();
         let result = interp.run(&program);
         assert!(result.is_ok(), "dp_valid.nx failed: {result:?}");
-        assert!(!interp.output.is_empty(), "expected output from dp_valid.nx");
+        assert!(!interp.output.is_empty(), "expected output from dp_valid.tl");
     }
 
     // ── Provenance tracking tests ──────────────────────────────────────────
@@ -35651,7 +35651,7 @@ world
         // by calling .provenance() and printing the origin
         let source = r#"
 fn main() {
-    let result = read_file("tests/fixtures/hello.nx")
+    let result = read_file("tests/fixtures/hello.tl")
     match result {
         Ok(data) -> {
             let p = data.provenance()
@@ -35951,15 +35951,15 @@ fn main() {
     #[test]
     fn self_hosting_interpreted() {
         // Test that the self-hosting compiler can be interpreted and produces valid LLVM IR
-        let self_host_src = std::fs::read_to_string("examples/self_host.nx")
+        let self_host_src = std::fs::read_to_string("examples/self_host.tl")
             .expect("examples/self_host.nx must exist");
-        let hello_src = std::fs::read_to_string("examples/hello_simple.nx")
+        let hello_src = std::fs::read_to_string("examples/hello_simple.tl")
             .expect("examples/hello_simple.nx must exist");
 
         // Write hello_simple.nx to a temp dir so the self-host compiler can read it
-        let tmp_dir = std::env::temp_dir().join("nixe_self_host_test");
+        let tmp_dir = std::env::temp_dir().join("tallow_self_host_test");
         let _ = std::fs::create_dir_all(&tmp_dir);
-        let input_path = tmp_dir.join("hello_simple.nx");
+        let input_path = tmp_dir.join("hello_simple.tl");
         let output_path = tmp_dir.join("hello_simple.ll");
         std::fs::write(&input_path, &hello_src).unwrap();
 
@@ -35983,8 +35983,8 @@ fn main() {
         if output_path.exists() {
             let ll_content = std::fs::read_to_string(&output_path).unwrap();
             assert!(ll_content.contains("define"), "LLVM IR should contain function definitions");
-            assert!(ll_content.contains("@nixe.main"), "LLVM IR should contain @nixe.main");
-            assert!(ll_content.contains("@nixe.add"), "LLVM IR should contain @nixe.add");
+            assert!(ll_content.contains("@tallow.main"), "LLVM IR should contain @tallow.main");
+            assert!(ll_content.contains("@tallow.add"), "LLVM IR should contain @tallow.add");
             assert!(ll_content.contains("declare i32 @printf"), "LLVM IR should declare printf");
         }
 
@@ -35995,18 +35995,18 @@ fn main() {
     #[test]
     fn self_hosting_bootstrap_chain() {
         // Full bootstrap chain: interpreter runs self_host.nx -> .ll -> clang -> binary -> correct output
-        let self_host_src = std::fs::read_to_string("examples/self_host.nx")
+        let self_host_src = std::fs::read_to_string("examples/self_host.tl")
             .expect("examples/self_host.nx must exist");
-        let hello_src = std::fs::read_to_string("examples/hello_simple.nx")
+        let hello_src = std::fs::read_to_string("examples/hello_simple.tl")
             .expect("examples/hello_simple.nx must exist");
 
-        let tmp_dir = std::env::temp_dir().join("nixe_bootstrap_chain_test");
+        let tmp_dir = std::env::temp_dir().join("tallow_bootstrap_chain_test");
         let _ = std::fs::create_dir_all(&tmp_dir);
-        let input_path = tmp_dir.join("hello_simple.nx");
+        let input_path = tmp_dir.join("hello_simple.tl");
         let ll_path = tmp_dir.join("hello_simple.ll");
         std::fs::write(&input_path, &hello_src).unwrap();
 
-        // Step 1: Run interpreter on self_host.nx
+        // Step 1: Run interpreter on self_host.tl
         let (tokens, lex_errors) = lexer::tokenize(&self_host_src);
         assert!(lex_errors.is_empty(), "lex errors in self_host.nx: {lex_errors:?}");
         let program = Parser::parse(tokens).unwrap();
@@ -36261,7 +36261,7 @@ fn main() {
     // These tests share global mesh state and MUST use the same lock as mesh.rs tests.
 
     #[test]
-    fn test_mesh_node_creation_from_nixe() {
+    fn test_mesh_node_creation_from_tallow() {
         let _lock = crate::stdlib::mesh::MESH_TEST_LOCK.lock().unwrap();
         crate::stdlib::mesh::reset_all();
         let source = r#"
@@ -36323,7 +36323,7 @@ fn main() {
     }
 
     #[test]
-    fn test_mesh_dht_from_nixe() {
+    fn test_mesh_dht_from_tallow() {
         let _lock = crate::stdlib::mesh::MESH_TEST_LOCK.lock().unwrap();
         crate::stdlib::mesh::reset_all();
         let source = r#"
@@ -36744,14 +36744,14 @@ fn main() {
     fn test_model_provenance_create() {
         let src = r#"
 fn main() {
-    let prov = ModelProvenance.create("gpt-nixe-v1")
+    let prov = ModelProvenance.create("gpt-tallow-v1")
     print(prov.model_id)
     print(prov.training_data)
     print(prov.attestation)
 }
 "#;
         let (_, output) = run(src);
-        assert_eq!(output[0], "gpt-nixe-v1");
+        assert_eq!(output[0], "gpt-tallow-v1");
         assert_eq!(output[1], ""); // empty initially
         assert_eq!(output[2], ""); // no attestation yet
     }
@@ -36832,7 +36832,7 @@ fn main() {
 
     #[test]
     fn test_yara_rule_compile_scan() {
-        // Avoid $ and { in Nixe strings — use pa/pb pattern names and no braces
+        // Avoid $ and { in Tallow strings — use pa/pb pattern names and no braces
         let src = concat!(
             "fn main() \\{\n",
             "    let rule = YaraRule.compile(\"rule test_rule\\n  strings:\\n    pa = \\\"malware\\\"\\n    pb = \\\"payload\\\"\\n  condition:\\n    any of them\")\n",
@@ -36844,8 +36844,8 @@ fn main() {
             "    print(count)\n",
             "\\}\n",
         );
-        // Build Nixe source properly: the concat is the Nixe source with escaped chars
-        // We need literal Nixe source, so build it in Rust
+        // Build Tallow source properly: the concat is the Tallow source with escaped chars
+        // We need literal Tallow source, so build it in Rust
         let src = "fn main() {\n    let rule = YaraRule.compile(\"rule test_rule\\n  strings:\\n    pa = \\\"malware\\\"\\n    pb = \\\"payload\\\"\\n  condition:\\n    any of them\")\n    print(rule.rule_name)\n    print(rule.patterns_count)\n    print(rule.compiled)\n    let result = YaraRule.scan(rule, \"this contains malware and payload strings\")\n    let count = YaraRule.match_count(result)\n    print(count)\n}\n";
         let (_, output) = run(src);
         assert_eq!(output[0], "test_rule");
@@ -39557,7 +39557,7 @@ fn main() {
 "#);
         assert_eq!(output[0], "false");
         assert_eq!(output[1], "0");
-        assert_eq!(output[2], "unix:///tmp/nixe-browser.sock");
+        assert_eq!(output[2], "unix:///tmp/tallow-browser.sock");
     }
 
     #[test]
@@ -41095,7 +41095,7 @@ fn main() {
     print(tz.timezone)
     let loc = DeviceEmulator.set_locale("fr-FR")
     print(loc.locale)
-    let ua = DeviceEmulator.set_user_agent("Nixe/0.3")
+    let ua = DeviceEmulator.set_user_agent("Tallow/0.3")
     print(ua.user_agent)
     let cl = DeviceEmulator.clear()
     print(cl.cleared)
@@ -41111,7 +41111,7 @@ fn main() {
         assert_eq!(output[7], "true");
         assert_eq!(output[8], "America/New_York");
         assert_eq!(output[9], "fr-FR");
-        assert_eq!(output[10], "Nixe/0.3");
+        assert_eq!(output[10], "Tallow/0.3");
         assert_eq!(output[11], "true");
     }
 
@@ -41123,7 +41123,7 @@ fn main() {
     print(scan.detected)
     let types = CaptchaDetector.types()
     print(types.len)
-    let r = RobotsChecker.check("https://example.com", "nixe/0.1")
+    let r = RobotsChecker.check("https://example.com", "tallow/0.1")
     print(r.allowed)
     let sm = RobotsChecker.find_sitemaps("example.com")
     print(sm.len)
@@ -41146,7 +41146,7 @@ fn main() {
     }
 
     // ══════════════════════════════════════════════════════════════════
-    // Phase 55: NixeTransfer sentinel tests
+    // Phase 55: TallowTransfer sentinel tests
     // ══════════════════════════════════════════════════════════════════
 
     #[test]
@@ -41206,7 +41206,7 @@ fn main() {{
     fn test_phase55_compress_roundtrip() {
         let (_, output) = run(r#"
 fn main() {
-    let original = "Hello NixeTransfer compression test data!!"
+    let original = "Hello TallowTransfer compression test data!!"
     let compressed = Compress.compress(original, "zstd", 3)
     let has_data = compressed.len() > 0
     print(has_data)
@@ -41217,7 +41217,7 @@ fn main() {
 }
 "#);
         assert_eq!(output[0], "true");
-        assert_eq!(output[1], "Hello NixeTransfer compression test data!!");
+        assert_eq!(output[1], "Hello TallowTransfer compression test data!!");
         assert_eq!(output[2], "true");
     }
 
@@ -41324,12 +41324,12 @@ fn main() {
     print(qr)
 }
 "#);
-        assert!(output[0].starts_with("nixe://transfer/"), "URL prefix: {}", output[0]);
+        assert!(output[0].starts_with("tallow://transfer/"), "URL prefix: {}", output[0]);
         assert_eq!(output[1], "hello-manifest");
-        assert!(output[2].starts_with("QR[nixe://transfer/"), "QR prefix: {}", output[2]);
+        assert!(output[2].starts_with("QR[tallow://transfer/"), "QR prefix: {}", output[2]);
     }
 
-    // ── Phase 58: NixeTransfer Real tests ──
+    // ── Phase 58: TallowTransfer Real tests ──
 
     #[test]
     fn test_phase58_progress_tracker() {
@@ -41383,14 +41383,14 @@ fn main() {
     fn test_phase58_lz4_roundtrip() {
         let (_, output) = run(r#"
 fn main() {
-    let compressed = Lz4.compress("hello from nixe transfer lz4")
+    let compressed = Lz4.compress("hello from tallow transfer lz4")
     print(compressed.algo)
     let original = Lz4.decompress(compressed.data)
     print(original)
 }
 "#);
         assert_eq!(output[0], "lz4");
-        assert_eq!(output[1], "hello from nixe transfer lz4");
+        assert_eq!(output[1], "hello from tallow transfer lz4");
     }
 
     #[test]
@@ -41854,7 +41854,7 @@ fn main() {
     fn test_robots_audit_check() {
         let (_, output) = run(r#"
 fn main() {
-    let r = RobotsTxtAudit.check("https://example.com/products", "nixe/0.1")
+    let r = RobotsTxtAudit.check("https://example.com/products", "tallow/0.1")
     print(r.allowed)
     print(r.crawl_delay_s)
     print(r.user_agent)
@@ -41862,7 +41862,7 @@ fn main() {
 "#);
         assert_eq!(output[0], "true");
         assert_eq!(output[1], "2");
-        assert_eq!(output[2], "nixe/0.1");
+        assert_eq!(output[2], "tallow/0.1");
     }
 
     #[test]
@@ -42176,14 +42176,14 @@ fn main() {
     let dpa = DpaGenerator.generate(["email", "name"], ["price monitoring"], 30, ["eu"], [])
     print(dpa.version)
     print(dpa.retention)
-    print(dpa.nixe_version)
+    print(dpa.tallow_version)
     print(dpa.parties.processor)
 }
 "#);
         assert_eq!(output[0], "1.0");
         assert_eq!(output[1], "30 days");
         assert_eq!(output[2], "0.4");
-        assert_eq!(output[3], "Nixe Runtime");
+        assert_eq!(output[3], "Tallow Runtime");
     }
 
     #[test]

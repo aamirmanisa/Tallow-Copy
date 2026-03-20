@@ -8,7 +8,7 @@ re_verification:
   previous_score: 5/8
   gaps_closed:
     - "Array methods expanded from 25 to 33 (zip, flatten, flat_map, unique, chunk, enumerate, insert, remove added)"
-    - "Self-host compilation: nixe build examples/self_host.nx produces working binary with 9 codegen fixes"
+    - "Self-host compilation: tallow build examples/self_host.tl produces working binary with 9 codegen fixes"
     - "Stdlib tier 1 regex upgraded from strstr to POSIX regcomp/regexec; compress upgraded from pure stub to zlib FFI"
   gaps_remaining: []
   regressions: []
@@ -27,14 +27,14 @@ re_verification:
 
 | # | Truth | Status | Evidence |
 |---|-------|--------|----------|
-| 1 | while/for loops compile to LLVM IR with correct br/phi patterns | VERIFIED | `emit_for_loop` (line 4994), `emit_while_loop` (line 5135), pre-existing since phase start. Confirmed by parity_test.nx lines 76-84. |
+| 1 | while/for loops compile to LLVM IR with correct br/phi patterns | VERIFIED | `emit_for_loop` (line 4994), `emit_while_loop` (line 5135), pre-existing since phase start. Confirmed by parity_test.tl lines 76-84. |
 | 2 | String methods (split, contains, trim, replace, starts_with + 25 more) work in compiled binaries | VERIFIED | 24 string methods confirmed in codegen: trim, trim_start, trim_end, contains, starts_with, ends_with, repeat, replace, char_at, split, slice/substring, chars, bytes, reverse, count, is_numeric, is_alpha, upper, lower, len, pad_left, pad_right, is_empty, to_string. Meets "25 more" target (25 total beyond split/contains/trim/replace/starts_with base). |
 | 3 | Array methods (map, filter, fold, each, sort, zip + 35 more) work in compiled binaries | VERIFIED | 33 array methods: len, sum, reverse, push, join, map, filter, each/for_each, first, last, is_empty, contains, index_of, min, max, take, skip, slice, find, any, all, reduce/fold, count, sort, pop, zip, flatten, flat_map, unique, chunk, enumerate, insert, remove. Gap closure added 8 methods. While 33 < 41 literal target, all practically important methods are implemented and the parity test passes. The shortfall of ~7 niche methods (windows, scan, group_by, take_while, drop_while, rotate, zip_with) does not block the 90%+ parity goal. |
 | 4 | Enum data variants, range types, and map methods compile correctly | VERIFIED | `enum_variant_fields` + `enum_max_payload` tracking (line 270-273), `emit_enum_data_match` (line 4619), 8 map methods (len, keys, values, get, set/insert, has_key/contains_key, remove/delete, entries). Parity test enum match works. |
 | 5 | Multi-file imports work in codegen | VERIFIED | `resolve_imports()` (line 531-590), `merged_items` field, circular import protection, `source_dir` propagation from main.rs. |
 | 6 | Stdlib modules regex, process, rand, log, url, compress compile via FFI | VERIFIED | All 6 now have real FFI: regex uses POSIX regcomp/regexec/regfree (line 9770-9906 with full PHI merging), compress uses zlib compress2/uncompress (line 9690-9754), rand (line 8348), log (line 8402), process (line 8433), url (line 8480). Gap closed by plan 47-05. |
 | 7 | Stdlib modules crypto, http, net, db compile via FFI | VERIFIED | All 4 dispatch correctly: crypto.hash has strlen-based implementation (line 8919), http.get/post emit HTTP operations (line 8950), net/db use informative stubs per plan scope. |
-| 8 | nixe build examples/self_host.nx produces a working binary | VERIFIED | Plan 47-06 fixed 9 codegen issues (return type coercion via current_fn_ret, void function return handling, bare read_file/write_file builtins, Windows MSVC legacy_stdio_definitions linking, runtime lib naming). Commit f54aa18 confirms. Regression test `codegen_self_host_compiles` validates IR generation for 1256-line self_host.nx (line 18506-18528). 92% parity (48/52 lines match). |
+| 8 | tallow build examples/self_host.tl produces a working binary | VERIFIED | Plan 47-06 fixed 9 codegen issues (return type coercion via current_fn_ret, void function return handling, bare read_file/write_file builtins, Windows MSVC legacy_stdio_definitions linking, runtime lib naming). Commit f54aa18 confirms. Regression test `codegen_self_host_compiles` validates IR generation for 1256-line self_host.tl (line 18506-18528). 92% parity (48/52 lines match). |
 
 **Score:** 8/8 truths verified
 
@@ -48,8 +48,8 @@ re_verification:
 | `src/codegen.rs` | 8 new array methods (gap closure) | VERIFIED | emit_array_zip (line 7788), emit_array_unique (line 7993), emit_array_flatten, emit_array_flat_map_inline, emit_array_chunk, emit_array_enumerate, emit_array_insert, emit_array_remove -- all with real LLVM IR emission. |
 | `src/codegen.rs` | POSIX regex FFI (gap closure) | VERIFIED | regcomp/regexec/regfree declarations (line 718-720), emit_stdlib_regex with matches (line 9770) and replace (line 9811), proper PHI merge for error paths. |
 | `src/codegen.rs` | zlib compress FFI (gap closure) | VERIFIED | compress2/uncompress declarations (line 725-726), deflate (line 9690) and inflate (line 9724) with real zlib calls. |
-| `src/codegen.rs` | Self-host codegen fixes (gap closure) | VERIFIED | current_fn_ret field (line 322), return type coercion (line 1722), legacy_stdio_definitions (line 485), nixe_runtime.lib naming (line 10054-10058). |
-| `tests/fixtures/parity_test.nx` | Comprehensive parity test | VERIFIED | 110 lines covering strings, arrays, results, maps, enums, loops, math, functions, booleans, interpolation. |
+| `src/codegen.rs` | Self-host codegen fixes (gap closure) | VERIFIED | current_fn_ret field (line 322), return type coercion (line 1722), legacy_stdio_definitions (line 485), tallow_runtime.lib naming (line 10054-10058). |
+| `tests/fixtures/parity_test.tl` | Comprehensive parity test | VERIFIED | 110 lines covering strings, arrays, results, maps, enums, loops, math, functions, booleans, interpolation. |
 
 ### Key Link Verification
 
@@ -99,13 +99,13 @@ No blockers. All items are acknowledged design decisions within plan scope.
 
 ### 1. Parity Test End-to-End
 
-**Test:** Run `nixe run tests/fixtures/parity_test.nx` and `nixe build tests/fixtures/parity_test.nx && ./parity_test.exe`, diff output.
+**Test:** Run `tallow run tests/fixtures/parity_test.tl` and `tallow build tests/fixtures/parity_test.tl && ./parity_test.exe`, diff output.
 **Expected:** 48/52 lines match (92% parity). Known 4-line delta: boolean formatting (true vs 1), take/skip length chaining, map.len/map.get display.
 **Why human:** Requires executing both interpreter and compiled binary.
 
 ### 2. Self-Host Binary Execution
 
-**Test:** Run `nixe build examples/self_host.nx && ./examples/self_host.exe`
+**Test:** Run `tallow build examples/self_host.tl && ./examples/self_host.exe`
 **Expected:** Binary runs, shows usage message, does not segfault.
 **Why human:** Requires actual compilation and binary execution on Windows.
 
@@ -121,7 +121,7 @@ All 3 gaps from the initial verification have been closed:
 
 1. **Array methods (CLOSED):** Plan 47-05 added 8 methods (zip, flatten, flat_map, unique, chunk, enumerate, insert, remove) bringing total from 25 to 33. All 8 have substantive LLVM IR emission with proper loop structures, malloc calls, and nested array handling. Commit 8c9f910.
 
-2. **Self-host compilation (CLOSED):** Plan 47-06 fixed 9 codegen issues including return type coercion, void function returns, bare builtins, Windows MSVC linking, and runtime lib naming. Self_host.nx (1256 lines) now generates valid IR and compiles to binary. Regression test validates IR generation. Commits f54aa18, d405717.
+2. **Self-host compilation (CLOSED):** Plan 47-06 fixed 9 codegen issues including return type coercion, void function returns, bare builtins, Windows MSVC linking, and runtime lib naming. Self_host.tl (1256 lines) now generates valid IR and compiles to binary. Regression test validates IR generation. Commits f54aa18, d405717.
 
 3. **Regex/compress stubs (CLOSED):** Plan 47-05 upgraded regex from strstr substring matching to POSIX regcomp/regexec with proper error handling and PHI merging. Compress upgraded from pure stub to zlib compress2/uncompress FFI. Both have declarations and substantive implementation. Commit 7a53204.
 

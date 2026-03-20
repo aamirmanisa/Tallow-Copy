@@ -4,9 +4,9 @@
 //! produce correctly formatted random output.
 //! Verifies url.parse, url.encode, url.decode (inline in interp.rs) work.
 
-use nixe::interp::Interpreter;
-use nixe::lexer;
-use nixe::parser;
+use tallow::interp::Interpreter;
+use tallow::lexer;
+use tallow::parser;
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 

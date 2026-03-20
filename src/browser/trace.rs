@@ -276,7 +276,7 @@ const TRACE_VIEWER_HTML: &str = r##"<!DOCTYPE html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Nixe Trace Viewer</title>
+<title>Tallow Trace Viewer</title>
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   body { font-family: system-ui, -apple-system, sans-serif; background: #0d1117; color: #c9d1d9; display: flex; flex-direction: column; height: 100vh; }
@@ -308,7 +308,7 @@ const TRACE_VIEWER_HTML: &str = r##"<!DOCTYPE html>
 </head>
 <body>
 <header>
-  <h1>Nixe Trace Viewer</h1>
+  <h1>Tallow Trace Viewer</h1>
   <span class="meta" id="meta-info">Loading...</span>
 </header>
 <div class="main">
@@ -390,7 +390,7 @@ pub fn open_trace_viewer(trace_path: &Path) -> Result<(), BrowserError> {
 
     // Extract to a temp directory
     let tmp = std::env::temp_dir().join(format!(
-        "nixe-trace-{}",
+        "tallow-trace-{}",
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
@@ -598,7 +598,7 @@ mod tests {
 
         rec.stop();
 
-        let zip_path = std::env::temp_dir().join("nixe_trace_test.zip");
+        let zip_path = std::env::temp_dir().join("tallow_trace_test.zip");
         rec.save_to_zip(&zip_path).unwrap();
 
         // Verify ZIP contents
@@ -662,7 +662,7 @@ mod tests {
         rec.record_screenshot(vec![1]);
         rec.record_network_event("request", "http://x", None, None, None, None);
 
-        let zip_path = std::env::temp_dir().join("nixe_trace_meta_test.zip");
+        let zip_path = std::env::temp_dir().join("tallow_trace_meta_test.zip");
         rec.save_to_zip(&zip_path).unwrap();
 
         let file = std::fs::File::open(&zip_path).unwrap();
@@ -745,7 +745,7 @@ mod tests {
     fn test_create_trace_viewer_html_not_empty() {
         let html = create_trace_viewer_html();
         assert!(html.contains("<!DOCTYPE html>"));
-        assert!(html.contains("Nixe Trace Viewer"));
+        assert!(html.contains("Tallow Trace Viewer"));
         assert!(html.contains("actions.jsonl"));
         assert!(html.contains("network.jsonl"));
         assert!(html.contains("screenshots/"));
@@ -757,7 +757,7 @@ mod tests {
         rec.start();
         rec.stop();
 
-        let zip_path = std::env::temp_dir().join("nixe_trace_empty_test.zip");
+        let zip_path = std::env::temp_dir().join("tallow_trace_empty_test.zip");
         rec.save_to_zip(&zip_path).unwrap();
 
         let file = std::fs::File::open(&zip_path).unwrap();

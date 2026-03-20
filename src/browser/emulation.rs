@@ -1,4 +1,4 @@
-//! Environment spoofing via CDP Emulation domain for Nixe browser automation.
+//! Environment spoofing via CDP Emulation domain for Tallow browser automation.
 //!
 //! Provides per-context environment configuration: viewport size, device scale factor,
 //! touch emulation, timezone, locale, geolocation, and User-Agent overrides.

@@ -51,7 +51,7 @@ key-decisions:
 patterns-established:
   - "Tiered routing: sensitivity + policy -> backend validation before inference dispatch"
   - "LlmCostTracker on AgentRuntime for per-agent cost accounting"
-  - "agent_llm_cost() / agent_llm_tokens() builtins for Nixe-level cost introspection"
+  - "agent_llm_cost() / agent_llm_tokens() builtins for Tallow-level cost introspection"
   - "CloudProvider detection from API URL for format selection (OpenAI vs Anthropic)"
 
 requirements-completed: [AGLI-01, AGLI-02, AGLI-03, AGLI-04, AGLI-05]

@@ -19,7 +19,7 @@ must_haves:
       provides: "Annotation-aware function entry/exit for dns_policy and fingerprint"
     - path: "Cargo.toml"
       provides: "quinn, h3, h3-quinn, hickory-resolver, pcap dependencies"
-    - path: "stdlib/net.nx"
+    - path: "stdlib/net.tl"
       provides: "API stubs for QuicStream, WebSocket, PacketCapture"
     - path: "src/parser.rs"
       provides: "Positional annotation argument parsing for @dns_policy(.doh) syntax"
@@ -63,7 +63,7 @@ must_haves:
 | `src/stdlib/mod.rs` | dispatch_method routing for 3 struct types | VERIFIED | Lines 71-73: QuicStream, WebSocket, PacketCapture all route to `net::dispatch_method`. |
 | `src/interp.rs` | Annotation-aware function entry/exit | VERIFIED | Lines 3638-3683: @dns_policy and @fingerprint annotations processed before `exec_block`, cleared after. |
 | `Cargo.toml` | quinn, h3, h3-quinn, hickory-resolver, pcap | VERIFIED | Lines 61-73: quinn 0.11, h3 0.0.8, h3-quinn 0.0.10, hickory-resolver 0.24 with dns-over-https-rustls, pcap 2.2 optional. |
-| `stdlib/net.nx` | API stubs for QuicStream, WebSocket, PacketCapture | VERIFIED | 126 lines. All three struct types with method signatures, plus Packet struct. |
+| `stdlib/net.tl` | API stubs for QuicStream, WebSocket, PacketCapture | VERIFIED | 126 lines. All three struct types with method signatures, plus Packet struct. |
 | `src/parser.rs` | Positional annotation argument parsing | VERIFIED | Lines 144-178: `parse_annotation_arg` handles positional `.dotident` and bare ident args without colon. |
 
 ### Key Link Verification
@@ -96,19 +96,19 @@ No orphaned requirements found.
 
 ### 1. QUIC Connection to Real Server
 
-**Test:** Run a Nixe script that calls `QuicStream.connect("https://quic.aiortc.org:443")` and performs an HTTP/3 request.
+**Test:** Run a Tallow script that calls `QuicStream.connect("https://quic.aiortc.org:443")` and performs an HTTP/3 request.
 **Expected:** Connection succeeds, HTTP/3 response returned with status 200.
 **Why human:** Requires network connectivity and a live QUIC server. Unit tests only verify dispatch routing with unreachable endpoints.
 
 ### 2. WebSocket Message Exchange
 
-**Test:** Run a Nixe script that connects to a WebSocket echo server (e.g., `ws://echo.websocket.org`), sends a message, and receives the echo.
+**Test:** Run a Tallow script that connects to a WebSocket echo server (e.g., `ws://echo.websocket.org`), sends a message, and receives the echo.
 **Expected:** Sent message is echoed back correctly.
 **Why human:** Requires live WebSocket server. Unit tests verify routing but not actual message exchange.
 
 ### 3. DNS-over-HTTPS Resolution
 
-**Test:** Run a Nixe script with `@dns_policy(.doh)` annotation that resolves a hostname.
+**Test:** Run a Tallow script with `@dns_policy(.doh)` annotation that resolves a hostname.
 **Expected:** DNS resolution succeeds using Cloudflare DoH endpoint, returns valid IP addresses.
 **Why human:** Requires network access to Cloudflare DNS. Unit test uses plain DNS only.
 

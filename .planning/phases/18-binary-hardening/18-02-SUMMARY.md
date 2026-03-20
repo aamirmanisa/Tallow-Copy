@@ -38,7 +38,7 @@ completed: 2026-03-06
 
 # Phase 18 Plan 02: Binary Hardening Verification Summary
 
-**Integration tests compiling real Nixe binaries and verifying W^X enforcement, NX_COMPAT headers, CET ENDBR64 instructions, and stack canary symbols via llvm-readobj/llvm-objdump**
+**Integration tests compiling real Tallow binaries and verifying W^X enforcement, NX_COMPAT headers, CET ENDBR64 instructions, and stack canary symbols via llvm-readobj/llvm-objdump**
 
 ## Performance
 

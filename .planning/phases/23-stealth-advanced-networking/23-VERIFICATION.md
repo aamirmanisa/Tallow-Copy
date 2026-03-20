@@ -38,8 +38,8 @@ re_verification: false
 | `src/lib.rs` | identity_pass module declaration | VERIFIED | `pub mod identity_pass;` at line 28 |
 | `src/main.rs` | IdentityPass wired into check/build/run pipeline | VERIFIED | `IdentityPass::new(&program, &env).check()` at line 385 |
 | `src/stdlib/mod.rs` | dispatch_method routing for all 8 new types | VERIFIED | TorPool, ProxyChain, Tunnel, OnionAddr, GrpcServer, GrpcClient, TrafficShape, Transport all routed (lines 87-97) |
-| `stdlib/net.nx` | API stubs for all Phase 23 types | VERIFIED | 398 lines, stubs for all constructors + method documentation |
-| `tests/fixtures/stealth_net.nx` | Integration test fixture | VERIFIED | 41 lines, exercises all 9 Phase 23 type constructors |
+| `stdlib/net.tl` | API stubs for all Phase 23 types | VERIFIED | 398 lines, stubs for all constructors + method documentation |
+| `tests/fixtures/stealth_net.tl` | Integration test fixture | VERIFIED | 41 lines, exercises all 9 Phase 23 type constructors |
 | `Cargo.toml` | Feature flags for tor, wireguard | VERIFIED | `tor = []` and `wireguard = []` feature flags present |
 
 ### Key Link Verification
@@ -49,7 +49,7 @@ re_verification: false
 | `src/stdlib/mod.rs` | `src/stdlib/net.rs` | dispatch_method routing | WIRED | All 8 types route to `net::dispatch_method` (lines 87-97) |
 | `src/main.rs` | `src/identity_pass.rs` | IdentityPass in pipeline | WIRED | `IdentityPass::new(&program, &env).check()` at main.rs:385 |
 | `src/identity_pass.rs` | `src/stdlib/net.rs` | SPIFFE_IDENTITY thread-local | WIRED | Thread-local declared at net.rs:38, set/get functions at net.rs:43-48 |
-| `tests/fixtures/stealth_net.nx` | `src/stdlib/net.rs` | Interpreter execution | WIRED | Integration test at net.rs:2706 runs fixture through lexer->parser->interpreter, verifies output |
+| `tests/fixtures/stealth_net.tl` | `src/stdlib/net.rs` | Interpreter execution | WIRED | Integration test at net.rs:2706 runs fixture through lexer->parser->interpreter, verifies output |
 
 ### Requirements Coverage
 
@@ -70,7 +70,7 @@ No orphaned requirements found.
 | File | Line | Pattern | Severity | Impact |
 |------|------|---------|----------|--------|
 | `src/stdlib/net.rs` | 1198 | "placeholder for pool-based rotation" comment | Info | Documentation comment only, not a code stub; rotate function has real implementation |
-| `src/stdlib/net.rs` | 1614,1723 | Unused struct fields (rate_ms, cover_traffic, transport_type, endpoint) | Warning | Fields stored but not read by Rust code; they exist in Value::Struct for Nixe access, compiler warning only |
+| `src/stdlib/net.rs` | 1614,1723 | Unused struct fields (rate_ms, cover_traffic, transport_type, endpoint) | Warning | Fields stored but not read by Rust code; they exist in Value::Struct for Tallow access, compiler warning only |
 
 No blockers found. The "unused fields" warnings are expected -- these fields are stored in the registry HashMap but accessed through Value::Struct in the interpreter, not directly through Rust field access.
 
@@ -78,13 +78,13 @@ No blockers found. The "unused fields" warnings are expected -- these fields are
 
 ### 1. TorPool.fetch actual routing
 
-**Test:** Run a Nixe script with `let tor = net.tor_pool_create(1)` and `tor.fetch("https://check.torproject.org")` with a local Tor daemon running on port 9050
+**Test:** Run a Tallow script with `let tor = net.tor_pool_create(1)` and `tor.fetch("https://check.torproject.org")` with a local Tor daemon running on port 9050
 **Expected:** Response body indicates traffic came through Tor exit node
 **Why human:** Requires running Tor daemon; simulated fallback returns error without Tor
 
 ### 2. GrpcClient.call actual RPC
 
-**Test:** Start a gRPC-compatible HTTP server, then run GrpcClient.connect + call from Nixe
+**Test:** Start a gRPC-compatible HTTP server, then run GrpcClient.connect + call from Tallow
 **Expected:** HTTP POST sent with application/grpc+json content type, response parsed
 **Why human:** Requires external server; unit test covers error path only
 

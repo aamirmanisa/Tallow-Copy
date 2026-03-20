@@ -10,7 +10,7 @@ requires:
   - phase: 47-02
     provides: "Enum data variants and map methods"
 provides:
-  - "Import pre-pass resolving local .nx files into single compilation unit"
+  - "Import pre-pass resolving local .tl files into single compilation unit"
   - "compile_with_target_and_source_dir API for multi-file compilation"
   - "rand module codegen (int, float, bool) via C rand()/srand()"
   - "log module codegen (info, error, warn, debug, fatal) via printf"
@@ -61,7 +61,7 @@ completed: 2026-03-07
 - **Files modified:** 2
 
 ## Accomplishments
-- Import system resolves local .nx files, parses them, and merges into single compilation unit
+- Import system resolves local .tl files, parses them, and merges into single compilation unit
 - Circular import protection via visited HashSet
 - 4 new stdlib modules in codegen: rand (int/float/bool), log (info/error/warn/debug/fatal), process (exit/run/pid), url (host/path)
 - 16 new tests all passing, 532 total codegen tests pass

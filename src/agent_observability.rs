@@ -280,7 +280,7 @@ impl SpanBuffer {
     /// Format:
     /// ```json
     /// {"resourceSpans": [{"resource": {"attributes": []},
-    ///   "scopeSpans": [{"scope": {"name": "nixe-agent"}, "spans": [...]}]}]}
+    ///   "scopeSpans": [{"scope": {"name": "tallow-agent"}, "spans": [...]}]}]}
     /// ```
     pub fn to_otlp_json(&self) -> serde_json::Value {
         let spans: Vec<serde_json::Value> =
@@ -293,7 +293,7 @@ impl SpanBuffer {
                 },
                 "scopeSpans": [{
                     "scope": {
-                        "name": "nixe-agent"
+                        "name": "tallow-agent"
                     },
                     "spans": spans
                 }]
@@ -895,7 +895,7 @@ mod tests {
 
         let scope_spans = resource_spans[0]["scopeSpans"].as_array().unwrap();
         assert_eq!(scope_spans.len(), 1);
-        assert_eq!(scope_spans[0]["scope"]["name"], "nixe-agent");
+        assert_eq!(scope_spans[0]["scope"]["name"], "tallow-agent");
 
         let spans = scope_spans[0]["spans"].as_array().unwrap();
         assert_eq!(spans.len(), 1);

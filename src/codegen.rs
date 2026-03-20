@@ -1,4 +1,4 @@
-//! LLVM IR code generation for Nixe.
+//! LLVM IR code generation for Tallow.
 //!
 //! Emits LLVM IR as text (.ll files), then invokes `clang` to compile
 //! to a native binary. This avoids requiring the full LLVM development
@@ -41,7 +41,7 @@ enum LLType {
     I64,
     F64,
     I8Ptr,      // ptr — strings and opaque pointers
-    ResultPtr,  // ptr to %struct.NixeResult — tagged union
+    ResultPtr,  // ptr to %struct.TallowResult — tagged union
     Void,
 }
 
@@ -318,7 +318,7 @@ pub struct CodeGen<'a> {
     // Global env pointer declarations for capturing closures
     // Each capturing closure gets: @__closure_N_env = global ptr null
     closure_env_globals: Vec<u32>,
-    // Whether the nixe_replace_all helper function needs to be emitted
+    // Whether the tallow_replace_all helper function needs to be emitted
     needs_replace_all_helper: bool,
 
     // Browser handle tracking: variable name → browser kind ("Browser", "Page", "Element", "Response")
@@ -404,7 +404,7 @@ impl<'a> CodeGen<'a> {
 
     // ── Public API ──────────────────────────────────────────────────────────
 
-    /// Compile a Nixe program to a native binary.
+    /// Compile a Tallow program to a native binary.
     ///
     /// 1. Emits LLVM IR to `<output_path>.ll`
     /// 2. Invokes `clang` to compile to native binary
@@ -417,7 +417,7 @@ impl<'a> CodeGen<'a> {
         Self::compile_with_target(program, env, output_path, TargetConfig::host())
     }
 
-    /// Compile a Nixe program to a native binary with a specific target.
+    /// Compile a Tallow program to a native binary with a specific target.
     pub fn compile_with_target(
         program: &Program,
         env: &TypeEnv,
@@ -504,7 +504,7 @@ impl<'a> CodeGen<'a> {
             cmd.arg(flag);
         }
 
-        // Link the Nixe runtime static library if available
+        // Link the Tallow runtime static library if available
         if let Some(lib_path) = find_runtime_lib_for_target(&cg.target) {
             cmd.arg(&lib_path);
 
@@ -551,7 +551,7 @@ impl<'a> CodeGen<'a> {
         }
 
         // Clean up temporary files (keep them for debugging if env var set)
-        if std::env::var("NIXE_KEEP_IR").is_err() {
+        if std::env::var("TALLOW_KEEP_IR").is_err() {
             let _ = std::fs::remove_file(&ll_path);
             if let Some(stub) = stub_path {
                 let _ = std::fs::remove_file(&stub);
@@ -567,16 +567,16 @@ impl<'a> CodeGen<'a> {
     /// would replace this in the future.
     pub fn async_stub_source() -> &'static str {
         r#"#include <stdlib.h>
-typedef void* (*nixe_async_fn_t)(void*);
-void* nixe_async_spawn(nixe_async_fn_t fn, void* args) { return fn(args); }
-void* nixe_async_await(void* future) { return future; }
-void nixe_async_runtime_init(void) {}
-void nixe_async_runtime_shutdown(void) {}
+typedef void* (*tallow_async_fn_t)(void*);
+void* tallow_async_spawn(tallow_async_fn_t fn, void* args) { return fn(args); }
+void* tallow_async_await(void* future) { return future; }
+void tallow_async_runtime_init(void) {}
+void tallow_async_runtime_shutdown(void) {}
 "#
     }
 
     /// Resolve import statements: parse imported .nx files and merge their items.
-    /// stdlib imports (nixe.X) are skipped (handled via module dispatch).
+    /// stdlib imports (tallow.X) are skipped (handled via module dispatch).
     /// Local imports resolve relative to source_dir.
     fn resolve_imports(&mut self) {
         let mut visited = HashSet::new();
@@ -586,12 +586,12 @@ void nixe_async_runtime_shutdown(void) {}
         for item in self.program.items.clone() {
             if let Item::Import(ref import) = item {
                 let path = &import.path;
-                // Skip stdlib imports (nixe.math, nixe.env, etc.)
-                if path.first().map(|s| s.as_str()) == Some("nixe") {
+                // Skip stdlib imports (tallow.math, tallow.env, etc.)
+                if path.first().map(|s| s.as_str()) == Some("tallow") {
                     continue;
                 }
                 // Local file import
-                let file_name = format!("{}.nx", path.join("/"));
+                let file_name = format!("{}.tl", path.join("/"));
                 let file_path = if source_dir.is_empty() {
                     file_name
                 } else {
@@ -609,8 +609,8 @@ void nixe_async_runtime_shutdown(void) {}
                         for sub_item in &parsed.items {
                             if let Item::Import(sub_import) = sub_item {
                                 let sub_path = &sub_import.path;
-                                if sub_path.first().map(|s| s.as_str()) != Some("nixe") {
-                                    let sub_file = format!("{}.nx", sub_path.join("/"));
+                                if sub_path.first().map(|s| s.as_str()) != Some("tallow") {
+                                    let sub_file = format!("{}.tl", sub_path.join("/"));
                                     let sub_full = if source_dir.is_empty() {
                                         sub_file
                                     } else {
@@ -690,15 +690,15 @@ void nixe_async_runtime_shutdown(void) {}
         let mut ir = String::new();
 
         // Module header
-        ir.push_str("; ModuleID = 'nixe'\n");
-        ir.push_str("source_filename = \"nixe\"\n");
+        ir.push_str("; ModuleID = 'tallow'\n");
+        ir.push_str("source_filename = \"tallow\"\n");
         // Platform-specific target (runtime-selected via TargetConfig)
         ir.push_str(&format!("target datalayout = \"{}\"\n", self.target.data_layout));
         ir.push_str(&format!("target triple = \"{}\"\n\n", self.target.triple));
 
         // Built-in type definitions
         ir.push_str("; Built-in types\n");
-        ir.push_str("%struct.NixeResult = type { i64, i64, i64 }\n");
+        ir.push_str("%struct.TallowResult = type { i64, i64, i64 }\n");
         ir.push('\n');
 
         // Struct type definitions
@@ -806,118 +806,118 @@ void nixe_async_runtime_shutdown(void) {}
         ir.push('\n');
 
         // Runtime FFI declarations (browser + fetch)
-        ir.push_str("; Nixe runtime FFI\n");
-        ir.push_str("declare ptr @nixe_fetch(ptr)\n");
-        ir.push_str("declare i32 @nixe_response_status(ptr)\n");
-        ir.push_str("declare ptr @nixe_response_body(ptr)\n");
-        ir.push_str("declare ptr @nixe_response_url(ptr)\n");
-        ir.push_str("declare void @nixe_response_free(ptr)\n");
-        ir.push_str("declare ptr @nixe_browser_launch(i32)\n");
-        ir.push_str("declare void @nixe_browser_close(ptr)\n");
-        ir.push_str("declare ptr @nixe_browser_new_page(ptr)\n");
-        ir.push_str("declare i32 @nixe_page_goto(ptr, ptr)\n");
-        ir.push_str("declare ptr @nixe_page_title(ptr)\n");
-        ir.push_str("declare ptr @nixe_page_url(ptr)\n");
-        ir.push_str("declare i32 @nixe_page_reload(ptr)\n");
-        ir.push_str("declare ptr @nixe_page_query_selector(ptr, ptr)\n");
-        ir.push_str("declare ptr @nixe_page_query_selector_all(ptr, ptr)\n");
-        ir.push_str("declare ptr @nixe_element_text(ptr)\n");
-        ir.push_str("declare ptr @nixe_element_inner_html(ptr)\n");
-        ir.push_str("declare ptr @nixe_element_attribute(ptr, ptr)\n");
-        ir.push_str("declare i32 @nixe_element_click(ptr)\n");
-        ir.push_str("declare i32 @nixe_element_type_text(ptr, ptr, i32)\n");
-        ir.push_str("declare void @nixe_element_free(ptr)\n");
-        ir.push_str("declare i32 @nixe_array_len(ptr)\n");
-        ir.push_str("declare ptr @nixe_array_get(ptr, i32)\n");
-        ir.push_str("declare void @nixe_array_free(ptr)\n");
-        ir.push_str("declare ptr @nixe_last_error()\n");
-        ir.push_str("declare void @nixe_free_string(ptr)\n");
+        ir.push_str("; Tallow runtime FFI\n");
+        ir.push_str("declare ptr @tallow_fetch(ptr)\n");
+        ir.push_str("declare i32 @tallow_response_status(ptr)\n");
+        ir.push_str("declare ptr @tallow_response_body(ptr)\n");
+        ir.push_str("declare ptr @tallow_response_url(ptr)\n");
+        ir.push_str("declare void @tallow_response_free(ptr)\n");
+        ir.push_str("declare ptr @tallow_browser_launch(i32)\n");
+        ir.push_str("declare void @tallow_browser_close(ptr)\n");
+        ir.push_str("declare ptr @tallow_browser_new_page(ptr)\n");
+        ir.push_str("declare i32 @tallow_page_goto(ptr, ptr)\n");
+        ir.push_str("declare ptr @tallow_page_title(ptr)\n");
+        ir.push_str("declare ptr @tallow_page_url(ptr)\n");
+        ir.push_str("declare i32 @tallow_page_reload(ptr)\n");
+        ir.push_str("declare ptr @tallow_page_query_selector(ptr, ptr)\n");
+        ir.push_str("declare ptr @tallow_page_query_selector_all(ptr, ptr)\n");
+        ir.push_str("declare ptr @tallow_element_text(ptr)\n");
+        ir.push_str("declare ptr @tallow_element_inner_html(ptr)\n");
+        ir.push_str("declare ptr @tallow_element_attribute(ptr, ptr)\n");
+        ir.push_str("declare i32 @tallow_element_click(ptr)\n");
+        ir.push_str("declare i32 @tallow_element_type_text(ptr, ptr, i32)\n");
+        ir.push_str("declare void @tallow_element_free(ptr)\n");
+        ir.push_str("declare i32 @tallow_array_len(ptr)\n");
+        ir.push_str("declare ptr @tallow_array_get(ptr, i32)\n");
+        ir.push_str("declare void @tallow_array_free(ptr)\n");
+        ir.push_str("declare ptr @tallow_last_error()\n");
+        ir.push_str("declare void @tallow_free_string(ptr)\n");
         ir.push('\n');
 
         // Crypto + Transfer FFI declarations
         ir.push_str("; Crypto FFI\n");
-        ir.push_str("declare ptr @nixe_blake3_hash(ptr)\n");
-        ir.push_str("declare ptr @nixe_blake3_hash_bytes(ptr, i64)\n");
-        ir.push_str("declare ptr @nixe_aes256_gcm_encrypt(ptr, ptr, ptr, i64, ptr)\n");
-        ir.push_str("declare ptr @nixe_aes256_gcm_decrypt(ptr, ptr, ptr, i64, ptr)\n");
-        ir.push_str("declare i32 @nixe_argon2id_hash(ptr, ptr, i64, ptr)\n");
-        ir.push_str("declare ptr @nixe_sha256(ptr)\n");
-        ir.push_str("declare ptr @nixe_sha384(ptr)\n");
-        ir.push_str("declare ptr @nixe_sha512(ptr)\n");
-        ir.push_str("declare ptr @nixe_sha3_256(ptr)\n");
-        ir.push_str("declare ptr @nixe_hmac_sha256(ptr, ptr)\n");
-        ir.push_str("declare i32 @nixe_hkdf_sha256(ptr, i64, ptr, i64, ptr, i64, ptr, i64)\n");
-        ir.push_str("declare i32 @nixe_ed25519_sign(ptr, ptr, i64, ptr)\n");
-        ir.push_str("declare i32 @nixe_ed25519_verify(ptr, ptr, i64, ptr)\n");
-        ir.push_str("declare i32 @nixe_x25519(ptr, ptr, ptr)\n");
-        ir.push_str("declare void @nixe_random_bytes(ptr, i64)\n");
-        ir.push_str("declare ptr @nixe_zstd_compress(ptr, i64, i32, ptr)\n");
-        ir.push_str("declare ptr @nixe_zstd_decompress(ptr, i64, ptr)\n");
-        ir.push_str("declare ptr @nixe_lz4_compress(ptr, i64, ptr)\n");
-        ir.push_str("declare ptr @nixe_lz4_decompress(ptr, i64, ptr)\n");
-        ir.push_str("declare ptr @nixe_chacha20_poly1305_encrypt(ptr, ptr, ptr, i64, ptr)\n");
-        ir.push_str("declare ptr @nixe_chacha20_poly1305_decrypt(ptr, ptr, ptr, i64, ptr)\n");
-        ir.push_str("declare ptr @nixe_reed_solomon_encode(ptr, i64, i64, i64, ptr)\n");
-        ir.push_str("declare void @nixe_free_bytes(ptr, i64)\n");
+        ir.push_str("declare ptr @tallow_blake3_hash(ptr)\n");
+        ir.push_str("declare ptr @tallow_blake3_hash_bytes(ptr, i64)\n");
+        ir.push_str("declare ptr @tallow_aes256_gcm_encrypt(ptr, ptr, ptr, i64, ptr)\n");
+        ir.push_str("declare ptr @tallow_aes256_gcm_decrypt(ptr, ptr, ptr, i64, ptr)\n");
+        ir.push_str("declare i32 @tallow_argon2id_hash(ptr, ptr, i64, ptr)\n");
+        ir.push_str("declare ptr @tallow_sha256(ptr)\n");
+        ir.push_str("declare ptr @tallow_sha384(ptr)\n");
+        ir.push_str("declare ptr @tallow_sha512(ptr)\n");
+        ir.push_str("declare ptr @tallow_sha3_256(ptr)\n");
+        ir.push_str("declare ptr @tallow_hmac_sha256(ptr, ptr)\n");
+        ir.push_str("declare i32 @tallow_hkdf_sha256(ptr, i64, ptr, i64, ptr, i64, ptr, i64)\n");
+        ir.push_str("declare i32 @tallow_ed25519_sign(ptr, ptr, i64, ptr)\n");
+        ir.push_str("declare i32 @tallow_ed25519_verify(ptr, ptr, i64, ptr)\n");
+        ir.push_str("declare i32 @tallow_x25519(ptr, ptr, ptr)\n");
+        ir.push_str("declare void @tallow_random_bytes(ptr, i64)\n");
+        ir.push_str("declare ptr @tallow_zstd_compress(ptr, i64, i32, ptr)\n");
+        ir.push_str("declare ptr @tallow_zstd_decompress(ptr, i64, ptr)\n");
+        ir.push_str("declare ptr @tallow_lz4_compress(ptr, i64, ptr)\n");
+        ir.push_str("declare ptr @tallow_lz4_decompress(ptr, i64, ptr)\n");
+        ir.push_str("declare ptr @tallow_chacha20_poly1305_encrypt(ptr, ptr, ptr, i64, ptr)\n");
+        ir.push_str("declare ptr @tallow_chacha20_poly1305_decrypt(ptr, ptr, ptr, i64, ptr)\n");
+        ir.push_str("declare ptr @tallow_reed_solomon_encode(ptr, i64, i64, i64, ptr)\n");
+        ir.push_str("declare void @tallow_free_bytes(ptr, i64)\n");
         ir.push('\n');
         ir.push_str("; Transfer FFI\n");
-        ir.push_str("declare ptr @nixe_file_hash(ptr)\n");
-        ir.push_str("declare i32 @nixe_encrypt_file(ptr, ptr, ptr)\n");
-        ir.push_str("declare i32 @nixe_decrypt_file(ptr, ptr, ptr)\n");
-        ir.push_str("declare i64 @nixe_copy_file(ptr, ptr)\n");
-        ir.push_str("declare ptr @nixe_delta_scan(ptr)\n");
+        ir.push_str("declare ptr @tallow_file_hash(ptr)\n");
+        ir.push_str("declare i32 @tallow_encrypt_file(ptr, ptr, ptr)\n");
+        ir.push_str("declare i32 @tallow_decrypt_file(ptr, ptr, ptr)\n");
+        ir.push_str("declare i64 @tallow_copy_file(ptr, ptr)\n");
+        ir.push_str("declare ptr @tallow_delta_scan(ptr)\n");
         ir.push('\n');
 
         // Browser extended FFI declarations
         ir.push_str("; Browser extended FFI\n");
-        ir.push_str("declare ptr @nixe_page_content(ptr)\n");
-        ir.push_str("declare i32 @nixe_page_set_content(ptr, ptr)\n");
-        ir.push_str("declare ptr @nixe_page_screenshot(ptr)\n");
-        ir.push_str("declare ptr @nixe_page_pdf(ptr)\n");
-        ir.push_str("declare ptr @nixe_page_get_cookies(ptr)\n");
-        ir.push_str("declare i32 @nixe_page_clear_cookies(ptr)\n");
-        ir.push_str("declare i32 @nixe_page_set_viewport(ptr, i32, i32, double)\n");
-        ir.push_str("declare i32 @nixe_page_set_user_agent(ptr, ptr)\n");
-        ir.push_str("declare i32 @nixe_page_set_geolocation(ptr, double, double, double)\n");
-        ir.push_str("declare ptr @nixe_element_outer_html(ptr)\n");
-        ir.push_str("declare ptr @nixe_element_tag_name(ptr)\n");
-        ir.push_str("declare i32 @nixe_element_bounding_box(ptr, ptr, ptr, ptr, ptr)\n");
-        ir.push_str("declare i32 @nixe_element_focus(ptr)\n");
-        ir.push_str("declare i32 @nixe_element_clear(ptr)\n");
-        ir.push_str("declare i32 @nixe_element_scroll_into_view(ptr)\n");
-        ir.push_str("declare i32 @nixe_element_is_enabled(ptr)\n");
-        ir.push_str("declare ptr @nixe_page_extract_all_text(ptr, ptr)\n");
-        ir.push_str("declare ptr @nixe_page_evaluate(ptr, ptr)\n");
-        ir.push_str("declare ptr @nixe_page_accessibility_tree(ptr)\n");
-        ir.push_str("declare ptr @nixe_page_detect_captcha(ptr)\n");
-        ir.push_str("declare i32 @nixe_page_apply_stealth(ptr)\n");
-        ir.push_str("declare ptr @nixe_page_enter_iframe(ptr, ptr)\n");
-        ir.push_str("declare i32 @nixe_page_block_resources(ptr)\n");
-        ir.push_str("declare i32 @nixe_page_handle_cookie_consent(ptr, i32)\n");
-        ir.push_str("declare i32 @nixe_page_wait_stable(ptr, i64, i64)\n");
-        ir.push_str("declare ptr @nixe_page_detect_pagination(ptr)\n");
-        ir.push_str("declare void @nixe_page_free(ptr)\n");
+        ir.push_str("declare ptr @tallow_page_content(ptr)\n");
+        ir.push_str("declare i32 @tallow_page_set_content(ptr, ptr)\n");
+        ir.push_str("declare ptr @tallow_page_screenshot(ptr)\n");
+        ir.push_str("declare ptr @tallow_page_pdf(ptr)\n");
+        ir.push_str("declare ptr @tallow_page_get_cookies(ptr)\n");
+        ir.push_str("declare i32 @tallow_page_clear_cookies(ptr)\n");
+        ir.push_str("declare i32 @tallow_page_set_viewport(ptr, i32, i32, double)\n");
+        ir.push_str("declare i32 @tallow_page_set_user_agent(ptr, ptr)\n");
+        ir.push_str("declare i32 @tallow_page_set_geolocation(ptr, double, double, double)\n");
+        ir.push_str("declare ptr @tallow_element_outer_html(ptr)\n");
+        ir.push_str("declare ptr @tallow_element_tag_name(ptr)\n");
+        ir.push_str("declare i32 @tallow_element_bounding_box(ptr, ptr, ptr, ptr, ptr)\n");
+        ir.push_str("declare i32 @tallow_element_focus(ptr)\n");
+        ir.push_str("declare i32 @tallow_element_clear(ptr)\n");
+        ir.push_str("declare i32 @tallow_element_scroll_into_view(ptr)\n");
+        ir.push_str("declare i32 @tallow_element_is_enabled(ptr)\n");
+        ir.push_str("declare ptr @tallow_page_extract_all_text(ptr, ptr)\n");
+        ir.push_str("declare ptr @tallow_page_evaluate(ptr, ptr)\n");
+        ir.push_str("declare ptr @tallow_page_accessibility_tree(ptr)\n");
+        ir.push_str("declare ptr @tallow_page_detect_captcha(ptr)\n");
+        ir.push_str("declare i32 @tallow_page_apply_stealth(ptr)\n");
+        ir.push_str("declare ptr @tallow_page_enter_iframe(ptr, ptr)\n");
+        ir.push_str("declare i32 @tallow_page_block_resources(ptr)\n");
+        ir.push_str("declare i32 @tallow_page_handle_cookie_consent(ptr, i32)\n");
+        ir.push_str("declare i32 @tallow_page_wait_stable(ptr, i64, i64)\n");
+        ir.push_str("declare ptr @tallow_page_detect_pagination(ptr)\n");
+        ir.push_str("declare void @tallow_page_free(ptr)\n");
         ir.push('\n');
 
         // Enterprise FFI declarations
         ir.push_str("; Enterprise FFI\n");
-        ir.push_str("declare ptr @nixe_pii_scan(ptr)\n");
-        ir.push_str("declare ptr @nixe_pii_redact(ptr)\n");
-        ir.push_str("declare i64 @nixe_content_fingerprint(ptr)\n");
-        ir.push_str("declare double @nixe_content_similarity(i64, i64)\n");
-        ir.push_str("declare ptr @nixe_html_extract_text(ptr, ptr)\n");
-        ir.push_str("declare ptr @nixe_html_extract_links(ptr)\n");
-        ir.push_str("declare i32 @nixe_audit_log(ptr, ptr)\n");
-        ir.push_str("declare ptr @nixe_audit_export()\n");
+        ir.push_str("declare ptr @tallow_pii_scan(ptr)\n");
+        ir.push_str("declare ptr @tallow_pii_redact(ptr)\n");
+        ir.push_str("declare i64 @tallow_content_fingerprint(ptr)\n");
+        ir.push_str("declare double @tallow_content_similarity(i64, i64)\n");
+        ir.push_str("declare ptr @tallow_html_extract_text(ptr, ptr)\n");
+        ir.push_str("declare ptr @tallow_html_extract_links(ptr)\n");
+        ir.push_str("declare i32 @tallow_audit_log(ptr, ptr)\n");
+        ir.push_str("declare ptr @tallow_audit_export()\n");
         ir.push('\n');
 
         // Async runtime FFI declarations (only if program uses async)
         if self.has_async {
             ir.push_str("; Async runtime FFI\n");
-            ir.push_str("declare ptr @nixe_async_spawn(ptr, ptr)\n");
-            ir.push_str("declare ptr @nixe_async_await(ptr)\n");
-            ir.push_str("declare void @nixe_async_runtime_init()\n");
-            ir.push_str("declare void @nixe_async_runtime_shutdown()\n");
+            ir.push_str("declare ptr @tallow_async_spawn(ptr, ptr)\n");
+            ir.push_str("declare ptr @tallow_async_await(ptr)\n");
+            ir.push_str("declare void @tallow_async_runtime_init()\n");
+            ir.push_str("declare void @tallow_async_runtime_shutdown()\n");
             ir.push('\n');
         }
 
@@ -953,10 +953,10 @@ void nixe_async_runtime_shutdown(void) {}
             ir.push_str(&self.lifted_closures);
         }
 
-        // Helper: nixe_replace_all — replace all occurrences of `from` with `to`
+        // Helper: tallow_replace_all — replace all occurrences of `from` with `to`
         if self.needs_replace_all_helper {
             ir.push_str("; Helper: replace all occurrences\n");
-            ir.push_str("define ptr @nixe_replace_all(ptr %src, ptr %from, ptr %to) #0 {\n");
+            ir.push_str("define ptr @tallow_replace_all(ptr %src, ptr %from, ptr %to) #0 {\n");
             ir.push_str("entry:\n");
             ir.push_str("  %from_len = call i64 @strlen(ptr %from)\n");
             ir.push_str("  %to_len = call i64 @strlen(ptr %to)\n");
@@ -1011,17 +1011,17 @@ void nixe_async_runtime_shutdown(void) {}
             ir.push_str("}\n\n");
         }
 
-        // Main entry point wrapper (calls Nixe's main())
+        // Main entry point wrapper (calls Tallow's main())
         if self.functions.contains_key("main") {
             ir.push_str("; Entry point\n");
-            ir.push_str("define i32 @__nixe_entry() #0 {\n");
+            ir.push_str("define i32 @__tallow_entry() #0 {\n");
             ir.push_str("entry:\n");
             if self.has_async {
-                ir.push_str("  call void @nixe_async_runtime_init()\n");
+                ir.push_str("  call void @tallow_async_runtime_init()\n");
             }
-            ir.push_str("  call void @nixe.main()\n");
+            ir.push_str("  call void @tallow.main()\n");
             if self.has_async {
-                ir.push_str("  call void @nixe_async_runtime_shutdown()\n");
+                ir.push_str("  call void @tallow_async_runtime_shutdown()\n");
             }
             ir.push_str("  ret i32 0\n");
             ir.push_str("}\n\n");
@@ -1029,7 +1029,7 @@ void nixe_async_runtime_shutdown(void) {}
             // The actual C main
             ir.push_str("define i32 @main(i32 %argc, ptr %argv) #0 {\n");
             ir.push_str("entry:\n");
-            ir.push_str("  %ret = call i32 @__nixe_entry()\n");
+            ir.push_str("  %ret = call i32 @__tallow_entry()\n");
             ir.push_str("  ret i32 %ret\n");
             ir.push_str("}\n");
         }
@@ -1398,7 +1398,7 @@ void nixe_async_runtime_shutdown(void) {}
             .collect()
     }
 
-    /// Infer a concrete Nixe type name from an expression.
+    /// Infer a concrete Tallow type name from an expression.
     fn infer_concrete_type(&self, expr: &ExprKind) -> String {
         match expr {
             ExprKind::IntLit(_) => "i64".to_string(),
@@ -1443,7 +1443,7 @@ void nixe_async_runtime_shutdown(void) {}
         Ok(())
     }
 
-    /// Emit the body of an async function as `@nixe.<name>.body`
+    /// Emit the body of an async function as `@tallow.<name>.body`
     fn emit_async_body(&mut self, func: &FnDecl) -> Result<(), String> {
         self.next_reg = 0;
         self.next_label = 0;
@@ -1530,7 +1530,7 @@ void nixe_async_runtime_shutdown(void) {}
         Ok(())
     }
 
-    /// Emit the async wrapper: calls nixe_async_spawn with body fn pointer
+    /// Emit the async wrapper: calls tallow_async_spawn with body fn pointer
     fn emit_async_wrapper(&mut self, func: &FnDecl) -> Result<(), String> {
         self.next_reg = 0;
         self.next_label = 0;
@@ -1557,7 +1557,7 @@ void nixe_async_runtime_shutdown(void) {}
             // No args — pass null
             let handle = self.fresh_reg();
             self.emit_line(&format!(
-                "{handle} = call ptr @nixe_async_spawn(ptr @{body_mangled}, ptr null)"
+                "{handle} = call ptr @tallow_async_spawn(ptr @{body_mangled}, ptr null)"
             ));
             self.emit_line(&format!("ret ptr {handle}"));
         } else {
@@ -1596,7 +1596,7 @@ void nixe_async_runtime_shutdown(void) {}
 
             let handle = self.fresh_reg();
             self.emit_line(&format!(
-                "{handle} = call ptr @nixe_async_spawn(ptr @{body_mangled}, ptr {args_buf})"
+                "{handle} = call ptr @tallow_async_spawn(ptr @{body_mangled}, ptr {args_buf})"
             ));
             self.emit_line(&format!("ret ptr {handle}"));
         }
@@ -1917,10 +1917,10 @@ void nixe_async_runtime_shutdown(void) {}
                 if is_result_pattern {
                     if let Pattern::Variant { name, fields } = pattern.as_ref() {
                         let target_tag: i64 = if name == "Ok" { 0 } else { 1 };
-                        // Load tag from NixeResult ptr
+                        // Load tag from TallowResult ptr
                         let tag_ptr = self.fresh_reg();
                         self.emit_line(&format!(
-                            "{tag_ptr} = getelementptr %struct.NixeResult, ptr {}, i32 0, i32 0",
+                            "{tag_ptr} = getelementptr %struct.TallowResult, ptr {}, i32 0, i32 0",
                             val.reg
                         ));
                         let tag_val = self.fresh_reg();
@@ -1937,7 +1937,7 @@ void nixe_async_runtime_shutdown(void) {}
                         self.body.push_str(&format!("{body_label}:\n"));
                         let val_ptr = self.fresh_reg();
                         self.emit_line(&format!(
-                            "{val_ptr} = getelementptr %struct.NixeResult, ptr {}, i32 0, i32 1",
+                            "{val_ptr} = getelementptr %struct.TallowResult, ptr {}, i32 0, i32 1",
                             val.reg
                         ));
                         let inner_val = self.fresh_reg();
@@ -2083,7 +2083,7 @@ void nixe_async_runtime_shutdown(void) {}
                     Ok(LLValue::new(val, ty))
                 } else {
                     // Might be a function reference — treat as unresolved for now
-                    Ok(LLValue::new(format!("@nixe.{name}"), LLType::I8Ptr))
+                    Ok(LLValue::new(format!("@tallow.{name}"), LLType::I8Ptr))
                 }
             }
 
@@ -2252,7 +2252,7 @@ void nixe_async_runtime_shutdown(void) {}
                         let target_tag: i64 = if name == "Ok" { 0 } else { 1 };
                         let tag_ptr = self.fresh_reg();
                         self.emit_line(&format!(
-                            "{tag_ptr} = getelementptr %struct.NixeResult, ptr {}, i32 0, i32 0",
+                            "{tag_ptr} = getelementptr %struct.TallowResult, ptr {}, i32 0, i32 0",
                             val.reg
                         ));
                         let tag_val = self.fresh_reg();
@@ -2269,7 +2269,7 @@ void nixe_async_runtime_shutdown(void) {}
                         self.body.push_str(&format!("{then_label}:\n"));
                         let val_ptr = self.fresh_reg();
                         self.emit_line(&format!(
-                            "{val_ptr} = getelementptr %struct.NixeResult, ptr {}, i32 0, i32 1",
+                            "{val_ptr} = getelementptr %struct.TallowResult, ptr {}, i32 0, i32 1",
                             val.reg
                         ));
                         let inner_val = self.fresh_reg();
@@ -2278,7 +2278,7 @@ void nixe_async_runtime_shutdown(void) {}
                         // Load value_type to determine if it's int(0), float(1), or string(2)
                         let vtype_ptr = self.fresh_reg();
                         self.emit_line(&format!(
-                            "{vtype_ptr} = getelementptr %struct.NixeResult, ptr {}, i32 0, i32 2",
+                            "{vtype_ptr} = getelementptr %struct.TallowResult, ptr {}, i32 0, i32 2",
                             val.reg
                         ));
                         let vtype = self.fresh_reg();
@@ -2552,7 +2552,7 @@ void nixe_async_runtime_shutdown(void) {}
                 // an environment struct is created and passed as the first parameter.
                 let closure_id = self.next_closure;
                 self.next_closure += 1;
-                let fn_name = format!("nixe.__closure_{closure_id}");
+                let fn_name = format!("tallow.__closure_{closure_id}");
 
                 // Analyze free variables (captures from enclosing scope)
                 let captures = find_free_vars(params, body);
@@ -2732,14 +2732,14 @@ void nixe_async_runtime_shutdown(void) {}
 
             // ── Try / Await ──────────────────────────────────────────────
             ExprKind::Try(inner) => {
-                // ? operator: evaluate inner (should be ptr to NixeResult),
+                // ? operator: evaluate inner (should be ptr to TallowResult),
                 // check tag — if Err, propagate; if Ok, extract value
                 let result = self.emit_expr(inner)?;
                 if result.ty == LLType::ResultPtr || result.ty == LLType::I8Ptr {
                     // Load tag
                     let tag_gep = self.fresh_reg();
                     self.emit_line(&format!(
-                        "{tag_gep} = getelementptr %struct.NixeResult, ptr {}, i64 0, i32 0",
+                        "{tag_gep} = getelementptr %struct.TallowResult, ptr {}, i64 0, i32 0",
                         result.reg
                     ));
                     let tag = self.fresh_reg();
@@ -2759,7 +2759,7 @@ void nixe_async_runtime_shutdown(void) {}
                     self.body.push_str(&format!("{ok_label}:\n"));
                     let val_gep = self.fresh_reg();
                     self.emit_line(&format!(
-                        "{val_gep} = getelementptr %struct.NixeResult, ptr {}, i64 0, i32 1",
+                        "{val_gep} = getelementptr %struct.TallowResult, ptr {}, i64 0, i32 1",
                         result.reg
                     ));
                     let val = self.fresh_reg();
@@ -2773,10 +2773,10 @@ void nixe_async_runtime_shutdown(void) {}
             ExprKind::Await(inner) => {
                 // Emit the inner expression (should return a future handle ptr)
                 let future = self.emit_expr(inner)?;
-                // Call nixe_async_await to block until the future completes
+                // Call tallow_async_await to block until the future completes
                 let result = self.fresh_reg();
                 self.emit_line(&format!(
-                    "{result} = call ptr @nixe_async_await(ptr {})", future.reg
+                    "{result} = call ptr @tallow_async_await(ptr {})", future.reg
                 ));
                 Ok(LLValue::new(result, LLType::I8Ptr))
             }
@@ -3099,7 +3099,7 @@ void nixe_async_runtime_shutdown(void) {}
                     return Ok(LLValue::new(s, LLType::I8Ptr));
                 }
                 "Ok" => {
-                    // Ok(value) → heap-allocate %struct.NixeResult { tag=0, value, value_type }
+                    // Ok(value) → heap-allocate %struct.TallowResult { tag=0, value, value_type }
                     // value_type: 0=int, 1=float, 2=string/ptr
                     let raw = self.fresh_reg();
                     self.emit_line(&format!("{raw} = call ptr @malloc(i64 24)"));
@@ -3107,17 +3107,17 @@ void nixe_async_runtime_shutdown(void) {}
                     // Store tag = 0 (Ok)
                     let tag_gep = self.fresh_reg();
                     self.emit_line(&format!(
-                        "{tag_gep} = getelementptr %struct.NixeResult, ptr {result_ptr}, i64 0, i32 0"
+                        "{tag_gep} = getelementptr %struct.TallowResult, ptr {result_ptr}, i64 0, i32 0"
                     ));
                     self.emit_line(&format!("store i64 0, ptr {tag_gep}"));
                     // Store inner value + value_type
                     let val_gep = self.fresh_reg();
                     self.emit_line(&format!(
-                        "{val_gep} = getelementptr %struct.NixeResult, ptr {result_ptr}, i64 0, i32 1"
+                        "{val_gep} = getelementptr %struct.TallowResult, ptr {result_ptr}, i64 0, i32 1"
                     ));
                     let vtype_gep = self.fresh_reg();
                     self.emit_line(&format!(
-                        "{vtype_gep} = getelementptr %struct.NixeResult, ptr {result_ptr}, i64 0, i32 2"
+                        "{vtype_gep} = getelementptr %struct.TallowResult, ptr {result_ptr}, i64 0, i32 2"
                     ));
                     if let Some(arg) = args.first() {
                         let val = self.emit_expr(&arg.value)?;
@@ -3142,24 +3142,24 @@ void nixe_async_runtime_shutdown(void) {}
                     return Ok(LLValue::new(result_ptr, LLType::ResultPtr));
                 }
                 "Err" => {
-                    // Err(value) → heap-allocate %struct.NixeResult { tag=1, value, value_type }
+                    // Err(value) → heap-allocate %struct.TallowResult { tag=1, value, value_type }
                     let raw = self.fresh_reg();
                     self.emit_line(&format!("{raw} = call ptr @malloc(i64 24)"));
                     let result_ptr = raw;
                     // Store tag = 1 (Err)
                     let tag_gep = self.fresh_reg();
                     self.emit_line(&format!(
-                        "{tag_gep} = getelementptr %struct.NixeResult, ptr {result_ptr}, i64 0, i32 0"
+                        "{tag_gep} = getelementptr %struct.TallowResult, ptr {result_ptr}, i64 0, i32 0"
                     ));
                     self.emit_line(&format!("store i64 1, ptr {tag_gep}"));
                     // Store error value (usually string ptr)
                     let val_gep = self.fresh_reg();
                     self.emit_line(&format!(
-                        "{val_gep} = getelementptr %struct.NixeResult, ptr {result_ptr}, i64 0, i32 1"
+                        "{val_gep} = getelementptr %struct.TallowResult, ptr {result_ptr}, i64 0, i32 1"
                     ));
                     let vtype_gep = self.fresh_reg();
                     self.emit_line(&format!(
-                        "{vtype_gep} = getelementptr %struct.NixeResult, ptr {result_ptr}, i64 0, i32 2"
+                        "{vtype_gep} = getelementptr %struct.TallowResult, ptr {result_ptr}, i64 0, i32 2"
                     ));
                     if let Some(arg) = args.first() {
                         let val = self.emit_expr(&arg.value)?;
@@ -3186,13 +3186,13 @@ void nixe_async_runtime_shutdown(void) {}
                     // Bare read_file(path) → wraps fs.read_file as Result<String>
                     if let Some(_arg) = args.first() {
                         let file_val = self.emit_fs_read_file(args)?;
-                        // Wrap in NixeResult: Ok(content) if non-empty, Err("") on failure
+                        // Wrap in TallowResult: Ok(content) if non-empty, Err("") on failure
                         // Check if the file content is empty-string (our fail sentinel)
                         let result_ptr = self.fresh_reg();
                         self.emit_line(&format!("{result_ptr} = call ptr @malloc(i64 24)"));
                         let tag_gep = self.fresh_reg();
                         self.emit_line(&format!(
-                            "{tag_gep} = getelementptr %struct.NixeResult, ptr {result_ptr}, i64 0, i32 0"
+                            "{tag_gep} = getelementptr %struct.TallowResult, ptr {result_ptr}, i64 0, i32 0"
                         ));
                         // Check if ptr is null or empty
                         let first_byte_ptr = file_val.reg.clone();
@@ -3206,14 +3206,14 @@ void nixe_async_runtime_shutdown(void) {}
                         self.emit_line(&format!("store i64 {tag}, ptr {tag_gep}"));
                         let val_gep = self.fresh_reg();
                         self.emit_line(&format!(
-                            "{val_gep} = getelementptr %struct.NixeResult, ptr {result_ptr}, i64 0, i32 1"
+                            "{val_gep} = getelementptr %struct.TallowResult, ptr {result_ptr}, i64 0, i32 1"
                         ));
                         let as_i64 = self.fresh_reg();
                         self.emit_line(&format!("{as_i64} = ptrtoint ptr {} to i64", file_val.reg));
                         self.emit_line(&format!("store i64 {as_i64}, ptr {val_gep}"));
                         let vtype_gep = self.fresh_reg();
                         self.emit_line(&format!(
-                            "{vtype_gep} = getelementptr %struct.NixeResult, ptr {result_ptr}, i64 0, i32 2"
+                            "{vtype_gep} = getelementptr %struct.TallowResult, ptr {result_ptr}, i64 0, i32 2"
                         ));
                         self.emit_line(&format!("store i64 2, ptr {vtype_gep}")); // 2 = string
                         return Ok(LLValue::new(result_ptr, LLType::ResultPtr));
@@ -3241,12 +3241,12 @@ void nixe_async_runtime_shutdown(void) {}
                     return Ok(LLValue::new("0".into(), LLType::I64));
                 }
                 "fetch" => {
-                    // fetch(url) → call nixe_fetch runtime FFI
+                    // fetch(url) → call tallow_fetch runtime FFI
                     if let Some(arg) = args.first() {
                         let url_val = self.emit_expr(&arg.value)?;
                         let url_str = self.coerce_to_string(&url_val)?;
                         let resp = self.fresh_reg();
-                        self.emit_line(&format!("{resp} = call ptr @nixe_fetch(ptr {url_str})"));
+                        self.emit_line(&format!("{resp} = call ptr @tallow_fetch(ptr {url_str})"));
                         return Ok(LLValue::new(resp, LLType::I8Ptr));
                     }
                     return Ok(LLValue::new("null".into(), LLType::I8Ptr));
@@ -3362,7 +3362,7 @@ void nixe_async_runtime_shutdown(void) {}
         // Check for Browser.launch() static call
         if let ExprKind::Ident(name) = &object.kind {
             if name == "Browser" && method == "launch" {
-                // Browser.launch(headless?) → call nixe_browser_launch(i32)
+                // Browser.launch(headless?) → call tallow_browser_launch(i32)
                 let headless_arg = if args.is_empty() {
                     "1".to_string()
                 } else {
@@ -3382,7 +3382,7 @@ void nixe_async_runtime_shutdown(void) {}
                     }
                 };
                 let reg = self.fresh_reg();
-                self.emit_line(&format!("{reg} = call ptr @nixe_browser_launch(i32 {headless_arg})"));
+                self.emit_line(&format!("{reg} = call ptr @tallow_browser_launch(i32 {headless_arg})"));
                 return Ok(LLValue::new(reg, LLType::I8Ptr));
             }
         }
@@ -3707,7 +3707,7 @@ void nixe_async_runtime_shutdown(void) {}
                         // Load tag
                         let tag_ptr = self.fresh_reg();
                         self.emit_line(&format!(
-                            "{tag_ptr} = getelementptr %struct.NixeResult, ptr {}, i32 0, i32 0",
+                            "{tag_ptr} = getelementptr %struct.TallowResult, ptr {}, i32 0, i32 0",
                             obj.reg
                         ));
                         let tag = self.fresh_reg();
@@ -3715,7 +3715,7 @@ void nixe_async_runtime_shutdown(void) {}
                         // Load value
                         let val_ptr = self.fresh_reg();
                         self.emit_line(&format!(
-                            "{val_ptr} = getelementptr %struct.NixeResult, ptr {}, i32 0, i32 1",
+                            "{val_ptr} = getelementptr %struct.TallowResult, ptr {}, i32 0, i32 1",
                             obj.reg
                         ));
                         let val = self.fresh_reg();
@@ -3733,7 +3733,7 @@ void nixe_async_runtime_shutdown(void) {}
                     // Load tag
                     let tag_ptr = self.fresh_reg();
                     self.emit_line(&format!(
-                        "{tag_ptr} = getelementptr %struct.NixeResult, ptr {}, i32 0, i32 0",
+                        "{tag_ptr} = getelementptr %struct.TallowResult, ptr {}, i32 0, i32 0",
                         obj.reg
                     ));
                     let tag = self.fresh_reg();
@@ -3741,7 +3741,7 @@ void nixe_async_runtime_shutdown(void) {}
                     // Load value
                     let val_ptr = self.fresh_reg();
                     self.emit_line(&format!(
-                        "{val_ptr} = getelementptr %struct.NixeResult, ptr {}, i32 0, i32 1",
+                        "{val_ptr} = getelementptr %struct.TallowResult, ptr {}, i32 0, i32 1",
                         obj.reg
                     ));
                     let val = self.fresh_reg();
@@ -3766,7 +3766,7 @@ void nixe_async_runtime_shutdown(void) {}
                 "is_ok" => {
                     let tag_ptr = self.fresh_reg();
                     self.emit_line(&format!(
-                        "{tag_ptr} = getelementptr %struct.NixeResult, ptr {}, i32 0, i32 0",
+                        "{tag_ptr} = getelementptr %struct.TallowResult, ptr {}, i32 0, i32 0",
                         obj.reg
                     ));
                     let tag = self.fresh_reg();
@@ -3778,7 +3778,7 @@ void nixe_async_runtime_shutdown(void) {}
                 "is_err" => {
                     let tag_ptr = self.fresh_reg();
                     self.emit_line(&format!(
-                        "{tag_ptr} = getelementptr %struct.NixeResult, ptr {}, i32 0, i32 0",
+                        "{tag_ptr} = getelementptr %struct.TallowResult, ptr {}, i32 0, i32 0",
                         obj.reg
                     ));
                     let tag = self.fresh_reg();
@@ -4315,11 +4315,11 @@ void nixe_async_runtime_shutdown(void) {}
             // ── Browser methods ─────────────────────────────────────────
             ("Browser", "new_page") => {
                 let reg = self.fresh_reg();
-                self.emit_line(&format!("{reg} = call ptr @nixe_browser_new_page(ptr {})", obj.reg));
+                self.emit_line(&format!("{reg} = call ptr @tallow_browser_new_page(ptr {})", obj.reg));
                 Ok(LLValue::new(reg, LLType::I8Ptr))
             }
             ("Browser", "close") => {
-                self.emit_line(&format!("call void @nixe_browser_close(ptr {})", obj.reg));
+                self.emit_line(&format!("call void @tallow_browser_close(ptr {})", obj.reg));
                 Ok(LLValue::new("0".into(), LLType::I64))
             }
 
@@ -4330,7 +4330,7 @@ void nixe_async_runtime_shutdown(void) {}
                     let url_str = self.coerce_to_string(&url_val)?;
                     let status = self.fresh_reg();
                     self.emit_line(&format!(
-                        "{status} = call i32 @nixe_page_goto(ptr {}, ptr {url_str})",
+                        "{status} = call i32 @tallow_page_goto(ptr {}, ptr {url_str})",
                         obj.reg
                     ));
                     // Extend to i64 for consistency
@@ -4343,17 +4343,17 @@ void nixe_async_runtime_shutdown(void) {}
             }
             ("Page", "title") => {
                 let reg = self.fresh_reg();
-                self.emit_line(&format!("{reg} = call ptr @nixe_page_title(ptr {})", obj.reg));
+                self.emit_line(&format!("{reg} = call ptr @tallow_page_title(ptr {})", obj.reg));
                 Ok(LLValue::new(reg, LLType::I8Ptr))
             }
             ("Page", "url") => {
                 let reg = self.fresh_reg();
-                self.emit_line(&format!("{reg} = call ptr @nixe_page_url(ptr {})", obj.reg));
+                self.emit_line(&format!("{reg} = call ptr @tallow_page_url(ptr {})", obj.reg));
                 Ok(LLValue::new(reg, LLType::I8Ptr))
             }
             ("Page", "reload") => {
                 let status = self.fresh_reg();
-                self.emit_line(&format!("{status} = call i32 @nixe_page_reload(ptr {})", obj.reg));
+                self.emit_line(&format!("{status} = call i32 @tallow_page_reload(ptr {})", obj.reg));
                 let result = self.fresh_reg();
                 self.emit_line(&format!("{result} = sext i32 {status} to i64"));
                 Ok(LLValue::new(result, LLType::I64))
@@ -4364,7 +4364,7 @@ void nixe_async_runtime_shutdown(void) {}
                     let sel_str = self.coerce_to_string(&sel_val)?;
                     let reg = self.fresh_reg();
                     self.emit_line(&format!(
-                        "{reg} = call ptr @nixe_page_query_selector(ptr {}, ptr {sel_str})",
+                        "{reg} = call ptr @tallow_page_query_selector(ptr {}, ptr {sel_str})",
                         obj.reg
                     ));
                     Ok(LLValue::new(reg, LLType::I8Ptr))
@@ -4378,7 +4378,7 @@ void nixe_async_runtime_shutdown(void) {}
                     let sel_str = self.coerce_to_string(&sel_val)?;
                     let reg = self.fresh_reg();
                     self.emit_line(&format!(
-                        "{reg} = call ptr @nixe_page_query_selector_all(ptr {}, ptr {sel_str})",
+                        "{reg} = call ptr @tallow_page_query_selector_all(ptr {}, ptr {sel_str})",
                         obj.reg
                     ));
                     Ok(LLValue::new(reg, LLType::I8Ptr))
@@ -4390,12 +4390,12 @@ void nixe_async_runtime_shutdown(void) {}
             // ── Element methods ─────────────────────────────────────────
             ("Element", "text") => {
                 let reg = self.fresh_reg();
-                self.emit_line(&format!("{reg} = call ptr @nixe_element_text(ptr {})", obj.reg));
+                self.emit_line(&format!("{reg} = call ptr @tallow_element_text(ptr {})", obj.reg));
                 Ok(LLValue::new(reg, LLType::I8Ptr))
             }
             ("Element", "inner_html") => {
                 let reg = self.fresh_reg();
-                self.emit_line(&format!("{reg} = call ptr @nixe_element_inner_html(ptr {})", obj.reg));
+                self.emit_line(&format!("{reg} = call ptr @tallow_element_inner_html(ptr {})", obj.reg));
                 Ok(LLValue::new(reg, LLType::I8Ptr))
             }
             ("Element", "attribute") | ("Element", "get_attribute") => {
@@ -4404,7 +4404,7 @@ void nixe_async_runtime_shutdown(void) {}
                     let name_str = self.coerce_to_string(&name_val)?;
                     let reg = self.fresh_reg();
                     self.emit_line(&format!(
-                        "{reg} = call ptr @nixe_element_attribute(ptr {}, ptr {name_str})",
+                        "{reg} = call ptr @tallow_element_attribute(ptr {}, ptr {name_str})",
                         obj.reg
                     ));
                     Ok(LLValue::new(reg, LLType::I8Ptr))
@@ -4414,7 +4414,7 @@ void nixe_async_runtime_shutdown(void) {}
             }
             ("Element", "click") => {
                 let status = self.fresh_reg();
-                self.emit_line(&format!("{status} = call i32 @nixe_element_click(ptr {})", obj.reg));
+                self.emit_line(&format!("{status} = call i32 @tallow_element_click(ptr {})", obj.reg));
                 let result = self.fresh_reg();
                 self.emit_line(&format!("{result} = sext i32 {status} to i64"));
                 Ok(LLValue::new(result, LLType::I64))
@@ -4434,7 +4434,7 @@ void nixe_async_runtime_shutdown(void) {}
                     };
                     let status = self.fresh_reg();
                     self.emit_line(&format!(
-                        "{status} = call i32 @nixe_element_type_text(ptr {}, ptr {text_str}, i32 {delay})",
+                        "{status} = call i32 @tallow_element_type_text(ptr {}, ptr {text_str}, i32 {delay})",
                         obj.reg
                     ));
                     let result = self.fresh_reg();
@@ -4448,7 +4448,7 @@ void nixe_async_runtime_shutdown(void) {}
             // ── ElementArray methods ────────────────────────────────────
             ("ElementArray", "len") => {
                 let len32 = self.fresh_reg();
-                self.emit_line(&format!("{len32} = call i32 @nixe_array_len(ptr {})", obj.reg));
+                self.emit_line(&format!("{len32} = call i32 @tallow_array_len(ptr {})", obj.reg));
                 let len64 = self.fresh_reg();
                 self.emit_line(&format!("{len64} = sext i32 {len32} to i64"));
                 Ok(LLValue::new(len64, LLType::I64))
@@ -4458,7 +4458,7 @@ void nixe_async_runtime_shutdown(void) {}
             ("Response", "status") => {
                 let status32 = self.fresh_reg();
                 self.emit_line(&format!(
-                    "{status32} = call i32 @nixe_response_status(ptr {})",
+                    "{status32} = call i32 @tallow_response_status(ptr {})",
                     obj.reg
                 ));
                 let status64 = self.fresh_reg();
@@ -4468,7 +4468,7 @@ void nixe_async_runtime_shutdown(void) {}
             ("Response", "body") | ("Response", "text") => {
                 let reg = self.fresh_reg();
                 self.emit_line(&format!(
-                    "{reg} = call ptr @nixe_response_body(ptr {})",
+                    "{reg} = call ptr @tallow_response_body(ptr {})",
                     obj.reg
                 ));
                 Ok(LLValue::new(reg, LLType::I8Ptr))
@@ -4476,7 +4476,7 @@ void nixe_async_runtime_shutdown(void) {}
             ("Response", "url") => {
                 let reg = self.fresh_reg();
                 self.emit_line(&format!(
-                    "{reg} = call ptr @nixe_response_url(ptr {})",
+                    "{reg} = call ptr @tallow_response_url(ptr {})",
                     obj.reg
                 ));
                 Ok(LLValue::new(reg, LLType::I8Ptr))
@@ -4528,17 +4528,17 @@ void nixe_async_runtime_shutdown(void) {}
                 ));
             }
             LLType::ResultPtr => {
-                // Print NixeResult { tag, value, value_type }
+                // Print TallowResult { tag, value, value_type }
                 let tag_ptr = self.fresh_reg();
                 self.emit_line(&format!(
-                    "{tag_ptr} = getelementptr %struct.NixeResult, ptr {}, i32 0, i32 0",
+                    "{tag_ptr} = getelementptr %struct.TallowResult, ptr {}, i32 0, i32 0",
                     val.reg
                 ));
                 let tag = self.fresh_reg();
                 self.emit_line(&format!("{tag} = load i64, ptr {tag_ptr}"));
                 let val_ptr = self.fresh_reg();
                 self.emit_line(&format!(
-                    "{val_ptr} = getelementptr %struct.NixeResult, ptr {}, i32 0, i32 1",
+                    "{val_ptr} = getelementptr %struct.TallowResult, ptr {}, i32 0, i32 1",
                     val.reg
                 ));
                 let inner = self.fresh_reg();
@@ -4546,7 +4546,7 @@ void nixe_async_runtime_shutdown(void) {}
                 // Load value_type: 0=int, 1=float, 2=string/ptr
                 let vtype_ptr = self.fresh_reg();
                 self.emit_line(&format!(
-                    "{vtype_ptr} = getelementptr %struct.NixeResult, ptr {}, i32 0, i32 2",
+                    "{vtype_ptr} = getelementptr %struct.TallowResult, ptr {}, i32 0, i32 2",
                     val.reg
                 ));
                 let vtype = self.fresh_reg();
@@ -4814,10 +4814,10 @@ void nixe_async_runtime_shutdown(void) {}
     fn emit_result_match(&mut self, subject: &LLValue, arms: &[MatchArm]) -> Result<LLValue, String> {
         let merge_label = self.fresh_label("result.merge");
 
-        // Load tag from %struct.NixeResult field 0
+        // Load tag from %struct.TallowResult field 0
         let tag_gep = self.fresh_reg();
         self.emit_line(&format!(
-            "{tag_gep} = getelementptr %struct.NixeResult, ptr {}, i64 0, i32 0",
+            "{tag_gep} = getelementptr %struct.TallowResult, ptr {}, i64 0, i32 0",
             subject.reg
         ));
         let tag = self.fresh_reg();
@@ -4826,7 +4826,7 @@ void nixe_async_runtime_shutdown(void) {}
         // Load value from field 1
         let val_gep = self.fresh_reg();
         self.emit_line(&format!(
-            "{val_gep} = getelementptr %struct.NixeResult, ptr {}, i64 0, i32 1",
+            "{val_gep} = getelementptr %struct.TallowResult, ptr {}, i64 0, i32 1",
             subject.reg
         ));
         let inner_val = self.fresh_reg();
@@ -5875,11 +5875,11 @@ void nixe_async_runtime_shutdown(void) {}
 
     /// Emit string.replace(from, to) — simple first-occurrence replace for now
     fn emit_string_replace(&mut self, obj: &LLValue, from: &str, to: &str) -> Result<LLValue, String> {
-        // Replace ALL occurrences by calling the nixe_replace_all helper
+        // Replace ALL occurrences by calling the tallow_replace_all helper
         self.needs_replace_all_helper = true;
         let result = self.fresh_reg();
         self.emit_line(&format!(
-            "{result} = call ptr @nixe_replace_all(ptr {}, ptr {from}, ptr {to})",
+            "{result} = call ptr @tallow_replace_all(ptr {}, ptr {from}, ptr {to})",
             obj.reg
         ));
         Ok(LLValue::new(result, LLType::I8Ptr))
@@ -9780,7 +9780,7 @@ impl<'a> CodeGen<'a> {
                     let val = self.emit_expr(&arg.value)?;
                     let s = self.coerce_to_string(&val)?;
                     let result = self.fresh_reg();
-                    self.emit_line(&format!("{result} = call ptr @nixe_blake3_hash(ptr {s})"));
+                    self.emit_line(&format!("{result} = call ptr @tallow_blake3_hash(ptr {s})"));
                     Ok(Some(LLValue::new(result, LLType::I8Ptr)))
                 } else {
                     Ok(Some(LLValue::new(self.intern_string(""), LLType::I8Ptr)))
@@ -9791,7 +9791,7 @@ impl<'a> CodeGen<'a> {
                     let val = self.emit_expr(&arg.value)?;
                     let s = self.coerce_to_string(&val)?;
                     let result = self.fresh_reg();
-                    self.emit_line(&format!("{result} = call ptr @nixe_sha256(ptr {s})"));
+                    self.emit_line(&format!("{result} = call ptr @tallow_sha256(ptr {s})"));
                     Ok(Some(LLValue::new(result, LLType::I8Ptr)))
                 } else {
                     Ok(Some(LLValue::new(self.intern_string(""), LLType::I8Ptr)))
@@ -9802,7 +9802,7 @@ impl<'a> CodeGen<'a> {
                     let val = self.emit_expr(&arg.value)?;
                     let s = self.coerce_to_string(&val)?;
                     let result = self.fresh_reg();
-                    self.emit_line(&format!("{result} = call ptr @nixe_sha384(ptr {s})"));
+                    self.emit_line(&format!("{result} = call ptr @tallow_sha384(ptr {s})"));
                     Ok(Some(LLValue::new(result, LLType::I8Ptr)))
                 } else {
                     Ok(Some(LLValue::new(self.intern_string(""), LLType::I8Ptr)))
@@ -9813,7 +9813,7 @@ impl<'a> CodeGen<'a> {
                     let val = self.emit_expr(&arg.value)?;
                     let s = self.coerce_to_string(&val)?;
                     let result = self.fresh_reg();
-                    self.emit_line(&format!("{result} = call ptr @nixe_sha512(ptr {s})"));
+                    self.emit_line(&format!("{result} = call ptr @tallow_sha512(ptr {s})"));
                     Ok(Some(LLValue::new(result, LLType::I8Ptr)))
                 } else {
                     Ok(Some(LLValue::new(self.intern_string(""), LLType::I8Ptr)))
@@ -9824,7 +9824,7 @@ impl<'a> CodeGen<'a> {
                     let val = self.emit_expr(&arg.value)?;
                     let s = self.coerce_to_string(&val)?;
                     let result = self.fresh_reg();
-                    self.emit_line(&format!("{result} = call ptr @nixe_sha3_256(ptr {s})"));
+                    self.emit_line(&format!("{result} = call ptr @tallow_sha3_256(ptr {s})"));
                     Ok(Some(LLValue::new(result, LLType::I8Ptr)))
                 } else {
                     Ok(Some(LLValue::new(self.intern_string(""), LLType::I8Ptr)))
@@ -9838,7 +9838,7 @@ impl<'a> CodeGen<'a> {
                     let data_s = self.coerce_to_string(&data_val)?;
                     let result = self.fresh_reg();
                     self.emit_line(&format!(
-                        "{result} = call ptr @nixe_hmac_sha256(ptr {key_s}, ptr {data_s})"
+                        "{result} = call ptr @tallow_hmac_sha256(ptr {key_s}, ptr {data_s})"
                     ));
                     Ok(Some(LLValue::new(result, LLType::I8Ptr)))
                 } else {
@@ -9852,7 +9852,7 @@ impl<'a> CodeGen<'a> {
                     let buf = self.fresh_reg();
                     self.emit_line(&format!("{buf} = call ptr @malloc(i64 {len_i64})"));
                     self.emit_line(&format!(
-                        "call void @nixe_random_bytes(ptr {buf}, i64 {len_i64})"
+                        "call void @tallow_random_bytes(ptr {buf}, i64 {len_i64})"
                     ));
                     Ok(Some(LLValue::new(buf, LLType::I8Ptr)))
                 } else {
@@ -9864,7 +9864,7 @@ impl<'a> CodeGen<'a> {
                     let val = self.emit_expr(&arg.value)?;
                     let s = self.coerce_to_string(&val)?;
                     let result = self.fresh_reg();
-                    self.emit_line(&format!("{result} = call ptr @nixe_file_hash(ptr {s})"));
+                    self.emit_line(&format!("{result} = call ptr @tallow_file_hash(ptr {s})"));
                     Ok(Some(LLValue::new(result, LLType::I8Ptr)))
                 } else {
                     self.emit_stdlib_stub("crypto", method)
@@ -10019,7 +10019,7 @@ impl<'a> CodeGen<'a> {
                     self.emit_line(&format!("{out_len_ptr} = alloca i64"));
                     let result = self.fresh_reg();
                     self.emit_line(&format!(
-                        "{result} = call ptr @nixe_zstd_compress(ptr {data_str}, i64 {src_len}, i32 3, ptr {out_len_ptr})"
+                        "{result} = call ptr @tallow_zstd_compress(ptr {data_str}, i64 {src_len}, i32 3, ptr {out_len_ptr})"
                     ));
                     Ok(Some(LLValue::new(result, LLType::I8Ptr)))
                 } else {
@@ -10037,7 +10037,7 @@ impl<'a> CodeGen<'a> {
                     self.emit_line(&format!("{out_len_ptr} = alloca i64"));
                     let result = self.fresh_reg();
                     self.emit_line(&format!(
-                        "{result} = call ptr @nixe_zstd_decompress(ptr {data_str}, i64 {len_i64}, ptr {out_len_ptr})"
+                        "{result} = call ptr @tallow_zstd_decompress(ptr {data_str}, i64 {len_i64}, ptr {out_len_ptr})"
                     ));
                     Ok(Some(LLValue::new(result, LLType::I8Ptr)))
                 } else {
@@ -10055,7 +10055,7 @@ impl<'a> CodeGen<'a> {
                     self.emit_line(&format!("{out_len_ptr} = alloca i64"));
                     let result = self.fresh_reg();
                     self.emit_line(&format!(
-                        "{result} = call ptr @nixe_lz4_compress(ptr {data_str}, i64 {src_len}, ptr {out_len_ptr})"
+                        "{result} = call ptr @tallow_lz4_compress(ptr {data_str}, i64 {src_len}, ptr {out_len_ptr})"
                     ));
                     Ok(Some(LLValue::new(result, LLType::I8Ptr)))
                 } else {
@@ -10245,7 +10245,7 @@ fn type_expr_to_lltype(ty: &TypeExpr) -> LLType {
         TypeExprKind::Slice(_) => LLType::I8Ptr,
         TypeExprKind::Generic { name, .. } => {
             match name.as_str() {
-                "Result" => LLType::ResultPtr, // ptr to %struct.NixeResult
+                "Result" => LLType::ResultPtr, // ptr to %struct.TallowResult
                 "Map" | "Set" | "Queue" | "Chan" => LLType::I8Ptr,
                 _ => LLType::I64,
             }
@@ -10256,7 +10256,7 @@ fn type_expr_to_lltype(ty: &TypeExpr) -> LLType {
 }
 
 fn mangle_name(name: &str) -> String {
-    let mangled = format!("nixe.{name}");
+    let mangled = format!("tallow.{name}");
     // LLVM identifiers with special chars (like ::) need quoting
     if mangled.contains(':') {
         format!("\"{}\"", mangled)
@@ -10266,7 +10266,7 @@ fn mangle_name(name: &str) -> String {
 }
 
 /// Mangle a generic function name with concrete type arguments.
-/// e.g., identity<i32> → "nixe.identity.i32", first<String> → "nixe.first.String"
+/// e.g., identity<i32> → "tallow.identity.i32", first<String> → "tallow.first.String"
 fn mangle_generic_name(base: &str, type_args: &[String]) -> String {
     if type_args.is_empty() {
         base.to_string()
@@ -10344,11 +10344,11 @@ fn find_clang() -> Option<String> {
     None
 }
 
-/// Find the Nixe runtime static library for linking compiled binaries.
+/// Find the Tallow runtime static library for linking compiled binaries.
 ///
 /// Search order:
-/// 1. Same directory as the nixe binary
-/// 2. `lib/` subdirectory next to the nixe binary
+/// 1. Same directory as the tallow binary
+/// 2. `lib/` subdirectory next to the tallow binary
 /// 3. `target/release/` relative to CWD (development mode)
 /// 4. `target/debug/` relative to CWD (development mode)
 fn find_runtime_lib() -> Option<String> {
@@ -10357,16 +10357,16 @@ fn find_runtime_lib() -> Option<String> {
 
 fn find_runtime_lib_for_target(target: &TargetConfig) -> Option<String> {
     // The runtime library is a purpose-built static library for linking compiled
-    // Nixe programs (async runtime, browser bindings, etc.). It is NOT the same as
-    // the nixe.lib/.rlib produced by `cargo build` — that is the compiler's own lib.
-    // The runtime lib is named nixe_runtime.lib (Windows) or libnixe_runtime.a (Unix).
+    // Tallow programs (async runtime, browser bindings, etc.). It is NOT the same as
+    // the tallow.lib/.rlib produced by `cargo build` — that is the compiler's own lib.
+    // The runtime lib is named tallow_runtime.lib (Windows) or libtallow_runtime.a (Unix).
     let lib_name = if target.is_windows {
-        "nixe_runtime.lib"
+        "tallow_runtime.lib"
     } else {
-        "libnixe_runtime.a"
+        "libtallow_runtime.a"
     };
 
-    // 1. Next to the nixe binary
+    // 1. Next to the tallow binary
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
             let candidate = dir.join(lib_name);
@@ -10585,12 +10585,12 @@ mod tests {
     fn codegen_hello_world() {
         let ir = compile_to_ir(r#"
             fn main() {
-                print("hello from nixe!")
+                print("hello from tallow!")
             }
         "#);
-        assert!(ir.contains("@nixe.main"));
+        assert!(ir.contains("@tallow.main"));
         assert!(ir.contains("@printf"));
-        assert!(ir.contains("hello from nixe!"));
+        assert!(ir.contains("hello from tallow!"));
         assert!(ir.contains("define i32 @main"));
     }
 
@@ -10605,9 +10605,9 @@ mod tests {
                 print(x)
             }
         "#);
-        assert!(ir.contains("@nixe.add"));
+        assert!(ir.contains("@tallow.add"));
         assert!(ir.contains("add i64"));
-        assert!(ir.contains("call i64 @nixe.add"));
+        assert!(ir.contains("call i64 @tallow.add"));
     }
 
     #[test]
@@ -10700,9 +10700,9 @@ mod tests {
                 print(result)
             }
         "#);
-        assert!(ir.contains("@nixe.square"));
+        assert!(ir.contains("@tallow.square"));
         assert!(ir.contains("mul i64"));
-        assert!(ir.contains("call i64 @nixe.square"));
+        assert!(ir.contains("call i64 @tallow.square"));
     }
 
     #[test]
@@ -10743,10 +10743,10 @@ mod tests {
                 print(42)
             }
         "#);
-        // Should have both the nixe.main and the C main wrapper
-        assert!(ir.contains("define void @nixe.main() #0"));
+        // Should have both the tallow.main and the C main wrapper
+        assert!(ir.contains("define void @tallow.main() #0"));
         assert!(ir.contains("define i32 @main(i32 %argc, ptr %argv) #0"));
-        assert!(ir.contains("define i32 @__nixe_entry() #0"));
+        assert!(ir.contains("define i32 @__tallow_entry() #0"));
     }
 
     #[test]
@@ -10780,7 +10780,7 @@ mod tests {
     fn codegen_string_interpolation() {
         let ir = compile_to_ir(r#"
             fn main() {
-                let name = "Nixe"
+                let name = "Tallow"
                 print("hello " + name + "!")
             }
         "#);
@@ -10808,11 +10808,11 @@ mod tests {
                 print("hello " + name)
             }
             fn main() {
-                greet("Nixe")
+                greet("Tallow")
             }
         "#);
-        assert!(ir.contains("define void @nixe.greet(ptr %param.name) #0"));
-        assert!(ir.contains("call void @nixe.greet"));
+        assert!(ir.contains("define void @tallow.greet(ptr %param.name) #0"));
+        assert!(ir.contains("call void @tallow.greet"));
     }
 
     #[test]
@@ -10963,8 +10963,8 @@ mod tests {
             }
         "#);
         // Generic function emits as a regular function
-        assert!(ir.contains("@nixe.identity"));
-        assert!(ir.contains("@nixe.main"));
+        assert!(ir.contains("@tallow.identity"));
+        assert!(ir.contains("@tallow.main"));
     }
 
     #[test]
@@ -10975,7 +10975,7 @@ mod tests {
                 let x = arr[0]
             }
         "#);
-        assert!(ir.contains("@nixe.main"));
+        assert!(ir.contains("@tallow.main"));
     }
 
     #[test]
@@ -10989,7 +10989,7 @@ mod tests {
                 let p = Point { x: 10, y: 20 }
             }
         "#);
-        assert!(ir.contains("@nixe.main"));
+        assert!(ir.contains("@tallow.main"));
     }
 
     #[test]
@@ -11009,7 +11009,7 @@ mod tests {
                 }
             }
         "#);
-        assert!(ir.contains("@nixe.main"));
+        assert!(ir.contains("@tallow.main"));
     }
 
     #[test]
@@ -11023,8 +11023,8 @@ mod tests {
                 let r = safe_div(10, 2)
             }
         "#);
-        assert!(ir.contains("@nixe.safe_div"));
-        assert!(ir.contains("@nixe.main"));
+        assert!(ir.contains("@tallow.safe_div"));
+        assert!(ir.contains("@tallow.main"));
     }
 
     #[test]
@@ -11035,7 +11035,7 @@ mod tests {
                 let result = double(5)
             }
         "#);
-        assert!(ir.contains("@nixe.main"));
+        assert!(ir.contains("@tallow.main"));
     }
 
     #[test]
@@ -11046,7 +11046,7 @@ mod tests {
                 let n = s.len()
             }
         "#);
-        assert!(ir.contains("@nixe.main"));
+        assert!(ir.contains("@tallow.main"));
     }
 
     #[test]
@@ -11060,7 +11060,7 @@ mod tests {
                 let r = process(-1)
             }
         "#);
-        assert!(ir.contains("@nixe.process"));
+        assert!(ir.contains("@tallow.process"));
     }
 
     #[test]
@@ -11113,7 +11113,7 @@ mod tests {
                 let d = a || b
             }
         "#);
-        assert!(ir.contains("@nixe.main"));
+        assert!(ir.contains("@tallow.main"));
     }
 
     #[test]
@@ -11124,7 +11124,7 @@ mod tests {
                 let x = MAX
             }
         "#);
-        assert!(ir.contains("@nixe.main"));
+        assert!(ir.contains("@tallow.main"));
     }
 
     #[test]
@@ -11140,7 +11140,7 @@ mod tests {
                 let r = compute(10, 3)
             }
         "#);
-        assert!(ir.contains("@nixe.compute"));
+        assert!(ir.contains("@tallow.compute"));
         assert!(ir.contains("ret"));
     }
 
@@ -11220,7 +11220,7 @@ mod tests {
                 print(x)
             }
         "#);
-        assert!(ir.contains("@nixe.main"));
+        assert!(ir.contains("@tallow.main"));
         // The constant 1024 should appear in the IR
         assert!(ir.contains("1024"));
     }
@@ -11246,7 +11246,7 @@ mod tests {
                 }
             }
         "#);
-        assert!(ir.contains("@nixe.main"));
+        assert!(ir.contains("@tallow.main"));
     }
 
     #[test]
@@ -11275,7 +11275,7 @@ mod tests {
                 let d = Direction.North
             }
         "#);
-        assert!(ir.contains("@nixe.main"));
+        assert!(ir.contains("@tallow.main"));
     }
 
     #[test]
@@ -11334,7 +11334,7 @@ mod tests {
                 let arr = []
             }
         "#);
-        assert!(ir.contains("@nixe.main"));
+        assert!(ir.contains("@tallow.main"));
     }
 
     // ── New codegen tests: method calls ──────────────────────────────────
@@ -11395,7 +11395,7 @@ mod tests {
             }
         "#);
         // Should emit the impl method as Counter::new (quoted for LLVM)
-        assert!(ir.contains("@\"nixe.Counter::new\""));
+        assert!(ir.contains("@\"tallow.Counter::new\""));
         assert!(ir.contains("call"));
     }
 
@@ -11412,7 +11412,7 @@ mod tests {
                 let result = Math.add(3, 4)
             }
         "#);
-        assert!(ir.contains("@\"nixe.Math::add\""));
+        assert!(ir.contains("@\"tallow.Math::add\""));
         assert!(ir.contains("add i64"));
     }
 
@@ -11425,7 +11425,7 @@ mod tests {
                 let r = Ok(42)
             }
         "#);
-        assert!(ir.contains("@nixe.main"));
+        assert!(ir.contains("@tallow.main"));
     }
 
     #[test]
@@ -11435,7 +11435,7 @@ mod tests {
                 let r = Err("something went wrong")
             }
         "#);
-        assert!(ir.contains("@nixe.main"));
+        assert!(ir.contains("@tallow.main"));
         assert!(ir.contains("something went wrong"));
     }
 
@@ -11473,8 +11473,8 @@ mod tests {
             }
         "#);
         assert!(ir.contains("%struct.Config"));
-        assert!(ir.contains("@nixe.create_config"));
-        assert!(ir.contains("call i64 @nixe.create_config"));
+        assert!(ir.contains("@tallow.create_config"));
+        assert!(ir.contains("call i64 @tallow.create_config"));
     }
 
     #[test]
@@ -11507,7 +11507,7 @@ mod tests {
             }
         "#);
         assert!(ir.contains("for.cond"));
-        assert!(ir.contains("call i64 @nixe.double"));
+        assert!(ir.contains("call i64 @tallow.double"));
     }
 
     #[test]
@@ -11520,8 +11520,8 @@ mod tests {
                 print(result)
             }
         "#);
-        assert!(ir.contains("call i64 @nixe.inc"));
-        assert!(ir.contains("call i64 @nixe.dbl"));
+        assert!(ir.contains("call i64 @tallow.inc"));
+        assert!(ir.contains("call i64 @tallow.dbl"));
     }
 
     #[test]
@@ -11783,10 +11783,10 @@ mod tests {
                 print(triple(5))
             }
         "#);
-        assert!(ir.contains("@nixe.double"));
-        assert!(ir.contains("@nixe.triple"));
-        assert!(ir.contains("call i64 @nixe.double"));
-        assert!(ir.contains("call i64 @nixe.triple"));
+        assert!(ir.contains("@tallow.double"));
+        assert!(ir.contains("@tallow.triple"));
+        assert!(ir.contains("call i64 @tallow.double"));
+        assert!(ir.contains("call i64 @tallow.triple"));
     }
 
     #[test]
@@ -11800,9 +11800,9 @@ mod tests {
                 print(factorial(5))
             }
         "#);
-        assert!(ir.contains("@nixe.factorial"));
+        assert!(ir.contains("@tallow.factorial"));
         // Should call itself recursively
-        assert!(ir.contains("call i64 @nixe.factorial"));
+        assert!(ir.contains("call i64 @tallow.factorial"));
     }
 
     #[test]
@@ -11830,7 +11830,7 @@ mod tests {
                 print(nothing())
             }
         "#);
-        assert!(ir.contains("@nixe.nothing"));
+        assert!(ir.contains("@tallow.nothing"));
     }
 
     #[test]
@@ -12060,11 +12060,11 @@ mod tests {
         let ir = compile_to_ir(r#"
             fn main() {
                 let s = "hello world"
-                let r = s.replace("world", "nixe")
+                let r = s.replace("world", "tallow")
                 print(r)
             }
         "#);
-        assert!(ir.contains("@nixe_replace_all"));
+        assert!(ir.contains("@tallow_replace_all"));
     }
 
     #[test]
@@ -12141,7 +12141,7 @@ mod tests {
             }
         "#);
         // Green is discriminant 1
-        assert!(ir.contains("nixe.main"));
+        assert!(ir.contains("tallow.main"));
     }
 
     #[test]
@@ -12171,8 +12171,8 @@ mod tests {
                 print(double(triple(5)))
             }
         "#);
-        assert!(ir.contains("call i64 @nixe.double"));
-        assert!(ir.contains("call i64 @nixe.triple"));
+        assert!(ir.contains("call i64 @tallow.double"));
+        assert!(ir.contains("call i64 @tallow.triple"));
     }
 
     #[test]
@@ -12251,8 +12251,8 @@ mod tests {
                 print("hello")
             }
         "#);
-        assert!(ir.contains("define i32 @__nixe_entry() #0"));
-        assert!(ir.contains("call void @nixe.main()"));
+        assert!(ir.contains("define i32 @__tallow_entry() #0"));
+        assert!(ir.contains("call void @tallow.main()"));
         assert!(ir.contains("define i32 @main(i32 %argc, ptr %argv) #0"));
     }
 
@@ -12266,8 +12266,8 @@ mod tests {
                 greet()
             }
         "#);
-        assert!(ir.contains("define void @nixe.greet() #0"));
-        assert!(ir.contains("call void @nixe.greet()"));
+        assert!(ir.contains("define void @tallow.greet() #0"));
+        assert!(ir.contains("call void @tallow.greet()"));
     }
 
     #[test]
@@ -12442,7 +12442,7 @@ mod tests {
                 print(p.sum())
             }
         "#);
-        assert!(ir.contains("@nixe.Point..sum") || ir.contains("Point"));
+        assert!(ir.contains("@tallow.Point..sum") || ir.contains("Point"));
     }
 
     #[test]
@@ -12540,8 +12540,8 @@ mod tests {
                 noop()
             }
         "#);
-        assert!(ir.contains("define void @nixe.noop() #0"));
-        assert!(ir.contains("call void @nixe.noop()"));
+        assert!(ir.contains("define void @tallow.noop() #0"));
+        assert!(ir.contains("call void @tallow.noop()"));
     }
 
     #[test]
@@ -12555,7 +12555,7 @@ mod tests {
             }
         "#);
         assert!(ir.contains("i64 %param.a, i64 %param.b, i64 %param.c"));
-        assert!(ir.contains("call i64 @nixe.add3"));
+        assert!(ir.contains("call i64 @tallow.add3"));
     }
 
     #[test]
@@ -12569,7 +12569,7 @@ mod tests {
                 print(factorial(5))
             }
         "#);
-        assert!(ir.contains("call i64 @nixe.factorial"));
+        assert!(ir.contains("call i64 @tallow.factorial"));
     }
 
     #[test]
@@ -12678,11 +12678,11 @@ mod tests {
         let ir = compile_to_ir(r#"
             fn main() {
                 let s = "hello world"
-                let r = s.replace("world", "nixe")
+                let r = s.replace("world", "tallow")
                 print(r)
             }
         "#);
-        assert!(ir.contains("@nixe_replace_all"));
+        assert!(ir.contains("@tallow_replace_all"));
     }
 
     #[test]
@@ -12755,7 +12755,7 @@ mod tests {
                 print(x)
             }
         "#);
-        assert!(ir.contains("@nixe.main"));
+        assert!(ir.contains("@tallow.main"));
     }
 
     #[test]
@@ -12768,9 +12768,9 @@ mod tests {
                 let x = may_fail()
             }
         "#);
-        assert!(ir.contains("@nixe.may_fail"));
-        // Result<T> returns ptr (to %struct.NixeResult)
-        assert!(ir.contains("call ptr @nixe.may_fail"));
+        assert!(ir.contains("@tallow.may_fail"));
+        // Result<T> returns ptr (to %struct.TallowResult)
+        assert!(ir.contains("call ptr @tallow.may_fail"));
     }
 
     #[test]
@@ -12781,7 +12781,7 @@ mod tests {
                 print(x)
             }
         "#);
-        assert!(ir.contains("sitofp i64") || ir.contains("@nixe.main"));
+        assert!(ir.contains("sitofp i64") || ir.contains("@tallow.main"));
     }
 
     #[test]
@@ -12878,7 +12878,7 @@ mod tests {
             }
         "#);
         // Autumn is discriminant 2
-        assert!(ir.contains("@nixe.main"));
+        assert!(ir.contains("@tallow.main"));
     }
 
     #[test]
@@ -12919,7 +12919,7 @@ mod tests {
                 greet()
             }
         "#);
-        assert!(ir.contains("define void @nixe.greet() #0"));
+        assert!(ir.contains("define void @tallow.greet() #0"));
         assert!(ir.contains("ret void"));
     }
 
@@ -12991,10 +12991,10 @@ mod tests {
                 print(b)
             }
         "#);
-        assert!(ir.contains("@nixe.double"));
-        assert!(ir.contains("@nixe.triple"));
-        assert!(ir.contains("call i64 @nixe.double"));
-        assert!(ir.contains("call i64 @nixe.triple"));
+        assert!(ir.contains("@tallow.double"));
+        assert!(ir.contains("@tallow.triple"));
+        assert!(ir.contains("call i64 @tallow.double"));
+        assert!(ir.contains("call i64 @tallow.triple"));
     }
 
     #[test]
@@ -13311,7 +13311,7 @@ mod tests {
                 print(r)
             }
         "#);
-        assert!(ir.contains("define i64 @nixe.quad(i64 %param.a, i64 %param.b, i64 %param.c, i64 %param.d) #0"));
+        assert!(ir.contains("define i64 @tallow.quad(i64 %param.a, i64 %param.b, i64 %param.c, i64 %param.d) #0"));
     }
 
     #[test]
@@ -13526,7 +13526,7 @@ mod tests {
                 print(s)
             }
         "#);
-        assert!(ir.contains("@nixe.greet"));
+        assert!(ir.contains("@tallow.greet"));
         assert!(ir.contains("ptr %param.name"));
     }
 
@@ -13578,7 +13578,7 @@ mod tests {
                 let r = shout("hello")
             }
         "#);
-        assert!(ir.contains("call ptr @nixe.shout(ptr"));
+        assert!(ir.contains("call ptr @tallow.shout(ptr"));
     }
 
     #[test]
@@ -13606,8 +13606,8 @@ mod tests {
             }
             fn helper(x: i64) -> i64 { x + 1 }
         "#);
-        assert!(ir.contains("@nixe.helper"));
-        assert!(ir.contains("call i64 @nixe.helper"));
+        assert!(ir.contains("@tallow.helper"));
+        assert!(ir.contains("call i64 @tallow.helper"));
     }
 
     #[test]
@@ -13632,7 +13632,7 @@ mod tests {
                 let t = Traffic.Green
             }
         "#);
-        assert!(ir.contains("@nixe.main") || ir.contains("@main"));
+        assert!(ir.contains("@tallow.main") || ir.contains("@main"));
     }
 
     #[test]
@@ -13659,7 +13659,7 @@ mod tests {
                 print(r)
             }
         "#);
-        assert!(ir.contains("call i64 @nixe.sum")); // recursive call within sum
+        assert!(ir.contains("call i64 @tallow.sum")); // recursive call within sum
     }
 
     #[test]
@@ -13708,9 +13708,9 @@ mod tests {
             }
         "#);
         // Should define Config::url method
-        assert!(ir.contains("@\"nixe.Config::url\""));
+        assert!(ir.contains("@\"tallow.Config::url\""));
         // Should call it with the struct pointer as self
-        assert!(ir.contains("call ptr @\"nixe.Config::url\"(ptr"));
+        assert!(ir.contains("call ptr @\"tallow.Config::url\"(ptr"));
     }
 
     #[test]
@@ -13732,9 +13732,9 @@ mod tests {
             }
         "#);
         // Should define Server::set_port
-        assert!(ir.contains("@\"nixe.Server::set_port\""));
+        assert!(ir.contains("@\"tallow.Server::set_port\""));
         // Call with self ptr + the i32 arg
-        assert!(ir.contains("call i64 @\"nixe.Server::set_port\"(ptr"));
+        assert!(ir.contains("call i64 @\"tallow.Server::set_port\"(ptr"));
     }
 
     #[test]
@@ -13760,9 +13760,9 @@ mod tests {
             }
         "#);
         // Static method call (no self ptr)
-        assert!(ir.contains("call i64 @\"nixe.Counter::new\"()"));
+        assert!(ir.contains("call i64 @\"tallow.Counter::new\"()"));
         // Instance method call (with self ptr)
-        assert!(ir.contains("call i64 @\"nixe.Counter::get\"(ptr"));
+        assert!(ir.contains("call i64 @\"tallow.Counter::get\"(ptr"));
     }
 
     #[test]
@@ -13785,7 +13785,7 @@ mod tests {
             }
         "#);
         // The self param should be ptr type in the function definition
-        assert!(ir.contains("define i64 @\"nixe.Point::magnitude\"(ptr %param.self) #0"));
+        assert!(ir.contains("define i64 @\"tallow.Point::magnitude\"(ptr %param.self) #0"));
     }
 
     #[test]
@@ -13812,8 +13812,8 @@ mod tests {
                 print(p)
             }
         "#);
-        assert!(ir.contains("call i64 @\"nixe.Rect::area\"(ptr"));
-        assert!(ir.contains("call i64 @\"nixe.Rect::perimeter\"(ptr"));
+        assert!(ir.contains("call i64 @\"tallow.Rect::area\"(ptr"));
+        assert!(ir.contains("call i64 @\"tallow.Rect::perimeter\"(ptr"));
     }
 
     // ── String Match Returning Strings ──────────────────────────────────
@@ -13988,8 +13988,8 @@ mod tests {
     fn codegen_string_ends_with_suffix() {
         let ir = compile_to_ir(r#"
             fn main() {
-                let s = "hello.nx"
-                let ok = s.ends_with(".nx")
+                let s = "hello.tl"
+                let ok = s.ends_with(".tl")
             }
         "#);
         assert!(ir.contains("@strlen"));
@@ -14497,9 +14497,9 @@ mod tests {
                 print(r)
             }
         "#);
-        assert!(ir.contains("define i64 @nixe.double"));
+        assert!(ir.contains("define i64 @tallow.double"));
         assert!(ir.contains("ret i64"));
-        assert!(ir.contains("call i64 @nixe.double"));
+        assert!(ir.contains("call i64 @tallow.double"));
     }
 
     #[test]
@@ -14552,9 +14552,9 @@ mod tests {
                 print(compute(5))
             }
         "#);
-        assert!(ir.contains("@nixe.add"));
-        assert!(ir.contains("@nixe.mul"));
-        assert!(ir.contains("@nixe.compute"));
+        assert!(ir.contains("@tallow.add"));
+        assert!(ir.contains("@tallow.mul"));
+        assert!(ir.contains("@tallow.compute"));
     }
 
     // ── Cast expressions ──────────────────────────────────────────────
@@ -14625,7 +14625,7 @@ mod tests {
             }
         "#);
         // Method should have self param as ptr
-        assert!(ir.contains("define i64 @\"nixe.Point::get_x\"(ptr %param.self) #0"));
+        assert!(ir.contains("define i64 @\"tallow.Point::get_x\"(ptr %param.self) #0"));
         // Should GEP into struct to access field x (index 0)
         assert!(ir.contains("getelementptr inbounds %struct.Point"));
         // Should load the field
@@ -14646,7 +14646,7 @@ mod tests {
                 print(v)
             }
         "#);
-        assert!(ir.contains("define i64 @\"nixe.Pair::get_b\"(ptr %param.self) #0"));
+        assert!(ir.contains("define i64 @\"tallow.Pair::get_b\"(ptr %param.self) #0"));
         // GEP with i32 1 to access second field
         assert!(ir.contains("i32 0, i32 1"));
     }
@@ -14665,7 +14665,7 @@ mod tests {
                 print(total)
             }
         "#);
-        assert!(ir.contains("define i64 @\"nixe.Vec2::sum\"(ptr %param.self) #0"));
+        assert!(ir.contains("define i64 @\"tallow.Vec2::sum\"(ptr %param.self) #0"));
         // Should have GEP for both x and y, then add
         assert!(ir.contains("add i64"));
     }
@@ -14814,8 +14814,8 @@ mod tests {
                 print(r)
             }
         "#);
-        assert!(ir.contains("define i64 @nixe.clamp(i64 %param.val, i64 %param.lo, i64 %param.hi) #0"));
-        assert!(ir.contains("call i64 @nixe.clamp(i64 150, i64 0, i64 100)"));
+        assert!(ir.contains("define i64 @tallow.clamp(i64 %param.val, i64 %param.lo, i64 %param.hi) #0"));
+        assert!(ir.contains("call i64 @tallow.clamp(i64 150, i64 0, i64 100)"));
     }
 
     // ── Var mutation in loop ────────────────────────────────────────
@@ -14865,8 +14865,8 @@ mod tests {
                 do_nothing()
             }
         "#);
-        assert!(ir.contains("define void @nixe.do_nothing() #0"));
-        assert!(ir.contains("call void @nixe.do_nothing()"));
+        assert!(ir.contains("define void @tallow.do_nothing() #0"));
+        assert!(ir.contains("call void @tallow.do_nothing()"));
     }
 
     #[test]
@@ -14881,8 +14881,8 @@ mod tests {
                 print(r)
             }
         "#);
-        assert!(ir.contains("define i64 @nixe.factorial(i64 %param.n) #0"));
-        assert!(ir.contains("call i64 @nixe.factorial("));
+        assert!(ir.contains("define i64 @tallow.factorial(i64 %param.n) #0"));
+        assert!(ir.contains("call i64 @tallow.factorial("));
     }
 
     #[test]
@@ -14896,7 +14896,7 @@ mod tests {
                 print(g)
             }
         "#);
-        assert!(ir.contains("define ptr @nixe.greeting(ptr %param.name) #0"));
+        assert!(ir.contains("define ptr @tallow.greeting(ptr %param.name) #0"));
     }
 
     #[test]
@@ -14910,7 +14910,7 @@ mod tests {
                 print(r)
             }
         "#);
-        assert!(ir.contains("define i64 @nixe.check(i1 %param.flag) #0"));
+        assert!(ir.contains("define i64 @tallow.check(i1 %param.flag) #0"));
     }
 
     #[test]
@@ -14924,7 +14924,7 @@ mod tests {
                 print(r)
             }
         "#);
-        assert!(ir.contains("define double @nixe.square(double %param.x) #0"));
+        assert!(ir.contains("define double @tallow.square(double %param.x) #0"));
         assert!(ir.contains("fmul double"));
     }
 
@@ -14939,8 +14939,8 @@ mod tests {
             }
         "#);
         // Inner call result fed to outer
-        assert!(ir.contains("call i64 @nixe.add("));
-        assert!(ir.contains("call i64 @nixe.double("));
+        assert!(ir.contains("call i64 @tallow.add("));
+        assert!(ir.contains("call i64 @tallow.double("));
     }
 
     #[test]
@@ -15102,7 +15102,7 @@ mod tests {
                 print(v)
             }
         "#);
-        assert!(ir.contains("call i64 @nixe.get_value()"));
+        assert!(ir.contains("call i64 @tallow.get_value()"));
     }
 
     #[test]
@@ -15305,7 +15305,7 @@ mod tests {
         let ir = compile_to_ir(r#"
             fn main() {
                 let s = "hello world"
-                let r = s.replace("world", "nixe")
+                let r = s.replace("world", "tallow")
             }
         "#);
         assert!(ir.contains("@strstr") || ir.contains("replace") || ir.contains("@memcpy"));
@@ -15361,8 +15361,8 @@ mod tests {
                 print(cube(2))
             }
         "#);
-        assert!(ir.contains("define i64 @nixe.square"));
-        assert!(ir.contains("define i64 @nixe.cube"));
+        assert!(ir.contains("define i64 @tallow.square"));
+        assert!(ir.contains("define i64 @tallow.cube"));
         assert!(ir.contains("mul i64"));
     }
 
@@ -15411,7 +15411,7 @@ mod tests {
             fn sum(a: i64, b: i64) -> i64 { a + b }
             fn main() { print(sum(10, 20)) }
         "#);
-        assert!(ir.contains("define i64 @nixe.sum(i64 %param.a, i64 %param.b) #0"));
+        assert!(ir.contains("define i64 @tallow.sum(i64 %param.a, i64 %param.b) #0"));
         assert!(ir.contains("add i64"));
     }
 
@@ -15431,8 +15431,8 @@ mod tests {
             fn triple(x: i64) -> i64 { x * 3 }
             fn main() { print(double(triple(5))) }
         "#);
-        assert!(ir.contains("call i64 @nixe.triple"));
-        assert!(ir.contains("call i64 @nixe.double"));
+        assert!(ir.contains("call i64 @tallow.triple"));
+        assert!(ir.contains("call i64 @tallow.double"));
     }
 
     #[test]
@@ -15451,8 +15451,8 @@ mod tests {
     fn codegen_string_ends_with_method() {
         let ir = compile_to_ir(r#"
             fn main() {
-                let s = "hello.nx"
-                let ew = s.ends_with(".nx")
+                let s = "hello.tl"
+                let ew = s.ends_with(".tl")
             }
         "#);
         assert!(ir.contains("@strlen") || ir.contains("@memcmp") || ir.contains("@strncmp"));
@@ -15701,8 +15701,8 @@ mod tests {
             fn greet() { print(42) }
             fn main() { greet() }
         "#);
-        assert!(ir.contains("define void @nixe.greet() #0") || ir.contains("define i64 @nixe.greet() #0"));
-        assert!(ir.contains("call") && ir.contains("@nixe.greet"));
+        assert!(ir.contains("define void @tallow.greet() #0") || ir.contains("define i64 @tallow.greet() #0"));
+        assert!(ir.contains("call") && ir.contains("@tallow.greet"));
     }
 
     #[test]
@@ -15718,7 +15718,7 @@ mod tests {
             fn main() { print(classify(5)) }
         "#);
         assert!(ir.contains("switch i64"));
-        assert!(ir.contains("@nixe.classify"));
+        assert!(ir.contains("@tallow.classify"));
     }
 
     #[test]
@@ -15739,8 +15739,8 @@ mod tests {
         let ir = compile_to_ir(r#"
             fn main() { let r = Ok(42) }
         "#);
-        assert!(ir.contains("NixeResult"), "should reference NixeResult struct: {ir}");
-        assert!(ir.contains("getelementptr %struct.NixeResult"), "should GEP into result");
+        assert!(ir.contains("TallowResult"), "should reference TallowResult struct: {ir}");
+        assert!(ir.contains("getelementptr %struct.TallowResult"), "should GEP into result");
         assert!(ir.contains("store i64 0"), "should store tag=0 for Ok");
     }
 
@@ -15749,21 +15749,21 @@ mod tests {
         let ir = compile_to_ir(r#"
             fn main() { let r = Err("oops") }
         "#);
-        assert!(ir.contains("NixeResult"), "should reference NixeResult struct");
+        assert!(ir.contains("TallowResult"), "should reference TallowResult struct");
         assert!(ir.contains("store i64 1"), "should store tag=1 for Err");
     }
 
     #[test]
-    fn codegen_ok_and_err_both_use_nixe_result() {
+    fn codegen_ok_and_err_both_use_tallow_result() {
         let ir = compile_to_ir(r#"
             fn main() {
                 let a = Ok(10)
                 let b = Err("bad")
             }
         "#);
-        // Both should create NixeResult structs via malloc (heap-allocated, 24 bytes for {tag, value, value_type})
+        // Both should create TallowResult structs via malloc (heap-allocated, 24 bytes for {tag, value, value_type})
         let count = ir.matches("call ptr @malloc(i64 24)").count();
-        assert!(count >= 2, "should have at least 2 NixeResult mallocs, got {count}");
+        assert!(count >= 2, "should have at least 2 TallowResult mallocs, got {count}");
     }
 
     #[test]
@@ -15874,11 +15874,11 @@ mod tests {
     }
 
     #[test]
-    fn codegen_nixe_result_type_defined() {
+    fn codegen_tallow_result_type_defined() {
         let ir = compile_to_ir(r#"
             fn main() { print(1) }
         "#);
-        assert!(ir.contains("%struct.NixeResult = type { i64, i64, i64 }"), "NixeResult type should be defined");
+        assert!(ir.contains("%struct.TallowResult = type { i64, i64, i64 }"), "TallowResult type should be defined");
     }
 
     #[test]
@@ -15948,7 +15948,7 @@ mod tests {
         assert!(ir.contains("@__closure_"), "should have closure env global");
         assert!(ir.contains("_env = global ptr null"), "env global should be ptr null");
         // Capturing closure should NOT have env.ptr parameter — just the declared params
-        let closure_fn = ir.split("@\"nixe.__closure_0\"").nth(1).unwrap_or("");
+        let closure_fn = ir.split("@\"tallow.__closure_0\"").nth(1).unwrap_or("");
         assert!(!closure_fn.contains("ptr %env.ptr"), "closure should not take env.ptr param");
         // Should load env from the global inside the closure body
         assert!(ir.contains("load ptr, ptr @__closure_0_env"), "should load env from global");
@@ -16047,8 +16047,8 @@ mod tests {
                 }
             }
         "#);
-        // Should have NixeResult tag check
-        assert!(ir.contains("getelementptr %struct.NixeResult"));
+        // Should have TallowResult tag check
+        assert!(ir.contains("getelementptr %struct.TallowResult"));
     }
 
     #[test]
@@ -16063,7 +16063,7 @@ mod tests {
             }
         "#);
         // Should load inner value from field 1
-        assert!(ir.contains("i32 0, i32 1"), "should GEP into NixeResult field 1");
+        assert!(ir.contains("i32 0, i32 1"), "should GEP into TallowResult field 1");
     }
 
     #[test]
@@ -16125,9 +16125,9 @@ mod tests {
                 let s = mul(r, 4)
             }
         "#);
-        assert!(ir.contains("@nixe.add"));
-        assert!(ir.contains("@nixe.mul"));
-        assert!(ir.contains("@nixe.main"));
+        assert!(ir.contains("@tallow.add"));
+        assert!(ir.contains("@tallow.mul"));
+        assert!(ir.contains("@tallow.main"));
     }
 
     #[test]
@@ -16138,8 +16138,8 @@ mod tests {
                 print(s)
             }
         "#);
-        // Should call nixe_strcat for string concatenation
-        assert!(ir.contains("nixe_strcat") || ir.contains("call ptr"));
+        // Should call tallow_strcat for string concatenation
+        assert!(ir.contains("tallow_strcat") || ir.contains("call ptr"));
     }
 
     #[test]
@@ -16186,7 +16186,7 @@ mod tests {
                 print(MAX)
             }
         "#);
-        assert!(ir.contains("@nixe.MAX") || ir.contains("100"));
+        assert!(ir.contains("@tallow.MAX") || ir.contains("100"));
     }
 
     #[test]
@@ -16268,7 +16268,7 @@ mod tests {
             }
         "#);
         assert!(ir.contains("iflet.then"));
-        assert!(ir.contains("getelementptr %struct.NixeResult"));
+        assert!(ir.contains("getelementptr %struct.TallowResult"));
     }
 
     #[test]
@@ -16319,8 +16319,8 @@ mod tests {
                 print(r)
             }
         "#);
-        assert!(ir.contains("define ptr @nixe_replace_all"), "should emit replace-all helper function");
-        assert!(ir.contains("@nixe_replace_all(ptr"));
+        assert!(ir.contains("define ptr @tallow_replace_all"), "should emit replace-all helper function");
+        assert!(ir.contains("@tallow_replace_all(ptr"));
     }
 
     // ── Recursive functions ─────────────────────────────────────────────────
@@ -16335,7 +16335,7 @@ mod tests {
                 print(factorial(5))
             }
         "#);
-        assert!(ir.contains("call i64 @nixe.factorial(i64"));
+        assert!(ir.contains("call i64 @tallow.factorial(i64"));
     }
 
     // ── Bail generates Result Err ───────────────────────────────────────────
@@ -16366,76 +16366,76 @@ mod tests {
             }
         "#);
         // Runtime FFI declarations should always be present
-        assert!(ir.contains("declare ptr @nixe_fetch(ptr)"), "should declare nixe_fetch");
-        assert!(ir.contains("declare i32 @nixe_response_status(ptr)"), "should declare nixe_response_status");
-        assert!(ir.contains("declare ptr @nixe_response_body(ptr)"), "should declare nixe_response_body");
-        assert!(ir.contains("declare void @nixe_response_free(ptr)"), "should declare nixe_response_free");
-        assert!(ir.contains("declare ptr @nixe_browser_launch(i32)"), "should declare nixe_browser_launch");
-        assert!(ir.contains("declare void @nixe_browser_close(ptr)"), "should declare nixe_browser_close");
-        assert!(ir.contains("declare ptr @nixe_browser_new_page(ptr)"), "should declare nixe_browser_new_page");
-        assert!(ir.contains("declare i32 @nixe_page_goto(ptr, ptr)"), "should declare nixe_page_goto");
-        assert!(ir.contains("declare ptr @nixe_page_title(ptr)"), "should declare nixe_page_title");
-        assert!(ir.contains("declare ptr @nixe_page_query_selector(ptr, ptr)"), "should declare nixe_page_query_selector");
-        assert!(ir.contains("declare ptr @nixe_element_text(ptr)"), "should declare nixe_element_text");
-        assert!(ir.contains("declare i32 @nixe_element_click(ptr)"), "should declare nixe_element_click");
-        assert!(ir.contains("declare ptr @nixe_last_error()"), "should declare nixe_last_error");
-        assert!(ir.contains("declare void @nixe_free_string(ptr)"), "should declare nixe_free_string");
+        assert!(ir.contains("declare ptr @tallow_fetch(ptr)"), "should declare tallow_fetch");
+        assert!(ir.contains("declare i32 @tallow_response_status(ptr)"), "should declare tallow_response_status");
+        assert!(ir.contains("declare ptr @tallow_response_body(ptr)"), "should declare tallow_response_body");
+        assert!(ir.contains("declare void @tallow_response_free(ptr)"), "should declare tallow_response_free");
+        assert!(ir.contains("declare ptr @tallow_browser_launch(i32)"), "should declare tallow_browser_launch");
+        assert!(ir.contains("declare void @tallow_browser_close(ptr)"), "should declare tallow_browser_close");
+        assert!(ir.contains("declare ptr @tallow_browser_new_page(ptr)"), "should declare tallow_browser_new_page");
+        assert!(ir.contains("declare i32 @tallow_page_goto(ptr, ptr)"), "should declare tallow_page_goto");
+        assert!(ir.contains("declare ptr @tallow_page_title(ptr)"), "should declare tallow_page_title");
+        assert!(ir.contains("declare ptr @tallow_page_query_selector(ptr, ptr)"), "should declare tallow_page_query_selector");
+        assert!(ir.contains("declare ptr @tallow_element_text(ptr)"), "should declare tallow_element_text");
+        assert!(ir.contains("declare i32 @tallow_element_click(ptr)"), "should declare tallow_element_click");
+        assert!(ir.contains("declare ptr @tallow_last_error()"), "should declare tallow_last_error");
+        assert!(ir.contains("declare void @tallow_free_string(ptr)"), "should declare tallow_free_string");
         // Crypto FFI declarations
-        assert!(ir.contains("declare ptr @nixe_blake3_hash(ptr)"), "should declare nixe_blake3_hash");
-        assert!(ir.contains("declare ptr @nixe_sha256(ptr)"), "should declare nixe_sha256");
-        assert!(ir.contains("declare ptr @nixe_sha3_256(ptr)"), "should declare nixe_sha3_256");
-        assert!(ir.contains("declare ptr @nixe_hmac_sha256(ptr, ptr)"), "should declare nixe_hmac_sha256");
-        assert!(ir.contains("declare i32 @nixe_argon2id_hash(ptr, ptr, i64, ptr)"), "should declare nixe_argon2id_hash");
-        assert!(ir.contains("declare i32 @nixe_ed25519_sign(ptr, ptr, i64, ptr)"), "should declare nixe_ed25519_sign");
-        assert!(ir.contains("declare i32 @nixe_ed25519_verify(ptr, ptr, i64, ptr)"), "should declare nixe_ed25519_verify");
-        assert!(ir.contains("declare i32 @nixe_x25519(ptr, ptr, ptr)"), "should declare nixe_x25519");
-        assert!(ir.contains("declare void @nixe_random_bytes(ptr, i64)"), "should declare nixe_random_bytes");
-        assert!(ir.contains("declare ptr @nixe_zstd_compress(ptr, i64, i32, ptr)"), "should declare nixe_zstd_compress");
-        assert!(ir.contains("declare ptr @nixe_lz4_compress(ptr, i64, ptr)"), "should declare nixe_lz4_compress");
-        assert!(ir.contains("declare void @nixe_free_bytes(ptr, i64)"), "should declare nixe_free_bytes");
+        assert!(ir.contains("declare ptr @tallow_blake3_hash(ptr)"), "should declare tallow_blake3_hash");
+        assert!(ir.contains("declare ptr @tallow_sha256(ptr)"), "should declare tallow_sha256");
+        assert!(ir.contains("declare ptr @tallow_sha3_256(ptr)"), "should declare tallow_sha3_256");
+        assert!(ir.contains("declare ptr @tallow_hmac_sha256(ptr, ptr)"), "should declare tallow_hmac_sha256");
+        assert!(ir.contains("declare i32 @tallow_argon2id_hash(ptr, ptr, i64, ptr)"), "should declare tallow_argon2id_hash");
+        assert!(ir.contains("declare i32 @tallow_ed25519_sign(ptr, ptr, i64, ptr)"), "should declare tallow_ed25519_sign");
+        assert!(ir.contains("declare i32 @tallow_ed25519_verify(ptr, ptr, i64, ptr)"), "should declare tallow_ed25519_verify");
+        assert!(ir.contains("declare i32 @tallow_x25519(ptr, ptr, ptr)"), "should declare tallow_x25519");
+        assert!(ir.contains("declare void @tallow_random_bytes(ptr, i64)"), "should declare tallow_random_bytes");
+        assert!(ir.contains("declare ptr @tallow_zstd_compress(ptr, i64, i32, ptr)"), "should declare tallow_zstd_compress");
+        assert!(ir.contains("declare ptr @tallow_lz4_compress(ptr, i64, ptr)"), "should declare tallow_lz4_compress");
+        assert!(ir.contains("declare void @tallow_free_bytes(ptr, i64)"), "should declare tallow_free_bytes");
         // Transfer FFI declarations
-        assert!(ir.contains("declare ptr @nixe_file_hash(ptr)"), "should declare nixe_file_hash");
-        assert!(ir.contains("declare i32 @nixe_encrypt_file(ptr, ptr, ptr)"), "should declare nixe_encrypt_file");
-        assert!(ir.contains("declare i32 @nixe_decrypt_file(ptr, ptr, ptr)"), "should declare nixe_decrypt_file");
-        assert!(ir.contains("declare i64 @nixe_copy_file(ptr, ptr)"), "should declare nixe_copy_file");
-        assert!(ir.contains("declare ptr @nixe_delta_scan(ptr)"), "should declare nixe_delta_scan");
+        assert!(ir.contains("declare ptr @tallow_file_hash(ptr)"), "should declare tallow_file_hash");
+        assert!(ir.contains("declare i32 @tallow_encrypt_file(ptr, ptr, ptr)"), "should declare tallow_encrypt_file");
+        assert!(ir.contains("declare i32 @tallow_decrypt_file(ptr, ptr, ptr)"), "should declare tallow_decrypt_file");
+        assert!(ir.contains("declare i64 @tallow_copy_file(ptr, ptr)"), "should declare tallow_copy_file");
+        assert!(ir.contains("declare ptr @tallow_delta_scan(ptr)"), "should declare tallow_delta_scan");
         // Browser extended FFI declarations
-        assert!(ir.contains("declare ptr @nixe_page_content(ptr)"), "should declare nixe_page_content");
-        assert!(ir.contains("declare i32 @nixe_page_set_content(ptr, ptr)"), "should declare nixe_page_set_content");
-        assert!(ir.contains("declare ptr @nixe_page_screenshot(ptr)"), "should declare nixe_page_screenshot");
-        assert!(ir.contains("declare ptr @nixe_page_pdf(ptr)"), "should declare nixe_page_pdf");
-        assert!(ir.contains("declare ptr @nixe_page_get_cookies(ptr)"), "should declare nixe_page_get_cookies");
-        assert!(ir.contains("declare i32 @nixe_page_clear_cookies(ptr)"), "should declare nixe_page_clear_cookies");
-        assert!(ir.contains("declare i32 @nixe_page_set_viewport(ptr, i32, i32, double)"), "should declare nixe_page_set_viewport");
-        assert!(ir.contains("declare i32 @nixe_page_set_user_agent(ptr, ptr)"), "should declare nixe_page_set_user_agent");
-        assert!(ir.contains("declare i32 @nixe_page_set_geolocation(ptr, double, double, double)"), "should declare nixe_page_set_geolocation");
-        assert!(ir.contains("declare ptr @nixe_element_outer_html(ptr)"), "should declare nixe_element_outer_html");
-        assert!(ir.contains("declare ptr @nixe_element_tag_name(ptr)"), "should declare nixe_element_tag_name");
-        assert!(ir.contains("declare i32 @nixe_element_bounding_box(ptr, ptr, ptr, ptr, ptr)"), "should declare nixe_element_bounding_box");
-        assert!(ir.contains("declare i32 @nixe_element_focus(ptr)"), "should declare nixe_element_focus");
-        assert!(ir.contains("declare i32 @nixe_element_clear(ptr)"), "should declare nixe_element_clear");
-        assert!(ir.contains("declare i32 @nixe_element_scroll_into_view(ptr)"), "should declare nixe_element_scroll_into_view");
-        assert!(ir.contains("declare i32 @nixe_element_is_enabled(ptr)"), "should declare nixe_element_is_enabled");
-        assert!(ir.contains("declare ptr @nixe_page_extract_all_text(ptr, ptr)"), "should declare nixe_page_extract_all_text");
-        assert!(ir.contains("declare ptr @nixe_page_evaluate(ptr, ptr)"), "should declare nixe_page_evaluate");
-        assert!(ir.contains("declare ptr @nixe_page_accessibility_tree(ptr)"), "should declare nixe_page_accessibility_tree");
-        assert!(ir.contains("declare ptr @nixe_page_detect_captcha(ptr)"), "should declare nixe_page_detect_captcha");
-        assert!(ir.contains("declare i32 @nixe_page_apply_stealth(ptr)"), "should declare nixe_page_apply_stealth");
-        assert!(ir.contains("declare ptr @nixe_page_enter_iframe(ptr, ptr)"), "should declare nixe_page_enter_iframe");
-        assert!(ir.contains("declare i32 @nixe_page_block_resources(ptr)"), "should declare nixe_page_block_resources");
-        assert!(ir.contains("declare i32 @nixe_page_handle_cookie_consent(ptr, i32)"), "should declare nixe_page_handle_cookie_consent");
-        assert!(ir.contains("declare i32 @nixe_page_wait_stable(ptr, i64, i64)"), "should declare nixe_page_wait_stable");
-        assert!(ir.contains("declare ptr @nixe_page_detect_pagination(ptr)"), "should declare nixe_page_detect_pagination");
-        assert!(ir.contains("declare void @nixe_page_free(ptr)"), "should declare nixe_page_free");
+        assert!(ir.contains("declare ptr @tallow_page_content(ptr)"), "should declare tallow_page_content");
+        assert!(ir.contains("declare i32 @tallow_page_set_content(ptr, ptr)"), "should declare tallow_page_set_content");
+        assert!(ir.contains("declare ptr @tallow_page_screenshot(ptr)"), "should declare tallow_page_screenshot");
+        assert!(ir.contains("declare ptr @tallow_page_pdf(ptr)"), "should declare tallow_page_pdf");
+        assert!(ir.contains("declare ptr @tallow_page_get_cookies(ptr)"), "should declare tallow_page_get_cookies");
+        assert!(ir.contains("declare i32 @tallow_page_clear_cookies(ptr)"), "should declare tallow_page_clear_cookies");
+        assert!(ir.contains("declare i32 @tallow_page_set_viewport(ptr, i32, i32, double)"), "should declare tallow_page_set_viewport");
+        assert!(ir.contains("declare i32 @tallow_page_set_user_agent(ptr, ptr)"), "should declare tallow_page_set_user_agent");
+        assert!(ir.contains("declare i32 @tallow_page_set_geolocation(ptr, double, double, double)"), "should declare tallow_page_set_geolocation");
+        assert!(ir.contains("declare ptr @tallow_element_outer_html(ptr)"), "should declare tallow_element_outer_html");
+        assert!(ir.contains("declare ptr @tallow_element_tag_name(ptr)"), "should declare tallow_element_tag_name");
+        assert!(ir.contains("declare i32 @tallow_element_bounding_box(ptr, ptr, ptr, ptr, ptr)"), "should declare tallow_element_bounding_box");
+        assert!(ir.contains("declare i32 @tallow_element_focus(ptr)"), "should declare tallow_element_focus");
+        assert!(ir.contains("declare i32 @tallow_element_clear(ptr)"), "should declare tallow_element_clear");
+        assert!(ir.contains("declare i32 @tallow_element_scroll_into_view(ptr)"), "should declare tallow_element_scroll_into_view");
+        assert!(ir.contains("declare i32 @tallow_element_is_enabled(ptr)"), "should declare tallow_element_is_enabled");
+        assert!(ir.contains("declare ptr @tallow_page_extract_all_text(ptr, ptr)"), "should declare tallow_page_extract_all_text");
+        assert!(ir.contains("declare ptr @tallow_page_evaluate(ptr, ptr)"), "should declare tallow_page_evaluate");
+        assert!(ir.contains("declare ptr @tallow_page_accessibility_tree(ptr)"), "should declare tallow_page_accessibility_tree");
+        assert!(ir.contains("declare ptr @tallow_page_detect_captcha(ptr)"), "should declare tallow_page_detect_captcha");
+        assert!(ir.contains("declare i32 @tallow_page_apply_stealth(ptr)"), "should declare tallow_page_apply_stealth");
+        assert!(ir.contains("declare ptr @tallow_page_enter_iframe(ptr, ptr)"), "should declare tallow_page_enter_iframe");
+        assert!(ir.contains("declare i32 @tallow_page_block_resources(ptr)"), "should declare tallow_page_block_resources");
+        assert!(ir.contains("declare i32 @tallow_page_handle_cookie_consent(ptr, i32)"), "should declare tallow_page_handle_cookie_consent");
+        assert!(ir.contains("declare i32 @tallow_page_wait_stable(ptr, i64, i64)"), "should declare tallow_page_wait_stable");
+        assert!(ir.contains("declare ptr @tallow_page_detect_pagination(ptr)"), "should declare tallow_page_detect_pagination");
+        assert!(ir.contains("declare void @tallow_page_free(ptr)"), "should declare tallow_page_free");
         // Enterprise FFI declarations
-        assert!(ir.contains("declare ptr @nixe_pii_scan(ptr)"), "should declare nixe_pii_scan");
-        assert!(ir.contains("declare ptr @nixe_pii_redact(ptr)"), "should declare nixe_pii_redact");
-        assert!(ir.contains("declare i64 @nixe_content_fingerprint(ptr)"), "should declare nixe_content_fingerprint");
-        assert!(ir.contains("declare double @nixe_content_similarity(i64, i64)"), "should declare nixe_content_similarity");
-        assert!(ir.contains("declare ptr @nixe_html_extract_text(ptr, ptr)"), "should declare nixe_html_extract_text");
-        assert!(ir.contains("declare ptr @nixe_html_extract_links(ptr)"), "should declare nixe_html_extract_links");
-        assert!(ir.contains("declare i32 @nixe_audit_log(ptr, ptr)"), "should declare nixe_audit_log");
-        assert!(ir.contains("declare ptr @nixe_audit_export()"), "should declare nixe_audit_export");
+        assert!(ir.contains("declare ptr @tallow_pii_scan(ptr)"), "should declare tallow_pii_scan");
+        assert!(ir.contains("declare ptr @tallow_pii_redact(ptr)"), "should declare tallow_pii_redact");
+        assert!(ir.contains("declare i64 @tallow_content_fingerprint(ptr)"), "should declare tallow_content_fingerprint");
+        assert!(ir.contains("declare double @tallow_content_similarity(i64, i64)"), "should declare tallow_content_similarity");
+        assert!(ir.contains("declare ptr @tallow_html_extract_text(ptr, ptr)"), "should declare tallow_html_extract_text");
+        assert!(ir.contains("declare ptr @tallow_html_extract_links(ptr)"), "should declare tallow_html_extract_links");
+        assert!(ir.contains("declare i32 @tallow_audit_log(ptr, ptr)"), "should declare tallow_audit_log");
+        assert!(ir.contains("declare ptr @tallow_audit_export()"), "should declare tallow_audit_export");
     }
 
     #[test]
@@ -16449,9 +16449,9 @@ mod tests {
                 print(body)
             }
         "#);
-        assert!(ir.contains("call ptr @nixe_fetch(ptr"), "should call nixe_fetch");
-        assert!(ir.contains("call i32 @nixe_response_status(ptr"), "should call nixe_response_status");
-        assert!(ir.contains("call ptr @nixe_response_body(ptr"), "should call nixe_response_body");
+        assert!(ir.contains("call ptr @tallow_fetch(ptr"), "should call tallow_fetch");
+        assert!(ir.contains("call i32 @tallow_response_status(ptr"), "should call tallow_response_status");
+        assert!(ir.contains("call ptr @tallow_response_body(ptr"), "should call tallow_response_body");
     }
 
     #[test]
@@ -16462,8 +16462,8 @@ mod tests {
                 browser.close()
             }
         "#);
-        assert!(ir.contains("call ptr @nixe_browser_launch(i32"), "should call nixe_browser_launch");
-        assert!(ir.contains("call void @nixe_browser_close(ptr"), "should call nixe_browser_close");
+        assert!(ir.contains("call ptr @tallow_browser_launch(i32"), "should call tallow_browser_launch");
+        assert!(ir.contains("call void @tallow_browser_close(ptr"), "should call tallow_browser_close");
     }
 
     #[test]
@@ -16476,10 +16476,10 @@ mod tests {
                 browser.close()
             }
         "#);
-        assert!(ir.contains("call ptr @nixe_browser_launch(i32"), "should call nixe_browser_launch");
-        assert!(ir.contains("call ptr @nixe_browser_new_page(ptr"), "should call nixe_browser_new_page");
-        assert!(ir.contains("call i32 @nixe_page_goto(ptr"), "should call nixe_page_goto");
-        assert!(ir.contains("call void @nixe_browser_close(ptr"), "should call nixe_browser_close");
+        assert!(ir.contains("call ptr @tallow_browser_launch(i32"), "should call tallow_browser_launch");
+        assert!(ir.contains("call ptr @tallow_browser_new_page(ptr"), "should call tallow_browser_new_page");
+        assert!(ir.contains("call i32 @tallow_page_goto(ptr"), "should call tallow_page_goto");
+        assert!(ir.contains("call void @tallow_browser_close(ptr"), "should call tallow_browser_close");
     }
 
     #[test]
@@ -16496,8 +16496,8 @@ mod tests {
                 browser.close()
             }
         "#);
-        assert!(ir.contains("call ptr @nixe_page_title(ptr"), "should call nixe_page_title");
-        assert!(ir.contains("call ptr @nixe_page_url(ptr"), "should call nixe_page_url");
+        assert!(ir.contains("call ptr @tallow_page_title(ptr"), "should call tallow_page_title");
+        assert!(ir.contains("call ptr @tallow_page_url(ptr"), "should call tallow_page_url");
     }
 
     #[test]
@@ -16513,8 +16513,8 @@ mod tests {
                 browser.close()
             }
         "#);
-        assert!(ir.contains("call ptr @nixe_page_query_selector(ptr"), "should call nixe_page_query_selector");
-        assert!(ir.contains("call ptr @nixe_element_text(ptr"), "should call nixe_element_text");
+        assert!(ir.contains("call ptr @tallow_page_query_selector(ptr"), "should call tallow_page_query_selector");
+        assert!(ir.contains("call ptr @tallow_element_text(ptr"), "should call tallow_element_text");
     }
 
     #[test]
@@ -16529,7 +16529,7 @@ mod tests {
                 browser.close()
             }
         "#);
-        assert!(ir.contains("call i32 @nixe_element_click(ptr"), "should call nixe_element_click");
+        assert!(ir.contains("call i32 @tallow_element_click(ptr"), "should call tallow_element_click");
     }
 
     #[test]
@@ -16545,7 +16545,7 @@ mod tests {
                 browser.close()
             }
         "#);
-        assert!(ir.contains("call ptr @nixe_element_attribute(ptr"), "should call nixe_element_attribute");
+        assert!(ir.contains("call ptr @tallow_element_attribute(ptr"), "should call tallow_element_attribute");
     }
 
     #[test]
@@ -16561,7 +16561,7 @@ mod tests {
                 browser.close()
             }
         "#);
-        assert!(ir.contains("call ptr @nixe_element_inner_html(ptr"), "should call nixe_element_inner_html");
+        assert!(ir.contains("call ptr @tallow_element_inner_html(ptr"), "should call tallow_element_inner_html");
     }
 
     #[test]
@@ -16575,7 +16575,7 @@ mod tests {
                 browser.close()
             }
         "#);
-        assert!(ir.contains("call i32 @nixe_page_reload(ptr"), "should call nixe_page_reload");
+        assert!(ir.contains("call i32 @tallow_page_reload(ptr"), "should call tallow_page_reload");
     }
 
     #[test]
@@ -16591,8 +16591,8 @@ mod tests {
                 browser.close()
             }
         "#);
-        assert!(ir.contains("call ptr @nixe_page_query_selector_all(ptr"), "should call nixe_page_query_selector_all");
-        assert!(ir.contains("call i32 @nixe_array_len(ptr"), "should call nixe_array_len");
+        assert!(ir.contains("call ptr @tallow_page_query_selector_all(ptr"), "should call tallow_page_query_selector_all");
+        assert!(ir.contains("call i32 @tallow_array_len(ptr"), "should call tallow_array_len");
     }
 
     #[test]
@@ -16604,8 +16604,8 @@ mod tests {
                 print(url)
             }
         "#);
-        assert!(ir.contains("call ptr @nixe_fetch(ptr"), "should call nixe_fetch");
-        assert!(ir.contains("call ptr @nixe_response_url(ptr"), "should call nixe_response_url");
+        assert!(ir.contains("call ptr @tallow_fetch(ptr"), "should call tallow_fetch");
+        assert!(ir.contains("call ptr @tallow_response_url(ptr"), "should call tallow_response_url");
     }
 
     // ── Stdlib codegen tests ───────────────────────────────────────────────
@@ -16739,7 +16739,7 @@ mod tests {
     fn codegen_stdlib_fs_write_file() {
         let ir = compile_to_ir(r#"
             fn main() {
-                fs.write_file("out.txt", "hello nixe")
+                fs.write_file("out.txt", "hello tallow")
             }
         "#);
         assert!(ir.contains("call ptr @fopen(ptr"), "should call fopen for write");
@@ -16780,7 +16780,7 @@ mod tests {
                 print(h)
             }
         "#);
-        assert!(ir.contains("call ptr @nixe_blake3_hash(ptr"), "crypto.hash should call nixe_blake3_hash");
+        assert!(ir.contains("call ptr @tallow_blake3_hash(ptr"), "crypto.hash should call tallow_blake3_hash");
     }
 
     #[test]
@@ -16886,7 +16886,7 @@ mod tests {
         // CODEGEN-04: Comprehensive parity test exercising all major codegen features
         // Verifies compiled IR contains correct patterns for strings, arrays, results,
         // maps, enums, loops, math, functions, booleans, interpolation.
-        let source = include_str!("../tests/fixtures/parity_test.nx");
+        let source = include_str!("../tests/fixtures/parity_test.tl");
 
         // Step 1: Compile to IR (verifies no codegen crash)
         let ir = compile_to_ir(source);
@@ -16894,9 +16894,9 @@ mod tests {
         // Step 2: Verify key IR patterns for each feature area
 
         // String methods
-        assert!(ir.contains("@nixe.str.trim") || ir.contains("strtrim") || ir.contains("memcpy"),
+        assert!(ir.contains("@tallow.str.trim") || ir.contains("strtrim") || ir.contains("memcpy"),
             "should have string trim logic");
-        assert!(ir.contains("@nixe.str.reverse") || ir.contains("strrev"),
+        assert!(ir.contains("@tallow.str.reverse") || ir.contains("strrev"),
             "should have string reverse logic");
         assert!(ir.contains("@strlen"), "should have strlen calls for string ops");
 
@@ -16904,8 +16904,8 @@ mod tests {
         assert!(ir.contains("@malloc"), "should allocate arrays on heap");
 
         // Result type
-        assert!(ir.contains("NixeResult") || ir.contains("nixe.result"),
-            "should use NixeResult struct for Result types");
+        assert!(ir.contains("TallowResult") || ir.contains("tallow.result"),
+            "should use TallowResult struct for Result types");
 
         // Map literal
         assert!(ir.contains("@strcmp") || ir.contains("map") || ir.contains("@malloc"),
@@ -16929,8 +16929,8 @@ mod tests {
         assert!(ir.contains("@llvm.ceil.f64"), "should call ceil intrinsic");
 
         // User-defined functions
-        assert!(ir.contains("@nixe.add"), "should emit user function 'add'");
-        assert!(ir.contains("@nixe.greet"), "should emit user function 'greet'");
+        assert!(ir.contains("@tallow.add"), "should emit user function 'add'");
+        assert!(ir.contains("@tallow.greet"), "should emit user function 'greet'");
         assert!(ir.contains("add i64"), "should have i64 addition");
 
         // Boolean operations
@@ -16963,7 +16963,7 @@ mod tests {
         assert!(output.contains(&"green".to_string()), "enum match should output green");
         assert!(output.contains(&"4".to_string()), "sqrt(16) should be 4");
         assert!(output.contains(&"42".to_string()), "add(17,25) should be 42");
-        assert!(output.contains(&"hello nixe".to_string()), "greet should produce hello nixe");
+        assert!(output.contains(&"hello tallow".to_string()), "greet should produce hello tallow");
         assert!(output.contains(&"PARITY TEST COMPLETE".to_string()), "should complete parity test");
     }
 
@@ -16971,7 +16971,7 @@ mod tests {
     fn codegen_interpreter_parity() {
         // CODEGEN-03: Verify compiled IR contains correct calls for all stdlib modules
         // and interpreter output matches expected for deterministic operations.
-        let source = include_str!("../examples/stdlib_codegen_test.nx");
+        let source = include_str!("../examples/stdlib_codegen_test.tl");
 
         // Step 1: Run through interpreter, capture output
         let (tokens, lex_errors) = crate::lexer::tokenize(source);
@@ -16993,7 +16993,7 @@ mod tests {
         assert!(interp_output.contains(&"4".to_string()), "round(3.5) should be 4");
         assert!(interp_output.contains(&"env_path_ok".to_string()), "env.get should work");
         assert!(interp_output.contains(&"env_cwd_ok".to_string()), "env.cwd should work");
-        assert!(interp_output.contains(&"hello from nixe codegen".to_string()), "fs.read_file should work");
+        assert!(interp_output.contains(&"hello from tallow codegen".to_string()), "fs.read_file should work");
         assert!(interp_output.contains(&"true".to_string()), "fs.exists should return true");
         assert!(interp_output.contains(&"false".to_string()), "fs.exists should return false after remove");
 
@@ -17030,8 +17030,8 @@ mod tests {
 
         // Step 4: If clang is available, compile and run, compare output
         // Write IR to temp file
-        let ir_path = std::env::temp_dir().join("nixe_parity_test.ll");
-        let exe_path = std::env::temp_dir().join("nixe_parity_test.exe");
+        let ir_path = std::env::temp_dir().join("tallow_parity_test.ll");
+        let exe_path = std::env::temp_dir().join("tallow_parity_test.exe");
         std::fs::write(&ir_path, &ir).unwrap();
 
         if let Ok(output) = std::process::Command::new("clang")
@@ -17060,7 +17060,7 @@ mod tests {
                         "compiled pow(2,10) should contain 1024: {compiled_lines:?}"
                     );
                     assert!(
-                        compiled_lines.iter().any(|l| l.contains("hello from nixe codegen")),
+                        compiled_lines.iter().any(|l| l.contains("hello from tallow codegen")),
                         "compiled fs.read_file should work: {compiled_lines:?}"
                     );
                     assert!(
@@ -17123,7 +17123,7 @@ mod tests {
 
     // ── Binary-Level Hardening Verification Tests ───────────────────────────
     //
-    // These tests compile a real Nixe program to a native binary, then use
+    // These tests compile a real Tallow program to a native binary, then use
     // llvm-readobj and llvm-objdump to verify that hardening properties are
     // present in the actual output binary (not just in the IR text).
 
@@ -17164,7 +17164,7 @@ mod tests {
         None
     }
 
-    /// Compile a Nixe program to a real binary and return the output path.
+    /// Compile a Tallow program to a real binary and return the output path.
     /// Returns None if clang is not available.
     fn compile_to_binary(source: &str, test_name: &str) -> Option<std::path::PathBuf> {
         if find_clang().is_none() {
@@ -17173,8 +17173,8 @@ mod tests {
 
         let ir = compile_to_ir(source);
         let temp_dir = std::env::temp_dir();
-        let ll_path = temp_dir.join(format!("nixe_{test_name}.ll"));
-        let exe_path = temp_dir.join(format!("nixe_{test_name}.exe"));
+        let ll_path = temp_dir.join(format!("tallow_{test_name}.ll"));
+        let exe_path = temp_dir.join(format!("tallow_{test_name}.exe"));
 
         std::fs::write(&ll_path, &ir).expect("failed to write IR file");
 
@@ -17500,10 +17500,10 @@ fn main() {
             }
         "#);
         // Async FFI declarations must be present
-        assert!(ir.contains("declare ptr @nixe_async_spawn(ptr, ptr)"), "missing nixe_async_spawn decl");
-        assert!(ir.contains("declare ptr @nixe_async_await(ptr)"), "missing nixe_async_await decl");
-        assert!(ir.contains("declare void @nixe_async_runtime_init()"), "missing runtime init decl");
-        assert!(ir.contains("declare void @nixe_async_runtime_shutdown()"), "missing runtime shutdown decl");
+        assert!(ir.contains("declare ptr @tallow_async_spawn(ptr, ptr)"), "missing tallow_async_spawn decl");
+        assert!(ir.contains("declare ptr @tallow_async_await(ptr)"), "missing tallow_async_await decl");
+        assert!(ir.contains("declare void @tallow_async_runtime_init()"), "missing runtime init decl");
+        assert!(ir.contains("declare void @tallow_async_runtime_shutdown()"), "missing runtime shutdown decl");
     }
 
     #[test]
@@ -17517,9 +17517,9 @@ fn main() {
             }
         "#);
         // The body function should exist
-        assert!(ir.contains("@nixe.compute.body"), "missing async body function");
-        // The wrapper should call nixe_async_spawn
-        assert!(ir.contains("@nixe_async_spawn"), "wrapper should call nixe_async_spawn");
+        assert!(ir.contains("@tallow.compute.body"), "missing async body function");
+        // The wrapper should call tallow_async_spawn
+        assert!(ir.contains("@tallow_async_spawn"), "wrapper should call tallow_async_spawn");
     }
 
     #[test]
@@ -17532,8 +17532,8 @@ fn main() {
                 let result = fetch_data().await
             }
         "#);
-        // Await should compile to nixe_async_await call
-        assert!(ir.contains("call ptr @nixe_async_await("), "await should call nixe_async_await");
+        // Await should compile to tallow_async_await call
+        assert!(ir.contains("call ptr @tallow_async_await("), "await should call tallow_async_await");
     }
 
     #[test]
@@ -17548,9 +17548,9 @@ fn main() {
             }
         "#);
         // No async FFI declarations for non-async code
-        assert!(!ir.contains("nixe_async_spawn"), "non-async code should not have async FFI");
-        assert!(!ir.contains("nixe_async_await"), "non-async code should not have async FFI");
-        assert!(!ir.contains("nixe_async_runtime"), "non-async code should not have async FFI");
+        assert!(!ir.contains("tallow_async_spawn"), "non-async code should not have async FFI");
+        assert!(!ir.contains("tallow_async_await"), "non-async code should not have async FFI");
+        assert!(!ir.contains("tallow_async_runtime"), "non-async code should not have async FFI");
     }
 
     #[test]
@@ -17562,8 +17562,8 @@ fn main() {
             }
         "#);
         // Entry point should have runtime init and shutdown
-        assert!(ir.contains("@nixe_async_runtime_init()"), "main should init async runtime");
-        assert!(ir.contains("@nixe_async_runtime_shutdown()"), "main should shutdown async runtime");
+        assert!(ir.contains("@tallow_async_runtime_init()"), "main should init async runtime");
+        assert!(ir.contains("@tallow_async_runtime_shutdown()"), "main should shutdown async runtime");
     }
 
     // ── TargetConfig tests ─────────────────────────────────────────────────
@@ -17716,10 +17716,10 @@ fn main() {
 
         // Generate the stub content and verify it's valid C
         let stub = CodeGen::async_stub_source();
-        assert!(stub.contains("nixe_async_spawn"), "stub should define nixe_async_spawn");
-        assert!(stub.contains("nixe_async_await"), "stub should define nixe_async_await");
-        assert!(stub.contains("nixe_async_runtime_init"), "stub should define nixe_async_runtime_init");
-        assert!(stub.contains("nixe_async_runtime_shutdown"), "stub should define nixe_async_runtime_shutdown");
+        assert!(stub.contains("tallow_async_spawn"), "stub should define tallow_async_spawn");
+        assert!(stub.contains("tallow_async_await"), "stub should define tallow_async_await");
+        assert!(stub.contains("tallow_async_runtime_init"), "stub should define tallow_async_runtime_init");
+        assert!(stub.contains("tallow_async_runtime_shutdown"), "stub should define tallow_async_runtime_shutdown");
     }
 
     #[test]
@@ -17759,10 +17759,10 @@ fn main() {
         let ir = compile_to_ir(source);
 
         // Should have all the async plumbing
-        assert!(ir.contains("@nixe.fetch_data.body"), "should have body function");
-        assert!(ir.contains("@nixe_async_spawn"), "should have spawn call");
-        assert!(ir.contains("@nixe_async_runtime_init"), "should have runtime init");
-        assert!(ir.contains("@nixe_async_runtime_shutdown"), "should have runtime shutdown");
+        assert!(ir.contains("@tallow.fetch_data.body"), "should have body function");
+        assert!(ir.contains("@tallow_async_spawn"), "should have spawn call");
+        assert!(ir.contains("@tallow_async_runtime_init"), "should have runtime init");
+        assert!(ir.contains("@tallow_async_runtime_shutdown"), "should have runtime shutdown");
 
         // The stub source should be self-contained
         let stub = CodeGen::async_stub_source();
@@ -17779,9 +17779,9 @@ fn main() {
                 let a = identity(42)
             }
         "#);
-        // Should emit a monomorphized version: nixe.identity.i64 (i32 lit infers to i64)
-        assert!(ir.contains("@nixe.identity.i64"), "should have monomorphized identity.i64, IR:\n{ir}");
-        assert!(ir.contains("@nixe.main"), "should have main function");
+        // Should emit a monomorphized version: tallow.identity.i64 (i32 lit infers to i64)
+        assert!(ir.contains("@tallow.identity.i64"), "should have monomorphized identity.i64, IR:\n{ir}");
+        assert!(ir.contains("@tallow.main"), "should have main function");
     }
 
     #[test]
@@ -17792,8 +17792,8 @@ fn main() {
                 let a = identity("hello")
             }
         "#);
-        // Should emit a monomorphized version: nixe.identity.String
-        assert!(ir.contains("@nixe.identity.String"), "should have monomorphized identity.String, IR:\n{ir}");
+        // Should emit a monomorphized version: tallow.identity.String
+        assert!(ir.contains("@tallow.identity.String"), "should have monomorphized identity.String, IR:\n{ir}");
     }
 
     #[test]
@@ -17806,8 +17806,8 @@ fn main() {
             }
         "#);
         // Should have TWO monomorphized versions
-        assert!(ir.contains("@nixe.identity.i64"), "should have identity.i64");
-        assert!(ir.contains("@nixe.identity.String"), "should have identity.String");
+        assert!(ir.contains("@tallow.identity.i64"), "should have identity.i64");
+        assert!(ir.contains("@tallow.identity.String"), "should have identity.String");
     }
 
     #[test]
@@ -17826,7 +17826,7 @@ fn main() {
             }
         "#);
         // Trait method should be compiled as Point::describe (static dispatch)
-        assert!(ir.contains("nixe.Point..describe") || ir.contains("\"nixe.Point::describe\""),
+        assert!(ir.contains("tallow.Point..describe") || ir.contains("\"tallow.Point::describe\""),
             "should have Point::describe method in IR, IR:\n{ir}");
     }
 
@@ -17978,7 +17978,7 @@ fn main() {
                 print(v)
             }
         "#);
-        assert!(ir.contains("%struct.NixeResult"), "should use NixeResult struct");
+        assert!(ir.contains("%struct.TallowResult"), "should use TallowResult struct");
         assert!(ir.contains("select") || ir.contains("unwrap_or"),
             "should use select or branch for unwrap_or, IR:\n{ir}");
     }
@@ -17992,7 +17992,7 @@ fn main() {
                 print(v)
             }
         "#);
-        assert!(ir.contains("%struct.NixeResult"), "should use NixeResult struct");
+        assert!(ir.contains("%struct.TallowResult"), "should use TallowResult struct");
         assert!(ir.contains("icmp eq i64") || ir.contains("is_ok"),
             "should compare tag for is_ok, IR:\n{ir}");
     }
@@ -18006,7 +18006,7 @@ fn main() {
                 print(v)
             }
         "#);
-        assert!(ir.contains("%struct.NixeResult"), "should use NixeResult struct");
+        assert!(ir.contains("%struct.TallowResult"), "should use TallowResult struct");
         assert!(ir.contains("icmp eq i64") || ir.contains("is_err"),
             "should compare tag for is_err, IR:\n{ir}");
     }
@@ -18020,9 +18020,9 @@ fn main() {
                 print(v)
             }
         "#);
-        assert!(ir.contains("%struct.NixeResult"), "should use NixeResult struct");
-        assert!(ir.contains("getelementptr %struct.NixeResult"),
-            "should GEP into NixeResult for unwrap, IR:\n{ir}");
+        assert!(ir.contains("%struct.TallowResult"), "should use TallowResult struct");
+        assert!(ir.contains("getelementptr %struct.TallowResult"),
+            "should GEP into TallowResult for unwrap, IR:\n{ir}");
     }
 
     // ── Enum Data Variant Tests ──────────────────────────────────────────
@@ -18094,7 +18094,7 @@ fn main() {
             }
         "#);
         // Color.Red should be a simple constant 0, no malloc needed
-        let main_section = ir.split("@nixe.main").nth(1).unwrap_or(&ir);
+        let main_section = ir.split("@tallow.main").nth(1).unwrap_or(&ir);
         // No malloc in main for discriminant-only enums
         assert!(!main_section.contains("call ptr @malloc"),
             "should NOT malloc for discriminant-only enum, IR:\n{ir}");
@@ -18462,9 +18462,9 @@ fn main() {
 
     #[test]
     fn codegen_import_stdlib_no_crash() {
-        // Stdlib imports (nixe.X) should not crash; they're handled via dispatch
+        // Stdlib imports (tallow.X) should not crash; they're handled via dispatch
         let ir = compile_to_ir(r#"
-            import nixe.math
+            import tallow.math
             fn main() {
                 let x = math.sqrt(4.0)
                 print(x)
@@ -18478,7 +18478,7 @@ fn main() {
         // Test import resolution: write helper file to temp dir, compile main that imports it
         use std::io::Write;
         let dir = tempfile::tempdir().expect("temp dir");
-        let helper_path = dir.path().join("helper.nx");
+        let helper_path = dir.path().join("helper.tl");
         let mut f = std::fs::File::create(&helper_path).unwrap();
         writeln!(f, "fn helper() -> i64 {{ 42 }}").unwrap();
         drop(f);
@@ -18491,14 +18491,14 @@ fn main() {
         let mut cg = CodeGen::new(&program, &env);
         cg.set_source_dir(dir.path().display().to_string());
         let ir = cg.emit_module().expect("codegen error");
-        assert!(ir.contains("@nixe.helper"), "imported helper function should be emitted, IR:\n{ir}");
+        assert!(ir.contains("@tallow.helper"), "imported helper function should be emitted, IR:\n{ir}");
     }
 
     #[test]
     fn codegen_import_struct_from_file() {
         use std::io::Write;
         let dir = tempfile::tempdir().expect("temp dir");
-        let helper_path = dir.path().join("types.nx");
+        let helper_path = dir.path().join("types.tl");
         let mut f = std::fs::File::create(&helper_path).unwrap();
         writeln!(f, "struct Point {{\n    x: i64,\n    y: i64\n}}").unwrap();
         drop(f);
@@ -18519,8 +18519,8 @@ fn main() {
         // Two files that import each other should not infinite loop
         use std::io::Write;
         let dir = tempfile::tempdir().expect("temp dir");
-        let a_path = dir.path().join("mod_a.nx");
-        let b_path = dir.path().join("mod_b.nx");
+        let a_path = dir.path().join("mod_a.tl");
+        let b_path = dir.path().join("mod_b.tl");
         let mut fa = std::fs::File::create(&a_path).unwrap();
         writeln!(fa, "import mod_b\nfn func_a() -> i64 {{ 1 }}").unwrap();
         drop(fa);
@@ -18537,7 +18537,7 @@ fn main() {
         cg.set_source_dir(dir.path().display().to_string());
         // Should not infinite loop — visited set prevents re-parsing
         let ir = cg.emit_module().expect("codegen error");
-        assert!(ir.contains("@nixe.func_a"), "func_a should be emitted");
+        assert!(ir.contains("@tallow.func_a"), "func_a should be emitted");
     }
 
     // ── Stdlib rand tests ───────────────────────────────────────────────────
@@ -18865,9 +18865,9 @@ fn main() {
 
     #[test]
     fn codegen_self_host_compiles() {
-        // Verify self_host.nx (1256-line Nixe subset compiler) generates valid LLVM IR
+        // Verify self_host.nx (1256-line Tallow subset compiler) generates valid LLVM IR
         // without panicking. This is the end-to-end stress test for the codegen pipeline.
-        let source = std::fs::read_to_string("examples/self_host.nx")
+        let source = std::fs::read_to_string("examples/self_host.tl")
             .unwrap_or_default();
         if source.is_empty() { return; } // skip if file not found
 
@@ -18879,12 +18879,12 @@ fn main() {
         let ir = cg.emit_module().expect("self_host.nx codegen error");
 
         // Verify IR has expected structure for a 1256-line program
-        assert!(ir.contains("define void @nixe.main()"), "should have main function");
-        assert!(ir.contains("@nixe.compile"), "should have compile function");
-        assert!(ir.contains("@nixe.is_digit"), "should have is_digit function");
-        assert!(ir.contains("@nixe.is_alpha"), "should have is_alpha function");
-        assert!(ir.contains("@nixe.ch"), "should have ch helper function");
-        // Verify the IR is substantial (1256 lines of Nixe should produce significant IR)
+        assert!(ir.contains("define void @tallow.main()"), "should have main function");
+        assert!(ir.contains("@tallow.compile"), "should have compile function");
+        assert!(ir.contains("@tallow.is_digit"), "should have is_digit function");
+        assert!(ir.contains("@tallow.is_alpha"), "should have is_alpha function");
+        assert!(ir.contains("@tallow.ch"), "should have ch helper function");
+        // Verify the IR is substantial (1256 lines of Tallow should produce significant IR)
         assert!(ir.len() > 10000, "IR should be substantial for 1256-line program, got {} bytes", ir.len());
     }
 
@@ -18908,7 +18908,7 @@ fn main() {
         assert!(ir.contains("noinline"), "CT attribute group should contain noinline");
         // Verify the CT function define uses #1
         assert!(
-            ir.contains("@nixe.ct_add(i64 %param.a, i64 %param.b) #1"),
+            ir.contains("@tallow.ct_add(i64 %param.a, i64 %param.b) #1"),
             "CT function define should use #1 attribute group"
         );
     }
@@ -18926,7 +18926,7 @@ fn main() {
         "#);
         // Normal function should use #0, not #1
         assert!(
-            ir.contains("@nixe.normal_add(i64 %param.a, i64 %param.b) #0"),
+            ir.contains("@tallow.normal_add(i64 %param.a, i64 %param.b) #0"),
             "non-CT function should use #0 attribute group"
         );
         // Should NOT have the optnone attribute group at all
@@ -19000,7 +19000,7 @@ fn main() {
             ir.contains("select i1"),
             "CT function with simple if/else should emit select i1, got:\n{}",
             ir.lines()
-                .filter(|l| l.contains("nixe.ct_pick") || l.contains("select") || l.contains("br i1"))
+                .filter(|l| l.contains("tallow.ct_pick") || l.contains("select") || l.contains("br i1"))
                 .collect::<Vec<_>>()
                 .join("\n")
         );

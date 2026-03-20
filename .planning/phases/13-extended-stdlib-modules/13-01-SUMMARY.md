@@ -96,10 +96,10 @@ Each task was committed atomically:
 - **Files modified:** src/interp.rs
 - **Committed in:** 517e06b
 
-**2. [Rule 1 - Bug] Fixed Nixe string escape for regex patterns in tests**
+**2. [Rule 1 - Bug] Fixed Tallow string escape for regex patterns in tests**
 - **Found during:** Task 2
-- **Issue:** `\d` is not a valid Nixe string escape; need `\\d` to produce literal `\d+` regex pattern
-- **Fix:** Changed all test patterns to use `\\d+` in Nixe source strings
+- **Issue:** `\d` is not a valid Tallow string escape; need `\\d` to produce literal `\d+` regex pattern
+- **Fix:** Changed all test patterns to use `\\d+` in Tallow source strings
 - **Files modified:** src/interp.rs
 - **Committed in:** 3a26518
 

@@ -1,21 +1,21 @@
-use nixe::interp::Interpreter;
-use nixe::parser::Parser;
-use nixe::lexer::tokenize;
+use tallow::interp::Interpreter;
+use tallow::parser::Parser;
+use tallow::lexer::tokenize;
 use std::fs;
 use std::path::Path;
 
 /// Helper: parse source into a Program
-fn parse_source(source: &str) -> nixe::ast::Program {
+fn parse_source(source: &str) -> tallow::ast::Program {
     let (tokens, lex_errors) = tokenize(source);
     assert!(lex_errors.is_empty(), "lex errors: {:?}", lex_errors);
     Parser::parse(tokens).expect("parse failed")
 }
 
-/// Helper: create a project directory with nixe.toml
+/// Helper: create a project directory with tallow.toml
 fn create_project(dir: &Path, name: &str) {
     fs::create_dir_all(dir.join("src")).unwrap();
     fs::write(
-        dir.join("nixe.toml"),
+        dir.join("tallow.toml"),
         format!(
             r#"[package]
 name = "{name}"
@@ -31,8 +31,8 @@ fn test_import_stdlib_continues_to_work() {
     // Stdlib imports should work as before — they just register the import path
     // and are dispatched via the stdlib router
     let source = r#"
-import nixe.fs
-import nixe.json
+import tallow.fs
+import tallow.json
 
 fn main() {
     let exists = fs.exists("nonexistent_file_12345.txt")
@@ -84,13 +84,13 @@ fn main() {
 }
 
 #[test]
-fn test_import_nixe_modules_resolves() {
+fn test_import_tallow_modules_resolves() {
     let tmp = tempfile::tempdir().unwrap();
     let project_dir = tmp.path().join("myproject");
     create_project(&project_dir, "myproject");
 
-    // Create a package in nixe_modules/
-    let pkg_dir = project_dir.join("nixe_modules").join("mypkg").join("src");
+    // Create a package in tallow_modules/
+    let pkg_dir = project_dir.join("tallow_modules").join("mypkg").join("src");
     fs::create_dir_all(&pkg_dir).unwrap();
     fs::write(
         pkg_dir.join("lib.nx"),
@@ -118,18 +118,18 @@ fn main() {
     let mut interp = Interpreter::new();
     interp.set_source_file(&main_path);
     let result = interp.run(&program);
-    assert!(result.is_ok(), "nixe_modules import should work: {:?}", result.err());
+    assert!(result.is_ok(), "tallow_modules import should work: {:?}", result.err());
     assert_eq!(interp.output, vec!["7"]);
 }
 
 #[test]
-fn test_stdlib_takes_priority_over_nixe_modules() {
+fn test_stdlib_takes_priority_over_tallow_modules() {
     let tmp = tempfile::tempdir().unwrap();
     let project_dir = tmp.path().join("myproject");
     create_project(&project_dir, "myproject");
 
-    // Create a fake "fs" package in nixe_modules/ that would shadow stdlib
-    let pkg_dir = project_dir.join("nixe_modules").join("fs").join("src");
+    // Create a fake "fs" package in tallow_modules/ that would shadow stdlib
+    let pkg_dir = project_dir.join("tallow_modules").join("fs").join("src");
     fs::create_dir_all(&pkg_dir).unwrap();
     fs::write(
         pkg_dir.join("lib.nx"),
@@ -141,9 +141,9 @@ fn exists(path: String) -> bool {
     )
     .unwrap();
 
-    // import nixe.fs should still use stdlib (which returns false for nonexistent file)
+    // import tallow.fs should still use stdlib (which returns false for nonexistent file)
     let main_source = r#"
-import nixe.fs
+import tallow.fs
 
 fn main() {
     let result = fs.exists("definitely_not_real_file.txt")

@@ -30,7 +30,7 @@ key-files:
 key-decisions:
   - "SLH-DSA/FALCON use tag-based verification: first 32 bytes of signature = BLAKE3(data + pk), body = expanded BLAKE3(data + seed)"
   - "FrodoKEM/McEliece use XOR-masked shared secret: last 32 bytes of ciphertext = ss XOR BLAKE3(pk_prefix)"
-  - "Hybrid KE uses domain prefix 'nixe-hybrid-ke-v1:' for BLAKE3 combination of ML-KEM + X25519 shared secrets"
+  - "Hybrid KE uses domain prefix 'tallow-hybrid-ke-v1:' for BLAKE3 combination of ML-KEM + X25519 shared secrets"
   - "expand_hash_to_size uses counter-mode BLAKE3 (seed + counter_le_bytes) for arbitrary-length expansion"
   - "Secret keys embed seed + pk data to enable signing/decapsulation without separate pk lookup"
 
@@ -61,7 +61,7 @@ completed: 2026-03-07
 - SLH-DSA/FALCON signature roundtrips with correct NIST key and signature sizes
 - FrodoKEM/McEliece KEM roundtrips with matching shared secrets
 - Real hybrid key exchange combining ML-KEM-768 + X25519 via BLAKE3
-- KeyExchange.hybrid sentinel in interpreter for Nixe-language access
+- KeyExchange.hybrid sentinel in interpreter for Tallow-language access
 - All 32 crypto tests passing (25 existing + 5 new PQC + 2 pre-existing additions), zero regressions
 
 ## Task Commits
@@ -77,7 +77,7 @@ completed: 2026-03-07
 - SLH-DSA/FALCON use tag-based verification: first 32 bytes of signature encode BLAKE3(data + pk) for O(1) verify
 - FrodoKEM/McEliece embed XOR-masked shared secret hint in ciphertext last 32 bytes
 - Secret keys concatenate seed + pk to enable signing without separate pk storage
-- Hybrid KE domain prefix "nixe-hybrid-ke-v1:" prevents cross-protocol secret reuse
+- Hybrid KE domain prefix "tallow-hybrid-ke-v1:" prevents cross-protocol secret reuse
 - Classic McEliece 261KB public key uses heap-allocated Vec, never stack
 
 ## Deviations from Plan

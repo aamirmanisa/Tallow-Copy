@@ -1,6 +1,6 @@
-use nixe::pkg::resolver::{InMemoryRegistry, resolve_dependencies};
-use nixe::pkg::manifest::{Manifest, DependencySpec};
-use nixe::pkg::semver_req::{VersionReq, parse_version_req};
+use tallow::pkg::resolver::{InMemoryRegistry, resolve_dependencies};
+use tallow::pkg::manifest::{Manifest, DependencySpec};
+use tallow::pkg::semver_req::{VersionReq, parse_version_req};
 use semver::Version;
 use std::collections::HashMap;
 

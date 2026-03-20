@@ -25,7 +25,7 @@ key-files:
     - src/stdlib/mod.rs
 
 key-decisions:
-  - "json.to_string uses local nixe_value_to_json (not interp.rs value_to_json) to avoid cross-module coupling"
+  - "json.to_string uses local tallow_value_to_json (not interp.rs value_to_json) to avoid cross-module coupling"
   - "Privacy/Secret values serialize as [REDACTED] in json.to_string (stricter than interp.rs which passes Private through)"
   - "NaN/Infinity floats serialize as null per JSON spec"
 
@@ -64,12 +64,12 @@ Each task was committed atomically:
 2. **Task 2: Add integration tests for JSON round-trip and typed access** - `cbd1119` (feat)
 
 ## Files Created/Modified
-- `src/stdlib/json.rs` - json.to_string implementation with nixe_value_to_json helper + 11 unit tests
+- `src/stdlib/json.rs` - json.to_string implementation with tallow_value_to_json helper + 11 unit tests
 - `src/stdlib/mod.rs` - Updated stub test to reflect json.to_string implementation
 - `tests/stdlib_json.rs` - 11 integration tests covering serialization, round-trip, backward compat, typed access
 
 ## Decisions Made
-- Implemented local `nixe_value_to_json` in json.rs rather than calling interp.rs `value_to_json` to avoid cross-module coupling and maintain stdlib module independence
+- Implemented local `tallow_value_to_json` in json.rs rather than calling interp.rs `value_to_json` to avoid cross-module coupling and maintain stdlib module independence
 - Privacy/Secret types serialize as `"[REDACTED]"` (stricter than interp.rs which passes Private through) -- json.to_string should be privacy-safe by default
 - Ok(inner) unwraps to inner value; Err(inner) wraps as `{"error": inner}` -- different from interp.rs which uses `{"Ok": ...}` / `{"Err": ...}`
 
@@ -85,9 +85,9 @@ Each task was committed atomically:
 - **Verification:** Full test suite passes (3048 tests, 0 failures)
 - **Committed in:** cbd1119 (Task 2 commit)
 
-**2. [Rule 1 - Bug] Fixed Nixe string escape in test code**
+**2. [Rule 1 - Bug] Fixed Tallow string escape in test code**
 - **Found during:** Task 2 (integration tests)
-- **Issue:** Nixe lexer doesn't support `\"` escape sequences in string literals; test JSON strings with backslash escapes caused lex errors
+- **Issue:** Tallow lexer doesn't support `\"` escape sequences in string literals; test JSON strings with backslash escapes caused lex errors
 - **Fix:** Used map literal -> json.to_string -> json.parse round-trip pattern instead of escaped JSON string literals
 - **Files modified:** tests/stdlib_json.rs
 - **Verification:** All 11 integration tests pass

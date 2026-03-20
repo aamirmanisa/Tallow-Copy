@@ -6,11 +6,11 @@
 
 ## Summary
 
-Phase 9 adds four capabilities to the Nixe agent system: emotional signals (confidence/urgency/uncertainty) that affect agent behavior, continual learning with skill accumulation and memory rollback, sandboxed runtime function creation, and tiered LLM inference routing with cost tracking.
+Phase 9 adds four capabilities to the Tallow agent system: emotional signals (confidence/urgency/uncertainty) that affect agent behavior, continual learning with skill accumulation and memory rollback, sandboxed runtime function creation, and tiered LLM inference routing with cost tracking.
 
 The existing codebase provides strong foundations. The Brain struct (agent_memory.rs) already has four memory regions including ProceduralMemory with versioned skills in SQLite. The AgentRuntime (agent_runtime.rs) already tracks resource budgets. The ReasoningBackend (agent_reasoning.rs) already supports CloudLLM/LocalLLM/RuleEngine with token counting. This phase extends these existing systems rather than building from scratch.
 
-The critical insight is that Nixe is an interpreted language with a tree-walking interpreter -- the interpreter IS the sandbox. Sandboxed extension does NOT require wasmtime or WASM. Runtime-created functions are Nixe AST nodes stored in procedural memory and evaluated through the existing interpreter with restricted permissions. Type modification is blocked by not exposing type-definition AST construction to agents.
+The critical insight is that Tallow is an interpreted language with a tree-walking interpreter -- the interpreter IS the sandbox. Sandboxed extension does NOT require wasmtime or WASM. Runtime-created functions are Tallow AST nodes stored in procedural memory and evaluated through the existing interpreter with restricted permissions. Type modification is blocked by not exposing type-definition AST construction to agents.
 
 **Primary recommendation:** Extend the existing Brain, AgentRuntime, and ReasoningBackend structs with emotional signals, learning loops, memory snapshots, and LLM routing/cost tracking. No new crates needed -- all four sub-features build on rusqlite, ureq, and serde_json already in the dependency tree.
 
@@ -58,7 +58,7 @@ The critical insight is that Nixe is an interpreted language with a tree-walking
 |------------|-----------|----------|
 | Interpreter sandbox | wasmtime (WASM) | wasmtime adds ~20MB to binary, massive complexity; interpreter-level restriction is simpler and sufficient for v0.1 |
 | Ollama HTTP API | llama-cpp-2 crate (embedded) | True embedded inference requires C++ build chain, GGUF model bundling; Ollama API is proven, already works in Phase 7 |
-| Manual cost tracking | langfuse/traceloop SDK | External observability platforms add dependencies and network calls; simple in-process tracking matches Nixe's self-contained philosophy |
+| Manual cost tracking | langfuse/traceloop SDK | External observability platforms add dependencies and network calls; simple in-process tracking matches Tallow's self-contained philosophy |
 
 **Installation:** No new crate dependencies required. All four sub-features build on the existing dependency tree.
 
@@ -158,11 +158,11 @@ impl Brain {
 
 ### Pattern 3: Sandboxed Function Creation via Parser Reuse
 
-**What:** Agents create new functions by providing Nixe source as a string. The existing parser parses it into AST. A restriction pass strips any type definitions (struct, enum, type alias). The resulting FnDecl is stored in procedural memory and callable through the interpreter.
+**What:** Agents create new functions by providing Tallow source as a string. The existing parser parses it into AST. A restriction pass strips any type definitions (struct, enum, type alias). The resulting FnDecl is stored in procedural memory and callable through the interpreter.
 **When to use:** AGLR-05 -- agents extending their own capabilities at runtime.
 
 ```rust
-/// Parse a Nixe function string into an AST FnDecl, rejecting type definitions.
+/// Parse a Tallow function string into an AST FnDecl, rejecting type definitions.
 fn parse_sandboxed_function(source: &str) -> Result<FnDecl, String> {
     let tokens = crate::lexer::lex(source).map_err(|e| format!("lex error: {e}"))?;
     let program = crate::parser::parse(tokens).map_err(|e| format!("parse error: {e}"))?;
@@ -301,7 +301,7 @@ fn model_pricing(model: &str) -> (f64, f64) {
 |---------|-------------|-------------|-----|
 | Memory snapshots | Custom file-based snapshot system | SQLite SAVEPOINT/ROLLBACK TO | Battle-tested, ACID-compliant, zero-copy within WAL |
 | Token counting | Whitespace-based token estimation | API response `usage` fields | Only the LLM provider knows its tokenizer; estimates are wrong |
-| AST parsing for sandboxed fns | Custom mini-parser for runtime fns | Existing `lexer::lex()` + `parser::parse()` | The full parser already exists and handles all Nixe syntax |
+| AST parsing for sandboxed fns | Custom mini-parser for runtime fns | Existing `lexer::lex()` + `parser::parse()` | The full parser already exists and handles all Tallow syntax |
 | JSON serialization of AST | Custom serialization format | serde_json + #[derive(Serialize)] on AST nodes | serde is already in the dep tree, proven, handles all edge cases |
 | Cost calculation | Hard-coded single-provider math | Model pricing lookup table | Providers change pricing frequently; table is easy to update |
 
@@ -475,7 +475,7 @@ pub fn parse_local_response(json: &serde_json::Value) -> Result<(String, Option<
 | Old Approach | Current Approach | When Changed | Impact |
 |--------------|------------------|--------------|--------|
 | Emotion as personality trait (static) | Emotion as adaptive signal (dynamic, per-task) | 2024-2025 (EBDI research) | Signals modulate real-time decisions, not just flavor |
-| Catastrophic forgetting mitigation via replay buffers | Structured memory regions with consolidation | 2025-2026 (ICLR MemAgents) | Nixe's Brain architecture aligns with current SOTA |
+| Catastrophic forgetting mitigation via replay buffers | Structured memory regions with consolidation | 2025-2026 (ICLR MemAgents) | Tallow's Brain architecture aligns with current SOTA |
 | Single LLM endpoint | Privacy-aware tiered routing (PRISM pattern) | 2025-2026 (arxiv 2511.22788) | Secret/private/public routing is emerging standard |
 | Token estimation via word count | API-reported usage fields | Always (but now universal) | OpenAI, Anthropic, Ollama all return token counts |
 | Monolithic agent sandbox (containers/VMs) | WASM component model for plugins | 2025 (wasmtime 40, WASI P3) | For compiled code; interpreter sandboxing is simpler |
@@ -516,7 +516,7 @@ pub fn parse_local_response(json: &serde_json::Value) -> Result<(String, Option<
 - Ollama API token fields: https://github.com/ollama/ollama/blob/main/docs/api.md -- prompt_eval_count, eval_count
 - Anthropic Claude API pricing: https://platform.claude.com/docs/en/about-claude/pricing -- input_tokens, output_tokens, model pricing
 - wasmtime crate v40.0.1: https://crates.io/crates/wasmtime -- current version, WASM sandbox capabilities
-- Nixe codebase: `src/agent_memory.rs`, `src/agent_reasoning.rs`, `src/agent_runtime.rs` -- existing Brain, ReasoningBackend, AgentRuntime implementations
+- Tallow codebase: `src/agent_memory.rs`, `src/agent_reasoning.rs`, `src/agent_runtime.rs` -- existing Brain, ReasoningBackend, AgentRuntime implementations
 
 ### Secondary (MEDIUM confidence)
 - PRISM: Privacy-Aware Routing for Cloud-Edge LLM Inference (arxiv 2511.22788) -- tiered routing pattern for data sensitivity

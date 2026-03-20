@@ -39,7 +39,7 @@ human_verification: []
 | 14 | Fresh values require Fresh wrapper in struct fields (E0703) | VERIFIED | `src/agent_safety_pass.rs` -- E0703 check implemented |
 | 15 | Runtime trust scores tracked between agent pairs | VERIFIED | `src/agent_runtime.rs:181` -- `trust_scores: TrustScoreRegistry` field on AgentRuntime |
 | 16 | Global constitution hardcoded, cannot be overridden | VERIFIED | `src/constitution_pass.rs:70` -- `global_constitution()` returns immutable defaults (max_spawn_depth:10, max_total_agents:1000, require_encryption_output:true, require_legal_annotation:true) |
-| 17 | Project constitution from nixe.toml restricts global (E0802) | VERIFIED | `src/constitution_pass.rs:501` -- E0802 emitted when project exceeds global |
+| 17 | Project constitution from tallow.toml restricts global (E0802) | VERIFIED | `src/constitution_pass.rs:501` -- E0802 emitted when project exceeds global |
 | 18 | Agent constitution restricts project defaults (E0801) | VERIFIED | `src/constitution_pass.rs:588,609` -- E0801 emitted when agent exceeds effective constitution |
 | 19 | Dead man's switch kills agents without heartbeat | VERIFIED | `src/agent_runtime.rs:220-230` -- `pre_step()` checks heartbeat expiry, returns HeartbeatTimeout kill reason |
 | 20 | Human checkpoint pauses at configured frequency | VERIFIED | `src/agent_runtime.rs:242` -- StepAction::PauseForHumanCheckpoint returned at checkpoint_frequency intervals |
@@ -103,7 +103,7 @@ human_verification: []
 | AGTT-03 | 06-03-PLAN.md | Fresh<T, Duration> -- value expires after duration | SATISFIED | Type::Fresh in typeck.rs:94, E0703 prevents storage in non-Fresh fields |
 | AGTT-04 | 06-03-PLAN.md / 06-05-PLAN.md | Runtime trust scores between agent pairs | SATISFIED | TrustScoreRegistry in agent_safety_pass.rs:1908, embedded in AgentRuntime at line 181, updated via interp.rs:2607-2608 |
 | AGCO-01 | 06-04-PLAN.md | Global constitution (language-level, cannot be overridden) | SATISFIED | global_constitution() in constitution_pass.rs:70, hardcoded values, project checked against it at line 501 |
-| AGCO-02 | 06-04-PLAN.md | Project constitution (nixe.toml, overrides defaults) | SATISFIED | Constitution::parse_from_toml() in constitution_pass.rs, nixe.toml read in main.rs:299 |
+| AGCO-02 | 06-04-PLAN.md | Project constitution (tallow.toml, overrides defaults) | SATISFIED | Constitution::parse_from_toml() in constitution_pass.rs, tallow.toml read in main.rs:299 |
 | AGCO-03 | 06-04-PLAN.md | Agent-level constitution (per-agent, within project bounds) | SATISFIED | Constitution::parse_from_annotation() in constitution_pass.rs, agent vs. effective merge at line 588 |
 | AGCO-04 | 06-04-PLAN.md | Constitution violation is a compile error | SATISFIED | E0800-E0805 are compile-time errors from ConstitutionPass, wired into pipeline at main.rs:299 |
 

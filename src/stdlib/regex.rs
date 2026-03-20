@@ -1,4 +1,4 @@
-//! Standard library: `nixe.regex` -- Regular expressions.
+//! Standard library: `tallow.regex` -- Regular expressions.
 //!
 //! Uses the `regex` crate for linear-time matching (no ReDoS).
 //! All functions compile patterns via `regex::Regex::new()`.
@@ -6,7 +6,7 @@
 use super::StdlibResult;
 use crate::interp::Value;
 
-/// Dispatch a `nixe.regex.*` function call.
+/// Dispatch a `tallow.regex.*` function call.
 ///
 /// All functions are intercepted here -- the broken inline interp.rs
 /// implementations (which used string contains, not real regex) are now dead code.

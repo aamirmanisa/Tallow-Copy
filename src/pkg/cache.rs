@@ -9,7 +9,7 @@ use crate::pkg::lockfile::Lockfile;
 // ── link mode ────────────────────────────────────────────────────────────────
 
 /// How packages are projected from the global store into a project's
-/// `nixe_modules/` directory.
+/// `tallow_modules/` directory.
 ///
 /// The default is `Hardlink`, which gives pnpm-style zero-copy installs.
 /// `Junction` is kept as a legacy fallback for Windows environments where
@@ -75,18 +75,18 @@ pub struct IntegrityError {
 ///
 /// # Store layout
 /// ```text
-/// ~/.nixe/store/v1/
+/// ~/.tallow/store/v1/
 ///   ab/                          ← first 2 chars of content hash
 ///     abcdef1234…/               ← full BLAKE3 hex hash
 ///       <package files>
 /// ```
 ///
-/// Packages are installed into a project's `nixe_modules/` via hardlinks
+/// Packages are installed into a project's `tallow_modules/` via hardlinks
 /// (default), plain copies, or directory junctions (legacy).
 #[derive(Debug, Clone)]
 pub struct GlobalCache {
     root: PathBuf,
-    /// Controls how packages are materialised into a project's `nixe_modules/`.
+    /// Controls how packages are materialised into a project's `tallow_modules/`.
     pub link_mode: LinkMode,
 }
 
@@ -95,19 +95,19 @@ impl GlobalCache {
 
     /// Open the cache at the platform-default location with the default link mode.
     ///
-    /// - Unix:    `~/.nixe/store/v1/`
-    /// - Windows: `%LOCALAPPDATA%\nixe\store\v1\`
+    /// - Unix:    `~/.tallow/store/v1/`
+    /// - Windows: `%LOCALAPPDATA%\tallow\store\v1\`
     pub fn default_location() -> Self {
         let base = if cfg!(windows) {
             dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."))
         } else {
             dirs::home_dir()
-                .map(|h| h.join(".nixe"))
-                .unwrap_or_else(|| PathBuf::from(".nixe"))
+                .map(|h| h.join(".tallow"))
+                .unwrap_or_else(|| PathBuf::from(".tallow"))
         };
 
         let root = if cfg!(windows) {
-            base.join("nixe").join("store").join("v1")
+            base.join("tallow").join("store").join("v1")
         } else {
             base.join("store").join("v1")
         };
@@ -131,7 +131,7 @@ impl GlobalCache {
     /// # Examples
     ///
     /// ```rust
-    /// use nixe::pkg::cache::{GlobalCache, LinkMode};
+    /// use tallow::pkg::cache::{GlobalCache, LinkMode};
     /// let cache = GlobalCache::new("/tmp/store".into()).with_link_mode(LinkMode::Copy);
     /// assert_eq!(cache.link_mode, LinkMode::Copy);
     /// ```
@@ -192,7 +192,7 @@ impl GlobalCache {
 
     // ── project linking ───────────────────────────────────────────────────────
 
-    /// Materialise a cached package into `{project_dir}/nixe_modules/{pkg_name}`.
+    /// Materialise a cached package into `{project_dir}/tallow_modules/{pkg_name}`.
     ///
     /// The strategy is controlled by `self.link_mode`:
     /// - `Hardlink`  — hardlink every file; falls back to copy on cross-volume.
@@ -214,8 +214,8 @@ impl GlobalCache {
             );
         }
 
-        let modules_dir = project_dir.join("nixe_modules");
-        fs::create_dir_all(&modules_dir).context("failed to create nixe_modules")?;
+        let modules_dir = project_dir.join("tallow_modules");
+        fs::create_dir_all(&modules_dir).context("failed to create tallow_modules")?;
 
         let target = modules_dir.join(pkg_name);
         remove_existing(&target);
@@ -233,13 +233,13 @@ impl GlobalCache {
             LinkMode::Copy => {
                 fs::create_dir_all(&target)?;
                 copy_dir_recursive(&store_path, &target).with_context(|| {
-                    format!("failed to copy {} into nixe_modules", pkg_name)
+                    format!("failed to copy {} into tallow_modules", pkg_name)
                 })?;
             }
             LinkMode::Hardlink => {
                 fs::create_dir_all(&target)?;
                 hardlink_dir_recursive(&store_path, &target).with_context(|| {
-                    format!("failed to hardlink {} into nixe_modules", pkg_name)
+                    format!("failed to hardlink {} into tallow_modules", pkg_name)
                 })?;
             }
         }
@@ -247,7 +247,7 @@ impl GlobalCache {
         Ok(())
     }
 
-    /// Link all packages from a lockfile into the project's `nixe_modules/`.
+    /// Link all packages from a lockfile into the project's `tallow_modules/`.
     ///
     /// Uses rayon-parallel hardlink/copy on all platforms, and a
     /// batch-script path for junction mode on Windows.
@@ -273,8 +273,8 @@ impl GlobalCache {
     fn parallel_link_all(&self, lockfile: &Lockfile, project_dir: &Path) -> Result<()> {
         use rayon::prelude::*;
 
-        let modules_dir = project_dir.join("nixe_modules");
-        fs::create_dir_all(&modules_dir).context("failed to create nixe_modules")?;
+        let modules_dir = project_dir.join("tallow_modules");
+        fs::create_dir_all(&modules_dir).context("failed to create tallow_modules")?;
 
         // Validate all packages exist before touching the filesystem.
         for (name, pkg) in &lockfile.packages {
@@ -531,8 +531,8 @@ impl GlobalCache {
     /// Windows. Spawns a single cmd.exe process instead of one per package.
     #[cfg(windows)]
     fn link_all_batch_junction(&self, lockfile: &Lockfile, project_dir: &Path) -> Result<()> {
-        let modules_dir = project_dir.join("nixe_modules");
-        fs::create_dir_all(&modules_dir).context("failed to create nixe_modules")?;
+        let modules_dir = project_dir.join("tallow_modules");
+        fs::create_dir_all(&modules_dir).context("failed to create tallow_modules")?;
 
         let mut junction_needed: Vec<(String, PathBuf, PathBuf)> = Vec::new();
 
@@ -561,7 +561,7 @@ impl GlobalCache {
             return Ok(());
         }
 
-        let script_path = project_dir.join("__nixe_link.bat");
+        let script_path = project_dir.join("__tallow_link.bat");
         let mut script = String::from("@echo off\r\n");
         for (_, source, target) in &junction_needed {
             script.push_str(&format!(
@@ -834,14 +834,14 @@ mod tests {
 
         let src = tmp.path().join("src_pkg");
         fs::create_dir_all(&src).unwrap();
-        write_pkg(&src, &[("lib.nx", "fn hello() {}"), ("README.txt", "hello")]);
+        write_pkg(&src, &[("lib.tl", "fn hello() {}"), ("README.txt", "hello")]);
 
         let hash = "deadbeef00112233";
         assert!(!cache.is_cached(hash));
 
         let dest = cache.store_package(hash, &src).unwrap();
         assert!(cache.is_cached(hash));
-        assert!(dest.join("lib.nx").exists());
+        assert!(dest.join("lib.tl").exists());
 
         // Idempotent second call must succeed.
         let dest2 = cache.store_package(hash, &src).unwrap();
@@ -854,7 +854,7 @@ mod tests {
         let cache = make_cache(tmp.path()).with_link_mode(LinkMode::Hardlink);
 
         let src = tmp.path().join("pkg_src");
-        write_pkg(&src, &[("main.nx", "fn main() {}")]);
+        write_pkg(&src, &[("main.tl", "fn main() {}")]);
         let hash = "c0ffee0011223344";
         cache.store_package(hash, &src).unwrap();
 
@@ -863,8 +863,8 @@ mod tests {
 
         cache.link_to_project(hash, "my-pkg", &proj).unwrap();
         assert!(
-            proj.join("nixe_modules").join("my-pkg").join("main.nx").exists(),
-            "hardlink install should produce nixe_modules/my-pkg/main.nx"
+            proj.join("tallow_modules").join("my-pkg").join("main.tl").exists(),
+            "hardlink install should produce tallow_modules/my-pkg/main.tl"
         );
     }
 
@@ -874,7 +874,7 @@ mod tests {
         let cache = make_cache(tmp.path()).with_link_mode(LinkMode::Copy);
 
         let src = tmp.path().join("pkg_src2");
-        write_pkg(&src, &[("api.nx", "fn api() {}")]);
+        write_pkg(&src, &[("api.tl", "fn api() {}")]);
         let hash = "aabbccddeeff0011";
         cache.store_package(hash, &src).unwrap();
 
@@ -882,7 +882,7 @@ mod tests {
         fs::create_dir_all(&proj).unwrap();
         cache.link_to_project(hash, "api-pkg", &proj).unwrap();
 
-        assert!(proj.join("nixe_modules").join("api-pkg").join("api.nx").exists());
+        assert!(proj.join("tallow_modules").join("api-pkg").join("api.tl").exists());
     }
 
     #[test]
@@ -900,7 +900,7 @@ mod tests {
         let cache = make_cache(tmp.path());
 
         let src = tmp.path().join("p");
-        write_pkg(&src, &[("a.nx", "content_a"), ("b.nx", "content_b")]);
+        write_pkg(&src, &[("a.tl", "content_a"), ("b.tl", "content_b")]);
         cache.store_package("aabbcc001122", &src).unwrap();
 
         let stats = cache.cache_stats();
@@ -918,7 +918,7 @@ mod tests {
         let cache = make_cache(tmp.path());
 
         let src = tmp.path().join("p2");
-        write_pkg(&src, &[("x.nx", "hello")]);
+        write_pkg(&src, &[("x.tl", "hello")]);
         let hash = "deadc0de00112233";
         cache.store_package(hash, &src).unwrap();
 
@@ -946,7 +946,7 @@ mod tests {
         let cache = make_cache(tmp.path());
 
         let src = tmp.path().join("p3");
-        write_pkg(&src, &[("z.nx", "world")]);
+        write_pkg(&src, &[("z.tl", "world")]);
         cache.store_package("ff00ff00112233aa", &src).unwrap();
 
         let clean = cache.cache_clean();
@@ -980,7 +980,7 @@ mod tests {
         let cache = make_cache(tmp.path());
 
         let src = tmp.path().join("pre");
-        write_pkg(&src, &[("pre.nx", "fn pre() {}")]);
+        write_pkg(&src, &[("pre.tl", "fn pre() {}")]);
         let hash = "1122334455667788";
         cache.store_package(hash, &src).unwrap();
 

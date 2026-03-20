@@ -2,13 +2,13 @@
 phase: 15-package-manager-cli
 plan: 02
 subsystem: package-manager
-tags: [auto-install, offline, cli, nixe-run, dependency-management]
+tags: [auto-install, offline, cli, tallow-run, dependency-management]
 
 requires:
   - phase: 15-package-manager-cli (plan 01)
     provides: pkg_add, pkg_remove, pkg_update, pkg_install CLI functions
 provides:
-  - auto_install_if_needed() for transparent dependency install on nixe run
+  - auto_install_if_needed() for transparent dependency install on tallow run
   - auto_install_with_registry() testable variant for integration tests
   - Validated offline install mode (DX-06 end-to-end)
 affects: [phase-16-codegen-stdlib, phase-17-performance]
@@ -39,7 +39,7 @@ completed: 2026-03-05
 
 # Phase 15 Plan 02: Auto-Install on Run + Offline Mode Summary
 
-**nixe run auto-installs missing deps before execution; offline install validated end-to-end with cache hit/miss paths**
+**tallow run auto-installs missing deps before execution; offline install validated end-to-end with cache hit/miss paths**
 
 ## Performance
 
@@ -50,9 +50,9 @@ completed: 2026-03-05
 - **Files modified:** 3
 
 ## Accomplishments
-- `nixe run` transparently installs missing dependencies before interpreter execution
-- Standalone .nx scripts (no nixe.toml) are completely unaffected
-- Fast-path: when all locked packages exist in nixe_modules/, zero overhead
+- `tallow run` transparently installs missing dependencies before interpreter execution
+- Standalone .tl scripts (no tallow.toml) are completely unaffected
+- Fast-path: when all locked packages exist in tallow_modules/, zero overhead
 - 6 new integration tests covering auto-install and offline mode scenarios
 - Total test count: 3,166 passing (14 pkg_cli tests)
 
@@ -60,7 +60,7 @@ completed: 2026-03-05
 
 Each task was committed atomically:
 
-1. **Task 1: Add auto_install_if_needed and wire into nixe run** - `31e1581` (feat)
+1. **Task 1: Add auto_install_if_needed and wire into tallow run** - `31e1581` (feat)
 2. **Task 2: Integration tests for auto-install and offline mode** - `c8e73ab` (test)
 
 ## Files Created/Modified

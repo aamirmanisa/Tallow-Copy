@@ -59,16 +59,16 @@ impl LocalRegistry {
 
     /// Publish a package from a project directory to this registry.
     ///
-    /// Reads nixe.toml, creates an archive, and stores it under
+    /// Reads tallow.toml, creates an archive, and stores it under
     /// `{root}/packages/{name}/{version}/`.
     /// Rejects duplicate publishes of the same version.
     pub fn publish_package(&self, project_dir: &Path) -> Result<()> {
         // Parse manifest
-        let toml_path = project_dir.join("nixe.toml");
+        let toml_path = project_dir.join("tallow.toml");
         let toml_content = fs::read_to_string(&toml_path)
-            .with_context(|| format!("failed to read nixe.toml from {}", project_dir.display()))?;
+            .with_context(|| format!("failed to read tallow.toml from {}", project_dir.display()))?;
         let manifest = parse_manifest(&toml_content)
-            .context("failed to parse nixe.toml")?;
+            .context("failed to parse tallow.toml")?;
 
         let version_str = manifest.version.to_string();
         let pkg_dir = self.root.join("packages").join(&manifest.name).join(&version_str);

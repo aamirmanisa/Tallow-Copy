@@ -6,7 +6,7 @@
 
 ## Summary
 
-Phase 29 extends Nixe's existing `src/stdlib/crypto.rs` with comprehensive cryptographic primitives across three domains: (1) additional PQC algorithms (SLH-DSA, FALCON, FrodoKEM, Classic McEliece) plus hybrid key exchange, (2) nonce-misuse-resistant and hardware-accelerated symmetric AEAD (AES-GCM-SIV, AEGIS, XChaCha20-Poly1305) plus SHA-3 derived functions and MACs, and (3) key infrastructure (HSM/PKCS#11 simulation, HKDF, AES-KW, X.509 certificates, PASETO v4 tokens).
+Phase 29 extends Tallow's existing `src/stdlib/crypto.rs` with comprehensive cryptographic primitives across three domains: (1) additional PQC algorithms (SLH-DSA, FALCON, FrodoKEM, Classic McEliece) plus hybrid key exchange, (2) nonce-misuse-resistant and hardware-accelerated symmetric AEAD (AES-GCM-SIV, AEGIS, XChaCha20-Poly1305) plus SHA-3 derived functions and MACs, and (3) key infrastructure (HSM/PKCS#11 simulation, HKDF, AES-KW, X.509 certificates, PASETO v4 tokens).
 
 The existing crypto.rs (1,121 lines) already implements real cryptography using Rust crate deps: blake3, sha2, aes-gcm, chacha20poly1305, argon2, bcrypt, scrypt, ed25519-dalek, x25519-dalek, ml-kem, ml-dsa. Phase 29 follows the same pattern -- add new dispatch arms in `crypto.rs`, return `Value::Struct` results, and add `#[test]` roundtrip tests. For algorithms where mature Rust crates exist (AES-GCM-SIV, XChaCha20, HKDF, SipHash), use real implementations. For PQC algorithms with less mature or heavy dependency trees (SLH-DSA, FALCON, FrodoKEM, Classic McEliece), use simulation with BLAKE3-based deterministic output (consistent with Phase 28's approach for ZK/HE/MPC). HSM/PKCS#11 is always simulated (no hardware in CI). AEGIS can use the `aegis` crate for real performance, but simulation is acceptable if dependency cost is too high.
 
@@ -89,7 +89,7 @@ cargo add aes-gcm-siv@0.11 hkdf@0.12 aes-kw@0.2
 src/stdlib/crypto.rs        # Extend dispatch() match arms + add new functions
                             # Currently 1,121 lines -> expect ~2,500-3,000 lines total
 src/interp.rs               # Add new module sentinels (Hsm.connect, Cert.generate, Paseto.v4_local, KeyExchange.hybrid)
-stdlib/crypto.nx            # Update stubs with new types/functions
+stdlib/crypto.tl            # Update stubs with new types/functions
 ```
 
 ### Pattern 1: Dispatch Extension (PRIMARY)
@@ -260,7 +260,7 @@ fn crypto_encrypt_xchacha20(args: &[Value]) -> StdlibResult {
 ### Pitfall 5: Large Stack Allocations for PQC
 **What goes wrong:** Classic McEliece public keys are >200KB; stack overflow if allocated on stack
 **Why it happens:** Default Rust allocates local variables on stack
-**How to avoid:** Use Vec<u8> / Box for large PQC key material; all Nixe crypto values are heap String anyway (hex-encoded)
+**How to avoid:** Use Vec<u8> / Box for large PQC key material; all Tallow crypto values are heap String anyway (hex-encoded)
 **Warning signs:** Stack overflow in tests, especially with RUST_MIN_STACK not set
 
 ## Code Examples
@@ -288,7 +288,7 @@ fn crypto_key_exchange_hybrid(args: &[Value]) -> StdlibResult {
 
     // Combine shared secrets via BLAKE3
     let mut hasher = blake3::Hasher::new();
-    hasher.update(b"nixe-hybrid-ke-v1:");
+    hasher.update(b"tallow-hybrid-ke-v1:");
     hasher.update(ml_ss.as_ref());
     hasher.update(x_ss.as_bytes());
     let combined = hasher.finalize();
@@ -372,7 +372,7 @@ fn crypto_siphash(args: &[Value]) -> StdlibResult {
 
 3. **SLH-DSA key/signature sizes**
    - What we know: SLH-DSA has 12 parameter sets with wildly different sizes (7KB-50KB signatures)
-   - What's unclear: Which parameter sets to expose in Nixe API
+   - What's unclear: Which parameter sets to expose in Tallow API
    - Recommendation: Expose `sha2_128s` (small+slow), `sha2_128f` (fast), `sha2_256s` (highest security). Simulated sizes should match NIST spec sizes.
 
 ## Validation Architecture
@@ -388,22 +388,22 @@ fn crypto_siphash(args: &[Value]) -> StdlibResult {
 ### Phase Requirements -> Test Map
 | Req ID | Behavior | Test Type | Automated Command | File Exists? |
 |--------|----------|-----------|-------------------|-------------|
-| PQC-01 | SLH-DSA keygen/sign/verify roundtrip | unit | `cargo test slhdsa -p nixe` | Wave 0 |
-| PQC-02 | FALCON keygen/sign/verify roundtrip | unit | `cargo test falcon -p nixe` | Wave 0 |
-| PQC-03 | FrodoKEM encapsulate/decapsulate | unit | `cargo test frodo -p nixe` | Wave 0 |
-| PQC-04 | Classic McEliece encapsulate/decapsulate | unit | `cargo test mceliece -p nixe` | Wave 0 |
-| PQC-05 | Hybrid KE produces combined shared secret | unit | `cargo test hybrid_ke -p nixe` | Wave 0 |
-| KINF-01 | HSM connect/sign/encrypt simulation | unit | `cargo test hsm -p nixe` | Wave 0 |
-| KINF-02 | AES-KW wrap/unwrap roundtrip | unit | `cargo test key_wrap -p nixe` | Wave 0 |
-| KINF-03 | HKDF derive with known test vectors | unit | `cargo test hkdf -p nixe` | Wave 0 |
-| KINF-04 | X.509 cert generate returns valid structure | unit | `cargo test cert_generate -p nixe` | Wave 0 |
-| KINF-05 | PASETO v4 local/public token generation | unit | `cargo test paseto -p nixe` | Wave 0 |
-| SYM-01 | AES-GCM-SIV encrypt/decrypt roundtrip | unit | `cargo test gcm_siv -p nixe` | Wave 0 |
-| SYM-02 | AEGIS encrypt/decrypt roundtrip | unit | `cargo test aegis -p nixe` | Wave 0 |
-| SYM-03 | XChaCha20-Poly1305 encrypt/decrypt | unit | `cargo test xchacha20 -p nixe` | Wave 0 |
-| SYM-04 | KMAC/TupleHash/ParallelHash output | unit | `cargo test kmac -p nixe` | Wave 0 |
-| SYM-05 | SipHash produces deterministic output | unit | `cargo test siphash -p nixe` | Wave 0 |
-| SYM-06 | Poly1305 MAC compute/verify | unit | `cargo test poly1305 -p nixe` | Wave 0 |
+| PQC-01 | SLH-DSA keygen/sign/verify roundtrip | unit | `cargo test slhdsa -p tallow` | Wave 0 |
+| PQC-02 | FALCON keygen/sign/verify roundtrip | unit | `cargo test falcon -p tallow` | Wave 0 |
+| PQC-03 | FrodoKEM encapsulate/decapsulate | unit | `cargo test frodo -p tallow` | Wave 0 |
+| PQC-04 | Classic McEliece encapsulate/decapsulate | unit | `cargo test mceliece -p tallow` | Wave 0 |
+| PQC-05 | Hybrid KE produces combined shared secret | unit | `cargo test hybrid_ke -p tallow` | Wave 0 |
+| KINF-01 | HSM connect/sign/encrypt simulation | unit | `cargo test hsm -p tallow` | Wave 0 |
+| KINF-02 | AES-KW wrap/unwrap roundtrip | unit | `cargo test key_wrap -p tallow` | Wave 0 |
+| KINF-03 | HKDF derive with known test vectors | unit | `cargo test hkdf -p tallow` | Wave 0 |
+| KINF-04 | X.509 cert generate returns valid structure | unit | `cargo test cert_generate -p tallow` | Wave 0 |
+| KINF-05 | PASETO v4 local/public token generation | unit | `cargo test paseto -p tallow` | Wave 0 |
+| SYM-01 | AES-GCM-SIV encrypt/decrypt roundtrip | unit | `cargo test gcm_siv -p tallow` | Wave 0 |
+| SYM-02 | AEGIS encrypt/decrypt roundtrip | unit | `cargo test aegis -p tallow` | Wave 0 |
+| SYM-03 | XChaCha20-Poly1305 encrypt/decrypt | unit | `cargo test xchacha20 -p tallow` | Wave 0 |
+| SYM-04 | KMAC/TupleHash/ParallelHash output | unit | `cargo test kmac -p tallow` | Wave 0 |
+| SYM-05 | SipHash produces deterministic output | unit | `cargo test siphash -p tallow` | Wave 0 |
+| SYM-06 | Poly1305 MAC compute/verify | unit | `cargo test poly1305 -p tallow` | Wave 0 |
 
 ### Sampling Rate
 - **Per task commit:** `cargo test --lib stdlib::crypto`

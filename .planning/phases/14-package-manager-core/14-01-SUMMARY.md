@@ -8,7 +8,7 @@ requires:
   - phase: 13-extended-stdlib
     provides: "crypto/blake3, compress/zstd, http, fs modules"
 provides:
-  - "Manifest struct parsing nixe.toml [package] and [dependencies]"
+  - "Manifest struct parsing tallow.toml [package] and [dependencies]"
   - "VersionReq enum with ^/~/=/* constraint handling and PubGrub range conversion"
   - "PubGrub-based dependency resolver with human-readable conflict errors"
   - "PackageRegistry trait and InMemoryRegistry for testing"
@@ -16,7 +16,7 @@ affects: [14-02 lockfile/cache, 14-03 registry/imports, 15 CLI commands]
 
 tech-stack:
   added: [semver 1.0, pubgrub 0.3, toml 1.0, toml_edit 0.25]
-  patterns: [PackageRegistry trait abstraction, NixeProvider PubGrub adapter]
+  patterns: [PackageRegistry trait abstraction, TallowProvider PubGrub adapter]
 
 key-files:
   created:
@@ -32,7 +32,7 @@ key-files:
 
 key-decisions:
   - "Module named semver_req.rs (not semver.rs) to avoid name collision with semver crate"
-  - "NixeProvider wraps PackageRegistry trait for clean test isolation via InMemoryRegistry"
+  - "TallowProvider wraps PackageRegistry trait for clean test isolation via InMemoryRegistry"
   - "DefaultStringReporter used for PubGrub conflict error formatting"
   - "Bare version strings (e.g. '1.2.3') treated as caret (^) like Cargo/npm"
 
@@ -48,7 +48,7 @@ completed: 2026-03-05
 
 # Phase 14 Plan 01: Manifest + Resolver Summary
 
-**PubGrub-based dependency resolver with nixe.toml manifest parsing and semver ^/~/=/* constraint handling**
+**PubGrub-based dependency resolver with tallow.toml manifest parsing and semver ^/~/=/* constraint handling**
 
 ## Performance
 
@@ -59,7 +59,7 @@ completed: 2026-03-05
 - **Files modified:** 8
 
 ## Accomplishments
-- Complete nixe.toml manifest parser handling [package], [dependencies], and extra sections gracefully
+- Complete tallow.toml manifest parser handling [package], [dependencies], and extra sections gracefully
 - Semver constraint engine with caret, tilde, exact, wildcard, and bare version support plus PubGrub range conversion
 - PubGrub dependency resolver producing conflict-free version sets with human-readable error chains on failure
 - 26 tests (21 unit + 5 integration) covering all constraint types, diamond deps, and transitive conflicts
@@ -75,10 +75,10 @@ Each task was committed atomically:
 - `Cargo.toml` - Added semver, pubgrub, toml, toml_edit dependencies
 - `src/lib.rs` - Added `pub mod pkg;`
 - `src/pkg/mod.rs` - Module root re-exporting Manifest, DependencySpec, VersionReq, resolver types
-- `src/pkg/manifest.rs` - nixe.toml parser with Manifest/DependencySpec structs and error handling
+- `src/pkg/manifest.rs` - tallow.toml parser with Manifest/DependencySpec structs and error handling
 - `src/pkg/semver_req.rs` - VersionReq enum, parse_version_req(), matches(), to_pubgrub_range()
-- `src/pkg/resolver.rs` - NixeProvider, PackageRegistry trait, InMemoryRegistry, resolve_dependencies()
-- `tests/pkg_manifest.rs` - 3 integration tests: all constraints, nixe template compat, error messages
+- `src/pkg/resolver.rs` - TallowProvider, PackageRegistry trait, InMemoryRegistry, resolve_dependencies()
+- `tests/pkg_manifest.rs` - 3 integration tests: all constraints, tallow template compat, error messages
 - `tests/pkg_resolver.rs` - 5 integration tests: single pkg, transitive, diamond, conflict, transitive conflict
 
 ## Decisions Made

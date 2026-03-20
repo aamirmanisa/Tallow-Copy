@@ -16,7 +16,7 @@ use super::error::BrowserError;
 ///
 /// # TLS Fingerprinting (BRST-03)
 ///
-/// Nixe launches the real Chrome/Chromium binary, so TLS handshakes produce
+/// Tallow launches the real Chrome/Chromium binary, so TLS handshakes produce
 /// authentic JA3/JA4 fingerprints identical to a normal browser session.
 /// No additional configuration is needed — this is satisfied by architecture.
 #[derive(Debug, Clone)]
@@ -168,7 +168,7 @@ impl BrowserProcess {
         if let Some(ref dir) = config.user_data_dir {
             cmd.arg(format!("--user-data-dir={}", dir.display()));
         } else {
-            let temp_dir = std::env::temp_dir().join(format!("nixe-chrome-{}", port));
+            let temp_dir = std::env::temp_dir().join(format!("tallow-chrome-{}", port));
             cmd.arg(format!("--user-data-dir={}", temp_dir.display()));
         }
 
@@ -221,7 +221,7 @@ impl BrowserProcess {
 impl Drop for BrowserProcess {
     fn drop(&mut self) {
         if let Err(e) = self.child.kill() {
-            eprintln!("[nixe] warning: failed to kill browser process: {e}");
+            eprintln!("[tallow] warning: failed to kill browser process: {e}");
         }
         let _ = self.child.wait();
         self.remove_pid_file();
@@ -292,26 +292,26 @@ pub fn find_available_port() -> Result<u16, std::io::Error> {
     Ok(port)
 }
 
-/// Get the directory for Nixe browser PID files.
-fn nixe_browsers_dir() -> Option<PathBuf> {
-    // Use LOCALAPPDATA on Windows, HOME/.nixe on others
+/// Get the directory for Tallow browser PID files.
+fn tallow_browsers_dir() -> Option<PathBuf> {
+    // Use LOCALAPPDATA on Windows, HOME/.tallow on others
     #[cfg(target_os = "windows")]
     {
         std::env::var("LOCALAPPDATA")
             .ok()
-            .map(|p| PathBuf::from(p).join("nixe").join("browsers"))
+            .map(|p| PathBuf::from(p).join("tallow").join("browsers"))
     }
     #[cfg(not(target_os = "windows"))]
     {
         std::env::var("HOME")
             .ok()
-            .map(|p| PathBuf::from(p).join(".nixe").join("browsers"))
+            .map(|p| PathBuf::from(p).join(".tallow").join("browsers"))
     }
 }
 
 /// Write a PID file for zombie cleanup.
 fn write_pid_file(pid: u32) -> Option<PathBuf> {
-    let dir = nixe_browsers_dir()?;
+    let dir = tallow_browsers_dir()?;
     if std::fs::create_dir_all(&dir).is_err() {
         return None;
     }
@@ -325,11 +325,11 @@ fn write_pid_file(pid: u32) -> Option<PathBuf> {
 
 /// Clean up stale browser processes from previous runs.
 ///
-/// Reads PID files from `~/.nixe/browsers/` and checks if each process
+/// Reads PID files from `~/.tallow/browsers/` and checks if each process
 /// is still running. If not, removes the PID file. If running (zombie),
 /// attempts to kill it.
 pub fn cleanup_stale_processes() {
-    let Some(dir) = nixe_browsers_dir() else {
+    let Some(dir) = tallow_browsers_dir() else {
         return;
     };
 
@@ -555,12 +555,12 @@ mod tests {
     }
 
     #[test]
-    fn test_nixe_browsers_dir() {
-        let dir = nixe_browsers_dir();
+    fn test_tallow_browsers_dir() {
+        let dir = tallow_browsers_dir();
         // Should return Some on most systems (HOME or LOCALAPPDATA is set)
         if dir.is_some() {
             let d = dir.unwrap();
-            assert!(d.to_string_lossy().contains("nixe"));
+            assert!(d.to_string_lossy().contains("tallow"));
             assert!(d.to_string_lossy().contains("browsers"));
         }
     }

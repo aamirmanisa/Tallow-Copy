@@ -22,10 +22,10 @@ tech-stack:
 key-files:
   created:
     - src/consent_pass.rs
-    - tests/fixtures/consent_valid.nx
-    - tests/fixtures/consent_invalid.nx
-    - tests/fixtures/jurisdiction_valid.nx
-    - tests/fixtures/jurisdiction_invalid.nx
+    - tests/fixtures/consent_valid.tl
+    - tests/fixtures/consent_invalid.tl
+    - tests/fixtures/jurisdiction_valid.tl
+    - tests/fixtures/jurisdiction_invalid.tl
   modified:
     - src/ast.rs
     - src/parser.rs
@@ -87,10 +87,10 @@ Each task was committed atomically:
 - `src/interp.rs` - Value::Consent variant, method dispatch (with_consent, withdraw, consent_id), type_name
 - `src/lib.rs` - Added consent_pass module declaration
 - `src/main.rs` - Wired ConsentPass into compiler pipeline (Phase 9, after dp_pass)
-- `tests/fixtures/consent_valid.nx` - Valid consent usage fixture
-- `tests/fixtures/consent_invalid.nx` - Invalid consent usage fixture
-- `tests/fixtures/jurisdiction_valid.nx` - Valid jurisdiction usage fixture
-- `tests/fixtures/jurisdiction_invalid.nx` - Invalid jurisdiction usage fixture
+- `tests/fixtures/consent_valid.tl` - Valid consent usage fixture
+- `tests/fixtures/consent_invalid.tl` - Invalid consent usage fixture
+- `tests/fixtures/jurisdiction_valid.tl` - Valid jurisdiction usage fixture
+- `tests/fixtures/jurisdiction_invalid.tl` - Invalid jurisdiction usage fixture
 
 ## Decisions Made
 - Combined consent validation and jurisdiction enforcement in single ConsentPass since both are consent-related privacy checks

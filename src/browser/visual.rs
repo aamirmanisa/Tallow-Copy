@@ -712,7 +712,7 @@ mod tests {
 
     #[test]
     fn test_save_and_load_baseline() {
-        let dir = std::env::temp_dir().join("nixe_visual_test_baseline");
+        let dir = std::env::temp_dir().join("tallow_visual_test_baseline");
         let _ = std::fs::remove_dir_all(&dir);
 
         let rgba = [255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 0, 255];
@@ -746,7 +746,7 @@ mod tests {
 
     #[test]
     fn test_save_baseline_upserts_existing() {
-        let dir = std::env::temp_dir().join("nixe_visual_test_upsert");
+        let dir = std::env::temp_dir().join("tallow_visual_test_upsert");
         let _ = std::fs::remove_dir_all(&dir);
 
         let red = [255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255];
@@ -776,7 +776,7 @@ mod tests {
 
     #[test]
     fn test_compare_with_baseline_same() {
-        let dir = std::env::temp_dir().join("nixe_visual_test_cmp");
+        let dir = std::env::temp_dir().join("tallow_visual_test_cmp");
         let _ = std::fs::remove_dir_all(&dir);
 
         let rgba = [128, 128, 128, 255, 128, 128, 128, 255, 128, 128, 128, 255, 128, 128, 128, 255];
@@ -792,7 +792,7 @@ mod tests {
 
     #[test]
     fn test_list_baselines_empty_dir() {
-        let dir = std::env::temp_dir().join("nixe_visual_test_list_empty");
+        let dir = std::env::temp_dir().join("tallow_visual_test_list_empty");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 
@@ -804,7 +804,7 @@ mod tests {
 
     #[test]
     fn test_list_baselines_with_entries() {
-        let dir = std::env::temp_dir().join("nixe_visual_test_list_entries");
+        let dir = std::env::temp_dir().join("tallow_visual_test_list_entries");
         let _ = std::fs::remove_dir_all(&dir);
 
         let rgba = [0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255];
@@ -824,7 +824,7 @@ mod tests {
 
     #[test]
     fn test_load_baseline_not_found() {
-        let dir = std::env::temp_dir().join("nixe_visual_test_not_found");
+        let dir = std::env::temp_dir().join("tallow_visual_test_not_found");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 

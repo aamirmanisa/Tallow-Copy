@@ -6,7 +6,7 @@
 
 ## Summary
 
-Phase 23 adds seven networking capabilities to Nixe's interpreter: TorPool with onion routing (NET-05), ProxyChain multi-hop proxy traversal (NET-06), @identity annotation for SPIFFE-based mTLS zero-trust (NET-07), WireGuard tunnel as a first-class type (NET-08), gRPC client/server with protobuf (NET-10), TrafficShape for traffic analysis resistance (NET-11), and pluggable transports for censorship circumvention (NET-12).
+Phase 23 adds seven networking capabilities to Tallow's interpreter: TorPool with onion routing (NET-05), ProxyChain multi-hop proxy traversal (NET-06), @identity annotation for SPIFFE-based mTLS zero-trust (NET-07), WireGuard tunnel as a first-class type (NET-08), gRPC client/server with protobuf (NET-10), TrafficShape for traffic analysis resistance (NET-11), and pluggable transports for censorship circumvention (NET-12).
 
 The existing `src/stdlib/net.rs` (1130 lines) already implements QuicStream, WebSocket, PacketCapture, DNS-over-HTTPS, and TLS fingerprinting from Phase 19. It establishes the patterns: `Value::Struct` types with internal `_id` fields, global resource registries (`LazyLock<Mutex<HashMap<u64, T>>>`), and `block_on_async` for async-to-sync bridging. Phase 23 features follow these exact patterns. The `@identity` annotation follows the existing `@opsec`/`@dns_policy`/`@fingerprint` annotation pattern -- parser already handles arbitrary `@name(...)` annotations, validation goes in a compiler pass or interpreter.
 
@@ -23,7 +23,7 @@ Key technology decisions: Arti (Tor Project's official Rust client) is at v1.9.0
 | NET-06 | `ProxyChain([socks5, http, tor])` multi-hop proxy chaining with per-hop rotation | ureq socks-proxy already in deps; chain SOCKS5/HTTP/Tor hops sequentially; ProxyChain struct with ordered hop list |
 | NET-07 | `@identity` annotation for mTLS/zero-trust with SPIFFE identity | spiffe crate 0.11.x for SPIFFE ID parsing/validation; annotation validated in compiler pass; thread-local identity context |
 | NET-08 | `Tunnel.wireguard(endpoint, key)` first-class WireGuard VPN tunnels | boringtun crate for userspace WireGuard; Tunnel struct with endpoint/key/handshake state |
-| NET-10 | gRPC client/server with protobuf code generation | tonic 0.14.x + prost for protobuf; GrpcServer/GrpcClient struct types; service definition via Nixe structs |
+| NET-10 | gRPC client/server with protobuf code generation | tonic 0.14.x + prost for protobuf; GrpcServer/GrpcClient struct types; service definition via Tallow structs |
 | NET-11 | `TrafficShape` for padding, constant-rate transmission, cover traffic | Custom implementation -- no Rust crate; interpreter-level timing control with configurable padding/rate |
 | NET-12 | `Transport.obfs4()` / `.meek()` / `.snowflake()` pluggable transports | ptrs crate for obfs4 in Rust; snowflake/meek via subprocess or simplified WebRTC/HTTPS tunnel |
 </phase_requirements>
@@ -71,7 +71,7 @@ src/stdlib/
 src/
     identity_pass.rs # NEW: @identity annotation validation pass (E10xx error codes)
 stdlib/
-    net.nx           # Update API stubs with new types
+    net.tl           # Update API stubs with new types
 ```
 
 ### Pattern 1: Struct-Based Type + Global Registry (established)
@@ -160,10 +160,10 @@ struct ProxyHop {
 ### Pattern 4: Simplified gRPC (interpreter-level, no codegen)
 **What:** gRPC in the interpreter doesn't need full protobuf codegen. Use tonic's runtime API with dynamic messages.
 **When to use:** NET-10.
-**Design:** GrpcServer defines services as Nixe closures. GrpcClient calls services by name with Value arguments serialized to protobuf-like format (JSON wire format as intermediate).
+**Design:** GrpcServer defines services as Tallow closures. GrpcClient calls services by name with Value arguments serialized to protobuf-like format (JSON wire format as intermediate).
 
 ### Anti-Patterns to Avoid
-- **Don't compile .proto files at Nixe compile time:** The interpreter doesn't have a codegen step. Use dynamic message serialization (JSON-based wire format over gRPC) or simple tonic server with generic handlers.
+- **Don't compile .proto files at Tallow compile time:** The interpreter doesn't have a codegen step. Use dynamic message serialization (JSON-based wire format over gRPC) or simple tonic server with generic handlers.
 - **Don't embed a full Tor relay:** arti-client is a CLIENT. It creates circuits through the Tor network, it doesn't run a relay.
 - **Don't require root/admin for WireGuard:** boringtun is userspace. The tunnel struct manages crypto + packet transforms; actual tun device creation may need privileges, but the protocol logic doesn't.
 - **Don't build traffic shaping as a separate async task per connection:** Use a simple rate-limiter + padding injector in the fetch/send path.
@@ -203,8 +203,8 @@ struct ProxyHop {
 
 ### Pitfall 4: gRPC Without Protobuf Codegen
 **What goes wrong:** Standard gRPC requires .proto files compiled by protoc into Rust code.
-**Why it happens:** The Nixe interpreter doesn't have a build step for protobuf codegen.
-**How to avoid:** Implement gRPC with dynamic services using tonic's generic service handler. Client sends JSON-serialized messages; server deserializes to Value. This is "gRPC-like" but works without protoc. Alternatively, use a simplified approach: gRPC service definitions in Nixe syntax, serialized as length-prefixed JSON over HTTP/2.
+**Why it happens:** The Tallow interpreter doesn't have a build step for protobuf codegen.
+**How to avoid:** Implement gRPC with dynamic services using tonic's generic service handler. Client sends JSON-serialized messages; server deserializes to Value. This is "gRPC-like" but works without protoc. Alternatively, use a simplified approach: gRPC service definitions in Tallow syntax, serialized as length-prefixed JSON over HTTP/2.
 **Warning signs:** Requiring protoc installation; complex build.rs changes.
 
 ### Pitfall 5: Traffic Shaping Timing Precision
@@ -387,7 +387,7 @@ fn traffic_shape_create(args: Vec<Value>) -> StdlibResult {
 
 | Old Approach | Current Approach | When Changed | Impact |
 |--------------|------------------|--------------|--------|
-| C tor binary + SOCKS5 | arti-client embedded Rust | 2025 (Arti 1.0) | Can embed Tor directly in Nixe interpreter; no subprocess |
+| C tor binary + SOCKS5 | arti-client embedded Rust | 2025 (Arti 1.0) | Can embed Tor directly in Tallow interpreter; no subprocess |
 | Linux kernel WireGuard | boringtun userspace | 2019+ (stable) | Cross-platform WireGuard without kernel module |
 | tonic as only Rust gRPC | Official grpc crate being developed | 2025 (announced) | Use tonic 0.14.x now; monitor grpc crate for future |
 | obfs4 in Go (lyrebird) | ptrs crate in Rust | 2024+ | Native Rust obfs4; no CGo dependency |
@@ -406,7 +406,7 @@ fn traffic_shape_create(args: Vec<Value>) -> StdlibResult {
    - Recommendation: Make arti-client an optional dependency behind a `tor` feature flag (like `packet-capture`). TorPool returns a descriptive error if feature is disabled.
 
 2. **gRPC without protoc**
-   - What we know: Standard gRPC requires .proto compilation. Nixe interpreter has no build step.
+   - What we know: Standard gRPC requires .proto compilation. Tallow interpreter has no build step.
    - What's unclear: Whether tonic's dynamic/generic service API is sufficient without codegen.
    - Recommendation: Implement a simplified gRPC-like server using tonic's lower-level `tower::Service` API with JSON wire format. Full protobuf codegen is a codegen-phase (Phase 16+) concern.
 
@@ -459,7 +459,7 @@ fn traffic_shape_create(args: Vec<Value>) -> StdlibResult {
 - [ ] `src/lib.rs` -- add `pub mod identity_pass;`
 - [ ] `src/main.rs` -- wire IdentityPass into check/build/run pipelines
 - [ ] `src/stdlib/mod.rs` -- add dispatch_method arms for new struct types
-- [ ] `stdlib/net.nx` -- update API stubs with all new types
+- [ ] `stdlib/net.tl` -- update API stubs with all new types
 - [ ] `Cargo.toml` -- add optional dependencies (arti-client, boringtun, tonic, prost, spiffe, ptrs)
 - [ ] Feature flags: `tor`, `wireguard`, `grpc`, `pluggable-transports` -- all optional
 

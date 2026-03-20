@@ -8,7 +8,7 @@ re_verification: false
 
 # Phase 29: Core Cryptography Suite Verification Report
 
-**Phase Goal:** Nixe ships the most comprehensive cryptographic primitive library of any systems language -- every NIST-standardized PQC algorithm, nonce-misuse-resistant AEAD, hardware-accelerated ciphers, and full key infrastructure
+**Phase Goal:** Tallow ships the most comprehensive cryptographic primitive library of any systems language -- every NIST-standardized PQC algorithm, nonce-misuse-resistant AEAD, hardware-accelerated ciphers, and full key infrastructure
 **Verified:** 2026-03-07T18:05:00Z
 **Status:** passed
 **Re-verification:** No -- initial verification

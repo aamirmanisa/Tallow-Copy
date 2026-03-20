@@ -11,7 +11,7 @@ provides:
   - "Package archive creation/extraction (.tar.zst) with BLAKE3 integrity"
   - "Deterministic lockfile generation/parsing with BTreeMap ordering and LF line endings"
   - "Content-addressed global cache with 2-char prefix sharding"
-  - "Symlink (Unix) / junction (Windows) linking into nixe_modules/"
+  - "Symlink (Unix) / junction (Windows) linking into tallow_modules/"
 affects: [14-03 registry/imports, 15 CLI commands]
 
 tech-stack:
@@ -39,7 +39,7 @@ key-decisions:
 
 patterns-established:
   - "Content-addressed cache: store by BLAKE3 hash, 2-char prefix shard, idempotent store"
-  - "Archive format: .tar.zst containing nixe.toml + src/*.nx files"
+  - "Archive format: .tar.zst containing tallow.toml + src/*.tl files"
 
 requirements-completed: [PKG-03, PKG-04, PKG-05, PKG-09]
 
@@ -60,10 +60,10 @@ completed: 2026-03-05
 - **Files modified:** 8
 
 ## Accomplishments
-- Package archive format (.tar.zst) with automatic collection of nixe.toml + src/*.nx and BLAKE3 content hashing
+- Package archive format (.tar.zst) with automatic collection of tallow.toml + src/*.tl and BLAKE3 content hashing
 - Deterministic lockfile with BTreeMap ordering, sorted dependency arrays, explicit LF line endings, and round-trip serialize/parse
 - Content-addressed global cache with 2-char prefix sharding, idempotent storage, and archive extraction integration
-- Cross-platform project linking via symlinks (Unix) or directory junctions (Windows) into nixe_modules/
+- Cross-platform project linking via symlinks (Unix) or directory junctions (Windows) into tallow_modules/
 - 16 new tests (4 archive + 6 lockfile + 6 cache), all passing; 3,145 total tests, 0 failures
 
 ## Task Commits
@@ -103,7 +103,7 @@ None - no external service configuration required.
 ## Next Phase Readiness
 - Archive, lockfile, and cache modules ready for 14-03 (file-based local registry + import resolution)
 - GlobalCache::store_from_archive provides end-to-end flow: archive -> extract -> cache -> link
-- All exports available from `nixe::pkg::*` for CLI integration in Phase 15
+- All exports available from `tallow::pkg::*` for CLI integration in Phase 15
 
 ## Self-Check: PASSED
 

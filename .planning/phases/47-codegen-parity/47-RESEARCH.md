@@ -6,7 +6,7 @@
 
 ## Summary
 
-The Nixe codegen (`src/codegen.rs`, 13,406 lines, 463 passing tests) emits LLVM IR text that clang compiles to native binaries. It currently supports: basic arithmetic, string interpolation, if/else, match (int/string/Result), while/for-range/for-in-array loops, break/continue, closures with captures, structs with field access and methods, simple enums (discriminant-only), Result Ok/Err construction, the ? operator, generics via monomorphization, and stdlib modules (math, env, time, fs, json).
+The Tallow codegen (`src/codegen.rs`, 13,406 lines, 463 passing tests) emits LLVM IR text that clang compiles to native binaries. It currently supports: basic arithmetic, string interpolation, if/else, match (int/string/Result), while/for-range/for-in-array loops, break/continue, closures with captures, structs with field access and methods, simple enums (discriminant-only), Result Ok/Err construction, the ? operator, generics via monomorphization, and stdlib modules (math, env, time, fs, json).
 
 The interpreter (`src/interp.rs`, 24,431 lines) is the reference implementation. Gap analysis reveals the codegen is missing: ~20 string methods, ~35 array methods, all map methods (keys/values/entries/get/set/remove/merge), Result/Option methods (unwrap_or, is_ok, is_err, map, and_then), enum data variants (tagged unions with payload), range-as-value types, import/multi-file compilation, and 9 stdlib modules (regex, process, rand, log, url, compress, crypto, http, net, db).
 
@@ -57,7 +57,7 @@ The interpreter (`src/interp.rs`, 24,431 lines) is the reference implementation.
 **Key types:**
 - `LLType` enum: I1, I8, I32, I64, F64, I8Ptr, ResultPtr, Void
 - `LLValue { reg: String, ty: LLType }` -- SSA register + type
-- `%struct.NixeResult = type { i64, i64, i64 }` -- tag (0=Ok,1=Err), value (i64-encoded), value_type (0=int,1=float,2=ptr)
+- `%struct.TallowResult = type { i64, i64, i64 }` -- tag (0=Ok,1=Err), value (i64-encoded), value_type (0=int,1=float,2=ptr)
 
 **Memory model:**
 - Strings: `ptr` to null-terminated C strings (via malloc)
@@ -65,7 +65,7 @@ The interpreter (`src/interp.rs`, 24,431 lines) is the reference implementation.
 - Maps: `ptr` to heap `[count_i64, key0_i64, val0_i64, key1_i64, val1_i64, ...]` -- flat interleaved
 - Structs: `ptr` to heap `%struct.Name { field0_ty, field1_ty, ... }` via malloc
 - Enums: bare `i64` discriminant (no payload support yet)
-- Results: `ptr` to heap `%struct.NixeResult`
+- Results: `ptr` to heap `%struct.TallowResult`
 
 **Method dispatch pattern:**
 ```
@@ -106,7 +106,7 @@ All loop constructs are implemented:
 | starts_with | `@strncmp` == 0 | strncmp |
 | ends_with | strlen arithmetic + strncmp | strncmp |
 | repeat | malloc + loop strcat | strcat |
-| replace | `@nixe_replace_all` helper | strstr+memcpy |
+| replace | `@tallow_replace_all` helper | strstr+memcpy |
 | char_at | GEP + load i8 | - |
 | to_int/parse_int | `@strtol` | strtol |
 | to_float/parse_float | `@strtod` | strtod |
@@ -222,7 +222,7 @@ For codegen, option 1+2 combined: scan for key, if found overwrite, else realloc
 3. **Match with binding:** `Pending(reason) -> ...` → switch on disc, extract payload from struct field 1
 4. **Memory layout:** `{ i64 discriminant, i64 payload0, i64 payload1, ... }` -- one i64 slot per field in the largest variant, stored as i64 (with ptrtoint for strings/ptrs, bitcast for floats)
 
-This mirrors the existing `%struct.NixeResult = type { i64, i64, i64 }` pattern exactly. Result IS a tagged union (tag=0/1, value, value_type). Enum data variants are the generalized form.
+This mirrors the existing `%struct.TallowResult = type { i64, i64, i64 }` pattern exactly. Result IS a tagged union (tag=0/1, value, value_type). Enum data variants are the generalized form.
 
 **Range types:**
 Currently `BinOp::Range` returns `LLValue(0, I64)` -- it's a no-op. For range-as-value:
@@ -230,14 +230,14 @@ Currently `BinOp::Range` returns `LLValue(0, I64)` -- it's a no-op. For range-as
 - Support `.len`, `.contains`, iteration via for-in
 - Relatively low priority -- ranges work in for-loops already, standalone range values are rarely needed
 
-**Risk: MEDIUM.** Enum data variants require changes to `collect_enums`, `emit_method_call` (for variant construction), and `emit_int_switch` (for payload extraction in match arms). The NixeResult pattern provides a proven template.
+**Risk: MEDIUM.** Enum data variants require changes to `collect_enums`, `emit_method_call` (for variant construction), and `emit_int_switch` (for payload extraction in match arms). The TallowResult pattern provides a proven template.
 
 ### CGEN-05: Import System in Codegen
 
 **Status: NOT IMPLEMENTED** (MEDIUM confidence)
 
 **Current interp approach (line 824-835):**
-1. `resolve_import(&path)` → `ImportSource::Stdlib | LocalFile(path) | NixeModule(path)`
+1. `resolve_import(&path)` → `ImportSource::Stdlib | LocalFile(path) | TallowModule(path)`
 2. For file imports: parse the file, merge items into current interpreter state
 3. Stdlib imports: just register module name for dispatch
 
@@ -251,7 +251,7 @@ Currently `BinOp::Range` returns `LLValue(0, I64)` -- it's a no-op. For range-as
 - Downside: recompiles everything every time
 
 **Option B: Separate compilation (future)**
-- Each `.nx` file → separate `.ll` → separate `.o`
+- Each `.tl` file → separate `.ll` → separate `.o`
 - Link all `.o` files with clang
 - Requires symbol visibility / name mangling coordination
 - Better for large projects, incremental builds
@@ -353,7 +353,7 @@ declare i32 @SHA256(ptr, i64, ptr)
 **Status: PARTIAL** (HIGH confidence)
 
 **Already working:**
-- `Ok(value)` and `Err(value)` construction via `%struct.NixeResult`
+- `Ok(value)` and `Err(value)` construction via `%struct.TallowResult`
 - `?` operator (try): tag check → Err propagates, Ok extracts value
 - `match { Ok(v) -> ..., Err(e) -> ... }`: switch on tag with value binding
 - `if let Ok(v) = expr { ... }`: tag check with binding
@@ -374,7 +374,7 @@ declare i32 @SHA256(ptr, i64, ptr)
 | collect_ok (on arrays) | iterate array of Results, fail on first Err |
 | partition_result (on arrays) | iterate, split into Ok/Err arrays |
 
-**Pattern:** These are all variations of "load tag from NixeResult, branch on tag, do something with the value." The existing ? operator code (line 2318-2355) is the template.
+**Pattern:** These are all variations of "load tag from TallowResult, branch on tag, do something with the value." The existing ? operator code (line 2318-2355) is the template.
 
 **Risk: LOW.** All methods follow the same tag-check-and-branch pattern. Pure additive, no architectural changes.
 
@@ -384,7 +384,7 @@ declare i32 @SHA256(ptr, i64, ptr)
 
 ```
 Wave 1 (Foundation - no new deps):
-├── CGEN-08: Result/Option methods     # extends existing NixeResult pattern
+├── CGEN-08: Result/Option methods     # extends existing TallowResult pattern
 ├── CGEN-02: Remaining string methods  # extends existing match arms
 └── CGEN-03: Array methods             # extends existing array pattern
 
@@ -459,7 +459,7 @@ fn emit_stdlib_module_name(&mut self, method: &str, args: &[CallArg])
 
 ### Pitfall 1: Array/Map Element Type Loss
 **What goes wrong:** Storing values as i64 in arrays/maps loses type information. A string pointer stored as `ptrtoint ptr to i64` needs `inttoptr i64 to ptr` on retrieval.
-**How to avoid:** Use the `value_type` field pattern from NixeResult (0=int, 1=float, 2=ptr) when type recovery is needed, OR track element types via `variable_array_element_type`.
+**How to avoid:** Use the `value_type` field pattern from TallowResult (0=int, 1=float, 2=ptr) when type recovery is needed, OR track element types via `variable_array_element_type`.
 
 ### Pitfall 2: Closure Inline Expansion in Loops
 **What goes wrong:** Array methods like `map`, `filter`, `find` take closures. The closure body must be emitted inline within the loop, not as a separate function call.
@@ -493,7 +493,7 @@ if obj.ty == LLType::ResultPtr {
                 // Load tag
                 let tag_gep = self.fresh_reg();
                 self.emit_line(&format!(
-                    "{tag_gep} = getelementptr %struct.NixeResult, ptr {}, i64 0, i32 0",
+                    "{tag_gep} = getelementptr %struct.TallowResult, ptr {}, i64 0, i32 0",
                     obj.reg
                 ));
                 let tag = self.fresh_reg();
@@ -503,7 +503,7 @@ if obj.ty == LLType::ResultPtr {
                 // Load Ok value
                 let val_gep = self.fresh_reg();
                 self.emit_line(&format!(
-                    "{val_gep} = getelementptr %struct.NixeResult, ptr {}, i64 0, i32 1",
+                    "{val_gep} = getelementptr %struct.TallowResult, ptr {}, i64 0, i32 1",
                     obj.reg
                 ));
                 let ok_val = self.fresh_reg();
@@ -521,7 +521,7 @@ if obj.ty == LLType::ResultPtr {
         "is_ok" => {
             let tag_gep = self.fresh_reg();
             self.emit_line(&format!(
-                "{tag_gep} = getelementptr %struct.NixeResult, ptr {}, i64 0, i32 0",
+                "{tag_gep} = getelementptr %struct.TallowResult, ptr {}, i64 0, i32 0",
                 obj.reg
             ));
             let tag = self.fresh_reg();
@@ -579,7 +579,7 @@ CGEN-01 (loops) ─── DONE, no deps
      ├──► CGEN-03 (array methods) ─── depends on closure inline pattern (exists)
      │         │                       map methods need array pattern established first
      │         │
-     ├──► CGEN-08 (Result methods) ─── no deps, extends NixeResult pattern
+     ├──► CGEN-08 (Result methods) ─── no deps, extends TallowResult pattern
      │         │
      └──► CGEN-04 (enum data) ─── no deps but benefits from CGEN-08 pattern
                │
@@ -643,9 +643,9 @@ CGEN-01 (loops) ─── DONE, no deps
 ## Sources
 
 ### Primary (HIGH confidence)
-- `E:/Nixe/src/codegen.rs` (13,406 lines) -- direct code analysis
-- `E:/Nixe/src/interp.rs` (24,431 lines) -- reference implementation analysis
-- `E:/Nixe/src/ast.rs` -- AST types (ImportDecl, EnumVariant with fields)
+- `E:/Tallow/src/codegen.rs` (13,406 lines) -- direct code analysis
+- `E:/Tallow/src/interp.rs` (24,431 lines) -- reference implementation analysis
+- `E:/Tallow/src/ast.rs` -- AST types (ImportDecl, EnumVariant with fields)
 
 ### Secondary (MEDIUM confidence)
 - LLVM Language Reference for IR patterns (switch, phi, getelementptr, select)
@@ -657,7 +657,7 @@ CGEN-01 (loops) ─── DONE, no deps
 - Standard stack: HIGH -- all patterns derived from existing codegen code
 - Architecture: HIGH -- extending established emit_method_call + emit_stdlib patterns
 - Pitfalls: HIGH -- documented from known bug patterns in project memory + code analysis
-- Enum data variants: MEDIUM -- NixeResult provides template but generalization untested
+- Enum data variants: MEDIUM -- TallowResult provides template but generalization untested
 - Import system: MEDIUM -- simple AST merging approach, edge cases possible
 - Stdlib tier 2: MEDIUM -- external library dependency management varies by platform
 

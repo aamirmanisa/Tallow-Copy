@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
-/// Standard exit codes for nixe CLI.
+/// Standard exit codes for tallow CLI.
 mod exit_codes {
     pub const SUCCESS: i32 = 0;
     pub const COMPILE_ERROR: i32 = 1;
@@ -21,40 +21,40 @@ mod exit_codes {
     pub const INTERRUPTED: i32 = 130;
 }
 
-use nixe::ai_act_pass::AiActPass;
-use nixe::agent_pass::AgentPass;
-use nixe::cra_pass::CraPass;
-use nixe::agent_safety_pass::AgentSafetyPass;
-use nixe::codegen::CodeGen;
-use nixe::consent_pass::ConsentPass;
-use nixe::consttime_pass::ConstTimePass;
-use nixe::constitution_pass::ConstitutionPass;
-use nixe::contract_pass::ContractPass;
-use nixe::dp_pass::DPBudgetPass;
-use nixe::erasure_pass::ErasurePass;
-use nixe::interp::Interpreter;
-use nixe::opsec_pass::OpsecPass;
-use nixe::identity_pass::IdentityPass;
-use nixe::lineage_pass::LineagePass;
-use nixe::sandbox_pass::SandboxPass;
-use nixe::legal_pass::LegalPass;
-use nixe::privacy_pass::PrivacyPass;
-use nixe::stealth_pass::StealthPass;
-use nixe::typeck::TypeChecker;
-use nixe::zk_pass::ZkPass;
-use nixe::enclave_pass::EnclavePass;
-use nixe::he_pass::HePass;
-use nixe::hw_safety_pass::HwSafetyPass;
-use nixe::mpc_pass::MpcPass;
-use nixe::nis2_pass::Nis2Pass;
-use nixe::safety_pass::SafetyPass;
-use nixe::sast_pass::SastPass;
-use nixe::detection_pass::DetectionPass;
-use nixe::otel_pass::OtelPass;
-use nixe::smt_export;
+use tallow::ai_act_pass::AiActPass;
+use tallow::agent_pass::AgentPass;
+use tallow::cra_pass::CraPass;
+use tallow::agent_safety_pass::AgentSafetyPass;
+use tallow::codegen::CodeGen;
+use tallow::consent_pass::ConsentPass;
+use tallow::consttime_pass::ConstTimePass;
+use tallow::constitution_pass::ConstitutionPass;
+use tallow::contract_pass::ContractPass;
+use tallow::dp_pass::DPBudgetPass;
+use tallow::erasure_pass::ErasurePass;
+use tallow::interp::Interpreter;
+use tallow::opsec_pass::OpsecPass;
+use tallow::identity_pass::IdentityPass;
+use tallow::lineage_pass::LineagePass;
+use tallow::sandbox_pass::SandboxPass;
+use tallow::legal_pass::LegalPass;
+use tallow::privacy_pass::PrivacyPass;
+use tallow::stealth_pass::StealthPass;
+use tallow::typeck::TypeChecker;
+use tallow::zk_pass::ZkPass;
+use tallow::enclave_pass::EnclavePass;
+use tallow::he_pass::HePass;
+use tallow::hw_safety_pass::HwSafetyPass;
+use tallow::mpc_pass::MpcPass;
+use tallow::nis2_pass::Nis2Pass;
+use tallow::safety_pass::SafetyPass;
+use tallow::sast_pass::SastPass;
+use tallow::detection_pass::DetectionPass;
+use tallow::otel_pass::OtelPass;
+use tallow::smt_export;
 
 #[derive(Parser)]
-#[command(name = "nixe", version, about = "The Nixe programming language compiler")]
+#[command(name = "tallow", version, about = "The Tallow programming language compiler")]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -80,7 +80,7 @@ enum Command {
         #[arg(value_enum)]
         shell: clap_complete::Shell,
     },
-    /// Manage Nixe configuration
+    /// Manage Tallow configuration
     Config {
         #[command(subcommand)]
         action: ConfigAction,
@@ -196,7 +196,7 @@ enum Command {
         #[arg(long, default_value = "text")]
         format: String,
     },
-    /// Create a new Nixe project
+    /// Create a new Tallow project
     New {
         #[arg()]
         name: String,
@@ -213,7 +213,7 @@ enum Command {
         #[arg(long, default_value = "text")]
         format: String,
     },
-    /// Format Nixe source files
+    /// Format Tallow source files
     Fmt {
         #[arg()]
         file: PathBuf,
@@ -253,7 +253,7 @@ enum Command {
         #[command(subcommand)]
         action: BrowserAction,
     },
-    /// Add a dependency to nixe.toml
+    /// Add a dependency to tallow.toml
     Add {
         /// Package name
         #[arg()]
@@ -262,7 +262,7 @@ enum Command {
         #[arg(long)]
         version: Option<String>,
     },
-    /// Remove a dependency from nixe.toml
+    /// Remove a dependency from tallow.toml
     Remove {
         /// Package name to remove
         #[arg()]
@@ -278,7 +278,7 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Install dependencies from nixe.lock
+    /// Install dependencies from tallow.lock
     Install {
         /// Work without network, using only cached packages
         #[arg(long)]
@@ -550,7 +550,7 @@ enum Command {
         /// SOCKS5 proxy (e.g., socks5://127.0.0.1:9050 for Tor)
         #[arg(long)]
         proxy: Option<String>,
-        /// Signal server for global peer discovery (e.g., signal.nixe-lang.org:6890)
+        /// Signal server for global peer discovery (e.g., signal.tallow-lang.org:6890)
         #[arg(long)]
         signal: Option<String>,
     },
@@ -586,7 +586,7 @@ enum Command {
         /// SOCKS5 proxy (e.g., socks5://127.0.0.1:9050 for Tor)
         #[arg(long)]
         proxy: Option<String>,
-        /// Signal server for global peer discovery (e.g., signal.nixe-lang.org:6890)
+        /// Signal server for global peer discovery (e.g., signal.tallow-lang.org:6890)
         #[arg(long)]
         signal: Option<String>,
     },
@@ -611,7 +611,7 @@ enum Command {
         #[arg(long, default_value = ".")]
         output: PathBuf,
     },
-    /// Start a NixeTransfer relay server
+    /// Start a TallowTransfer relay server
     Relay {
         /// Port to listen on
         #[arg(long, default_value = "6880")]
@@ -685,7 +685,7 @@ enum Command {
         #[arg(long)]
         code: Option<String>,
     },
-    /// Run NixeTransfer speed test (disk, hash, encrypt, compress)
+    /// Run TallowTransfer speed test (disk, hash, encrypt, compress)
     #[command(name = "speed-test")]
     SpeedTest,
     /// Create a group chat
@@ -729,7 +729,7 @@ enum Command {
     /// Check for undeclared (phantom) dependencies
     #[command(name = "check-deps")]
     CheckDeps {
-        /// Fix by adding missing deps to nixe.toml
+        /// Fix by adding missing deps to tallow.toml
         #[arg(long)]
         fix: bool,
     },
@@ -769,12 +769,12 @@ enum WorkspaceAction {
     List,
     /// Show the workspace root directory
     Root,
-    /// Run a nixe command in the context of a specific workspace member
+    /// Run a tallow command in the context of a specific workspace member
     Run {
-        /// Workspace member name (from [package].name in member's nixe.toml)
+        /// Workspace member name (from [package].name in member's tallow.toml)
         #[arg()]
         member: String,
-        /// Arguments to pass to nixe (e.g. build src/main.nx)
+        /// Arguments to pass to tallow (e.g. build src/main.tl)
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
@@ -792,7 +792,7 @@ enum BrowserAction {
     List,
     /// Remove an installed browser version
     Remove {
-        /// Version string to remove (from `nixe browser list`)
+        /// Version string to remove (from `tallow browser list`)
         version: String,
     },
     /// Show path to the detected Chrome binary
@@ -891,7 +891,7 @@ fn which_ffmpeg() -> Option<String> {
     None
 }
 
-/// `nixe ffmpeg install` — detect existing install, then try OS package
+/// `tallow ffmpeg install` — detect existing install, then try OS package
 /// managers in order, and fall back to manual instructions.
 fn ffmpeg_install() {
     // 1. Already installed?
@@ -922,7 +922,7 @@ fn ffmpeg_install() {
             .unwrap_or(false);
         if winget_ok {
             println!("ffmpeg installed via winget.");
-            println!("Restart your terminal, then run: nixe ffmpeg version");
+            println!("Restart your terminal, then run: tallow ffmpeg version");
             return;
         }
         // Try Chocolatey.
@@ -999,18 +999,18 @@ fn ffmpeg_install() {
     }
 }
 
-/// `nixe ffmpeg path` — print the resolved path or exit with an error.
+/// `tallow ffmpeg path` — print the resolved path or exit with an error.
 fn ffmpeg_path() {
     match which_ffmpeg() {
         Some(path) => println!("{}", path),
         None => {
-            eprintln!("ffmpeg not found. Run: nixe ffmpeg install");
+            eprintln!("ffmpeg not found. Run: tallow ffmpeg install");
             std::process::exit(1);
         }
     }
 }
 
-/// `nixe ffmpeg version` — print the first three lines of `ffmpeg -version`.
+/// `tallow ffmpeg version` — print the first three lines of `ffmpeg -version`.
 fn ffmpeg_version() {
     match std::process::Command::new("ffmpeg").arg("-version").output() {
         Ok(out) if out.status.success() => {
@@ -1020,13 +1020,13 @@ fn ffmpeg_version() {
             }
         }
         _ => {
-            eprintln!("ffmpeg not found. Run: nixe ffmpeg install");
+            eprintln!("ffmpeg not found. Run: tallow ffmpeg install");
             std::process::exit(1);
         }
     }
 }
 
-/// `nixe ffmpeg remove` — print platform-specific uninstall instructions.
+/// `tallow ffmpeg remove` — print platform-specific uninstall instructions.
 fn ffmpeg_remove() {
     println!("To remove ffmpeg:");
     #[cfg(target_os = "windows")]
@@ -1043,10 +1043,10 @@ fn ffmpeg_remove() {
 
 // ── Signal server: global peer discovery ──
 
-/// Default signal server address (no public server yet - run your own with `nixe signal`).
+/// Default signal server address (no public server yet - run your own with `tallow signal`).
 /// Kept as a named constant for future `--signal default` shorthand.
 #[allow(dead_code)]
-const DEFAULT_SIGNAL_SERVER: &str = "signal.nixe-lang.org:6890";
+const DEFAULT_SIGNAL_SERVER: &str = "signal.tallow-lang.org:6890";
 
 /// Detect this machine's local outbound IP address.
 /// For true public IP detection use an external service; this returns the
@@ -1151,15 +1151,15 @@ fn run_signal_server(port: u16) {
 
     let local_ip = detect_public_ip().unwrap_or_else(|| "unknown".to_string());
 
-    println!("Nixe Signal Server");
+    println!("Tallow Signal Server");
     println!("==================");
     println!("Listening on  : {}", bind_addr);
     println!("Local IP      : {}", local_ip);
     println!("Protocol      : TCP, line-delimited");
     println!("Session TTL   : 5 minutes");
     println!();
-    println!("Sender usage  : nixe send <file> --signal <this-host>:{}", port);
-    println!("Receiver usage: nixe receive <code> --signal <this-host>:{}", port);
+    println!("Sender usage  : tallow send <file> --signal <this-host>:{}", port);
+    println!("Receiver usage: tallow receive <code> --signal <this-host>:{}", port);
     println!();
     println!("Commands accepted from clients:");
     println!("  REGISTER <code-phrase> <quic-port>");
@@ -1193,9 +1193,9 @@ fn main() {
         eprintln!();
         eprintln!("error: internal compiler error (ICE)");
         eprintln!();
-        eprintln!("This is a bug in nixe. Please report it.");
+        eprintln!("This is a bug in tallow. Please report it.");
         eprintln!();
-        eprintln!("  nixe version: {}", env!("CARGO_PKG_VERSION"));
+        eprintln!("  tallow version: {}", env!("CARGO_PKG_VERSION"));
         eprintln!("  platform:     {}-{}", std::env::consts::OS, std::env::consts::ARCH);
         if let Some(loc) = info.location() {
             eprintln!("  location:     {}:{}:{}", loc.file(), loc.line(), loc.column());
@@ -1207,7 +1207,7 @@ fn main() {
         }
         eprintln!();
         eprintln!("Please file a bug report at:");
-        eprintln!("  https://github.com/nixe-lang/nixe/issues/new?template=ice.yml");
+        eprintln!("  https://github.com/tallow-lang/tallow/issues/new?template=ice.yml");
         eprintln!();
     }));
 
@@ -1235,7 +1235,7 @@ fn real_main() -> anyhow::Result<()> {
     match cli.command {
         Command::Completions { shell } => {
             let mut cmd = Cli::command();
-            clap_complete::generate(shell, &mut cmd, "nixe", &mut std::io::stdout());
+            clap_complete::generate(shell, &mut cmd, "tallow", &mut std::io::stdout());
             return Ok(());
         }
         Command::Config { ref action } => {
@@ -1243,13 +1243,13 @@ fn real_main() -> anyhow::Result<()> {
                 ConfigAction::Path => {
                     let config_dir = dirs::config_dir()
                         .unwrap_or_else(|| std::path::PathBuf::from("."))
-                        .join("nixe");
+                        .join("tallow");
                     println!("{}", config_dir.join("config.toml").display());
                 }
                 ConfigAction::List => {
                     let config_path = dirs::config_dir()
                         .unwrap_or_else(|| std::path::PathBuf::from("."))
-                        .join("nixe")
+                        .join("tallow")
                         .join("config.toml");
                     if config_path.exists() {
                         if let Ok(contents) = std::fs::read_to_string(&config_path) {
@@ -1265,7 +1265,7 @@ fn real_main() -> anyhow::Result<()> {
                 ConfigAction::Get { key } => {
                     let config_path = dirs::config_dir()
                         .unwrap_or_else(|| std::path::PathBuf::from("."))
-                        .join("nixe")
+                        .join("tallow")
                         .join("config.toml");
                     if config_path.exists() {
                         if let Ok(contents) = std::fs::read_to_string(&config_path) {
@@ -1290,7 +1290,7 @@ fn real_main() -> anyhow::Result<()> {
                 ConfigAction::Set { key, value } => {
                     let config_dir = dirs::config_dir()
                         .unwrap_or_else(|| std::path::PathBuf::from("."))
-                        .join("nixe");
+                        .join("tallow");
                     std::fs::create_dir_all(&config_dir)?;
                     let config_path = config_dir.join("config.toml");
                     let mut contents = if config_path.exists() {
@@ -1332,11 +1332,11 @@ fn real_main() -> anyhow::Result<()> {
         Command::Lsp => {
             tokio::runtime::Runtime::new()
                 .expect("failed to create tokio runtime")
-                .block_on(nixe::lsp::run_lsp_server());
+                .block_on(tallow::lsp::run_lsp_server());
             return Ok(());
         }
         Command::Version => {
-            println!("nixe {}", env!("CARGO_PKG_VERSION"));
+            println!("tallow {}", env!("CARGO_PKG_VERSION"));
             println!("  platform:    {}", std::env::consts::OS);
             println!("  arch:        {}", std::env::consts::ARCH);
             println!("  build:       {}", option_env!("BUILD_DATE").unwrap_or("dev"));
@@ -1344,13 +1344,13 @@ fn real_main() -> anyhow::Result<()> {
             return Ok(());
         }
         Command::Targets => {
-            println!("{}", nixe::codegen::TargetConfig::list_targets());
+            println!("{}", tallow::codegen::TargetConfig::list_targets());
             return Ok(());
         }
         Command::Add { ref package, ref version } => {
-            let project_dir = nixe::pkg::cli::find_project_root(&std::env::current_dir()?)?;
-            let registry_path = nixe::pkg::cli::default_registry_path();
-            nixe::pkg::cli::pkg_add(package, version.as_deref(), &project_dir, &registry_path)?;
+            let project_dir = tallow::pkg::cli::find_project_root(&std::env::current_dir()?)?;
+            let registry_path = tallow::pkg::cli::default_registry_path();
+            tallow::pkg::cli::pkg_add(package, version.as_deref(), &project_dir, &registry_path)?;
             return Ok(());
         }
         Command::Remove { ref package, dry_run } => {
@@ -1358,9 +1358,9 @@ fn real_main() -> anyhow::Result<()> {
                 println!("(dry run) would remove: {}", package);
                 return Ok(());
             }
-            let project_dir = nixe::pkg::cli::find_project_root(&std::env::current_dir()?)?;
-            let registry_path = nixe::pkg::cli::default_registry_path();
-            nixe::pkg::cli::pkg_remove(package, &project_dir, &registry_path)?;
+            let project_dir = tallow::pkg::cli::find_project_root(&std::env::current_dir()?)?;
+            let registry_path = tallow::pkg::cli::default_registry_path();
+            tallow::pkg::cli::pkg_remove(package, &project_dir, &registry_path)?;
             return Ok(());
         }
         Command::Update { dry_run } => {
@@ -1368,22 +1368,22 @@ fn real_main() -> anyhow::Result<()> {
                 println!("(dry run) would update all dependencies to latest compatible versions");
                 return Ok(());
             }
-            let project_dir = nixe::pkg::cli::find_project_root(&std::env::current_dir()?)?;
-            let registry_path = nixe::pkg::cli::default_registry_path();
-            nixe::pkg::cli::pkg_update(&project_dir, &registry_path)?;
+            let project_dir = tallow::pkg::cli::find_project_root(&std::env::current_dir()?)?;
+            let registry_path = tallow::pkg::cli::default_registry_path();
+            tallow::pkg::cli::pkg_update(&project_dir, &registry_path)?;
             return Ok(());
         }
         Command::Install { offline, dry_run } => {
             if dry_run {
-                println!("(dry run) would install dependencies from nixe.lock");
+                println!("(dry run) would install dependencies from tallow.lock");
                 if offline {
                     println!("  (offline mode: using only cached packages)");
                 }
                 return Ok(());
             }
-            let project_dir = nixe::pkg::cli::find_project_root(&std::env::current_dir()?)?;
-            let registry_path = nixe::pkg::cli::default_registry_path();
-            nixe::pkg::cli::pkg_install(&project_dir, &registry_path, offline)?;
+            let project_dir = tallow::pkg::cli::find_project_root(&std::env::current_dir()?)?;
+            let registry_path = tallow::pkg::cli::default_registry_path();
+            tallow::pkg::cli::pkg_install(&project_dir, &registry_path, offline)?;
             return Ok(());
         }
         Command::Sbom { ref format, ref output } => {
@@ -1396,71 +1396,71 @@ fn real_main() -> anyhow::Result<()> {
             return run_verify(archive, key);
         }
         Command::Publish => {
-            let project_dir = nixe::pkg::cli::find_project_root(&std::env::current_dir()?)?;
-            let registry_path = nixe::pkg::cli::default_registry_path();
-            nixe::pkg::cli::pkg_publish(&project_dir, &registry_path)?;
+            let project_dir = tallow::pkg::cli::find_project_root(&std::env::current_dir()?)?;
+            let registry_path = tallow::pkg::cli::default_registry_path();
+            tallow::pkg::cli::pkg_publish(&project_dir, &registry_path)?;
             return Ok(());
         }
         Command::Search { ref query } => {
-            let registry_path = nixe::pkg::cli::default_registry_path();
-            nixe::pkg::cli::pkg_search(query, &registry_path)?;
+            let registry_path = tallow::pkg::cli::default_registry_path();
+            tallow::pkg::cli::pkg_search(query, &registry_path)?;
             return Ok(());
         }
         Command::Why { ref package, full } => {
-            let project_dir = nixe::pkg::cli::find_project_root(&std::env::current_dir()?)?;
-            nixe::pkg::cli::pkg_why(package, full, &project_dir)?;
+            let project_dir = tallow::pkg::cli::find_project_root(&std::env::current_dir()?)?;
+            tallow::pkg::cli::pkg_why(package, full, &project_dir)?;
             return Ok(());
         }
         Command::Patch { ref package, ref edit_dir } => {
-            let project_dir = nixe::pkg::cli::find_project_root(&std::env::current_dir()?)?;
-            let registry_path = nixe::pkg::cli::default_registry_path();
-            nixe::pkg::cli::pkg_patch(package, edit_dir.as_deref(), &project_dir, &registry_path)?;
+            let project_dir = tallow::pkg::cli::find_project_root(&std::env::current_dir()?)?;
+            let registry_path = tallow::pkg::cli::default_registry_path();
+            tallow::pkg::cli::pkg_patch(package, edit_dir.as_deref(), &project_dir, &registry_path)?;
             return Ok(());
         }
         Command::PatchCommit { ref path } => {
-            let project_dir = nixe::pkg::cli::find_project_root(&std::env::current_dir()?)?;
-            nixe::pkg::cli::pkg_patch_commit(path, &project_dir)?;
+            let project_dir = tallow::pkg::cli::find_project_root(&std::env::current_dir()?)?;
+            tallow::pkg::cli::pkg_patch_commit(path, &project_dir)?;
             return Ok(());
         }
         Command::PatchRemove { ref package } => {
-            let project_dir = nixe::pkg::cli::find_project_root(&std::env::current_dir()?)?;
-            nixe::pkg::cli::pkg_patch_remove(package, &project_dir)?;
+            let project_dir = tallow::pkg::cli::find_project_root(&std::env::current_dir()?)?;
+            tallow::pkg::cli::pkg_patch_remove(package, &project_dir)?;
             return Ok(());
         }
         Command::Tree { depth, json } => {
-            let project_dir = nixe::pkg::cli::find_project_root(&std::env::current_dir()?)?;
-            nixe::pkg::cli::pkg_tree(depth, json, &project_dir)?;
+            let project_dir = tallow::pkg::cli::find_project_root(&std::env::current_dir()?)?;
+            tallow::pkg::cli::pkg_tree(depth, json, &project_dir)?;
             return Ok(());
         }
         Command::Cache { ref action } => {
-            let registry_path = nixe::pkg::cli::default_registry_path();
+            let registry_path = tallow::pkg::cli::default_registry_path();
             match action {
                 CacheAction::Info => {
-                    nixe::pkg::cli::pkg_cache_info(&registry_path)?;
+                    tallow::pkg::cli::pkg_cache_info(&registry_path)?;
                 }
                 CacheAction::Prune => {
-                    nixe::pkg::cli::pkg_cache_prune(&registry_path)?;
+                    tallow::pkg::cli::pkg_cache_prune(&registry_path)?;
                 }
                 CacheAction::Clean => {
-                    nixe::pkg::cli::pkg_cache_clean(&registry_path)?;
+                    tallow::pkg::cli::pkg_cache_clean(&registry_path)?;
                 }
                 CacheAction::Verify => {
-                    nixe::pkg::cli::pkg_cache_verify(&registry_path)?;
+                    tallow::pkg::cli::pkg_cache_verify(&registry_path)?;
                 }
             }
             return Ok(());
         }
         Command::Outdated { json } => {
-            let project_dir = nixe::pkg::cli::find_project_root(&std::env::current_dir()?)?;
-            let registry_path = nixe::pkg::cli::default_registry_path();
-            nixe::pkg::cli::pkg_outdated(json, &project_dir, &registry_path)?;
+            let project_dir = tallow::pkg::cli::find_project_root(&std::env::current_dir()?)?;
+            let registry_path = tallow::pkg::cli::default_registry_path();
+            tallow::pkg::cli::pkg_outdated(json, &project_dir, &registry_path)?;
             return Ok(());
         }
         Command::SmtExport { ref file, ref output_dir, proverif } => {
             let source = std::fs::read_to_string(file).map_err(|e| {
                 anyhow::anyhow!("cannot read '{}': {e}", file.display())
             })?;
-            let (tokens, lex_errors) = nixe::lexer::tokenize(&source);
+            let (tokens, lex_errors) = tallow::lexer::tokenize(&source);
             if !lex_errors.is_empty() {
                 for err in &lex_errors {
                     let (line, col) = err.span().line_col(&source);
@@ -1468,7 +1468,7 @@ fn real_main() -> anyhow::Result<()> {
                 }
                 std::process::exit(exit_codes::IO_ERROR);
             }
-            let mut program = match nixe::parser::Parser::parse(tokens) {
+            let mut program = match tallow::parser::Parser::parse(tokens) {
                 Ok(p) => p,
                 Err(err) => {
                     let (line, col) = err.span.line_col(&source);
@@ -1527,8 +1527,8 @@ fn real_main() -> anyhow::Result<()> {
             return Ok(());
         }
         Command::Encrypt { ref input, ref output, ref password } => {
-            use nixe::interp::Value;
-            let result = nixe::stdlib::transfer::dispatch("vault_encrypt_file", vec![
+            use tallow::interp::Value;
+            let result = tallow::stdlib::transfer::dispatch("vault_encrypt_file", vec![
                 Value::String(input.display().to_string()),
                 Value::String(output.display().to_string()),
                 Value::String(password.clone()),
@@ -1541,8 +1541,8 @@ fn real_main() -> anyhow::Result<()> {
             return Ok(());
         }
         Command::Decrypt { ref input, ref output, ref password } => {
-            use nixe::interp::Value;
-            let result = nixe::stdlib::transfer::dispatch("vault_decrypt_file", vec![
+            use tallow::interp::Value;
+            let result = tallow::stdlib::transfer::dispatch("vault_decrypt_file", vec![
                 Value::String(input.display().to_string()),
                 Value::String(output.display().to_string()),
                 Value::String(password.clone()),
@@ -1555,7 +1555,7 @@ fn real_main() -> anyhow::Result<()> {
             return Ok(());
         }
         Command::Copy { ref src, ref dst } => {
-            use nixe::interp::Value;
+            use tallow::interp::Value;
             use rayon::prelude::*;
             use std::sync::atomic::{AtomicUsize, AtomicU64, Ordering};
             use std::sync::Mutex;
@@ -1687,7 +1687,7 @@ fn real_main() -> anyhow::Result<()> {
                 eprintln!("  Copied: {} files ({:.1} MB) | Skipped: {} | Time: {:.1}s", final_copied, mb, final_skipped, elapsed);
             } else {
                 // Single file copy (original behavior)
-                let result = nixe::stdlib::transfer::dispatch("fast_copy", vec![
+                let result = tallow::stdlib::transfer::dispatch("fast_copy", vec![
                     Value::String(src.display().to_string()),
                     Value::String(dst.display().to_string()),
                 ]);
@@ -1880,7 +1880,7 @@ fn real_main() -> anyhow::Result<()> {
             });
 
             if !quiet {
-                eprintln!("NixeTransfer delta-sync (parallel, {threads} threads)");
+                eprintln!("TallowTransfer delta-sync (parallel, {threads} threads)");
                 eprintln!("  Source: {}", src_path.display());
                 eprintln!("  Target: {}", dst_path.display());
                 if !exclude_patterns.is_empty() {
@@ -2371,7 +2371,7 @@ fn real_main() -> anyhow::Result<()> {
                     // Process in batches — icacls saves from src and restores to dst
                     for (src_f, dst_f) in &pairs {
                         // icacls "src" /save tmp.acl /T  then  icacls "dst" /restore tmp.acl
-                        let tmp = std::env::temp_dir().join("nixe_acl_tmp.acl");
+                        let tmp = std::env::temp_dir().join("tallow_acl_tmp.acl");
                         let save_ok = SysCommand::new("icacls")
                             .arg(src_f)
                             .arg("/save")
@@ -2406,7 +2406,7 @@ fn real_main() -> anyhow::Result<()> {
                     format!("{:.1} MB", mb_copied)
                 };
                 let mut content = format!(
-                    "NixeTransfer delta-sync log\nSource: {}\nTarget: {}\nCopied: {} files ({})\nSkipped: {} (unchanged)\nErrors: {}\nTime: {:.1}s\n\nCopied files:\n",
+                    "TallowTransfer delta-sync log\nSource: {}\nTarget: {}\nCopied: {} files ({})\nSkipped: {} (unchanged)\nErrors: {}\nTime: {:.1}s\n\nCopied files:\n",
                     src_path.display(), dst_path.display(), copied, size_str, skipped, errors, total_elapsed
                 );
                 for l in &lines { content.push_str(l); content.push('\n'); }
@@ -2522,8 +2522,8 @@ fn real_main() -> anyhow::Result<()> {
             return Ok(());
         }
         Command::EncryptDir { ref input, ref output, ref password } => {
-            use nixe::interp::Value;
-            let result = nixe::stdlib::transfer::dispatch("vault_encrypt_dir", vec![
+            use tallow::interp::Value;
+            let result = tallow::stdlib::transfer::dispatch("vault_encrypt_dir", vec![
                 Value::String(input.display().to_string()),
                 Value::String(output.display().to_string()),
                 Value::String(password.clone()),
@@ -2543,8 +2543,8 @@ fn real_main() -> anyhow::Result<()> {
             return Ok(());
         }
         Command::DecryptDir { ref input, ref output, ref password } => {
-            use nixe::interp::Value;
-            let result = nixe::stdlib::transfer::dispatch("vault_decrypt_dir", vec![
+            use tallow::interp::Value;
+            let result = tallow::stdlib::transfer::dispatch("vault_decrypt_dir", vec![
                 Value::String(input.display().to_string()),
                 Value::String(output.display().to_string()),
                 Value::String(password.clone()),
@@ -2564,9 +2564,9 @@ fn real_main() -> anyhow::Result<()> {
             return Ok(());
         }
         Command::Discover => {
-            use nixe::interp::Value;
+            use tallow::interp::Value;
             println!("discovering peers on local network...");
-            let result = nixe::stdlib::transfer::dispatch("lan_discover", vec![]);
+            let result = tallow::stdlib::transfer::dispatch("lan_discover", vec![]);
             match result {
                 Some(Ok(Value::Array(peers))) => {
                     if peers.is_empty() {
@@ -2593,7 +2593,7 @@ fn real_main() -> anyhow::Result<()> {
         }
         // ── Phase 59/60: QUIC file transfer commands ──
         Command::Send { ref files, ref text, stdin, ref to, ref relay, ref code, ref compress, ref bwlimit, ref proxy, ref signal } => {
-            use nixe::interp::Value;
+            use tallow::interp::Value;
             use indicatif::{ProgressBar, ProgressStyle};
 
             // Show proxy config if set
@@ -2609,7 +2609,7 @@ fn real_main() -> anyhow::Result<()> {
             // Handle --text mode: send text directly as bytes
             if let Some(text_content) = text {
                 let code_phrase = code.clone().unwrap_or_else(|| {
-                    match nixe::stdlib::transfer_net::dispatch("generate_code", vec![]) {
+                    match tallow::stdlib::transfer_net::dispatch("generate_code", vec![]) {
                         Some(Ok(Value::Struct { fields, .. })) =>
                             fields.iter().find(|(k,_)| k == "code").map(|(_,v)| v.to_string()).unwrap_or_default(),
                         _ => "000-error-error-error".to_string(),
@@ -2617,7 +2617,7 @@ fn real_main() -> anyhow::Result<()> {
                 });
 
                 // Show QR-style display
-                if let Some(Ok(Value::String(qr))) = nixe::stdlib::transfer_net::dispatch("generate_qr", vec![
+                if let Some(Ok(Value::String(qr))) = tallow::stdlib::transfer_net::dispatch("generate_qr", vec![
                     Value::String(code_phrase.clone()),
                 ]) {
                     println!("{}", qr);
@@ -2626,11 +2626,11 @@ fn real_main() -> anyhow::Result<()> {
                 println!("Sending text ({} bytes)", text_content.len());
                 println!("Code phrase: {}", code_phrase);
                 println!("On the other computer, run:");
-                println!("  nixe receive {}", code_phrase);
+                println!("  tallow receive {}", code_phrase);
                 println!();
 
                 let dest = to.as_deref().unwrap_or("127.0.0.1:6881");
-                let result = nixe::stdlib::transfer_net::dispatch("quic_send_bytes", vec![
+                let result = tallow::stdlib::transfer_net::dispatch("quic_send_bytes", vec![
                     Value::String(text_content.clone()),
                     Value::String(dest.to_string()),
                 ]);
@@ -2655,7 +2655,7 @@ fn real_main() -> anyhow::Result<()> {
                     .map_err(|e| anyhow::anyhow!("failed to read stdin: {}", e))?;
 
                 let code_phrase = code.clone().unwrap_or_else(|| {
-                    match nixe::stdlib::transfer_net::dispatch("generate_code", vec![]) {
+                    match tallow::stdlib::transfer_net::dispatch("generate_code", vec![]) {
                         Some(Ok(Value::Struct { fields, .. })) =>
                             fields.iter().find(|(k,_)| k == "code").map(|(_,v)| v.to_string()).unwrap_or_default(),
                         _ => "000-error-error-error".to_string(),
@@ -2667,7 +2667,7 @@ fn real_main() -> anyhow::Result<()> {
 
                 let dest = to.as_deref().unwrap_or("127.0.0.1:6881");
                 let text_data = String::from_utf8_lossy(&buffer).to_string();
-                let result = nixe::stdlib::transfer_net::dispatch("quic_send_bytes", vec![
+                let result = tallow::stdlib::transfer_net::dispatch("quic_send_bytes", vec![
                     Value::String(text_data),
                     Value::String(dest.to_string()),
                 ]);
@@ -2701,7 +2701,7 @@ fn real_main() -> anyhow::Result<()> {
                     // Single directory -- use quic_send_dir_structured (NIXD format, preserves full tree)
                     let dest = to.as_deref().unwrap_or("127.0.0.1:6881");
                     println!("Sending directory {} -> {} via QUIC (NIXD)...", file.display(), dest);
-                    let result = nixe::stdlib::transfer_net::dispatch("quic_send_dir_structured", vec![
+                    let result = tallow::stdlib::transfer_net::dispatch("quic_send_dir_structured", vec![
                         Value::String(file.display().to_string()),
                         Value::String(dest.to_string()),
                         Value::Bool(should_compress),
@@ -2727,7 +2727,7 @@ fn real_main() -> anyhow::Result<()> {
                     let dest = to.as_deref().unwrap_or("127.0.0.1:6881");
                     let file_strs: Vec<Value> = files.iter().map(|f| Value::String(f.display().to_string())).collect();
                     println!("Sending {} files -> {} via QUIC...", files.len(), dest);
-                    let result = nixe::stdlib::transfer_net::dispatch("quic_send_multi", vec![
+                    let result = tallow::stdlib::transfer_net::dispatch("quic_send_multi", vec![
                         Value::Array(file_strs),
                         Value::String(dest.to_string()),
                     ]);
@@ -2752,7 +2752,7 @@ fn real_main() -> anyhow::Result<()> {
             // Mode 1: Relay mode (--relay)
             if let Some(relay_addr) = relay {
                 let code_phrase = code.clone().unwrap_or_else(|| {
-                    match nixe::stdlib::transfer_net::dispatch("generate_code", vec![]) {
+                    match tallow::stdlib::transfer_net::dispatch("generate_code", vec![]) {
                         Some(Ok(Value::Struct { fields, .. })) =>
                             fields.iter().find(|(k,_)| k == "code").map(|(_,v)| v.as_string()).unwrap_or_default(),
                         _ => "000-error-error-error".to_string(),
@@ -2761,14 +2761,14 @@ fn real_main() -> anyhow::Result<()> {
                 println!("Sending {} ({} bytes) via relay {}", filename, size, relay_addr);
                 println!("Code phrase: {}", code_phrase);
                 println!("On the other computer, run:");
-                println!("  nixe receive --code {} --relay {}", code_phrase, relay_addr);
+                println!("  tallow receive --code {} --relay {}", code_phrase, relay_addr);
 
                 let pb = ProgressBar::new(size);
                 pb.set_style(ProgressStyle::with_template(
                     "{spinner:.green} [{elapsed_precise}] [{wide_bar:.cyan/blue}] {bytes}/{total_bytes} ({bytes_per_sec}, {eta})"
                 ).unwrap().progress_chars("#>-"));
 
-                let result = nixe::stdlib::transfer_net::dispatch("relay_send", vec![
+                let result = tallow::stdlib::transfer_net::dispatch("relay_send", vec![
                     Value::String(file.display().to_string()),
                     Value::String(relay_addr.clone()),
                     Value::String(code_phrase.clone()),
@@ -2791,14 +2791,14 @@ fn real_main() -> anyhow::Result<()> {
             // Mode 2: Code phrase mode (no --to, generates code phrase and listens on derived port)
             if to.is_none() {
                 let code_phrase = code.clone().unwrap_or_else(|| {
-                    match nixe::stdlib::transfer_net::dispatch("generate_code", vec![]) {
+                    match tallow::stdlib::transfer_net::dispatch("generate_code", vec![]) {
                         Some(Ok(Value::Struct { fields, .. })) =>
                             fields.iter().find(|(k,_)| k == "code").map(|(_,v)| v.as_string()).unwrap_or_default(),
                         _ => "000-error-error-error".to_string(),
                     }
                 });
                 // Derive port from code phrase
-                let port_result = nixe::stdlib::transfer_net::dispatch("code_to_port", vec![
+                let port_result = tallow::stdlib::transfer_net::dispatch("code_to_port", vec![
                     Value::String(code_phrase.clone()),
                 ]);
                 let port: u16 = match port_result {
@@ -2809,7 +2809,7 @@ fn real_main() -> anyhow::Result<()> {
                 };
 
                 // Show QR-style display
-                if let Some(Ok(Value::String(qr))) = nixe::stdlib::transfer_net::dispatch("generate_qr", vec![
+                if let Some(Ok(Value::String(qr))) = tallow::stdlib::transfer_net::dispatch("generate_qr", vec![
                     Value::String(code_phrase.clone()),
                 ]) {
                     println!("{}", qr);
@@ -2819,9 +2819,9 @@ fn real_main() -> anyhow::Result<()> {
                 println!("Code phrase: {}", code_phrase);
                 println!("On the other computer, run:");
                 if let Some(sig_addr) = signal {
-                    println!("  nixe receive {} --signal {}", code_phrase, sig_addr);
+                    println!("  tallow receive {} --signal {}", code_phrase, sig_addr);
                 } else {
-                    println!("  nixe receive {}", code_phrase);
+                    println!("  tallow receive {}", code_phrase);
                 }
                 println!();
 
@@ -2862,7 +2862,7 @@ fn real_main() -> anyhow::Result<()> {
                     "{spinner:.green} [{elapsed_precise}] [{wide_bar:.cyan/blue}] {bytes}/{total_bytes} ({bytes_per_sec}, {eta})"
                 ).unwrap().progress_chars("#>-"));
 
-                let result = nixe::stdlib::transfer_net::dispatch("quic_send_file", vec![
+                let result = tallow::stdlib::transfer_net::dispatch("quic_send_file", vec![
                     Value::String(file.display().to_string()),
                     Value::String(format!("127.0.0.1:{}", port)),
                 ]);
@@ -2892,7 +2892,7 @@ fn real_main() -> anyhow::Result<()> {
                 "{spinner:.green} [{elapsed_precise}] [{wide_bar:.cyan/blue}] {bytes}/{total_bytes} ({bytes_per_sec}, {eta})"
             ).unwrap().progress_chars("#>-"));
 
-            let result = nixe::stdlib::transfer_net::dispatch("quic_send_file", vec![
+            let result = tallow::stdlib::transfer_net::dispatch("quic_send_file", vec![
                 Value::String(file.display().to_string()),
                 Value::String(dest.clone()),
             ]);
@@ -2913,7 +2913,7 @@ fn real_main() -> anyhow::Result<()> {
             return Ok(());
         }
         Command::Receive { ref code_positional, ref listen, ref output, timeout, ref code, ref relay, stdout, overwrite, yes, ref proxy, ref signal } => {
-            use nixe::interp::Value;
+            use tallow::interp::Value;
             use indicatif::{ProgressBar, ProgressStyle};
 
             // Resolve code: --code flag takes priority, then positional arg
@@ -2944,7 +2944,7 @@ fn real_main() -> anyhow::Result<()> {
                 ).unwrap());
                 pb.enable_steady_tick(std::time::Duration::from_millis(100));
 
-                let result = nixe::stdlib::transfer_net::dispatch("relay_receive", vec![
+                let result = tallow::stdlib::transfer_net::dispatch("relay_receive", vec![
                     Value::String(code_phrase.clone()),
                     Value::String(output.display().to_string()),
                     Value::String(relay_addr.clone()),
@@ -2988,7 +2988,7 @@ fn real_main() -> anyhow::Result<()> {
                                 "{spinner:.green} [{elapsed_precise}] Receiving..."
                             ).unwrap());
                             pb.enable_steady_tick(std::time::Duration::from_millis(100));
-                            let result = nixe::stdlib::transfer_net::dispatch("quic_receive_file", vec![
+                            let result = tallow::stdlib::transfer_net::dispatch("quic_receive_file", vec![
                                 Value::String(format!("0.0.0.0:0")),
                                 Value::String(output.display().to_string()),
                                 Value::Int(timeout as i128),
@@ -3022,7 +3022,7 @@ fn real_main() -> anyhow::Result<()> {
 
             // Mode 2: Code phrase mode (--code or positional code, derives port from code)
             let actual_listen = if let Some(code_phrase) = &effective_code {
-                let port_result = nixe::stdlib::transfer_net::dispatch("code_to_port", vec![
+                let port_result = tallow::stdlib::transfer_net::dispatch("code_to_port", vec![
                     Value::String(code_phrase.clone()),
                 ]);
                 let port: u16 = match port_result {
@@ -3047,7 +3047,7 @@ fn real_main() -> anyhow::Result<()> {
             ).unwrap());
             pb.enable_steady_tick(std::time::Duration::from_millis(100));
 
-            let result = nixe::stdlib::transfer_net::dispatch("quic_receive_file", vec![
+            let result = tallow::stdlib::transfer_net::dispatch("quic_receive_file", vec![
                 Value::String(actual_listen),
                 Value::String(output.display().to_string()),
                 Value::Int(timeout as i128),
@@ -3070,13 +3070,13 @@ fn real_main() -> anyhow::Result<()> {
             return Ok(());
         }
         Command::Pack { ref dir, ref output, no_compress } => {
-            use nixe::interp::Value;
+            use tallow::interp::Value;
             if !dir.is_dir() {
                 eprintln!("error: '{}' is not a directory", dir.display());
                 std::process::exit(exit_codes::IO_ERROR);
             }
             println!("Packing {} -> {} (compress: {})...", dir.display(), output.display(), !no_compress);
-            let result = nixe::stdlib::transfer_net::dispatch("pack_directory", vec![
+            let result = tallow::stdlib::transfer_net::dispatch("pack_directory", vec![
                 Value::String(dir.display().to_string()),
                 Value::String(output.display().to_string()),
                 Value::Bool(!no_compress),
@@ -3099,13 +3099,13 @@ fn real_main() -> anyhow::Result<()> {
             return Ok(());
         }
         Command::Unpack { ref archive, ref output } => {
-            use nixe::interp::Value;
+            use tallow::interp::Value;
             if !archive.is_file() {
                 eprintln!("error: '{}' is not a file", archive.display());
                 std::process::exit(exit_codes::IO_ERROR);
             }
             println!("Unpacking {} -> {}...", archive.display(), output.display());
-            let result = nixe::stdlib::transfer_net::dispatch("unpack_directory", vec![
+            let result = tallow::stdlib::transfer_net::dispatch("unpack_directory", vec![
                 Value::String(archive.display().to_string()),
                 Value::String(output.display().to_string()),
             ]);
@@ -3128,9 +3128,9 @@ fn real_main() -> anyhow::Result<()> {
             return Ok(());
         }
         Command::Relay { port } => {
-            use nixe::interp::Value;
-            println!("Starting NixeTransfer relay on port {}...", port);
-            let result = nixe::stdlib::transfer_net::dispatch("relay_start", vec![
+            use tallow::interp::Value;
+            println!("Starting TallowTransfer relay on port {}...", port);
+            let result = tallow::stdlib::transfer_net::dispatch("relay_start", vec![
                 Value::Int(port as i128),
             ]);
             match result {
@@ -3150,13 +3150,13 @@ fn real_main() -> anyhow::Result<()> {
         }
         // ── Phase 61: Watch command ──
         Command::Watch { ref dir, interval, ref to } => {
-            use nixe::interp::Value;
+            use tallow::interp::Value;
             println!("Watching {} for changes (interval: {}ms)...", dir.display(), interval);
             if let Some(dest) = to {
                 println!("  sync destination: {}", dest);
             }
 
-            let session = nixe::stdlib::transfer_net::dispatch("watch_start", vec![
+            let session = tallow::stdlib::transfer_net::dispatch("watch_start", vec![
                 Value::String(dir.display().to_string()),
                 Value::Int(interval as i128),
             ]);
@@ -3172,7 +3172,7 @@ fn real_main() -> anyhow::Result<()> {
                     let mut current_session = val.clone();
                     loop {
                         std::thread::sleep(std::time::Duration::from_millis(interval));
-                        let check = nixe::stdlib::transfer_net::dispatch("watch_check", vec![
+                        let check = tallow::stdlib::transfer_net::dispatch("watch_check", vec![
                             current_session.clone(),
                         ]);
                         match check {
@@ -3216,16 +3216,16 @@ fn real_main() -> anyhow::Result<()> {
         }
         // ── Phase 62: Audit transfers, validate file, retention ──
         Command::AuditTransfers { ref format, ref save } => {
-            use nixe::interp::Value;
+            use tallow::interp::Value;
             if format == "json" {
-                let result = nixe::stdlib::transfer::dispatch("audit_export", vec![]);
+                let result = tallow::stdlib::transfer::dispatch("audit_export", vec![]);
                 match result {
                     Some(Ok(v)) => println!("{}", v.as_string()),
                     Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
                     _ => { eprintln!("error: audit_export failed"); std::process::exit(exit_codes::IO_ERROR); }
                 }
             } else {
-                let result = nixe::stdlib::transfer::dispatch("audit_verify", vec![]);
+                let result = tallow::stdlib::transfer::dispatch("audit_verify", vec![]);
                 match result {
                     Some(Ok(Value::Struct { ref fields, .. })) => {
                         let entries = fields.iter().find(|(k,_)| k == "entries").map(|(_,v)| v.as_string()).unwrap_or_default();
@@ -3241,7 +3241,7 @@ fn real_main() -> anyhow::Result<()> {
                 }
             }
             if let Some(path) = &save {
-                let result = nixe::stdlib::transfer::dispatch("audit_save", vec![Value::String(path.display().to_string())]);
+                let result = tallow::stdlib::transfer::dispatch("audit_save", vec![Value::String(path.display().to_string())]);
                 match result {
                     Some(Ok(_)) => println!("Audit log saved to: {}", path.display()),
                     Some(Err(e)) => eprintln!("warning: save failed: {e}"),
@@ -3251,8 +3251,8 @@ fn real_main() -> anyhow::Result<()> {
             return Ok(());
         }
         Command::ValidateFile { ref file } => {
-            use nixe::interp::Value;
-            let result = nixe::stdlib::transfer::dispatch("validate_file_type", vec![Value::String(file.display().to_string())]);
+            use tallow::interp::Value;
+            let result = tallow::stdlib::transfer::dispatch("validate_file_type", vec![Value::String(file.display().to_string())]);
             match result {
                 Some(Ok(Value::Struct { ref fields, .. })) => {
                     let detected = fields.iter().find(|(k,_)| k == "detected_type").map(|(_,v)| v.as_string()).unwrap_or_default();
@@ -3282,10 +3282,10 @@ fn real_main() -> anyhow::Result<()> {
             return Ok(());
         }
         Command::Retain { ref dir, days, dry_run } => {
-            use nixe::interp::Value;
+            use tallow::interp::Value;
             let label = if dry_run { "DRY RUN: " } else { "" };
             println!("{label}Applying {days}-day retention to: {}", dir.display());
-            let result = nixe::stdlib::transfer::dispatch("retention_apply", vec![
+            let result = tallow::stdlib::transfer::dispatch("retention_apply", vec![
                 Value::String(dir.display().to_string()),
                 Value::Int(days as i128),
                 Value::Bool(dry_run),
@@ -3306,14 +3306,14 @@ fn real_main() -> anyhow::Result<()> {
         }
         // ── Phase 63: Encrypted Chat commands ──
         Command::Chat { ref name, ref code, ref proxy } => {
-            use nixe::interp::Value;
+            use tallow::interp::Value;
 
             if let Some(proxy_url) = proxy {
                 println!("Proxy: {}", proxy_url);
             }
 
             let code_phrase = code.clone().unwrap_or_else(|| {
-                match nixe::stdlib::transfer_net::dispatch("generate_code", vec![]) {
+                match tallow::stdlib::transfer_net::dispatch("generate_code", vec![]) {
                     Some(Ok(Value::Struct { fields, .. })) =>
                         fields.iter().find(|(k,_)| k == "code").map(|(_,v)| v.as_string()).unwrap_or_default(),
                     _ => "000-error-error-error".to_string(),
@@ -3321,14 +3321,14 @@ fn real_main() -> anyhow::Result<()> {
             });
 
             // Show QR-style display
-            if let Some(Ok(Value::String(qr))) = nixe::stdlib::transfer_net::dispatch("generate_qr", vec![
+            if let Some(Ok(Value::String(qr))) = tallow::stdlib::transfer_net::dispatch("generate_qr", vec![
                 Value::String(code_phrase.clone()),
             ]) {
                 println!("{}", qr);
             }
 
             // Create chat session
-            let session_result = nixe::stdlib::transfer_net::dispatch("chat_create", vec![
+            let session_result = tallow::stdlib::transfer_net::dispatch("chat_create", vec![
                 Value::String(name.clone()),
                 Value::String(code_phrase.clone()),
             ]);
@@ -3350,7 +3350,7 @@ fn real_main() -> anyhow::Result<()> {
                     println!("  Encryption: {}", algo);
                     println!();
                     println!("Share this code with your chat partner.");
-                    println!("They join with: nixe chat --name <their-name> --code {}", code_phrase);
+                    println!("They join with: tallow chat --name <their-name> --code {}", code_phrase);
                     println!();
                     println!("Chat session ready. (Chat transport via QUIC -- coming soon)");
                 }
@@ -3360,9 +3360,9 @@ fn real_main() -> anyhow::Result<()> {
             return Ok(());
         }
         Command::SpeedTest => {
-            use nixe::interp::Value;
-            println!("Running NixeTransfer speed test (10MB)...\n");
-            let result = nixe::stdlib::transfer_net::dispatch("speed_test", vec![]);
+            use tallow::interp::Value;
+            println!("Running TallowTransfer speed test (10MB)...\n");
+            let result = tallow::stdlib::transfer_net::dispatch("speed_test", vec![]);
             if let Some(Ok(Value::Struct { fields, .. })) = result {
                 for (k, v) in &fields {
                     match v {
@@ -3378,10 +3378,10 @@ fn real_main() -> anyhow::Result<()> {
             return Ok(());
         }
         Command::GroupChatCmd { ref name, ref user, ref code } => {
-            use nixe::interp::Value;
+            use tallow::interp::Value;
 
             let code_phrase = code.clone().unwrap_or_else(|| {
-                match nixe::stdlib::transfer_net::dispatch("generate_code", vec![]) {
+                match tallow::stdlib::transfer_net::dispatch("generate_code", vec![]) {
                     Some(Ok(Value::Struct { fields, .. })) =>
                         fields.iter().find(|(k,_)| k == "code").map(|(_,v)| v.as_string()).unwrap_or_default(),
                     _ => "000-error-error-error".to_string(),
@@ -3389,13 +3389,13 @@ fn real_main() -> anyhow::Result<()> {
             });
 
             // Show QR-style display
-            if let Some(Ok(Value::String(qr))) = nixe::stdlib::transfer_net::dispatch("generate_qr", vec![
+            if let Some(Ok(Value::String(qr))) = tallow::stdlib::transfer_net::dispatch("generate_qr", vec![
                 Value::String(code_phrase.clone()),
             ]) {
                 println!("{}", qr);
             }
 
-            let result = nixe::stdlib::transfer_net::dispatch("group_chat_create", vec![
+            let result = tallow::stdlib::transfer_net::dispatch("group_chat_create", vec![
                 Value::String(name.clone()),
                 Value::String(user.clone()),
                 Value::String(code_phrase.clone()),
@@ -3417,7 +3417,7 @@ fn real_main() -> anyhow::Result<()> {
                     println!("  Encryption: AES-256-GCM");
                     println!("  Max:        50 members");
                     println!();
-                    println!("Members join with: nixe chat --name <name> --code {}", code_phrase);
+                    println!("Members join with: tallow chat --name <name> --code {}", code_phrase);
                     println!();
                     println!("Group chat ready. (Transport via QUIC -- coming soon)");
                 }
@@ -3427,10 +3427,10 @@ fn real_main() -> anyhow::Result<()> {
             return Ok(());
         }
         Command::SendText { ref text, ref to, ref code } => {
-            use nixe::interp::Value;
+            use tallow::interp::Value;
 
             let code_phrase = code.clone().unwrap_or_else(|| {
-                match nixe::stdlib::transfer_net::dispatch("generate_code", vec![]) {
+                match tallow::stdlib::transfer_net::dispatch("generate_code", vec![]) {
                     Some(Ok(Value::Struct { fields, .. })) =>
                         fields.iter().find(|(k,_)| k == "code").map(|(_,v)| v.as_string()).unwrap_or_default(),
                     _ => "000-error-error-error".to_string(),
@@ -3438,14 +3438,14 @@ fn real_main() -> anyhow::Result<()> {
             });
 
             // Show QR-style display
-            if let Some(Ok(Value::String(qr))) = nixe::stdlib::transfer_net::dispatch("generate_qr", vec![
+            if let Some(Ok(Value::String(qr))) = tallow::stdlib::transfer_net::dispatch("generate_qr", vec![
                 Value::String(code_phrase.clone()),
             ]) {
                 println!("{}", qr);
             }
 
             // Create text transfer manifest
-            let result = nixe::stdlib::transfer_net::dispatch("send_text", vec![
+            let result = tallow::stdlib::transfer_net::dispatch("send_text", vec![
                 Value::String(text.clone()),
             ]);
 
@@ -3463,7 +3463,7 @@ fn real_main() -> anyhow::Result<()> {
                     // Actually send via QUIC if --to is provided
                     let dest = to.as_deref().unwrap_or("127.0.0.1:6881");
                     println!("Sending text to {}...", dest);
-                    let send_result = nixe::stdlib::transfer_net::dispatch("quic_send_bytes", vec![
+                    let send_result = tallow::stdlib::transfer_net::dispatch("quic_send_bytes", vec![
                         Value::String(text.clone()),
                         Value::String(dest.to_string()),
                     ]);
@@ -3477,7 +3477,7 @@ fn real_main() -> anyhow::Result<()> {
                     }
                     println!();
                     println!("On the other computer, run:");
-                    println!("  nixe receive {}", code_phrase);
+                    println!("  tallow receive {}", code_phrase);
                 }
                 Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
                 _ => { eprintln!("error: send_text dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
@@ -3485,7 +3485,7 @@ fn real_main() -> anyhow::Result<()> {
             return Ok(());
         }
         Command::Share { ref path, port, ref password, max_downloads } => {
-            use nixe::interp::Value;
+            use tallow::interp::Value;
 
             let is_dir = path.is_dir();
             let mut share_args = vec![
@@ -3503,7 +3503,7 @@ fn real_main() -> anyhow::Result<()> {
             }
 
             let dispatch_fn = if is_dir { "share_dir_by_link" } else { "share_by_link" };
-            let result = nixe::stdlib::transfer_net::dispatch(dispatch_fn, share_args);
+            let result = tallow::stdlib::transfer_net::dispatch(dispatch_fn, share_args);
 
             match result {
                 Some(Ok(Value::Struct { fields, .. })) => {
@@ -3513,7 +3513,7 @@ fn real_main() -> anyhow::Result<()> {
                     let hash = fields.iter().find(|(k,_)| k == "hash").map(|(_,v)| v.as_string()).unwrap_or_default();
 
                     println!();
-                    println!("  NIXE SHARE");
+                    println!("  TALLOW SHARE");
                     println!("  ----------");
                     println!("  File: {}", fname);
                     if size > 0 { println!("  Size: {}", format_file_size(size as u64)); }
@@ -3540,9 +3540,9 @@ fn real_main() -> anyhow::Result<()> {
             }
         }
         Command::LiveView { port, refresh } => {
-            use nixe::interp::Value;
+            use tallow::interp::Value;
 
-            let result = nixe::stdlib::transfer_net::dispatch("browser_live_share", vec![
+            let result = tallow::stdlib::transfer_net::dispatch("browser_live_share", vec![
                 Value::Int(port as i128),
                 Value::Int(refresh as i128),
             ]);
@@ -3551,7 +3551,7 @@ fn real_main() -> anyhow::Result<()> {
                     let url = fields.iter().find(|(k,_)| k == "url").map(|(_,v)| v.as_string()).unwrap_or_default();
 
                     println!();
-                    println!("  NIXE LIVE BROWSER VIEW");
+                    println!("  TALLOW LIVE BROWSER VIEW");
                     println!("  ----------------------");
                     println!("  Viewer URL: {}", url);
                     println!();
@@ -3572,7 +3572,7 @@ fn real_main() -> anyhow::Result<()> {
         Command::Browser { ref action } => {
             match action {
                 BrowserAction::Install { full } => {
-                    match nixe::browser::download::install_browser(*full) {
+                    match tallow::browser::download::install_browser(*full) {
                         Ok(path) => {
                             eprintln!("Browser installed: {}", path.display());
                         }
@@ -3583,10 +3583,10 @@ fn real_main() -> anyhow::Result<()> {
                     }
                 }
                 BrowserAction::List => {
-                    match nixe::browser::download::list_installed() {
+                    match tallow::browser::download::list_installed() {
                         Ok(versions) => {
                             if versions.is_empty() {
-                                eprintln!("No browsers installed. Run `nixe browser install` to get started.");
+                                eprintln!("No browsers installed. Run `tallow browser install` to get started.");
                             } else {
                                 eprintln!("Installed browsers:");
                                 for v in &versions {
@@ -3604,7 +3604,7 @@ fn real_main() -> anyhow::Result<()> {
                     }
                 }
                 BrowserAction::Remove { version } => {
-                    match nixe::browser::download::remove_version(version) {
+                    match tallow::browser::download::remove_version(version) {
                         Ok(()) => {
                             eprintln!("Removed Chrome {version}");
                         }
@@ -3615,38 +3615,38 @@ fn real_main() -> anyhow::Result<()> {
                     }
                 }
                 BrowserAction::Path => {
-                    match nixe::browser::download::find_installed_chrome() {
+                    match tallow::browser::download::find_installed_chrome() {
                         Some(path) => {
                             println!("{}", path.display());
                         }
                         None => {
                             eprintln!(
-                                "No Chrome binary found. Run `nixe browser install` first."
+                                "No Chrome binary found. Run `tallow browser install` first."
                             );
                             std::process::exit(exit_codes::IO_ERROR);
                         }
                     }
                 }
                 BrowserAction::Pool => {
-                    println!("nixe browser pool");
-                    println!("  Status: not running (start with `nixe browser daemon`)");
-                    println!("  Max instances: 4 (configurable in nixe.toml [browser] section)");
+                    println!("tallow browser pool");
+                    println!("  Status: not running (start with `tallow browser daemon`)");
+                    println!("  Max instances: 4 (configurable in tallow.toml [browser] section)");
                     println!("  Tabs per instance: 50");
                     println!("  Transport: pipe (recommended) or websocket");
                 }
                 BrowserAction::Devices { category } => {
                     let devices = match category {
-                        Some(cat) => nixe::browser::devices::list_devices_by_category(cat),
-                        None => nixe::browser::devices::list_devices(),
+                        Some(cat) => tallow::browser::devices::list_devices_by_category(cat),
+                        None => tallow::browser::devices::list_devices(),
                     };
-                    let total = nixe::browser::devices::device_count();
+                    let total = tallow::browser::devices::device_count();
                     if let Some(cat) = category {
                         eprintln!("Device profiles (category: {}) — {} of {} total:", cat, devices.len(), total);
                     } else {
                         eprintln!("All device profiles ({} total):", total);
                     }
                     for name in &devices {
-                        if let Some(d) = nixe::browser::devices::get_device(name) {
+                        if let Some(d) = tallow::browser::devices::get_device(name) {
                             eprintln!(
                                 "  {:<35} {:>5}x{:<5} {:.2}x  {}  {}",
                                 d.name,
@@ -3676,9 +3676,9 @@ fn real_main() -> anyhow::Result<()> {
         }
         // ── Enterprise package manager features ─────────────────────────────
         Command::Licenses { json, prod, check } => {
-            let project_dir = nixe::pkg::cli::find_project_root(&std::env::current_dir()?)?;
-            let registry_path = nixe::pkg::cli::default_registry_path();
-            let code = nixe::pkg::enterprise::pkg_licenses(
+            let project_dir = tallow::pkg::cli::find_project_root(&std::env::current_dir()?)?;
+            let registry_path = tallow::pkg::cli::default_registry_path();
+            let code = tallow::pkg::enterprise::pkg_licenses(
                 &project_dir,
                 &registry_path,
                 json,
@@ -3691,30 +3691,30 @@ fn real_main() -> anyhow::Result<()> {
             return Ok(());
         }
         Command::Vendor { ref output } => {
-            let project_dir = nixe::pkg::cli::find_project_root(&std::env::current_dir()?)?;
-            let registry_path = nixe::pkg::cli::default_registry_path();
-            nixe::pkg::enterprise::pkg_vendor(&project_dir, &registry_path, output)?;
+            let project_dir = tallow::pkg::cli::find_project_root(&std::env::current_dir()?)?;
+            let registry_path = tallow::pkg::cli::default_registry_path();
+            tallow::pkg::enterprise::pkg_vendor(&project_dir, &registry_path, output)?;
             return Ok(());
         }
         Command::Workspace { ref action } => {
             let cwd = std::env::current_dir()?;
             match action {
                 WorkspaceAction::List => {
-                    let ws_root = nixe::pkg::cli::find_workspace_root(&cwd)
+                    let ws_root = tallow::pkg::cli::find_workspace_root(&cwd)
                         .ok_or_else(|| anyhow::anyhow!(
-                            "not inside a workspace (no nixe.toml with [workspace] found)"
+                            "not inside a workspace (no tallow.toml with [workspace] found)"
                         ))?;
-                    nixe::pkg::enterprise::workspace_list(&ws_root)?;
+                    tallow::pkg::enterprise::workspace_list(&ws_root)?;
                 }
                 WorkspaceAction::Root => {
-                    nixe::pkg::enterprise::workspace_root(&cwd)?;
+                    tallow::pkg::enterprise::workspace_root(&cwd)?;
                 }
                 WorkspaceAction::Run { member, args } => {
-                    let ws_root = nixe::pkg::cli::find_workspace_root(&cwd)
+                    let ws_root = tallow::pkg::cli::find_workspace_root(&cwd)
                         .ok_or_else(|| anyhow::anyhow!(
-                            "not inside a workspace (no nixe.toml with [workspace] found)"
+                            "not inside a workspace (no tallow.toml with [workspace] found)"
                         ))?;
-                    nixe::pkg::enterprise::workspace_run(&ws_root, member, args)?;
+                    tallow::pkg::enterprise::workspace_run(&ws_root, member, args)?;
                 }
             }
             return Ok(());
@@ -3754,8 +3754,8 @@ fn real_main() -> anyhow::Result<()> {
                         }
                     }
                 }
-                let registry_path = nixe::pkg::cli::default_registry_path();
-                match nixe::pkg::script_runner::prepare_script(file, &registry_path) {
+                let registry_path = tallow::pkg::cli::default_registry_path();
+                match tallow::pkg::script_runner::prepare_script(file, &registry_path) {
                     Ok(path) => {
                         script_file = Some(path);
                         script_file.as_ref().unwrap()
@@ -3777,7 +3777,7 @@ fn real_main() -> anyhow::Result<()> {
             let filename = file.display().to_string();
 
             // ── Phase 1: Lex ─────────────────────────────────────────
-            let (tokens, lex_errors) = nixe::lexer::tokenize(&source);
+            let (tokens, lex_errors) = tallow::lexer::tokenize(&source);
             if !lex_errors.is_empty() {
                 for err in &lex_errors {
                     let (line, col) = err.span().line_col(&source);
@@ -3787,7 +3787,7 @@ fn real_main() -> anyhow::Result<()> {
             }
 
             // ── Phase 2: Parse (with error recovery — report ALL errors) ─
-            let (program, parse_errors) = nixe::parser::Parser::parse_recovering(tokens);
+            let (program, parse_errors) = tallow::parser::Parser::parse_recovering(tokens);
             if !parse_errors.is_empty() {
                 for err in &parse_errors {
                     let (line, col) = err.span.line_col(&source);
@@ -3819,9 +3819,9 @@ fn real_main() -> anyhow::Result<()> {
             let toml_content = file
                 .parent()
                 .map(|dir| {
-                    // Try nixe.toml in same directory, then parent directory
-                    let same_dir = dir.join("nixe.toml");
-                    let parent_dir = dir.parent().map(|p| p.join("nixe.toml"));
+                    // Try tallow.toml in same directory, then parent directory
+                    let same_dir = dir.join("tallow.toml");
+                    let parent_dir = dir.parent().map(|p| p.join("tallow.toml"));
                     if same_dir.exists() {
                         std::fs::read_to_string(&same_dir).ok()
                     } else if let Some(ref p) = parent_dir {
@@ -3909,7 +3909,7 @@ fn real_main() -> anyhow::Result<()> {
             let otel_diags = OtelPass::new(&program).check();
 
             // ── Collect all diagnostics ──────────────────────────────
-            let mut all_diags = nixe::error::Diagnostics::new();
+            let mut all_diags = tallow::error::Diagnostics::new();
             for d in typeck_diags.items {
                 all_diags.push(d);
             }
@@ -4007,10 +4007,10 @@ fn real_main() -> anyhow::Result<()> {
             match &cli.command {
                 Command::Audit { format, jurisdiction, cra, nis2, dora, ai_act, supply_chain, sast, detection_coverage, cloud, deps, .. } => {
                     if *deps {
-                        let project_dir = nixe::pkg::cli::find_project_root(
+                        let project_dir = tallow::pkg::cli::find_project_root(
                             &std::path::Path::new(file).parent().unwrap_or(std::path::Path::new("."))
                         ).unwrap_or_else(|_| std::env::current_dir().unwrap_or_default());
-                        nixe::pkg::enterprise::pkg_audit_deps(&project_dir, format == "json")
+                        tallow::pkg::enterprise::pkg_audit_deps(&project_dir, format == "json")
                             .unwrap_or_else(|e| eprintln!("audit --deps error: {e}"));
                     } else if *cloud {
                         run_cloud_audit(&program, &filename, format, errors, warnings);
@@ -4083,8 +4083,8 @@ fn real_main() -> anyhow::Result<()> {
                             serde_json::json!({
                                 "code": d.code,
                                 "severity": match d.severity {
-                                    nixe::error::Severity::Error => "error",
-                                    nixe::error::Severity::Warning => "warning",
+                                    tallow::error::Severity::Error => "error",
+                                    tallow::error::Severity::Warning => "warning",
                                 },
                                 "message": d.msg,
                                 "file": filename,
@@ -4124,8 +4124,8 @@ fn real_main() -> anyhow::Result<()> {
                             serde_json::json!({
                                 "code": d.code,
                                 "severity": match d.severity {
-                                    nixe::error::Severity::Error => "error",
-                                    nixe::error::Severity::Warning => "warning",
+                                    tallow::error::Severity::Error => "error",
+                                    tallow::error::Severity::Warning => "warning",
                                 },
                                 "message": d.msg,
                                 "file": filename,
@@ -4152,14 +4152,14 @@ fn real_main() -> anyhow::Result<()> {
 
                     // Resolve target configuration
                     let target_config = match &target {
-                        Some(t) => match nixe::codegen::TargetConfig::from_target_str(t) {
+                        Some(t) => match tallow::codegen::TargetConfig::from_target_str(t) {
                             Ok(tc) => tc,
                             Err(e) => {
                                 eprintln!("error: {e}");
                                 std::process::exit(exit_codes::COMPILE_ERROR);
                             }
                         },
-                        None => nixe::codegen::TargetConfig::host(),
+                        None => tallow::codegen::TargetConfig::host(),
                     };
 
                     // Determine output path based on target
@@ -4198,8 +4198,8 @@ fn real_main() -> anyhow::Result<()> {
                 Command::Run { program_args, target, contracts, .. } => {
                     // Warn about cross-compilation when using --target with run
                     if let Some(t) = &target {
-                        let host = nixe::codegen::TargetConfig::host();
-                        if let Ok(tc) = nixe::codegen::TargetConfig::from_target_str(t) {
+                        let host = tallow::codegen::TargetConfig::host();
+                        if let Ok(tc) = tallow::codegen::TargetConfig::from_target_str(t) {
                             if tc.triple != host.triple {
                                 eprintln!("warning: Cross-compiled binary for {} may not run on this host", tc.triple);
                             }
@@ -4212,7 +4212,7 @@ fn real_main() -> anyhow::Result<()> {
                         std::process::exit(exit_codes::COMPILE_ERROR);
                     }
                     // Auto-install missing dependencies before execution
-                    if let Err(e) = nixe::pkg::cli::auto_install_if_needed(file) {
+                    if let Err(e) = tallow::pkg::cli::auto_install_if_needed(file) {
                         eprintln!("warning: auto-install failed: {e}");
                         // Don't exit -- let the program try to run anyway
                     }
@@ -4222,7 +4222,7 @@ fn real_main() -> anyhow::Result<()> {
                         let flag = Arc::clone(&shutdown_flag);
                         ctrlc::set_handler(move || {
                             flag.store(true, std::sync::atomic::Ordering::SeqCst);
-                            eprintln!("\n[nixe] Shutdown signal received...");
+                            eprintln!("\n[tallow] Shutdown signal received...");
                         })
                         .unwrap_or_else(|e| {
                             eprintln!("Warning: could not set Ctrl-C handler: {e}");
@@ -4273,7 +4273,7 @@ fn real_main() -> anyhow::Result<()> {
 /// Recognises the block:
 /// ```text
 /// // /// script
-/// // requires = ["nixe-html ^0.3", "nixe-db ^0.2"]
+/// // requires = ["tallow-html ^0.3", "tallow-db ^0.2"]
 /// // ///
 /// ```
 ///
@@ -4324,49 +4324,49 @@ fn parse_inline_deps(source: &str) -> Vec<(String, String)> {
 
 // ── Phantom Dependency Detection ──────────────────────────────────────────────
 
-/// All stdlib module prefixes built into the Nixe runtime.
+/// All stdlib module prefixes built into the Tallow runtime.
 /// Imports matching any of these are NOT phantom dependencies.
 const STDLIB_MODULES: &[&str] = &[
-    "nixe.http",
-    "nixe.html",
-    "nixe.crypto",
-    "nixe.net",
-    "nixe.fs",
-    "nixe.db",
-    "nixe.json",
-    "nixe.legal",
-    "nixe.agent",
-    "nixe.time",
-    "nixe.log",
-    "nixe.env",
-    "nixe.process",
-    "nixe.sync",
-    "nixe.test",
-    "nixe.fmt",
-    "nixe.math",
-    "nixe.rand",
-    "nixe.regex",
-    "nixe.url",
-    "nixe.cli",
-    "nixe.config",
-    "nixe.compress",
-    "nixe.mime",
+    "tallow.http",
+    "tallow.html",
+    "tallow.crypto",
+    "tallow.net",
+    "tallow.fs",
+    "tallow.db",
+    "tallow.json",
+    "tallow.legal",
+    "tallow.agent",
+    "tallow.time",
+    "tallow.log",
+    "tallow.env",
+    "tallow.process",
+    "tallow.sync",
+    "tallow.test",
+    "tallow.fmt",
+    "tallow.math",
+    "tallow.rand",
+    "tallow.regex",
+    "tallow.url",
+    "tallow.cli",
+    "tallow.config",
+    "tallow.compress",
+    "tallow.mime",
 ];
 
 /// Scan all `.nx` files under `src/` for `import` statements, then cross-check
-/// them against the declared dependencies in `nixe.toml`. Report (and
+/// them against the declared dependencies in `tallow.toml`. Report (and
 /// optionally fix) any imports that are neither stdlib nor declared.
 fn run_check_deps(fix: bool) -> anyhow::Result<()> {
     let cwd = std::env::current_dir()?;
-    let project_root = nixe::pkg::cli::find_project_root(&cwd)
-        .map_err(|_| anyhow::anyhow!("could not find nixe.toml in current directory or any parent"))?;
+    let project_root = tallow::pkg::cli::find_project_root(&cwd)
+        .map_err(|_| anyhow::anyhow!("could not find tallow.toml in current directory or any parent"))?;
 
-    let toml_path = project_root.join("nixe.toml");
+    let toml_path = project_root.join("tallow.toml");
     let toml_content = std::fs::read_to_string(&toml_path)
         .map_err(|e| anyhow::anyhow!("cannot read {}: {e}", toml_path.display()))?;
 
-    let manifest = nixe::pkg::manifest::parse_manifest(&toml_content)
-        .map_err(|e| anyhow::anyhow!("cannot parse nixe.toml: {e}"))?;
+    let manifest = tallow::pkg::manifest::parse_manifest(&toml_content)
+        .map_err(|e| anyhow::anyhow!("cannot parse tallow.toml: {e}"))?;
 
     let declared: std::collections::HashSet<String> =
         manifest.dependencies.keys().cloned().collect();
@@ -4447,7 +4447,7 @@ fn run_check_deps(fix: bool) -> anyhow::Result<()> {
 
     for (module, file, line) in &unique_phantoms {
         eprintln!(
-            "  {} -- imported in {}:{} but not in nixe.toml",
+            "  {} -- imported in {}:{} but not in tallow.toml",
             module, file, line
         );
     }
@@ -4456,7 +4456,7 @@ fn run_check_deps(fix: bool) -> anyhow::Result<()> {
         eprintln!();
         let mut doc: toml_edit::DocumentMut = toml_content
             .parse()
-            .map_err(|e| anyhow::anyhow!("cannot parse nixe.toml for editing: {e}"))?;
+            .map_err(|e| anyhow::anyhow!("cannot parse tallow.toml for editing: {e}"))?;
 
         let deps_table = doc
             .entry("dependencies")
@@ -4464,7 +4464,7 @@ fn run_check_deps(fix: bool) -> anyhow::Result<()> {
 
         let table = deps_table
             .as_table_mut()
-            .ok_or_else(|| anyhow::anyhow!("[dependencies] is not a table in nixe.toml"))?;
+            .ok_or_else(|| anyhow::anyhow!("[dependencies] is not a table in tallow.toml"))?;
 
         let mut added = Vec::new();
         for (module, _file, _line) in &unique_phantoms {
@@ -4476,16 +4476,16 @@ fn run_check_deps(fix: bool) -> anyhow::Result<()> {
         }
 
         std::fs::write(&toml_path, doc.to_string())
-            .map_err(|e| anyhow::anyhow!("cannot write nixe.toml: {e}"))?;
+            .map_err(|e| anyhow::anyhow!("cannot write tallow.toml: {e}"))?;
 
         for name in &added {
-            eprintln!("  Added {} = \"*\" to nixe.toml", name);
+            eprintln!("  Added {} = \"*\" to tallow.toml", name);
         }
         eprintln!();
-        eprintln!("Run `nixe add <package>` to pin specific versions.");
+        eprintln!("Run `tallow add <package>` to pin specific versions.");
     } else {
         eprintln!();
-        eprintln!("Run `nixe check-deps --fix` to add them to nixe.toml");
+        eprintln!("Run `tallow check-deps --fix` to add them to tallow.toml");
         std::process::exit(exit_codes::DEPENDENCY_ERROR);
     }
 
@@ -4497,14 +4497,14 @@ fn run_check_deps(fix: bool) -> anyhow::Result<()> {
 /// Resolve import statements by loading and parsing imported .nx files.
 ///
 /// Import resolution strategy:
-/// 1. `import nixe.*` — stdlib builtins, no file resolution needed
+/// 1. `import tallow.*` — stdlib builtins, no file resolution needed
 /// 2. `import foo.bar` — resolves to `<project_root>/src/foo/bar.nx`
 /// 3. `import bar` — resolves to `<project_root>/src/bar.nx`
 ///
 /// Supports transitive imports: if A imports B and B imports C,
 /// C's definitions become available in A. Circular imports are
 /// detected and skipped via the `loaded` set.
-fn resolve_imports(program: &mut nixe::ast::Program, main_file: &PathBuf) {
+fn resolve_imports(program: &mut tallow::ast::Program, main_file: &PathBuf) {
     use std::collections::HashSet;
 
     let project_root = main_file
@@ -4546,26 +4546,26 @@ fn resolve_imports(program: &mut nixe::ast::Program, main_file: &PathBuf) {
 /// Transitive imports are followed up to a natural depth limit (the loaded set
 /// prevents cycles). Items from imported files are collected into `out`.
 fn resolve_imports_recursive(
-    items: &[nixe::ast::Item],
+    items: &[tallow::ast::Item],
     project_root: &std::path::Path,
     loaded: &mut std::collections::HashSet<String>,
-    out: &mut Vec<nixe::ast::Item>,
+    out: &mut Vec<tallow::ast::Item>,
 ) {
     for item in items {
-        if let nixe::ast::Item::Import(import) = item {
+        if let tallow::ast::Item::Import(import) = item {
             let path_str = import.path.join(".");
 
-            // Skip stdlib imports (nixe.*)
-            if import.path.first().map(|s| s.as_str()) == Some("nixe") {
+            // Skip stdlib imports (tallow.*)
+            if import.path.first().map(|s| s.as_str()) == Some("tallow") {
                 continue;
             }
 
             // Resolve file path
             let rel_path: PathBuf = import.path.iter().collect();
             let candidates = [
-                project_root.join("src").join(&rel_path).with_extension("nx"),
-                project_root.join(&rel_path).with_extension("nx"),
-                project_root.join("src").join(&rel_path).join("mod.nx"),
+                project_root.join("src").join(&rel_path).with_extension("tl"),
+                project_root.join(&rel_path).with_extension("tl"),
+                project_root.join("src").join(&rel_path).join("mod.tl"),
             ];
 
             for candidate in &candidates {
@@ -4581,7 +4581,7 @@ fn resolve_imports_recursive(
 
                     match std::fs::read_to_string(candidate) {
                         Ok(source) => {
-                            let (tokens, lex_errors) = nixe::lexer::tokenize(&source);
+                            let (tokens, lex_errors) = tallow::lexer::tokenize(&source);
                             if !lex_errors.is_empty() {
                                 eprintln!(
                                     "warning: lex errors in import '{path_str}': {}",
@@ -4589,7 +4589,7 @@ fn resolve_imports_recursive(
                                 );
                                 break;
                             }
-                            match nixe::parser::Parser::parse(tokens) {
+                            match tallow::parser::Parser::parse(tokens) {
                                 Ok(imported) => {
                                     // Recursively resolve imports from the imported file first
                                     resolve_imports_recursive(
@@ -4600,7 +4600,7 @@ fn resolve_imports_recursive(
                                     );
                                     // Then add the imported file's own non-import items
                                     for imp_item in imported.items {
-                                        if !matches!(imp_item, nixe::ast::Item::Import(_)) {
+                                        if !matches!(imp_item, tallow::ast::Item::Import(_)) {
                                             out.push(imp_item);
                                         }
                                     }
@@ -4655,7 +4655,7 @@ fn read_ed25519_key_bytes(path: &std::path::Path) -> anyhow::Result<[u8; 32]> {
 }
 
 fn run_sign(archive_path: &std::path::Path, key_path: &std::path::Path) -> anyhow::Result<()> {
-    use nixe::signing;
+    use tallow::signing;
 
     let archive_data = std::fs::read(archive_path)
         .map_err(|e| anyhow::anyhow!("cannot read archive '{}': {e}", archive_path.display()))?;
@@ -4668,8 +4668,8 @@ fn run_sign(archive_path: &std::path::Path, key_path: &std::path::Path) -> anyho
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| "unknown".to_string());
 
-    let nixe_version = env!("CARGO_PKG_VERSION");
-    let pkg_sig = signing::sign_package(&archive_data, &archive_name, nixe_version, &signing_key);
+    let tallow_version = env!("CARGO_PKG_VERSION");
+    let pkg_sig = signing::sign_package(&archive_data, &archive_name, tallow_version, &signing_key);
 
     // Write .sig file (raw signature bytes)
     let sig_path = archive_path.with_extension("sig");
@@ -4692,7 +4692,7 @@ fn run_sign(archive_path: &std::path::Path, key_path: &std::path::Path) -> anyho
 }
 
 fn run_verify(archive_path: &std::path::Path, key_path: &std::path::Path) -> anyhow::Result<()> {
-    use nixe::signing;
+    use tallow::signing;
 
     let archive_data = std::fs::read(archive_path)
         .map_err(|e| anyhow::anyhow!("cannot read archive '{}': {e}", archive_path.display()))?;
@@ -4754,7 +4754,7 @@ fn run_sbom(format: &str, output: Option<&std::path::Path>) -> anyhow::Result<()
 
     let project_dir = std::env::current_dir()?;
 
-    // Try to get project name/version from Cargo.toml (for the Nixe compiler itself)
+    // Try to get project name/version from Cargo.toml (for the Tallow compiler itself)
     let (project_name, project_version) = {
         let cargo_toml_path = project_dir.join("Cargo.toml");
         if cargo_toml_path.exists() {
@@ -4775,10 +4775,10 @@ fn run_sbom(format: &str, output: Option<&std::path::Path>) -> anyhow::Result<()
                 .to_string();
             (name, version)
         } else {
-            // Try nixe.toml
-            let nixe_toml_path = project_dir.join("nixe.toml");
-            if nixe_toml_path.exists() {
-                let content = std::fs::read_to_string(&nixe_toml_path)?;
+            // Try tallow.toml
+            let tallow_toml_path = project_dir.join("tallow.toml");
+            if tallow_toml_path.exists() {
+                let content = std::fs::read_to_string(&tallow_toml_path)?;
                 let parsed: toml::Value = toml::from_str(&content)
                     .unwrap_or_else(|_| toml::Value::Table(toml::map::Map::new()));
                 let name = parsed
@@ -4800,7 +4800,7 @@ fn run_sbom(format: &str, output: Option<&std::path::Path>) -> anyhow::Result<()
         }
     };
 
-    let bom = nixe::sbom::generate_sbom(&project_dir, &project_name, &project_version)
+    let bom = tallow::sbom::generate_sbom(&project_dir, &project_name, &project_version)
         .map_err(|e| anyhow::anyhow!("{e}"))?;
 
     let json_str = serde_json::to_string_pretty(&bom)?;
@@ -4823,12 +4823,12 @@ fn run_sbom(format: &str, output: Option<&std::path::Path>) -> anyhow::Result<()
 fn run_repl() -> anyhow::Result<()> {
     use std::io::{self, Write};
 
-    println!("Nixe REPL v{}", env!("CARGO_PKG_VERSION"));
+    println!("Tallow REPL v{}", env!("CARGO_PKG_VERSION"));
     println!("Type expressions, statements, or declarations. Type :quit to exit.");
     println!();
 
     let mut interp = Interpreter::new();
-    let mut env = nixe::interp::Env::new();
+    let mut env = tallow::interp::Env::new();
     let mut line_num = 0u32;
 
     loop {
@@ -4859,7 +4859,7 @@ fn run_repl() -> anyhow::Result<()> {
             }
             ":clear" => {
                 interp = Interpreter::new();
-                env = nixe::interp::Env::new();
+                env = tallow::interp::Env::new();
                 println!("  Cleared all definitions.");
                 continue;
             }
@@ -4910,7 +4910,7 @@ fn run_repl() -> anyhow::Result<()> {
 
         // Try parsing as a top-level item first (fn, struct, enum, const, type, impl)
         let try_item = format!("{full_input}");
-        let (tokens, lex_errors) = nixe::lexer::tokenize(&try_item);
+        let (tokens, lex_errors) = tallow::lexer::tokenize(&try_item);
         if !lex_errors.is_empty() {
             eprintln!("  error: {}", lex_errors[0]);
             continue;
@@ -4919,36 +4919,36 @@ fn run_repl() -> anyhow::Result<()> {
         // Check if it looks like a declaration
         let is_decl = tokens.first().map(|t| matches!(
             t.kind,
-            nixe::lexer::TokenKind::Fn
-            | nixe::lexer::TokenKind::Struct
-            | nixe::lexer::TokenKind::Enum
-            | nixe::lexer::TokenKind::Impl
-            | nixe::lexer::TokenKind::Const
-            | nixe::lexer::TokenKind::Type
-            | nixe::lexer::TokenKind::Import
+            tallow::lexer::TokenKind::Fn
+            | tallow::lexer::TokenKind::Struct
+            | tallow::lexer::TokenKind::Enum
+            | tallow::lexer::TokenKind::Impl
+            | tallow::lexer::TokenKind::Const
+            | tallow::lexer::TokenKind::Type
+            | tallow::lexer::TokenKind::Import
         )).unwrap_or(false);
 
         if is_decl {
-            match nixe::parser::Parser::parse(tokens) {
+            match tallow::parser::Parser::parse(tokens) {
                 Ok(prog) => {
                     match interp.register(&prog) {
                         Ok(()) => {
                             for item in &prog.items {
                                 match item {
-                                    nixe::ast::Item::Fn(f) => println!("  defined fn {}", f.name),
-                                    nixe::ast::Item::Struct(s) => println!("  defined struct {}", s.name),
-                                    nixe::ast::Item::Enum(e) => println!("  defined enum {}", e.name),
-                                    nixe::ast::Item::Impl(i) => println!("  defined impl {}", i.target),
-                                    nixe::ast::Item::Trait(t) => println!("  defined trait {}", t.name),
-                                    nixe::ast::Item::Const(c) => {
+                                    tallow::ast::Item::Fn(f) => println!("  defined fn {}", f.name),
+                                    tallow::ast::Item::Struct(s) => println!("  defined struct {}", s.name),
+                                    tallow::ast::Item::Enum(e) => println!("  defined enum {}", e.name),
+                                    tallow::ast::Item::Impl(i) => println!("  defined impl {}", i.target),
+                                    tallow::ast::Item::Trait(t) => println!("  defined trait {}", t.name),
+                                    tallow::ast::Item::Const(c) => {
                                         if let Some(val) = interp.get_constant(&c.name) {
                                             println!("  {} = {}", c.name, val.display());
                                         } else {
                                             println!("  defined const {}", c.name);
                                         }
                                     }
-                                    nixe::ast::Item::TypeAlias(t) => println!("  defined type {}", t.name),
-                                    nixe::ast::Item::Import(i) => println!("  imported {}", i.path.join(".")),
+                                    tallow::ast::Item::TypeAlias(t) => println!("  defined type {}", t.name),
+                                    tallow::ast::Item::Import(i) => println!("  imported {}", i.path.join(".")),
                                 }
                             }
                         }
@@ -4960,18 +4960,18 @@ fn run_repl() -> anyhow::Result<()> {
         } else {
             // Try as expression/statement: wrap in a function to leverage the parser
             let wrapper = format!("fn __repl_{line_num}__() {{ {full_input} }}");
-            let (tokens, lex_errors) = nixe::lexer::tokenize(&wrapper);
+            let (tokens, lex_errors) = tallow::lexer::tokenize(&wrapper);
             if !lex_errors.is_empty() {
                 eprintln!("  error: {}", lex_errors[0]);
                 continue;
             }
 
-            match nixe::parser::Parser::parse(tokens) {
+            match tallow::parser::Parser::parse(tokens) {
                 Ok(prog) => {
-                    if let Some(nixe::ast::Item::Fn(f)) = prog.items.first() {
+                    if let Some(tallow::ast::Item::Fn(f)) = prog.items.first() {
                         // Execute each statement directly in the persistent env
                         // (not via exec_block, which pushes/pops a scope)
-                        let mut last = nixe::interp::Value::Nil;
+                        let mut last = tallow::interp::Value::Nil;
                         let mut had_error = false;
                         for stmt in &f.body.stmts {
                             match interp.exec_stmt(stmt, &mut env) {
@@ -4986,9 +4986,9 @@ fn run_repl() -> anyhow::Result<()> {
                         if !had_error {
                             // Print non-nil values
                             match &last {
-                                nixe::interp::Value::Nil => {}
-                                nixe::interp::Value::Return(inner) => {
-                                    if !matches!(**inner, nixe::interp::Value::Nil) {
+                                tallow::interp::Value::Nil => {}
+                                tallow::interp::Value::Return(inner) => {
+                                    if !matches!(**inner, tallow::interp::Value::Nil) {
                                         println!("  {}", inner.display());
                                     }
                                 }
@@ -5005,7 +5005,7 @@ fn run_repl() -> anyhow::Result<()> {
     Ok(())
 }
 
-// ── nixe new ─────────────────────────────────────────────────────────────────
+// ── tallow new ─────────────────────────────────────────────────────────────────
 
 fn create_project(name: &str, template: &str) -> anyhow::Result<()> {
     use std::fs;
@@ -5019,9 +5019,9 @@ fn create_project(name: &str, template: &str) -> anyhow::Result<()> {
     fs::create_dir_all(root.join("tests/fixtures"))?;
     fs::create_dir_all(root.join("logs/audit"))?;
 
-    // nixe.toml
+    // tallow.toml
     fs::write(
-        root.join("nixe.toml"),
+        root.join("tallow.toml"),
         format!(
             r#"[package]
 name    = "{name}"
@@ -5048,7 +5048,7 @@ audit_enabled   = true
         ),
     )?;
 
-    // src/main.nx
+    // src/main.tl
     let main_content = match template {
         "scraper" => r#"@legal(
     basis:         .public_data,
@@ -5091,7 +5091,7 @@ fn main() {
 "#,
         "api" => r#"fn handle_get(path: String) -> String {
     match path {
-        "/" -> "hello from nixe"
+        "/" -> "hello from tallow"
         _ -> "not found"
     }
 }
@@ -5101,12 +5101,12 @@ fn main() {
 }
 "#,
         _ => r#"fn main() {
-    print("hello from nixe")
+    print("hello from tallow")
 }
 "#,
     };
 
-    fs::write(root.join("src/main.nx"), main_content)?;
+    fs::write(root.join("src/main.tl"), main_content)?;
 
     // Generate a basic test file
     let test_content = format!(
@@ -5126,7 +5126,7 @@ fn main() {{
 }}
 "#
     );
-    fs::write(root.join("tests/main_test.nx"), test_content)?;
+    fs::write(root.join("tests/main_test.tl"), test_content)?;
 
     // .gitignore
     fs::write(
@@ -5136,27 +5136,27 @@ fn main() {{
 
     println!("created project '{name}' with template '{template}'");
     println!("  {}/", name);
-    println!("  ├── nixe.toml");
+    println!("  ├── tallow.toml");
     println!("  ├── .gitignore");
     println!("  ├── src/");
-    println!("  │   └── main.nx");
+    println!("  │   └── main.tl");
     println!("  ├── tests/");
-    println!("  │   └── main_test.nx");
+    println!("  │   └── main_test.tl");
     println!("  └── logs/");
     println!("      └── audit/");
     println!();
-    println!("next: cd {name} && nixe run src/main.nx");
+    println!("next: cd {name} && tallow run src/main.tl");
 
     Ok(())
 }
 
-// ── nixe fmt ─────────────────────────────────────────────────────────────────
+// ── tallow fmt ─────────────────────────────────────────────────────────────────
 
 fn format_file(file: &PathBuf) -> anyhow::Result<()> {
     let source = std::fs::read_to_string(file)?;
 
     // Lex → Parse → pretty-print
-    let (tokens, lex_errors) = nixe::lexer::tokenize(&source);
+    let (tokens, lex_errors) = tallow::lexer::tokenize(&source);
     if !lex_errors.is_empty() {
         for err in &lex_errors {
             let (line, col) = err.span().line_col(&source);
@@ -5165,7 +5165,7 @@ fn format_file(file: &PathBuf) -> anyhow::Result<()> {
         std::process::exit(exit_codes::IO_ERROR);
     }
 
-    let program = match nixe::parser::Parser::parse(tokens) {
+    let program = match tallow::parser::Parser::parse(tokens) {
         Ok(p) => p,
         Err(err) => {
             let (line, col) = err.span.line_col(&source);
@@ -5174,27 +5174,27 @@ fn format_file(file: &PathBuf) -> anyhow::Result<()> {
         }
     };
 
-    let formatted = nixe::fmt::format_program(&program);
+    let formatted = tallow::fmt::format_program(&program);
     std::fs::write(file, &formatted)?;
     println!("formatted {}", file.display());
 
     Ok(())
 }
 
-// ── nixe lint ───────────────────────────────────────────────────────────────
+// ── tallow lint ───────────────────────────────────────────────────────────────
 
 fn run_lint(
-    program: &nixe::ast::Program,
-    _env: &nixe::typeck::TypeEnv,
+    program: &tallow::ast::Program,
+    _env: &tallow::typeck::TypeEnv,
     filename: &str,
     errors: usize,
     warnings: usize,
     format: &str,
-    all_diags: &nixe::error::Diagnostics,
+    all_diags: &tallow::error::Diagnostics,
     source: &str,
     quiet: bool,
 ) {
-    use nixe::ast::*;
+    use tallow::ast::*;
     use std::collections::{HashMap, HashSet};
 
     let mut lint_warnings: Vec<String> = Vec::new();
@@ -5324,8 +5324,8 @@ fn run_lint(
             serde_json::json!({
                 "code": d.code,
                 "severity": match d.severity {
-                    nixe::error::Severity::Error => "error",
-                    nixe::error::Severity::Warning => "warning",
+                    tallow::error::Severity::Error => "error",
+                    tallow::error::Severity::Warning => "warning",
                 },
                 "message": d.msg,
                 "file": filename,
@@ -5352,7 +5352,7 @@ fn run_lint(
         })).unwrap_or_default());
     } else {
         if !quiet {
-            println!("nixe lint: {filename}");
+            println!("tallow lint: {filename}");
             println!("────────────────────────────────────────────");
             println!("  compile errors:   {errors}");
             println!("  compile warnings: {warnings}");
@@ -5380,12 +5380,12 @@ fn run_lint(
 
 /// Recursively collect variable definitions, usages, and function calls from statements.
 fn collect_vars_and_calls(
-    stmts: &[nixe::ast::Stmt],
+    stmts: &[tallow::ast::Stmt],
     defined: &mut std::collections::HashMap<String, bool>,
     called: &mut std::collections::HashSet<String>,
     shadowed: &mut Vec<String>,
 ) {
-    use nixe::ast::*;
+    use tallow::ast::*;
 
     for stmt in stmts {
         match &stmt.kind {
@@ -5421,11 +5421,11 @@ fn collect_vars_and_calls(
 
 /// Mark variable usages and collect function calls from an expression.
 fn collect_expr_calls(
-    expr: &nixe::ast::Expr,
+    expr: &tallow::ast::Expr,
     defined: &mut std::collections::HashMap<String, bool>,
     called: &mut std::collections::HashSet<String>,
 ) {
-    use nixe::ast::*;
+    use tallow::ast::*;
 
     match &expr.kind {
         ExprKind::Ident(name) => {
@@ -5531,18 +5531,18 @@ fn collect_expr_calls(
     }
 }
 
-// ── nixe audit ──────────────────────────────────────────────────────────────
+// ── tallow audit ──────────────────────────────────────────────────────────────
 
 /// Extract a named string argument from @legal annotation args.
-fn extract_legal_arg(args: &[nixe::ast::AnnotationArg], name: &str) -> Option<String> {
+fn extract_legal_arg(args: &[tallow::ast::AnnotationArg], name: &str) -> Option<String> {
     for arg in args {
         if arg.name == name {
             return match &arg.value.kind {
-                nixe::ast::ExprKind::StringLit(s) => Some(s.clone()),
-                nixe::ast::ExprKind::DotIdent(s) => Some(s.clone()),
-                nixe::ast::ExprKind::BoolLit(b) => Some(b.to_string()),
-                nixe::ast::ExprKind::IntLit(n) => Some(n.to_string()),
-                nixe::ast::ExprKind::Ident(s) => Some(s.clone()),
+                tallow::ast::ExprKind::StringLit(s) => Some(s.clone()),
+                tallow::ast::ExprKind::DotIdent(s) => Some(s.clone()),
+                tallow::ast::ExprKind::BoolLit(b) => Some(b.to_string()),
+                tallow::ast::ExprKind::IntLit(n) => Some(n.to_string()),
+                tallow::ast::ExprKind::Ident(s) => Some(s.clone()),
                 _ => None,
             };
         }
@@ -5551,16 +5551,16 @@ fn extract_legal_arg(args: &[nixe::ast::AnnotationArg], name: &str) -> Option<St
 }
 
 /// Extract jurisdiction list from @legal args (handles both single value and array).
-fn extract_jurisdictions(args: &[nixe::ast::AnnotationArg]) -> Vec<String> {
+fn extract_jurisdictions(args: &[tallow::ast::AnnotationArg]) -> Vec<String> {
     for arg in args {
         if arg.name == "jurisdiction" {
             match &arg.value.kind {
-                nixe::ast::ExprKind::DotIdent(s) => return vec![s.clone()],
-                nixe::ast::ExprKind::Array(items) => {
+                tallow::ast::ExprKind::DotIdent(s) => return vec![s.clone()],
+                tallow::ast::ExprKind::Array(items) => {
                     return items.iter().filter_map(|e| {
                         match &e.kind {
-                            nixe::ast::ExprKind::DotIdent(s) => Some(s.clone()),
-                            nixe::ast::ExprKind::Ident(s) => Some(s.clone()),
+                            tallow::ast::ExprKind::DotIdent(s) => Some(s.clone()),
+                            tallow::ast::ExprKind::Ident(s) => Some(s.clone()),
                             _ => None,
                         }
                     }).collect();
@@ -5587,18 +5587,18 @@ struct AuditEntry {
     browser_operations: Vec<String>,
 }
 
-fn run_sast_report(program: &nixe::ast::Program, format: &str) {
-    let pass = nixe::sast_pass::SastPass::new(program);
+fn run_sast_report(program: &tallow::ast::Program, format: &str) {
+    let pass = tallow::sast_pass::SastPass::new(program);
     let (diags, findings) = pass.check_with_findings();
 
     let errors = diags.error_count();
     let warnings = diags.warning_count();
 
     if format == "sarif" || format == "json" {
-        let sarif = nixe::sast_pass::generate_sarif(&findings);
+        let sarif = tallow::sast_pass::generate_sarif(&findings);
         println!("{sarif}");
     } else {
-        println!("=== Nixe SAST Taint Analysis Report ===");
+        println!("=== Tallow SAST Taint Analysis Report ===");
         println!();
         if findings.is_empty() {
             println!("No taint-flow vulnerabilities detected.");
@@ -5625,8 +5625,8 @@ fn run_sast_report(program: &nixe::ast::Program, format: &str) {
 }
 
 // ── Detection Coverage Audit ──────────────────────────────────────────────
-fn run_detection_coverage_audit(program: &nixe::ast::Program, format: &str) {
-    use nixe::ast::*;
+fn run_detection_coverage_audit(program: &tallow::ast::Program, format: &str) {
+    use tallow::ast::*;
 
     let mut detection_fns: Vec<(String, bool, Option<String>)> = Vec::new(); // (name, has_test_coverage, detection_id)
     let mut total_fns = 0usize;
@@ -5666,7 +5666,7 @@ fn run_detection_coverage_audit(program: &nixe::ast::Program, format: &str) {
         println!("  \"entries\": [\n{}\n  ]", entries.join(",\n"));
         println!("}}");
     } else {
-        println!("=== Nixe Detection Coverage Report ===");
+        println!("=== Tallow Detection Coverage Report ===");
         println!();
         if detection_fns.is_empty() {
             println!("  No @detection-annotated functions found.");
@@ -5688,14 +5688,14 @@ fn run_detection_coverage_audit(program: &nixe::ast::Program, format: &str) {
 }
 
 fn run_audit(
-    program: &nixe::ast::Program,
-    env: &nixe::typeck::TypeEnv,
+    program: &tallow::ast::Program,
+    env: &tallow::typeck::TypeEnv,
     filename: &str,
     format: &str,
     jurisdiction_filter: Option<&str>,
     errors: usize,
     warnings: usize,
-    browser_audit: &[nixe::legal_pass::BrowserAuditEntry],
+    browser_audit: &[tallow::legal_pass::BrowserAuditEntry],
 ) {
     // Collect all functions and their @legal annotations
     let mut entries: Vec<AuditEntry> = Vec::new();
@@ -5703,7 +5703,7 @@ fn run_audit(
     let mut unannotated_network_fns: Vec<String> = Vec::new();
 
     for item in &program.items {
-        if let nixe::ast::Item::Fn(f) = item {
+        if let tallow::ast::Item::Fn(f) = item {
             total_fns += 1;
             let is_network = env.network_functions.contains(&f.name);
             let is_agent = f.annotations.iter().any(|a| a.name == "agent_task");
@@ -5762,7 +5762,7 @@ fn run_audit(
         let mut json = String::from("{\n");
         json.push_str(&format!("  \"file\": \"{filename}\",\n"));
         json.push_str(&format!("  \"timestamp\": \"{}\",\n", chrono_stub()));
-        json.push_str(&format!("  \"nixe_version\": \"0.2.0\",\n"));
+        json.push_str(&format!("  \"tallow_version\": \"0.2.0\",\n"));
         json.push_str(&format!("  \"total_functions\": {total_fns},\n"));
         json.push_str(&format!("  \"annotated_functions\": {},\n", entries.len()));
         json.push_str(&format!("  \"network_functions\": {},\n", env.network_functions.len()));
@@ -5814,7 +5814,7 @@ fn run_audit(
         println!("{json}");
     } else {
         // Text output
-        println!("nixe audit: {filename}");
+        println!("tallow audit: {filename}");
         println!("────────────────────────────────────────────");
         println!("  functions:       {total_fns}");
         println!("  @legal:          {}", entries.len());
@@ -5888,23 +5888,23 @@ fn run_audit(
 // ── CRA Audit ────────────────────────────────────────────────────────────────
 
 fn run_cra_audit(
-    program: &nixe::ast::Program,
+    program: &tallow::ast::Program,
     filename: &str,
     format: &str,
     errors: usize,
     warnings: usize,
     source_file: &std::path::Path,
 ) {
-    use nixe::sbom;
+    use tallow::sbom;
 
     // Extract the highest CRA class from program annotations
     let mut cra_class = "default".to_string();
     for item in &program.items {
-        if let nixe::ast::Item::Fn(f) = item {
+        if let tallow::ast::Item::Fn(f) = item {
             for ann in &f.annotations {
                 if ann.name == "cra_class" {
                     if let Some(level) = ann.args.iter().find_map(|arg| {
-                        if let nixe::ast::ExprKind::DotIdent(name) = &arg.value.kind {
+                        if let tallow::ast::ExprKind::DotIdent(name) = &arg.value.kind {
                             Some(name.clone())
                         } else {
                             None
@@ -5956,11 +5956,11 @@ fn run_cra_audit(
         }
     }
 
-    // Read nixe.lock if present
-    let nixe_lock_path = project_dir.join("nixe.lock");
-    if nixe_lock_path.exists() {
-        if let Ok(content) = std::fs::read_to_string(&nixe_lock_path) {
-            all_components.extend(sbom::parse_nixe_lock(&content));
+    // Read tallow.lock if present
+    let tallow_lock_path = project_dir.join("tallow.lock");
+    if tallow_lock_path.exists() {
+        if let Ok(content) = std::fs::read_to_string(&tallow_lock_path) {
+            all_components.extend(sbom::parse_tallow_lock(&content));
         }
     }
 
@@ -5988,12 +5988,12 @@ fn run_cra_audit(
         }
     }
 
-    // Project name/version from Cargo.toml or nixe.toml
+    // Project name/version from Cargo.toml or tallow.toml
     let (project_name, project_version) = read_project_metadata(project_dir);
 
     // CRA Annex I compliance checklist
     let annex_i_checks = [
-        ("Security by default", true, "Nixe binary hardening enabled (stack canaries, CET)"),
+        ("Security by default", true, "Tallow binary hardening enabled (stack canaries, CET)"),
         ("Data protection", true, "Privacy pass validates private/secret type flows"),
         ("Update capability", true, "Package manager supports dependency updates"),
         ("Vulnerability handling", !all_components.is_empty(), "SBOM generated for dependency tracking"),
@@ -6036,7 +6036,7 @@ fn run_cra_audit(
         println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
     } else {
         // Text output
-        println!("nixe audit --cra: {filename}");
+        println!("tallow audit --cra: {filename}");
         println!("════════════════════════════════════════════════");
         println!("  CRA Product Class:  {cra_class}");
         println!("  Errors:             {errors}");
@@ -6078,14 +6078,14 @@ fn run_cra_audit(
 // ── NIS2 Audit Report ──────────────────────────────────────────────────────
 
 fn run_nis2_audit(
-    program: &nixe::ast::Program,
+    program: &tallow::ast::Program,
     filename: &str,
     format: &str,
     errors: usize,
     warnings: usize,
     source_file: &std::path::Path,
 ) {
-    use nixe::nis2_pass::{Nis2Pass, BsiStatus, lookup_bsi_policy};
+    use tallow::nis2_pass::{Nis2Pass, BsiStatus, lookup_bsi_policy};
 
     // Collect crypto inventory from program
     let inventory = Nis2Pass::collect_crypto_inventory(program);
@@ -6109,9 +6109,9 @@ fn run_nis2_audit(
 
     // NIS2 Art.21 compliance checks
     let has_sbom = project_dir.join("Cargo.lock").exists()
-        || project_dir.join("nixe.lock").exists();
+        || project_dir.join("tallow.lock").exists();
     let has_legal_annotations = program.items.iter().any(|item| {
-        if let nixe::ast::Item::Fn(f) = item {
+        if let tallow::ast::Item::Fn(f) = item {
             f.annotations.iter().any(|a| a.name == "legal")
         } else {
             false
@@ -6219,7 +6219,7 @@ fn run_nis2_audit(
         println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
     } else {
         // Text output
-        println!("nixe audit --nis2: {filename}");
+        println!("tallow audit --nis2: {filename}");
         println!("NIS2 Directive (EU 2022/2555) — Art.21 Compliance Report");
         println!("════════════════════════════════════════════════════════════");
         println!("  Errors:             {nis2_errors}");
@@ -6289,7 +6289,7 @@ fn run_nis2_audit(
 }
 
 fn run_dora_audit(
-    program: &nixe::ast::Program,
+    program: &tallow::ast::Program,
     filename: &str,
     format: &str,
     _errors: usize,
@@ -6298,7 +6298,7 @@ fn run_dora_audit(
 ) {
     // Check for @legal annotations on network functions (Art.17 ICT Risk Management)
     let legal_fn_count = program.items.iter().filter(|item| {
-        if let nixe::ast::Item::Fn(f) = item {
+        if let tallow::ast::Item::Fn(f) = item {
             f.annotations.iter().any(|a| a.name == "legal")
         } else {
             false
@@ -6405,7 +6405,7 @@ fn run_dora_audit(
         println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
     } else {
         // Text output
-        println!("nixe audit --dora: {filename}");
+        println!("tallow audit --dora: {filename}");
         println!("DORA (EU 2022/2554) — ICT Operational Resilience Report");
         println!("================================================================");
         println!();
@@ -6472,7 +6472,7 @@ fn run_dora_audit(
 }
 
 fn run_ai_act_audit(
-    program: &nixe::ast::Program,
+    program: &tallow::ast::Program,
     filename: &str,
     format: &str,
     _errors: usize,
@@ -6483,7 +6483,7 @@ fn run_ai_act_audit(
     // Collect functions with @ai_system or @ai_risk_level annotations
     let mut systems: Vec<(String, String, bool)> = Vec::new(); // (fn_name, risk_level, has_art9)
     for item in &program.items {
-        if let nixe::ast::Item::Fn(f) = item {
+        if let tallow::ast::Item::Fn(f) = item {
             for ann in &f.annotations {
                 if ann.name == "ai_system" || ann.name == "ai_risk_level" {
                     // Extract risk level from annotation args
@@ -6493,8 +6493,8 @@ fn run_ai_act_audit(
                         .or_else(|| ann.args.first().map(|a| &a.value));
                     let risk = if let Some(expr) = risk_expr {
                         match &expr.kind {
-                            nixe::ast::ExprKind::DotIdent(s) => s.clone(),
-                            nixe::ast::ExprKind::StringLit(s) => s.clone(),
+                            tallow::ast::ExprKind::DotIdent(s) => s.clone(),
+                            tallow::ast::ExprKind::StringLit(s) => s.clone(),
                             other => format!("{:?}", other),
                         }
                     } else {
@@ -6522,7 +6522,7 @@ fn run_ai_act_audit(
 
     // ── 4. Art.13 Transparency ──
     let explainable_count = program.items.iter().filter(|item| {
-        if let nixe::ast::Item::Fn(f) = item {
+        if let tallow::ast::Item::Fn(f) = item {
             f.annotations.iter().any(|a| a.name == "explainable")
         } else {
             false
@@ -6532,7 +6532,7 @@ fn run_ai_act_audit(
 
     // ── 5. Art.14 Human Oversight ──
     let human_approval_count = program.items.iter().filter(|item| {
-        if let nixe::ast::Item::Fn(f) = item {
+        if let tallow::ast::Item::Fn(f) = item {
             f.annotations.iter().any(|a| a.name == "requires_human_approval")
         } else {
             false
@@ -6641,7 +6641,7 @@ fn run_ai_act_audit(
         println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
     } else {
         // Text output
-        println!("nixe audit --ai-act: {filename}");
+        println!("tallow audit --ai-act: {filename}");
         println!("EU AI Act (Regulation 2024/1689) — Compliance Report");
         println!("================================================================");
         println!();
@@ -6716,18 +6716,18 @@ fn run_ai_act_audit(
     }
 }
 
-// ── nixe audit --supply-chain ────────────────────────────────────────────────
+// ── tallow audit --supply-chain ────────────────────────────────────────────────
 
 fn run_supply_chain_audit_cmd(
-    program: &nixe::ast::Program,
+    program: &tallow::ast::Program,
     filename: &str,
     format: &str,
     errors: usize,
     warnings: usize,
     file: &std::path::Path,
 ) {
-    use nixe::sbom;
-    use nixe::supply_chain;
+    use tallow::sbom;
+    use tallow::supply_chain;
 
     // Determine project directory
     let project_dir = file
@@ -6735,7 +6735,7 @@ fn run_supply_chain_audit_cmd(
         .unwrap_or_else(|| std::path::Path::new("."))
         .to_path_buf();
 
-    // Create a key pin store (empty for now — future: read from nixe.toml or .nixe-pins)
+    // Create a key pin store (empty for now — future: read from tallow.toml or .tallow-pins)
     let pin_store = supply_chain::KeyPinStore::new();
 
     // Run the supply-chain audit
@@ -6769,7 +6769,7 @@ fn run_supply_chain_audit_cmd(
         );
     } else {
         // Text output
-        println!("nixe audit --supply-chain: {filename}");
+        println!("tallow audit --supply-chain: {filename}");
         print!("{}", report.to_text());
 
         // Crypto inventory
@@ -6794,9 +6794,9 @@ fn run_supply_chain_audit_cmd(
 }
 
 /// Check if any function body in the program mentions a given identifier.
-fn program_mentions_identifier(program: &nixe::ast::Program, ident: &str) -> bool {
+fn program_mentions_identifier(program: &tallow::ast::Program, ident: &str) -> bool {
     for item in &program.items {
-        if let nixe::ast::Item::Fn(f) = item {
+        if let tallow::ast::Item::Fn(f) = item {
             if body_mentions_identifier(&f.body, ident) {
                 return true;
             }
@@ -6805,7 +6805,7 @@ fn program_mentions_identifier(program: &nixe::ast::Program, ident: &str) -> boo
     false
 }
 
-fn body_mentions_identifier(block: &nixe::ast::Block, ident: &str) -> bool {
+fn body_mentions_identifier(block: &tallow::ast::Block, ident: &str) -> bool {
     for stmt in &block.stmts {
         if stmt_mentions_identifier(stmt, ident) {
             return true;
@@ -6814,8 +6814,8 @@ fn body_mentions_identifier(block: &nixe::ast::Block, ident: &str) -> bool {
     false
 }
 
-fn stmt_mentions_identifier(stmt: &nixe::ast::Stmt, ident: &str) -> bool {
-    use nixe::ast::StmtKind;
+fn stmt_mentions_identifier(stmt: &tallow::ast::Stmt, ident: &str) -> bool {
+    use tallow::ast::StmtKind;
     match &stmt.kind {
         StmtKind::Let { value, .. } | StmtKind::Var { value, .. } => {
             expr_mentions_identifier(value, ident)
@@ -6840,8 +6840,8 @@ fn stmt_mentions_identifier(stmt: &nixe::ast::Stmt, ident: &str) -> bool {
     }
 }
 
-fn expr_mentions_identifier(expr: &nixe::ast::Expr, ident: &str) -> bool {
-    use nixe::ast::ExprKind;
+fn expr_mentions_identifier(expr: &tallow::ast::Expr, ident: &str) -> bool {
+    use tallow::ast::ExprKind;
     match &expr.kind {
         ExprKind::Ident(name) => name == ident,
         ExprKind::Call { callee, args, .. } => {
@@ -6864,7 +6864,7 @@ fn expr_mentions_identifier(expr: &nixe::ast::Expr, ident: &str) -> bool {
     }
 }
 
-/// Read project name and version from Cargo.toml or nixe.toml.
+/// Read project name and version from Cargo.toml or tallow.toml.
 fn read_project_metadata(project_dir: &std::path::Path) -> (String, String) {
     let cargo_toml_path = project_dir.join("Cargo.toml");
     if cargo_toml_path.exists() {
@@ -6886,9 +6886,9 @@ fn read_project_metadata(project_dir: &std::path::Path) -> (String, String) {
             return (name, version);
         }
     }
-    let nixe_toml_path = project_dir.join("nixe.toml");
-    if nixe_toml_path.exists() {
-        if let Ok(content) = std::fs::read_to_string(&nixe_toml_path) {
+    let tallow_toml_path = project_dir.join("tallow.toml");
+    if tallow_toml_path.exists() {
+        if let Ok(content) = std::fs::read_to_string(&tallow_toml_path) {
             let parsed: toml::Value = toml::from_str(&content)
                 .unwrap_or_else(|_| toml::Value::Table(toml::map::Map::new()));
             let name = parsed
@@ -6929,7 +6929,7 @@ fn chrono_stub() -> String {
     format!("{years:04}-{month:02}-{day:02}T{hours:02}:{minutes:02}:{seconds:02}Z")
 }
 
-// ── nixe pia ──────────────────────────────────────────────────────────────────
+// ── tallow pia ──────────────────────────────────────────────────────────────────
 
 /// PIA report data structure (testable without printing).
 #[derive(Debug, Clone)]
@@ -6988,11 +6988,11 @@ pub struct PiaErasableType {
 
 /// Generate a PIA report by walking the program AST.
 pub fn generate_pia_report(
-    program: &nixe::ast::Program,
-    env: &nixe::typeck::TypeEnv,
+    program: &tallow::ast::Program,
+    env: &tallow::typeck::TypeEnv,
     filename: &str,
 ) -> PiaReport {
-    use nixe::ast::*;
+    use tallow::ast::*;
 
     let mut data_types = Vec::new();
     let mut legal_bases = Vec::new();
@@ -7161,12 +7161,12 @@ pub fn generate_pia_report(
 }
 
 /// Extract a dot-prefixed argument from an annotation (e.g., @jurisdiction(.eu) -> "eu").
-fn extract_annotation_dot_arg(ann: &nixe::ast::Annotation) -> Option<String> {
+fn extract_annotation_dot_arg(ann: &tallow::ast::Annotation) -> Option<String> {
     for arg in &ann.args {
         match &arg.value.kind {
-            nixe::ast::ExprKind::DotIdent(s) => return Some(s.clone()),
-            nixe::ast::ExprKind::StringLit(s) => return Some(s.clone()),
-            nixe::ast::ExprKind::Ident(s) => return Some(s.clone()),
+            tallow::ast::ExprKind::DotIdent(s) => return Some(s.clone()),
+            tallow::ast::ExprKind::StringLit(s) => return Some(s.clone()),
+            tallow::ast::ExprKind::Ident(s) => return Some(s.clone()),
             _ => {}
         }
     }
@@ -7174,11 +7174,11 @@ fn extract_annotation_dot_arg(ann: &nixe::ast::Annotation) -> Option<String> {
 }
 
 /// Extract epsilon f64 value from an @epsilon annotation.
-fn extract_epsilon_f64(ann: &nixe::ast::Annotation) -> Option<f64> {
+fn extract_epsilon_f64(ann: &tallow::ast::Annotation) -> Option<f64> {
     for arg in &ann.args {
         match &arg.value.kind {
-            nixe::ast::ExprKind::FloatLit(f) => return Some(*f),
-            nixe::ast::ExprKind::IntLit(i) => return Some(*i as f64),
+            tallow::ast::ExprKind::FloatLit(f) => return Some(*f),
+            tallow::ast::ExprKind::IntLit(i) => return Some(*i as f64),
             _ => {}
         }
     }
@@ -7186,11 +7186,11 @@ fn extract_epsilon_f64(ann: &nixe::ast::Annotation) -> Option<f64> {
 }
 
 /// Check if the program contains any purge/delete handler function calls.
-fn program_has_purge_handler(program: &nixe::ast::Program) -> bool {
+fn program_has_purge_handler(program: &tallow::ast::Program) -> bool {
     const PURGE_PATTERNS: &[&str] = &["purge", "delete", "remove", "erase", "destroy", "wipe"];
 
     for item in &program.items {
-        if let nixe::ast::Item::Fn(f) = item {
+        if let tallow::ast::Item::Fn(f) = item {
             if block_has_purge(&f.body, PURGE_PATTERNS) {
                 return true;
             }
@@ -7199,7 +7199,7 @@ fn program_has_purge_handler(program: &nixe::ast::Program) -> bool {
     false
 }
 
-fn block_has_purge(block: &nixe::ast::Block, patterns: &[&str]) -> bool {
+fn block_has_purge(block: &tallow::ast::Block, patterns: &[&str]) -> bool {
     for stmt in &block.stmts {
         if stmt_has_purge(stmt, patterns) {
             return true;
@@ -7208,8 +7208,8 @@ fn block_has_purge(block: &nixe::ast::Block, patterns: &[&str]) -> bool {
     false
 }
 
-fn stmt_has_purge(stmt: &nixe::ast::Stmt, patterns: &[&str]) -> bool {
-    use nixe::ast::*;
+fn stmt_has_purge(stmt: &tallow::ast::Stmt, patterns: &[&str]) -> bool {
+    use tallow::ast::*;
     match &stmt.kind {
         StmtKind::Let { value, .. } | StmtKind::Var { value, .. } => expr_has_purge(value, patterns),
         StmtKind::Expr { expr } => expr_has_purge(expr, patterns),
@@ -7224,8 +7224,8 @@ fn stmt_has_purge(stmt: &nixe::ast::Stmt, patterns: &[&str]) -> bool {
     }
 }
 
-fn expr_has_purge(expr: &nixe::ast::Expr, patterns: &[&str]) -> bool {
-    use nixe::ast::*;
+fn expr_has_purge(expr: &tallow::ast::Expr, patterns: &[&str]) -> bool {
+    use tallow::ast::*;
     match &expr.kind {
         ExprKind::Call { callee, args } => {
             if let ExprKind::Ident(name) = &callee.kind {
@@ -7438,7 +7438,7 @@ fn print_pia_text(report: &PiaReport) {
     }
 }
 
-// ── nixe test ────────────────────────────────────────────────────────────────
+// ── tallow test ────────────────────────────────────────────────────────────────
 
 /// Names of lifecycle hook functions (excluded from test discovery and coverage).
 const LIFECYCLE_HOOKS: &[&str] = &["before_all", "after_all", "before_each", "after_each"];
@@ -7488,14 +7488,14 @@ fn run_tests(path: &PathBuf, filter: Option<&str>, coverage: bool) -> anyhow::Re
         let filename = file.display().to_string();
 
         // Parse
-        let (tokens, lex_errors) = nixe::lexer::tokenize(&source);
+        let (tokens, lex_errors) = tallow::lexer::tokenize(&source);
         if !lex_errors.is_empty() {
             println!("  SKIP {filename} (lex errors)");
             skipped += 1;
             continue;
         }
 
-        let program = match nixe::parser::Parser::parse(tokens) {
+        let program = match tallow::parser::Parser::parse(tokens) {
             Ok(p) => p,
             Err(_) => {
                 println!("  SKIP {filename} (parse error)");
@@ -7505,8 +7505,8 @@ fn run_tests(path: &PathBuf, filter: Option<&str>, coverage: bool) -> anyhow::Re
         };
 
         // Find test functions: fn test_*() or fn *_test()
-        let test_fns: Vec<&nixe::ast::FnDecl> = program.items.iter().filter_map(|item| {
-            if let nixe::ast::Item::Fn(f) = item {
+        let test_fns: Vec<&tallow::ast::FnDecl> = program.items.iter().filter_map(|item| {
+            if let tallow::ast::Item::Fn(f) = item {
                 let is_test = f.name.starts_with("test_") || f.name.ends_with("_test");
                 if is_test {
                     // Apply filter if provided
@@ -7523,8 +7523,8 @@ fn run_tests(path: &PathBuf, filter: Option<&str>, coverage: bool) -> anyhow::Re
         }).collect();
 
         // Discover @property functions
-        let prop_fns_early: Vec<&nixe::ast::FnDecl> = program.items.iter().filter_map(|item| {
-            if let nixe::ast::Item::Fn(f) = item {
+        let prop_fns_early: Vec<&tallow::ast::FnDecl> = program.items.iter().filter_map(|item| {
+            if let tallow::ast::Item::Fn(f) = item {
                 if f.annotations.iter().any(|a| a.name == "property") {
                     if let Some(filter_str) = filter {
                         if !f.name.contains(filter_str) {
@@ -7539,22 +7539,22 @@ fn run_tests(path: &PathBuf, filter: Option<&str>, coverage: bool) -> anyhow::Re
 
         // Discover lifecycle hooks
         let has_before_all = program.items.iter().any(|item| {
-            matches!(item, nixe::ast::Item::Fn(f) if f.name == "before_all")
+            matches!(item, tallow::ast::Item::Fn(f) if f.name == "before_all")
         });
         let has_after_all = program.items.iter().any(|item| {
-            matches!(item, nixe::ast::Item::Fn(f) if f.name == "after_all")
+            matches!(item, tallow::ast::Item::Fn(f) if f.name == "after_all")
         });
         let has_before_each = program.items.iter().any(|item| {
-            matches!(item, nixe::ast::Item::Fn(f) if f.name == "before_each")
+            matches!(item, tallow::ast::Item::Fn(f) if f.name == "before_each")
         });
         let has_after_each = program.items.iter().any(|item| {
-            matches!(item, nixe::ast::Item::Fn(f) if f.name == "after_each")
+            matches!(item, tallow::ast::Item::Fn(f) if f.name == "after_each")
         });
 
         if test_fns.is_empty() && prop_fns_early.is_empty() {
             // Also run main() as a test if no test or property functions found
             let has_main = program.items.iter().any(|item| {
-                matches!(item, nixe::ast::Item::Fn(f) if f.name == "main")
+                matches!(item, tallow::ast::Item::Fn(f) if f.name == "main")
             });
             if has_main {
                 let mut interp = Interpreter::new();
@@ -7740,11 +7740,11 @@ fn merge_coverage(
     hits: &mut std::collections::HashMap<String, u64>,
     total_fns: &mut std::collections::HashSet<String>,
     interp: &Interpreter,
-    program: &nixe::ast::Program,
+    program: &tallow::ast::Program,
 ) {
     // Collect all user-defined function names (excluding builtins, hooks, and test_* fns)
     for item in &program.items {
-        if let nixe::ast::Item::Fn(f) = item {
+        if let tallow::ast::Item::Fn(f) = item {
             let name = &f.name;
             // Exclude test functions and lifecycle hooks from coverage denominator
             if name.starts_with("test_") || name.ends_with("_test")
@@ -7814,20 +7814,20 @@ fn print_coverage_report(
 }
 
 /// Generate random arguments for a property test function based on param types.
-fn generate_random_args(params: &[nixe::ast::Param], seed: u32) -> Vec<nixe::interp::Value> {
+fn generate_random_args(params: &[tallow::ast::Param], seed: u32) -> Vec<tallow::interp::Value> {
     use rand::Rng;
     let mut rng = rand::rng();
 
     params.iter().map(|param| {
         let _ = seed; // used for determinism hint (not strictly needed with thread_rng)
         match &param.ty.kind {
-            nixe::ast::TypeExprKind::Named(name) => match name.as_str() {
-                "i32" => nixe::interp::Value::Int(rng.random_range(-1000..=1000) as i128),
-                "i64" => nixe::interp::Value::Int(rng.random_range(-1000i64..=1000) as i128),
-                "u32" => nixe::interp::Value::Int(rng.random_range(0u32..=1000) as i128),
-                "u64" => nixe::interp::Value::Int(rng.random_range(0u64..=1000) as i128),
-                "f64" => nixe::interp::Value::Float(rng.random_range(-1000.0f64..=1000.0)),
-                "bool" => nixe::interp::Value::Bool(rng.random_bool(0.5)),
+            tallow::ast::TypeExprKind::Named(name) => match name.as_str() {
+                "i32" => tallow::interp::Value::Int(rng.random_range(-1000..=1000) as i128),
+                "i64" => tallow::interp::Value::Int(rng.random_range(-1000i64..=1000) as i128),
+                "u32" => tallow::interp::Value::Int(rng.random_range(0u32..=1000) as i128),
+                "u64" => tallow::interp::Value::Int(rng.random_range(0u64..=1000) as i128),
+                "f64" => tallow::interp::Value::Float(rng.random_range(-1000.0f64..=1000.0)),
+                "bool" => tallow::interp::Value::Bool(rng.random_bool(0.5)),
                 "String" => {
                     let len = rng.random_range(0usize..=20);
                     let s: String = (0..len).map(|_| {
@@ -7839,34 +7839,34 @@ fn generate_random_args(params: &[nixe::ast::Param], seed: u32) -> Vec<nixe::int
                             _ => 'a',
                         }
                     }).collect();
-                    nixe::interp::Value::String(s)
+                    tallow::interp::Value::String(s)
                 }
-                _ => nixe::interp::Value::Nil,
+                _ => tallow::interp::Value::Nil,
             },
-            _ => nixe::interp::Value::Nil,
+            _ => tallow::interp::Value::Nil,
         }
     }).collect()
 }
 
 /// Generate shrunk (minimal) arguments for counterexample simplification.
-fn shrink_args(params: &[nixe::ast::Param]) -> Vec<nixe::interp::Value> {
+fn shrink_args(params: &[tallow::ast::Param]) -> Vec<tallow::interp::Value> {
     params.iter().map(|param| {
         match &param.ty.kind {
-            nixe::ast::TypeExprKind::Named(name) => match name.as_str() {
-                "i32" | "i64" => nixe::interp::Value::Int(0),
-                "u32" | "u64" => nixe::interp::Value::Int(0),
-                "f64" => nixe::interp::Value::Float(0.0),
-                "bool" => nixe::interp::Value::Bool(false),
-                "String" => nixe::interp::Value::String(String::new()),
-                _ => nixe::interp::Value::Nil,
+            tallow::ast::TypeExprKind::Named(name) => match name.as_str() {
+                "i32" | "i64" => tallow::interp::Value::Int(0),
+                "u32" | "u64" => tallow::interp::Value::Int(0),
+                "f64" => tallow::interp::Value::Float(0.0),
+                "bool" => tallow::interp::Value::Bool(false),
+                "String" => tallow::interp::Value::String(String::new()),
+                _ => tallow::interp::Value::Nil,
             },
-            _ => nixe::interp::Value::Nil,
+            _ => tallow::interp::Value::Nil,
         }
     }).collect()
 }
 
 /// Format argument values for display in counterexample output.
-fn format_args_display(params: &[nixe::ast::Param], args: &[nixe::interp::Value]) -> String {
+fn format_args_display(params: &[tallow::ast::Param], args: &[tallow::interp::Value]) -> String {
     params.iter().zip(args.iter()).map(|(p, v)| {
         format!("{} = {}", p.name, v.as_string())
     }).collect::<Vec<_>>().join(", ")
@@ -7879,7 +7879,7 @@ fn discover_test_files(dir: &PathBuf, files: &mut Vec<PathBuf>) -> anyhow::Resul
         if path.is_dir() {
             discover_test_files(&path, files)?;
         } else if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-            if name.ends_with("_test.nx") || name.ends_with(".test.nx") || name.starts_with("test_") {
+            if name.ends_with("_test.tl") || name.ends_with(".test.tl") || name.starts_with("test_") {
                 files.push(path);
             }
         }
@@ -7887,7 +7887,7 @@ fn discover_test_files(dir: &PathBuf, files: &mut Vec<PathBuf>) -> anyhow::Resul
     Ok(())
 }
 
-// ── nixe doc ─────────────────────────────────────────────────────────────────
+// ── tallow doc ─────────────────────────────────────────────────────────────────
 
 /// Discover all .nx files under `dir` recursively, appending to `out`.
 fn collect_nx_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
@@ -7972,8 +7972,8 @@ fn extract_doc_comment(source: &str, item_start: usize) -> String {
 
 /// Walk an AST and produce `DocItem`s.  Signatures contain inline HTML spans
 /// for syntax highlighting.
-fn extract_doc_items(program: &nixe::ast::Program, source: &str) -> Vec<DocItem> {
-    use nixe::ast::*;
+fn extract_doc_items(program: &tallow::ast::Program, source: &str) -> Vec<DocItem> {
+    use tallow::ast::*;
     let mut items: Vec<DocItem> = Vec::new();
 
     for ast_item in &program.items {
@@ -8167,10 +8167,10 @@ fn extract_doc_items(program: &nixe::ast::Program, source: &str) -> Vec<DocItem>
 
             Item::TypeAlias(t) => {
                 let qualifier = match t.qualifier {
-                    Some(nixe::ast::TypeQualifier::Private) => {
+                    Some(tallow::ast::TypeQualifier::Private) => {
                         "<span class=\"type\">private </span>"
                     }
-                    Some(nixe::ast::TypeQualifier::Secret) => {
+                    Some(tallow::ast::TypeQualifier::Secret) => {
                         "<span class=\"type\">secret </span>"
                     }
                     None => "",
@@ -8256,7 +8256,7 @@ fn doc_html_head(title: &str) -> String {
 /// (or `"__index__"` for the index page).
 fn doc_sidebar(modules: &[ModuleDoc], active_name: &str) -> String {
     let mut sb = String::from("<nav class=\"sidebar\">");
-    sb.push_str("<h2><a href=\"index.html\">Nixe API</a></h2>");
+    sb.push_str("<h2><a href=\"index.html\">Tallow API</a></h2>");
 
     let src_mods: Vec<&ModuleDoc> = modules.iter().filter(|m| !m.is_stdlib).collect();
     if !src_mods.is_empty() {
@@ -8290,7 +8290,7 @@ fn doc_sidebar(modules: &[ModuleDoc], active_name: &str) -> String {
 
 /// Render one module page to an HTML string.
 fn render_module_page(module: &ModuleDoc, all_modules: &[ModuleDoc]) -> String {
-    let title = format!("nixe \u{2014} {}", module.label);
+    let title = format!("tallow \u{2014} {}", module.label);
     let mut out = doc_html_head(&title);
     out.push_str(&doc_sidebar(all_modules, &module.name));
     out.push_str("<main>");
@@ -8397,7 +8397,7 @@ fn render_module_page(module: &ModuleDoc, all_modules: &[ModuleDoc]) -> String {
 
 /// Render the top-level index page.
 fn render_index_page(modules: &[ModuleDoc]) -> String {
-    let title = "Nixe API Documentation";
+    let title = "Tallow API Documentation";
     let mut out = doc_html_head(title);
     out.push_str(&doc_sidebar(modules, "__index__"));
     out.push_str("<main>");
@@ -8478,12 +8478,12 @@ fn parse_nx_file_for_doc(
         Err(_) => return ModuleDoc { name, label, is_stdlib, items: Vec::new() },
     };
 
-    let (tokens, lex_errors) = nixe::lexer::tokenize(&source);
+    let (tokens, lex_errors) = tallow::lexer::tokenize(&source);
     if !lex_errors.is_empty() {
         return ModuleDoc { name, label, is_stdlib, items: Vec::new() };
     }
 
-    let program = match nixe::parser::Parser::parse(tokens) {
+    let program = match tallow::parser::Parser::parse(tokens) {
         Ok(p) => p,
         Err(_) => return ModuleDoc { name, label, is_stdlib, items: Vec::new() },
     };
@@ -8492,7 +8492,7 @@ fn parse_nx_file_for_doc(
     ModuleDoc { name, label, is_stdlib, items }
 }
 
-/// Entry point for `nixe doc [path] [--format html|json]`.
+/// Entry point for `tallow doc [path] [--format html|json]`.
 fn run_doc_project(path: &std::path::Path, format: &str) {
     // Determine project root from the path argument.
     let project_root = if path.is_dir() {
@@ -8513,7 +8513,7 @@ fn run_doc_project(path: &std::path::Path, format: &str) {
             "error: no src/ or stdlib/ directory found in {}",
             project_root.display()
         );
-        eprintln!("hint: run `nixe doc` from your project root, or pass the project directory");
+        eprintln!("hint: run `tallow doc` from your project root, or pass the project directory");
         std::process::exit(exit_codes::IO_ERROR);
     }
 
@@ -8582,8 +8582,8 @@ fn run_doc_project(path: &std::path::Path, format: &str) {
     println!("  open: {}", index_path.display());
 }
 
-fn format_type_expr(ty: &nixe::ast::TypeExpr) -> String {
-    use nixe::ast::TypeExprKind;
+fn format_type_expr(ty: &tallow::ast::TypeExpr) -> String {
+    use tallow::ast::TypeExprKind;
     match &ty.kind {
         TypeExprKind::Named(name) => name.clone(),
         TypeExprKind::Generic { name, args } => {
@@ -8603,16 +8603,16 @@ fn format_type_expr(ty: &nixe::ast::TypeExpr) -> String {
     }
 }
 
-// ── nixe audit --cloud ──────────────────────────────────────────────────────
+// ── tallow audit --cloud ──────────────────────────────────────────────────────
 
 fn run_cloud_audit(
-    program: &nixe::ast::Program,
+    program: &tallow::ast::Program,
     filename: &str,
     format: &str,
     errors: usize,
     warnings: usize,
 ) {
-    use nixe::ast::*;
+    use tallow::ast::*;
 
     // Collect cloud-relevant annotations and function patterns
     let mut iac_configs = 0usize;
@@ -8683,7 +8683,7 @@ fn run_cloud_audit(
         });
         println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
     } else {
-        println!("nixe audit --cloud: {filename}");
+        println!("tallow audit --cloud: {filename}");
         println!("Container & Cloud Security Report (Phase 42)");
         println!("════════════════════════════════════════════════════════════");
         println!();
@@ -8727,10 +8727,10 @@ mod pia_tests {
     use super::*;
 
     fn parse_and_pia(source: &str) -> PiaReport {
-        let (tokens, _) = nixe::lexer::tokenize(source);
-        let program = nixe::parser::Parser::parse(tokens).unwrap();
-        let (env, _) = nixe::typeck::TypeChecker::new(&program).check();
-        generate_pia_report(&program, &env, "test.nx")
+        let (tokens, _) = tallow::lexer::tokenize(source);
+        let program = tallow::parser::Parser::parse(tokens).unwrap();
+        let (env, _) = tallow::typeck::TypeChecker::new(&program).check();
+        generate_pia_report(&program, &env, "test.tl")
     }
 
     #[test]
@@ -8885,7 +8885,7 @@ fn process(x: String) -> String { x }
         let mut json = String::from("{\n");
         json.push_str(&format!("  \"file\": \"{}\"\n", report.file));
         json.push('}');
-        assert!(json.contains("test.nx"));
+        assert!(json.contains("test.tl"));
     }
 
     #[test]
@@ -8902,16 +8902,16 @@ fn process(x: String) -> String { x }
 
 #[cfg(test)]
 mod opsec_integration_tests {
-    fn run_check(source: &str) -> nixe::error::Diagnostics {
-        let (tokens, _) = nixe::lexer::tokenize(source);
-        let program = nixe::parser::Parser::parse(tokens).unwrap();
-        let (env, _) = nixe::typeck::TypeChecker::new(&program).check();
-        nixe::opsec_pass::OpsecPass::new(&program, &env).check()
+    fn run_check(source: &str) -> tallow::error::Diagnostics {
+        let (tokens, _) = tallow::lexer::tokenize(source);
+        let program = tallow::parser::Parser::parse(tokens).unwrap();
+        let (env, _) = tallow::typeck::TypeChecker::new(&program).check();
+        tallow::opsec_pass::OpsecPass::new(&program, &env).check()
     }
 
     #[test]
     fn opsec_valid_fixture_no_errors() {
-        let source = std::fs::read_to_string("tests/fixtures/opsec_valid.nx")
+        let source = std::fs::read_to_string("tests/fixtures/opsec_valid.tl")
             .expect("opsec_valid.nx fixture missing");
         let diags = run_check(&source);
         assert!(
@@ -8923,7 +8923,7 @@ mod opsec_integration_tests {
 
     #[test]
     fn opsec_invalid_fixture_emits_e0900() {
-        let source = std::fs::read_to_string("tests/fixtures/opsec_invalid.nx")
+        let source = std::fs::read_to_string("tests/fixtures/opsec_invalid.tl")
             .expect("opsec_invalid.nx fixture missing");
         let diags = run_check(&source);
         assert!(diags.has_errors(), "opsec_invalid.nx should emit errors");
@@ -8937,13 +8937,13 @@ mod opsec_integration_tests {
 #[cfg(test)]
 mod test_framework_tests {
     use super::*;
-    use nixe::interp::{Interpreter, Value};
+    use tallow::interp::{Interpreter, Value};
 
     /// Helper: parse source, register in interpreter, return interpreter
     fn setup_interp(source: &str) -> Interpreter {
-        let (tokens, lex_errors) = nixe::lexer::tokenize(source);
+        let (tokens, lex_errors) = tallow::lexer::tokenize(source);
         assert!(lex_errors.is_empty(), "lex errors: {:?}", lex_errors);
-        let program = nixe::parser::Parser::parse(tokens).expect("parse failed");
+        let program = tallow::parser::Parser::parse(tokens).expect("parse failed");
         let mut interp = Interpreter::new();
         interp.register(&program).expect("register failed");
         interp
@@ -8954,7 +8954,7 @@ mod test_framework_tests {
     #[test]
     fn test_framework_lifecycle_before_each() {
         let dir = tempfile::tempdir().unwrap();
-        let test_file = dir.path().join("lifecycle_test.nx");
+        let test_file = dir.path().join("lifecycle_test.tl");
         // before_each uses print() so we can verify it ran from stdout
         // The test verifies that before_each is called (print appears in output)
         std::fs::write(&test_file, r#"
@@ -8979,7 +8979,7 @@ fn test_b() {
     #[test]
     fn test_framework_lifecycle_after_each() {
         let dir = tempfile::tempdir().unwrap();
-        let test_file = dir.path().join("after_each_test.nx");
+        let test_file = dir.path().join("after_each_test.tl");
         std::fs::write(&test_file, r#"
 fn after_each() {
     print("TEARDOWN")
@@ -9002,7 +9002,7 @@ fn test_b() {
     #[test]
     fn test_framework_lifecycle_before_all_after_all() {
         let dir = tempfile::tempdir().unwrap();
-        let test_file = dir.path().join("all_hooks_test.nx");
+        let test_file = dir.path().join("all_hooks_test.tl");
         std::fs::write(&test_file, r#"
 fn before_all() {
     print("INIT")
@@ -9113,7 +9113,7 @@ fn test_it() {
     #[test]
     fn test_framework_filter() {
         let dir = tempfile::tempdir().unwrap();
-        let test_file = dir.path().join("filter_test.nx");
+        let test_file = dir.path().join("filter_test.tl");
         std::fs::write(&test_file, r#"
 fn test_alpha() {
     assert(true, "pass")
@@ -9132,7 +9132,7 @@ fn test_beta() {
 #[cfg(test)]
 mod test_coverage_tests {
     use super::*;
-    use nixe::interp::Interpreter;
+    use tallow::interp::Interpreter;
 
     // ── Test 1: --coverage enables function-level coverage tracking ──
 
@@ -9145,8 +9145,8 @@ fn test_uses_helper() {
     assert_eq(x, 42)
 }
 "#;
-        let (tokens, _) = nixe::lexer::tokenize(source);
-        let program = nixe::parser::Parser::parse(tokens).unwrap();
+        let (tokens, _) = tallow::lexer::tokenize(source);
+        let program = tallow::parser::Parser::parse(tokens).unwrap();
         let mut interp = Interpreter::new();
         interp.enable_coverage();
         interp.register(&program).unwrap();
@@ -9169,8 +9169,8 @@ fn test_calls_add_twice() {
     assert_eq(y, 7)
 }
 "#;
-        let (tokens, _) = nixe::lexer::tokenize(source);
-        let program = nixe::parser::Parser::parse(tokens).unwrap();
+        let (tokens, _) = tallow::lexer::tokenize(source);
+        let program = tallow::parser::Parser::parse(tokens).unwrap();
         let mut interp = Interpreter::new();
         interp.enable_coverage();
         interp.register(&program).unwrap();
@@ -9192,8 +9192,8 @@ fn test_partial_coverage() {
     assert_eq(x, 1)
 }
 "#;
-        let (tokens, _) = nixe::lexer::tokenize(source);
-        let program = nixe::parser::Parser::parse(tokens).unwrap();
+        let (tokens, _) = tallow::lexer::tokenize(source);
+        let program = tallow::parser::Parser::parse(tokens).unwrap();
         let mut interp = Interpreter::new();
         interp.enable_coverage();
         interp.register(&program).unwrap();
@@ -9217,8 +9217,8 @@ fn test_one_covered() {
     assert_eq(x, 1)
 }
 "#;
-        let (tokens, _) = nixe::lexer::tokenize(source);
-        let program = nixe::parser::Parser::parse(tokens).unwrap();
+        let (tokens, _) = tallow::lexer::tokenize(source);
+        let program = tallow::parser::Parser::parse(tokens).unwrap();
         let mut interp = Interpreter::new();
         interp.enable_coverage();
         interp.register(&program).unwrap();
@@ -9236,7 +9236,7 @@ fn test_one_covered() {
     #[test]
     fn test_coverage_excludes_hooks() {
         let dir = tempfile::tempdir().unwrap();
-        let test_file = dir.path().join("cov_hooks_test.nx");
+        let test_file = dir.path().join("cov_hooks_test.tl");
         std::fs::write(&test_file, r#"
 fn before_each() {
     print("setup")
@@ -9257,11 +9257,11 @@ fn test_with_hook() {
 
 #[cfg(test)]
 mod cli_target_tests {
-    use nixe::codegen::TargetConfig;
+    use tallow::codegen::TargetConfig;
 
     #[test]
     fn cli_target_arm64_linux_parsed() {
-        // Simulates: nixe build --target arm64-linux file.nx
+        // Simulates: tallow build --target arm64-linux file.tl
         let target_str = "arm64-linux";
         let tc = TargetConfig::from_target_str(target_str).unwrap();
         assert_eq!(tc.triple, "aarch64-unknown-linux-gnu");
@@ -9283,7 +9283,7 @@ mod cli_target_tests {
 
     #[test]
     fn cli_target_cross_compile_run_warning() {
-        // nixe run --target arm64-linux should detect cross-compilation
+        // tallow run --target arm64-linux should detect cross-compilation
         let host = TargetConfig::host();
         let cross = TargetConfig::from_target_str("arm64-linux").unwrap();
         // On a non-ARM64 Linux machine, these triples differ
@@ -9320,7 +9320,7 @@ mod cli_target_tests {
         // WASM target should produce .wasm file
         let tc = TargetConfig::from_target_str("wasm").unwrap();
         assert!(tc.is_wasm);
-        let path = std::path::PathBuf::from("test.nx");
+        let path = std::path::PathBuf::from("test.tl");
         let output = if tc.is_wasm {
             path.with_extension("wasm")
         } else if tc.is_windows {
@@ -9335,13 +9335,13 @@ mod cli_target_tests {
     fn cli_target_build_ir_uses_specified_target() {
         // Full integration test: parse source, codegen with specific target, check IR
         let source = r#"fn main() { print("hello") }"#;
-        let (tokens, errors) = nixe::lexer::tokenize(source);
+        let (tokens, errors) = tallow::lexer::tokenize(source);
         assert!(errors.is_empty());
-        let program = nixe::parser::Parser::parse(tokens).unwrap();
-        let (env, _) = nixe::typeck::TypeChecker::new(&program).check();
+        let program = tallow::parser::Parser::parse(tokens).unwrap();
+        let (env, _) = tallow::typeck::TypeChecker::new(&program).check();
 
         let target = TargetConfig::from_target_str("arm64-linux").unwrap();
-        let mut cg = nixe::codegen::CodeGen::new_with_target(&program, &env, target);
+        let mut cg = tallow::codegen::CodeGen::new_with_target(&program, &env, target);
         let ir = cg.emit_module().unwrap();
 
         assert!(ir.contains("aarch64-unknown-linux-gnu"), "IR triple should be aarch64");
@@ -9410,10 +9410,10 @@ mod phase66_enterprise_cli_tests {
     fn test_config_path() {
         let config_dir = dirs::config_dir()
             .unwrap_or_else(|| std::path::PathBuf::from("."))
-            .join("nixe");
+            .join("tallow");
         let config_path = config_dir.join("config.toml");
         let path_str = config_path.display().to_string();
-        assert!(path_str.contains("nixe"), "config path should contain 'nixe': {path_str}");
+        assert!(path_str.contains("tallow"), "config path should contain 'tallow': {path_str}");
         assert!(path_str.ends_with("config.toml"), "config path should end with config.toml: {path_str}");
     }
 
@@ -9456,14 +9456,14 @@ fn main() {
     print(x)
 }
 "#;
-        let (tokens, lex_errors) = nixe::lexer::tokenize(source);
+        let (tokens, lex_errors) = tallow::lexer::tokenize(source);
         assert!(lex_errors.is_empty());
-        let program = nixe::parser::Parser::parse(tokens).unwrap();
-        let (env, typeck_diags) = nixe::typeck::TypeChecker::new(&program).check();
+        let program = tallow::parser::Parser::parse(tokens).unwrap();
+        let (env, typeck_diags) = tallow::typeck::TypeChecker::new(&program).check();
         let _ = &env; // used for compilation
 
         // Simulate JSON diagnostic output
-        let filename = "test.nx";
+        let filename = "test.tl";
         let errors = typeck_diags.error_count();
         let warnings = typeck_diags.warning_count();
         let diag_json: Vec<serde_json::Value> = typeck_diags.items.iter().map(|d| {
@@ -9471,8 +9471,8 @@ fn main() {
             serde_json::json!({
                 "code": d.code,
                 "severity": match d.severity {
-                    nixe::error::Severity::Error => "error",
-                    nixe::error::Severity::Warning => "warning",
+                    tallow::error::Severity::Error => "error",
+                    tallow::error::Severity::Warning => "warning",
                 },
                 "message": d.msg,
                 "file": filename,
@@ -9490,7 +9490,7 @@ fn main() {
         let json_str = serde_json::to_string_pretty(&output).unwrap();
         // Must be valid JSON
         let parsed: serde_json::Value = serde_json::from_str(&json_str).unwrap();
-        assert_eq!(parsed["file"], "test.nx");
+        assert_eq!(parsed["file"], "test.tl");
         assert!(parsed["items"].as_u64().unwrap() > 0);
         assert!(parsed["diagnostics"].is_array());
     }
@@ -9506,10 +9506,10 @@ fn main() {
     print(codes.ICE)
 }
 "#;
-        let (tokens, lex_errors) = nixe::lexer::tokenize(source);
+        let (tokens, lex_errors) = tallow::lexer::tokenize(source);
         assert!(lex_errors.is_empty());
-        let program = nixe::parser::Parser::parse(tokens).unwrap();
-        let mut interp = nixe::interp::Interpreter::new();
+        let program = tallow::parser::Parser::parse(tokens).unwrap();
+        let mut interp = tallow::interp::Interpreter::new();
         let result = interp.run(&program);
         assert!(result.is_ok(), "ExitCode sentinel should be accessible: {:?}", result.err());
     }
@@ -9524,10 +9524,10 @@ fn main() {
     print(diag.errors)
 }
 "#;
-        let (tokens, lex_errors) = nixe::lexer::tokenize(source);
+        let (tokens, lex_errors) = tallow::lexer::tokenize(source);
         assert!(lex_errors.is_empty());
-        let program = nixe::parser::Parser::parse(tokens).unwrap();
-        let mut interp = nixe::interp::Interpreter::new();
+        let program = tallow::parser::Parser::parse(tokens).unwrap();
+        let mut interp = tallow::interp::Interpreter::new();
         let result = interp.run(&program);
         assert!(result.is_ok(), "DiagnosticOutput sentinel should be accessible: {:?}", result.err());
     }

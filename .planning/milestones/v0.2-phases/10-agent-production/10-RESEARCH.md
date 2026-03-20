@@ -283,7 +283,7 @@ let shutdown_flag = Arc::new(AtomicBool::new(false));
 let flag_clone = shutdown_flag.clone();
 ctrlc::set_handler(move || {
     flag_clone.store(true, Ordering::SeqCst);
-    eprintln!("\n[nixe] Shutdown signal received, persisting state...");
+    eprintln!("\n[tallow] Shutdown signal received, persisting state...");
 }).expect("Error setting Ctrl-C handler");
 
 // In interpreter, check during pre_step
@@ -488,7 +488,7 @@ if self.shutdown_flag.as_ref().map_or(false, |f| f.load(Ordering::SeqCst)) {
 1. **OTel span export destination**
    - What we know: Spans can be written to a JSONL file, exported via HTTP POST to an OTel Collector, or stored in SQLite
    - What's unclear: Should the default be file export (simplest), SQLite (most durable), or both?
-   - Recommendation: Default to SQLite storage (consistent with event store). Add optional HTTP export via `nixe.toml` config. File export as `NIXE_OTEL_FILE=/path` env var.
+   - Recommendation: Default to SQLite storage (consistent with event store). Add optional HTTP export via `tallow.toml` config. File export as `TALLOW_OTEL_FILE=/path` env var.
 
 2. **Checkpoint frequency default**
    - What we know: Existing `checkpoint_frequency` is per-step human checkpoints. New auto-checkpoint for durability is different.

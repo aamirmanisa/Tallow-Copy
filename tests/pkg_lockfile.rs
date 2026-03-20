@@ -1,6 +1,6 @@
-use nixe::pkg::lockfile::*;
-use nixe::pkg::resolver::InMemoryRegistry;
-use nixe::pkg::semver_req::parse_version_req;
+use tallow::pkg::lockfile::*;
+use tallow::pkg::resolver::InMemoryRegistry;
+use tallow::pkg::semver_req::parse_version_req;
 use semver::Version;
 use std::collections::HashMap;
 use tempfile::TempDir;
@@ -100,7 +100,7 @@ fn test_write_and_read_lockfile() {
     let lockfile = generate_lockfile(&resolved, &registry, &hashes);
 
     let dir = TempDir::new().unwrap();
-    let path = dir.path().join("nixe.lock");
+    let path = dir.path().join("tallow.lock");
 
     write_lockfile(&lockfile, &path).unwrap();
     let read_back = read_lockfile(&path).unwrap();

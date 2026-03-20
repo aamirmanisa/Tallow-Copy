@@ -6,9 +6,9 @@
 
 ## Summary
 
-Phase 25 adds six distinct features to the Nixe compiler, spanning three categories: security compiler passes (constant-time verification, contracts, property-based testing), privacy primitives (k-anonymity, synthetic data generation), and regulatory compliance (EU AI Act classification). All six follow the proven two-phase collect+validate pattern used by every existing Nixe compiler pass.
+Phase 25 adds six distinct features to the Tallow compiler, spanning three categories: security compiler passes (constant-time verification, contracts, property-based testing), privacy primitives (k-anonymity, synthetic data generation), and regulatory compliance (EU AI Act classification). All six follow the proven two-phase collect+validate pattern used by every existing Tallow compiler pass.
 
-The constant-time pass is the most technically novel -- it performs AST-level taint tracking of `secret` types through control flow, flagging any if/match/while/for/index expression that depends on a secret value. The contract annotations (`@requires`/`@ensures`/`@invariant`) are best implemented as runtime assertion injection during interpretation (no SMT solver needed). Property-based testing requires a random value generator per Nixe type, integrated into the existing `nixe test` runner. The k-anonymity and synthetic data features are stdlib method implementations in the interpreter. The EU AI Act annotation is a straightforward annotation validation pass.
+The constant-time pass is the most technically novel -- it performs AST-level taint tracking of `secret` types through control flow, flagging any if/match/while/for/index expression that depends on a secret value. The contract annotations (`@requires`/`@ensures`/`@invariant`) are best implemented as runtime assertion injection during interpretation (no SMT solver needed). Property-based testing requires a random value generator per Tallow type, integrated into the existing `tallow test` runner. The k-anonymity and synthetic data features are stdlib method implementations in the interpreter. The EU AI Act annotation is a straightforward annotation validation pass.
 
 **Primary recommendation:** Implement as three new compiler pass files (`src/ct_pass.rs`, `src/contract_pass.rs`, `src/ai_risk_pass.rs`), extend the interpreter for contracts/property-testing/anonymization, and extend the test runner for `@property` functions.
 
@@ -19,7 +19,7 @@ The constant-time pass is the most technically novel -- it performs AST-level ta
 |----|-------------|-----------------|
 | SECPASS-01 | Constant-time pass rejects secret-dependent branches/memory access | ct_pass.rs with taint tracking through ExprKind tree |
 | SECPASS-02 | @requires/@ensures/@invariant contract annotations | contract_pass.rs for validation + interp.rs assertion injection |
-| SECPASS-03 | @property fn property-based testing in nixe test | Test runner extension + random value generators |
+| SECPASS-03 | @property fn property-based testing in tallow test | Test runner extension + random value generators |
 | PRIVX-03 | k-anonymity via data.anonymize(k: 5) | Interpreter method dispatch + generalization algorithm |
 | PRIVX-04 | Dataset.synthesize(schema, n: 1000) | Interpreter static method + distribution sampling |
 | PRIVX-06 | @ai_risk_level(.high) EU AI Act classification | ai_risk_pass.rs annotation validation |
@@ -48,15 +48,15 @@ The constant-time pass is the most technically novel -- it performs AST-level ta
 
 | Instead of | Could Use | Tradeoff |
 |------------|-----------|----------|
-| AST-level CT analysis | LLVM-level CT (like Trail of Bits) | LLVM-level catches compiler-introduced branches but requires LLVM pass; AST-level is practical for Nixe's current stage and catches developer-authored timing leaks |
+| AST-level CT analysis | LLVM-level CT (like Trail of Bits) | LLVM-level catches compiler-introduced branches but requires LLVM pass; AST-level is practical for Tallow's current stage and catches developer-authored timing leaks |
 | Runtime contract assertions | SMT solver (Z3) | Z3 gives true compile-time verification but adds massive dependency; runtime assertions are pragmatic and match Eiffel/Rust `contracts` crate approach |
-| Custom property gen | proptest crate | proptest is Rust-only; Nixe needs generators for Nixe types interpreted at runtime |
+| Custom property gen | proptest crate | proptest is Rust-only; Tallow needs generators for Tallow types interpreted at runtime |
 
 ## Architecture Patterns
 
 ### Proven Pass Structure (from existing codebase)
 
-Every Nixe compiler pass follows this exact pattern:
+Every Tallow compiler pass follows this exact pattern:
 
 ```rust
 pub struct XxxPass<'a> {
@@ -95,9 +95,9 @@ impl<'a> XxxPass<'a> {
 
 ```rust
 // In the check/build/run command handler (around line 369-429):
-use nixe::ct_pass::ConstantTimePass;
-use nixe::contract_pass::ContractPass;
-use nixe::ai_risk_pass::AiRiskPass;
+use tallow::ct_pass::ConstantTimePass;
+use tallow::contract_pass::ContractPass;
+use tallow::ai_risk_pass::AiRiskPass;
 
 let ct_diags = ConstantTimePass::new(&program, &env).check();
 let contract_diags = ContractPass::new(&program, &env).check();
@@ -169,7 +169,7 @@ src/
 ### Constant-Time Pass: Secret Taint Tracking
 
 ```rust
-// Source: Nixe codebase pattern (dp_pass.rs, privacy_pass.rs)
+// Source: Tallow codebase pattern (dp_pass.rs, privacy_pass.rs)
 
 /// Track whether an expression depends on a `secret` type variable.
 fn expr_is_secret_tainted(
@@ -292,7 +292,7 @@ let property_fns: Vec<&FnDecl> = program.items.iter().filter_map(|item| {
 // 4. If any call panics/fails assertion, shrink inputs and report minimal failing case
 ```
 
-### Random Value Generators for Nixe Types
+### Random Value Generators for Tallow Types
 
 ```rust
 fn generate_random_value(ty: &Type, rng: &mut impl Rng) -> Value {
@@ -450,7 +450,7 @@ Per the EU AI Act, high-risk systems must satisfy:
 
 2. **Property test shrinking**
    - What we know: Shrinking finds minimal failing inputs by progressively simplifying
-   - What's unclear: How deep should shrinking go for Nixe's type system?
+   - What's unclear: How deep should shrinking go for Tallow's type system?
    - Recommendation: Simple shrinking only -- halve integers, remove characters from strings, remove array elements. Max 100 shrink attempts.
 
 3. **k-Anonymity quasi-identifier selection**
@@ -461,7 +461,7 @@ Per the EU AI Act, high-risk systems must satisfy:
 4. **Constant-time pass scope**
    - What we know: Should flag secret-dependent branches in user code
    - What's unclear: Should it run on ALL functions or only those marked `@constant_time`?
-   - Recommendation: Run on ALL functions that have parameters of `secret` type. No opt-in annotation needed -- if you take a secret, your code must be constant-time. This matches Nixe's "illegal operations don't compile" philosophy.
+   - Recommendation: Run on ALL functions that have parameters of `secret` type. No opt-in annotation needed -- if you take a secret, your code must be constant-time. This matches Tallow's "illegal operations don't compile" philosophy.
 
 ## Validation Architecture
 
@@ -503,10 +503,10 @@ Per the EU AI Act, high-risk systems must satisfy:
 ## Sources
 
 ### Primary (HIGH confidence)
-- Nixe codebase: `src/dp_pass.rs`, `src/privacy_pass.rs`, `src/sandbox_pass.rs`, `src/lineage_pass.rs` -- proven pass patterns
-- Nixe codebase: `src/ast.rs` -- Annotation, ExprKind, TypeQualifier::Secret definitions
-- Nixe codebase: `src/main.rs` lines 369-429 -- pass registration pattern
-- Nixe codebase: `src/interp.rs` lines 4043+ -- call_method dispatch pattern
+- Tallow codebase: `src/dp_pass.rs`, `src/privacy_pass.rs`, `src/sandbox_pass.rs`, `src/lineage_pass.rs` -- proven pass patterns
+- Tallow codebase: `src/ast.rs` -- Annotation, ExprKind, TypeQualifier::Secret definitions
+- Tallow codebase: `src/main.rs` lines 369-429 -- pass registration pattern
+- Tallow codebase: `src/interp.rs` lines 4043+ -- call_method dispatch pattern
 - [Trail of Bits: Constant-time support in LLVM](https://blog.trailofbits.com/2025/12/02/introducing-constant-time-support-for-llvm-to-protect-cryptographic-code/) -- CT verification approaches
 - [FaCT DSL paper (PLDI 2019)](https://ranjitjhala.github.io/static/fact_dsl.pdf) -- secret type system for CT
 - [EU AI Act official summary](https://artificialintelligenceact.eu/high-level-summary/) -- risk levels and obligations
@@ -518,7 +518,7 @@ Per the EU AI Act, high-risk systems must satisfy:
 - [CT-LLVM (2025)](https://eprint.iacr.org/2025/338.pdf) -- large-scale constant-time analysis
 
 ### Tertiary (LOW confidence)
-- Synthetic data generation approach -- based on general knowledge of statistical sampling; no specific Nixe-applicable tool verified
+- Synthetic data generation approach -- based on general knowledge of statistical sampling; no specific Tallow-applicable tool verified
 
 ## Metadata
 
@@ -527,8 +527,8 @@ Per the EU AI Act, high-risk systems must satisfy:
 - Architecture: HIGH -- six existing compiler passes provide exact template
 - Constant-time analysis: HIGH -- FaCT and Trail of Bits provide well-documented approaches; AST-level taint tracking is straightforward
 - Contracts: HIGH -- Eiffel/Rust contracts crate provide clear model; runtime assertions avoid SMT complexity
-- Property testing: MEDIUM -- generator and shrinking implementation is well-understood but integration with Nixe's test runner needs design work
-- k-Anonymity: MEDIUM -- algorithm is well-documented but mapping to Nixe's Value type system needs careful implementation
+- Property testing: MEDIUM -- generator and shrinking implementation is well-understood but integration with Tallow's test runner needs design work
+- k-Anonymity: MEDIUM -- algorithm is well-documented but mapping to Tallow's Value type system needs careful implementation
 - Synthetic data: MEDIUM -- simple distribution sampling is straightforward but schema parsing from type info needs design
 - EU AI Act: HIGH -- risk levels and obligations are clearly defined in regulation
 

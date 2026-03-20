@@ -21,7 +21,7 @@ re_verification: false
 |---|-------|--------|----------|
 | 1 | Compiler rejects secret-dependent branches/memory access | VERIFIED | `src/consttime_pass.rs` (633 lines) with E1200-E1203 error codes, taint analysis, 10 unit tests |
 | 2 | @requires/@ensures/@invariant annotations validated at compile time and enforced at runtime | VERIFIED | `src/contract_pass.rs` (740 lines) with E1300-E1306, runtime checks in `src/interp.rs` at line 3828 |
-| 3 | @property functions run 100 random trials with shrinking in nixe test | VERIFIED | `src/main.rs` lines 2476-2572 with generate_random_args, shrink_args, 100-trial loop |
+| 3 | @property functions run 100 random trials with shrinking in tallow test | VERIFIED | `src/main.rs` lines 2476-2572 with generate_random_args, shrink_args, 100-trial loop |
 | 4 | data.anonymize(k: N) performs k-anonymity generalization | VERIFIED | `src/interp.rs` k_anonymize() helper + .anonymize() dispatch in call_method, 6 interp tests |
 | 5 | Dataset.synthesize(schema, n: N) generates synthetic data | VERIFIED | `src/interp.rs` dataset_synthesize() with static dispatch on Ident("Dataset"), type-aware generation |
 | 6 | @ai_risk_level annotation validates EU AI Act classification | VERIFIED | `src/ai_act_pass.rs` (323 lines) with E1400-E1402, W1400-W1401, 8 unit tests |
@@ -39,10 +39,10 @@ re_verification: false
 | `src/parser.rs` (modified) | Expression annotation arg parsing | VERIFIED | Backtrack-based expression parsing in parse_annotation_arg for `@requires(n > 0)` |
 | `src/main.rs` (modified) | All passes wired + property test runner | VERIFIED | Passes at lines 435/438/441, diagnostics at 487-494, property runner at 2540-2572 |
 | `src/lib.rs` (modified) | Module registrations | VERIFIED | `pub mod ai_act_pass`, `pub mod consttime_pass`, `pub mod contract_pass` |
-| `tests/fixtures/consttime.nx` | Constant-time test fixture | VERIFIED | 599 bytes, exercises E1200/E1203 triggers and allowlisted methods |
-| `tests/fixtures/contracts.nx` | Contract test fixture | VERIFIED | 483 bytes, factorial with @requires, absolute with @ensures, property test |
-| `tests/fixtures/anonymize.nx` | Anonymize/synthesize test fixture | VERIFIED | 767 bytes, k-anonymity on Person structs, Dataset.synthesize |
-| `tests/fixtures/ai_act.nx` | AI Act test fixture | VERIFIED | 436 bytes, .minimal and .high risk level annotations |
+| `tests/fixtures/consttime.tl` | Constant-time test fixture | VERIFIED | 599 bytes, exercises E1200/E1203 triggers and allowlisted methods |
+| `tests/fixtures/contracts.tl` | Contract test fixture | VERIFIED | 483 bytes, factorial with @requires, absolute with @ensures, property test |
+| `tests/fixtures/anonymize.tl` | Anonymize/synthesize test fixture | VERIFIED | 767 bytes, k-anonymity on Person structs, Dataset.synthesize |
+| `tests/fixtures/ai_act.tl` | AI Act test fixture | VERIFIED | 436 bytes, .minimal and .high risk level annotations |
 
 ### Key Link Verification
 
@@ -63,7 +63,7 @@ re_verification: false
 |-------------|------------|-------------|--------|----------|
 | SECPASS-01 | 25-01 | Constant-time pass rejects secret-dependent branches/memory access | SATISFIED | consttime_pass.rs E1200-E1203, taint propagation, 10 tests |
 | SECPASS-02 | 25-02 | @requires/@ensures/@invariant contract programming | SATISFIED | contract_pass.rs E1300-E1303 + interp.rs runtime enforcement |
-| SECPASS-03 | 25-02 | @property property-based testing in nixe test | SATISFIED | main.rs property discovery + 100-trial runner + shrinking |
+| SECPASS-03 | 25-02 | @property property-based testing in tallow test | SATISFIED | main.rs property discovery + 100-trial runner + shrinking |
 | PRIVX-03 | 25-03 | k-anonymity via data.anonymize(k: N) | SATISFIED | interp.rs k_anonymize() with greedy generalization |
 | PRIVX-04 | 25-03 | Dataset.synthesize(schema, n: N) synthetic data | SATISFIED | interp.rs dataset_synthesize() with type-aware generation |
 | PRIVX-06 | 25-03 | @ai_risk_level EU AI Act classification | SATISFIED | ai_act_pass.rs E1400-E1402, W1400-W1401 |
@@ -80,19 +80,19 @@ No orphaned requirements. All 6 IDs mapped to Phase 25 in REQUIREMENTS.md are cl
 
 ### 1. Constant-Time Pass Correctness on Real Crypto Code
 
-**Test:** Write a realistic cryptographic comparison function with secret types and run `nixe check`
+**Test:** Write a realistic cryptographic comparison function with secret types and run `tallow check`
 **Expected:** E1200 emitted for secret-dependent branches, allowlisted methods pass clean
 **Why human:** Requires running the compiler on realistic input to verify end-to-end behavior
 
 ### 2. Property Test Random Distribution Quality
 
-**Test:** Run `nixe test` on contracts.nx fixture, observe 100 trials execute
+**Test:** Run `tallow test` on contracts.tl fixture, observe 100 trials execute
 **Expected:** "PASS property prop_absolute_non_negative (100 trials)" output
 **Why human:** Need to verify random value distribution covers edge cases
 
 ### 3. k-Anonymity Algorithm Output Quality
 
-**Test:** Run `nixe run tests/fixtures/anonymize.nx` and inspect anonymized output
+**Test:** Run `tallow run tests/fixtures/anonymize.tl` and inspect anonymized output
 **Expected:** All groups have >= k records, generalization is meaningful
 **Why human:** Algorithm correctness for generalization strategy requires visual inspection
 

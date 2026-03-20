@@ -1,4 +1,4 @@
-//! Nixe compiler performance benchmarks.
+//! Tallow compiler performance benchmarks.
 //!
 //! Run with: cargo test --test compiler_bench --release
 //! (registered as an integration test, not a binary, to avoid Cargo.toml churn)
@@ -129,7 +129,7 @@ fn generate_large_source(num_functions: usize) -> String {
 fn bench_lexer_simple() {
     println!("\n=== Lexer Benchmarks ===");
     let r = bench("lexer/simple", 5000, || {
-        let (tokens, _) = nixe::lexer::tokenize(SIMPLE_SOURCE);
+        let (tokens, _) = tallow::lexer::tokenize(SIMPLE_SOURCE);
         black_box(tokens);
     });
     r.report();
@@ -144,7 +144,7 @@ fn bench_lexer_simple() {
 #[test]
 fn bench_lexer_complex() {
     let r = bench("lexer/complex", 2000, || {
-        let (tokens, _) = nixe::lexer::tokenize(COMPLEX_SOURCE);
+        let (tokens, _) = tallow::lexer::tokenize(COMPLEX_SOURCE);
         black_box(tokens);
     });
     r.report();
@@ -160,7 +160,7 @@ fn bench_lexer_complex() {
 fn bench_lexer_large() {
     let large = generate_large_source(500);
     let r = bench("lexer/500-functions", 200, || {
-        let (tokens, _) = nixe::lexer::tokenize(&large);
+        let (tokens, _) = tallow::lexer::tokenize(&large);
         black_box(tokens);
     });
     r.report();
@@ -170,8 +170,8 @@ fn bench_lexer_large() {
 fn bench_parser_simple() {
     println!("\n=== Parser Benchmarks ===");
     let r = bench("parser/simple", 5000, || {
-        let (tokens, _) = nixe::lexer::tokenize(SIMPLE_SOURCE);
-        let result = nixe::parser::Parser::parse(tokens);
+        let (tokens, _) = tallow::lexer::tokenize(SIMPLE_SOURCE);
+        let result = tallow::parser::Parser::parse(tokens);
         black_box(result);
     });
     r.report();
@@ -186,8 +186,8 @@ fn bench_parser_simple() {
 #[test]
 fn bench_parser_complex() {
     let r = bench("parser/complex", 1000, || {
-        let (tokens, _) = nixe::lexer::tokenize(COMPLEX_SOURCE);
-        let result = nixe::parser::Parser::parse(tokens);
+        let (tokens, _) = tallow::lexer::tokenize(COMPLEX_SOURCE);
+        let result = tallow::parser::Parser::parse(tokens);
         black_box(result);
     });
     r.report();
@@ -203,8 +203,8 @@ fn bench_parser_complex() {
 fn bench_parser_large() {
     let large = generate_large_source(500);
     let r = bench("parser/500-functions", 100, || {
-        let (tokens, _) = nixe::lexer::tokenize(&large);
-        let result = nixe::parser::Parser::parse(tokens);
+        let (tokens, _) = tallow::lexer::tokenize(&large);
+        let result = tallow::parser::Parser::parse(tokens);
         black_box(result);
     });
     r.report();
@@ -214,11 +214,11 @@ fn bench_parser_large() {
 fn bench_interpreter_loop() {
     println!("\n=== Interpreter Benchmarks ===");
     let source = "fn main() { var x = 0; for i in 0..1000 { x = x + i } }";
-    let (tokens, _) = nixe::lexer::tokenize(source);
-    let program = nixe::parser::Parser::parse(tokens).unwrap();
+    let (tokens, _) = tallow::lexer::tokenize(source);
+    let program = tallow::parser::Parser::parse(tokens).unwrap();
 
     let r = bench("interp/1000-iter-loop", 100, || {
-        let mut interp = nixe::interp::Interpreter::new();
+        let mut interp = tallow::interp::Interpreter::new();
         let result = interp.run(&program);
         black_box(result);
     });
@@ -234,11 +234,11 @@ fn fib(n: i32) -> i32 {
 }
 fn main() { fib(15) }
 "#;
-    let (tokens, _) = nixe::lexer::tokenize(source);
-    let program = nixe::parser::Parser::parse(tokens).unwrap();
+    let (tokens, _) = tallow::lexer::tokenize(source);
+    let program = tallow::parser::Parser::parse(tokens).unwrap();
 
     let r = bench("interp/fib(15)", 50, || {
-        let mut interp = nixe::interp::Interpreter::new();
+        let mut interp = tallow::interp::Interpreter::new();
         let result = interp.run(&program);
         black_box(result);
     });
@@ -256,11 +256,11 @@ fn main() {
     let len = s.len()
 }
 "#;
-    let (tokens, _) = nixe::lexer::tokenize(source);
-    let program = nixe::parser::Parser::parse(tokens).unwrap();
+    let (tokens, _) = tallow::lexer::tokenize(source);
+    let program = tallow::parser::Parser::parse(tokens).unwrap();
 
     let r = bench("interp/string-concat-100", 100, || {
-        let mut interp = nixe::interp::Interpreter::new();
+        let mut interp = tallow::interp::Interpreter::new();
         let result = interp.run(&program);
         black_box(result);
     });
@@ -344,9 +344,9 @@ fn bench_chacha20poly1305_1mb() {
 fn bench_full_pipeline_simple() {
     println!("\n=== Full Pipeline Benchmarks ===");
     let r = bench("pipeline/simple", 1000, || {
-        let (tokens, _) = nixe::lexer::tokenize(SIMPLE_SOURCE);
-        let program = nixe::parser::Parser::parse(tokens).unwrap();
-        let mut interp = nixe::interp::Interpreter::new();
+        let (tokens, _) = tallow::lexer::tokenize(SIMPLE_SOURCE);
+        let program = tallow::parser::Parser::parse(tokens).unwrap();
+        let mut interp = tallow::interp::Interpreter::new();
         let result = interp.run(&program);
         black_box(result);
     });
@@ -356,8 +356,8 @@ fn bench_full_pipeline_simple() {
 #[test]
 fn bench_full_pipeline_complex() {
     let r = bench("pipeline/complex-lex+parse", 500, || {
-        let (tokens, _) = nixe::lexer::tokenize(COMPLEX_SOURCE);
-        let result = nixe::parser::Parser::parse(tokens);
+        let (tokens, _) = tallow::lexer::tokenize(COMPLEX_SOURCE);
+        let result = tallow::parser::Parser::parse(tokens);
         black_box(result);
     });
     r.report();

@@ -1,5 +1,5 @@
-use nixe::pkg::manifest::parse_manifest;
-use nixe::pkg::semver_req::parse_version_req;
+use tallow::pkg::manifest::parse_manifest;
+use tallow::pkg::semver_req::parse_version_req;
 use semver::Version;
 
 #[test]
@@ -8,7 +8,7 @@ fn pkg_manifest_roundtrip_all_constraint_types() {
 [package]
 name = "test-app"
 version = "2.1.0"
-author = "Nixe Team"
+author = "Tallow Team"
 license = "MIT"
 
 [dependencies]
@@ -22,7 +22,7 @@ table = { version = "^3.0" }
     let manifest = parse_manifest(toml).unwrap();
     assert_eq!(manifest.name, "test-app");
     assert_eq!(manifest.version, Version::new(2, 1, 0));
-    assert_eq!(manifest.author.as_deref(), Some("Nixe Team"));
+    assert_eq!(manifest.author.as_deref(), Some("Tallow Team"));
     assert_eq!(manifest.license.as_deref(), Some("MIT"));
     assert_eq!(manifest.dependencies.len(), 6);
 
@@ -53,8 +53,8 @@ table = { version = "^3.0" }
 }
 
 #[test]
-fn pkg_manifest_nixe_template_compatible() {
-    // Test that the nixe.toml template from `nixe new` parses correctly
+fn pkg_manifest_tallow_template_compatible() {
+    // Test that the tallow.toml template from `tallow new` parses correctly
     let toml = r#"
 [package]
 name    = "my-project"

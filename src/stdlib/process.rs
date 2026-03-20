@@ -1,4 +1,4 @@
-//! Standard library: `nixe.process` -- Process management.
+//! Standard library: `tallow.process` -- Process management.
 //!
 //! Provides process.exec/run (synchronous), process.spawn (async with handle),
 //! process.exit, process.pid. ChildProcess struct supports .wait() and .kill().
@@ -12,7 +12,7 @@ use std::sync::Mutex;
 static CHILD_PROCESSES: std::sync::LazyLock<Mutex<HashMap<u32, Child>>> =
     std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// Dispatch a `nixe.process.*` function call.
+/// Dispatch a `tallow.process.*` function call.
 pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
     match function {
         "exec" | "run" => Some(process_exec(args)),

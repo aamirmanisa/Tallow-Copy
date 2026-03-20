@@ -1,9 +1,9 @@
-//! Standard library: `nixe.url` -- URL parsing/manipulation.
+//! Standard library: `tallow.url` -- URL parsing/manipulation.
 
 use super::StdlibResult;
 use crate::interp::Value;
 
-/// Dispatch a `nixe.url.*` function call.
+/// Dispatch a `tallow.url.*` function call.
 ///
 /// All url functions (parse, encode, decode) are implemented inline in
 /// interp.rs — return None to fall through.
@@ -16,7 +16,7 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
     }
 }
 
-/// Dispatch a method call on a `nixe.url` object (e.g., UrlParts).
+/// Dispatch a method call on a `tallow.url` object (e.g., UrlParts).
 pub fn dispatch_method(_object: &Value, _method: &str, _args: Vec<Value>) -> Option<StdlibResult> {
     None
 }

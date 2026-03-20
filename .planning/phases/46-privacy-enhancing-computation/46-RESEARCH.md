@@ -6,7 +6,7 @@
 
 ## Summary
 
-Phase 46 is the capstone privacy phase for Nixe v0.4, unifying three previously-introduced research primitives (ZK proofs from Phase 28, MPC sessions from Phase 28, FHE encrypted<T> from Phase 28) into a cohesive framework, then adding four new capabilities: anonymous mix-network channels, post-quantum WireGuard via Rosenpass, Encrypted Client Hello (ECH) for TLS metadata privacy, a MetaPrivate<T> type that prevents metadata leakage (timing, size, access patterns), and MLS group key management for multi-agent swarm encryption.
+Phase 46 is the capstone privacy phase for Tallow v0.4, unifying three previously-introduced research primitives (ZK proofs from Phase 28, MPC sessions from Phase 28, FHE encrypted<T> from Phase 28) into a cohesive framework, then adding four new capabilities: anonymous mix-network channels, post-quantum WireGuard via Rosenpass, Encrypted Client Hello (ECH) for TLS metadata privacy, a MetaPrivate<T> type that prevents metadata leakage (timing, size, access patterns), and MLS group key management for multi-agent swarm encryption.
 
 The existing codebase already has simulated implementations of ZkCircuit, MpcSession, encrypted<T>/FheKey, and MeshNode. Phase 46 builds on these by: (1) providing a unified `pec` (Privacy-Enhancing Computation) namespace that wraps all three under a common API, (2) adding `anon.MixChannel` as a new stdlib module for mixnet-style anonymous communication, (3) extending the existing WireGuard tunnel with Rosenpass PQ key exchange, (4) adding ECH support to TLSConn, (5) introducing MetaPrivate<T> as a new type qualifier with a compiler pass, and (6) adding MLS group key management for agent swarms.
 
@@ -209,7 +209,7 @@ In `interp.rs` method dispatch:
 
 ## Code Examples
 
-### PEC Unified Framework Usage (Nixe syntax)
+### PEC Unified Framework Usage (Tallow syntax)
 
 ```nx
 // Unified ZK via pec namespace
@@ -231,7 +231,7 @@ let enc_sum = enc_a + enc_b
 let plain = enc_sum.decrypt()
 ```
 
-### MixChannel Usage (Nixe syntax)
+### MixChannel Usage (Tallow syntax)
 
 ```nx
 // Create anonymous mix channel
@@ -255,7 +255,7 @@ for msg in messages {
 channel.close()
 ```
 
-### Rosenpass PQ WireGuard (Nixe syntax)
+### Rosenpass PQ WireGuard (Tallow syntax)
 
 ```nx
 // Standard WireGuard tunnel
@@ -269,7 +269,7 @@ print("PQ handshake: {pq_tunnel.pq_algorithm}")  // "ml-kem-768"
 pq_tunnel.send("classified data")
 ```
 
-### ECH on TLS (Nixe syntax)
+### ECH on TLS (Tallow syntax)
 
 ```nx
 // TLS with Encrypted Client Hello
@@ -281,7 +281,7 @@ print("ECH enabled: {conn.ech_enabled}")
 print("SNI hidden: {conn.sni_encrypted}")
 ```
 
-### MetaPrivate<T> Type (Nixe syntax)
+### MetaPrivate<T> Type (Tallow syntax)
 
 ```nx
 // MetaPrivate prevents metadata leakage
@@ -304,7 +304,7 @@ fn bad_search(query: SecretQuery) {
 }
 ```
 
-### MLS Group Key for Agent Swarms (Nixe syntax)
+### MLS Group Key for Agent Swarms (Tallow syntax)
 
 ```nx
 // Create MLS group for agent swarm
@@ -338,7 +338,7 @@ let group = group.remove_member("agent-002")
 | Classical WireGuard only | Rosenpass PQ WireGuard | 2023 (Rosenpass project) | Quantum-safe tunnel establishment |
 | SNI visible in TLS handshake | ECH encrypts ClientHello | 2024 (RFC 9460 HTTPS record) | Metadata privacy for TLS connections |
 | Per-message encryption | MLS group ratcheting | 2023 (RFC 9420) | Efficient group key management with forward/backward secrecy |
-| Content privacy only | MetaPrivate for metadata | Phase 46 (new to Nixe) | Prevents timing/size/pattern leakage |
+| Content privacy only | MetaPrivate for metadata | Phase 46 (new to Tallow) | Prevents timing/size/pattern leakage |
 
 **Key ecosystem context:**
 - MLS (RFC 9420) finalized 2023 -- the standard for group end-to-end encryption
@@ -369,7 +369,7 @@ let group = group.remove_member("agent-002")
 
 | Property | Value |
 |----------|-------|
-| Framework | Rust #[test] + embedded Nixe test programs |
+| Framework | Rust #[test] + embedded Tallow test programs |
 | Config file | Cargo.toml (existing) |
 | Quick run command | `cargo test --lib pec_ -- --test-threads=1` |
 | Full suite command | `RUST_MIN_STACK=8388608 cargo test --lib` |
@@ -383,7 +383,7 @@ let group = group.remove_member("agent-002")
 | PEC-03 | Rosenpass PQ tunnel + ECH TLS | unit | `cargo test --lib test_rosenpass test_ech` | Wave 0 |
 | PEC-04 | MetaPrivate compiler pass E21xx | unit | `cargo test --lib test_meta_private_pass` | Wave 0 |
 | PEC-05 | MlsGroup create/add/remove/encrypt/rotate | unit | `cargo test --lib test_mls_group` | Wave 0 |
-| PEC-06 | End-to-end Nixe program tests | integration | `cargo test --lib test_pec_integration` | Wave 0 |
+| PEC-06 | End-to-end Tallow program tests | integration | `cargo test --lib test_pec_integration` | Wave 0 |
 
 ### Sampling Rate
 

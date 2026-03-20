@@ -4,9 +4,9 @@
 //! fs.stat (FileInfo struct), fs.temp_file, and backward compat for existing
 //! inline fs functions. Windows path handling verified.
 
-use nixe::interp::Interpreter;
-use nixe::lexer;
-use nixe::parser;
+use tallow::interp::Interpreter;
+use tallow::lexer;
+use tallow::parser;
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -20,7 +20,7 @@ fn run_output(source: &str) -> Vec<String> {
 }
 
 fn test_dir(suffix: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("nixe_fs_test_{}_{}", std::process::id(), suffix));
+    let dir = std::env::temp_dir().join(format!("tallow_fs_test_{}_{}", std::process::id(), suffix));
     let _ = std::fs::create_dir_all(&dir);
     dir
 }
@@ -35,7 +35,7 @@ fn cleanup(dir: &std::path::Path) {
 fn test_fs_read_file() {
     let dir = test_dir("read_file");
     let file_path = dir.join("hello.txt");
-    std::fs::write(&file_path, "Hello from Nixe!").unwrap();
+    std::fs::write(&file_path, "Hello from Tallow!").unwrap();
 
     let path_str = file_path.to_string_lossy().replace('\\', "/");
     let source = format!(
@@ -45,7 +45,7 @@ fn test_fs_read_file() {
         }}"#
     );
     let output = run_output(&source);
-    assert_eq!(output, vec!["Hello from Nixe!"]);
+    assert_eq!(output, vec!["Hello from Tallow!"]);
     cleanup(&dir);
 }
 

@@ -6,9 +6,9 @@
 
 ## Summary
 
-Phase 44 adds safety-critical systems and IoT capabilities to Nixe: SIL/ASIL safety integrity types with compiler-enforced call-graph safety level ordering, bounded loop annotations (`bounded_by(N)`), stack-only memory enforcement (`@no_heap`, `@no_recursion`), MISRA-equivalent static analysis rules, ICS protocol types (Modbus/DNP3/OPC-UA) with message validation, firmware signing with anti-rollback, and secure OTA updates.
+Phase 44 adds safety-critical systems and IoT capabilities to Tallow: SIL/ASIL safety integrity types with compiler-enforced call-graph safety level ordering, bounded loop annotations (`bounded_by(N)`), stack-only memory enforcement (`@no_heap`, `@no_recursion`), MISRA-equivalent static analysis rules, ICS protocol types (Modbus/DNP3/OPC-UA) with message validation, firmware signing with anti-rollback, and secure OTA updates.
 
-The implementation follows well-established patterns from the existing Nixe compiler pass architecture. Safety annotations (`@no_heap`, `@no_recursion`, `bounded_by(N)`) use the same AST `Annotation` struct and two-phase collect-then-validate approach used by ContractPass (E13xx), CraPass (E19xx), and HwSafetyPass (E17xx). ICS protocols and firmware signing are implemented as interpreter module sentinels (`__module_Modbus__`, `__module_Watchdog__`, etc.) using the same dispatch pattern as DoraCitIncident, ZkCircuit, and MeshNode.
+The implementation follows well-established patterns from the existing Tallow compiler pass architecture. Safety annotations (`@no_heap`, `@no_recursion`, `bounded_by(N)`) use the same AST `Annotation` struct and two-phase collect-then-validate approach used by ContractPass (E13xx), CraPass (E19xx), and HwSafetyPass (E17xx). ICS protocols and firmware signing are implemented as interpreter module sentinels (`__module_Modbus__`, `__module_Watchdog__`, etc.) using the same dispatch pattern as DoraCitIncident, ZkCircuit, and MeshNode.
 
 **Primary recommendation:** Use E21xx error code range for safety pass, E22xx for IoT pass. Implement as two new compiler passes (`safety_pass.rs` for SAFETY-01 through SAFETY-06, `iot_pass.rs` for IOT-01 through IOT-04) plus interpreter module dispatches for runtime types.
 
@@ -31,7 +31,7 @@ The implementation follows well-established patterns from the existing Nixe comp
 
 ## Standard Stack
 
-### Core (Already in Nixe)
+### Core (Already in Tallow)
 | Library | Version | Purpose | Why Standard |
 |---------|---------|---------|--------------|
 | blake3 | 1.8 | Integrity hashing for firmware images, OTA | Already a dependency, fastest hash |
@@ -94,7 +94,7 @@ fn safety_level_ord(level: &str) -> Option<u8> {
 // @no_heap: scan function body for heap-allocating patterns
 const HEAP_PATTERNS: &[&str] = &[
     "malloc", "realloc", "calloc", "free",
-    "Vec", "Map", "Set", "Box", "String", // Nixe heap types
+    "Vec", "Map", "Set", "Box", "String", // Tallow heap types
     "push", "insert", "append", // mutation methods that may allocate
 ];
 
@@ -152,7 +152,7 @@ const HEAP_PATTERNS: &[&str] = &[
 
 ### Pitfall 2: Annotation Scope for bounded_by
 **What goes wrong:** `bounded_by(N)` applied at function level doesn't distinguish between multiple loops in the same function.
-**Why it happens:** The Nixe annotation system currently attaches to functions, not individual statements.
+**Why it happens:** The Tallow annotation system currently attaches to functions, not individual statements.
 **How to avoid:** Use `bounded_by(N)` as a function-level annotation that applies to ALL loops in the function. If a function has multiple loops, the bound applies to each independently. This is the MISRA approach (all loops must be bounded) and avoids parser changes.
 **Warning signs:** Users expect per-loop bounds but get function-level bounds.
 
@@ -298,10 +298,10 @@ traffic.transition(.yellow) // E: invalid from .red -- must go to .green first
 
 | Old Approach | Current Approach | When Changed | Impact |
 |--------------|------------------|--------------|--------|
-| MISRA checked by external tool | Compiler-integrated MISRA-equivalent rules | Nixe Phase 44 | No separate tooling needed |
-| SIL levels in documentation only | SIL/ASIL as type-level annotations | Nixe Phase 44 | Compiler-enforced safety contracts |
-| ICS protocols via raw TCP | Typed protocol types with validation | Nixe Phase 44 | Message format errors caught at parse time |
-| Firmware signing via external tool | Language-native FirmwareSigner type | Nixe Phase 44 | Signing integrated into build pipeline |
+| MISRA checked by external tool | Compiler-integrated MISRA-equivalent rules | Tallow Phase 44 | No separate tooling needed |
+| SIL levels in documentation only | SIL/ASIL as type-level annotations | Tallow Phase 44 | Compiler-enforced safety contracts |
+| ICS protocols via raw TCP | Typed protocol types with validation | Tallow Phase 44 | Message format errors caught at parse time |
+| Firmware signing via external tool | Language-native FirmwareSigner type | Tallow Phase 44 | Signing integrated into build pipeline |
 | ASCON draft | NIST SP 800-232 finalized (Aug 2025) | 2025 | Standard lightweight AEAD for IoT |
 
 **Deprecated/outdated:**
@@ -357,9 +357,9 @@ traffic.transition(.yellow) // E: invalid from .red -- must go to .green first
 - [ ] MISRA-equivalent rules integrated into safety_pass.rs (SAFETY-03 through SAFETY-06 are runtime types, not compiler pass)
 - [ ] Interpreter module sentinels for: Modbus, DNP3, OpcUa, Watchdog, StateMachine, FailSafe, Redundancy, FirmwareSigner, SecureOta, DeviceIdentity, LightweightCrypto
 
-## MISRA-Equivalent Rule Set for Nixe
+## MISRA-Equivalent Rule Set for Tallow
 
-The following rules are adapted from MISRA C:2012/2023 for Nixe's type system and safety model:
+The following rules are adapted from MISRA C:2012/2023 for Tallow's type system and safety model:
 
 ### Mandatory Rules (always enforced in @safety_critical functions)
 | Rule ID | MISRA Equiv | Description |
@@ -384,7 +384,7 @@ The following rules are adapted from MISRA C:2012/2023 for Nixe's type system an
 |---------|-------------|-------------|
 | NXA-01 | Rule 2.2 | No dead code (unreachable statements) |
 | NXA-02 | Rule 12.1 | Explicit precedence with parentheses in complex expressions |
-| NXA-03 | Rule 15.1 | No goto equivalent (Nixe has no goto, inherently satisfied) |
+| NXA-03 | Rule 15.1 | No goto equivalent (Tallow has no goto, inherently satisfied) |
 
 ## ICS Protocol Type Specifications
 

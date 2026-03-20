@@ -1,7 +1,7 @@
-//! FFI wrappers for NixeTransfer file operations.
+//! FFI wrappers for TallowTransfer file operations.
 //!
 //! Provides file hashing, encryption/decryption, copy, and delta scanning
-//! for compiled Nixe binaries via the runtime FFI system.
+//! for compiled Tallow binaries via the runtime FFI system.
 
 use std::os::raw::c_char;
 
@@ -10,9 +10,9 @@ use super::{cstr_to_str, set_last_error, string_to_cstr};
 // ── File Hashing ───────────────────────────────────────────────────────────
 
 /// BLAKE3-hash the contents of a file at `path`.
-/// Returns hex-encoded hash string. Caller must free with `nixe_free_string`.
+/// Returns hex-encoded hash string. Caller must free with `tallow_free_string`.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_file_hash(path: *const c_char) -> *mut c_char {
+pub extern "C" fn tallow_file_hash(path: *const c_char) -> *mut c_char {
     let p = match unsafe { cstr_to_str(path) } {
         Some(s) => s,
         None => {
@@ -36,9 +36,9 @@ pub extern "C" fn nixe_file_hash(path: *const c_char) -> *mut c_char {
 /// Writes a NIXV-format encrypted file:
 ///   `NIXV` (4 bytes) | version (1 byte) | salt (16 bytes) | nonce (12 bytes) | ciphertext
 ///
-/// Returns 0 on success, -1 on error (check `nixe_last_error`).
+/// Returns 0 on success, -1 on error (check `tallow_last_error`).
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_encrypt_file(
+pub extern "C" fn tallow_encrypt_file(
     input_path: *const c_char,
     output_path: *const c_char,
     password: *const c_char,
@@ -118,9 +118,9 @@ pub extern "C" fn nixe_encrypt_file(
 
 /// Decrypt a NIXV-format encrypted file.
 ///
-/// Returns 0 on success, -1 on error (check `nixe_last_error`).
+/// Returns 0 on success, -1 on error (check `tallow_last_error`).
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_decrypt_file(
+pub extern "C" fn tallow_decrypt_file(
     input_path: *const c_char,
     output_path: *const c_char,
     password: *const c_char,
@@ -200,7 +200,7 @@ pub extern "C" fn nixe_decrypt_file(
 
 /// Copy a file from `src` to `dst`. Returns bytes copied, or -1 on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_copy_file(src: *const c_char, dst: *const c_char) -> i64 {
+pub extern "C" fn tallow_copy_file(src: *const c_char, dst: *const c_char) -> i64 {
     let s = match unsafe { cstr_to_str(src) } {
         Some(s) => s,
         None => {
@@ -229,9 +229,9 @@ pub extern "C" fn nixe_copy_file(src: *const c_char, dst: *const c_char) -> i64 
 /// Scan a directory and return newline-separated "path:blake3_hash" entries.
 /// Only includes regular files (not subdirectories).
 ///
-/// Caller must free the result with `nixe_free_string`.
+/// Caller must free the result with `tallow_free_string`.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_delta_scan(dir: *const c_char) -> *mut c_char {
+pub extern "C" fn tallow_delta_scan(dir: *const c_char) -> *mut c_char {
     let d = match unsafe { cstr_to_str(dir) } {
         Some(s) => s,
         None => {
@@ -263,33 +263,33 @@ mod tests {
 
     #[test]
     fn test_file_hash_ffi() {
-        let tmp = std::env::temp_dir().join("nixe_ffi_hash_test.txt");
+        let tmp = std::env::temp_dir().join("tallow_ffi_hash_test.txt");
         std::fs::write(&tmp, "hash me").unwrap();
         let path = CString::new(tmp.to_str().unwrap()).unwrap();
-        let result = nixe_file_hash(path.as_ptr());
+        let result = tallow_file_hash(path.as_ptr());
         assert!(!result.is_null());
         let hash = unsafe { CStr::from_ptr(result).to_str().unwrap() };
         assert_eq!(hash.len(), 64);
         // Verify against direct BLAKE3
         let expected = blake3::hash(b"hash me").to_hex().to_string();
         assert_eq!(hash, expected);
-        super::super::nixe_free_string(result);
+        super::super::tallow_free_string(result);
         let _ = std::fs::remove_file(&tmp);
     }
 
     #[test]
     fn test_file_hash_nonexistent() {
         let path = CString::new("/nonexistent/file/path.txt").unwrap();
-        let result = nixe_file_hash(path.as_ptr());
+        let result = tallow_file_hash(path.as_ptr());
         assert!(result.is_null());
     }
 
     #[test]
     fn test_encrypt_decrypt_file() {
         let tmp = std::env::temp_dir();
-        let input = tmp.join("nixe_ffi_test_input.txt");
-        let encrypted = tmp.join("nixe_ffi_test_encrypted.nixv");
-        let decrypted = tmp.join("nixe_ffi_test_decrypted.txt");
+        let input = tmp.join("tallow_ffi_test_input.txt");
+        let encrypted = tmp.join("tallow_ffi_test_encrypted.nixv");
+        let decrypted = tmp.join("tallow_ffi_test_decrypted.txt");
 
         std::fs::write(&input, "secret data for FFI test").unwrap();
 
@@ -298,14 +298,14 @@ mod tests {
         let dec = CString::new(decrypted.to_str().unwrap()).unwrap();
         let pw = CString::new("test-password").unwrap();
 
-        assert_eq!(nixe_encrypt_file(inp.as_ptr(), enc.as_ptr(), pw.as_ptr()), 0);
+        assert_eq!(tallow_encrypt_file(inp.as_ptr(), enc.as_ptr(), pw.as_ptr()), 0);
 
         // Verify the encrypted file has NIXV header
         let enc_data = std::fs::read(&encrypted).unwrap();
         assert_eq!(&enc_data[..4], b"NIXV");
         assert_eq!(enc_data[4], 1); // version
 
-        assert_eq!(nixe_decrypt_file(enc.as_ptr(), dec.as_ptr(), pw.as_ptr()), 0);
+        assert_eq!(tallow_decrypt_file(enc.as_ptr(), dec.as_ptr(), pw.as_ptr()), 0);
 
         let original = std::fs::read_to_string(&input).unwrap();
         let recovered = std::fs::read_to_string(&decrypted).unwrap();
@@ -319,9 +319,9 @@ mod tests {
     #[test]
     fn test_encrypt_decrypt_wrong_password() {
         let tmp = std::env::temp_dir();
-        let input = tmp.join("nixe_ffi_wrong_pw_input.txt");
-        let encrypted = tmp.join("nixe_ffi_wrong_pw_enc.nixv");
-        let decrypted = tmp.join("nixe_ffi_wrong_pw_dec.txt");
+        let input = tmp.join("tallow_ffi_wrong_pw_input.txt");
+        let encrypted = tmp.join("tallow_ffi_wrong_pw_enc.nixv");
+        let decrypted = tmp.join("tallow_ffi_wrong_pw_dec.txt");
 
         std::fs::write(&input, "sensitive data").unwrap();
 
@@ -331,9 +331,9 @@ mod tests {
         let pw = CString::new("correct-password").unwrap();
         let wrong_pw = CString::new("wrong-password").unwrap();
 
-        assert_eq!(nixe_encrypt_file(inp.as_ptr(), enc.as_ptr(), pw.as_ptr()), 0);
+        assert_eq!(tallow_encrypt_file(inp.as_ptr(), enc.as_ptr(), pw.as_ptr()), 0);
         assert_eq!(
-            nixe_decrypt_file(enc.as_ptr(), dec.as_ptr(), wrong_pw.as_ptr()),
+            tallow_decrypt_file(enc.as_ptr(), dec.as_ptr(), wrong_pw.as_ptr()),
             -1
         );
 
@@ -345,12 +345,12 @@ mod tests {
     #[test]
     fn test_copy_file_ffi() {
         let tmp = std::env::temp_dir();
-        let src = tmp.join("nixe_ffi_copy_src.txt");
-        let dst = tmp.join("nixe_ffi_copy_dst.txt");
+        let src = tmp.join("tallow_ffi_copy_src.txt");
+        let dst = tmp.join("tallow_ffi_copy_dst.txt");
         std::fs::write(&src, "copy me").unwrap();
         let s = CString::new(src.to_str().unwrap()).unwrap();
         let d = CString::new(dst.to_str().unwrap()).unwrap();
-        let bytes = nixe_copy_file(s.as_ptr(), d.as_ptr());
+        let bytes = tallow_copy_file(s.as_ptr(), d.as_ptr());
         assert!(bytes > 0);
         assert_eq!(std::fs::read_to_string(&dst).unwrap(), "copy me");
         let _ = std::fs::remove_file(&src);
@@ -360,20 +360,20 @@ mod tests {
     #[test]
     fn test_copy_file_nonexistent() {
         let s = CString::new("/nonexistent/source.txt").unwrap();
-        let d = CString::new("/tmp/nixe_copy_dst.txt").unwrap();
-        let bytes = nixe_copy_file(s.as_ptr(), d.as_ptr());
+        let d = CString::new("/tmp/tallow_copy_dst.txt").unwrap();
+        let bytes = tallow_copy_file(s.as_ptr(), d.as_ptr());
         assert_eq!(bytes, -1);
     }
 
     #[test]
     fn test_delta_scan_ffi() {
-        let tmp = std::env::temp_dir().join("nixe_ffi_delta_scan_test");
+        let tmp = std::env::temp_dir().join("tallow_ffi_delta_scan_test");
         let _ = std::fs::create_dir_all(&tmp);
         std::fs::write(tmp.join("a.txt"), "file a").unwrap();
         std::fs::write(tmp.join("b.txt"), "file b").unwrap();
 
         let dir = CString::new(tmp.to_str().unwrap()).unwrap();
-        let result = nixe_delta_scan(dir.as_ptr());
+        let result = tallow_delta_scan(dir.as_ptr());
         assert!(!result.is_null());
         let scan = unsafe { CStr::from_ptr(result).to_str().unwrap() };
         // Should contain entries for both files
@@ -386,14 +386,14 @@ mod tests {
             let hash_part = &line[colon_pos + 1..];
             assert_eq!(hash_part.len(), 64, "hash should be 64 hex chars, got: {hash_part}");
         }
-        super::super::nixe_free_string(result);
+        super::super::tallow_free_string(result);
 
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]
     fn test_delta_scan_empty_dir() {
-        let tmp = std::env::temp_dir().join("nixe_ffi_delta_scan_empty");
+        let tmp = std::env::temp_dir().join("tallow_ffi_delta_scan_empty");
         let _ = std::fs::create_dir_all(&tmp);
         // Remove any leftover files
         if let Ok(entries) = std::fs::read_dir(&tmp) {
@@ -403,11 +403,11 @@ mod tests {
         }
 
         let dir = CString::new(tmp.to_str().unwrap()).unwrap();
-        let result = nixe_delta_scan(dir.as_ptr());
+        let result = tallow_delta_scan(dir.as_ptr());
         assert!(!result.is_null());
         let scan = unsafe { CStr::from_ptr(result).to_str().unwrap() };
         assert_eq!(scan, ""); // empty directory = empty result
-        super::super::nixe_free_string(result);
+        super::super::tallow_free_string(result);
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

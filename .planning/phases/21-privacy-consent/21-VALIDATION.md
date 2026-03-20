@@ -65,7 +65,7 @@ created: 2026-03-06
 
 | Behavior | Requirement | Why Manual | Test Instructions |
 |----------|-------------|------------|-------------------|
-| PIA report format | PRIVX-05 | Requires human review of generated document quality | Run `nixe pia` on test project, review output structure |
+| PIA report format | PRIVX-05 | Requires human review of generated document quality | Run `tallow pia` on test project, review output structure |
 | Consent withdrawal cascade | PRIV-05 | Complex runtime propagation | Create multi-level consent chain, withdraw root, verify all derived values invalidated |
 
 ---

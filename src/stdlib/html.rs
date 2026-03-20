@@ -1,9 +1,9 @@
-//! Standard library: `nixe.html` -- HTML parsing with CSS selectors.
+//! Standard library: `tallow.html` -- HTML parsing with CSS selectors.
 
 use super::StdlibResult;
 use crate::interp::Value;
 
-/// Dispatch a `nixe.html.*` function call.
+/// Dispatch a `tallow.html.*` function call.
 pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
     match function {
         "parse" => Some(html_parse(args)),

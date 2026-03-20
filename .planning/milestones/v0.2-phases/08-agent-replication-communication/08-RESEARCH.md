@@ -6,7 +6,7 @@
 
 ## Summary
 
-Phase 8 adds two major capabilities to the Nixe agent system: (1) agents can spawn sub-agents recursively with strictly reduced permissions enforced at compile time, and (2) agents communicate via typed `Chan<T>` channels with PQC-encrypted messages in a hybrid mesh topology (peer-to-peer within trust groups, orchestrator-mediated between groups).
+Phase 8 adds two major capabilities to the Tallow agent system: (1) agents can spawn sub-agents recursively with strictly reduced permissions enforced at compile time, and (2) agents communicate via typed `Chan<T>` channels with PQC-encrypted messages in a hybrid mesh topology (peer-to-peer within trust groups, orchestrator-mediated between groups).
 
 The existing codebase provides strong foundations. The `agent_safety_pass.rs` already enforces permission non-escalation (E0610-E0613), spawn depth/count bounds (E0615-E0616), and budget bounds (E0617). The interpreter already has a parent-child agent runtime save/restore pattern (`prev_runtime` in `interp.rs:2667-2691`) and tracks inter-agent trust scores. `Chan<T>` is already a recognized type in `typeck.rs` (line 38, 331-336), and `sync.channel()` returns stub Sender/Receiver structs. ML-KEM-768 key generation + encapsulate/decapsulate are fully functional. Session encryption uses SHA-256 CTR-mode + MAC (from Phase 4). The `AgentFunctionInfo` struct already tracks `can_spawn`, `max_spawn_depth`, `max_total_agents`.
 
@@ -322,9 +322,9 @@ fn check_channel_creation(
 
 ## Code Examples
 
-Verified patterns from the existing Nixe codebase:
+Verified patterns from the existing Tallow codebase:
 
-### Nixe: Agent Spawning Sub-Agent
+### Tallow: Agent Spawning Sub-Agent
 
 ```nx
 // Parent agent that spawns sub-agents with reduced permissions
@@ -361,7 +361,7 @@ async fn research_topic(topic: String) -> EncryptedResult {
 }
 ```
 
-### Nixe: Typed Channel Communication
+### Tallow: Typed Channel Communication
 
 ```nx
 // Create a typed channel between agents
@@ -487,12 +487,12 @@ fn encrypt_session_data(plaintext: &[u8], shared_secret: &[u8]) -> Result<Vec<u8
 ## Sources
 
 ### Primary (HIGH confidence)
-- Nixe codebase `src/agent_safety_pass.rs` -- existing E0610-E0616 permission non-escalation and spawn bounds
-- Nixe codebase `src/agent_runtime.rs` -- existing ResourceBudget, heartbeat, trust score tracking
-- Nixe codebase `src/interp.rs:2657-2691` -- existing parent-child runtime save/restore pattern
-- Nixe codebase `src/interp.rs:4880-4922` -- existing ML-KEM encapsulate/decapsulate implementation
-- Nixe codebase `src/browser/session.rs` -- existing SHA-256 CTR+MAC encrypt/decrypt pattern
-- Nixe codebase `src/typeck.rs:38,331-336` -- existing Chan<T> type resolution
+- Tallow codebase `src/agent_safety_pass.rs` -- existing E0610-E0616 permission non-escalation and spawn bounds
+- Tallow codebase `src/agent_runtime.rs` -- existing ResourceBudget, heartbeat, trust score tracking
+- Tallow codebase `src/interp.rs:2657-2691` -- existing parent-child runtime save/restore pattern
+- Tallow codebase `src/interp.rs:4880-4922` -- existing ML-KEM encapsulate/decapsulate implementation
+- Tallow codebase `src/browser/session.rs` -- existing SHA-256 CTR+MAC encrypt/decrypt pattern
+- Tallow codebase `src/typeck.rs:38,331-336` -- existing Chan<T> type resolution
 - [Rust std::panic::catch_unwind](https://doc.rust-lang.org/std/panic/fn.catch_unwind.html) -- crash isolation semantics
 - [Rust Rustonomicon: Unwinding](https://doc.rust-lang.org/nomicon/unwinding.html) -- panic/unwind behavior
 - [Tokio JoinError](https://docs.rs/tokio/latest/tokio/task/struct.JoinError.html) -- task panic isolation patterns

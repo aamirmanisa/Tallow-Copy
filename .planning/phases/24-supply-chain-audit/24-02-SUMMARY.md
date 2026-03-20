@@ -10,7 +10,7 @@ requires:
 provides:
   - "Ed25519 package signing with SLSA v1 provenance generation and verification"
   - "@sandbox compiler pass validating syscall allow lists"
-  - "nixe sign / nixe verify CLI commands for package archives"
+  - "tallow sign / tallow verify CLI commands for package archives"
 affects: [25-security-passes, codegen, package-manager]
 
 tech-stack:
@@ -27,7 +27,7 @@ key-files:
 
 key-decisions:
   - "Ed25519 keypair via rand_core 0.6 OsRng (matches ed25519-dalek 2.2 dependency)"
-  - "SLSA provenance uses in-toto Statement v1 with NixePackageBuild/v1 buildType"
+  - "SLSA provenance uses in-toto Statement v1 with TallowPackageBuild/v1 buildType"
   - "Key files accept 32 raw bytes or 64 hex-char encoding"
   - "SandboxPass validates 34 Linux syscall names at compile time; no runtime seccomp-bpf"
   - "E11xx error codes for sandbox pass (E1100=unknown syscall, E1101=duplicate annotation)"
@@ -56,7 +56,7 @@ completed: 2026-03-06
 
 ## Accomplishments
 - Ed25519 package signing with SHA-256 artifact hashing and SLSA Provenance v1 JSON
-- `nixe sign` and `nixe verify` CLI commands for .tar.zst package archives
+- `tallow sign` and `tallow verify` CLI commands for .tar.zst package archives
 - @sandbox compiler pass with 34 valid syscall names, deny_default validation, duplicate detection, and caller warnings
 - 12 new tests (6 signing, 6 sandbox) all passing
 

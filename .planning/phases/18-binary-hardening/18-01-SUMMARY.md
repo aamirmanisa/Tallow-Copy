@@ -22,7 +22,7 @@ key-files:
   modified: [src/codegen.rs]
 
 key-decisions:
-  - "Emit hardening attributes unconditionally -- all Nixe binaries get stack canaries and CET"
+  - "Emit hardening attributes unconditionally -- all Tallow binaries get stack canaries and CET"
   - "Use attribute group #0 pattern -- standard LLVM approach, extensible for future attributes"
 
 patterns-established:
@@ -69,7 +69,7 @@ Each task was committed atomically:
 - `src/codegen.rs` - Added #0 suffix to 6 define sites, attribute group block, CET module flags, clang hardening flags, 3 new tests, 22 updated assertions
 
 ## Decisions Made
-- Hardening is unconditional: every compiled Nixe binary gets stack canaries and CET flags regardless of optimization level
+- Hardening is unconditional: every compiled Tallow binary gets stack canaries and CET flags regardless of optimization level
 - Used LLVM attribute group #0 pattern which is extensible for future hardening attributes (e.g., shadow-call-stack)
 - CET uses behavior ID 8 (Error) for cf-protection flags -- strictest enforcement
 

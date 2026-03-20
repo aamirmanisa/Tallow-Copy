@@ -77,11 +77,11 @@ pub fn dispatch(module: &str, function: &str, args: Vec<Value>) -> Option<Stdlib
         | "BandwidthConfig" | "WatchSession" => {
             transfer_net::dispatch(function, args)
         }
-        // Phase 55: NixeTransfer type namespaces route through transfer dispatch
+        // Phase 55: TallowTransfer type namespaces route through transfer dispatch
         "Transfer" | "FileCopy" | "FileVault" | "DeltaSync" | "Compress" => {
             transfer::dispatch(&format!("{module}.{function}"), args)
         }
-        // Phase 56: NixeTransfer Network type namespaces
+        // Phase 56: TallowTransfer Network type namespaces
         "TransferSession" | "TransferStream" | "ErasureCode" | "NetworkPath" => {
             transfer::dispatch(&format!("{module}.{function}"), args)
         }
@@ -131,13 +131,13 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
             | "StixObject" | "AttackTechnique" | "Connection" | "ProcessInfo" => {
                 forensics::dispatch_method(object, method, args)
             }
-            // Phase 55: NixeTransfer struct types
+            // Phase 55: TallowTransfer struct types
             "ChunkInfo" | "FileEntry" | "DeltaResult" | "CopyStats"
             | "EncryptResult" | "DecryptResult" | "CompressibilityResult"
             | "ManifestInfo" => {
                 transfer::dispatch_method(object, method, args)
             }
-            // Phase 56: NixeTransfer Network struct types
+            // Phase 56: TallowTransfer Network struct types
             "TransferSession" | "TransferStream" | "TransferProgress"
             | "ErasureEncoded" | "ErasureDecoded" | "ErasureStatus"
             | "NetworkPath" | "PathEstimate" => {

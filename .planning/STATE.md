@@ -60,7 +60,7 @@ v0.4 roadmap decisions:
 - Wave 8 (44-46): Regulatory compliance, data governance, legal tech, AI ethics
 
 Phase 18 decisions:
-- Hardening is unconditional: all compiled Nixe binaries get stack canaries and CET
+- Hardening is unconditional: all compiled Tallow binaries get stack canaries and CET
 - LLVM attribute group #0 pattern extensible for future hardening attributes
 - Binary-level tests use llvm-readobj/llvm-objdump for PE header and disassembly inspection
 - Tests gracefully skip if LLVM tools unavailable, and log notes when optimizer elides protections
@@ -136,7 +136,7 @@ Phase 25 decisions:
 Phase 26 decisions:
 - E0112/E0113/E0114 for legal propagation errors (E0109 was taken by browser save ops)
 - Legal composition uses union semantics: bases collected, personal_data propagates, shortest retention wins
-- .nxi interface files use semicolon-terminated fn signatures (not full Nixe syntax)
+- .nxi interface files use semicolon-terminated fn signatures (not full Tallow syntax)
 - Script runner uses hash-based temp dir naming for caching across runs
 - [Phase 26]: ml-dsa 0.0.4 stable (not 0.3 planned); scraper 0.22; lazy HTML re-parse pattern; io_uring sync fallback; TCP/UDP global registry pattern
 - [Phase 27]: Coverage tracking uses HashMap<String, u64> in Interpreter (function-level, not line-level)
@@ -147,7 +147,7 @@ Phase 26 decisions:
 - [Phase 27]: Monomorphization infers concrete types from call-site arguments; dot-separated name mangling (identity.i64)
 - [Phase 27]: E04xx error codes for trait validation: E0400=unknown trait, E0401=missing method, E0402=param mismatch
 - [Phase 27]: Trait dispatch: inherent methods prioritized over trait methods (Rust-like resolution)
-- [Phase 47]: Enum data variants use same pattern as NixeResult: { i64 disc, i64 payload... } via malloc
+- [Phase 47]: Enum data variants use same pattern as TallowResult: { i64 disc, i64 payload... } via malloc
 - [Phase 47]: Map key type tracked at let-binding time from MapLit first entry; strcmp for string keys, icmp for int keys
 - [Phase 47]: Stdlib tier 2 stubs print informative messages; crypto.hash uses strlen placeholder; regex.matches uses strstr; parity test is deterministic (no rand/time)
 - [Phase 47]: Import system uses single-unit compilation: merged_items Vec<Item> prepends imported ASTs before main program items
@@ -155,7 +155,7 @@ Phase 26 decisions:
 - [Phase 47]: 8 array methods (zip/flatten/flat_map/unique/chunk/enumerate/insert/remove) use ptrtoint for nested arrays, O(n^2) unique, realloc+memmove for insert/remove
 - [Phase 47]: POSIX regex via regcomp/regexec with 128-byte regex_t buffer; regmatch_t i32 fields for MinGW compat
 - [Phase 47]: zlib compress2 level 6 for deflate; uncompress for inflate with caller-specified original length
-- [Phase 47]: Return type coercion via current_fn_ret; runtime lib renamed nixe_runtime.lib; Windows MSVC linking needs legacy_stdio_definitions; /Brepro skipped due to MSYS path conversion
+- [Phase 47]: Return type coercion via current_fn_ret; runtime lib renamed tallow_runtime.lib; Windows MSVC linking needs legacy_stdio_definitions; /Brepro skipped due to MSYS path conversion
 - [Phase 28]: ZkPass two-phase pattern: collect @zk annotations then validate bodies; E15xx error codes (E1500-E1503, W1500)
 - [Phase 28]: Simulated ZK proofs use BLAKE3 hash of concatenated inputs; ZkCircuit dispatches via __module_ sentinel pattern
 - [Phase 28]: Pure builtins (len, math.*) allowlisted in @zk purity checks; ZkProof struct has 6 fields
@@ -163,7 +163,7 @@ Phase 26 decisions:
 - [Phase 28]: Enclave platforms limited to sgx/tdx/sev; capability type via Named prefix matching; E16xx/E17xx error ranges
 - [Phase 28]: Encrypted<T> uses Struct wrapper with inner/scheme/key_id; homomorphic arithmetic simulated via extract-compute-rewrap
 - [Phase 28]: MpcPass uses E18xx codes; MpcSession immutable-update contribute pattern; threshold/parties validation at compile time
-- [Phase 29]: SLH-DSA/FALCON use tag-based verification; FrodoKEM/McEliece use XOR-masked shared secret hint; hybrid KE domain prefix nixe-hybrid-ke-v1
+- [Phase 29]: SLH-DSA/FALCON use tag-based verification; FrodoKEM/McEliece use XOR-masked shared secret hint; hybrid KE domain prefix tallow-hybrid-ke-v1
 - [Phase 29]: AES-GCM-SIV real via aes-gcm-siv 0.11; XChaCha20-Poly1305 real via existing chacha20poly1305 (24-byte nonce)
 - [Phase 29]: AEGIS simulated via AES-GCM (correct API shape); SipHash real via std::hash::SipHasher; Poly1305/KMAC/TupleHash/ParallelHash simulated via domain-separated BLAKE3
 - [Phase 29]: HKDF real via hkdf 0.12; AES-KW real via aes-kw 0.2 with KEK-size dispatch (16/24/32 bytes); HSM/Cert/PASETO simulated via BLAKE3
@@ -192,13 +192,13 @@ Phase 26 decisions:
 - Workspace-only roots use synthetic workspace-root/0.0.0 identity for PubGrub resolution
 - Path deps without explicit version get wildcard (*) constraint
 - HostedRegistry simulates REST API contract without actual HTTP server
-- Workspace members get symlinks in nixe_modules/ (not cache-based linking)
+- Workspace members get symlinks in tallow_modules/ (not cache-based linking)
 
 Phase 24 decisions:
 - BTreeMap for struct_layouts in codegen (deterministic IR emission order)
 - CycloneDX 1.6 JSON for SBOM format (industry standard)
 - Centralized reproducible clang flags in build_deterministic_clang_args()
-- Custom nixe.lock parser in sbom.rs (decoupled from pkg::lockfile)
+- Custom tallow.lock parser in sbom.rs (decoupled from pkg::lockfile)
 
 ## Session Continuity
 

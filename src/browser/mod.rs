@@ -1,4 +1,4 @@
-//! Browser automation module for Nixe.
+//! Browser automation module for Tallow.
 //!
 //! Provides CDP-based browser control with process lifecycle management,
 //! page navigation with lifecycle events, element querying with auto-waiting,

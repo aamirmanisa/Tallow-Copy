@@ -6,15 +6,15 @@
 
 ## Summary
 
-Phase 41 adds a complete observability layer to Nixe: an `@observable` compiler annotation that auto-injects OTel-compatible span start/end and metric recording into annotated functions, OTLP and Prometheus export with privacy-aware field redaction, SLI/SLO tracking with error budgets and burn-rate alerting, anomaly detection hooks, and eBPF-aware runtime visibility events.
+Phase 41 adds a complete observability layer to Tallow: an `@observable` compiler annotation that auto-injects OTel-compatible span start/end and metric recording into annotated functions, OTLP and Prometheus export with privacy-aware field redaction, SLI/SLO tracking with error budgets and burn-rate alerting, anomaly detection hooks, and eBPF-aware runtime visibility events.
 
-The Nixe codebase already has significant observability infrastructure in `src/agent_observability.rs` (1332 lines): OtelSpan, SpanKind, SpanStatus, SpanEvent, SpanBuffer, EventStore, CheckpointStore, and IdempotencyStore — all with OTLP/JSON export and SQLite-backed persistence. Phase 41 builds on this foundation by adding a compiler pass (`@observable`), typed metric instruments, Prometheus text export, SLI/SLO primitives, anomaly detection, and eBPF event hooks. The key dependency on Phase 21 (privacy types) is satisfied — `PrivacyPass` already enforces `.redact()` requirements on private types flowing to I/O sinks, and the existing `Type::Private(_)` detection provides the field redaction needed for telemetry export.
+The Tallow codebase already has significant observability infrastructure in `src/agent_observability.rs` (1332 lines): OtelSpan, SpanKind, SpanStatus, SpanEvent, SpanBuffer, EventStore, CheckpointStore, and IdempotencyStore — all with OTLP/JSON export and SQLite-backed persistence. Phase 41 builds on this foundation by adding a compiler pass (`@observable`), typed metric instruments, Prometheus text export, SLI/SLO primitives, anomaly detection, and eBPF event hooks. The key dependency on Phase 21 (privacy types) is satisfied — `PrivacyPass` already enforces `.redact()` requirements on private types flowing to I/O sinks, and the existing `Type::Private(_)` detection provides the field redaction needed for telemetry export.
 
-**Primary recommendation:** Build `otel_pass.rs` following the established two-phase annotation pass pattern (collect then validate), extend `src/agent_observability.rs` for Metric/SLI/SLO types, add `stdlib/otel.nx` API stubs, and implement interpreter dispatch via the `__module_` sentinel pattern. eBPF is simulated (Linux-only, kernel dependency) with the right type shapes for future real integration.
+**Primary recommendation:** Build `otel_pass.rs` following the established two-phase annotation pass pattern (collect then validate), extend `src/agent_observability.rs` for Metric/SLI/SLO types, add `stdlib/otel.tl` API stubs, and implement interpreter dispatch via the `__module_` sentinel pattern. eBPF is simulated (Linux-only, kernel dependency) with the right type shapes for future real integration.
 
 ## Standard Stack
 
-### Core (Already in Nixe)
+### Core (Already in Tallow)
 | Library | Version | Purpose | Why Standard |
 |---------|---------|---------|--------------|
 | rusqlite | 0.34 (bundled) | EventStore/CheckpointStore persistence | Already used by agent_observability |
@@ -36,7 +36,7 @@ The Nixe codebase already has significant observability infrastructure in `src/a
 |------------|-----------|----------|
 | Hand-written Prometheus format | prometheus crate | Adds 200KB+ dep for a 50-line text formatter — not worth it |
 | Simulated eBPF types | aya/libbpf-rs | Real eBPF requires Linux kernel + root; simulated types preserve API shape |
-| opentelemetry-rust SDK | N/A | 500KB+ dependency tree; Nixe already has its own OTel types |
+| opentelemetry-rust SDK | N/A | 500KB+ dependency tree; Tallow already has its own OTel types |
 
 **Installation:** No new dependencies required. All functionality builds on existing crates.
 
@@ -50,12 +50,12 @@ src/
 ├── interp.rs              # Interpreter dispatch for otel module (EXTEND)
 ├── lib.rs                 # Register otel_pass module (EXTEND)
 stdlib/
-├── otel.nx                # API stub file (NEW)
+├── otel.tl                # API stub file (NEW)
 ```
 
 ### Pattern 1: @observable Compiler Pass (Two-Phase Annotation Validation)
 **What:** Collect all `@observable` annotations in Phase 1, validate them in Phase 2 (consistent with ZkPass, DPBudgetPass, OpsecPass patterns).
-**When to use:** Every annotation pass in Nixe follows this pattern.
+**When to use:** Every annotation pass in Tallow follows this pattern.
 **Example:**
 ```rust
 // Source: established pattern from src/zk_pass.rs, src/dp_pass.rs, src/nis2_pass.rs
@@ -122,7 +122,7 @@ fn redact_attributes(attrs: &Map<String, Value>) -> Map<String, Value> {
 ```
 
 ### Anti-Patterns to Avoid
-- **Pulling in opentelemetry-rust crate:** Nixe already has its own OTel types — adding the official SDK would bloat the binary by 500KB+ and create dependency conflicts.
+- **Pulling in opentelemetry-rust crate:** Tallow already has its own OTel types — adding the official SDK would bloat the binary by 500KB+ and create dependency conflicts.
 - **Real eBPF compilation in this phase:** eBPF requires Linux kernel, root access, and libbpf. Simulate the types and API surface; real integration is a future concern.
 - **Injecting spans at IR level in codegen:** The `@observable` pass should validate and inject at AST/interpreter level. LLVM IR span injection is Phase 42+ scope.
 
@@ -325,7 +325,7 @@ Following the established pattern (E01xx=legal, E02xx=privacy, ..., E18xx=MPC):
 |----|-------------|-----------------|
 | OTEL-01 | `Span.start(name, attributes)` / `.end()` — OTel distributed tracing with automatic context propagation | Extend existing OtelSpan in agent_observability.rs; add interpreter dispatch via `__module_Span__` sentinel; @observable auto-injects start/end |
 | OTEL-02 | `Metric.counter(name)` / `.histogram(name)` / `.gauge(name)` — typed metric instruments with cardinality management | New MetricInstrument struct in agent_observability.rs; MetricRegistry for cardinality tracking; interpreter dispatch via `__module_Metric__` |
-| OTEL-03 | `Log.structured(level, message, fields)` — structured logging with trace context injection and privacy-aware redaction | Extend existing nixe.log stdlib with trace_id/span_id injection; privacy pass already handles private types in log sinks |
+| OTEL-03 | `Log.structured(level, message, fields)` — structured logging with trace context injection and privacy-aware redaction | Extend existing tallow.log stdlib with trace_id/span_id injection; privacy pass already handles private types in log sinks |
 | OTEL-04 | `Exporter.otlp(endpoint)` / `.prometheus()` / `.jaeger()` — telemetry export with batching and retry | Extend SpanBuffer for metric batching; add Prometheus text format output; OTLP JSON already exists via to_otlp_json() |
 | OTEL-05 | `AlertRule.define(metric, condition, action)` — typed alert rules with suppression, grouping, and routing | New AlertRule struct; interpreter dispatch; compile-time validation of metric references in otel_pass |
 | OTEL-06 | `SLI.define(metric, threshold)` / `SLO.track(sli, target)` — SLI/SLO with error budget and burn rate alerting | New SliDefinition/SloTracker structs; Google SRE burn-rate formulas; interpreter dispatch |
@@ -373,13 +373,13 @@ Following the established pattern (E01xx=legal, E02xx=privacy, ..., E18xx=MPC):
 - [ ] `src/otel_pass.rs` — @observable annotation validation (E21xx, W21xx)
 - [ ] Tests in `src/otel_pass.rs` — covers OTEL-01 through OTEL-03
 - [ ] Extended tests in `src/agent_observability.rs` — covers OTEL-02 (Metric), OTEL-06 (SLI/SLO), OTEL-07 (anomaly)
-- [ ] `stdlib/otel.nx` — API stub file for Span/Metric/SLI/SLO/Exporter types
+- [ ] `stdlib/otel.tl` — API stub file for Span/Metric/SLI/SLO/Exporter types
 - [ ] Interpreter dispatch additions in `src/interp.rs` — module sentinels and call routing
 
 ## Open Questions
 
 1. **eBPF scope boundary**
-   - What we know: eBPF requires Linux kernel + root + libbpf. Nixe targets Windows/macOS too.
+   - What we know: eBPF requires Linux kernel + root + libbpf. Tallow targets Windows/macOS too.
    - What's unclear: Should eBPF types be behind a feature flag or always compiled with simulation?
    - Recommendation: Always compile the types (simulation mode), feature-gate real eBPF behind `ebpf` feature. Emit W2102 warning at runtime when simulation mode is active.
 

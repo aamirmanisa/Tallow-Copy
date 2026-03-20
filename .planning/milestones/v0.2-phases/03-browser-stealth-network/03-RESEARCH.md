@@ -6,7 +6,7 @@
 
 ## Summary
 
-Phase 3 transforms Nixe's browser automation from a functional CDP client into an undetectable stealth automation platform with full network traffic control. This spans three distinct sub-domains: (1) stealth evasions that hide automation signals from anti-bot systems, (2) CDP Fetch-domain-based network interception for request/response manipulation and HAR recording, and (3) environment spoofing via CDP Emulation domain for viewport, timezone, locale, geolocation, and touch emulation.
+Phase 3 transforms Tallow's browser automation from a functional CDP client into an undetectable stealth automation platform with full network traffic control. This spans three distinct sub-domains: (1) stealth evasions that hide automation signals from anti-bot systems, (2) CDP Fetch-domain-based network interception for request/response manipulation and HAR recording, and (3) environment spoofing via CDP Emulation domain for viewport, timezone, locale, geolocation, and touch emulation.
 
 The existing codebase is well-positioned for stealth work. Critically, our CDP client does NOT call `Runtime.enable` -- the primary detection signal used by modern anti-bot systems (Cloudflare, DataDome, PerimeterX). We use `Runtime.evaluate` directly with session IDs, which is the approach recommended by rebrowser-patches and Patchright. The main stealth work involves: (a) injecting JS evasion scripts via `Page.addScriptToEvaluateOnNewDocument` before any page loads, (b) adding stealth-focused Chrome launch flags to `BrowserConfig`, (c) implementing the CDP `Fetch` domain for request/response interception, and (d) wrapping CDP `Emulation` domain commands for environment spoofing.
 
@@ -105,7 +105,7 @@ async fn inject_stealth_scripts(page: &Page) -> Result<(), BrowserError> {
         "Page.addScriptToEvaluateOnNewDocument",
         Some(json!({
             "source": NAVIGATOR_WEBDRIVER_EVASION,
-            "worldName": "nixe-stealth",  // isolated world
+            "worldName": "tallow-stealth",  // isolated world
         })),
         &page.session_id,
     ).await?;
@@ -463,7 +463,7 @@ pub struct HarLogInner {
 
 #[derive(Serialize)]
 pub struct HarCreator {
-    pub name: String,          // "Nixe"
+    pub name: String,          // "Tallow"
     pub version: String,       // "0.1.0"
 }
 
@@ -687,7 +687,7 @@ struct StealthInfo {
 - [CDP Fetch Domain Spec](https://chromedevtools.github.io/devtools-protocol/tot/Fetch/) - All Fetch methods, events, types verified
 - [CDP Network Domain Spec](https://chromedevtools.github.io/devtools-protocol/tot/Network/) - WebSocket events, setUserAgentOverride verified
 - [CDP Emulation Domain Spec](https://chromedevtools.github.io/devtools-protocol/tot/Emulation/) - All emulation methods and parameters verified
-- Existing Nixe codebase (`src/browser/`, `src/legal_pass.rs`, `src/ast.rs`) - Architecture patterns, annotation system verified
+- Existing Tallow codebase (`src/browser/`, `src/legal_pass.rs`, `src/ast.rs`) - Architecture patterns, annotation system verified
 
 ### Secondary (MEDIUM confidence)
 - [puppeteer-extra-plugin-stealth](https://github.com/berstend/puppeteer-extra/tree/master/packages/puppeteer-extra-plugin-stealth) - 11 evasion modules, battle-tested patterns

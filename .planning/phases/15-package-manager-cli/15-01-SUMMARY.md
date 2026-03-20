@@ -2,7 +2,7 @@
 phase: 15-package-manager-cli
 plan: 01
 subsystem: package-manager
-tags: [cli, toml_edit, dependency-management, lockfile, nixe-modules]
+tags: [cli, toml_edit, dependency-management, lockfile, tallow-modules]
 
 requires:
   - phase: 14-package-manager-core
@@ -10,7 +10,7 @@ requires:
 
 provides:
   - pkg_add/pkg_remove/pkg_update/pkg_install CLI functions
-  - CLI subcommands wired into nixe binary
+  - CLI subcommands wired into tallow binary
   - find_project_root and default_registry_path helpers
 
 affects: [15-02 auto-install, 17-performance]
@@ -24,13 +24,13 @@ key-files:
   modified: [src/pkg/mod.rs, src/pkg/registry.rs, src/main.rs]
 
 key-decisions:
-  - "toml_edit::DocumentMut for nixe.toml modification preserves user formatting and comments"
+  - "toml_edit::DocumentMut for tallow.toml modification preserves user formatting and comments"
   - "Shared resolve_and_link helper avoids code duplication across add/remove/update"
   - "metadata_path exposed as pub method on LocalRegistry for content hash lookup"
 
 patterns-established:
   - "CLI pkg commands return early from real_main() before file-processing match arm"
-  - "find_project_root walks up directory tree looking for nixe.toml"
+  - "find_project_root walks up directory tree looking for tallow.toml"
 
 requirements-completed: [DX-01, DX-02, DX-03, DX-04]
 
@@ -51,10 +51,10 @@ completed: 2026-03-05
 - **Files modified:** 5
 
 ## Accomplishments
-- pkg_add: adds dependency to nixe.toml via toml_edit, resolves graph, writes lockfile, links nixe_modules
-- pkg_remove: removes from nixe.toml, re-resolves remaining deps, cleans nixe_modules
+- pkg_add: adds dependency to tallow.toml via toml_edit, resolves graph, writes lockfile, links tallow_modules
+- pkg_remove: removes from tallow.toml, re-resolves remaining deps, cleans tallow_modules
 - pkg_update: fresh resolution to latest compatible versions, rewrites lockfile
-- pkg_install: reproduces from nixe.lock, supports --offline mode for CI
+- pkg_install: reproduces from tallow.lock, supports --offline mode for CI
 - 8 integration tests covering all operations including edge cases
 
 ## Task Commits
@@ -72,7 +72,7 @@ Each task was committed atomically:
 - `tests/pkg_cli.rs` - 8 integration tests with temp project/registry setup
 
 ## Decisions Made
-- Used toml_edit::DocumentMut (not toml crate) for nixe.toml modification to preserve user formatting and comments
+- Used toml_edit::DocumentMut (not toml crate) for tallow.toml modification to preserve user formatting and comments
 - Shared resolve_and_link() helper function avoids duplicating resolve->fetch->lock->link flow across add/remove/update
 - Exposed metadata_path() on LocalRegistry rather than reading metadata directly in cli.rs
 
@@ -100,7 +100,7 @@ None - no external service configuration required.
 
 ## Next Phase Readiness
 - All four CLI commands working and tested
-- Ready for 15-02: auto-install on `nixe run` and offline validation
+- Ready for 15-02: auto-install on `tallow run` and offline validation
 
 ---
 *Phase: 15-package-manager-cli*

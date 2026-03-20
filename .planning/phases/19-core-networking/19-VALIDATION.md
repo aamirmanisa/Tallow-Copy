@@ -52,7 +52,7 @@ created: 2026-03-06
 
 - [ ] `src/stdlib/net.rs` — expand from 2 stubs to full dispatch with QuicStream, WebSocket, PacketCapture types
 - [ ] `Cargo.toml` — add quinn, h3, h3-quinn, hickory-resolver, pcap dependencies
-- [ ] `stdlib/net.nx` — update API stubs with new types
+- [ ] `stdlib/net.tl` — update API stubs with new types
 
 *Existing test infrastructure covers framework needs. Only module expansion needed.*
 

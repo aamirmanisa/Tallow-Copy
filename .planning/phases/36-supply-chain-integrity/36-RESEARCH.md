@@ -6,24 +6,24 @@
 
 ## Summary
 
-Phase 36 upgrades Nixe's supply chain security from the Phase 24 foundation (basic CycloneDX 1.6 SBOM, Ed25519 signing, SLSA v1 provenance) and Phase 30 additions (CRA SBOM with vulnerabilities, SPDX 2.3, NIS2 crypto inventory) into a comprehensive supply chain integrity system. The seven requirements (SCI-01 through SCI-07) cover three areas: (1) SBOM format upgrades to SPDX 3.0 and dependency graph enrichment, (2) CBOM generation from the NIS2 crypto inventory, (3) Sigstore keyless signing with SLSA Level 3 provenance, and (4) maintainer trust verification with key pinning.
+Phase 36 upgrades Tallow's supply chain security from the Phase 24 foundation (basic CycloneDX 1.6 SBOM, Ed25519 signing, SLSA v1 provenance) and Phase 30 additions (CRA SBOM with vulnerabilities, SPDX 2.3, NIS2 crypto inventory) into a comprehensive supply chain integrity system. The seven requirements (SCI-01 through SCI-07) cover three areas: (1) SBOM format upgrades to SPDX 3.0 and dependency graph enrichment, (2) CBOM generation from the NIS2 crypto inventory, (3) Sigstore keyless signing with SLSA Level 3 provenance, and (4) maintainer trust verification with key pinning.
 
 The existing infrastructure is substantial. `src/sbom.rs` already generates CycloneDX 1.6 and SPDX 2.3 JSON with vulnerability cross-references. `src/signing.rs` provides Ed25519 package signing with SLSA v1 in-toto provenance. `src/nis2_pass.rs` has `collect_crypto_inventory()` that extracts all crypto algorithm usages from the AST -- this is the foundation for CBOM. The primary new work is: (a) upgrading SPDX output to 3.0 JSON-LD format, (b) adding a CycloneDX CBOM section with `cryptoProperties`, (c) simulating Sigstore keyless flow (Fulcio certificate + Rekor log entry), (d) enriching SLSA provenance for Level 3 (isolated build, unforgeable provenance), and (e) adding maintainer key pinning to the package manager.
 
-**Primary recommendation:** Implement in three plans: (1) SBOM upgrades (SPDX 3.0, CycloneDX dependency graph) + CBOM crypto inventory, (2) Sigstore keyless signing simulation + SLSA Level 3 provenance, (3) author key pinning + maintainer trust + `nixe audit --supply-chain`.
+**Primary recommendation:** Implement in three plans: (1) SBOM upgrades (SPDX 3.0, CycloneDX dependency graph) + CBOM crypto inventory, (2) Sigstore keyless signing simulation + SLSA Level 3 provenance, (3) author key pinning + maintainer trust + `tallow audit --supply-chain`.
 
 <phase_requirements>
 ## Phase Requirements
 
 | ID | Description | Research Support |
 |----|-------------|-----------------|
-| SCI-01 | `nixe sbom` generates SPDX 3.0 and CycloneDX 1.6 with full dependency graph | Upgrade existing `generate_spdx()` to SPDX 3.0 JSON-LD format (`@context`, `type: SpdxDocument`, element-based model). Extend CycloneDX with `dependencies` array mapping component relationships. Existing `parse_cargo_lock`/`parse_nixe_lock` already extract deps. |
+| SCI-01 | `tallow sbom` generates SPDX 3.0 and CycloneDX 1.6 with full dependency graph | Upgrade existing `generate_spdx()` to SPDX 3.0 JSON-LD format (`@context`, `type: SpdxDocument`, element-based model). Extend CycloneDX with `dependencies` array mapping component relationships. Existing `parse_cargo_lock`/`parse_tallow_lock` already extract deps. |
 | SCI-02 | CBOM inventories all crypto algorithms used in the binary | Use `Nis2Pass::collect_crypto_inventory()` to extract algorithm usages, then emit CycloneDX components with `type: "cryptographic-asset"` and `cryptoProperties` fields per CycloneDX 1.6 CBOM spec. Map to `algorithmProperties` (primitive, mode, parameterSetIdentifier, nistQuantumSecurityLevel). |
 | SCI-03 | Sigstore keyless signing produces verifiable build provenance without long-lived keys | Simulate Sigstore flow: generate ephemeral Ed25519 keypair, create short-lived "Fulcio certificate" (self-signed with OIDC identity claim), sign artifact, log to simulated Rekor transparency log entry. Real Sigstore integration deferred (requires OIDC + Fulcio CA + Rekor server). |
 | SCI-04 | SLSA Level 3 provenance attestation accompanies every release build | Extend existing `generate_slsa_provenance()` with L3 fields: `builder.id` with hardened platform indicator, `buildDefinition.resolvedDependencies` with source digests, `runDetails.metadata.buildInvocationId` unique per build, isolated build environment flag. |
-| SCI-05 | Author key pinning detects supply chain compromise attempts | Add `[trust]` section to `nixe.lock` storing per-package author public key fingerprints. On `nixe install`/`nixe update`, verify package signature matches pinned key. Alert on key rotation (new key != pinned key). |
+| SCI-05 | Author key pinning detects supply chain compromise attempts | Add `[trust]` section to `tallow.lock` storing per-package author public key fingerprints. On `tallow install`/`tallow update`, verify package signature matches pinned key. Alert on key rotation (new key != pinned key). |
 | SCI-06 | Maintainer change alerts detect supply chain compromise | Extend package verification to check author identity in provenance. If author identity changes between versions, emit warning W2200. If key fingerprint changes, emit error E2200 requiring explicit `--trust-new-key` override. |
-| SCI-07 | `nixe audit --supply-chain` produces comprehensive supply chain report | New audit mode combining: SBOM completeness check, CBOM crypto inventory, signature verification status, SLSA provenance level assessment, key pinning status, maintainer change history. |
+| SCI-07 | `tallow audit --supply-chain` produces comprehensive supply chain report | New audit mode combining: SBOM completeness check, CBOM crypto inventory, signature verification status, SLSA provenance level assessment, key pinning status, maintainer change history. |
 </phase_requirements>
 
 ## Standard Stack
@@ -35,7 +35,7 @@ The existing infrastructure is substantial. `src/sbom.rs` already generates Cycl
 | `src/sbom.rs` | Extended | SPDX 3.0 JSON-LD output, CycloneDX dependency graph, CBOM section |
 | `src/signing.rs` | Extended | Sigstore keyless simulation, Fulcio cert, Rekor log entry |
 | `src/supply_chain.rs` | New module | Author key pinning, maintainer trust verification, supply-chain audit |
-| `src/main.rs` | Extended | `nixe audit --supply-chain` CLI, CBOM flag on `nixe sbom` |
+| `src/main.rs` | Extended | `tallow audit --supply-chain` CLI, CBOM flag on `tallow sbom` |
 | `src/nis2_pass.rs` | Read-only | Use `collect_crypto_inventory()` for CBOM data source |
 
 ### Supporting (Already in Cargo.toml)
@@ -46,7 +46,7 @@ The existing infrastructure is substantial. `src/sbom.rs` already generates Cycl
 | `blake3` | Key fingerprints, content hashing | Yes |
 | `ed25519-dalek` | Ephemeral keypair for Sigstore simulation, package signing | Yes |
 | `sha2` | SHA-256 for SLSA subject digests | Yes |
-| `toml` / `toml_edit` | Reading/writing nixe.lock trust section | Yes |
+| `toml` / `toml_edit` | Reading/writing tallow.lock trust section | Yes |
 
 ### Alternatives Considered
 
@@ -72,7 +72,7 @@ src/
 ### Pattern 1: SPDX 3.0 JSON-LD Output
 
 **What:** Upgrade from SPDX 2.3 flat JSON to SPDX 3.0 JSON-LD with `@context`, `SpdxDocument` type, and element-based model.
-**When to use:** `nixe sbom --format spdx3` or `nixe audit --supply-chain`.
+**When to use:** `tallow sbom --format spdx3` or `tallow audit --supply-chain`.
 
 SPDX 3.0 uses JSON-LD with an RDF data model. Key structural changes from SPDX 2.3:
 - Top-level `@context` pointing to SPDX 3.0 context
@@ -87,12 +87,12 @@ Minimal SPDX 3.0 document:
 {
   "@context": "https://spdx.org/rdf/3.0.1/spdx-context.jsonld",
   "type": "SpdxDocument",
-  "spdxId": "urn:spdx:nixe-project-hash",
+  "spdxId": "urn:spdx:tallow-project-hash",
   "creationInfo": {
     "specVersion": "3.0.1",
     "created": "2026-03-17T00:00:00Z",
-    "createdBy": ["urn:spdx:tool-nixe"],
-    "createdUsing": ["urn:spdx:tool-nixe"]
+    "createdBy": ["urn:spdx:tool-tallow"],
+    "createdUsing": ["urn:spdx:tool-tallow"]
   },
   "rootElement": ["urn:spdx:pkg-root"],
   "element": [
@@ -103,7 +103,7 @@ Minimal SPDX 3.0 document:
       "software_packageVersion": "0.1.0",
       "externalIdentifier": [{
         "externalIdentifierType": "purl",
-        "identifier": "pkg:nixe/my-project@0.1.0"
+        "identifier": "pkg:tallow/my-project@0.1.0"
       }]
     }
   ]
@@ -115,7 +115,7 @@ Implementation: Add `generate_spdx3()` alongside existing `generate_spdx()`. Kee
 ### Pattern 2: CycloneDX CBOM (Cryptographic Bill of Materials)
 
 **What:** Extend CycloneDX output with `type: "cryptographic-asset"` components describing all crypto algorithms found in the program.
-**When to use:** `nixe sbom --cbom` or `nixe audit --supply-chain`.
+**When to use:** `tallow sbom --cbom` or `tallow audit --supply-chain`.
 
 CycloneDX 1.6 CBOM uses components with `cryptoProperties`:
 ```json
@@ -141,7 +141,7 @@ CycloneDX 1.6 CBOM uses components with `cryptoProperties`:
 Data source: `Nis2Pass::collect_crypto_inventory()` returns `Vec<CryptoUsage>` with algorithm name, method, function context, and BSI status. Map each unique algorithm to a CBOM entry.
 
 Algorithm-to-CBOM mapping table:
-| Nixe Algorithm | CBOM Primitive | Mode | NIST PQC Level | OID |
+| Tallow Algorithm | CBOM Primitive | Mode | NIST PQC Level | OID |
 |---------------|---------------|------|----------------|-----|
 | aes_256_gcm | ae | gcm | N/A (classical) | 2.16.840.1.101.3.4.1.46 |
 | chacha20_poly | ae | stream | N/A | 1.2.840.113549.1.9.16.3.18 |
@@ -155,11 +155,11 @@ Algorithm-to-CBOM mapping table:
 ### Pattern 3: Sigstore Keyless Signing Simulation
 
 **What:** Simulate the Sigstore keyless flow without requiring Fulcio CA or Rekor server infrastructure.
-**When to use:** `nixe sign --keyless` (new mode alongside existing Ed25519 key-based signing).
+**When to use:** `tallow sign --keyless` (new mode alongside existing Ed25519 key-based signing).
 
 Sigstore keyless flow (simulated):
 1. Generate ephemeral Ed25519 keypair (short-lived, destroyed after signing)
-2. Create a "Fulcio certificate" -- a self-signed X.509-style JSON document binding the ephemeral public key to a builder identity (e.g., `nixe-builder@nixe-lang.org`)
+2. Create a "Fulcio certificate" -- a self-signed X.509-style JSON document binding the ephemeral public key to a builder identity (e.g., `tallow-builder@tallow-lang.org`)
 3. Sign the artifact with the ephemeral key
 4. Create a "Rekor log entry" -- a JSON record with: artifact hash, signature, certificate, timestamp, log index
 5. Bundle: signature + certificate + Rekor entry = verifiable provenance without long-lived keys
@@ -168,16 +168,16 @@ Simulated Fulcio certificate:
 ```json
 {
   "version": 1,
-  "issuer": "nixe-lang.org/fulcio-sim/v1",
+  "issuer": "tallow-lang.org/fulcio-sim/v1",
   "subject": {
-    "identity": "nixe-builder@nixe-lang.org",
+    "identity": "tallow-builder@tallow-lang.org",
     "identity_provider": "local"
   },
   "public_key": "<ephemeral-ed25519-pubkey-hex>",
   "not_before": "2026-03-17T00:00:00Z",
   "not_after": "2026-03-17T00:10:00Z",
   "extensions": {
-    "build_signer_uri": "https://nixe-lang.org/builder/v1"
+    "build_signer_uri": "https://tallow-lang.org/builder/v1"
   }
 }
 ```
@@ -211,7 +211,7 @@ Key design choice: Real Sigstore integration requires OIDC identity provider + F
 ### Pattern 4: SLSA Level 3 Provenance
 
 **What:** Upgrade SLSA provenance from basic v1 to Level 3 with isolated build indicators and source dependency tracking.
-**When to use:** `nixe build --release` (automatically generated for release builds).
+**When to use:** `tallow build --release` (automatically generated for release builds).
 
 SLSA Level 3 requirements beyond existing Level 1:
 - **Isolation**: Build runs in isolated environment (hardened build platform)
@@ -226,13 +226,13 @@ Extended provenance fields:
   "predicateType": "https://slsa.dev/provenance/v1",
   "predicate": {
     "buildDefinition": {
-      "buildType": "https://nixe-lang.org/NixeBuild/v1",
+      "buildType": "https://tallow-lang.org/TallowBuild/v1",
       "externalParameters": {
         "source": {"uri": "...", "digest": {"sha256": "..."}},
-        "builderImage": {"uri": "nixe-lang.org/builder", "digest": {"sha256": "..."}}
+        "builderImage": {"uri": "tallow-lang.org/builder", "digest": {"sha256": "..."}}
       },
       "internalParameters": {
-        "nixe_version": "0.3.0",
+        "tallow_version": "0.3.0",
         "platform": "x86_64-windows",
         "reproducible": true
       },
@@ -242,9 +242,9 @@ Extended provenance fields:
     },
     "runDetails": {
       "builder": {
-        "id": "https://nixe-lang.org/builder/v1",
+        "id": "https://tallow-lang.org/builder/v1",
         "builderDependencies": [],
-        "version": {"nixe": "0.3.0"}
+        "version": {"tallow": "0.3.0"}
       },
       "metadata": {
         "invocationId": "<uuid>",
@@ -257,14 +257,14 @@ Extended provenance fields:
 }
 ```
 
-`resolvedDependencies` populated from the same Cargo.lock/nixe.lock data used for SBOM, plus SHA-256 hashes of all source .nx files.
+`resolvedDependencies` populated from the same Cargo.lock/tallow.lock data used for SBOM, plus SHA-256 hashes of all source .tl files.
 
 ### Pattern 5: Author Key Pinning
 
-**What:** Store and verify package maintainer key fingerprints in nixe.lock.
-**When to use:** `nixe install`, `nixe update` -- verified automatically.
+**What:** Store and verify package maintainer key fingerprints in tallow.lock.
+**When to use:** `tallow install`, `tallow update` -- verified automatically.
 
-Add `[trust]` sections to nixe.lock:
+Add `[trust]` sections to tallow.lock:
 ```toml
 [[trust]]
 package = "my-lib"
@@ -330,15 +330,15 @@ This catches the primary supply chain attack vector: compromised maintainer cred
 
 ### Pitfall 4: SLSA Level 3 Overclaiming
 **What goes wrong:** Claiming SLSA Level 3 without actually satisfying the build isolation requirement.
-**Why it happens:** Level 3 requires the build platform to prevent runs from influencing each other. A local `nixe build` on a developer machine does not meet this standard.
+**Why it happens:** Level 3 requires the build platform to prevent runs from influencing each other. A local `tallow build` on a developer machine does not meet this standard.
 **How to avoid:** The SLSA provenance should indicate the build platform's capabilities honestly. For local builds, set `builder.id` to indicate local builder (SLSA Level 1-2 at best). Reserve Level 3 claims for CI/CD builds on hardened platforms. Include a `slsa_build_level` field in provenance that reflects actual build conditions.
 **Warning signs:** Audit reports claiming Level 3 for local developer builds.
 
-### Pitfall 5: Trust Section Breaking Existing nixe.lock
-**What goes wrong:** Adding `[[trust]]` entries to nixe.lock breaks existing lockfile parsers.
-**Why it happens:** The custom nixe.lock parser in `sbom.rs` and `pkg/lockfile.rs` may not handle unknown sections gracefully.
-**How to avoid:** Verify that both parsers skip unknown sections. The `parse_nixe_lock()` in sbom.rs already skips unrecognized keys. The `pkg/lockfile.rs` parser needs testing with `[[trust]]` sections to ensure it ignores them.
-**Warning signs:** `nixe install` failing on lockfiles that contain trust entries.
+### Pitfall 5: Trust Section Breaking Existing tallow.lock
+**What goes wrong:** Adding `[[trust]]` entries to tallow.lock breaks existing lockfile parsers.
+**Why it happens:** The custom tallow.lock parser in `sbom.rs` and `pkg/lockfile.rs` may not handle unknown sections gracefully.
+**How to avoid:** Verify that both parsers skip unknown sections. The `parse_tallow_lock()` in sbom.rs already skips unrecognized keys. The `pkg/lockfile.rs` parser needs testing with `[[trust]]` sections to ensure it ignores them.
+**Warning signs:** `tallow install` failing on lockfiles that contain trust entries.
 
 ## Code Examples
 
@@ -350,10 +350,10 @@ pub fn generate_spdx3(
     project_name: &str,
     project_version: &str,
 ) -> serde_json::Value {
-    let nixe_version = env!("CARGO_PKG_VERSION");
+    let tallow_version = env!("CARGO_PKG_VERSION");
     let timestamp = iso8601_now();
-    let doc_hash = blake3::hash(format!("{project_name}-{project_version}-{nixe_version}").as_bytes());
-    let doc_id = format!("urn:spdx:nixe-{}", &doc_hash.to_hex()[..16]);
+    let doc_hash = blake3::hash(format!("{project_name}-{project_version}-{tallow_version}").as_bytes());
+    let doc_id = format!("urn:spdx:tallow-{}", &doc_hash.to_hex()[..16]);
 
     let mut elements: Vec<serde_json::Value> = Vec::new();
 
@@ -386,7 +386,7 @@ pub fn generate_spdx3(
         "creationInfo": {
             "specVersion": "3.0.1",
             "created": timestamp,
-            "createdBy": [format!("urn:spdx:tool-nixe-{nixe_version}")],
+            "createdBy": [format!("urn:spdx:tool-tallow-{tallow_version}")],
         },
         "rootElement": [format!("{doc_id}-root")],
         "element": elements,
@@ -440,7 +440,7 @@ fn crypto_usage_to_cbom(usage: &CryptoUsage) -> serde_json::Value {
 pub fn sign_keyless(
     artifact: &[u8],
     builder_identity: &str,
-    nixe_version: &str,
+    tallow_version: &str,
 ) -> KeylessSignature {
     // 1. Generate ephemeral keypair
     let ephemeral_key = SigningKey::generate(&mut rand_core_06::OsRng);
@@ -449,7 +449,7 @@ pub fn sign_keyless(
     // 2. Create simulated Fulcio certificate
     let cert = json!({
         "version": 1,
-        "issuer": "nixe-lang.org/fulcio-sim/v1",
+        "issuer": "tallow-lang.org/fulcio-sim/v1",
         "subject": {
             "identity": builder_identity,
             "identity_provider": "local",
@@ -487,7 +487,7 @@ pub fn sign_keyless(
 
 ### Author Key Pinning
 ```rust
-// Trust entry in nixe.lock
+// Trust entry in tallow.lock
 pub struct TrustEntry {
     pub package: String,
     pub author_key_fingerprint: String,  // blake3:<hex>
@@ -553,7 +553,7 @@ pub fn verify_maintainer_trust(
 
 4. **SLSA Level assessment accuracy**
    - What we know: Local builds are Level 1-2 at best. Level 3 requires hardened CI.
-   - What's unclear: Should `nixe build` automatically include SLSA provenance, and if so, at what claimed level?
+   - What's unclear: Should `tallow build` automatically include SLSA provenance, and if so, at what claimed level?
    - Recommendation: Always generate provenance (Level 1). Include a `claimed_level` field that defaults to 1 for local builds. CI/CD plugins can set higher levels when build isolation is verified.
 
 ## Validation Architecture
@@ -573,9 +573,9 @@ pub fn verify_maintainer_trust(
 | SCI-02 | CBOM crypto algorithm inventory as CycloneDX components | unit | `cargo test --lib sbom -- cbom` | No -- Wave 0 |
 | SCI-03 | Sigstore keyless signing simulation with certificate + Rekor | unit | `cargo test --lib signing -- keyless` | No -- Wave 0 |
 | SCI-04 | SLSA Level 3 provenance with resolvedDependencies | unit | `cargo test --lib signing -- slsa_l3` | No -- Wave 0 |
-| SCI-05 | Author key pinning in nixe.lock trust section | unit | `cargo test --lib supply_chain -- pinning` | No -- Wave 0 |
+| SCI-05 | Author key pinning in tallow.lock trust section | unit | `cargo test --lib supply_chain -- pinning` | No -- Wave 0 |
 | SCI-06 | Maintainer change detection and alert | unit | `cargo test --lib supply_chain -- maintainer` | No -- Wave 0 |
-| SCI-07 | nixe audit --supply-chain comprehensive report | integration | `cargo test --lib -- supply_chain_audit` | No -- Wave 0 |
+| SCI-07 | tallow audit --supply-chain comprehensive report | integration | `cargo test --lib -- supply_chain_audit` | No -- Wave 0 |
 
 ### Sampling Rate
 - **Per task commit:** `cargo test --lib -- supply_chain sbom_spdx3 cbom sigstore`

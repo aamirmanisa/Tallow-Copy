@@ -22,7 +22,7 @@ tech-stack:
 key-files:
   created:
     - src/consttime_pass.rs
-    - tests/fixtures/consttime.nx
+    - tests/fixtures/consttime.tl
   modified:
     - src/lib.rs
     - src/main.rs
@@ -73,7 +73,7 @@ Each task was committed atomically:
 - `src/consttime_pass.rs` - Constant-time verification pass with taint analysis (340 lines)
 - `src/lib.rs` - Added pub mod consttime_pass declaration
 - `src/main.rs` - Added Phase 15 execution and diagnostics collection
-- `tests/fixtures/consttime.nx` - Integration test fixture with E1200/E1203 triggers
+- `tests/fixtures/consttime.tl` - Integration test fixture with E1200/E1203 triggers
 
 ## Decisions Made
 - Allowlisted methods (verify, hash, encrypt, decrypt, sign, compare_constant_time, redact, mask, wipe) skip taint checking on the receiver object but still check non-receiver args

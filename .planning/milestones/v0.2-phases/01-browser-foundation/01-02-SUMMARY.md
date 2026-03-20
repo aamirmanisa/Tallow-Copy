@@ -15,13 +15,13 @@ provides:
   - "Version management: list_installed(), remove_version(), browser_install_dir()"
   - "Auto-detection: find_installed_chrome() checks managed + system Chrome locations"
   - "ensure_browser_available(): transparent first-use auto-download for zero-friction browser launch"
-  - "CLI: nixe browser install/list/remove/path subcommands"
+  - "CLI: tallow browser install/list/remove/path subcommands"
 affects: [01-browser-foundation/03, 02-browser-interaction, 03-browser-legal, 04-browser-stealth]
 
 # Tech tracking
 tech-stack:
   added: [zip 2, dirs 5]
-  patterns: [CfT JSON API direct fetch via ureq, platform-aware executable path resolution, managed browser install directory under data_dir/nixe/browsers]
+  patterns: [CfT JSON API direct fetch via ureq, platform-aware executable path resolution, managed browser install directory under data_dir/tallow/browsers]
 
 key-files:
   created:
@@ -34,12 +34,12 @@ key-files:
 
 key-decisions:
   - "Direct CfT JSON API fetch with ureq instead of chrome-for-testing crate (avoids reqwest async dep tree conflict)"
-  - "dirs::data_dir() for cross-platform browser install directory (~/.nixe/browsers equivalent)"
+  - "dirs::data_dir() for cross-platform browser install directory (~/.tallow/browsers equivalent)"
   - "ureq into_with_config().limit(500MB).reader() for streaming download with size limit"
   - "Transparent auto-download via ensure_browser_available() instead of embedding 30-50MB binary"
 
 patterns-established:
-  - "Browser install directory: data_dir/nixe/browsers/{variant}-{version}/"
+  - "Browser install directory: data_dir/tallow/browsers/{variant}-{version}/"
   - "Version naming: chrome-headless-shell-{version} for headless, chrome-{version} for full"
   - "Auto-detection priority: managed installs first, then system Chrome, then auto-download"
 
@@ -52,7 +52,7 @@ completed: 2026-03-03
 
 # Phase 01 Plan 02: Browser Download & Version Management Summary
 
-**Chrome for Testing integration with managed downloads, cross-platform detection, version management, and `nixe browser install/list/remove/path` CLI commands**
+**Chrome for Testing integration with managed downloads, cross-platform detection, version management, and `tallow browser install/list/remove/path` CLI commands**
 
 ## Performance
 
@@ -66,7 +66,7 @@ completed: 2026-03-03
 - Full Chrome for Testing (CfT) download pipeline: platform detection, version discovery via JSON API, zip download with streaming reader, extraction with Unix permission preservation
 - Version management: list installed browsers, remove by version, auto-detect managed and system Chrome
 - `ensure_browser_available()` provides zero-friction browser launch by transparently downloading chrome-headless-shell on first use if no Chrome is found
-- CLI commands: `nixe browser install [--full]`, `nixe browser list`, `nixe browser remove <version>`, `nixe browser path`
+- CLI commands: `tallow browser install [--full]`, `tallow browser list`, `tallow browser remove <version>`, `tallow browser path`
 - 11 unit tests covering platform detection, CfT JSON parsing, URL lookup, install directory, version listing
 
 ## Task Commits
@@ -74,7 +74,7 @@ completed: 2026-03-03
 Each task was committed atomically:
 
 1. **Task 1: Chrome for Testing download, extraction, and version management** - `04d7925` (feat)
-2. **Task 2: CLI commands for nixe browser install/list/remove/path** - captured in `f93b89a` (concurrent agent committed main.rs with BrowserAction changes)
+2. **Task 2: CLI commands for tallow browser install/list/remove/path** - captured in `f93b89a` (concurrent agent committed main.rs with BrowserAction changes)
 
 ## Files Created/Modified
 - `src/browser/download.rs` - BrowserPlatform detection, CfT API integration, zip download/extraction, version management, auto-detection

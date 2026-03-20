@@ -1,4 +1,4 @@
-//! Browser session persistence for Nixe.
+//! Browser session persistence for Tallow.
 //!
 //! Provides cookie import/export via CDP, localStorage/sessionStorage access
 //! via the DOMStorage domain, and PQC-encrypted SQLite save/restore of
@@ -820,7 +820,7 @@ mod tests {
 
     #[test]
     fn test_init_session_db() {
-        let dir = std::env::temp_dir().join("nixe_test_session_db_init");
+        let dir = std::env::temp_dir().join("tallow_test_session_db_init");
         let _ = std::fs::create_dir_all(&dir);
         let db_path = dir.join("sessions.db");
         let _ = std::fs::remove_file(&db_path);
@@ -842,7 +842,7 @@ mod tests {
 
     #[test]
     fn test_save_load_session_roundtrip() {
-        let dir = std::env::temp_dir().join("nixe_test_session_save_load");
+        let dir = std::env::temp_dir().join("tallow_test_session_save_load");
         let _ = std::fs::create_dir_all(&dir);
         let db_path = dir.join("sessions.db");
         let _ = std::fs::remove_file(&db_path);
@@ -877,7 +877,7 @@ mod tests {
             local_storage,
             session_storage: HashMap::new(),
             created_at: 1700000000,
-            user_agent: Some("Nixe/0.1".to_string()),
+            user_agent: Some("Tallow/0.1".to_string()),
         };
 
         save_session(&conn, &session, secret).unwrap();
@@ -888,7 +888,7 @@ mod tests {
         assert_eq!(loaded.cookies[0].name, "sid");
         assert_eq!(loaded.local_storage.len(), 1);
         assert_eq!(loaded.created_at, 1700000000);
-        assert_eq!(loaded.user_agent, Some("Nixe/0.1".to_string()));
+        assert_eq!(loaded.user_agent, Some("Tallow/0.1".to_string()));
 
         // Cleanup
         drop(conn);
@@ -898,7 +898,7 @@ mod tests {
 
     #[test]
     fn test_load_session_wrong_key() {
-        let dir = std::env::temp_dir().join("nixe_test_session_wrong_key");
+        let dir = std::env::temp_dir().join("tallow_test_session_wrong_key");
         let _ = std::fs::create_dir_all(&dir);
         let db_path = dir.join("sessions.db");
         let _ = std::fs::remove_file(&db_path);
@@ -933,7 +933,7 @@ mod tests {
 
     #[test]
     fn test_list_sessions() {
-        let dir = std::env::temp_dir().join("nixe_test_session_list");
+        let dir = std::env::temp_dir().join("tallow_test_session_list");
         let _ = std::fs::create_dir_all(&dir);
         let db_path = dir.join("sessions.db");
         let _ = std::fs::remove_file(&db_path);
@@ -969,7 +969,7 @@ mod tests {
 
     #[test]
     fn test_delete_session() {
-        let dir = std::env::temp_dir().join("nixe_test_session_delete");
+        let dir = std::env::temp_dir().join("tallow_test_session_delete");
         let _ = std::fs::create_dir_all(&dir);
         let db_path = dir.join("sessions.db");
         let _ = std::fs::remove_file(&db_path);

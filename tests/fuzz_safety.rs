@@ -24,7 +24,7 @@ fn lexer_does_not_panic_on_empty_and_whitespace() {
     let inputs = ["", " ", "\t", "\n", "\r\n", "   \n\t  \r\n"];
     for input in &inputs {
         must_not_panic(input, || {
-            let _ = nixe::lexer::tokenize(input);
+            let _ = tallow::lexer::tokenize(input);
         });
     }
 }
@@ -42,7 +42,7 @@ fn lexer_does_not_panic_on_null_bytes_and_control_chars() {
     ];
     for input in &inputs {
         must_not_panic(&format!("{:?}", input), || {
-            let _ = nixe::lexer::tokenize(input);
+            let _ = tallow::lexer::tokenize(input);
         });
     }
 }
@@ -65,7 +65,7 @@ fn lexer_does_not_panic_on_unclosed_delimiters() {
     ];
     for input in &inputs {
         must_not_panic(input, || {
-            let _ = nixe::lexer::tokenize(input);
+            let _ = tallow::lexer::tokenize(input);
         });
     }
 }
@@ -99,7 +99,7 @@ fn lexer_does_not_panic_on_number_edge_cases() {
     ];
     for input in &inputs {
         must_not_panic(input, || {
-            let _ = nixe::lexer::tokenize(input);
+            let _ = tallow::lexer::tokenize(input);
         });
     }
 }
@@ -122,7 +122,7 @@ fn lexer_does_not_panic_on_keyword_fragments() {
     ];
     for input in &inputs {
         must_not_panic(input, || {
-            let _ = nixe::lexer::tokenize(input);
+            let _ = tallow::lexer::tokenize(input);
         });
     }
 }
@@ -143,7 +143,7 @@ fn lexer_does_not_panic_on_unicode() {
     ];
     for input in &inputs {
         must_not_panic(input, || {
-            let _ = nixe::lexer::tokenize(input);
+            let _ = tallow::lexer::tokenize(input);
         });
     }
 }
@@ -152,27 +152,27 @@ fn lexer_does_not_panic_on_unicode() {
 fn lexer_does_not_panic_on_long_inputs() {
     let long_ident = "a".repeat(100_000);
     must_not_panic("100K char identifier", || {
-        let _ = nixe::lexer::tokenize(&long_ident);
+        let _ = tallow::lexer::tokenize(&long_ident);
     });
 
     let long_parens = "(".repeat(10_000);
     must_not_panic("10K open parens", || {
-        let _ = nixe::lexer::tokenize(&long_parens);
+        let _ = tallow::lexer::tokenize(&long_parens);
     });
 
     let long_close = ")".repeat(10_000);
     must_not_panic("10K close parens", || {
-        let _ = nixe::lexer::tokenize(&long_close);
+        let _ = tallow::lexer::tokenize(&long_close);
     });
 
     let deep_interp = "\"".to_string() + &"{\"".repeat(500);
     must_not_panic("deep string interpolation nesting", || {
-        let _ = nixe::lexer::tokenize(&deep_interp);
+        let _ = tallow::lexer::tokenize(&deep_interp);
     });
 
     let long_comment = "// ".to_string() + &"x".repeat(100_000);
     must_not_panic("100K char comment", || {
-        let _ = nixe::lexer::tokenize(&long_comment);
+        let _ = tallow::lexer::tokenize(&long_comment);
     });
 }
 
@@ -192,7 +192,7 @@ fn lexer_does_not_panic_on_operator_soup() {
     ];
     for input in &inputs {
         must_not_panic(input, || {
-            let _ = nixe::lexer::tokenize(input);
+            let _ = tallow::lexer::tokenize(input);
         });
     }
 }
@@ -229,8 +229,8 @@ fn parser_does_not_panic_on_incomplete_declarations() {
     ];
     for input in &inputs {
         must_not_panic(input, || {
-            let (tokens, _) = nixe::lexer::tokenize(input);
-            let _ = nixe::parser::Parser::parse(tokens);
+            let (tokens, _) = tallow::lexer::tokenize(input);
+            let _ = tallow::parser::Parser::parse(tokens);
         });
     }
 }
@@ -251,8 +251,8 @@ fn parser_does_not_panic_on_incomplete_statements() {
     ];
     for input in &inputs {
         must_not_panic(input, || {
-            let (tokens, _) = nixe::lexer::tokenize(input);
-            let _ = nixe::parser::Parser::parse(tokens);
+            let (tokens, _) = tallow::lexer::tokenize(input);
+            let _ = tallow::parser::Parser::parse(tokens);
         });
     }
 }
@@ -275,8 +275,8 @@ fn parser_does_not_panic_on_incomplete_control_flow() {
     ];
     for input in &inputs {
         must_not_panic(input, || {
-            let (tokens, _) = nixe::lexer::tokenize(input);
-            let _ = nixe::parser::Parser::parse(tokens);
+            let (tokens, _) = tallow::lexer::tokenize(input);
+            let _ = tallow::parser::Parser::parse(tokens);
         });
     }
 }
@@ -297,8 +297,8 @@ fn parser_does_not_panic_on_annotation_fragments() {
     ];
     for input in &inputs {
         must_not_panic(input, || {
-            let (tokens, _) = nixe::lexer::tokenize(input);
-            let _ = nixe::parser::Parser::parse(tokens);
+            let (tokens, _) = tallow::lexer::tokenize(input);
+            let _ = tallow::parser::Parser::parse(tokens);
         });
     }
 }
@@ -316,8 +316,8 @@ fn parser_does_not_panic_on_deeply_nested_expressions() {
             let nested = "(".repeat(depth) + "1" + &")".repeat(depth);
             let source = format!("fn main() {{ let x = {} }}", nested);
             must_not_panic("200-deep nested parens", || {
-                let (tokens, _) = nixe::lexer::tokenize(&source);
-                let _ = nixe::parser::Parser::parse(tokens);
+                let (tokens, _) = tallow::lexer::tokenize(&source);
+                let _ = tallow::parser::Parser::parse(tokens);
             });
         })
         .expect("failed to spawn test thread");
@@ -331,8 +331,8 @@ fn parser_does_not_panic_on_many_functions() {
         source.push_str(&format!("fn f{}() {{ let x = {} }}\n", i, i));
     }
     must_not_panic("500 function declarations", || {
-        let (tokens, _) = nixe::lexer::tokenize(&source);
-        let _ = nixe::parser::Parser::parse(tokens);
+        let (tokens, _) = tallow::lexer::tokenize(&source);
+        let _ = tallow::parser::Parser::parse(tokens);
     });
 }
 
@@ -354,8 +354,8 @@ fn parser_does_not_panic_on_garbage_token_sequences() {
     ];
     for input in &inputs {
         must_not_panic(input, || {
-            let (tokens, _) = nixe::lexer::tokenize(input);
-            let _ = nixe::parser::Parser::parse(tokens);
+            let (tokens, _) = tallow::lexer::tokenize(input);
+            let _ = tallow::parser::Parser::parse(tokens);
         });
     }
 }
@@ -373,10 +373,10 @@ fn interpreter_does_not_panic_on_type_mismatches() {
     ];
     for input in &inputs {
         must_not_panic(input, || {
-            let (tokens, lex_errors) = nixe::lexer::tokenize(input);
+            let (tokens, lex_errors) = tallow::lexer::tokenize(input);
             if !lex_errors.is_empty() { return; }
-            if let Ok(program) = nixe::parser::Parser::parse(tokens) {
-                let mut interp = nixe::interp::Interpreter::new();
+            if let Ok(program) = tallow::parser::Parser::parse(tokens) {
+                let mut interp = tallow::interp::Interpreter::new();
                 let _ = interp.run(&program);
             }
         });
@@ -393,10 +393,10 @@ fn interpreter_does_not_panic_on_undefined_references() {
     ];
     for input in &inputs {
         must_not_panic(input, || {
-            let (tokens, lex_errors) = nixe::lexer::tokenize(input);
+            let (tokens, lex_errors) = tallow::lexer::tokenize(input);
             if !lex_errors.is_empty() { return; }
-            if let Ok(program) = nixe::parser::Parser::parse(tokens) {
-                let mut interp = nixe::interp::Interpreter::new();
+            if let Ok(program) = tallow::parser::Parser::parse(tokens) {
+                let mut interp = tallow::interp::Interpreter::new();
                 let _ = interp.run(&program);
             }
         });
@@ -413,10 +413,10 @@ fn interpreter_does_not_panic_on_index_out_of_bounds() {
     ];
     for input in &inputs {
         must_not_panic(input, || {
-            let (tokens, lex_errors) = nixe::lexer::tokenize(input);
+            let (tokens, lex_errors) = tallow::lexer::tokenize(input);
             if !lex_errors.is_empty() { return; }
-            if let Ok(program) = nixe::parser::Parser::parse(tokens) {
-                let mut interp = nixe::interp::Interpreter::new();
+            if let Ok(program) = tallow::parser::Parser::parse(tokens) {
+                let mut interp = tallow::interp::Interpreter::new();
                 let _ = interp.run(&program);
             }
         });
@@ -433,10 +433,10 @@ fn interpreter_does_not_panic_on_division_by_zero() {
     ];
     for input in &inputs {
         must_not_panic(input, || {
-            let (tokens, lex_errors) = nixe::lexer::tokenize(input);
+            let (tokens, lex_errors) = tallow::lexer::tokenize(input);
             if !lex_errors.is_empty() { return; }
-            if let Ok(program) = nixe::parser::Parser::parse(tokens) {
-                let mut interp = nixe::interp::Interpreter::new();
+            if let Ok(program) = tallow::parser::Parser::parse(tokens) {
+                let mut interp = tallow::interp::Interpreter::new();
                 let _ = interp.run(&program);
             }
         });
@@ -447,10 +447,10 @@ fn interpreter_does_not_panic_on_division_by_zero() {
 fn interpreter_does_not_panic_on_empty_main() {
     let input = "fn main() {}";
     must_not_panic(input, || {
-        let (tokens, lex_errors) = nixe::lexer::tokenize(input);
+        let (tokens, lex_errors) = tallow::lexer::tokenize(input);
         if !lex_errors.is_empty() { return; }
-        if let Ok(program) = nixe::parser::Parser::parse(tokens) {
-            let mut interp = nixe::interp::Interpreter::new();
+        if let Ok(program) = tallow::parser::Parser::parse(tokens) {
+            let mut interp = tallow::interp::Interpreter::new();
             let _ = interp.run(&program);
         }
     });
@@ -471,10 +471,10 @@ fn recurse(n: i32) -> i32 {
 }
 fn main() { recurse(0) }
 "#;
-            let (tokens, lex_errors) = nixe::lexer::tokenize(input);
+            let (tokens, lex_errors) = tallow::lexer::tokenize(input);
             if !lex_errors.is_empty() { return; }
-            if let Ok(program) = nixe::parser::Parser::parse(tokens) {
-                let mut interp = nixe::interp::Interpreter::new();
+            if let Ok(program) = tallow::parser::Parser::parse(tokens) {
+                let mut interp = tallow::interp::Interpreter::new();
                 let result = interp.run(&program);
                 // Should be an Err (max recursion depth), not a panic
                 assert!(result.is_err(), "Expected error from infinite recursion, got Ok");
@@ -499,10 +499,10 @@ fn interpreter_does_not_panic_on_string_interpolation_edge_cases() {
     ];
     for input in &inputs {
         must_not_panic(input, || {
-            let (tokens, lex_errors) = nixe::lexer::tokenize(input);
+            let (tokens, lex_errors) = tallow::lexer::tokenize(input);
             if !lex_errors.is_empty() { return; }
-            if let Ok(program) = nixe::parser::Parser::parse(tokens) {
-                let mut interp = nixe::interp::Interpreter::new();
+            if let Ok(program) = tallow::parser::Parser::parse(tokens) {
+                let mut interp = tallow::interp::Interpreter::new();
                 let _ = interp.run(&program);
             }
         });
@@ -539,10 +539,10 @@ fn full_pipeline_does_not_panic_on_adversarial_programs() {
                 };
                 let input_clone = input.clone();
                 let result = panic::catch_unwind(move || {
-                    let (tokens, lex_errors) = nixe::lexer::tokenize(&input_clone);
+                    let (tokens, lex_errors) = tallow::lexer::tokenize(&input_clone);
                     if !lex_errors.is_empty() { return; }
-                    if let Ok(program) = nixe::parser::Parser::parse(tokens) {
-                        let mut interp = nixe::interp::Interpreter::new();
+                    if let Ok(program) = tallow::parser::Parser::parse(tokens) {
+                        let mut interp = tallow::interp::Interpreter::new();
                         let _ = interp.run(&program);
                     }
                 });
@@ -570,7 +570,7 @@ fn lexer_does_not_panic_on_pseudorandom_bytes() {
             .collect();
         if let Ok(s) = std::str::from_utf8(&bytes) {
             let result = panic::catch_unwind(|| {
-                let _ = nixe::lexer::tokenize(s);
+                let _ = tallow::lexer::tokenize(s);
             });
             assert!(result.is_ok(), "Lexer panicked on pseudorandom input #{}", seed);
         }
@@ -600,8 +600,8 @@ fn parser_does_not_panic_on_pseudorandom_token_streams() {
             program.push(' ');
         }
         let result = panic::catch_unwind(panic::AssertUnwindSafe(|| {
-            let (tokens, _) = nixe::lexer::tokenize(&program);
-            let _ = nixe::parser::Parser::parse(tokens);
+            let (tokens, _) = tallow::lexer::tokenize(&program);
+            let _ = tallow::parser::Parser::parse(tokens);
         }));
         assert!(result.is_ok(), "Parser panicked on trial {}: {:?}",
             trial, if program.len() > 100 { &program[..100] } else { &program });

@@ -6,7 +6,7 @@
 
 ## Summary
 
-Phase 19 adds five networking primitives to Nixe's interpreter and stdlib: QuicStream for QUIC/HTTP3, @dns_policy annotation for encrypted DNS, @fingerprint annotation for TLS ClientHello mimicry, WebSocket as a first-class type, and PacketCapture for pcap network capture. All five are implemented as interpreter-level stdlib modules following the established `src/stdlib/net.rs` dispatch pattern, with new struct types (QuicStream, WebSocket, PacketCapture) registered in `src/stdlib/mod.rs` dispatch_method routing.
+Phase 19 adds five networking primitives to Tallow's interpreter and stdlib: QuicStream for QUIC/HTTP3, @dns_policy annotation for encrypted DNS, @fingerprint annotation for TLS ClientHello mimicry, WebSocket as a first-class type, and PacketCapture for pcap network capture. All five are implemented as interpreter-level stdlib modules following the established `src/stdlib/net.rs` dispatch pattern, with new struct types (QuicStream, WebSocket, PacketCapture) registered in `src/stdlib/mod.rs` dispatch_method routing.
 
 The existing codebase already has `tokio-tungstenite 0.26` as a dependency (for WebSocket) and `ureq 3` with socks-proxy support (for HTTP). The `net` module currently has only stub `connect`/`listen` functions. New Rust crate dependencies needed: `quinn` + `h3` + `h3-quinn` for QUIC/HTTP3, `hickory-resolver` for DoH, and `pcap` for packet capture. TLS fingerprinting (JA3/JA4) is implemented as a data-driven hash table of known browser fingerprint profiles -- the interpreter simulates the annotation effect by configuring TLS parameters on outgoing connections. The two new annotations (@dns_policy, @fingerprint) extend the existing `Annotation` AST type with no parser changes needed -- just new validation in a lightweight compiler pass or in the interpreter's annotation-aware code paths.
 
@@ -47,7 +47,7 @@ The existing codebase already has `tokio-tungstenite 0.26` as a dependency (for 
 ### Alternatives Considered
 | Instead of | Could Use | Tradeoff |
 |------------|-----------|----------|
-| quinn | quiche (Cloudflare) | quiche is C-based, quinn is pure Rust -- quinn aligns with Nixe's Rust stack |
+| quinn | quiche (Cloudflare) | quiche is C-based, quinn is pure Rust -- quinn aligns with Tallow's Rust stack |
 | hickory-resolver | manual DoH via ureq | hickory handles DNS wire format, caching, retries -- don't hand-roll |
 | pcap | pnet (libpnet) | pnet is lower-level raw sockets; pcap provides libpcap API directly, better for capture+filter |
 
@@ -126,12 +126,12 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
 | TLS fingerprint profiles | Manual cipher suite ordering | Data table + rustls config | Browser fingerprints change with each version; maintain as data |
 | Packet capture | Raw socket reads | pcap crate (libpcap) | BPF filter compilation, platform-specific capture APIs |
 
-**Key insight:** Every networking protocol has edge cases that take months to discover. Using battle-tested Rust crates for the protocol layer and adding Nixe's type system on top is the right architecture.
+**Key insight:** Every networking protocol has edge cases that take months to discover. Using battle-tested Rust crates for the protocol layer and adding Tallow's type system on top is the right architecture.
 
 ## Common Pitfalls
 
 ### Pitfall 1: Async/Sync Bridge in Interpreter
-**What goes wrong:** quinn and tokio-tungstenite are async. The Nixe interpreter's `call_function` is synchronous.
+**What goes wrong:** quinn and tokio-tungstenite are async. The Tallow interpreter's `call_function` is synchronous.
 **Why it happens:** Rust's async is viral -- calling async from sync requires a runtime bridge.
 **How to avoid:** Use `tokio::runtime::Handle::current().block_on(future)` since the interpreter already runs inside a tokio runtime (tower-lsp dependency pulls in tokio). If no runtime exists, create one with `tokio::runtime::Runtime::new()`.
 **Warning signs:** "Cannot start a runtime from within a runtime" panic.
@@ -157,7 +157,7 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
 ### Pitfall 5: QUIC 0-RTT Replay Attacks
 **What goes wrong:** 0-RTT data can be replayed by an attacker.
 **Why it happens:** 0-RTT sacrifices replay protection for latency.
-**How to avoid:** quinn handles this correctly by default (marks 0-RTT data as potentially replayed). Document in the Nixe API that 0-RTT should only be used for idempotent requests.
+**How to avoid:** quinn handles this correctly by default (marks 0-RTT data as potentially replayed). Document in the Tallow API that 0-RTT should only be used for idempotent requests.
 **Warning signs:** Non-idempotent operations executed twice.
 
 ### Pitfall 6: Linking pcap on Windows CI
@@ -386,7 +386,7 @@ fn capture_start(args: Vec<Value>) -> StdlibResult {
 ### Wave 0 Gaps
 - [ ] `src/stdlib/net.rs` -- expand from 2 stubs to full dispatch (tests inline as `mod tests`)
 - [ ] Cargo.toml -- add quinn, h3, h3-quinn, hickory-resolver, pcap dependencies
-- [ ] `stdlib/net.nx` -- update API stubs with QuicStream, WebSocket, PacketCapture types
+- [ ] `stdlib/net.tl` -- update API stubs with QuicStream, WebSocket, PacketCapture types
 
 ## Sources
 

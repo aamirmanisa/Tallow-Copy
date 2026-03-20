@@ -858,15 +858,15 @@ fn dht_lookup(args: &[Value]) -> StdlibResult {
 }
 fn manifest_to_url(args: &[Value]) -> StdlibResult {
     let json = get_string_arg(args, 0).unwrap_or_default();
-    use base64::Engine; Ok(Value::String(format!("nixe://transfer/{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json.as_bytes()))))
+    use base64::Engine; Ok(Value::String(format!("tallow://transfer/{}", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json.as_bytes()))))
 }
 fn manifest_from_url(args: &[Value]) -> StdlibResult {
     let url = get_string_arg(args, 0).unwrap_or_default();
-    use base64::Engine; match base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(url.strip_prefix("nixe://transfer/").unwrap_or(&url)) { Ok(b) => Ok(Value::String(String::from_utf8_lossy(&b).to_string())), Err(e) => Err(format!("manifest_from_url: {e}")) }
+    use base64::Engine; match base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(url.strip_prefix("tallow://transfer/").unwrap_or(&url)) { Ok(b) => Ok(Value::String(String::from_utf8_lossy(&b).to_string())), Err(e) => Err(format!("manifest_from_url: {e}")) }
 }
 fn manifest_to_qr(args: &[Value]) -> StdlibResult {
     let json = get_string_arg(args, 0).unwrap_or_default();
-    Ok(Value::String(format!("QR[nixe://transfer/{}...] ({} bytes)", &b3hex(&json)[..16], json.len())))
+    Ok(Value::String(format!("QR[tallow://transfer/{}...] ({} bytes)", &b3hex(&json)[..16], json.len())))
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -974,7 +974,7 @@ fn checkpoint_save(args: &[Value]) -> StdlibResult {
     };
 
     let json = value_to_json(&state);
-    let checkpoint_path = format!(".nixe_checkpoint_{}.json", transfer_id);
+    let checkpoint_path = format!(".tallow_checkpoint_{}.json", transfer_id);
 
     // Write atomically: write to .tmp then rename
     let tmp_path = format!("{}.tmp", checkpoint_path);
@@ -995,7 +995,7 @@ fn checkpoint_save(args: &[Value]) -> StdlibResult {
 /// Load a checkpoint for resumable transfers.
 fn checkpoint_load(args: &[Value]) -> StdlibResult {
     let transfer_id = get_string_arg(args, 0).ok_or("checkpoint_load: transfer_id required")?;
-    let checkpoint_path = format!(".nixe_checkpoint_{}.json", transfer_id);
+    let checkpoint_path = format!(".tallow_checkpoint_{}.json", transfer_id);
 
     match std::fs::read_to_string(&checkpoint_path) {
         Ok(json) => Ok(Value::Struct {
@@ -1022,7 +1022,7 @@ fn checkpoint_load(args: &[Value]) -> StdlibResult {
 /// Delete a checkpoint file.
 fn checkpoint_delete(args: &[Value]) -> StdlibResult {
     let transfer_id = get_string_arg(args, 0).ok_or("checkpoint_delete: transfer_id required")?;
-    let path = format!(".nixe_checkpoint_{}.json", transfer_id);
+    let path = format!(".tallow_checkpoint_{}.json", transfer_id);
     let existed = std::fs::remove_file(&path).is_ok();
     Ok(Value::Struct {
         name: "Checkpoint".to_string(),
@@ -1587,7 +1587,7 @@ fn audit_export(_args: &[Value]) -> StdlibResult {
 
 /// Save audit log to a file.
 fn audit_save(args: &[Value]) -> StdlibResult {
-    let path = get_string_arg(args, 0).unwrap_or_else(|| "nixe_audit.log".to_string());
+    let path = get_string_arg(args, 0).unwrap_or_else(|| "tallow_audit.log".to_string());
     let log = AUDIT_LOG.lock().map_err(|e| format!("audit lock: {e}"))?;
 
     let mut content = String::new();
@@ -1784,7 +1784,7 @@ fn detect_file_type(data: &[u8]) -> String {
         _ if data.starts_with(b"<!DO") || data.starts_with(b"<htm") || data.starts_with(b"<HTM") => "html",
         _ if data.starts_with(b"<?xm") => "xml",
         _ if data.starts_with(b"{") || data.starts_with(b"[") => "json",
-        _ if data.starts_with(b"NIXV") => "nixe_encrypted",
+        _ if data.starts_with(b"NIXV") => "tallow_encrypted",
         _ => "binary",
     }.to_string()
 }
@@ -1838,7 +1838,7 @@ fn validate_file_type(args: &[Value]) -> StdlibResult {
         _ if data.starts_with(b"<!DO") || data.starts_with(b"<htm") || data.starts_with(b"<HTM") => ("html", "text/html", false),
         _ if data.starts_with(b"<?xm") => ("xml", "text/xml", false),
         _ if data.starts_with(b"{") || data.starts_with(b"[") => ("json", "application/json", false),
-        _ if data.starts_with(b"NIXV") => ("nixe_encrypted", "application/x-nixe-vault", false),
+        _ if data.starts_with(b"NIXV") => ("tallow_encrypted", "application/x-tallow-vault", false),
         _ => {
             // Check if it's likely text (>90% printable ASCII)
             let printable = data.iter().take(1024)
@@ -2514,7 +2514,7 @@ fn airgap_to_audio(args: &[Value]) -> StdlibResult {
 //
 // Simulated cloud storage for AWS S3, Google Cloud Storage, Azure Blob.
 // Real implementations require cloud SDK credentials; these return
-// correctly-shaped structs so Nixe programs compile and test cleanly.
+// correctly-shaped structs so Tallow programs compile and test cleanly.
 
 /// cloud_s3_list(bucket, prefix?) → S3ListResult
 fn cloud_s3_list(args: &[Value]) -> StdlibResult {
@@ -3106,7 +3106,7 @@ mod tests {
 
     #[test]
     fn test_lz4_compress_decompress() {
-        let original = "test lz4 compression data for NixeTransfer";
+        let original = "test lz4 compression data for TallowTransfer";
         let compressed = lz4_compress(&[Value::String(original.into())]).unwrap();
         if let Value::Struct { fields, .. } = &compressed {
             assert_eq!(gsf(fields, "algo").unwrap().as_string(), "lz4");
@@ -3843,7 +3843,7 @@ mod tests {
 
     #[test]
     fn test_airgap_qr_roundtrip() {
-        let original = "intelligence-grade payload: NIXE compiler test data";
+        let original = "intelligence-grade payload: TALLOW compiler test data";
         let chunks_val = airgap_to_qr(&[Value::String(original.into())]).unwrap();
         let chunks = match chunks_val {
             Value::Array(ref arr) => arr.clone(),

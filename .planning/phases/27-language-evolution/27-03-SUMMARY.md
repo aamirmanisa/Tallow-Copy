@@ -118,8 +118,8 @@ _Note: TDD tasks had tests written alongside implementation (combined RED+GREEN 
 **Impact on plan:** All fixes were pre-existing compilation errors that blocked any testing. No scope creep.
 
 ## Issues Encountered
-- Top-level `var` statements are not valid Nixe Item syntax, so lifecycle tests were redesigned to use print() verification instead of mutable counters
-- run_tests calls std::process::exit(1) on test failure, which is problematic in Rust test context; lifecycle tests use passing .nx files to avoid this
+- Top-level `var` statements are not valid Tallow Item syntax, so lifecycle tests were redesigned to use print() verification instead of mutable counters
+- run_tests calls std::process::exit(1) on test failure, which is problematic in Rust test context; lifecycle tests use passing .tl files to avoid this
 
 ## User Setup Required
 None - no external service configuration required.

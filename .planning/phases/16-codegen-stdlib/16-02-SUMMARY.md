@@ -18,7 +18,7 @@ tech-stack:
 
 key-files:
   created:
-    - examples/stdlib_codegen_test.nx
+    - examples/stdlib_codegen_test.tl
   modified:
     - src/codegen.rs
 
@@ -66,7 +66,7 @@ Each task was committed atomically:
 
 ## Files Created/Modified
 - `src/codegen.rs` - Added C stdio declarations, emit_stdlib_fs dispatch, 4 fs helper methods, 4 new tests, parity test
-- `examples/stdlib_codegen_test.nx` - Test fixture exercising math/env/fs with deterministic output
+- `examples/stdlib_codegen_test.tl` - Test fixture exercising math/env/fs with deterministic output
 
 ## Decisions Made
 - fs.read_file uses fopen with null-check branching (phi node) for graceful failure on missing files
@@ -82,7 +82,7 @@ Each task was committed atomically:
 - **Found during:** Task 2
 - **Issue:** Original test used `if path != nil` but interpreter throws TypeError on `Neq` between String and nil
 - **Fix:** Changed test fixture to print deterministic markers instead of nil-guarded conditional prints
-- **Files modified:** examples/stdlib_codegen_test.nx, src/codegen.rs (assertion updates)
+- **Files modified:** examples/stdlib_codegen_test.tl, src/codegen.rs (assertion updates)
 - **Verification:** codegen_interpreter_parity test passes
 - **Committed in:** 2d6fce7
 

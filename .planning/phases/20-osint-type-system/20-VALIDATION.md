@@ -52,7 +52,7 @@ created: 2026-03-06
 ## Wave 0 Requirements
 
 - [ ] `src/stdlib/osint.rs` — new module (does not exist yet)
-- [ ] `stdlib/osint.nx` — API stub file for documentation
+- [ ] `stdlib/osint.tl` — API stub file for documentation
 - [ ] Cargo.toml — add whois-rust, lopdf, kamadak-exif dependencies
 
 *Existing test infrastructure covers framework needs. Only module creation needed.*

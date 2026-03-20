@@ -153,7 +153,7 @@ Full suite: **2781 tests, 0 failures, 0 regressions** (run in ~2.4s).
 
 1. **Reservation-based budget splitting** — Instead of reducing `max_requests`, parent tracks `requests_reserved` and `memory_reserved`. This prevents the parent from triggering its own budget exhaustion after allocating to children (`remaining = max - used - reserved`).
 
-2. **Value::Err propagation** — When a child agent `bail`s, `spawn_agent` propagates the `Value::Err` directly rather than wrapping in `Value::Ok`, so Nixe `match Err(e)` arms work correctly.
+2. **Value::Err propagation** — When a child agent `bail`s, `spawn_agent` propagates the `Value::Err` directly rather than wrapping in `Value::Ok`, so Tallow `match Err(e)` arms work correctly.
 
 3. **Channel registry pattern** — Channels stored as `HashMap<u64, ChannelRef>` on the Interpreter with integer handles in `Value::Struct { name: "Channel", fields: [("__id", Value::Int(id))] }`, matching the established BrainHandle pattern.
 

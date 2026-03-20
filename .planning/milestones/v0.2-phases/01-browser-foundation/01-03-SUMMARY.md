@@ -111,8 +111,8 @@ Each task was committed atomically:
 
 **1. [Rule 1 - Bug] Fixed texting_robots user-agent matching**
 - **Found during:** Task 2 (robots.txt tests)
-- **Issue:** texting_robots::Robot::new("nixe/0.1", ...) did not match "User-agent: nixe" rules -- the library uses exact product token matching
-- **Fix:** Changed test to use exact "nixe" user agent for the specific-agent test case
+- **Issue:** texting_robots::Robot::new("tallow/0.1", ...) did not match "User-agent: tallow" rules -- the library uses exact product token matching
+- **Fix:** Changed test to use exact "tallow" user agent for the specific-agent test case
 - **Files modified:** src/browser/robots.rs
 - **Verification:** Test passes
 - **Committed in:** cf645eb (Task 2 commit)
@@ -133,7 +133,7 @@ None - no external service configuration required.
 - robots.txt compliance module ready for integration into Page::navigate (future plan)
 - Rate limiter ready for integration with @legal rate_limit annotation values
 - Retry wrapper ready for use with any async browser operation
-- Browser audit metadata flows through to `nixe audit` output
+- Browser audit metadata flows through to `tallow audit` output
 
 ## Self-Check: PASSED
 

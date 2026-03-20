@@ -61,7 +61,7 @@ pub fn discover_members(root: &Path, patterns: &[String]) -> Result<Vec<PathBuf>
         } else {
             // Literal path (no glob)
             let member_dir = root.join(pattern);
-            if member_dir.join("nixe.toml").exists() {
+            if member_dir.join("tallow.toml").exists() {
                 results.push(member_dir);
             }
         }
@@ -72,7 +72,7 @@ pub fn discover_members(root: &Path, patterns: &[String]) -> Result<Vec<PathBuf>
     Ok(results)
 }
 
-/// Add all subdirectories of `parent` that contain a nixe.toml.
+/// Add all subdirectories of `parent` that contain a tallow.toml.
 fn add_member_dirs(parent: &Path, results: &mut Vec<PathBuf>) -> Result<()> {
     if !parent.is_dir() {
         return Ok(());
@@ -82,7 +82,7 @@ fn add_member_dirs(parent: &Path, results: &mut Vec<PathBuf>) -> Result<()> {
     {
         let entry = entry?;
         let path = entry.path();
-        if path.is_dir() && path.join("nixe.toml").exists() {
+        if path.is_dir() && path.join("tallow.toml").exists() {
             results.push(path);
         }
     }
@@ -91,9 +91,9 @@ fn add_member_dirs(parent: &Path, results: &mut Vec<PathBuf>) -> Result<()> {
 
 /// Load a complete workspace from its root directory.
 ///
-/// Parses the root nixe.toml, discovers members, and loads each member manifest.
+/// Parses the root tallow.toml, discovers members, and loads each member manifest.
 pub fn load_workspace(root: &Path) -> Result<Workspace> {
-    let root_toml = root.join("nixe.toml");
+    let root_toml = root.join("tallow.toml");
     let root_manifest = parse_manifest_file(&root_toml)
         .with_context(|| format!("failed to parse workspace root manifest at {}", root.display()))?;
 
@@ -104,7 +104,7 @@ pub fn load_workspace(root: &Path) -> Result<Workspace> {
 
     let mut members = Vec::new();
     for dir in member_dirs {
-        let manifest = parse_manifest_file(&dir.join("nixe.toml"))
+        let manifest = parse_manifest_file(&dir.join("tallow.toml"))
             .with_context(|| format!("failed to parse member manifest at {}", dir.display()))?;
         members.push(WorkspaceMember {
             path: dir,
@@ -225,15 +225,15 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
 
-        // Create packages/a and packages/b with nixe.toml
+        // Create packages/a and packages/b with tallow.toml
         let pkg_a = root.join("packages").join("a");
         let pkg_b = root.join("packages").join("b");
         fs::create_dir_all(&pkg_a).unwrap();
         fs::create_dir_all(&pkg_b).unwrap();
-        fs::write(pkg_a.join("nixe.toml"), "[package]\nname = \"a\"\nversion = \"1.0.0\"\n").unwrap();
-        fs::write(pkg_b.join("nixe.toml"), "[package]\nname = \"b\"\nversion = \"1.0.0\"\n").unwrap();
+        fs::write(pkg_a.join("tallow.toml"), "[package]\nname = \"a\"\nversion = \"1.0.0\"\n").unwrap();
+        fs::write(pkg_b.join("tallow.toml"), "[package]\nname = \"b\"\nversion = \"1.0.0\"\n").unwrap();
 
-        // Also create a dir without nixe.toml (should be ignored)
+        // Also create a dir without tallow.toml (should be ignored)
         fs::create_dir_all(root.join("packages").join("no-manifest")).unwrap();
 
         let members = discover_members(root, &["packages/*".to_string()]).unwrap();
@@ -248,7 +248,7 @@ mod tests {
         let root = tmp.path();
 
         // Root manifest
-        fs::write(root.join("nixe.toml"), r#"
+        fs::write(root.join("tallow.toml"), r#"
 [workspace]
 members = ["packages/*"]
 "#).unwrap();
@@ -256,7 +256,7 @@ members = ["packages/*"]
         // Member a
         let pkg_a = root.join("packages").join("a");
         fs::create_dir_all(&pkg_a).unwrap();
-        fs::write(pkg_a.join("nixe.toml"), r#"
+        fs::write(pkg_a.join("tallow.toml"), r#"
 [package]
 name = "a"
 version = "1.0.0"
@@ -265,7 +265,7 @@ version = "1.0.0"
         // Member b
         let pkg_b = root.join("packages").join("b");
         fs::create_dir_all(&pkg_b).unwrap();
-        fs::write(pkg_b.join("nixe.toml"), r#"
+        fs::write(pkg_b.join("tallow.toml"), r#"
 [package]
 name = "b"
 version = "2.0.0"
@@ -307,7 +307,7 @@ bar = { version = "^1.0", path = "../bar" }
         let root = tmp.path();
 
         // Root manifest
-        fs::write(root.join("nixe.toml"), r#"
+        fs::write(root.join("tallow.toml"), r#"
 [workspace]
 members = ["packages/*"]
 "#).unwrap();
@@ -315,7 +315,7 @@ members = ["packages/*"]
         // Member a: no external deps
         let pkg_a = root.join("packages").join("a");
         fs::create_dir_all(&pkg_a).unwrap();
-        fs::write(pkg_a.join("nixe.toml"), r#"
+        fs::write(pkg_a.join("tallow.toml"), r#"
 [package]
 name = "a"
 version = "1.0.0"
@@ -324,7 +324,7 @@ version = "1.0.0"
         // Member b: depends on a via path
         let pkg_b = root.join("packages").join("b");
         fs::create_dir_all(&pkg_b).unwrap();
-        fs::write(pkg_b.join("nixe.toml"), r#"
+        fs::write(pkg_b.join("tallow.toml"), r#"
 [package]
 name = "b"
 version = "2.0.0"

@@ -17,7 +17,7 @@ pub struct SearchResult {
 
 /// Hosted package registry that wraps a LocalRegistry and exposes REST-like API methods.
 ///
-/// This simulates the `pkg.nixe-lang.org` hosted registry contract without an actual HTTP server.
+/// This simulates the `pkg.tallow-lang.org` hosted registry contract without an actual HTTP server.
 /// Methods mirror the API: publish, search, get_versions, download.
 pub struct HostedRegistry {
     inner: LocalRegistry,
@@ -39,11 +39,11 @@ impl HostedRegistry {
             .context("failed to publish package")?;
 
         // Read back the metadata that was just written
-        let toml_path = project_dir.join("nixe.toml");
+        let toml_path = project_dir.join("tallow.toml");
         let toml_content = std::fs::read_to_string(&toml_path)
-            .context("failed to read nixe.toml")?;
+            .context("failed to read tallow.toml")?;
         let manifest = crate::pkg::manifest::parse_manifest(&toml_content)
-            .context("failed to parse nixe.toml")?;
+            .context("failed to parse tallow.toml")?;
 
         let version_str = manifest.version.to_string();
         let metadata_path = self.inner.metadata_path(&manifest.name, &version_str);
@@ -120,11 +120,11 @@ mod tests {
     use super::*;
     use crate::pkg::cache::GlobalCache;
 
-    /// Create a temporary project directory with nixe.toml and a source file.
+    /// Create a temporary project directory with tallow.toml and a source file.
     fn create_test_project(dir: &Path, name: &str, version: &str) {
         std::fs::create_dir_all(dir.join("src")).unwrap();
         std::fs::write(
-            dir.join("nixe.toml"),
+            dir.join("tallow.toml"),
             format!(
                 "[package]\nname = \"{}\"\nversion = \"{}\"\n",
                 name, version
@@ -132,7 +132,7 @@ mod tests {
         )
         .unwrap();
         std::fs::write(
-            dir.join("src").join("main.nx"),
+            dir.join("src").join("main.tl"),
             "fn main() { print(\"hello\") }\n",
         )
         .unwrap();

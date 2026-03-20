@@ -1,4 +1,4 @@
-//! Standard library: `nixe.http` -- HTTP client/server.
+//! Standard library: `tallow.http` -- HTTP client/server.
 
 use super::StdlibResult;
 use crate::interp::Value;
@@ -20,7 +20,7 @@ static HTTP_STREAMS: LazyLock<Mutex<HashMap<u64, std::net::TcpStream>>> =
 /// Counter for stream IDs.
 static STREAM_ID_COUNTER: LazyLock<Mutex<u64>> = LazyLock::new(|| Mutex::new(0));
 
-/// Dispatch a `nixe.http.*` function call.
+/// Dispatch a `tallow.http.*` function call.
 pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
     match function {
         "get" => Some(http_get(args)),

@@ -13,7 +13,7 @@ tech_stack:
 key_files:
   created:
     - src/stdlib/osint.rs
-    - stdlib/osint.nx
+    - stdlib/osint.tl
   modified:
     - Cargo.toml
     - Cargo.lock
@@ -108,5 +108,5 @@ OSINT intelligence seed types with provenance tracking, subdomain enumeration vi
 ## Self-Check: PASSED
 
 - src/stdlib/osint.rs: FOUND
-- stdlib/osint.nx: FOUND
+- stdlib/osint.tl: FOUND
 - Commit 5392ea8: FOUND

@@ -102,8 +102,8 @@ pub struct LicenseEntry {
 
 /// Run the license compliance audit.
 ///
-/// Reads `nixe.lock`, resolves each package's license from the registry metadata
-/// (or the cached manifest in `nixe_modules/`), and prints a formatted table.
+/// Reads `tallow.lock`, resolves each package's license from the registry metadata
+/// (or the cached manifest in `tallow_modules/`), and prints a formatted table.
 ///
 /// With `--check`, exits non-zero if any banned license is found.
 pub fn pkg_licenses(
@@ -113,10 +113,10 @@ pub fn pkg_licenses(
     prod: bool,
     check: bool,
 ) -> Result<i32> {
-    let lock_path = project_dir.join("nixe.lock");
+    let lock_path = project_dir.join("tallow.lock");
     if !lock_path.exists() {
         bail!(
-            "no nixe.lock found in {}\n  hint: run 'nixe install' or 'nixe add <pkg>' first",
+            "no tallow.lock found in {}\n  hint: run 'tallow install' or 'tallow add <pkg>' first",
             project_dir.display()
         );
     }
@@ -125,11 +125,11 @@ pub fn pkg_licenses(
         .with_context(|| format!("failed to read {}", lock_path.display()))?;
 
     if lockfile.packages.is_empty() {
-        eprintln!("no dependencies found in nixe.lock");
+        eprintln!("no dependencies found in tallow.lock");
         return Ok(0);
     }
 
-    // Load license policy from nixe.toml if present
+    // Load license policy from tallow.toml if present
     let (allowed_list, banned_list) = load_license_policy(project_dir);
 
     // Build license entries
@@ -242,9 +242,9 @@ pub fn pkg_licenses(
     Ok(0)
 }
 
-/// Load [licenses] section from nixe.toml, falling back to defaults.
+/// Load [licenses] section from tallow.toml, falling back to defaults.
 fn load_license_policy(project_dir: &Path) -> (Vec<String>, Vec<String>) {
-    let toml_path = project_dir.join("nixe.toml");
+    let toml_path = project_dir.join("tallow.toml");
     if let Ok(manifest) = parse_manifest_file(&toml_path) {
         if let Some(lp) = manifest.licenses {
             return (lp.allowed, lp.banned);
@@ -271,7 +271,7 @@ fn load_license_policy(project_dir: &Path) -> (Vec<String>, Vec<String>) {
 /// Attempt to find a package's license from local metadata.
 ///
 /// Resolution order:
-/// 1. `nixe_modules/<name>/nixe.toml` (already linked)
+/// 1. `tallow_modules/<name>/tallow.toml` (already linked)
 /// 2. Registry metadata file
 /// 3. "unknown"
 fn resolve_license(
@@ -280,11 +280,11 @@ fn resolve_license(
     project_dir: &Path,
     registry_path: &Path,
 ) -> String {
-    // Try nixe_modules first
+    // Try tallow_modules first
     let module_manifest = project_dir
-        .join("nixe_modules")
+        .join("tallow_modules")
         .join(name)
-        .join("nixe.toml");
+        .join("tallow.toml");
     if let Ok(m) = parse_manifest_file(&module_manifest) {
         if let Some(lic) = m.license {
             return lic;
@@ -335,10 +335,10 @@ fn licenses_match(license: &str, policy: &str) -> bool {
 ///
 /// This enables air-gapped builds by eliminating network access at build time.
 pub fn pkg_vendor(project_dir: &Path, registry_path: &Path, output: &Path) -> Result<()> {
-    let lock_path = project_dir.join("nixe.lock");
+    let lock_path = project_dir.join("tallow.lock");
     if !lock_path.exists() {
         bail!(
-            "no nixe.lock found in {}\n  hint: run 'nixe install' first",
+            "no tallow.lock found in {}\n  hint: run 'tallow install' first",
             project_dir.display()
         );
     }
@@ -367,7 +367,7 @@ pub fn pkg_vendor(project_dir: &Path, registry_path: &Path, output: &Path) -> Re
     for (name, pkg) in &lockfile.packages {
         let pkg_vendor_dir = vendor_dir.join(name);
 
-        // Source: prefer nixe_modules link (already extracted), fallback to registry cache
+        // Source: prefer tallow_modules link (already extracted), fallback to registry cache
         let source = find_package_source(name, &pkg.version.to_string(), project_dir, registry_path);
 
         match source {
@@ -384,7 +384,7 @@ pub fn pkg_vendor(project_dir: &Path, registry_path: &Path, output: &Path) -> Re
             _ => {
                 // Create a stub directory with metadata so the vendor dir is complete
                 fs::create_dir_all(&pkg_vendor_dir).ok();
-                let stub = pkg_vendor_dir.join("nixe.toml");
+                let stub = pkg_vendor_dir.join("tallow.toml");
                 if !stub.exists() {
                     let content = format!(
                         "[package]\nname = \"{}\"\nversion = \"{}\"\n# vendored — source not available locally\n",
@@ -411,7 +411,7 @@ pub fn pkg_vendor(project_dir: &Path, registry_path: &Path, output: &Path) -> Re
         format_bytes(total_bytes)
     );
     eprintln!(
-        "To use: nixe build --vendor-dir {}",
+        "To use: tallow build --vendor-dir {}",
         vendor_dir.display()
     );
 
@@ -425,8 +425,8 @@ fn find_package_source(
     project_dir: &Path,
     registry_path: &Path,
 ) -> Option<PathBuf> {
-    // nixe_modules symlink/junction (already linked, points to cache)
-    let module_path = project_dir.join("nixe_modules").join(name);
+    // tallow_modules symlink/junction (already linked, points to cache)
+    let module_path = project_dir.join("tallow_modules").join(name);
     if module_path.exists() {
         return Some(module_path);
     }
@@ -460,7 +460,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<u64> {
                 .with_context(|| format!("cannot copy {}", src_path.display()))?;
             total += entry.metadata().map(|m| m.len()).unwrap_or(0);
         }
-        // Skip symlinks to avoid cycles — nixe_modules itself is a symlink forest
+        // Skip symlinks to avoid cycles — tallow_modules itself is a symlink forest
     }
 
     Ok(total)
@@ -473,8 +473,8 @@ fn write_vendor_config(
     vendor_dir: &Path,
 ) -> Result<()> {
     let mut content = String::from(
-        "# Generated by nixe vendor\n\
-         # Pass --vendor-dir to nixe build to use this vendor directory.\n\n\
+        "# Generated by tallow vendor\n\
+         # Pass --vendor-dir to tallow build to use this vendor directory.\n\n\
          [vendor]\n\
          enabled = true\n\n",
     );
@@ -521,10 +521,10 @@ pub struct Advisory {
 /// Checks against a bundled advisory database (no network required).
 /// Also warns about packages with missing integrity hashes.
 pub fn pkg_audit_deps(project_dir: &Path, json: bool) -> Result<()> {
-    let lock_path = project_dir.join("nixe.lock");
+    let lock_path = project_dir.join("tallow.lock");
     if !lock_path.exists() {
         bail!(
-            "no nixe.lock found in {}\n  hint: run 'nixe install' first",
+            "no tallow.lock found in {}\n  hint: run 'tallow install' first",
             project_dir.display()
         );
     }
@@ -618,7 +618,7 @@ pub fn pkg_audit_deps(project_dir: &Path, json: bool) -> Result<()> {
             for pkg_str in &missing_hashes {
                 println!("WARNING: {} — no integrity hash in lockfile", pkg_str);
                 println!(
-                    "  hint: run 'nixe install' to regenerate the lockfile with hashes"
+                    "  hint: run 'tallow install' to regenerate the lockfile with hashes"
                 );
                 println!();
             }
@@ -682,7 +682,7 @@ pub fn workspace_list(workspace_root: &Path) -> Result<()> {
 pub fn workspace_root(start: &Path) -> Result<()> {
     let ws_root = crate::pkg::cli::find_workspace_root(start)
         .ok_or_else(|| anyhow::anyhow!(
-            "not inside a workspace (no nixe.toml with [workspace] found in parent directories)"
+            "not inside a workspace (no tallow.toml with [workspace] found in parent directories)"
         ))?;
     println!("{}", ws_root.display());
     Ok(())
@@ -691,7 +691,7 @@ pub fn workspace_root(start: &Path) -> Result<()> {
 /// Execute a command in the context of a specific workspace member.
 ///
 /// Prints the member's directory and the command that would run. Full subprocess
-/// execution uses `std::process::Command` to run `nixe <args>` from the member path.
+/// execution uses `std::process::Command` to run `tallow <args>` from the member path.
 pub fn workspace_run(workspace_root: &Path, member: &str, args: &[String]) -> Result<()> {
     let ws = crate::pkg::workspace::load_workspace(workspace_root)
         .context("failed to load workspace")?;
@@ -706,16 +706,16 @@ pub fn workspace_run(workspace_root: &Path, member: &str, args: &[String]) -> Re
         )
     })?;
 
-    let nixe_exe = std::env::current_exe()
-        .unwrap_or_else(|_| PathBuf::from("nixe"));
+    let tallow_exe = std::env::current_exe()
+        .unwrap_or_else(|_| PathBuf::from("tallow"));
 
-    let status = std::process::Command::new(&nixe_exe)
+    let status = std::process::Command::new(&tallow_exe)
         .args(args)
         .current_dir(&member_info.path)
         .status()
         .with_context(|| {
             format!(
-                "failed to run nixe {} in {}",
+                "failed to run tallow {} in {}",
                 args.join(" "),
                 member_info.path.display()
             )
@@ -739,7 +739,7 @@ pub fn enforce_policy(
     pkg_name: &str,
     version_req: Option<&str>,
 ) -> Result<Option<String>> {
-    let toml_path = project_dir.join("nixe.toml");
+    let toml_path = project_dir.join("tallow.toml");
     let manifest = match parse_manifest_file(&toml_path) {
         Ok(m) => m,
         Err(_) => return Ok(None), // no manifest, no policy to enforce
@@ -750,11 +750,11 @@ pub fn enforce_policy(
         None => return Ok(None),
     };
 
-    // require_lockfile: if true and no nixe.lock, error
-    if policy.require_lockfile && !project_dir.join("nixe.lock").exists() {
+    // require_lockfile: if true and no tallow.lock, error
+    if policy.require_lockfile && !project_dir.join("tallow.lock").exists() {
         bail!(
-            "policy error: require_lockfile = true but no nixe.lock found\n  \
-             hint: run 'nixe install' to create the lockfile before adding dependencies"
+            "policy error: require_lockfile = true but no tallow.lock found\n  \
+             hint: run 'tallow install' to create the lockfile before adding dependencies"
         );
     }
 
@@ -804,7 +804,7 @@ pub fn enforce_policy(
 ///
 /// Validates `require_integrity` against all locked packages.
 pub fn check_lockfile_policy(project_dir: &Path) -> Result<()> {
-    let toml_path = project_dir.join("nixe.toml");
+    let toml_path = project_dir.join("tallow.toml");
     let manifest = match parse_manifest_file(&toml_path) {
         Ok(m) => m,
         Err(_) => return Ok(()),
@@ -819,7 +819,7 @@ pub fn check_lockfile_policy(project_dir: &Path) -> Result<()> {
         return Ok(());
     }
 
-    let lock_path = project_dir.join("nixe.lock");
+    let lock_path = project_dir.join("tallow.lock");
     if !lock_path.exists() {
         return Ok(()); // nothing to check yet
     }
@@ -836,7 +836,7 @@ pub fn check_lockfile_policy(project_dir: &Path) -> Result<()> {
     if !missing.is_empty() {
         bail!(
             "policy error: require_integrity = true but {} package{} missing integrity hash:\n  {}\n  \
-             hint: run 'nixe install' to regenerate the lockfile with integrity hashes",
+             hint: run 'tallow install' to regenerate the lockfile with integrity hashes",
             missing.len(),
             if missing.len() == 1 { "" } else { "s" },
             missing.join("\n  ")
@@ -924,7 +924,7 @@ mod tests {
     fn test_workspace_list_no_members() {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::write(
-            tmp.path().join("nixe.toml"),
+            tmp.path().join("tallow.toml"),
             "[workspace]\nmembers = []\n",
         )
         .unwrap();

@@ -425,12 +425,12 @@ impl<'a> ConstTimePass<'a> {
 
 /// Scan LLVM IR text for non-constant-time branches (`br i1`) inside a named
 /// function.  Returns a list of warning strings for each branch found.
-/// Matches both quoted (`@"nixe.fn_name"`) and unquoted (`@nixe.fn_name`) forms.
+/// Matches both quoted (`@"tallow.fn_name"`) and unquoted (`@tallow.fn_name`) forms.
 pub fn ir_verify_constant_time(ir_text: &str, fn_name: &str) -> Vec<String> {
     let mut warnings = Vec::new();
     let mut in_function = false;
-    let quoted_pattern = format!("@\"nixe.{fn_name}\"");
-    let unquoted_pattern = format!("@nixe.{fn_name}(");
+    let quoted_pattern = format!("@\"tallow.{fn_name}\"");
+    let unquoted_pattern = format!("@tallow.{fn_name}(");
     for (i, line) in ir_text.lines().enumerate() {
         if line.starts_with("define")
             && (line.contains(&quoted_pattern) || line.contains(&unquoted_pattern))
@@ -756,7 +756,7 @@ fn f(x: SecretI32) -> i32 {
     #[test]
     fn test_ir_verify_detects_branch() {
         let ir = r#"
-define i32 @"nixe.check_key"() {
+define i32 @"tallow.check_key"() {
 entry:
   %cmp = icmp eq i32 %0, %1
   br i1 %cmp, label %then, label %else
@@ -775,7 +775,7 @@ else:
     #[test]
     fn test_ir_verify_clean_function() {
         let ir = r#"
-define i32 @"nixe.safe_add"() {
+define i32 @"tallow.safe_add"() {
 entry:
   %sum = add i32 %0, %1
   ret i32 %sum

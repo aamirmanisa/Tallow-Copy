@@ -8,7 +8,7 @@ re_verification: false
 
 # Phase 28: Research Security Verification Report
 
-**Phase Goal:** Nixe supports cutting-edge security primitives -- zero-knowledge proofs, trusted execution, hardware memory safety, homomorphic encryption, multi-party computation, and mesh networking
+**Phase Goal:** Tallow supports cutting-edge security primitives -- zero-knowledge proofs, trusted execution, hardware memory safety, homomorphic encryption, multi-party computation, and mesh networking
 **Verified:** 2026-03-07T17:30:00Z
 **Status:** passed
 **Re-verification:** No -- initial verification
@@ -19,7 +19,7 @@ re_verification: false
 
 | # | Truth | Status | Evidence |
 |---|-------|--------|----------|
-| 1 | Annotated Nixe functions compile to ZK-SNARK/STARK circuits for zero-knowledge proof generation and verification | VERIFIED | `src/zk_pass.rs` (457 lines) validates @zk annotation purity; ZkCircuit.prove/verify in interp.rs generate/validate BLAKE3-based simulated proofs; 11 tests pass |
+| 1 | Annotated Tallow functions compile to ZK-SNARK/STARK circuits for zero-knowledge proof generation and verification | VERIFIED | `src/zk_pass.rs` (457 lines) validates @zk annotation purity; ZkCircuit.prove/verify in interp.rs generate/validate BLAKE3-based simulated proofs; 11 tests pass |
 | 2 | `@enclave` annotation marks code for SGX/TDX trusted execution environments with attestation support | VERIFIED | `src/enclave_pass.rs` (436 lines) rejects network/FS/print in @enclave functions (E1600-E1603); Enclave.attest returns EnclaveQuote struct; Enclave.verify_quote validates; 10 tests pass |
 | 3 | ARM MTE integration detects use-after-free at hardware level; CHERI capability pointers enforce spatial/temporal memory safety | VERIFIED | `src/hw_safety_pass.rs` (452 lines) validates @mte_tagged safe allocation (E1700), rejects capability pointer arithmetic (E1701), rejects integer-to-capability casts (E1702); 5 tests pass |
 | 4 | encrypted<T> type enables arithmetic on ciphertext values in the interpreter | VERIFIED | Homomorphic arithmetic implemented in eval_binop (line 1973-1998 of interp.rs); FheKey.generate/encrypt/decrypt builtins; add/mul on Encrypted structs works; 3 FHE interpreter tests pass |
@@ -65,7 +65,7 @@ re_verification: false
 
 | Requirement | Source Plan | Description | Status | Evidence |
 |-------------|------------|-------------|--------|----------|
-| ADVSEC-01 | 28-01 | Zero-knowledge proof circuit compilation from annotated Nixe functions (ZK-SNARK/STARK) | SATISFIED | ZkPass validates @zk purity; ZkCircuit.prove/verify generate/validate proofs; 11 tests |
+| ADVSEC-01 | 28-01 | Zero-knowledge proof circuit compilation from annotated Tallow functions (ZK-SNARK/STARK) | SATISFIED | ZkPass validates @zk purity; ZkCircuit.prove/verify generate/validate proofs; 11 tests |
 | ADVSEC-02 | 28-02 | `@enclave` annotation for SGX/TDX trusted execution environment awareness | SATISFIED | EnclavePass validates @enclave constraints; Enclave.attest/verify_quote builtins; 10 tests |
 | ADVSEC-03 | 28-02 | ARM MTE (Memory Tagging Extension) integration for hardware use-after-free detection | SATISFIED | HwSafetyPass validates @mte_tagged functions; E1700 for unsafe patterns; 5 tests |
 | ADVSEC-04 | 28-02, 28-03 | CHERI capability hardware pointer support for spatial/temporal memory safety | SATISFIED | HwSafetyPass rejects pointer arithmetic (E1701) and forge attempts (E1702) on capability types; 5 tests |

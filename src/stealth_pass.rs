@@ -1,6 +1,6 @@
 //! @stealth annotation validation pass.
 //!
-//! This pass enforces Nixe's stealth invariant:
+//! This pass enforces Tallow's stealth invariant:
 //! **Every function that uses browser navigation SHOULD have a @stealth annotation.**
 //!
 //! Validates:

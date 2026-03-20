@@ -41,7 +41,7 @@ key-decisions:
   - "Learned functions stored in procedural memory via brain variable if available in env"
   - "Strategy refinement uses record_outcome(false, 0, 1000) repeated N times for sharp confidence decay"
   - "Outcome history infers success/failure from content keywords (success/ok/completed vs fail/error/timeout)"
-  - "Brace escaping (\\{ \\}) required when passing function source strings in Nixe code"
+  - "Brace escaping (\\{ \\}) required when passing function source strings in Tallow code"
 
 patterns-established:
   - "Table-copy snapshot pattern for SQLite memory rollback (no WAL journaling needed)"
@@ -71,7 +71,7 @@ completed: 2026-03-04
 ## Accomplishments
 - Brain snapshot/rollback/release/list via CREATE TABLE AS SELECT table-copy approach
 - Quarantine column on all 3 persistent memory regions with default exclusion from queries
-- learn_function() builtin creating callable functions from Nixe source strings with type-definition rejection
+- learn_function() builtin creating callable functions from Tallow source strings with type-definition rejection
 - Learned functions execute in isolated scope (fresh Env::new(), no outer variable access)
 - EpisodicMemory::outcome_history for action success/failure tracking with keyword matching
 - Strategy refinement: repeated failures (>=3 consecutive) trigger sharp confidence decay
@@ -103,7 +103,7 @@ Each task was committed atomically:
 None - plan executed exactly as written.
 
 ## Issues Encountered
-- Nixe string interpolation (`{expr}`) conflicts with function body braces in source strings -- resolved by documenting `\{` `\}` escape syntax for source strings passed to learn_function()
+- Tallow string interpolation (`{expr}`) conflicts with function body braces in source strings -- resolved by documenting `\{` `\}` escape syntax for source strings passed to learn_function()
 
 ## User Setup Required
 None - no external service configuration required.

@@ -61,7 +61,7 @@ completed: 2026-03-04
 - **Total test count:** 2573 passing, 0 failed, 2 ignored
 
 ## Accomplishments
-- Three trust type wrappers (Trusted, Unverified, Fresh) are first-class types in the Nixe type system
+- Three trust type wrappers (Trusted, Unverified, Fresh) are first-class types in the Tallow type system
 - Compile-time enforcement prevents Unverified->Trusted implicit conversion (E0700)
 - Fresh values tracked for staleness with storage validation (E0703)
 - Runtime TrustScoreRegistry available for interpreter agent-to-agent reputation

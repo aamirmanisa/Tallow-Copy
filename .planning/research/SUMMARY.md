@@ -1,13 +1,13 @@
 # Project Research Summary
 
-**Project:** Nixe v0.3 -- Package Ecosystem + Stdlib Runtime
+**Project:** Tallow v0.3 -- Package Ecosystem + Stdlib Runtime
 **Domain:** Programming language toolchain (package manager + standard library runtime)
 **Researched:** 2026-03-04
 **Confidence:** HIGH
 
 ## Executive Summary
 
-Nixe v0.3 transforms the compiler from a language tool into a complete, self-contained toolchain. The milestone has two interlocked deliverables: a content-addressed package manager (targeting sub-2s cold install, sub-100ms warm install) and a working stdlib runtime (~15 modules executing real code, not stubs). These are not independent -- the package manager depends on working fs, json, crypto, and env modules, which means the stdlib runtime must ship first. The recommended approach is to build stdlib modules bottom-up, wire them through a new dispatch system that avoids bloating the 22,649-line interpreter, then layer the package manager on top.
+Tallow v0.3 transforms the compiler from a language tool into a complete, self-contained toolchain. The milestone has two interlocked deliverables: a content-addressed package manager (targeting sub-2s cold install, sub-100ms warm install) and a working stdlib runtime (~15 modules executing real code, not stubs). These are not independent -- the package manager depends on working fs, json, crypto, and env modules, which means the stdlib runtime must ship first. The recommended approach is to build stdlib modules bottom-up, wire them through a new dispatch system that avoids bloating the 22,649-line interpreter, then layer the package manager on top.
 
 The stack is well-understood: 27 new Rust crate dependencies are needed, all cross-platform (Windows + Linux + macOS), with no speculative choices. The most critical additions are `pubgrub` (dependency resolution), `blake3` (content-addressed hashing), `hyper` (HTTP server), and the RustCrypto suite (argon2, aes-gcm, ed25519-dalek, ml-dsa) to fulfill the spec's cryptography promises. Notably, io_uring is explicitly deferred -- Windows 11 is the primary dev platform, so the stdlib uses `std::fs` and `tokio::fs` for now. The existing dependency base (ureq, serde_json, chrono, rusqlite, ml-kem, tokio) covers roughly half the stdlib needs already.
 
@@ -21,31 +21,31 @@ The dominant risk is architectural: the interpreter monolith. Adding ~120 stdlib
 
 **Core technologies:**
 - `pubgrub` 0.3.0: Dependency version resolution -- state-of-the-art SAT-based solver with human-readable conflict messages (used by Dart/pub, uv)
-- `blake3` 1.8.3: Content-addressed hashing -- 14x faster than SHA-256, hardware-accelerated, dual-purpose (cache keys + `data.hash()` in Nixe code)
+- `blake3` 1.8.3: Content-addressed hashing -- 14x faster than SHA-256, hardware-accelerated, dual-purpose (cache keys + `data.hash()` in Tallow code)
 - `semver` 1.0.27: SemVer parsing and range matching -- Cargo's own semver flavor, de facto Rust standard
-- `hyper` 1.8.1 + `hyper-util` + `http-body-util`: HTTP server for `nixe.http.Server` -- raw HTTP loop, Nixe runtime dispatches to Nixe-defined handlers (no framework abstraction)
-- `toml` 1.0.3 + `toml_edit` 0.25.3: Manifest parsing (read with `toml`, format-preserving edits with `toml_edit` for `nixe add/remove`)
+- `hyper` 1.8.1 + `hyper-util` + `http-body-util`: HTTP server for `tallow.http.Server` -- raw HTTP loop, Tallow runtime dispatches to Tallow-defined handlers (no framework abstraction)
+- `toml` 1.0.3 + `toml_edit` 0.25.3: Manifest parsing (read with `toml`, format-preserving edits with `toml_edit` for `tallow add/remove`)
 - `argon2` 0.5.3, `aes-gcm` 0.10.3, `chacha20poly1305` 0.10.1: Crypto primitives fulfilling the spec (stable releases, not RCs)
 - `ed25519-dalek` 2.2.0, `x25519-dalek` 2.0.1, `ml-dsa` 0.0.4: Classical + PQC signing/key-exchange
 - `tar` 0.4.44 + `zstd` 0.13.3: Package archive format (.tar.zst -- 3-5x faster decompression than .tar.gz)
 - `petgraph` 0.8.3: Dependency graph traversal, topological sort, cycle detection
-- `regex` 1.12.3: `nixe.regex` module -- linear-time matching, no ReDoS
+- `regex` 1.12.3: `tallow.regex` module -- linear-time matching, no ReDoS
 
 **Explicitly NOT adding:**
 - `io-uring`/`tokio-uring`: Linux-only, Windows is primary dev platform. Deferred to v0.4+.
 - `reqwest`: Duplicates existing `ureq`. Would add ~20 transitive deps.
-- `axum`/`actix-web`: Nixe IS the web framework. These add unwanted abstraction.
+- `axum`/`actix-web`: Tallow IS the web framework. These add unwanted abstraction.
 - `simd-json`/`sonic-rs`: Platform-restrictive (AVX2). serde_json is fast enough.
 
 ### Expected Features
 
 **Must have (table stakes) -- Package Manager:**
-- `nixe add/remove/update/install` CLI commands
-- Lockfile (`nixe.lock`) with integrity hashes, deterministic serialization
+- `tallow add/remove/update/install` CLI commands
+- Lockfile (`tallow.lock`) with integrity hashes, deterministic serialization
 - Semver resolution with caret (`^`) and tilde (`~`) ranges
 - Content-addressed global cache (one copy per unique version, shared across projects)
 - Offline support (work without network if cache is populated)
-- `nixe run` auto-installs missing dependencies
+- `tallow run` auto-installs missing dependencies
 - Error messages showing full conflict chain on resolution failure
 
 **Must have (table stakes) -- Stdlib Runtime:**
@@ -71,24 +71,24 @@ The dominant risk is architectural: the interpreter monolith. Adding ~120 stdlib
 - `@legal` propagation awareness through dependency tree
 
 **Defer to v0.4+:**
-- Workspace support (needs mature resolver; but design nixe.toml format to not block it)
+- Workspace support (needs mature resolver; but design tallow.toml format to not block it)
 - ML-DSA post-quantum signatures (signing can wait, encryption is higher priority)
 - fs.watch (file watching, not core to v0.3)
 - io_uring async I/O (Linux-specific optimization)
 - HTML parsing with CSS selectors (complex, can be a package)
-- Hosted registry server (pkg.nixe-lang.org) -- ship file-based + HTTP client only
+- Hosted registry server (pkg.tallow-lang.org) -- ship file-based + HTTP client only
 
 ### Architecture Approach
 
-The architecture introduces two new module trees: `src/pkg/` (package manager) and `src/stdlib/` (stdlib runtime implementations). The stdlib uses a module-scoped dispatch pattern where each module (fs, time, json, etc.) has its own `dispatch()` function, and a central router in `src/stdlib/mod.rs` maps module names to handlers. This keeps the interpreter's existing match statement untouched while enabling ~120 new stdlib functions across ~15 modules. For compiled binaries, each stdlib function gets a corresponding `extern "C"` FFI wrapper in `src/runtime/`, called via LLVM IR. Import resolution gains a third tier: stdlib (highest priority) -> local src/ -> nixe_modules/ (package dependencies).
+The architecture introduces two new module trees: `src/pkg/` (package manager) and `src/stdlib/` (stdlib runtime implementations). The stdlib uses a module-scoped dispatch pattern where each module (fs, time, json, etc.) has its own `dispatch()` function, and a central router in `src/stdlib/mod.rs` maps module names to handlers. This keeps the interpreter's existing match statement untouched while enabling ~120 new stdlib functions across ~15 modules. For compiled binaries, each stdlib function gets a corresponding `extern "C"` FFI wrapper in `src/runtime/`, called via LLVM IR. Import resolution gains a third tier: stdlib (highest priority) -> local src/ -> tallow_modules/ (package dependencies).
 
 **Major components:**
 1. `src/stdlib/mod.rs` + per-module files -- Dispatch table routing module-qualified calls (e.g., `fs.read_file`) to Rust implementations. Each module is <300 lines, independently testable.
 2. `src/pkg/resolver.rs` -- Dependency resolution using PubGrub algorithm. Accepts root manifest + optional lockfile, outputs resolved set of (name, version, hash) tuples.
-3. `src/pkg/cache.rs` -- Content-addressed global cache at `dirs::cache_dir()/nixe/`. Stores packages by SHA-256 hash, creates symlinks (Unix) or junctions (Windows) into project `nixe_modules/`.
-4. `src/pkg/manifest.rs` -- Parse/edit `nixe.toml` [dependencies] section. Uses `toml` for reading, `toml_edit` for format-preserving writes.
+3. `src/pkg/cache.rs` -- Content-addressed global cache at `dirs::cache_dir()/tallow/`. Stores packages by SHA-256 hash, creates symlinks (Unix) or junctions (Windows) into project `tallow_modules/`.
+4. `src/pkg/manifest.rs` -- Parse/edit `tallow.toml` [dependencies] section. Uses `toml` for reading, `toml_edit` for format-preserving writes.
 5. `src/pkg/lockfile.rs` -- Deterministic lockfile with version field, integrity hashes, sorted entries for minimal git diffs.
-6. `src/runtime/` extensions -- FFI shim layer for compiled binaries, using either macro-generated wrappers or a unified `nixe_stdlib_call()` dispatch function.
+6. `src/runtime/` extensions -- FFI shim layer for compiled binaries, using either macro-generated wrappers or a unified `tallow_stdlib_call()` dispatch function.
 
 ### Critical Pitfalls
 
@@ -96,11 +96,11 @@ The architecture introduces two new module trees: `src/pkg/` (package manager) a
 
 2. **Privacy types leaking through stdlib boundaries** -- `fs.read_file()` returns unqualified `String`, silently bypassing privacy enforcement. Design the privacy boundary (e.g., `fs.read_private()`, or require `@legal` on callers processing personal data) before implementing stdlib I/O functions.
 
-3. **Content-addressed cache corruption** -- Parallel `nixe install` processes can write partial tarballs. Use write-to-temp-then-rename pattern. On Windows, use `MoveFileExW` for atomic rename. Verify integrity hash after write.
+3. **Content-addressed cache corruption** -- Parallel `tallow install` processes can write partial tarballs. Use write-to-temp-then-rename pattern. On Windows, use `MoveFileExW` for atomic rename. Verify integrity hash after write.
 
 4. **Cross-platform path handling** -- Windows primary dev platform means every fs function must handle `\` vs `/`, case insensitivity, reserved names (CON, PRN, AUX), file locking, and 260-char path limits. Use `std::path::Path` everywhere, never raw string concatenation.
 
-5. **FFI boundary explosion** -- ~120 stdlib functions each needing ~30-40 lines of FFI boilerplate (extern "C" wrapper + CString marshaling + error handling + LLVM IR declare + call emission). Build a macro-based generation system or unified `nixe_stdlib_call()` dispatch before implementing individual FFI wrappers.
+5. **FFI boundary explosion** -- ~120 stdlib functions each needing ~30-40 lines of FFI boilerplate (extern "C" wrapper + CString marshaling + error handling + LLVM IR declare + call emission). Build a macro-based generation system or unified `tallow_stdlib_call()` dispatch before implementing individual FFI wrappers.
 
 6. **Lockfile format that can't evolve** -- Include `lockfile-version` field from day one. Over-design fields: integrity hash, source URL, platform markers, feature flags. Design for workspace support even if not implementing it yet.
 
@@ -132,15 +132,15 @@ Based on research, the milestone should be structured in 7 phases with strict de
 
 ### Phase 4: Package Manager Core
 **Rationale:** With stdlib modules working (especially fs, json, env, crypto for hashing), the package manager can be built using them. The resolver and cache are the two hardest components and should be built together since they're tightly coupled.
-**Delivers:** nixe.toml manifest parsing, PubGrub-based dependency resolution, content-addressed global cache, lockfile read/write, local filesystem registry
+**Delivers:** tallow.toml manifest parsing, PubGrub-based dependency resolution, content-addressed global cache, lockfile read/write, local filesystem registry
 **Uses:** `semver`, `pubgrub`, `blake3`, `toml`, `toml_edit`, `tar`, `zstd`, `tempfile`, `filetime`, `petgraph`, `globset`
 **Addresses:** All package manager table stakes features
-**Avoids:** Pitfall #2 (exponential resolution -- use PubGrub), Pitfall #3 (lockfile evolution -- version field + over-design), Pitfall #7 (cache corruption -- atomic writes), Pitfall #13 (cache paths -- use dirs crate), Pitfall #14 (workspace support -- design nixe.toml format for it)
+**Avoids:** Pitfall #2 (exponential resolution -- use PubGrub), Pitfall #3 (lockfile evolution -- version field + over-design), Pitfall #7 (cache corruption -- atomic writes), Pitfall #13 (cache paths -- use dirs crate), Pitfall #14 (workspace support -- design tallow.toml format for it)
 
 ### Phase 5: Package Manager CLI Integration
 **Rationale:** Wire the package manager internals to user-facing CLI commands. Separate from Phase 4 because the core logic should be independently testable before CLI integration.
-**Delivers:** `nixe add`, `nixe remove`, `nixe update`, `nixe install` commands. Enhanced import resolution for `nixe_modules/`. `nixe run` auto-installs missing deps.
-**Addresses:** User-facing package manager commands, `nixe run` auto-dependency fetch
+**Delivers:** `tallow add`, `tallow remove`, `tallow update`, `tallow install` commands. Enhanced import resolution for `tallow_modules/`. `tallow run` auto-installs missing deps.
+**Addresses:** User-facing package manager commands, `tallow run` auto-dependency fetch
 **Avoids:** Pitfall #18 (add without version constraint -- default to caret semantics)
 
 ### Phase 6: Codegen Stdlib (Compiled Binaries)
@@ -166,7 +166,7 @@ Based on research, the milestone should be structured in 7 phases with strict de
 ### Research Flags
 
 Phases likely needing deeper research during planning:
-- **Phase 4 (Package Manager Core):** PubGrub integration API has changed significantly in 0.3.0. Need to verify exact trait implementations required for Nixe's package model. The lockfile format design needs careful specification before implementation.
+- **Phase 4 (Package Manager Core):** PubGrub integration API has changed significantly in 0.3.0. Need to verify exact trait implementations required for Tallow's package model. The lockfile format design needs careful specification before implementation.
 - **Phase 6 (Codegen Stdlib):** The FFI dispatch pattern (macro-based vs unified function) needs prototyping. The current runtime/ pattern (fetch.rs, browser.rs) is a reference but may not scale. Research the macro approach before committing.
 
 Phases with standard patterns (skip deep research):
@@ -180,7 +180,7 @@ Phases with standard patterns (skip deep research):
 | Area | Confidence | Notes |
 |------|------------|-------|
 | Stack | HIGH | All 27 crate versions verified against crates.io. Explicit stable vs RC choices. Integration points with existing deps mapped. |
-| Features | MEDIUM | Feature taxonomy is solid (table stakes vs differentiators well-separated). Performance targets (sub-2s cold, sub-100ms warm) are based on training-data benchmarks of uv/pnpm -- actual Nixe performance will depend on implementation quality. |
+| Features | MEDIUM | Feature taxonomy is solid (table stakes vs differentiators well-separated). Performance targets (sub-2s cold, sub-100ms warm) are based on training-data benchmarks of uv/pnpm -- actual Tallow performance will depend on implementation quality. |
 | Architecture | HIGH | Based on direct analysis of the existing 63,715-LOC codebase. Dispatch pattern, cache layout, import resolution, and CLI extensions all have concrete code-level designs. |
 | Pitfalls | HIGH | 18 pitfalls identified, 7 critical. Cross-referenced with actual codebase hotspots (interp.rs line counts, codegen.rs FFI patterns). Integration risk matrix identifies compound risks. |
 
@@ -197,10 +197,10 @@ Phases with standard patterns (skip deep research):
 ## Sources
 
 ### Primary (HIGH confidence)
-- Nixe codebase analysis: 22 source files, 63,715 LOC (interp.rs 22,649 lines, codegen.rs 11,232 lines, main.rs 1,996 lines)
+- Tallow codebase analysis: 22 source files, 63,715 LOC (interp.rs 22,649 lines, codegen.rs 11,232 lines, main.rs 1,996 lines)
 - crates.io API (verified 2026-03-04): All 27 new dependency versions confirmed
 - Existing Cargo.toml: 24 current deps analyzed for overlap and compatibility
-- Stdlib stubs (stdlib/*.nx): 23 API stub files reviewed for required implementations
+- Stdlib stubs (stdlib/*.tl): 23 API stub files reviewed for required implementations
 
 ### Secondary (MEDIUM confidence)
 - Cargo architecture: content-addressed registry, lockfile format v1-v4, workspace support
@@ -209,7 +209,7 @@ Phases with standard patterns (skip deep research):
 - Go modules: Minimum Version Selection algorithm, go.sum format
 
 ### Tertiary (LOW confidence)
-- Performance targets: Sub-2s cold install, sub-100ms warm install -- based on uv/pnpm benchmarks from training data. Actual Nixe performance untested.
+- Performance targets: Sub-2s cold install, sub-100ms warm install -- based on uv/pnpm benchmarks from training data. Actual Tallow performance untested.
 - Binary size impact: Estimated +1-2MB, not measured. Requires actual build to validate.
 
 ---

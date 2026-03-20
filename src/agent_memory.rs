@@ -1389,11 +1389,11 @@ mod tests {
     fn semantic_store_and_query() {
         let brain = test_brain();
         brain.semantic.store("Rust", "is_a", "language").unwrap();
-        brain.semantic.store("Nixe", "is_a", "language").unwrap();
-        brain.semantic.store("Nixe", "uses", "LLVM").unwrap();
+        brain.semantic.store("Tallow", "is_a", "language").unwrap();
+        brain.semantic.store("Tallow", "uses", "LLVM").unwrap();
 
-        // Query all triples about Nixe
-        let triples = brain.semantic.query(Some("Nixe"), None, None).unwrap();
+        // Query all triples about Tallow
+        let triples = brain.semantic.query(Some("Tallow"), None, None).unwrap();
         assert_eq!(triples.len(), 2);
 
         // Query by predicate
@@ -1603,7 +1603,7 @@ mod tests {
 
     #[test]
     fn brain_new_file_persistence() {
-        let dir = std::env::temp_dir().join("nixe_brain_test.db");
+        let dir = std::env::temp_dir().join("tallow_brain_test.db");
         let path = dir.to_string_lossy().to_string();
 
         // Clean up from previous run
@@ -1617,7 +1617,7 @@ mod tests {
             })
             .unwrap();
             brain.episodic.record("persisted event").unwrap();
-            brain.semantic.store("Nixe", "is", "fast").unwrap();
+            brain.semantic.store("Tallow", "is", "fast").unwrap();
             brain
                 .procedural
                 .store("skill1", "body1", "desc1")

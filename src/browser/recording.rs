@@ -108,7 +108,7 @@ pub fn parse_resolution(s: &str) -> (u32, u32) {
 /// Return the name or absolute path of a working `ffmpeg` binary, or `None`.
 ///
 /// Checks PATH first (via `"ffmpeg"`), then falls back to well-known install
-/// locations used by `nixe ffmpeg install` on each platform.
+/// locations used by `tallow ffmpeg install` on each platform.
 pub fn find_ffmpeg() -> Option<&'static str> {
     #[cfg(target_os = "windows")]
     const CANDIDATES: &[&str] = &[
@@ -162,7 +162,7 @@ pub fn encode_with_ffmpeg(
 
     // Create a temp directory for the JPEG sequence
     let tmp_dir = tempfile::Builder::new()
-        .prefix("nixe_rec_")
+        .prefix("tallow_rec_")
         .tempdir()
         .map_err(|e| format!("failed to create temp dir: {e}"))?;
 
@@ -182,7 +182,7 @@ pub fn encode_with_ffmpeg(
     };
 
     let ffmpeg_bin = find_ffmpeg()
-        .ok_or_else(|| "ffmpeg not found; run `nixe ffmpeg install`".to_string())?;
+        .ok_or_else(|| "ffmpeg not found; run `tallow ffmpeg install`".to_string())?;
 
     let status = Command::new(ffmpeg_bin)
         .args([
@@ -454,7 +454,7 @@ pub fn encode_frames(
                 return Ok(("ffmpeg".to_string(), size));
             }
             Err(e) => {
-                eprintln!("nixe recording: ffmpeg failed ({e}), falling back to AVI MJPEG");
+                eprintln!("tallow recording: ffmpeg failed ({e}), falling back to AVI MJPEG");
             }
         }
     }
@@ -477,7 +477,7 @@ pub fn encode_frames(
             return Ok(("avi_mjpeg".to_string(), size));
         }
         Err(e) => {
-            eprintln!("nixe recording: AVI MJPEG failed ({e}), falling back to JPEG sequence");
+            eprintln!("tallow recording: AVI MJPEG failed ({e}), falling back to JPEG sequence");
         }
     }
 
@@ -617,7 +617,7 @@ mod tests {
             fps: 30,
             ..Default::default()
         };
-        let dir = std::env::temp_dir().join("nixe_avi_test");
+        let dir = std::env::temp_dir().join("tallow_avi_test");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let output = dir.join("test.avi").to_string_lossy().into_owned();
@@ -668,7 +668,7 @@ mod tests {
         let frames = vec![tiny_jpeg(), tiny_jpeg()];
         let cfg = RecordingConfig::default();
         let dir = std::env::temp_dir()
-            .join("nixe_frames_test")
+            .join("tallow_frames_test")
             .to_string_lossy()
             .into_owned();
         let _ = std::fs::remove_dir_all(&dir);
@@ -693,7 +693,7 @@ mod tests {
             format: "avi".to_string(),
             ..Default::default()
         };
-        let dir = std::env::temp_dir().join("nixe_encode_test_avi");
+        let dir = std::env::temp_dir().join("tallow_encode_test_avi");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let out = dir.join("out.avi").to_string_lossy().into_owned();
@@ -713,7 +713,7 @@ mod tests {
             format: "frames".to_string(),
             ..Default::default()
         };
-        let dir = std::env::temp_dir().join("nixe_encode_frames_mode");
+        let dir = std::env::temp_dir().join("tallow_encode_frames_mode");
         let _ = std::fs::remove_dir_all(&dir);
 
         let (encoding, _size) = encode_frames(&frames, &cfg, &dir.to_string_lossy()).unwrap();

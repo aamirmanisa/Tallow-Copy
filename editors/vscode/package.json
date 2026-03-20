@@ -1,40 +1,40 @@
 {
-  "name": "nixe-lang",
-  "displayName": "Nixe Language",
-  "description": "Language support for the Nixe programming language",
+  "name": "tallow-lang",
+  "displayName": "Tallow Language",
+  "description": "Language support for the Tallow programming language",
   "version": "0.1.0",
-  "publisher": "nixe-lang",
+  "publisher": "tallow-lang",
   "engines": {
     "vscode": "^1.85.0"
   },
   "categories": ["Programming Languages"],
   "activationEvents": [
-    "onLanguage:nixe"
+    "onLanguage:tallow"
   ],
   "main": "./out/extension.js",
   "contributes": {
     "languages": [
       {
-        "id": "nixe",
-        "aliases": ["Nixe", "nixe"],
-        "extensions": [".nx"],
+        "id": "tallow",
+        "aliases": ["Tallow", "tallow"],
+        "extensions": [".tl"],
         "configuration": "./language-configuration.json"
       }
     ],
     "grammars": [
       {
-        "language": "nixe",
-        "scopeName": "source.nixe",
-        "path": "./syntaxes/nixe.tmLanguage.json"
+        "language": "tallow",
+        "scopeName": "source.tallow",
+        "path": "./syntaxes/tallow.tmLanguage.json"
       }
     ],
     "configuration": {
-      "title": "Nixe",
+      "title": "Tallow",
       "properties": {
-        "nixe.serverPath": {
+        "tallow.serverPath": {
           "type": "string",
-          "default": "nixe",
-          "description": "Path to the nixe binary"
+          "default": "tallow",
+          "description": "Path to the tallow binary"
         }
       }
     }

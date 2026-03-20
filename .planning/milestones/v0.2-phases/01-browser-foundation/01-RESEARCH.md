@@ -8,7 +8,7 @@
 
 Phase 1 requires building four interconnected subsystems: (1) a CDP (Chrome DevTools Protocol) client that communicates over WebSocket to control Chromium, (2) a managed Chromium download system using Chrome for Testing (CfT) infrastructure, (3) extensions to the existing @legal compiler pass and typeck network detection for browser operations, and (4) Result<T> error handling with retry/backoff for all browser operations.
 
-The Rust ecosystem has two mature CDP crates: `chromiumoxide` (async/tokio, actively maintained, v0.9.1 Feb 2026) and `headless_chrome` (sync, v1.0.21 Feb 2026). However, **Nixe should build its own CDP layer** using `tokio-tungstenite` for WebSocket + `serde_json` for CDP message serialization. The rationale: (a) Nixe needs tight integration with its own error types, @legal audit logging, and retry semantics, (b) both existing crates carry large dependency trees and design choices (chromiumoxide generates ~60K lines of protocol bindings), (c) Nixe only needs a subset of CDP domains for Phase 1 (Page, Target, Runtime), and (d) full control enables compile-time enforcement patterns that bolted-on wrappers cannot provide. The CDP protocol itself is straightforward JSON-RPC over WebSocket -- the complexity is in browser process management, not protocol parsing.
+The Rust ecosystem has two mature CDP crates: `chromiumoxide` (async/tokio, actively maintained, v0.9.1 Feb 2026) and `headless_chrome` (sync, v1.0.21 Feb 2026). However, **Tallow should build its own CDP layer** using `tokio-tungstenite` for WebSocket + `serde_json` for CDP message serialization. The rationale: (a) Tallow needs tight integration with its own error types, @legal audit logging, and retry semantics, (b) both existing crates carry large dependency trees and design choices (chromiumoxide generates ~60K lines of protocol bindings), (c) Tallow only needs a subset of CDP domains for Phase 1 (Page, Target, Runtime), and (d) full control enables compile-time enforcement patterns that bolted-on wrappers cannot provide. The CDP protocol itself is straightforward JSON-RPC over WebSocket -- the complexity is in browser process management, not protocol parsing.
 
 **Primary recommendation:** Build a focused CDP client module (`src/browser/`) using `tokio-tungstenite` + `serde_json` + `serde`. Use `chrome-for-testing` crate (v0.2.0) for version discovery and `ureq` (already a dependency) for binary downloads. Extend `typeck.rs` network detection to recognize browser builtins. Extend `legal_pass.rs` with browser-specific validation rules (robots.txt config, audit log entries for navigation).
 
@@ -23,9 +23,9 @@ The Rust ecosystem has two mature CDP crates: `chromiumoxide` (async/tokio, acti
 | BROW-04 | Page lifecycle events observable | CDP Page.setLifecycleEventsEnabled → Page.lifecycleEvent with names: init, DOMContentLoaded, load, networkAlmostIdle, networkIdle. Also Page.loadEventFired, Page.domContentEventFired |
 | BROW-05 | Multiple browser contexts (isolated sessions) | CDP Target.createBrowserContext → returns browserContextId; Target.createTarget with browserContextId for isolated tabs; Target.disposeBrowserContext for cleanup |
 | BROW-06 | Browser process lifecycle (launch, connect, close, crash recovery) | Spawn Chromium with --remote-debugging-port, --headless, --disable-gpu, --no-first-run, etc. Parse ws:// URL from stderr. TemporaryProcess with Drop for cleanup. Crash detection via process exit monitoring |
-| BRDL-01 | `nixe browser install` downloads Chromium | Chrome for Testing JSON API: `last-known-good-versions-with-downloads.json` → download URL per platform. Binary: chrome-headless-shell (minimal) or chrome (full) |
-| BRDL-02 | Version management (install, list, remove) | Store versions in `~/.nixe/browsers/chrome-{version}-{platform}/`. Manifest file tracks installed versions |
-| BRDL-03 | Hybrid embedding (minimal ~30-50MB included, full downloadable) | chrome-headless-shell is the minimal binary (~30-50MB). Full Chrome is ~150MB. Download chrome-headless-shell by default, offer `nixe browser install --full` for complete Chrome |
+| BRDL-01 | `tallow browser install` downloads Chromium | Chrome for Testing JSON API: `last-known-good-versions-with-downloads.json` → download URL per platform. Binary: chrome-headless-shell (minimal) or chrome (full) |
+| BRDL-02 | Version management (install, list, remove) | Store versions in `~/.tallow/browsers/chrome-{version}-{platform}/`. Manifest file tracks installed versions |
+| BRDL-03 | Hybrid embedding (minimal ~30-50MB included, full downloadable) | chrome-headless-shell is the minimal binary (~30-50MB). Full Chrome is ~150MB. Download chrome-headless-shell by default, offer `tallow browser install --full` for complete Chrome |
 | BRDL-04 | Cross-platform browser paths | CfT supports: linux64, mac-arm64, mac-x64, win32, win64. Executable paths: linux=chrome-linux64/chrome, mac=chrome-mac-{arch}/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing, win=chrome-win64/chrome.exe |
 | BRLE-01 | @legal required on browser automation functions | Extend typeck `expr_touches_network` to detect browser builtins: browser.goto, browser.new_page, browser.new_context. Existing legal_pass rules apply |
 | BRLE-02 | Browser audit log entries auto-generated | Add audit log emission for browser navigation events: URL visited, timestamp, @legal basis, domain, status code |
@@ -56,7 +56,7 @@ The Rust ecosystem has two mature CDP crates: `chromiumoxide` (async/tokio, acti
 | Library | Version | Purpose | When to Use |
 |---------|---------|---------|-------------|
 | serde_derive | 1.x | Derive macros for CDP type structs | Auto-derive Serialize/Deserialize on CDP message types |
-| dirs | 5.x | Cross-platform user directory paths | For ~/.nixe/browsers/ path resolution on all platforms |
+| dirs | 5.x | Cross-platform user directory paths | For ~/.tallow/browsers/ path resolution on all platforms |
 | regex | 1.x | Parse WebSocket URL from Chrome stderr | One-time use in process launch; may already be in dep tree |
 
 ### Alternatives Considered
@@ -279,7 +279,7 @@ fn expr_touches_network(&self, expr: &Expr) -> bool {
 ```
 
 ### Anti-Patterns to Avoid
-- **Generating full CDP protocol bindings:** chromiumoxide generates ~60K lines from PDL files. Nixe only needs Page, Target, Runtime, DOM, Network (subset). Hand-write the ~20 command/event types needed.
+- **Generating full CDP protocol bindings:** chromiumoxide generates ~60K lines from PDL files. Tallow only needs Page, Target, Runtime, DOM, Network (subset). Hand-write the ~20 command/event types needed.
 - **Synchronous browser operations:** Browser commands are inherently async (WebSocket round-trip). Using blocking I/O would prevent concurrent page operations and event handling.
 - **Shared mutable state for browser handles:** Each Page/Context should own its session_id and route through the shared WebSocket. Use message passing, not shared mutexes.
 - **Hardcoding Chrome paths:** Always use platform detection. Chrome executable names and locations differ per OS.
@@ -294,9 +294,9 @@ fn expr_touches_network(&self, expr: &Expr) -> bool {
 | Chrome version discovery | Manual HTTP + JSON parsing | chrome-for-testing crate | Type-safe platform detection, channel enumeration, URL construction |
 | Zip extraction | Manual deflate | zip crate | Zip format has many variants; CfT archives are standard zip |
 | User directory paths | Env var checking | dirs crate | Cross-platform (~/.local/share, ~/Library, %LOCALAPPDATA%) |
-| Exponential backoff | Manual sleep/multiply | Built-in (simple enough for Nixe's own impl) | Nixe's .with_retry() is a language-level feature, not a Rust library pattern. Implement directly with configurable params |
+| Exponential backoff | Manual sleep/multiply | Built-in (simple enough for Tallow's own impl) | Tallow's .with_retry() is a language-level feature, not a Rust library pattern. Implement directly with configurable params |
 
-**Key insight:** The CDP protocol itself (JSON-RPC over WebSocket) is simple enough to implement directly -- the value of existing crates is in browser process management and full protocol coverage, neither of which Nixe needs wholesale. But the supporting infrastructure (WebSocket, robots.txt, zip, platform dirs) has genuine complexity that should not be re-implemented.
+**Key insight:** The CDP protocol itself (JSON-RPC over WebSocket) is simple enough to implement directly -- the value of existing crates is in browser process management and full protocol coverage, neither of which Tallow needs wholesale. But the supporting infrastructure (WebSocket, robots.txt, zip, platform dirs) has genuine complexity that should not be re-implemented.
 
 ## Common Pitfalls
 
@@ -307,15 +307,15 @@ fn expr_touches_network(&self, expr: &Expr) -> bool {
 **Warning signs:** Intermittent "connection refused" errors; tests passing on fast machines but failing on CI.
 
 ### Pitfall 2: Zombie Chrome Processes
-**What goes wrong:** If the Nixe process crashes or is killed (SIGKILL), Chrome continues running. Multiple orphaned Chrome instances consume memory and ports.
+**What goes wrong:** If the Tallow process crashes or is killed (SIGKILL), Chrome continues running. Multiple orphaned Chrome instances consume memory and ports.
 **Why it happens:** Drop destructors don't run on SIGKILL/process abort. Child processes inherit lifetime from parent but aren't always auto-killed on Windows.
-**How to avoid:** (1) Write Chrome PID to a lockfile at `~/.nixe/browsers/.pid`. (2) On next launch, check for stale PIDs and kill them. (3) Use `--user-data-dir` with temp directories so each run is isolated. (4) On Windows, create a Job Object that auto-kills children when parent exits.
-**Warning signs:** Port 9222 already in use; multiple chrome.exe in task manager after Nixe exits.
+**How to avoid:** (1) Write Chrome PID to a lockfile at `~/.tallow/browsers/.pid`. (2) On next launch, check for stale PIDs and kill them. (3) Use `--user-data-dir` with temp directories so each run is isolated. (4) On Windows, create a Job Object that auto-kills children when parent exits.
+**Warning signs:** Port 9222 already in use; multiple chrome.exe in task manager after Tallow exits.
 
 ### Pitfall 3: CDP Session vs Browser Context Confusion
 **What goes wrong:** Developers confuse CDP sessions (protocol-level multiplexing) with browser contexts (isolation units). Creating a new target without a browser context shares cookies/storage with the default context.
 **Why it happens:** CDP uses `sessionId` for routing messages to targets, but `browserContextId` for actual isolation. They're independent concepts.
-**How to avoid:** Always call `Target.createBrowserContext` first, then `Target.createTarget` with that `browserContextId`. Expose these as separate Nixe types: `BrowserContext` (isolation) and `Page` (target within a context).
+**How to avoid:** Always call `Target.createBrowserContext` first, then `Target.createTarget` with that `browserContextId`. Expose these as separate Tallow types: `BrowserContext` (isolation) and `Page` (target within a context).
 **Warning signs:** Cookies leaking between "isolated" pages; login state shared unexpectedly.
 
 ### Pitfall 4: networkIdle Event Not Firing
@@ -426,7 +426,7 @@ async fn download_chrome(version: Option<&str>) -> Result<PathBuf, BrowserError>
 
     let install_dir = dirs::data_dir()
         .unwrap_or_else(|| PathBuf::from("."))
-        .join("nixe")
+        .join("tallow")
         .join("browsers")
         .join(format!("chrome-{}", stable.version));
 
@@ -535,10 +535,10 @@ pub enum NavigationError {
 }
 ```
 
-### .with_retry() Pattern (Nixe Language Level)
+### .with_retry() Pattern (Tallow Language Level)
 ```rust
 // In interp.rs, implement .with_retry() as a method on Result-returning browser operations
-// Nixe syntax:
+// Tallow syntax:
 //   let page = browser.new_page(url).with_retry(max: 3, backoff: .exponential)
 //
 // Desugars to:
@@ -582,7 +582,7 @@ where
 | Chrome --headless flag | Chrome --headless=new (unified headless) | Chrome 112 (2023) | New headless mode is the same Chrome codebase, not a separate binary |
 | Download from chromium-browser-snapshots | Chrome for Testing (CfT) JSON API | Chrome 113 (2023) | Reliable, versioned, officially supported download infrastructure |
 | Single headless binary | chrome-headless-shell (separate binary) | Chrome 120 (2023) | Minimal binary without UI deps (~30-50MB). Available via CfT |
-| RSA/ECDH key exchange | ML-KEM-768 PQC hybrid (Nixe default) | 2024 (NIST PQC) | Nixe already implements this; browser TLS is Chrome's responsibility |
+| RSA/ECDH key exchange | ML-KEM-768 PQC hybrid (Tallow default) | 2024 (NIST PQC) | Tallow already implements this; browser TLS is Chrome's responsibility |
 | Puppeteer-style auto-download by revision | CfT by version number | Chrome 115 (2023) | No more hunting for compatible revisions; versions match release channels |
 
 **Deprecated/outdated:**
@@ -597,7 +597,7 @@ where
    - What's unclear: Exact sizes per platform (need to download and measure). Whether it supports all CDP commands needed (it should, as it's the same Content layer).
    - Recommendation: Download one during implementation and verify. Fallback to full Chrome binary if any CDP commands are missing.
 
-2. **tokio-tungstenite version compatibility with Nixe's tokio 1.x**
+2. **tokio-tungstenite version compatibility with Tallow's tokio 1.x**
    - What we know: tokio-tungstenite 0.26+ is latest, depends on tokio 1.x.
    - What's unclear: Exact version pin needed. Features needed (native-tls vs rustls).
    - Recommendation: Use `native-tls` feature to match existing ureq TLS behavior. Verify no version conflicts with tower-lsp's tokio dep.

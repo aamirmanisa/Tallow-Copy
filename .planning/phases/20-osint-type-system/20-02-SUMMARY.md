@@ -22,7 +22,7 @@ key_files:
     - src/stdlib/osint.rs
     - src/stdlib/mod.rs
     - src/interp.rs
-    - stdlib/osint.nx
+    - stdlib/osint.tl
     - Cargo.toml
 key_decisions:
   - "Replaced whois-rust crate with raw TCP WHOIS queries (simpler, no servers.json dependency)"
@@ -72,7 +72,7 @@ completed: 2026-03-06
 - `src/stdlib/osint.rs` - Added DomainIntel, ASNIntel, EmailIntel, document metadata + 16 new tests
 - `src/stdlib/mod.rs` - Added dispatch routing for DomainIntel/ASNIntel/EmailIntel/DocumentMeta
 - `src/interp.rs` - Added sentinels for DomainIntel, ASNIntel, EmailIntel
-- `stdlib/osint.nx` - Complete API docs for all 12 OSINT types
+- `stdlib/osint.tl` - Complete API docs for all 12 OSINT types
 - `Cargo.toml` - Removed whois-rust (replaced with raw TCP WHOIS)
 
 ## Decisions Made

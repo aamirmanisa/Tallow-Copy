@@ -84,7 +84,7 @@ src/
 Before describing the new dispatch pattern, the planner MUST understand the existing mechanism that makes it work:
 
 ```
-Nixe source:     fs.read_file("test.txt")
+Tallow source:     fs.read_file("test.txt")
                   |
 Parser output:   MethodCall { object: Ident("fs"), method: "read_file", args: [...] }
                   |
@@ -109,7 +109,7 @@ The existing `__module_` sentinel values are ALREADY defined for lowercase modul
 
 **What:** Each stdlib module has its own `dispatch()` function mapping function names to implementations. A central router in `mod.rs` maps module names to module dispatchers.
 
-**When to use:** Every time a Nixe program calls a module-qualified function like `fs.read_file("test.txt")`.
+**When to use:** Every time a Tallow program calls a module-qualified function like `fs.read_file("test.txt")`.
 
 **Why this pattern:** It is the dominant pattern in language runtimes. Deno uses "ops" with per-module registration (Source: [Deno Internals - Registration of Ops](https://choubey.gitbook.io/internals-of-deno/import-and-ops/5.6-registration-of-ops)). CPython uses per-module `PyMethodDef` tables registered via `PyModule_Create` (Source: [CPython source guide](https://github.com/python/cpython/blob/main/Modules/Setup.stdlib.in)). Lua has `luaL_Reg` arrays per library module. The pattern scales linearly: adding a new function to a module touches only that module's file.
 
@@ -275,9 +275,9 @@ The stdlib dispatch router (`stdlib/mod.rs`) only matches these modules: `fs`, `
 
 The existing dotted builtins use these modules: `db`, `config`, `sync`, `KeyPair`, `IPPool`, `SymKey`, `TLSConn`, `Browser`. These are NOT in the stdlib dispatch router. When the dot-check fires for `"db.open"`, `stdlib::dispatch("db", "open", ...)` returns `None`, so execution falls through to the existing match block where `"db.open"` is handled.
 
-No import check is needed because the `__module_` mechanism already handles that -- if `"fs"` is not in the fallback module list or not an active user variable, `eval_expr` would have errored earlier. The `__module_` sentinels are always available (lines 975-992) without needing `import nixe.fs`.
+No import check is needed because the `__module_` mechanism already handles that -- if `"fs"` is not in the fallback module list or not an active user variable, `eval_expr` would have errored earlier. The `__module_` sentinels are always available (lines 975-992) without needing `import tallow.fs`.
 
-**HOWEVER:** For the Phase 12+ requirement that `import nixe.fs` is needed before `fs.read_file()` works, the import check can be added INSIDE `stdlib::dispatch()` or as a wrapper. For Phase 11 skeletons, all functions return "not yet implemented" errors anyway, so the import requirement is deferred to Phase 12.
+**HOWEVER:** For the Phase 12+ requirement that `import tallow.fs` is needed before `fs.read_file()` works, the import check can be added INSIDE `stdlib::dispatch()` or as a wrapper. For Phase 11 skeletons, all functions return "not yet implemented" errors anyway, so the import requirement is deferred to Phase 12.
 
 ### Pattern 4: Privacy Integration for Stdlib I/O
 
@@ -391,7 +391,7 @@ fn is_module_logging(module: &str, method: &str) -> bool {
 
 ### Pitfall 2: Circular Dependency stdlib <-> interp
 
-**What goes wrong:** A stdlib module function needs to evaluate a Nixe expression (e.g., a callback argument) and imports `Interpreter`, creating a circular dependency.
+**What goes wrong:** A stdlib module function needs to evaluate a Tallow expression (e.g., a callback argument) and imports `Interpreter`, creating a circular dependency.
 **Why it happens:** Some builtins in `call_function()` use `self.eval_expr()` or `self.exec_block()` (e.g., `spawn_agent` evaluates a child function). It's tempting to give stdlib modules the same capability.
 **How to avoid:** Stdlib functions MUST be pure value transformations: `Vec<Value> -> StdlibResult`. They take `Value` arguments and return `Value` results. They NEVER need access to the `Interpreter` struct. Callbacks, closures, and expression evaluation stay in `call_function()`/`call_method()` in `interp.rs`.
 **Warning signs:** A stdlib module file has `use crate::interp::Interpreter`. This is the red flag.
@@ -437,19 +437,19 @@ Verified patterns from the existing codebase:
 
 ### Current: The `__module_` Mechanism (interp.rs lines 951-992, 1162-1170)
 ```rust
-// Source: E:/Nixe/src/interp.rs line 951 (capitalized modules)
+// Source: E:/Tallow/src/interp.rs line 951 (capitalized modules)
 "Random" => Ok(Value::String("__module_Random__".to_string())),
 "KeyPair" => Ok(Value::String("__module_KeyPair__".to_string())),
 "IPPool" => Ok(Value::String("__module_IPPool__".to_string())),
 
-// Source: E:/Nixe/src/interp.rs line 975 (lowercase modules -- fallback)
+// Source: E:/Tallow/src/interp.rs line 975 (lowercase modules -- fallback)
 "log" => Ok(Value::String("__module_log__".to_string())),
 "http" => Ok(Value::String("__module_http__".to_string())),
 "json" => Ok(Value::String("__module_json__".to_string())),
 "fs" => Ok(Value::String("__module_fs__".to_string())),
 // ... all 18 lowercase modules listed ...
 
-// Source: E:/Nixe/src/interp.rs line 1162 (MethodCall flattening)
+// Source: E:/Tallow/src/interp.rs line 1162 (MethodCall flattening)
 // Handle module namespace calls like Random.uuid(), KeyPair.generate()
 if let Value::String(ref s) = obj {
     if s.starts_with("__module_") {
@@ -464,7 +464,7 @@ if let Value::String(ref s) = obj {
 
 ### Current: How call_function dispatches (interp.rs line 1720-3283)
 ```rust
-// Source: E:/Nixe/src/interp.rs line 1720
+// Source: E:/Tallow/src/interp.rs line 1720
 fn call_function(
     &mut self,
     name: &str,
@@ -493,7 +493,7 @@ fn call_function(
 
 ### Current: How typeck detects network functions (typeck.rs line 896)
 ```rust
-// Source: E:/Nixe/src/typeck.rs line 896-947
+// Source: E:/Tallow/src/typeck.rs line 896-947
 fn expr_touches_network(&self, expr: &Expr) -> bool {
     match &expr.kind {
         ExprKind::Call { callee, args, .. } => {
@@ -528,8 +528,8 @@ fn expr_touches_network(&self, expr: &Expr) -> bool {
 
 ### Target: Complete dispatch flow for `fs.read_file("test.txt")`
 ```
-Nixe source:
-  import nixe.fs
+Tallow source:
+  import tallow.fs
   let data = fs.read_file("test.txt")
 
 Parser produces:
@@ -574,7 +574,7 @@ Privacy pass (compile-time, BEFORE runtime):
 
 ## Open Questions
 
-1. **Should `import nixe.fs` be required for `fs.read_file()` to work?**
+1. **Should `import tallow.fs` be required for `fs.read_file()` to work?**
    - What we know: The `__module_` mechanism makes `fs` available as a sentinel WITHOUT any import statement. Existing capitalized modules (`KeyPair.generate()`, `Browser.launch()`) work without imports.
    - What's unclear: Should Phase 11 enforce import requirements for stdlib modules, or should that be deferred to Phase 12?
    - Recommendation: Defer import enforcement to Phase 12. In Phase 11, all stdlib functions return "not yet implemented" anyway. The import requirement can be added as a guard inside `stdlib::dispatch()` or the central router when functions become real. For now, keep it simple.
@@ -587,7 +587,7 @@ Privacy pass (compile-time, BEFORE runtime):
 ## Sources
 
 ### Primary (HIGH confidence)
-- Nixe codebase direct analysis (read during this research session):
+- Tallow codebase direct analysis (read during this research session):
   - `src/interp.rs` (22,649 lines) -- `__module_` mechanism lines 951-992 + 1162-1170, call_function lines 1720-3283, call_method lines 3658-6231, eval_expr MethodCall handling lines 1088-1173
   - `src/parser.rs` -- parse_postfix lines 1148-1287, confirms MethodCall AST production for dotted calls
   - `src/typeck.rs` -- `expr_touches_network()` at line 896, `network_functions` at line 199

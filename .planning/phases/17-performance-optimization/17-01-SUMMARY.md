@@ -27,7 +27,7 @@ key-decisions:
   - "perf_binary_size marked #[ignore] to avoid slow release builds in CI"
 
 patterns-established:
-  - "Library API benchmarking: use nixe::lexer/parser/typeck/interp directly for timing"
+  - "Library API benchmarking: use tallow::lexer/parser/typeck/interp directly for timing"
 
 requirements-completed: [PERF-03, PERF-04]
 
@@ -67,7 +67,7 @@ Each task was committed atomically:
 - Release binary at 11.61MB is under the 12MB target -- no Cargo.toml optimization changes needed
 - Existing release profile (lto="thin", strip=true, codegen-units=1, panic="abort") is sufficient
 - Used generous 100ms test bound to account for debug-mode and CI overhead; actual runtime is ~1ms
-- Wrapped test script in `fn main()` since Nixe parser requires top-level items
+- Wrapped test script in `fn main()` since Tallow parser requires top-level items
 
 ## Deviations from Plan
 
@@ -82,7 +82,7 @@ Each task was committed atomically:
 
 **2. [Rule 1 - Bug] Wrapped bare statements in fn main()**
 - **Found during:** Task 1
-- **Issue:** Nixe parser requires top-level items (fn, struct, etc.), not bare `let` statements
+- **Issue:** Tallow parser requires top-level items (fn, struct, etc.), not bare `let` statements
 - **Fix:** Wrapped test source in `fn main() { ... }`
 - **Files modified:** tests/perf_binary_startup.rs
 - **Committed in:** df7cc15

@@ -6,7 +6,7 @@
 
 ## Summary
 
-Phase 4 covers 7 distinct feature domains that extend Nixe's browser automation from single-page interaction to production-scale workflows. The critical insight is that ALL of these features are implemented via CDP commands we already have infrastructure for (`CdpClient.send_command_with_session`), plus a few new Rust crates for image processing and TOTP. No new CDP transport layer is needed -- every feature maps to documented CDP domain methods.
+Phase 4 covers 7 distinct feature domains that extend Tallow's browser automation from single-page interaction to production-scale workflows. The critical insight is that ALL of these features are implemented via CDP commands we already have infrastructure for (`CdpClient.send_command_with_session`), plus a few new Rust crates for image processing and TOTP. No new CDP transport layer is needed -- every feature maps to documented CDP domain methods.
 
 The heaviest engineering lifts are: (1) browser pool management with crash detection and IPPool proxy routing, (2) visual testing with pixel diff and baseline management, and (3) trace recording which requires coordinating screenshots, actions, and network events into a replayable format. The remaining features (sessions, accessibility, auth, CAPTCHA) are relatively straightforward CDP command wrappers plus SQLite/crypto operations using dependencies we already have.
 
@@ -53,7 +53,7 @@ The heaviest engineering lifts are: (1) browser pool management with crash detec
 | Library | Version | Purpose | Why Standard |
 |---------|---------|---------|--------------|
 | rusqlite | 0.34 (bundled) | Session storage SQLite database | Already a dependency, bundled SQLite means zero external deps |
-| ml-kem | 0.2 | PQC encryption for session data | Already a dependency, Nixe's standard PQC primitive |
+| ml-kem | 0.2 | PQC encryption for session data | Already a dependency, Tallow's standard PQC primitive |
 | sha2 | 0.10 | Content hashing for baselines, TOTP HMAC | Already a dependency |
 | hmac | 0.12 | TOTP code generation (RFC 6238) | Already a dependency |
 | serde_json | 1 | Cookie/storage serialization, trace format | Already a dependency |
@@ -231,7 +231,7 @@ pub struct TraceAction {
 **What goes wrong:** Pool instances that crash leave orphan Chrome processes consuming RAM.
 **Why it happens:** Drop trait on BrowserProcess may not fire if the pool manager panics.
 **How to avoid:** Write PID files (already implemented), run cleanup on pool creation and shutdown. Use RAII consistently -- the existing `BrowserProcess::drop` handles this.
-**Warning signs:** Increasing memory usage over time, `nixe_browsers_dir()` accumulating stale PID files.
+**Warning signs:** Increasing memory usage over time, `tallow_browsers_dir()` accumulating stale PID files.
 
 ### Pitfall 4: Screenshot Base64 Size
 **What goes wrong:** `Page.captureScreenshot` returns base64-encoded PNG. A full-page screenshot of a long page can be 10-50MB base64.
@@ -661,7 +661,7 @@ pub fn compare_screenshots(
 2. **Trace viewer implementation complexity**
    - What we know: Playwright's trace viewer is a sophisticated React app. We need something simpler.
    - What's unclear: How complex should the viewer be? Timeline? Filmstrip? Network waterfall?
-   - Recommendation: Start with a single static HTML file with embedded JS that reads the trace ZIP. Show: action list with timestamps, clickable screenshots, network request table. No React -- vanilla JS + CSS. Embed as `const TRACE_VIEWER_HTML: &str = include_str!(...)` and serve via a temporary local HTTP server (`nixe trace view trace.zip`).
+   - Recommendation: Start with a single static HTML file with embedded JS that reads the trace ZIP. Show: action list with timestamps, clickable screenshots, network request table. No React -- vanilla JS + CSS. Embed as `const TRACE_VIEWER_HTML: &str = include_str!(...)` and serve via a temporary local HTTP server (`tallow trace view trace.zip`).
 
 3. **Pool size limits and memory**
    - What we know: Each Chrome instance uses ~100-300MB RAM. Pool of 10 = 1-3GB.

@@ -1,11 +1,11 @@
-//! Browser stealth anti-detection for Nixe.
+//! Browser stealth anti-detection for Tallow.
 //!
 //! Provides `StealthProfile` with correlated fingerprint properties and
 //! JavaScript evasion scripts injectable via CDP `Page.addScriptToEvaluateOnNewDocument`.
 //! Evasion scripts override navigator properties, canvas fingerprints, chrome.runtime,
 //! and plugins to make headless Chrome undetectable by anti-bot systems.
 //!
-//! Stealth scripts are injected via an isolated world (`nixe-stealth`) and MUST be
+//! Stealth scripts are injected via an isolated world (`tallow-stealth`) and MUST be
 //! applied BEFORE any navigation to ensure overrides are in place for all JS execution.
 
 use serde_json::json;
@@ -57,7 +57,7 @@ impl StealthProfile {
             webgl_renderer: "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)".to_string(),
             timezone: "America/New_York".to_string(),
             locale: "en-US".to_string(),
-            canvas_noise_seed: 0x4e69_7865_5769_6e64, // "NixeWind" in hex
+            canvas_noise_seed: 0x4e69_7865_5769_6e64, // "TallowWin" in hex
         }
     }
 
@@ -77,7 +77,7 @@ impl StealthProfile {
             webgl_renderer: "ANGLE (Apple, Apple M2, OpenGL 4.1)".to_string(),
             timezone: "America/Los_Angeles".to_string(),
             locale: "en-US".to_string(),
-            canvas_noise_seed: 0x4e69_7865_4d61_634f, // "NixeMacO" in hex
+            canvas_noise_seed: 0x4e69_7865_4d61_634f, // "TallowMac" in hex
         }
     }
 
@@ -97,7 +97,7 @@ impl StealthProfile {
             webgl_renderer: "ANGLE (Intel, Mesa Intel(R) UHD Graphics 630, OpenGL 4.6)".to_string(),
             timezone: "America/Chicago".to_string(),
             locale: "en-US".to_string(),
-            canvas_noise_seed: 0x4e69_7865_4c69_6e78, // "NixeLinx" in hex
+            canvas_noise_seed: 0x4e69_7865_4c69_6e78, // "TallowLin" in hex
         }
     }
 
@@ -117,7 +117,7 @@ impl StealthProfile {
             webgl_renderer: "Adreno (TM) 740".to_string(),
             timezone: "America/New_York".to_string(),
             locale: "en-US".to_string(),
-            canvas_noise_seed: 0x4e69_7865_416e_6472, // "NixeAndr" in hex
+            canvas_noise_seed: 0x4e69_7865_416e_6472, // "TallowAnd" in hex
         }
     }
 
@@ -137,7 +137,7 @@ impl StealthProfile {
             webgl_renderer: "Apple GPU".to_string(),
             timezone: "America/New_York".to_string(),
             locale: "en-US".to_string(),
-            canvas_noise_seed: 0x4e69_7865_694f_5331, // "NixeiOS1" in hex
+            canvas_noise_seed: 0x4e69_7865_694f_5331, // "TalloiOS1" in hex
         }
     }
 }
@@ -449,7 +449,7 @@ pub async fn inject_stealth_scripts(
                 "Page.addScriptToEvaluateOnNewDocument",
                 Some(json!({
                     "source": source,
-                    "worldName": "nixe-stealth",
+                    "worldName": "tallow-stealth",
                     "includeCommandLineAPI": false,
                 })),
                 session_id,

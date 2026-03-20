@@ -4,7 +4,7 @@
 //! Implements:
 //! - SCI-05: TOFU key pinning with BLAKE3 fingerprints
 //! - SCI-06: Maintainer change detection (E2200)
-//! - SCI-07: `nixe audit --supply-chain` comprehensive supply-chain audit
+//! - SCI-07: `tallow audit --supply-chain` comprehensive supply-chain audit
 
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -233,7 +233,7 @@ impl SupplyChainReport {
 /// Run a comprehensive supply-chain audit.
 ///
 /// Checks:
-/// 1. Lock-file presence (Cargo.lock / nixe.lock)
+/// 1. Lock-file presence (Cargo.lock / tallow.lock)
 /// 2. SBOM generation capability
 /// 3. Key pinning state (any mismatches from the store)
 /// 4. SLSA provenance level
@@ -246,14 +246,14 @@ pub fn run_supply_chain_audit(
 
     // ── 1. Lock-file presence ───────────────────────────────────────────
     let has_cargo_lock = project_dir.join("Cargo.lock").exists();
-    let has_nixe_lock = project_dir.join("nixe.lock").exists();
-    let has_any_lock = has_cargo_lock || has_nixe_lock;
+    let has_tallow_lock = project_dir.join("tallow.lock").exists();
+    let has_any_lock = has_cargo_lock || has_tallow_lock;
 
     if !has_any_lock {
         findings.push(SupplyChainFinding {
             code: "SCI-LOCK-MISSING".to_string(),
             severity: FindingSeverity::Warning,
-            message: "No lock file found (Cargo.lock or nixe.lock). Dependency versions are not pinned.".to_string(),
+            message: "No lock file found (Cargo.lock or tallow.lock). Dependency versions are not pinned.".to_string(),
             package: None,
         });
     } else {
@@ -263,7 +263,7 @@ pub fn run_supply_chain_audit(
             message: format!(
                 "Lock file(s) present: {}{}",
                 if has_cargo_lock { "Cargo.lock " } else { "" },
-                if has_nixe_lock { "nixe.lock" } else { "" }
+                if has_tallow_lock { "tallow.lock" } else { "" }
             ),
             package: None,
         });
@@ -277,9 +277,9 @@ pub fn run_supply_chain_audit(
             packages_audited += components.len();
         }
     }
-    if has_nixe_lock {
-        if let Ok(content) = std::fs::read_to_string(project_dir.join("nixe.lock")) {
-            let components = crate::sbom::parse_nixe_lock(&content);
+    if has_tallow_lock {
+        if let Ok(content) = std::fs::read_to_string(project_dir.join("tallow.lock")) {
+            let components = crate::sbom::parse_tallow_lock(&content);
             packages_audited += components.len();
         }
     }
@@ -308,7 +308,7 @@ pub fn run_supply_chain_audit(
         findings.push(SupplyChainFinding {
             code: "SCI-KEYS-NONE".to_string(),
             severity: FindingSeverity::Warning,
-            message: "No author keys pinned. Consider using `nixe pin` to pin maintainer keys."
+            message: "No author keys pinned. Consider using `tallow pin` to pin maintainer keys."
                 .to_string(),
             package: None,
         });

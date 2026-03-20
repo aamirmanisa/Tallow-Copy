@@ -59,7 +59,7 @@ created: 2026-03-17
 - [ ] Test stubs for CRA pass (E19xx error codes)
 - [ ] Test stubs for NIS2 pass (E20xx/W20xx codes)
 - [ ] Test stubs for DORA incident types
-- [ ] Test fixtures: `tests/fixtures/cra_valid.nx`, `tests/fixtures/nis2_valid.nx`
+- [ ] Test fixtures: `tests/fixtures/cra_valid.tl`, `tests/fixtures/nis2_valid.tl`
 
 *Existing test infrastructure (cargo test, RUST_MIN_STACK) covers framework needs.*
 
@@ -69,7 +69,7 @@ created: 2026-03-17
 
 | Behavior | Requirement | Why Manual | Test Instructions |
 |----------|-------------|------------|-------------------|
-| Audit report readability | CRA-05 | Human judgment on report format | Run `nixe audit --cra` on example project, verify JSON is parseable and human-readable |
+| Audit report readability | CRA-05 | Human judgment on report format | Run `tallow audit --cra` on example project, verify JSON is parseable and human-readable |
 
 ---
 

@@ -21,7 +21,7 @@ tech-stack:
 
 key-files:
   created:
-    - tests/fixtures/stdlib_codegen_test.nx
+    - tests/fixtures/stdlib_codegen_test.tl
   modified:
     - src/codegen.rs
 
@@ -71,7 +71,7 @@ Each task was committed atomically:
 
 ## Files Created/Modified
 - `src/codegen.rs` - Added C math/env/time declarations, emit_stdlib_module_call dispatch, emit_stdlib_field_access for constants, 5 new tests
-- `tests/fixtures/stdlib_codegen_test.nx` - Test fixture exercising math/env/time in compiled mode
+- `tests/fixtures/stdlib_codegen_test.tl` - Test fixture exercising math/env/time in compiled mode
 
 ## Decisions Made
 - Math constants (pi/e/tau) require FieldAccess dispatch since `math.pi` parses as field access not method call

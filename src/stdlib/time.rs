@@ -1,11 +1,11 @@
-//! Standard library: `nixe.time` -- Time, duration, timezone.
+//! Standard library: `tallow.time` -- Time, duration, timezone.
 
 use super::StdlibResult;
 use crate::interp::Value;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// Dispatch a `nixe.time.*` function call.
+/// Dispatch a `tallow.time.*` function call.
 pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
     match function {
         "now" => Some(time_now()),
@@ -18,7 +18,7 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
     }
 }
 
-/// Dispatch a method call on a `nixe.time` object (e.g., Timestamp, Duration).
+/// Dispatch a method call on a `tallow.time` object (e.g., Timestamp, Duration).
 pub fn dispatch_method(_object: &Value, _method: &str, _args: Vec<Value>) -> Option<StdlibResult> {
     None
 }

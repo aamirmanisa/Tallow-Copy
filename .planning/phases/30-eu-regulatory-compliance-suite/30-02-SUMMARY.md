@@ -10,7 +10,7 @@ requires:
 provides:
   - "NIS2 compiler pass with BSI TR-02102 algorithm table (33 entries)"
   - "E2000/W2000/W2002 diagnostics for forbidden/deprecated/classical algorithms"
-  - "nixe audit --nis2 with Art.21 compliance report (text and JSON)"
+  - "tallow audit --nis2 with Art.21 compliance report (text and JSON)"
   - "Crypto inventory collection API for audit reports"
 affects: [30-03-dora, eu-compliance, crypto-policy]
 
@@ -39,7 +39,7 @@ completed: 2026-03-17
 
 # Phase 30 Plan 02: NIS2 Crypto Policy Summary
 
-**NIS2 Art.21 compiler pass with BSI TR-02102 algorithm table (33 entries), E2000/W2000/W2002 diagnostics, and nixe audit --nis2 compliance report**
+**NIS2 Art.21 compiler pass with BSI TR-02102 algorithm table (33 entries), E2000/W2000/W2002 diagnostics, and tallow audit --nis2 compliance report**
 
 ## Performance
 
@@ -52,7 +52,7 @@ completed: 2026-03-17
 ## Accomplishments
 - BSI TR-02102 algorithm table with 33 entries covering all crypto.rs dispatch arms (Recommended/Acceptable/Deprecated/Forbidden)
 - E2000 error for forbidden algorithms (MD5), W2000 warning for deprecated (SHA-1, 3DES, RSA-2048), W2002 for classical-where-PQC-exists
-- `nixe audit --nis2` generates Art.21 compliance report with crypto inventory, policy compliance checks, and migration recommendations
+- `tallow audit --nis2` generates Art.21 compliance report with crypto inventory, policy compliance checks, and migration recommendations
 - 14 unit tests + 3,595 total tests passing (0 regressions)
 
 ## Task Commits
@@ -85,7 +85,7 @@ Each task was committed atomically:
 
 **2. [Rule 1 - Bug] Removed non-existent MatchArm.guard field**
 - **Found during:** Task 1 (initial compilation)
-- **Issue:** Plan assumed MatchArm has a `guard` field, but Nixe MatchArm only has `pattern`, `body`, `span`
+- **Issue:** Plan assumed MatchArm has a `guard` field, but Tallow MatchArm only has `pattern`, `body`, `span`
 - **Fix:** Removed guard check from match arm walking
 - **Files modified:** src/nis2_pass.rs
 - **Committed in:** d9ec0ef (Task 1 commit)

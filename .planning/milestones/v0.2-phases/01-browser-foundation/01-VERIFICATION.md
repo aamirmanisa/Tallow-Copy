@@ -5,20 +5,20 @@ status: passed
 score: 5/5 must-haves verified
 re_verification: false
 human_verification:
-  - test: "Run `nixe browser install` on a clean machine and verify Chromium downloads and launches"
-    expected: "chrome-headless-shell downloaded to ~/.nixe/browsers/ (or platform equivalent), browser process starts, CDP ws:// URL appears on stderr"
+  - test: "Run `tallow browser install` on a clean machine and verify Chromium downloads and launches"
+    expected: "chrome-headless-shell downloaded to ~/.tallow/browsers/ (or platform equivalent), browser process starts, CDP ws:// URL appears on stderr"
     why_human: "Requires network access and an actual OS process spawn; cannot verify download correctness or real CDP connectivity in unit tests"
-  - test: "Write a Nixe program that calls browser.goto() without @legal and run `nixe check`"
+  - test: "Write a Tallow program that calls browser.goto() without @legal and run `tallow check`"
     expected: "Compiler reports E0100 error on the function"
     why_human: "End-to-end interpreter/check pipeline behavior; typeck + legal_pass unit tests confirm the logic but the full CLI path needs a smoke test"
-  - test: "Verify `nixe audit` output includes browser operation metadata for annotated functions"
+  - test: "Verify `tallow audit` output includes browser operation metadata for annotated functions"
     expected: "Audit report shows 'Browser operations: goto (N calls)' entries for functions with browser calls"
     why_human: "Audit formatting is wired in main.rs but actual report output format requires visual inspection"
 ---
 
 # Phase 1: Browser Foundation Verification Report
 
-**Phase Goal:** A Nixe program can launch a managed Chromium browser, connect via CDP, navigate pages, and observe lifecycle events — with @legal enforcement and Result<T> error handling on every operation
+**Phase Goal:** A Tallow program can launch a managed Chromium browser, connect via CDP, navigate pages, and observe lifecycle events — with @legal enforcement and Result<T> error handling on every operation
 **Verified:** 2026-03-03T17:30:00Z
 **Status:** PASSED (with 3 human-verification items)
 **Re-verification:** No — initial verification
@@ -31,9 +31,9 @@ human_verification:
 
 | # | Truth | Status | Evidence |
 |---|-------|--------|----------|
-| 1 | User can run `nixe browser install` and get a working Chromium binary | VERIFIED | `install_browser()` in `download.rs` (L520-563): detects platform, fetches CfT JSON API, downloads zip, extracts, returns executable path. `nixe browser install` CLI wired in `main.rs` (L167-176). |
-| 2 | User can write a Nixe program that launches browser, navigates, waits for load, exits (<200ms after launch) | VERIFIED (protocol layer) | `BrowserProcess::launch()` in `process.rs` (L61-130) builds command, parses ws:// from stderr, returns `ws_url`. `CdpClient::connect()` in `cdp.rs` (L79-104) connects WebSocket. `Page::navigate()` in `page.rs` (L63-141) sends `Page.navigate` + waits for lifecycle event. Full pipeline exists. 200ms SLA requires human/integration test — protocol layer is substantive. |
-| 3 | Compile error if browser function lacks @legal; `nixe audit` includes browser operations | VERIFIED | `typeck.rs` (L691-697): `browser_network_methods` list detects goto/navigate/new_page/new_context/reload/go_back/go_forward/launch. `legal_pass.rs` (L316-330): E0109 for save ops; E0100 for missing @legal. `BrowserAuditEntry` collected (L332-343). `main.rs` (L265, L307): `browser_audit_entries` wired into audit output. Tests confirm: `browser_goto_without_legal_is_error`, `browser_goto_with_legal_passes`. |
+| 1 | User can run `tallow browser install` and get a working Chromium binary | VERIFIED | `install_browser()` in `download.rs` (L520-563): detects platform, fetches CfT JSON API, downloads zip, extracts, returns executable path. `tallow browser install` CLI wired in `main.rs` (L167-176). |
+| 2 | User can write a Tallow program that launches browser, navigates, waits for load, exits (<200ms after launch) | VERIFIED (protocol layer) | `BrowserProcess::launch()` in `process.rs` (L61-130) builds command, parses ws:// from stderr, returns `ws_url`. `CdpClient::connect()` in `cdp.rs` (L79-104) connects WebSocket. `Page::navigate()` in `page.rs` (L63-141) sends `Page.navigate` + waits for lifecycle event. Full pipeline exists. 200ms SLA requires human/integration test — protocol layer is substantive. |
+| 3 | Compile error if browser function lacks @legal; `tallow audit` includes browser operations | VERIFIED | `typeck.rs` (L691-697): `browser_network_methods` list detects goto/navigate/new_page/new_context/reload/go_back/go_forward/launch. `legal_pass.rs` (L316-330): E0109 for save ops; E0100 for missing @legal. `BrowserAuditEntry` collected (L332-343). `main.rs` (L265, L307): `browser_audit_entries` wired into audit output. Tests confirm: `browser_goto_without_legal_is_error`, `browser_goto_with_legal_passes`. |
 | 4 | Every browser operation returns Result<T>, timeouts configurable, `.with_retry()` available | VERIFIED | All methods in `cdp.rs`, `page.rs`, `element.rs` return `Result<T, BrowserError>`. `BrowserConfig.timeout` (default 30s). `retry_with_backoff` in `retry.rs` (L126-153) with `RetryConfig` + `BackoffStrategy` (exponential/linear/fixed). `is_retryable()` classifies errors. |
 | 5 | Multiple browser contexts run simultaneously with isolated sessions | VERIFIED | `CdpClient::create_browser_context()` (L251-267): sends `Target.createBrowserContext { disposeOnDetach: true }`. `create_page_in_context()` (L282-333): creates target + attaches with separate `sessionId`. Each `Page` carries its own `session_id`. `dispose_browser_context()` (L270-277) for cleanup. |
 
@@ -59,7 +59,7 @@ human_verification:
 | Artifact | Min Lines | Actual Lines | Status | Details |
 |----------|-----------|-------------|--------|---------|
 | `src/browser/download.rs` | 250 | ~680 | VERIFIED | BrowserPlatform (detect/as_cft_str/chrome_executable/chrome_full_executable), CfTVersionInfo, browser_install_dir, fetch_latest_stable_version, parse_cft_response, find_download_url, download_browser (streaming zip), list_installed, remove_version, find_installed_chrome (managed then system), ensure_browser_available. Unit tests for platform detection, CfT JSON parsing, URL lookup, etc. |
-| `src/main.rs` (BrowserAction) | — | contains "Browser" | VERIFIED | `BrowserAction` enum (Install/List/Remove/Path), `Command::Browser { action }` match arm wired to all 4 download functions via `nixe::browser::download::*`. |
+| `src/main.rs` (BrowserAction) | — | contains "Browser" | VERIFIED | `BrowserAction` enum (Install/List/Remove/Path), `Command::Browser { action }` match arm wired to all 4 download functions via `tallow::browser::download::*`. |
 
 ### Plan 01-03 Artifacts
 
@@ -88,7 +88,7 @@ human_verification:
 |------|----|-----|--------|---------|
 | `src/browser/download.rs` | CfT JSON API | direct ureq fetch (not chrome-for-testing crate) | VERIFIED | L142-150: `ureq::get(CFT_LAST_KNOWN_GOOD_URL).call()` → `read_to_string()` → `parse_cft_response()`. No chrome-for-testing crate dependency. |
 | `src/browser/download.rs` | `src/browser/process.rs` | BrowserConfig.chrome_path defaults to installed browser | VERIFIED | `BrowserConfig::default()` calls `find_chrome_path()` (process.rs L302-363). `find_installed_chrome()` in download.rs checks managed installs first. `ensure_browser_available()` bridges both. |
-| `src/main.rs` | `src/browser/download.rs` | CLI browser subcommand | VERIFIED | L167-220: all 4 BrowserAction variants call `nixe::browser::download::*` functions directly. |
+| `src/main.rs` | `src/browser/download.rs` | CLI browser subcommand | VERIFIED | L167-220: all 4 BrowserAction variants call `tallow::browser::download::*` functions directly. |
 
 ### Plan 01-03 Key Links
 
@@ -110,12 +110,12 @@ human_verification:
 | BROW-04 | 01-01 | Page lifecycle events observable | SATISFIED | `Page::navigate()` subscribes to CDP events and waits for `Page.lifecycleEvent` matching WaitUntil (load/DOMContentLoaded/networkIdle/networkAlmostIdle) |
 | BROW-05 | 01-01 | Multiple isolated browser contexts | SATISFIED | `create_browser_context()` → `Target.createBrowserContext { disposeOnDetach: true }`, `create_page_in_context()` creates targets with per-context session IDs |
 | BROW-06 | 01-01 | Browser process lifecycle (launch/connect/close/crash recovery) | SATISFIED | `BrowserProcess::launch()`, `kill()`, `Drop` impl (auto-kill on drop), `cleanup_stale_processes()` for zombie PID cleanup, `BrowserError::ProcessCrashed` variant |
-| BRDL-01 | 01-02 | `nixe browser install` downloads Chromium | SATISFIED | `install_browser(false)` downloads chrome-headless-shell via CfT API; CLI `BrowserAction::Install` in main.rs |
+| BRDL-01 | 01-02 | `tallow browser install` downloads Chromium | SATISFIED | `install_browser(false)` downloads chrome-headless-shell via CfT API; CLI `BrowserAction::Install` in main.rs |
 | BRDL-02 | 01-02 | Browser version management (install/list/remove) | SATISFIED | `list_installed()`, `remove_version()`, `install_browser()` all implemented and wired to CLI |
 | BRDL-03 | 01-02 | Hybrid embedding (transparent auto-download) | SATISFIED | `ensure_browser_available()`: checks managed installs → system Chrome → auto-downloads chrome-headless-shell transparently. Note: literal binary embedding not done; transparent first-use download is the documented approach. |
 | BRDL-04 | 01-02 | Cross-platform browser paths | SATISFIED | `BrowserPlatform` enum covers Linux64/MacArm64/MacX64/Win32/Win64 with correct executable paths. `find_system_chrome()` has platform-specific paths. |
 | BRLE-01 | 01-03 | @legal required on all browser automation functions | SATISFIED | typeck.rs detects 12 browser methods as network-touching; legal_pass.rs emits E0100 if @legal missing |
-| BRLE-02 | 01-03 | Browser audit log entries auto-generated | SATISFIED | `BrowserAuditEntry` collected per function in legal_pass.rs; wired into `nixe audit` text and JSON output in main.rs |
+| BRLE-02 | 01-03 | Browser audit log entries auto-generated | SATISFIED | `BrowserAuditEntry` collected per function in legal_pass.rs; wired into `tallow audit` text and JSON output in main.rs |
 | BRLE-03 | 01-03 | robots.txt checking before navigation | SATISFIED | `RobotsCache` in robots.rs: per-domain fetch, texting_robots parsing, TTL-based caching, fail-open on errors. Integration into `Page::navigate` is documented as future work — the module is ready to wire. |
 | BRLE-04 | 01-03 | Rate limiting per domain from @legal annotation | SATISFIED | `RateLimiter` in robots.rs: token bucket per domain, configure_domain/acquire/try_acquire/acquire_async. Rate values from @legal annotation need runtime wiring (same status as BRLE-03). |
 | BRLE-05 | 01-03 | Download operations require @legal with retain_for | SATISFIED | E0109 rule in legal_pass.rs: `has_browser_save_ops()` detects screenshot/save_pdf/save_page/download; E0109 emitted if `retain_for` not set. 4 tests confirm this. |
@@ -143,19 +143,19 @@ No blocking anti-patterns found. No placeholder implementations. No empty handle
 
 ### 1. End-to-End Browser Install and Launch
 
-**Test:** On a machine without Chrome installed, run `nixe browser install` then write a Nixe script using browser.goto() and execute it.
+**Test:** On a machine without Chrome installed, run `tallow browser install` then write a Tallow script using browser.goto() and execute it.
 **Expected:** Download completes, chrome-headless-shell appears in managed directory, subsequent browser.launch() + CDP connect works, page.navigate() returns successfully.
 **Why human:** Requires network access to CfT API, actual OS process spawn, real CDP WebSocket handshake. Unit tests verify protocol correctness but not real browser integration.
 
 ### 2. Compile Error for Missing @legal on Browser Function
 
-**Test:** Create a file `test.nx` containing `fn scrape() { browser.goto("https://example.com") }` and run `nixe check test.nx`.
+**Test:** Create a file `test.tl` containing `fn scrape() { browser.goto("https://example.com") }` and run `tallow check test.tl`.
 **Expected:** Compiler output shows E0100 error: "network-touching function `scrape` requires @legal annotation".
 **Why human:** The typeck + legal_pass unit tests confirm the detection logic works. The full CLI pipeline (lexer → parser → typeck → legal_pass → error reporting) needs a smoke test to confirm end-to-end wiring.
 
-### 3. `nixe audit` Output Includes Browser Operations
+### 3. `tallow audit` Output Includes Browser Operations
 
-**Test:** Create a file with `@legal(basis: .public_data, purpose: "scraping") fn scrape(url: String) { browser.goto(url) }` and run `nixe audit`.
+**Test:** Create a file with `@legal(basis: .public_data, purpose: "scraping") fn scrape(url: String) { browser.goto(url) }` and run `tallow audit`.
 **Expected:** Audit report shows the function with legal basis "public_data", purpose "scraping", and lists "Browser operations: goto (1 call)".
 **Why human:** The `BrowserAuditEntry` collection is verified in unit tests; the audit report formatting is wired in main.rs but the exact output format requires visual confirmation.
 
@@ -173,7 +173,7 @@ Phase 1 goal is **ACHIEVED**. The codebase provides:
 
 4. **Managed downloads** — Full CfT integration: platform detection (5 platforms), version discovery, zip download+extraction, version management (list/remove), auto-detection, `ensure_browser_available()` for transparent first-use download.
 
-5. **@legal enforcement** — typeck detects 12 browser methods as network-touching. legal_pass emits E0100 for missing @legal and E0109 for save operations without retain_for. BrowserAuditEntry metadata flows to `nixe audit` output.
+5. **@legal enforcement** — typeck detects 12 browser methods as network-touching. legal_pass emits E0100 for missing @legal and E0109 for save operations without retain_for. BrowserAuditEntry metadata flows to `tallow audit` output.
 
 6. **Runtime compliance modules** — RobotsCache (fail-open, TTL-based, texting_robots), RateLimiter (token bucket, 3 acquire modes), retry_with_backoff (3 backoff strategies, correct retryable classification).
 

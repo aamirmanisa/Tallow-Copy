@@ -33,7 +33,7 @@ key-files:
 key-decisions:
   - "E0112/E0113/E0114 error codes (not E0109/E0110/E0111 from plan) because E0109 was already used for browser save operations"
   - "Conflicting bases limited to consent+public_data pair, extensible via CONFLICTING_PAIRS constant"
-  - ".nxi uses semicolon-terminated function signatures (not directly parseable as Nixe, but roundtrip-testable with body stubs)"
+  - ".nxi uses semicolon-terminated function signatures (not directly parseable as Tallow, but roundtrip-testable with body stubs)"
   - "Script runner uses hash-based temp directory naming for caching across runs"
 
 patterns-established:
@@ -50,7 +50,7 @@ completed: 2026-03-07
 
 # Phase 26 Plan 02: Legal Propagation, Interface Files, and Script Runner Summary
 
-**Legal metadata composition through transitive deps with E0112-E0114 errors, .nxi interface generation for cross-package type checking, and nixe run --script with inline dependency declarations**
+**Legal metadata composition through transitive deps with E0112-E0114 errors, .nxi interface generation for cross-package type checking, and tallow run --script with inline dependency declarations**
 
 ## Performance
 

@@ -73,7 +73,7 @@ Each task was committed atomically:
 
 ## Decisions Made
 - **Reservation-based splitting**: Instead of reducing parent's max_requests (which would cause `0 >= 0` budget exhaustion), we track `requests_reserved` and `memory_reserved` counters. `remaining = max - used - reserved`. This lets the parent continue operating after allocating budgets to children.
-- **Value::Err propagation**: When a child agent uses `bail`, the interpreter returns `Value::Err(...)`. spawn_agent detects this and returns it directly (not wrapped in `Value::Ok`), so the Nixe match `Err(e)` arm works correctly.
+- **Value::Err propagation**: When a child agent uses `bail`, the interpreter returns `Value::Err(...)`. spawn_agent detects this and returns it directly (not wrapped in `Value::Ok`), so the Tallow match `Err(e)` arm works correctly.
 - **Default spawn depth 3**: New AgentRuntime defaults to 3 levels of nesting. Configurable via `with_spawn_limits()`.
 - **Channel encryption pattern**: Reused the SHA-256 CTR-mode + MAC pattern from browser/session.rs -- same derive_key, keystream_block, constant-time MAC comparison.
 
@@ -91,7 +91,7 @@ Each task was committed atomically:
 
 **2. [Rule 1 - Bug] Fixed Value::Err wrapping in spawn_agent**
 - **Found during:** Task 2 (spawn_agent_child_error_not_crash test)
-- **Issue:** Child `bail` returns `Ok(Value::Err(...))` from exec_block, but spawn_agent wrapped it in `Value::Ok(Value::Err(...))`, so Nixe match saw `Ok(Err("..."))` instead of `Err("...")`.
+- **Issue:** Child `bail` returns `Ok(Value::Err(...))` from exec_block, but spawn_agent wrapped it in `Value::Ok(Value::Err(...))`, so Tallow match saw `Ok(Err("..."))` instead of `Err("...")`.
 - **Fix:** Added check: if child returns `Value::Err`, propagate directly without wrapping in `Value::Ok`.
 - **Files modified:** src/interp.rs
 - **Verification:** spawn_agent_child_error_not_crash test passes

@@ -7,7 +7,7 @@
 //!    - require_encryption_output: true, require_legal_annotation: true
 //!    - max_autonomy: L5
 //!
-//! 2. **Project** (from `[constitution]` in nixe.toml): Restricts global defaults.
+//! 2. **Project** (from `[constitution]` in tallow.toml): Restricts global defaults.
 //!    Can only reduce, never expand.
 //!
 //! 3. **Agent** (from `@agent_task` annotation fields or `constitution:` reference):
@@ -85,7 +85,7 @@ pub fn global_constitution() -> Constitution {
 // ── TOML Parsing ────────────────────────────────────────────────────────────
 
 impl Constitution {
-    /// Parse a `[constitution]` section from nixe.toml content.
+    /// Parse a `[constitution]` section from tallow.toml content.
     /// Returns None if no `[constitution]` section is found.
     pub fn parse_from_toml(content: &str) -> Option<Constitution> {
         let mut in_section = false;
@@ -1351,7 +1351,7 @@ prohibited_actions = ["delete_file"]
 
     #[test]
     fn no_project_constitution_agents_use_global() {
-        // No nixe.toml -> agents validated against global defaults only
+        // No tallow.toml -> agents validated against global defaults only
         let diags = check(r#"
             @agent_task(id: task_id, timeout: 60.seconds, level: .L3)
             @legal(basis: .research, purpose: "test")

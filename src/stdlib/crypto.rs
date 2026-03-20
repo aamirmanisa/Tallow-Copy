@@ -1,4 +1,4 @@
-//! Standard library: `nixe.crypto` -- Cryptographic primitives.
+//! Standard library: `tallow.crypto` -- Cryptographic primitives.
 //!
 //! Provides: hash, encrypt, decrypt, hash_password, verify_password,
 //! generate_keypair, sign, verify.
@@ -6,7 +6,7 @@
 use super::StdlibResult;
 use crate::interp::Value;
 
-/// Dispatch a `nixe.crypto.*` function call.
+/// Dispatch a `tallow.crypto.*` function call.
 pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
     match function {
         "hash" => Some(crypto_hash(&args)),
@@ -206,7 +206,7 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
     }
 }
 
-/// Dispatch a method call on a `nixe.crypto` object.
+/// Dispatch a method call on a `tallow.crypto` object.
 pub fn dispatch_method(_object: &Value, _method: &str, _args: Vec<Value>) -> Option<StdlibResult> {
     None
 }
@@ -1562,7 +1562,7 @@ fn crypto_key_exchange_hybrid(_args: &[Value]) -> StdlibResult {
 
     // 3. Combine via BLAKE3
     let combine_input = format!(
-        "nixe-hybrid-ke-v1:{}{}",
+        "tallow-hybrid-ke-v1:{}{}",
         hex_encode(&ss_ml_bytes),
         hex_encode(ss_x.as_bytes())
     );
@@ -1638,7 +1638,7 @@ fn crypto_key_exchange_hybrid_decapsulate(args: &[Value]) -> StdlibResult {
 
     // Combine via BLAKE3
     let combine_input = format!(
-        "nixe-hybrid-ke-v1:{}{}",
+        "tallow-hybrid-ke-v1:{}{}",
         hex_encode(ss_ml_bytes),
         hex_encode(ss_x.as_bytes())
     );
@@ -2166,7 +2166,7 @@ fn crypto_cert_generate(args: &[Value]) -> StdlibResult {
         Some(Value::String(s)) => s.clone(),
         _ => return Err("crypto.cert_generate expects (common_name, org?, validity_days?)".into()),
     };
-    let org = get_string_arg(args, 1).unwrap_or_else(|| "Nixe".into());
+    let org = get_string_arg(args, 1).unwrap_or_else(|| "Tallow".into());
     let validity_days = get_int_arg(args, 2).unwrap_or(365) as u64;
 
     let serial_seed = format!("cert-serial:{}:{}", common_name, org);
@@ -2192,7 +2192,7 @@ fn crypto_cert_generate(args: &[Value]) -> StdlibResult {
         fields: vec![
             ("pem".into(), Value::String(pem)),
             ("subject".into(), Value::String(format!("CN={}, O={}", common_name, org))),
-            ("issuer".into(), Value::String("CN=Nixe Simulated CA".into())),
+            ("issuer".into(), Value::String("CN=Tallow Simulated CA".into())),
             ("serial".into(), Value::String(serial)),
             ("not_before".into(), Value::String(not_before)),
             ("not_after".into(), Value::String(not_after)),
@@ -3016,7 +3016,7 @@ fn crypto_noise_patterns(_args: &[Value]) -> StdlibResult {
 fn crypto_vrf_generate_keypair(_args: &[Value]) -> StdlibResult {
     let mut sk = [0u8; 32];
     rand::Rng::fill(&mut rand::rng(), &mut sk);
-    let pk_input = format!("nixe-vrf-pk-v1{}", hex_encode(&sk));
+    let pk_input = format!("tallow-vrf-pk-v1{}", hex_encode(&sk));
     let pk = blake3::hash(pk_input.as_bytes());
     Ok(Value::Struct {
         name: "VrfKeyPair".into(),
@@ -3036,10 +3036,10 @@ fn crypto_vrf_prove(args: &[Value]) -> StdlibResult {
         Some(s) => s,
         None => return Err("vrf_prove expects (secret_key_hex, alpha)".into()),
     };
-    let beta_input = format!("nixe-vrf-prove-v1{}{}", sk, alpha);
+    let beta_input = format!("tallow-vrf-prove-v1{}{}", sk, alpha);
     let beta = blake3::hash(beta_input.as_bytes());
     let proof_input = format!(
-        "nixe-vrf-proof-v1{}{}{}",
+        "tallow-vrf-proof-v1{}{}{}",
         sk,
         alpha,
         beta.to_hex()
@@ -3395,7 +3395,7 @@ fn crypto_feldman_verify(args: &[Value]) -> StdlibResult {
         }
         // The simulated verification: hash the concatenation of (commitment, x^power) pairs
         // and compare against hash of y_val — this is a simulation, not real DL-based Feldman
-        let verify_input = format!("nixe-feldman-verify-v1{}{}", expected_parts.join(""), y_val);
+        let verify_input = format!("tallow-feldman-verify-v1{}{}", expected_parts.join(""), y_val);
         let _verify_hash = blake3::hash(verify_input.as_bytes());
         // Simulation: if y_hash is non-empty, it's valid (real Feldman uses discrete log)
         if y_hash.is_empty() {
@@ -3468,7 +3468,7 @@ fn ff1_encrypt(input: &str, key_hex: &str, encrypt: bool) -> Result<String, Stri
     if encrypt {
         for round in 0..10 {
             let b_str: String = b.iter().map(|d| (d + b'0') as char).collect();
-            let prf_input = format!("nixe-ff1-v1{}{}{}", key_hex, round, b_str);
+            let prf_input = format!("tallow-ff1-v1{}{}{}", key_hex, round, b_str);
             let prf = blake3::hash(prf_input.as_bytes());
             let prf_bytes = prf.as_bytes();
             // a = (a + prf_digits) mod 10, digit-by-digit
@@ -3484,7 +3484,7 @@ fn ff1_encrypt(input: &str, key_hex: &str, encrypt: bool) -> Result<String, Stri
             std::mem::swap(&mut a, &mut b);
             // Now a was the modified half; b was the PRF input
             let b_str: String = b.iter().map(|d| (d + b'0') as char).collect();
-            let prf_input = format!("nixe-ff1-v1{}{}{}", key_hex, round, b_str);
+            let prf_input = format!("tallow-ff1-v1{}{}{}", key_hex, round, b_str);
             let prf = blake3::hash(prf_input.as_bytes());
             let prf_bytes = prf.as_bytes();
             // a = (a - prf_digits) mod 10, digit-by-digit
@@ -3512,9 +3512,9 @@ fn ff1_encrypt(input: &str, key_hex: &str, encrypt: bool) -> Result<String, Stri
 fn crypto_bls_generate_keypair(_args: &[Value]) -> StdlibResult {
     let mut sk = [0u8; 32];
     rand::Rng::fill(&mut rand::rng(), &mut sk);
-    let pk_input = format!("nixe-bls-pk-v1{}", hex_encode(&sk));
+    let pk_input = format!("tallow-bls-pk-v1{}", hex_encode(&sk));
     let pk = blake3::hash(pk_input.as_bytes());
-    let pop_input = format!("nixe-bls-pop-v1{}{}", hex_encode(&sk), pk.to_hex());
+    let pop_input = format!("tallow-bls-pop-v1{}{}", hex_encode(&sk), pk.to_hex());
     let pop = blake3::hash(pop_input.as_bytes());
     Ok(Value::Struct {
         name: "BlsKeyPair".into(),
@@ -3538,7 +3538,7 @@ fn crypto_bls_sign(args: &[Value]) -> StdlibResult {
         Some(s) => s,
         None => return Err("bls_sign expects (secret_key_hex, message)".into()),
     };
-    let sig_input = format!("nixe-bls-sign-v1{}{}", sk, message);
+    let sig_input = format!("tallow-bls-sign-v1{}{}", sk, message);
     let sig = blake3::hash(sig_input.as_bytes());
     Ok(Value::Struct {
         name: "BlsSignature".into(),
@@ -3660,7 +3660,7 @@ fn crypto_oprf_blind(args: &[Value]) -> StdlibResult {
     let mut blind_factor = [0u8; 32];
     rand::Rng::fill(&mut rand::rng(), &mut blind_factor);
     let blind_input = format!(
-        "nixe-oprf-blind-v1{}{}",
+        "tallow-oprf-blind-v1{}{}",
         input,
         hex_encode(&blind_factor)
     );
@@ -3689,7 +3689,7 @@ fn crypto_oprf_evaluate(args: &[Value]) -> StdlibResult {
         Some(s) => s,
         None => return Err("oprf_evaluate expects (server_key_hex, blinded_element_hex)".into()),
     };
-    let eval_input = format!("nixe-oprf-eval-v1{}{}", server_key, blinded_element);
+    let eval_input = format!("tallow-oprf-eval-v1{}{}", server_key, blinded_element);
     let evaluation = blake3::hash(eval_input.as_bytes());
     Ok(Value::Struct {
         name: "OprfEvaluation".into(),
@@ -3713,7 +3713,7 @@ fn crypto_oprf_finalize(args: &[Value]) -> StdlibResult {
         Some(s) => s,
         None => return Err("oprf_finalize expects (evaluation_hex, input, blind_factor_hex)".into()),
     };
-    let final_input = format!("nixe-oprf-final-v1{}{}", evaluation, input);
+    let final_input = format!("tallow-oprf-final-v1{}{}", evaluation, input);
     let output = blake3::hash(final_input.as_bytes());
     Ok(Value::Struct {
         name: "OprfOutput".into(),
@@ -3779,9 +3779,9 @@ fn crypto_double_ratchet_init(args: &[Value]) -> StdlibResult {
     }
     // Derive root_key and initial chain keys via HKDF
     let (root_key, chain_material) =
-        dr_hkdf_derive(&shared_secret, b"nixe-dr-init-salt", "nixe-dr-init-v1")?;
+        dr_hkdf_derive(&shared_secret, b"tallow-dr-init-salt", "tallow-dr-init-v1")?;
     let (send_chain_key, recv_chain_key) =
-        dr_hkdf_derive(&chain_material, &root_key, "nixe-dr-chains-v1")?;
+        dr_hkdf_derive(&chain_material, &root_key, "tallow-dr-chains-v1")?;
     // Generate X25519 keypair (real) — use rand_core_06::OsRng for x25519-dalek compat
     let dh_secret = x25519_dalek::StaticSecret::random_from_rng(rand_core_06::OsRng);
     let dh_public = x25519_dalek::PublicKey::from(&dh_secret);
@@ -3835,8 +3835,8 @@ fn crypto_double_ratchet_send(args: &[Value]) -> StdlibResult {
     // Derive message_key and next chain key via HKDF
     let (message_key, next_chain_key) = dr_hkdf_derive(
         &send_chain_key,
-        b"nixe-dr-msg-salt",
-        "nixe-dr-msg-key-v1",
+        b"tallow-dr-msg-salt",
+        "tallow-dr-msg-key-v1",
     )?;
     // Encrypt with AES-256-GCM using the message key
     use aes_gcm::{
@@ -3895,8 +3895,8 @@ fn crypto_double_ratchet_receive(args: &[Value]) -> StdlibResult {
     // Derive same message_key and next chain key
     let (message_key, next_chain_key) = dr_hkdf_derive(
         &recv_chain_key,
-        b"nixe-dr-msg-salt",
-        "nixe-dr-msg-key-v1",
+        b"tallow-dr-msg-salt",
+        "tallow-dr-msg-key-v1",
     )?;
     // Parse encrypted payload: first 12 bytes = nonce, rest = ciphertext
     let encrypted = hex_decode(&encrypted_hex)?;
@@ -3972,7 +3972,7 @@ fn crypto_double_ratchet_ratchet(args: &[Value]) -> StdlibResult {
     let shared = our_secret.diffie_hellman(&remote_public);
     // HKDF to derive new root_key and recv_chain_key
     let (new_root_key, new_recv_chain_key) =
-        dr_hkdf_derive(shared.as_bytes(), &root_key, "nixe-dr-ratchet-v1")?;
+        dr_hkdf_derive(shared.as_bytes(), &root_key, "tallow-dr-ratchet-v1")?;
     // Generate fresh DH keypair — use rand_core_06::OsRng for x25519-dalek compat
     let new_dh_secret = x25519_dalek::StaticSecret::random_from_rng(rand_core_06::OsRng);
     let new_dh_public = x25519_dalek::PublicKey::from(&new_dh_secret);
@@ -4982,7 +4982,7 @@ fn nist_config(args: &[Value]) -> StdlibResult {
             ("tls", "TLS 1.3 with X25519MLKEM768"),
         ],
         _ => vec![
-            ("level", "Standard (Nixe Default)"),
+            ("level", "Standard (Tallow Default)"),
             ("kem", "ML-KEM-768 (FIPS 203, Level 3)"),
             ("signature", "ML-DSA-65 (FIPS 204, Level 3)"),
             ("hash", "BLAKE3 (non-FIPS) or SHA-256 (FIPS)"),
@@ -9259,7 +9259,7 @@ mod tests {
 
     #[test]
     fn test_sm3_hash_algo_field() {
-        let result = sm3_hash(&[Value::String("nixe".into())]).unwrap();
+        let result = sm3_hash(&[Value::String("tallow".into())]).unwrap();
         match &result {
             Value::Struct { name, fields } => {
                 assert_eq!(name, "SM3HashResult");
@@ -9345,7 +9345,7 @@ mod tests {
     fn test_watermark_embed_and_verify() {
         // Need data longer than 64 bytes so the embed can fit
         let data: String = "A".repeat(128);
-        let wm = "owner:alice;project:nixe";
+        let wm = "owner:alice;project:tallow";
         let embedded = watermark_embed(&[
             Value::String(data),
             Value::String(wm.into()),

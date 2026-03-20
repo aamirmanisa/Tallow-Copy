@@ -17,7 +17,7 @@ provides:
   - "CheckpointStore for SQLite checkpoint persistence (save/load/count)"
   - "Auto-checkpoint at configurable step intervals (checkpoint_interval annotation)"
   - "Crash recovery: agent resumes from last checkpoint with full state restoration"
-  - "agent_health() builtin returning Value::Struct in Nixe agent code"
+  - "agent_health() builtin returning Value::Struct in Tallow agent code"
   - "agent_goal_attempt() and agent_goal_complete() builtins for goal tracking"
   - "Brain.db_connection() for external connection sharing"
 affects: [10-03-PLAN, agent-runtime-integration, agent-deployment]

@@ -983,9 +983,9 @@ impl<'a> AgentSafetyPass<'a> {
         info: &AgentFunctionInfo,
     ) {
         // Collect module-level mutable variable names (top-level `var` statements).
-        // In Nixe, top-level items are Item variants. We look for functions whose
+        // In Tallow, top-level items are Item variants. We look for functions whose
         // bodies contain top-level var declarations that could serve as shared state.
-        // Since Nixe doesn't have Item::Var, we look at the main function's top-level
+        // Since Tallow doesn't have Item::Var, we look at the main function's top-level
         // var bindings as a conservative proxy for module-level mutable state.
         let mut module_vars: Vec<String> = Vec::new();
         for item in &self.program.items {

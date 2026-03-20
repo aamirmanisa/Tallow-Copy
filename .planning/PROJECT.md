@@ -1,8 +1,8 @@
-# Nixe Programming Language
+# Tallow Programming Language
 
 ## What This Is
 
-Nixe is a privacy-first systems programming language where illegal operations don't compile and legal ones are fast by default. The compiler (Rust bootstrap) ships a working lexer, parser, type checker, interpreter, LLVM codegen, LSP, formatter, and all CLI commands. v0.2 added two major capabilities: a full browser automation module (`nixe.browser`) with CDP protocol, anti-detection, and production infrastructure; and a cognitive AI agent architecture with 5 autonomy levels, 8 compile-time safety guarantees, 4-region memory system, pluggable reasoning, emotional modeling, and production hardening (observability, crash recovery, graceful shutdown).
+Tallow is a privacy-first systems programming language where illegal operations don't compile and legal ones are fast by default. The compiler (Rust bootstrap) ships a working lexer, parser, type checker, interpreter, LLVM codegen, LSP, formatter, and all CLI commands. v0.2 added two major capabilities: a full browser automation module (`tallow.browser`) with CDP protocol, anti-detection, and production infrastructure; and a cognitive AI agent architecture with 5 autonomy levels, 8 compile-time safety guarantees, 4-region memory system, pluggable reasoning, emotional modeling, and production hardening (observability, crash recovery, graceful shutdown).
 
 ## Core Value
 
@@ -53,7 +53,7 @@ If browser automation works but leaks data, we failed. If agents are powerful bu
 
 ## Current Milestone: v0.4 Security Intelligence Platform
 
-**Goal:** Make Nixe the definitive language for security research, intelligence gathering, and privacy-preserving computation — with every operation compiler-enforced for legality and privacy.
+**Goal:** Make Tallow the definitive language for security research, intelligence gathering, and privacy-preserving computation — with every operation compiler-enforced for legality and privacy.
 
 **Target features:**
 - Binary hardening: CFI, shadow stacks, stack canaries, W^X enforcement
@@ -74,7 +74,7 @@ If browser automation works but leaks data, we failed. If agents are powerful bu
 - Mechanistic interpretability — Phase 3 (2032-2038), too speculative
 - Mobile compilation targets — Phase 3 per original roadmap
 - Browser runtime — Phase 3 per original roadmap
-- Self-hosted compiler (Nixe in Nixe) — Phase 2 per original roadmap
+- Self-hosted compiler (Tallow in Tallow) — Phase 2 per original roadmap
 - Package registry server (self-hosted) — deferred to v0.5
 - DPDK kernel bypass for IPPool — Phase 2, needs dedicated hardware testing
 - Embedded local LLM inference (llama.cpp bundled) — deferred to codegen phase (Ollama HTTP is current approach)
@@ -86,7 +86,7 @@ If browser automation works but leaks data, we failed. If agents are powerful bu
 - ~19,000-line interpreter, ~11,200-line codegen, ~1,300-line agent observability
 - LLVM 18.1.8 backend via clang, Windows 11 primary development
 - 2,945 tests passing in ~3s, 7.8MB release binary (v0.2.0)
-- 24 stdlib stub files (including browser.nx, agent.nx), VS Code extension with LSP
+- 24 stdlib stub files (including browser.tl, agent.tl), VS Code extension with LSP
 - 143 requirements delivered across 10 phases in 2 days
 - stdlib modules are API stubs only — no runtime implementations yet
 

@@ -13,7 +13,7 @@ provides:
   - Path dependency support (foo = { path = "../foo" })
   - WorkspaceRegistry for unified PubGrub resolution across members
   - HostedRegistry with publish, search, get_versions, download API
-  - CLI commands: nixe publish, nixe search
+  - CLI commands: tallow publish, tallow search
   - Workspace-aware auto-install with shared lockfile
 affects: [26-02, 26-03, package-ecosystem, monorepo-workflows]
 
@@ -42,7 +42,7 @@ key-decisions:
 
 patterns-established:
   - "WorkspaceRegistry pattern: combine local + external registries behind PackageRegistry trait"
-  - "Workspace members get symlinks in nixe_modules/ instead of cache-based linking"
+  - "Workspace members get symlinks in tallow_modules/ instead of cache-based linking"
 
 requirements-completed: [PKGX-01, PKGX-02]
 
@@ -66,7 +66,7 @@ completed: 2026-03-07
 ## Accomplishments
 - Workspace manifest parsing with [workspace] members glob patterns and path dependency support
 - HostedRegistry with full publish/search/get_versions/download API and duplicate rejection
-- CLI commands `nixe publish` and `nixe search` wired into main binary
+- CLI commands `tallow publish` and `tallow search` wired into main binary
 - Workspace-aware auto-install that resolves all members together and creates shared lockfile
 - 15 new tests across workspace (5), hosted_registry (5), and cli (5) modules
 
@@ -91,7 +91,7 @@ Each task was committed atomically:
 - Workspace-only roots (no [package] section) get synthetic "workspace-root" 0.0.0 identity for PubGrub
 - Path dependencies without explicit version use wildcard (*) constraint
 - HostedRegistry wraps LocalRegistry (no actual HTTP server), simulating the API contract
-- Workspace members are symlinked into nixe_modules/ rather than cached (they're local code)
+- Workspace members are symlinked into tallow_modules/ rather than cached (they're local code)
 - External deps separated from workspace members to avoid cache lookup on uncacheable local packages
 
 ## Deviations from Plan
@@ -128,7 +128,7 @@ None - no external service configuration required.
 
 ## Next Phase Readiness
 - Workspace and hosted registry APIs ready for integration with package ecosystem
-- `nixe publish` and `nixe search` functional from CLI
+- `tallow publish` and `tallow search` functional from CLI
 - Workspace-aware auto-install available for monorepo workflows
 
 ## Self-Check: PASSED

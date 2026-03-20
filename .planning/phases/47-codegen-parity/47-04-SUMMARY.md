@@ -23,7 +23,7 @@ tech-stack:
 
 key-files:
   created:
-    - "tests/fixtures/parity_test.nx"
+    - "tests/fixtures/parity_test.tl"
   modified:
     - "src/codegen.rs"
 
@@ -35,7 +35,7 @@ key-decisions:
 
 patterns-established:
   - "emit_stdlib_stub: generic pattern for printing [CODEGEN] module.method() not available"
-  - "Parity test pattern: same .nx file through both codegen IR check and interpreter output check"
+  - "Parity test pattern: same .tl file through both codegen IR check and interpreter output check"
 
 requirements-completed: [CGEN-07]
 
@@ -70,7 +70,7 @@ Each task was committed atomically:
 
 ## Files Created/Modified
 - `src/codegen.rs` - Added emit_stdlib_stub, 6 module emitters (crypto/http/net/db/compress/regex), comprehensive parity test, 10 tier 2 tests
-- `tests/fixtures/parity_test.nx` - Deterministic test fixture exercising all codegen features
+- `tests/fixtures/parity_test.tl` - Deterministic test fixture exercising all codegen features
 
 ## Decisions Made
 - Tier 2 modules print `[CODEGEN] module.method() not available in compiled mode` for unimplemented methods -- informative rather than silent
@@ -101,7 +101,7 @@ Each task was committed atomically:
 - **Found during:** Task 2
 - **Issue:** Used to_lower/to_upper (codegen aliases) but interpreter only recognizes lower/upper; used has_key but interpreter uses contains_key
 - **Fix:** Changed to lower()/upper()/contains_key() which both interpreter and codegen support
-- **Files modified:** tests/fixtures/parity_test.nx
+- **Files modified:** tests/fixtures/parity_test.tl
 - **Verification:** Both interpreter and codegen paths produce correct output
 
 ---

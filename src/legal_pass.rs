@@ -1,6 +1,6 @@
 //! @legal annotation validation pass.
 //!
-//! This pass enforces Nixe's core invariant:
+//! This pass enforces Tallow's core invariant:
 //! **Every function that touches the network or stores data MUST have a @legal annotation.**
 //!
 //! Validates:

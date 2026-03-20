@@ -10,8 +10,8 @@ requires:
 provides:
   - "TargetConfig struct for runtime target selection (7 targets)"
   - "CodeGen::new_with_target() and compile_with_target() APIs"
-  - "nixe build --target <triple> CLI flag"
-  - "nixe targets subcommand"
+  - "tallow build --target <triple> CLI flag"
+  - "tallow targets subcommand"
 affects: [codegen, cli, cross-compilation, wasm-support]
 
 tech-stack:
@@ -56,7 +56,7 @@ completed: 2026-03-07
 - TargetConfig struct with from_target_str() mapping 7 target aliases to LLVM triples with correct data layouts
 - Replaced all cfg!(target_os) blocks in emit_module(), compile(), build_deterministic_clang_args, and find_runtime_lib
 - CLI --target flag on build/run commands with cross-compile warning and WASM .wasm output extension
-- nixe targets subcommand listing all supported triples
+- tallow targets subcommand listing all supported triples
 - 25 tests covering all target configurations and CLI integration
 
 ## Task Commits
@@ -76,7 +76,7 @@ Each task was committed atomically:
 - TargetConfig::host() returns current platform config, preserving backward compatibility for all existing CodeGen::new() call sites
 - WASM target disables CET binary hardening (not applicable to WebAssembly)
 - WASM target checks standard wasi-sdk sysroot paths (/opt/wasi-sdk, C:/wasi-sdk)
-- Cross-compilation via `nixe run --target` prints warning since binary may not execute on host
+- Cross-compilation via `tallow run --target` prints warning since binary may not execute on host
 - Output extension is target-aware: .wasm for WASM, .exe for Windows, no extension for Linux/macOS
 
 ## Deviations from Plan

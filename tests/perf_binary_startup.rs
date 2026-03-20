@@ -21,9 +21,9 @@ fn perf_binary_size() {
 
     // Find the binary
     let binary_path = if cfg!(windows) {
-        std::path::PathBuf::from("target/release/nixe.exe")
+        std::path::PathBuf::from("target/release/tallow.exe")
     } else {
-        std::path::PathBuf::from("target/release/nixe")
+        std::path::PathBuf::from("target/release/tallow")
     };
 
     assert!(
@@ -59,9 +59,9 @@ fn perf_binary_size() {
 #[test]
 fn perf_startup_time() {
     let source = r#"
-import nixe.fs
-import nixe.json
-import nixe.time
+import tallow.fs
+import tallow.json
+import tallow.time
 
 fn main() {
     let x = 1 + 2
@@ -73,25 +73,25 @@ fn main() {
     let start = Instant::now();
 
     // Lex
-    let (tokens, lex_errors) = nixe::lexer::tokenize(source);
+    let (tokens, lex_errors) = tallow::lexer::tokenize(source);
     assert!(lex_errors.is_empty(), "Lexer errors: {:?}", lex_errors);
 
     // Parse
-    let program = nixe::parser::Parser::parse(tokens).expect("Parse failed");
+    let program = tallow::parser::Parser::parse(tokens).expect("Parse failed");
 
     // Type check
-    let checker = nixe::typeck::TypeChecker::new(&program);
+    let checker = tallow::typeck::TypeChecker::new(&program);
     let (_type_env, diagnostics) = checker.check();
     // Diagnostics may have warnings for unresolved imports -- that's fine
     // Filter for actual errors (not warnings)
     let type_errors: Vec<_> = diagnostics
         .items.iter()
-        .filter(|d| matches!(d.severity, nixe::error::Severity::Error))
+        .filter(|d| matches!(d.severity, tallow::error::Severity::Error))
         .collect();
     assert!(type_errors.is_empty(), "Type check errors: {:?}", type_errors);
 
     // Interpret
-    let mut interp = nixe::interp::Interpreter::new();
+    let mut interp = tallow::interp::Interpreter::new();
     let _result = interp.run(&program);
 
     let elapsed = start.elapsed();

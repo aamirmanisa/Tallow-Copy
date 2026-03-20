@@ -1,11 +1,11 @@
-use nixe::pkg::archive::{archive_content_hash, create_archive, extract_archive};
+use tallow::pkg::archive::{archive_content_hash, create_archive, extract_archive};
 use std::fs;
 use tempfile::TempDir;
 
 fn setup_project(dir: &std::path::Path) {
-    // Create nixe.toml
+    // Create tallow.toml
     fs::write(
-        dir.join("nixe.toml"),
+        dir.join("tallow.toml"),
         r#"[package]
 name = "test-pkg"
 version = "1.0.0"
@@ -66,7 +66,7 @@ fn test_create_and_extract_archive() {
     assert_eq!(meta.content_hash, extract_meta.content_hash);
 
     // Verify extracted contents
-    let toml_content = fs::read_to_string(extract_dir.path().join("nixe.toml")).unwrap();
+    let toml_content = fs::read_to_string(extract_dir.path().join("tallow.toml")).unwrap();
     assert!(toml_content.contains("test-pkg"));
 
     let main_content = fs::read_to_string(extract_dir.path().join("src/main.nx")).unwrap();
@@ -89,11 +89,11 @@ fn test_content_hash_deterministic() {
 fn test_create_archive_no_toml() {
     let dir = TempDir::new().unwrap();
     let output_dir = TempDir::new().unwrap();
-    // No nixe.toml — should fail
+    // No tallow.toml — should fail
     let result = create_archive(dir.path(), output_dir.path());
     assert!(result.is_err());
     let err = result.unwrap_err().to_string();
-    assert!(err.contains("nixe.toml not found"));
+    assert!(err.contains("tallow.toml not found"));
 }
 
 #[test]

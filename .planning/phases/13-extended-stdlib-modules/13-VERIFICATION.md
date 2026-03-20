@@ -113,19 +113,19 @@ score: 24/24 must-haves verified
 
 ### 1. HTTP Client Real Request
 
-**Test:** Run `nixe run` with a script calling `http.get("https://example.com")` and print the response status and body length.
+**Test:** Run `tallow run` with a script calling `http.get("https://example.com")` and print the response status and body length.
 **Expected:** Status 200, non-empty body containing "Example Domain".
 **Why human:** Requires network access; test suite marks these as `#[ignore]`.
 
 ### 2. HTTP Server Accept/Respond Cycle
 
-**Test:** Run a Nixe script that calls `http.listen(8080)`, then use curl to send a GET request and verify the response.
+**Test:** Run a Tallow script that calls `http.listen(8080)`, then use curl to send a GET request and verify the response.
 **Expected:** Server accepts connection, responds with status 200 and body text.
 **Why human:** Requires running two processes simultaneously (server + client).
 
 ### 3. Process Spawn with Real Background Process
 
-**Test:** Run a Nixe script that spawns a background process (e.g., `process.spawn("ping", "localhost")`) then calls `.kill()`.
+**Test:** Run a Tallow script that spawns a background process (e.g., `process.spawn("ping", "localhost")`) then calls `.kill()`.
 **Expected:** Process starts, PID is nonzero, kill succeeds.
 **Why human:** Verifying real OS process lifecycle behavior.
 

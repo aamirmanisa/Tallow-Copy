@@ -6,9 +6,9 @@
 
 ## Summary
 
-Phase 38 adds digital forensics primitives to Nixe: STIX 2.1 first-class types with compile-time schema validation, MITRE ATT&CK technique taxonomy as enum types, an `EvidenceChain<T>` type that produces cryptographically linked records, forensic artifact parsers for EVTX/MFT/Prefetch/PCAP formats, and timeline construction from multiple evidence sources.
+Phase 38 adds digital forensics primitives to Tallow: STIX 2.1 first-class types with compile-time schema validation, MITRE ATT&CK technique taxonomy as enum types, an `EvidenceChain<T>` type that produces cryptographically linked records, forensic artifact parsers for EVTX/MFT/Prefetch/PCAP formats, and timeline construction from multiple evidence sources.
 
-The project already has significant infrastructure to build upon. The `merkle_audit.rs` module provides BLAKE3 hash-chained append-only audit logs with Merkle inclusion proofs -- this is the foundation for `EvidenceChain<T>`. The `osint.rs` module already implements STIX 2.1 export from `IntelGraph` entities with proper `type--uuid` ID formatting and Admiralty-to-STIX confidence mapping. The new STIX types extend this by making the 18 SDO types first-class Nixe structs instead of just export format.
+The project already has significant infrastructure to build upon. The `merkle_audit.rs` module provides BLAKE3 hash-chained append-only audit logs with Merkle inclusion proofs -- this is the foundation for `EvidenceChain<T>`. The `osint.rs` module already implements STIX 2.1 export from `IntelGraph` entities with proper `type--uuid` ID formatting and Admiralty-to-STIX confidence mapping. The new STIX types extend this by making the 18 SDO types first-class Tallow structs instead of just export format.
 
 **Primary recommendation:** Implement STIX 2.1 types as Value::Struct with compile-time field validation, MITRE ATT&CK as a static enum with 14 tactics and 216 technique entries, EvidenceChain using the existing merkle_audit.rs BLAKE3 hash chain pattern, and forensic parsers as simulated struct-based format decoders (matching the established simulation pattern used throughout Phases 28-30).
 
@@ -116,7 +116,7 @@ fn evidence_chain_add(chain: Value, evidence: Value, handler: Value) -> StdlibRe
 
 ### Pattern 3: STIX 2.1 Type System as Value::Struct with Validation
 
-**What:** Each STIX 2.1 SDO type maps to a Nixe struct with required/optional fields validated at construction.
+**What:** Each STIX 2.1 SDO type maps to a Tallow struct with required/optional fields validated at construction.
 **When to use:** StixObject.indicator(), StixObject.malware(), etc.
 **Example:**
 ```rust

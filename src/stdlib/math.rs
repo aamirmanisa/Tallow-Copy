@@ -1,4 +1,4 @@
-//! Standard library: `nixe.math` -- Math utilities.
+//! Standard library: `tallow.math` -- Math utilities.
 
 use super::StdlibResult;
 use crate::interp::Value;
@@ -12,7 +12,7 @@ fn extract_number(fn_name: &str, args: &[Value]) -> Result<f64, String> {
     }
 }
 
-/// Dispatch a `nixe.math.*` function call.
+/// Dispatch a `tallow.math.*` function call.
 ///
 /// Functions already implemented inline in interp.rs (sin, cos, sqrt, pow, abs,
 /// floor, ceil, min, max, log, pi, e) return None to fall through. Only newly
@@ -55,7 +55,7 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
     }
 }
 
-/// Dispatch a method call on a `nixe.math` object.
+/// Dispatch a method call on a `tallow.math` object.
 pub fn dispatch_method(_object: &Value, _method: &str, _args: Vec<Value>) -> Option<StdlibResult> {
     None
 }

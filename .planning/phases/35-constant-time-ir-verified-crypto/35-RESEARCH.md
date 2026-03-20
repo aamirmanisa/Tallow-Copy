@@ -6,7 +6,7 @@
 
 ## Summary
 
-Phase 35 extends Nixe's existing constant-time compiler pass (`consttime_pass.rs`, E1200-E1203/W1200) with three new capabilities: (1) LLVM IR-level branch elimination for secret-dependent operations using `select` instructions instead of `br` (analogous to LLVM's new `llvm.ct.select` intrinsic), (2) compile-time detection of KyberSlash-class division/modulo operations on secret values, and (3) HACL\* FFI bindings providing formally verified implementations of core crypto primitives.
+Phase 35 extends Tallow's existing constant-time compiler pass (`consttime_pass.rs`, E1200-E1203/W1200) with three new capabilities: (1) LLVM IR-level branch elimination for secret-dependent operations using `select` instructions instead of `br` (analogous to LLVM's new `llvm.ct.select` intrinsic), (2) compile-time detection of KyberSlash-class division/modulo operations on secret values, and (3) HACL\* FFI bindings providing formally verified implementations of core crypto primitives.
 
 The existing `ConstTimePass` already performs AST-level taint tracking and rejects secret-dependent branches, matches, loops, and memory accesses. Phase 35 goes deeper: it transforms the codegen output to eliminate branches on secret types, adds division/modulo detection to the AST pass, and provides a verified crypto backend via HACL\* C FFI.
 
@@ -50,7 +50,7 @@ The existing `ConstTimePass` already performs AST-level taint tracking and rejec
 **Installation:**
 ```bash
 cargo add hacl subtle
-# Or for simulated approach (Nixe pattern):
+# Or for simulated approach (Tallow pattern):
 # Integrate HACL* dispatch in interpreter, FFI stubs in codegen
 ```
 
@@ -108,9 +108,9 @@ ExprKind::Binary { op, left, right } => {
 }
 ```
 
-### Pattern 3: HACL\* Simulated FFI (Nixe Pattern)
+### Pattern 3: HACL\* Simulated FFI (Tallow Pattern)
 **What:** Following Phase 29's established pattern, add `crypto.hacl_*` sentinels in the interpreter that dispatch to real HACL\* Rust bindings where available, simulated (BLAKE3-based) where not.
-**When to use:** For all HACL\*-verified algorithm access from Nixe programs.
+**When to use:** For all HACL\*-verified algorithm access from Tallow programs.
 **Example:**
 ```rust
 // In stdlib/crypto.rs dispatch:
@@ -175,7 +175,7 @@ ExprKind::Binary { op, left, right } => {
 ### Pitfall 5: HACL\* C Code Build Complexity
 **What goes wrong:** HACL\* requires compiling F\*-generated C code with specific flags and platform detection for SIMD paths (AVX2, NEON).
 **Why it happens:** HACL\* is cross-compiled from F\* to C with multiple target-specific variants.
-**How to avoid:** Use the `hacl` crate which handles build.rs complexity. Alternatively, for Nixe's simulated pattern, implement the HACL\* API shape with real crates (existing aes-gcm, chacha20poly1305, ed25519-dalek, etc.) for actual crypto, reserving HACL\* FFI for a future "verified mode."
+**How to avoid:** Use the `hacl` crate which handles build.rs complexity. Alternatively, for Tallow's simulated pattern, implement the HACL\* API shape with real crates (existing aes-gcm, chacha20poly1305, ed25519-dalek, etc.) for actual crypto, reserving HACL\* FFI for a future "verified mode."
 **Warning signs:** Build failures on Windows due to missing HACL\* C dependencies.
 
 ## Code Examples
@@ -337,7 +337,7 @@ fn good_reduction(key: SecretKey) -> i32 {
 ## Sources
 
 ### Primary (HIGH confidence)
-- `src/consttime_pass.rs` — existing Nixe CT pass implementation (409 lines, 10 tests, E1200-E1203/W1200)
+- `src/consttime_pass.rs` — existing Tallow CT pass implementation (409 lines, 10 tests, E1200-E1203/W1200)
 - `src/codegen.rs` — existing LLVM IR emitter (18K+ lines, already uses `select i1` extensively)
 - Trail of Bits blog: LLVM constant-time support (llvm.ct.select intrinsic, LLVM 22)
 - LLVM RFC: Constant-Time Coding Support (discourse.llvm.org)

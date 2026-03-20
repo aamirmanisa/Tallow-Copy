@@ -11,7 +11,7 @@ requires:
     provides: "Brain struct, four memory regions, BrainHandle wrapper, SQLite schemas"
 provides:
   - "Value::Brain variant in interpreter Value enum"
-  - "Brain construction from Nixe struct literal syntax"
+  - "Brain construction from Tallow struct literal syntax"
   - "Field access for brain.working/.episodic/.semantic/.procedural returning region proxies"
   - "Full memory method dispatch: store/recall/query/search/related/record/count per region"
   - "Memory consolidation algorithm transferring qualifying items from working to long-term"
@@ -48,7 +48,7 @@ completed: 2026-03-04
 
 # Phase 7 Plan 02: Brain Interpreter Integration Summary
 
-**Value::Brain variant with full method dispatch for 4 memory regions, consolidation algorithm, and 8 integration tests verifying end-to-end memory operations from Nixe code**
+**Value::Brain variant with full method dispatch for 4 memory regions, consolidation algorithm, and 8 integration tests verifying end-to-end memory operations from Tallow code**
 
 ## Performance
 
@@ -60,7 +60,7 @@ completed: 2026-03-04
 
 ## Accomplishments
 - Value::Brain variant integrated into interpreter with display, type_name, is_truthy
-- Brain construction from Nixe struct literal: `Brain { working_capacity: 10, persistence: ":memory:" }`
+- Brain construction from Tallow struct literal: `Brain { working_capacity: 10, persistence: ":memory:" }`
 - Field access (brain.working/.episodic/.semantic/.procedural) returns region proxy structs with __brain handle
 - 23 memory methods dispatched across 4 regions plus 5 direct Brain methods
 - Consolidation algorithm transfers qualifying working memory items to episodic/semantic/procedural based on access_count and importance thresholds
@@ -106,13 +106,13 @@ Each task was committed atomically:
 
 ## Issues Encountered
 - Pre-existing stack overflow in debug builds for deeply recursive tests (fibonacci_recursive, recursive_fib_ten, recursive_fact_ten, nested_function_recursion) — not caused by this plan, logged to deferred items
-- Nixe string interpolation (`{}`) conflicts with test data containing literal braces — fixed by using brace-free test data
+- Tallow string interpolation (`{}`) conflicts with test data containing literal braces — fixed by using brace-free test data
 
 ## User Setup Required
 None - no external service configuration required.
 
 ## Next Phase Readiness
-- All memory operations callable from Nixe code via Brain struct
+- All memory operations callable from Tallow code via Brain struct
 - Consolidation working — ready for agent idle-period consolidation triggers (Phase 7 Plan 03)
 - ReasoningStep struct ready for reasoning engine integration (Plan 07-03)
 - Memory dispatch pattern established for future extensions

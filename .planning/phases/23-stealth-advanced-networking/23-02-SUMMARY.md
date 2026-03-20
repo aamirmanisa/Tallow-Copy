@@ -26,7 +26,7 @@ key-files:
     - src/main.rs
     - src/stdlib/net.rs
     - src/stdlib/mod.rs
-    - stdlib/net.nx
+    - stdlib/net.tl
 
 key-decisions:
   - "E10xx error code range for identity pass (E1000=invalid format, E1001=empty trust domain, E1002=missing path)"
@@ -77,7 +77,7 @@ Each task was committed atomically:
 - `src/main.rs` - Wired IdentityPass into check/build/run pipeline (Phase 12)
 - `src/stdlib/net.rs` - SPIFFE_IDENTITY thread-local, GrpcServer/GrpcClient implementations with registries
 - `src/stdlib/mod.rs` - GrpcServer/GrpcClient dispatch_method routing
-- `stdlib/net.nx` - API stubs for @identity, GrpcServer, GrpcClient, GrpcResponse
+- `stdlib/net.tl` - API stubs for @identity, GrpcServer, GrpcClient, GrpcResponse
 
 ## Decisions Made
 - E10xx error code range allocated for identity pass (E1000=invalid SPIFFE format, E1001=empty trust domain, E1002=missing path)

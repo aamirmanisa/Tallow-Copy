@@ -8,7 +8,7 @@ re_verification: false
 
 # Phase 18: Binary Hardening Verification Report
 
-**Phase Goal:** Compiled Nixe binaries resist exploitation through hardware and compiler-enforced memory safety mechanisms
+**Phase Goal:** Compiled Tallow binaries resist exploitation through hardware and compiler-enforced memory safety mechanisms
 **Verified:** 2026-03-06T09:00:00Z
 **Status:** passed
 **Re-verification:** No -- initial verification
@@ -83,7 +83,7 @@ None. All hardening properties are verifiable programmatically through IR text a
 
 ### Gaps Summary
 
-No gaps found. All four HARDEN requirements are satisfied. The implementation correctly chose Intel CET over LLVM type-based CFI based on thorough research showing type-based CFI requires LTO (incompatible with Nixe's text IR emitter). All hardening is unconditional -- every compiled Nixe binary receives stack canaries, CET flags, and W^X enforcement.
+No gaps found. All four HARDEN requirements are satisfied. The implementation correctly chose Intel CET over LLVM type-based CFI based on thorough research showing type-based CFI requires LTO (incompatible with Tallow's text IR emitter). All hardening is unconditional -- every compiled Tallow binary receives stack canaries, CET flags, and W^X enforcement.
 
 ---
 

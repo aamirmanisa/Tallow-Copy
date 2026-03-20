@@ -1,6 +1,6 @@
-use nixe::pkg::cache::GlobalCache;
-use nixe::pkg::archive::create_archive;
-use nixe::pkg::lockfile::{Lockfile, LockedPackage, LOCKFILE_VERSION};
+use tallow::pkg::cache::GlobalCache;
+use tallow::pkg::archive::create_archive;
+use tallow::pkg::lockfile::{Lockfile, LockedPackage, LOCKFILE_VERSION};
 use semver::Version;
 use std::collections::BTreeMap;
 use std::fs;
@@ -8,7 +8,7 @@ use tempfile::TempDir;
 
 fn setup_package_dir(dir: &std::path::Path, name: &str, version: &str) {
     fs::write(
-        dir.join("nixe.toml"),
+        dir.join("tallow.toml"),
         format!(
             r#"[package]
 name = "{name}"
@@ -44,7 +44,7 @@ fn test_store_creates_dir_by_content_hash() {
     assert!(parent.ends_with("ab")); // 2-char prefix shard
 
     // Verify contents were copied
-    assert!(cached_path.join("nixe.toml").exists());
+    assert!(cached_path.join("tallow.toml").exists());
     assert!(cached_path.join("src").join("main.nx").exists());
 }
 
@@ -66,7 +66,7 @@ fn test_store_is_idempotent() {
 }
 
 #[test]
-fn test_link_to_project_creates_nixe_modules() {
+fn test_link_to_project_creates_tallow_modules() {
     let cache_root = TempDir::new().unwrap();
     let cache = GlobalCache::new(cache_root.path().to_path_buf());
     let project_dir = TempDir::new().unwrap();
@@ -79,11 +79,11 @@ fn test_link_to_project_creates_nixe_modules() {
 
     cache.link_to_project(hash, "linkpkg", project_dir.path()).unwrap();
 
-    let linked = project_dir.path().join("nixe_modules").join("linkpkg");
-    assert!(linked.exists(), "nixe_modules/linkpkg should exist");
+    let linked = project_dir.path().join("tallow_modules").join("linkpkg");
+    assert!(linked.exists(), "tallow_modules/linkpkg should exist");
 
     // Verify linked contents are accessible
-    let toml = fs::read_to_string(linked.join("nixe.toml")).unwrap();
+    let toml = fs::read_to_string(linked.join("tallow.toml")).unwrap();
     assert!(toml.contains("linkpkg"));
 }
 
@@ -127,8 +127,8 @@ fn test_link_all_from_lockfile() {
     cache.link_all(&lockfile, project_dir.path()).unwrap();
 
     // Both should be linked
-    assert!(project_dir.path().join("nixe_modules").join("pkg-a").exists());
-    assert!(project_dir.path().join("nixe_modules").join("pkg-b").exists());
+    assert!(project_dir.path().join("tallow_modules").join("pkg-a").exists());
+    assert!(project_dir.path().join("tallow_modules").join("pkg-b").exists());
 }
 
 #[test]
@@ -137,7 +137,7 @@ fn test_cache_default_location() {
     let cache = GlobalCache::default_location();
     let path = cache.cache_path("deadbeef00112233deadbeef00112233deadbeef00112233deadbeef00112233");
     let path_str = path.to_string_lossy();
-    assert!(path_str.contains("nixe"));
+    assert!(path_str.contains("tallow"));
     assert!(path_str.contains("cache"));
     assert!(path_str.contains("packages"));
     assert!(path_str.contains("de")); // 2-char prefix shard
@@ -166,5 +166,5 @@ fn test_store_from_archive() {
     assert!(cache.is_cached(&meta.content_hash));
 
     // Verify contents
-    assert!(cached_path.join("nixe.toml").exists());
+    assert!(cached_path.join("tallow.toml").exists());
 }

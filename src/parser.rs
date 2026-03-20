@@ -2347,7 +2347,7 @@ mod tests {
 
     #[test]
     fn hello_nx() {
-        let source = include_str!("../tests/fixtures/hello.nx");
+        let source = include_str!("../tests/fixtures/hello.tl");
         let program = parse(source);
         assert_eq!(program.items.len(), 1);
 
@@ -2377,7 +2377,7 @@ mod tests {
         let ExprKind::StringLit(ref s) = args[0].value.kind else {
             panic!("expected string");
         };
-        assert_eq!(s, "hello from nixe");
+        assert_eq!(s, "hello from tallow");
     }
 
     #[test]
@@ -2606,11 +2606,11 @@ mod tests {
 
     #[test]
     fn import_decl() {
-        let program = parse("import nixe.http");
+        let program = parse("import tallow.http");
         let Item::Import(ref i) = program.items[0] else {
             panic!();
         };
-        assert_eq!(i.path, vec!["nixe", "http"]);
+        assert_eq!(i.path, vec!["tallow", "http"]);
     }
 
     #[test]
@@ -2879,10 +2879,10 @@ mod tests {
 
     #[test]
     fn parse_import() {
-        let program = parse("import nixe.http");
+        let program = parse("import tallow.http");
         assert!(matches!(program.items[0], Item::Import(_)));
         let Item::Import(ref i) = program.items[0] else { panic!() };
-        assert_eq!(i.path, vec!["nixe", "http"]);
+        assert_eq!(i.path, vec!["tallow", "http"]);
     }
 
     #[test]
@@ -3269,7 +3269,7 @@ mod tests {
 
     #[test]
     fn parse_import_statement() {
-        let program = parse("import nixe.http");
+        let program = parse("import tallow.http");
         assert!(matches!(&program.items[0], Item::Import(_)));
     }
 
@@ -3513,22 +3513,22 @@ mod tests {
     // 7. Import with a three-segment dotted path
     #[test]
     fn parse_import_three_segment_path() {
-        let program = parse("import nixe.crypto.pqc");
+        let program = parse("import tallow.crypto.pqc");
         let Item::Import(ref i) = program.items[0] else { panic!("expected import") };
-        assert_eq!(i.path, vec!["nixe", "crypto", "pqc"]);
+        assert_eq!(i.path, vec!["tallow", "crypto", "pqc"]);
     }
 
     // 8. Multiple imports parsed in order
     #[test]
     fn parse_multiple_imports() {
-        let program = parse("import nixe.http\nimport nixe.crypto\nimport nixe.log");
+        let program = parse("import tallow.http\nimport tallow.crypto\nimport tallow.log");
         assert_eq!(program.items.len(), 3);
         let Item::Import(ref a) = program.items[0] else { panic!() };
         let Item::Import(ref b) = program.items[1] else { panic!() };
         let Item::Import(ref c) = program.items[2] else { panic!() };
-        assert_eq!(a.path, vec!["nixe", "http"]);
-        assert_eq!(b.path, vec!["nixe", "crypto"]);
-        assert_eq!(c.path, vec!["nixe", "log"]);
+        assert_eq!(a.path, vec!["tallow", "http"]);
+        assert_eq!(b.path, vec!["tallow", "crypto"]);
+        assert_eq!(c.path, vec!["tallow", "log"]);
     }
 
     // 9. @legal annotation with all common fields
@@ -4365,7 +4365,7 @@ mod tests {
 
     #[test]
     fn parse_three_import_statements() {
-        let program = parse("import nixe.http\nimport nixe.json\nimport nixe.crypto");
+        let program = parse("import tallow.http\nimport tallow.json\nimport tallow.crypto");
         assert_eq!(program.items.len(), 3);
     }
 
@@ -4558,7 +4558,7 @@ mod tests {
 
     #[test]
     fn parse_three_imports() {
-        let program = parse("import nixe.http\nimport nixe.crypto\nimport nixe.json");
+        let program = parse("import tallow.http\nimport tallow.crypto\nimport tallow.json");
         assert_eq!(program.items.len(), 3);
         assert!(matches!(program.items[0], Item::Import(_)));
     }

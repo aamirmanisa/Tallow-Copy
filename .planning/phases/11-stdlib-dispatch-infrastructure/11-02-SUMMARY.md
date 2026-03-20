@@ -129,7 +129,7 @@ Each task was committed atomically:
 
 **3. [Rule 1 - Bug] Fixed JSON parse test backslash escaping**
 - **Found during:** Task 2
-- **Issue:** Test used `\"` (Rust backslash escape) inside Nixe source string, but Nixe lexer doesn't support backslash-escaped characters in string literals.
+- **Issue:** Test used `\"` (Rust backslash escape) inside Tallow source string, but Tallow lexer doesn't support backslash-escaped characters in string literals.
 - **Fix:** Changed test to build JSON from map literal (`.to_json()`) then parse it back, matching existing test patterns.
 - **Files modified:** tests/stdlib_dispatch.rs
 - **Verification:** Test passes

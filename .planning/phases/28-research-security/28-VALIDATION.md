@@ -64,8 +64,8 @@ created: 2026-03-07
 
 | Behavior | Requirement | Why Manual | Test Instructions |
 |----------|-------------|------------|-------------------|
-| ZK proof generation produces verifiable output | ADVSEC-01 | Requires interpreter execution of ZK-annotated function | `nixe run tests/fixtures/zk_test.nx` |
-| MeshNode gossip propagation | NET-13 | Requires multi-node simulation | `nixe run tests/fixtures/mesh_test.nx` |
+| ZK proof generation produces verifiable output | ADVSEC-01 | Requires interpreter execution of ZK-annotated function | `tallow run tests/fixtures/zk_test.tl` |
+| MeshNode gossip propagation | NET-13 | Requires multi-node simulation | `tallow run tests/fixtures/mesh_test.tl` |
 
 ---
 

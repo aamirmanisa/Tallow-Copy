@@ -1,4 +1,4 @@
-# Requirements: Nixe v0.4 -- Security Intelligence Platform
+# Requirements: Tallow v0.4 -- Security Intelligence Platform
 
 **Defined:** 2026-03-05
 **Core Value:** Privacy, legal compliance, and AI safety enforced at compile time -- not bolted on after.
@@ -13,8 +13,8 @@ Requirements for v0.4 release. 325 features across 37 domains. Each maps to road
 - [x] **HARDEN-02**: Shadow stack support via LLVM `-fsanitize=shadow-call-stack` or Intel CET for backward-edge CFI (return address protection)
 - [x] **HARDEN-03**: Stack canaries enabled via `-fstack-protector-strong` LLVM attribute on all functions
 - [x] **HARDEN-04**: W^X enforcement -- emitted code never marks memory pages as both writable and executable
-- [x] **HARDEN-05**: `nixe sbom` generates CycloneDX or SPDX bill of materials listing all Rust crate dependencies and Nixe package dependencies
-- [x] **HARDEN-06**: Reproducible builds -- same source + same nixe version produces byte-identical binary output
+- [x] **HARDEN-05**: `tallow sbom` generates CycloneDX or SPDX bill of materials listing all Rust crate dependencies and Tallow package dependencies
+- [x] **HARDEN-06**: Reproducible builds -- same source + same tallow version produces byte-identical binary output
 - [x] **HARDEN-07**: Package signatures via Sigstore/cosign with SLSA provenance attestation on published packages
 
 ### Supply Chain & Audit (AUDIT)
@@ -27,11 +27,11 @@ Requirements for v0.4 release. 325 features across 37 domains. Each maps to road
 
 - [x] **SECPASS-01**: Constant-time compiler pass verifies cryptographic code has no secret-dependent branches or memory access patterns
 - [x] **SECPASS-02**: Contract programming -- `@requires` / `@ensures` / `@invariant` pre/post conditions checked at compile time
-- [x] **SECPASS-03**: Property-based testing -- `@property fn(x: i32) { assert(...) }` integrated into `nixe test`
+- [x] **SECPASS-03**: Property-based testing -- `@property fn(x: i32) { assert(...) }` integrated into `tallow test`
 
 ### Advanced Security (ADVSEC)
 
-- [x] **ADVSEC-01**: Zero-knowledge proof circuit compilation from annotated Nixe functions (ZK-SNARK/STARK)
+- [x] **ADVSEC-01**: Zero-knowledge proof circuit compilation from annotated Tallow functions (ZK-SNARK/STARK)
 - [x] **ADVSEC-02**: `@enclave` annotation for SGX/TDX trusted execution environment awareness
 - [x] **ADVSEC-03**: ARM MTE (Memory Tagging Extension) integration for hardware use-after-free detection
 - [x] **ADVSEC-04**: CHERI capability hardware pointer support for spatial/temporal memory safety
@@ -50,7 +50,7 @@ Requirements for v0.4 release. 325 features across 37 domains. Each maps to road
 - [x] **PRIVX-02**: `@erasable` type qualifier -- compiler tracks all copies, `purge(user_id)` guarantees deletion across all storage
 - [x] **PRIVX-03**: k-anonymity primitives -- `data.anonymize(k: 5)` generalizes/suppresses until k-anonymous
 - [x] **PRIVX-04**: Synthetic data generation -- `Dataset.synthesize(schema, n: 1000)` produces statistically similar data with zero PII
-- [x] **PRIVX-05**: `nixe pia` auto-generates Privacy Impact Assessment from code analysis
+- [x] **PRIVX-05**: `tallow pia` auto-generates Privacy Impact Assessment from code analysis
 - [x] **PRIVX-06**: `@ai_risk_level(.high)` annotation for EU AI Act system classification and compliance
 - [x] **PRIVX-07**: Homomorphic encryption -- `encrypted<T>` type for computation on ciphertext without decryption
 - [x] **PRIVX-08**: Secure multi-party computation -- `@mpc` annotation for secret sharing across N parties
@@ -90,10 +90,10 @@ Requirements for v0.4 release. 325 features across 37 domains. Each maps to road
 ### Package Manager Extended (PKGX)
 
 - [x] **PKGX-01**: Workspace support with shared lockfile and inter-package dependencies in monorepo layout
-- [x] **PKGX-02**: Hosted package registry server (`pkg.nixe-lang.org`) with package publishing, search, and download
+- [x] **PKGX-02**: Hosted package registry server (`pkg.tallow-lang.org`) with package publishing, search, and download
 - [x] **PKGX-03**: `@legal` propagation through transitive dependency tree -- legal basis requirements compose across packages
 - [x] **PKGX-04**: Package interface files (`.nxi`) for cross-package type checking without source code
-- [x] **PKGX-05**: Script runner with inline dependency declarations (`nixe run --script`)
+- [x] **PKGX-05**: Script runner with inline dependency declarations (`tallow run --script`)
 
 ### Stdlib Extended (STDX)
 
@@ -105,14 +105,14 @@ Requirements for v0.4 release. 325 features across 37 domains. Each maps to road
 
 ### Language Evolution (LANG)
 
-- [x] **LANG-01**: Self-hosting -- Nixe compiler written in Nixe (bootstrap from Rust compiler)
-- [x] **LANG-02**: Cross-compilation -- `nixe build --target arm64-linux` from any host platform
-- [x] **LANG-03**: WebAssembly target -- `nixe build --target wasm` for browser and WASI environments
+- [x] **LANG-01**: Self-hosting -- Tallow compiler written in Tallow (bootstrap from Rust compiler)
+- [x] **LANG-02**: Cross-compilation -- `tallow build --target arm64-linux` from any host platform
+- [x] **LANG-03**: WebAssembly target -- `tallow build --target wasm` for browser and WASI environments
 - [x] **LANG-04**: macOS support -- native ARM64 (Apple Silicon) and x86-64 binary generation
 - [x] **LANG-05**: Async runtime -- `async/await` with io_uring (Linux) or IOCP (Windows) backend
 - [x] **LANG-06**: Generics in codegen -- LLVM monomorphization for generic function/struct compilation
 - [x] **LANG-07**: Trait system -- interfaces/protocols for polymorphism with compile-time dispatch
-- [x] **LANG-08**: Testing framework -- `nixe test` runs `.nx` test files with assertions, setup/teardown, and coverage
+- [x] **LANG-08**: Testing framework -- `tallow test` runs `.tl` test files with assertions, setup/teardown, and coverage
 
 ### Post-Quantum Cryptography Extended (PQC)
 
@@ -252,7 +252,7 @@ Requirements for v0.4 release. 325 features across 37 domains. Each maps to road
 - [ ] **SAST-06**: `CmdInjection.check(command)` -- compile-time command injection detection; `Source<String>` cannot reach `process.exec()`
 - [ ] **SAST-07**: `PathTraversal.check(path)` -- compile-time path traversal detection; `Source<String>` cannot be used as filesystem path
 - [ ] **SAST-08**: `DeserializationCheck.validate(input)` -- unsafe deserialization detection; untrusted bytes require schema validation
-- [ ] **SAST-09**: `nixe sast` CLI command -- full SAST suite with SARIF output for CI/CD integration
+- [ ] **SAST-09**: `tallow sast` CLI command -- full SAST suite with SARIF output for CI/CD integration
 - [ ] **SAST-10**: `@trusted_boundary` annotation marks taint analysis reset points with security contract documentation
 - [ ] **SAST-11**: `SecretDetector.scan(source)` -- compile-time hardcoded secret detection via pattern matching and entropy analysis
 - [ ] **SAST-12**: `DependencyAudit.check(lockfile)` -- transitive dependency vulnerability scanning against CVE/NVD with exploitability scoring
@@ -302,7 +302,7 @@ Requirements for v0.4 release. 325 features across 37 domains. Each maps to road
 
 - [ ] **APISEC-01**: `ApiSchema.validate(spec)` -- OpenAPI/GraphQL security validation (auth, rate limits, input validation)
 - [ ] **APISEC-02**: `RateLimit.enforce(endpoint, policy)` -- typed rate limiting (fixed/sliding/token bucket) per-client and per-endpoint
-- [ ] **APISEC-03**: `InputValidator.schema(type)` -- compile-time input validation schema from Nixe structs
+- [ ] **APISEC-03**: `InputValidator.schema(type)` -- compile-time input validation schema from Tallow structs
 - [ ] **APISEC-04**: `AuthzPolicy.enforce(endpoint, rules)` -- RBAC/ABAC/ReBAC authorization with policy caching
 - [ ] **APISEC-05**: `ApiFuzzer.test(spec, endpoint)` -- schema-aware API fuzzing with BOLA/IDOR detection
 - [ ] **APISEC-06**: `GraphqlGuard.check(query, policy)` -- GraphQL depth/complexity limiting and field-level authz
@@ -461,7 +461,7 @@ None -- all features included in v0.4.
 | Mobile compilation (iOS/Android) | Phase 3 per original roadmap |
 | Formal verification (Lean 4) | Phase 2 (2028-2032), research-phase item |
 | Mechanistic interpretability | Phase 3 (2032-2038), too speculative |
-| Browser runtime (Nixe in browser) | Phase 3 per original roadmap |
+| Browser runtime (Tallow in browser) | Phase 3 per original roadmap |
 | DPDK kernel bypass | Needs dedicated hardware testing, deferred |
 | Embedded LLM inference (llama.cpp) | Ollama HTTP is current approach |
 
@@ -475,7 +475,7 @@ Close the interpreter-codegen gap from 32% to 90%+.
 | CGEN-02 | String method codegen | MUST | 30+ string methods (split, contains, trim, replace, starts_with, ends_with, to_upper, to_lower, substring, etc.) work in compiled binaries via C stdlib FFI |
 | CGEN-03 | Array/Map collection method codegen | MUST | 40+ array methods (map, filter, fold, each, sort, zip, flatten, etc.) and 15+ map methods compile via closure dispatch or inline expansion |
 | CGEN-04 | Enum data variants + range types | MUST | Enums with data fields compile to tagged unions; Range types compile to {start, end, step} structs with iteration support |
-| CGEN-05 | Import system in codegen | MUST | DONE -- `import module` resolves .nx files, merges ASTs into single compilation unit; multi-file programs produce single binary |
+| CGEN-05 | Import system in codegen | MUST | DONE -- `import module` resolves .tl files, merges ASTs into single compilation unit; multi-file programs produce single binary |
 | CGEN-06 | Stdlib codegen tier 1 (regex, process, rand, log, url, compress) | MUST | DONE (4/6) -- rand, log, process, url compile via C FFI; regex and compress deferred to tier 2 |
 | CGEN-07 | Stdlib codegen tier 2 (crypto, http, net, db) | SHOULD | 4 complex stdlib modules compile via FFI; PQC crypto, HTTP client, TCP/UDP sockets, SQLite queries work in compiled binaries |
 | CGEN-08 | Result/Option method codegen | MUST | Result methods (map, unwrap_or, and_then, is_ok/is_err) and Option methods compile; ? operator chain works in compiled code |

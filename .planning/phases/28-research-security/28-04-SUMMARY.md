@@ -83,7 +83,7 @@ Each task was committed atomically:
 
 **2. [Rule 3 - Blocking] MeshNode module namespace sentinel missing**
 - **Found during:** Task 2 (integration tests)
-- **Issue:** MeshNode.new() in Nixe code resulted in UndefinedVar("MeshNode") -- interpreter didn't recognize MeshNode as a module namespace
+- **Issue:** MeshNode.new() in Tallow code resulted in UndefinedVar("MeshNode") -- interpreter didn't recognize MeshNode as a module namespace
 - **Fix:** Added "MeshNode" => Ok(Value::String("__module_MeshNode__".to_string())) in interpreter's Ident handler
 - **Files modified:** src/interp.rs
 - **Verification:** All 4 integration tests pass
@@ -101,7 +101,7 @@ None beyond the auto-fixed deviations.
 None - no external service configuration required.
 
 ## Next Phase Readiness
-- MeshNode available for use in Nixe programs via interpreter
+- MeshNode available for use in Tallow programs via interpreter
 - PeerInfo struct provides peer discovery results
 - reset_all() available for test isolation in future tests
 

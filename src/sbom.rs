@@ -1,9 +1,9 @@
-//! SBOM (Software Bill of Materials) generation for Nixe.
+//! SBOM (Software Bill of Materials) generation for Tallow.
 //!
-//! Generates CycloneDX 1.6 JSON SBOMs from Cargo.lock and nixe.lock files.
+//! Generates CycloneDX 1.6 JSON SBOMs from Cargo.lock and tallow.lock files.
 //! Also generates SPDX 2.3 JSON for CRA compliance and CycloneDX with
 //! vulnerability cross-references and VEX status.
-//! Used by the `nixe sbom` and `nixe audit --cra` CLI commands.
+//! Used by the `tallow sbom` and `tallow audit --cra` CLI commands.
 
 use serde_json::{json, Value};
 
@@ -16,7 +16,7 @@ pub struct SbomComponent {
     pub version: String,
     /// Package URL (PURL) — e.g. `pkg:cargo/serde@1.0.210`
     pub purl: String,
-    /// SHA-256 hash (from Cargo.lock checksum or nixe.lock integrity)
+    /// SHA-256 hash (from Cargo.lock checksum or tallow.lock integrity)
     pub hash_sha256: String,
     /// Component type: "library" for dependencies, "application" for root
     pub component_type: String,
@@ -76,12 +76,12 @@ pub fn parse_cargo_lock(content: &str) -> Vec<SbomComponent> {
     components
 }
 
-/// Parse a nixe.lock file and extract components.
+/// Parse a tallow.lock file and extract components.
 ///
-/// The nixe.lock format uses `[[package]]` blocks with `name`, `version`,
+/// The tallow.lock format uses `[[package]]` blocks with `name`, `version`,
 /// `integrity` (blake3:hash), and `dependencies` fields.
-pub fn parse_nixe_lock(content: &str) -> Vec<SbomComponent> {
-    // nixe.lock is a custom text format, not pure TOML
+pub fn parse_tallow_lock(content: &str) -> Vec<SbomComponent> {
+    // tallow.lock is a custom text format, not pure TOML
     // We reuse the existing lockfile parser logic
     let mut components = Vec::new();
     let mut current_name: Option<String> = None;
@@ -95,7 +95,7 @@ pub fn parse_nixe_lock(content: &str) -> Vec<SbomComponent> {
             // Flush previous package
             if let (Some(name), Some(version)) = (current_name.take(), current_version.take()) {
                 let hash = current_hash.take().unwrap_or_default();
-                let purl = format!("pkg:nixe/{name}@{version}");
+                let purl = format!("pkg:tallow/{name}@{version}");
                 components.push(SbomComponent {
                     name,
                     version,
@@ -134,7 +134,7 @@ pub fn parse_nixe_lock(content: &str) -> Vec<SbomComponent> {
     // Flush last package
     if let (Some(name), Some(version)) = (current_name, current_version) {
         let hash = current_hash.unwrap_or_default();
-        let purl = format!("pkg:nixe/{name}@{version}");
+        let purl = format!("pkg:tallow/{name}@{version}");
         components.push(SbomComponent {
             name,
             version,
@@ -153,7 +153,7 @@ pub fn parse_nixe_lock(content: &str) -> Vec<SbomComponent> {
 /// - `bomFormat`: "CycloneDX"
 /// - `specVersion`: "1.6"
 /// - `version`: 1
-/// - `metadata.tools`: nixe tool info
+/// - `metadata.tools`: tallow tool info
 /// - `metadata.component`: root project info
 /// - `components`: array of dependency components
 pub fn generate_cyclonedx(
@@ -161,7 +161,7 @@ pub fn generate_cyclonedx(
     project_name: &str,
     project_version: &str,
 ) -> Value {
-    let nixe_version = env!("CARGO_PKG_VERSION");
+    let tallow_version = env!("CARGO_PKG_VERSION");
 
     let comp_array: Vec<Value> = components
         .iter()
@@ -188,9 +188,9 @@ pub fn generate_cyclonedx(
         "version": 1,
         "metadata": {
             "tools": [{
-                "vendor": "nixe-lang",
-                "name": "nixe",
-                "version": nixe_version,
+                "vendor": "tallow-lang",
+                "name": "tallow",
+                "version": tallow_version,
             }],
             "component": {
                 "type": "application",
@@ -237,17 +237,17 @@ pub fn generate_spdx(
     project_name: &str,
     project_version: &str,
 ) -> Value {
-    let nixe_version = env!("CARGO_PKG_VERSION");
+    let tallow_version = env!("CARGO_PKG_VERSION");
 
     // Build a deterministic namespace using project name + version
     let namespace_hash = {
-        let input = format!("{project_name}-{project_version}-nixe-{nixe_version}");
+        let input = format!("{project_name}-{project_version}-tallow-{tallow_version}");
         let hash = blake3::hash(input.as_bytes());
         let hex = hash.to_hex();
         hex[..16].to_string()
     };
     let document_namespace = format!(
-        "https://nixe-lang.org/spdx/{project_name}/{project_version}/{namespace_hash}"
+        "https://tallow-lang.org/spdx/{project_name}/{project_version}/{namespace_hash}"
     );
 
     // Build ISO 8601 timestamp
@@ -292,7 +292,7 @@ pub fn generate_spdx(
         "documentNamespace": document_namespace,
         "creationInfo": {
             "created": timestamp,
-            "creators": [format!("Tool: nixe-{nixe_version}")],
+            "creators": [format!("Tool: tallow-{tallow_version}")],
             "licenseListVersion": "3.22",
         },
         "packages": packages,
@@ -385,7 +385,7 @@ fn iso8601_now() -> String {
     format!("{years:04}-{month:02}-{day:02}T{hours:02}:{minutes:02}:{seconds:02}Z")
 }
 
-/// Generate a full SBOM by reading Cargo.lock and optionally nixe.lock from a directory.
+/// Generate a full SBOM by reading Cargo.lock and optionally tallow.lock from a directory.
 pub fn generate_sbom(
     project_dir: &std::path::Path,
     project_name: &str,
@@ -401,16 +401,16 @@ pub fn generate_sbom(
         all_components.extend(parse_cargo_lock(&content));
     }
 
-    // Read nixe.lock if present
-    let nixe_lock_path = project_dir.join("nixe.lock");
-    if nixe_lock_path.exists() {
-        let content = std::fs::read_to_string(&nixe_lock_path)
-            .map_err(|e| format!("failed to read nixe.lock: {e}"))?;
-        all_components.extend(parse_nixe_lock(&content));
+    // Read tallow.lock if present
+    let tallow_lock_path = project_dir.join("tallow.lock");
+    if tallow_lock_path.exists() {
+        let content = std::fs::read_to_string(&tallow_lock_path)
+            .map_err(|e| format!("failed to read tallow.lock: {e}"))?;
+        all_components.extend(parse_tallow_lock(&content));
     }
 
     if all_components.is_empty() {
-        return Err("no Cargo.lock or nixe.lock found".to_string());
+        return Err("no Cargo.lock or tallow.lock found".to_string());
     }
 
     Ok(generate_cyclonedx(&all_components, project_name, project_version))
@@ -429,15 +429,15 @@ pub fn generate_spdx3(
     project_name: &str,
     project_version: &str,
 ) -> Value {
-    let nixe_version = env!("CARGO_PKG_VERSION");
+    let tallow_version = env!("CARGO_PKG_VERSION");
     let timestamp = iso8601_now();
 
     // Build a deterministic document ID
     let doc_id = {
-        let input = format!("spdx3-{project_name}-{project_version}-{nixe_version}");
+        let input = format!("spdx3-{project_name}-{project_version}-{tallow_version}");
         let hash = blake3::hash(input.as_bytes());
         let hex = hash.to_hex();
-        format!("urn:spdx:nixe:{}", &hex[..16])
+        format!("urn:spdx:tallow:{}", &hex[..16])
     };
 
     // Build elements array (each component is a Package element)
@@ -472,7 +472,7 @@ pub fn generate_spdx3(
         "creationInfo": {
             "specVersion": "3.0.0",
             "created": timestamp,
-            "createdBy": [format!("Tool: nixe-{nixe_version}")],
+            "createdBy": [format!("Tool: tallow-{tallow_version}")],
             "profile": ["core", "software"],
         },
         "name": format!("{project_name}-{project_version}-sbom"),
@@ -500,7 +500,7 @@ pub struct CryptoUsage {
 /// Scan AST import declarations and method calls for crypto algorithm usage.
 ///
 /// Looks for:
-/// - Imports of `nixe.crypto`
+/// - Imports of `tallow.crypto`
 /// - Method calls: `.encrypt()`, `.decrypt()`, `.hash()`, `.sign()`, `.verify()`
 /// - Algorithm name literals in annotation args and call args
 pub fn scan_crypto_usage(program: &crate::ast::Program) -> Vec<CryptoUsage> {
@@ -546,7 +546,7 @@ pub fn scan_crypto_usage(program: &crate::ast::Program) -> Vec<CryptoUsage> {
                     algorithm: algo.to_string(),
                     category: cat.to_string(),
                     post_quantum: *pqc,
-                    source: "nixe.crypto (import)".to_string(),
+                    source: "tallow.crypto (import)".to_string(),
                 });
             }
         }
@@ -827,13 +827,13 @@ fn categorize_algo(algo: &str) -> &'static str {
 
 /// Generate a Cryptographic Bill of Materials (CBOM) in CycloneDX 1.5+ format.
 ///
-/// Lists all cryptographic algorithms discovered in the Nixe program.
+/// Lists all cryptographic algorithms discovered in the Tallow program.
 pub fn generate_cbom(
     crypto_usages: &[CryptoUsage],
     project_name: &str,
     project_version: &str,
 ) -> Value {
-    let nixe_version = env!("CARGO_PKG_VERSION");
+    let tallow_version = env!("CARGO_PKG_VERSION");
 
     let components: Vec<Value> = crypto_usages
         .iter()
@@ -868,12 +868,12 @@ pub fn generate_cbom(
         "bomFormat": "CycloneDX",
         "specVersion": "1.5",
         "version": 1,
-        "serialNumber": format!("urn:nixe:cbom:{project_name}:{project_version}"),
+        "serialNumber": format!("urn:tallow:cbom:{project_name}:{project_version}"),
         "metadata": {
             "tools": [{
-                "vendor": "nixe-lang",
-                "name": "nixe",
-                "version": nixe_version,
+                "vendor": "tallow-lang",
+                "name": "tallow",
+                "version": tallow_version,
             }],
             "component": {
                 "type": "application",
@@ -925,7 +925,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "nixe"
+name = "tallow"
 version = "0.2.0"
 dependencies = [
  "adler2",
@@ -933,7 +933,7 @@ dependencies = [
 ]
 "#;
 
-    const SAMPLE_NIXE_LOCK: &str = r#"# nixe.lock — generated by nixe
+    const SAMPLE_TALLOW_LOCK: &str = r#"# tallow.lock — generated by tallow
 # Do not edit manually.
 lockfile-version = 1
 
@@ -953,7 +953,7 @@ dependencies = []
     #[test]
     fn sbom_parse_cargo_lock_extracts_components() {
         let components = parse_cargo_lock(SAMPLE_CARGO_LOCK);
-        // Should find 3 packages (adler2, aes, nixe root)
+        // Should find 3 packages (adler2, aes, tallow root)
         assert!(
             components.len() >= 2,
             "Expected at least 2 dependency components, got {}",
@@ -985,23 +985,23 @@ dependencies = []
     }
 
     #[test]
-    fn sbom_parse_nixe_lock_components() {
-        let components = parse_nixe_lock(SAMPLE_NIXE_LOCK);
-        assert_eq!(components.len(), 2, "Expected 2 nixe packages");
+    fn sbom_parse_tallow_lock_components() {
+        let components = parse_tallow_lock(SAMPLE_TALLOW_LOCK);
+        assert_eq!(components.len(), 2, "Expected 2 tallow packages");
         let mylib = components.iter().find(|c| c.name == "my-lib").expect("my-lib not found");
         assert_eq!(mylib.version, "1.2.3");
-        assert_eq!(mylib.purl, "pkg:nixe/my-lib@1.2.3");
+        assert_eq!(mylib.purl, "pkg:tallow/my-lib@1.2.3");
         assert_eq!(mylib.hash_sha256, "abc123def456");
     }
 
     #[test]
-    fn sbom_metadata_includes_nixe_info() {
+    fn sbom_metadata_includes_tallow_info() {
         let components = parse_cargo_lock(SAMPLE_CARGO_LOCK);
         let bom = generate_cyclonedx(&components, "test-project", "0.1.0");
         let tools = &bom["metadata"]["tools"];
         let tool = &tools[0];
-        assert_eq!(tool["vendor"], "nixe-lang");
-        assert_eq!(tool["name"], "nixe");
+        assert_eq!(tool["vendor"], "tallow-lang");
+        assert_eq!(tool["name"], "tallow");
         // Root component
         let root = &bom["metadata"]["component"];
         assert_eq!(root["type"], "application");
@@ -1022,7 +1022,7 @@ dependencies = []
 
         // documentNamespace must be a URL string
         let ns = spdx["documentNamespace"].as_str().unwrap();
-        assert!(ns.starts_with("https://nixe-lang.org/spdx/"), "namespace should be a URL: {ns}");
+        assert!(ns.starts_with("https://tallow-lang.org/spdx/"), "namespace should be a URL: {ns}");
         assert!(ns.contains("test-project"), "namespace should contain project name");
 
         // creationInfo

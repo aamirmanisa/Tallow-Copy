@@ -117,13 +117,13 @@ pub struct CfTVersionInfo {
 
 // ── Install Directory ───────────────────────────────────────────────────────
 
-/// Returns the browser install directory: `<data_dir>/nixe/browsers/`.
+/// Returns the browser install directory: `<data_dir>/tallow/browsers/`.
 /// Creates the directory if it does not exist.
 pub fn browser_install_dir() -> Result<PathBuf, BrowserError> {
     let base = dirs::data_dir().ok_or_else(|| {
         BrowserError::DownloadFailed("cannot determine data directory".to_string())
     })?;
-    let dir = base.join("nixe").join("browsers");
+    let dir = base.join("tallow").join("browsers");
     if !dir.exists() {
         fs::create_dir_all(&dir).map_err(|e| {
             BrowserError::DownloadFailed(format!(
@@ -463,7 +463,7 @@ pub fn remove_version(version: &str) -> Result<(), BrowserError> {
 /// Find an installed Chrome binary.
 ///
 /// Search order:
-/// 1. Managed installs under `~/.nixe/browsers/` (newest first)
+/// 1. Managed installs under `~/.tallow/browsers/` (newest first)
 /// 2. System Chrome at standard OS-specific locations
 pub fn find_installed_chrome() -> Option<PathBuf> {
     // Check managed installs first
@@ -565,7 +565,7 @@ pub fn install_browser(full: bool) -> Result<PathBuf, BrowserError> {
 /// Ensure a browser binary is available, downloading one if necessary.
 ///
 /// Search order:
-/// 1. Managed installs under `~/.nixe/browsers/`
+/// 1. Managed installs under `~/.tallow/browsers/`
 /// 2. System Chrome at standard locations
 /// 3. Auto-download chrome-headless-shell (transparent first-use download)
 ///

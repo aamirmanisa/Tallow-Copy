@@ -21,7 +21,7 @@ struct CachedRobots {
 ///
 /// Usage:
 /// ```ignore
-/// let mut cache = RobotsCache::new("nixe/0.1", Duration::from_secs(3600));
+/// let mut cache = RobotsCache::new("tallow/0.1", Duration::from_secs(3600));
 /// if cache.is_allowed("https://example.com/page")? {
 ///     // proceed with navigation
 /// }
@@ -264,7 +264,7 @@ mod tests {
         // Test the Robot parsing directly (no network needed)
         let robots_txt = b"User-agent: *\nDisallow: /private/\nAllow: /public/";
         let robot =
-            texting_robots::Robot::new("nixe/0.1", robots_txt).expect("should parse robots.txt");
+            texting_robots::Robot::new("tallow/0.1", robots_txt).expect("should parse robots.txt");
 
         assert!(
             robot.allowed("https://example.com/public/page"),
@@ -284,7 +284,7 @@ mod tests {
     fn robots_allows_when_no_rules() {
         // Empty robots.txt means everything is allowed
         let robot =
-            texting_robots::Robot::new("nixe/0.1", b"").expect("empty robots.txt should parse");
+            texting_robots::Robot::new("tallow/0.1", b"").expect("empty robots.txt should parse");
         assert!(robot.allowed("https://example.com/anything"));
         assert!(robot.allowed("https://example.com/private/data"));
     }
@@ -292,28 +292,28 @@ mod tests {
     #[test]
     fn robots_specific_user_agent() {
         // texting_robots matches by user agent product token
-        let robots_txt = b"User-agent: nixe\nDisallow: /blocked/\n\nUser-agent: *\nAllow: /";
+        let robots_txt = b"User-agent: tallow\nDisallow: /blocked/\n\nUser-agent: *\nAllow: /";
         let robot =
-            texting_robots::Robot::new("nixe", robots_txt).expect("should parse robots.txt");
+            texting_robots::Robot::new("tallow", robots_txt).expect("should parse robots.txt");
 
         assert!(
             !robot.allowed("https://example.com/blocked/page"),
-            "nixe-specific rule should block /blocked/"
+            "tallow-specific rule should block /blocked/"
         );
     }
 
     #[test]
     fn robots_cache_basic() {
-        let cache = RobotsCache::new("nixe/0.1", Duration::from_secs(3600));
+        let cache = RobotsCache::new("tallow/0.1", Duration::from_secs(3600));
         // Initially no cache entries
         assert!(!cache.is_cached("https://example.com"));
     }
 
     #[test]
     fn robots_cache_clear() {
-        let mut cache = RobotsCache::new("nixe/0.1", Duration::from_secs(3600));
+        let mut cache = RobotsCache::new("tallow/0.1", Duration::from_secs(3600));
         // Manually insert an entry for testing
-        let robot = texting_robots::Robot::new("nixe/0.1", b"User-agent: *\nAllow: /")
+        let robot = texting_robots::Robot::new("tallow/0.1", b"User-agent: *\nAllow: /")
             .expect("should parse");
         cache.cache.insert(
             "https://example.com".to_string(),
@@ -330,8 +330,8 @@ mod tests {
 
     #[test]
     fn robots_cache_invalidate() {
-        let mut cache = RobotsCache::new("nixe/0.1", Duration::from_secs(3600));
-        let robot = texting_robots::Robot::new("nixe/0.1", b"User-agent: *\nAllow: /")
+        let mut cache = RobotsCache::new("tallow/0.1", Duration::from_secs(3600));
+        let robot = texting_robots::Robot::new("tallow/0.1", b"User-agent: *\nAllow: /")
             .expect("should parse");
         cache.cache.insert(
             "https://example.com".to_string(),
@@ -348,8 +348,8 @@ mod tests {
 
     #[test]
     fn robots_cache_ttl_expired() {
-        let mut cache = RobotsCache::new("nixe/0.1", Duration::from_millis(1));
-        let robot = texting_robots::Robot::new("nixe/0.1", b"User-agent: *\nDisallow: /blocked/")
+        let mut cache = RobotsCache::new("tallow/0.1", Duration::from_millis(1));
+        let robot = texting_robots::Robot::new("tallow/0.1", b"User-agent: *\nDisallow: /blocked/")
             .expect("should parse");
         cache.cache.insert(
             "https://example.com".to_string(),

@@ -6,11 +6,11 @@
 
 ## Summary
 
-Phase 21 adds five major privacy/consent features to the Nixe compiler and interpreter: (1) differential privacy epsilon budget tracking via `@epsilon` annotations with Laplace/Gaussian noise primitives, (2) `Consent<T>` wrapper types that gate data access on valid consent chains, (3) `@jurisdiction` enforcement preventing cross-border data transfers without adequacy decisions, (4) `@erasable` type qualifier tracking all copies for guaranteed deletion, and (5) automated Privacy Impact Assessment generation via `nixe pia`.
+Phase 21 adds five major privacy/consent features to the Tallow compiler and interpreter: (1) differential privacy epsilon budget tracking via `@epsilon` annotations with Laplace/Gaussian noise primitives, (2) `Consent<T>` wrapper types that gate data access on valid consent chains, (3) `@jurisdiction` enforcement preventing cross-border data transfers without adequacy decisions, (4) `@erasable` type qualifier tracking all copies for guaranteed deletion, and (5) automated Privacy Impact Assessment generation via `tallow pia`.
 
 All five features build directly on existing infrastructure: the annotation parser already handles key-value annotation args (proven by `@legal`, `@agent_task`, `@dns_policy`), the type system already has `Type::Private`/`Type::Secret` wrappers as precedent, and the privacy pass already walks the AST checking type flow. The new features follow the same patterns -- new annotation types, new `Type` enum variants, new compiler passes, and new interpreter `Value` variants.
 
-**Primary recommendation:** Implement as three plans: (1) differential privacy (`@epsilon` + noise primitives + budget tracking pass), (2) consent and jurisdiction (`Consent<T>` wrapper + `@jurisdiction` + cross-border checks), (3) erasability and PIA (`@erasable` copy tracking + `purge()` + `nixe pia` CLI command).
+**Primary recommendation:** Implement as three plans: (1) differential privacy (`@epsilon` + noise primitives + budget tracking pass), (2) consent and jurisdiction (`Consent<T>` wrapper + `@jurisdiction` + cross-border checks), (3) erasability and PIA (`@erasable` copy tracking + `purge()` + `tallow pia` CLI command).
 
 <phase_requirements>
 ## Phase Requirements
@@ -24,7 +24,7 @@ All five features build directly on existing infrastructure: the annotation pars
 | PRIV-05 | `Consent<T>` wrapper type with consent withdrawal propagation | New `Type::Consent(Box<Type>)` + `Value::Consent` with consent ID tracking |
 | PRIVX-01 | `@jurisdiction(.eu)` on types causes cross-border transfer compile errors | New annotation on type aliases/structs; jurisdiction pass checks data flow across jurisdiction boundaries |
 | PRIVX-02 | `@erasable` type qualifier tracks all copies; `purge(user_id)` guarantees deletion | New `Type::Erasable(Box<Type>)` + runtime copy registry + `purge()` built-in |
-| PRIVX-05 | `nixe pia` auto-generates Privacy Impact Assessment from code analysis | CLI command that analyzes AST annotations to generate DPIA document |
+| PRIVX-05 | `tallow pia` auto-generates Privacy Impact Assessment from code analysis | CLI command that analyzes AST annotations to generate DPIA document |
 </phase_requirements>
 
 ## Standard Stack
@@ -40,7 +40,7 @@ All features are compiler/interpreter passes and built-in types -- no external c
 | `src/erasure_pass.rs` | New compiler pass | Erasable copy tracking and purge completeness verification |
 | `src/typeck.rs` | Extended | New Type variants: Consent, Erasable, Jurisdiction |
 | `src/interp.rs` | Extended | New Value variants + noise primitives + consent/erasure runtime |
-| `src/main.rs` | Extended | `nixe pia` CLI command |
+| `src/main.rs` | Extended | `tallow pia` CLI command |
 
 ### Supporting (Already in Cargo.toml)
 
@@ -69,7 +69,7 @@ src/
   privacy_pass.rs      # Existing: unchanged (private/secret flow)
   legal_pass.rs        # Existing: unchanged (@legal validation)
   interp.rs            # Extended: noise primitives, consent runtime, erasure registry
-  main.rs              # Extended: `nixe pia` command
+  main.rs              # Extended: `tallow pia` command
 ```
 
 ### Pattern 1: Annotation-Driven Compiler Pass (Proven Pattern)
@@ -197,14 +197,14 @@ pub struct TypeAlias {
 ### Pitfall 5: PIA Generation Scope Creep
 **What goes wrong:** Trying to generate a complete, legally-binding DPIA document from code analysis alone.
 **Why it happens:** DPIAs require organizational context (DPO info, processing purposes, impact assessment) that doesn't exist in code.
-**How to avoid:** `nixe pia` generates a technical DPIA section from code analysis: data types processed, legal bases declared, retention periods, cross-border transfers, epsilon budgets. It does NOT generate the full organizational DPIA -- that requires human input.
+**How to avoid:** `tallow pia` generates a technical DPIA section from code analysis: data types processed, legal bases declared, retention periods, cross-border transfers, epsilon budgets. It does NOT generate the full organizational DPIA -- that requires human input.
 **Warning signs:** Adding interactive questionnaires to the CLI tool.
 
 ## Code Examples
 
 ### Differential Privacy Budget Annotation
 
-```nixe
+```tallow
 // @epsilon annotation on a function
 @epsilon(0.1)
 @legal(basis: .research, purpose: "aggregate statistics")
@@ -257,7 +257,7 @@ fn gaussian_noise(sensitivity: f64, epsilon: f64, delta: f64) -> f64 {
 
 ### Consent<T> Wrapper Type
 
-```nixe
+```tallow
 // Consent-gated data access
 let user_data: Consent<UserProfile> = get_user_profile(user_id, consent: "consent-2024-v3")
 
@@ -278,7 +278,7 @@ let profile = user_data.with_consent { data -> data }  // RUNTIME ERROR: consent
 
 ### Jurisdiction Enforcement
 
-```nixe
+```tallow
 @jurisdiction(.eu)
 type EUUserData = private String
 
@@ -299,7 +299,7 @@ fn send_to_us(data: EUUserData) {
 
 ### Erasable Type and Purge
 
-```nixe
+```tallow
 @erasable
 type UserRecord = struct {
     id: u64,
@@ -361,7 +361,7 @@ fn is_adequate_jurisdiction(source: &str, dest: &str) -> bool {
 | Old Approach | Current Approach | When Changed | Impact |
 |--------------|------------------|--------------|--------|
 | Manual epsilon tracking | Automated DP budget accountants (Google DP library, OpenDP) | 2019-2023 | Compiler-level tracking is novel, no precedent in production languages |
-| Consent as checkbox | Consent as typed data wrapper with propagation | GDPR Art. 7 (2018) | No language has compile-time consent enforcement; Nixe would be first |
+| Consent as checkbox | Consent as typed data wrapper with propagation | GDPR Art. 7 (2018) | No language has compile-time consent enforcement; Tallow would be first |
 | Manual cross-border assessment | Automated adequacy checking tools | 2020-2024 | Type-level jurisdiction enforcement is novel |
 | Manual data mapping for erasure | Data lineage tools (external to code) | 2020-present | Compile-time copy tracking is novel, best-effort by nature |
 | Manual DPIA documents | Semi-automated DPIA tools | 2023-2025 | Code-derived DPIA sections reduce effort 60-80% per industry reports |
@@ -370,8 +370,8 @@ fn is_adequate_jurisdiction(source: &str, dest: &str) -> bool {
 
 1. **Epsilon threshold configurability**
    - What we know: The "right" epsilon threshold is application-dependent. Apple uses epsilon ~4-8 for local DP, Google uses ~1-2 for central DP.
-   - What's unclear: Should the default threshold be in `nixe.toml` or per-annotation?
-   - Recommendation: Default to `nixe.toml` config (`[privacy] epsilon_budget = 1.0`), overridable per-function with `@epsilon(0.1, budget: 5.0)`.
+   - What's unclear: Should the default threshold be in `tallow.toml` or per-annotation?
+   - Recommendation: Default to `tallow.toml` config (`[privacy] epsilon_budget = 1.0`), overridable per-function with `@epsilon(0.1, budget: 5.0)`.
 
 2. **Consent<T> method surface area**
    - What we know: Need `.with_consent {}` accessor, consent ID tracking, withdrawal.
@@ -408,7 +408,7 @@ fn is_adequate_jurisdiction(source: &str, dest: &str) -> bool {
 | PRIV-05 | `Consent<T>` prevents raw access | unit | `cargo test --lib consent_pass::tests -x` | Wave 0 |
 | PRIVX-01 | `@jurisdiction` blocks cross-border | unit | `cargo test --lib consent_pass::tests::jurisdiction -x` | Wave 0 |
 | PRIVX-02 | `@erasable` tracks copies, purge works | unit | `cargo test --lib erasure_pass::tests -x` | Wave 0 |
-| PRIVX-05 | `nixe pia` generates report | integration | `cargo test --lib main::tests::pia -x` | Wave 0 |
+| PRIVX-05 | `tallow pia` generates report | integration | `cargo test --lib main::tests::pia -x` | Wave 0 |
 
 ### Sampling Rate
 - **Per task commit:** `cargo test --lib dp_pass consent_pass erasure_pass`
@@ -419,10 +419,10 @@ fn is_adequate_jurisdiction(source: &str, dest: &str) -> bool {
 - [ ] `src/dp_pass.rs` -- new file, covers PRIV-01, PRIV-03, PRIV-04
 - [ ] `src/consent_pass.rs` -- new file, covers PRIV-05, PRIVX-01
 - [ ] `src/erasure_pass.rs` -- new file, covers PRIVX-02
-- [ ] `tests/fixtures/dp_valid.nx` -- DP annotation test fixture
-- [ ] `tests/fixtures/consent_valid.nx` -- Consent type test fixture
-- [ ] `tests/fixtures/erasure_valid.nx` -- Erasable type test fixture
-- [ ] `tests/fixtures/jurisdiction_valid.nx` -- Jurisdiction test fixture
+- [ ] `tests/fixtures/dp_valid.tl` -- DP annotation test fixture
+- [ ] `tests/fixtures/consent_valid.tl` -- Consent type test fixture
+- [ ] `tests/fixtures/erasure_valid.tl` -- Erasable type test fixture
+- [ ] `tests/fixtures/jurisdiction_valid.tl` -- Jurisdiction test fixture
 
 ## Error Code Allocation
 

@@ -1,9 +1,9 @@
-//! Standard library: `nixe.json` -- JSON parse/serialize.
+//! Standard library: `tallow.json` -- JSON parse/serialize.
 
 use super::StdlibResult;
 use crate::interp::Value;
 
-/// Dispatch a `nixe.json.*` function call.
+/// Dispatch a `tallow.json.*` function call.
 ///
 /// Functions already implemented inline in interp.rs (parse/decode,
 /// stringify/encode) return None to fall through.
@@ -14,7 +14,7 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         // json.to_string — serialize any Value to JSON string
         "to_string" => {
             if let Some(val) = args.first() {
-                Some(Ok(Value::String(nixe_value_to_json(val))))
+                Some(Ok(Value::String(tallow_value_to_json(val))))
             } else {
                 Some(Err("json.to_string() requires a value argument".to_string()))
             }
@@ -23,15 +23,15 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
     }
 }
 
-/// Dispatch a method call on a `nixe.json` object (e.g., JsonValue).
+/// Dispatch a method call on a `tallow.json` object (e.g., JsonValue).
 pub fn dispatch_method(_object: &Value, _method: &str, _args: Vec<Value>) -> Option<StdlibResult> {
     None
 }
 
-/// Serialize a Nixe Value to a JSON string.
+/// Serialize a Tallow Value to a JSON string.
 ///
 /// Handles all Value variants including privacy types (redacted in output).
-fn nixe_value_to_json(val: &Value) -> String {
+fn tallow_value_to_json(val: &Value) -> String {
     match val {
         Value::Nil => "null".to_string(),
         Value::Bool(b) => b.to_string(),
@@ -52,25 +52,25 @@ fn nixe_value_to_json(val: &Value) -> String {
                 .replace('\t', "\\t")
         ),
         Value::Array(items) => {
-            let inner: Vec<String> = items.iter().map(nixe_value_to_json).collect();
+            let inner: Vec<String> = items.iter().map(tallow_value_to_json).collect();
             format!("[{}]", inner.join(","))
         }
         Value::Map(pairs) => {
             let entries: Vec<String> = pairs
                 .iter()
-                .map(|(k, v)| format!("{}:{}", nixe_value_to_json(k), nixe_value_to_json(v)))
+                .map(|(k, v)| format!("{}:{}", tallow_value_to_json(k), tallow_value_to_json(v)))
                 .collect();
             format!("{{{}}}", entries.join(","))
         }
         Value::Struct { name: _, fields } => {
             let entries: Vec<String> = fields
                 .iter()
-                .map(|(k, v)| format!("\"{}\":{}", k, nixe_value_to_json(v)))
+                .map(|(k, v)| format!("\"{}\":{}", k, tallow_value_to_json(v)))
                 .collect();
             format!("{{{}}}", entries.join(","))
         }
-        Value::Ok(inner) => nixe_value_to_json(inner),
-        Value::Err(inner) => format!("{{\"error\":{}}}", nixe_value_to_json(inner)),
+        Value::Ok(inner) => tallow_value_to_json(inner),
+        Value::Err(inner) => format!("{{\"error\":{}}}", tallow_value_to_json(inner)),
         Value::Enum {
             variant, fields, ..
         } => {
@@ -79,7 +79,7 @@ fn nixe_value_to_json(val: &Value) -> String {
             } else {
                 let f: Vec<String> = fields
                     .iter()
-                    .map(|(k, v)| format!("\"{}\":{}", k, nixe_value_to_json(v)))
+                    .map(|(k, v)| format!("\"{}\":{}", k, tallow_value_to_json(v)))
                     .collect();
                 format!("{{\"{}\":{{{}}}}}", variant, f.join(","))
             }
@@ -96,37 +96,37 @@ mod tests {
 
     #[test]
     fn to_string_nil() {
-        let result = nixe_value_to_json(&Value::Nil);
+        let result = tallow_value_to_json(&Value::Nil);
         assert_eq!(result, "null");
     }
 
     #[test]
     fn to_string_bool() {
-        assert_eq!(nixe_value_to_json(&Value::Bool(true)), "true");
-        assert_eq!(nixe_value_to_json(&Value::Bool(false)), "false");
+        assert_eq!(tallow_value_to_json(&Value::Bool(true)), "true");
+        assert_eq!(tallow_value_to_json(&Value::Bool(false)), "false");
     }
 
     #[test]
     fn to_string_int() {
-        assert_eq!(nixe_value_to_json(&Value::Int(42)), "42");
-        assert_eq!(nixe_value_to_json(&Value::Int(-7)), "-7");
+        assert_eq!(tallow_value_to_json(&Value::Int(42)), "42");
+        assert_eq!(tallow_value_to_json(&Value::Int(-7)), "-7");
     }
 
     #[test]
     fn to_string_float() {
-        assert_eq!(nixe_value_to_json(&Value::Float(3.14)), "3.14");
-        assert_eq!(nixe_value_to_json(&Value::Float(f64::NAN)), "null");
-        assert_eq!(nixe_value_to_json(&Value::Float(f64::INFINITY)), "null");
+        assert_eq!(tallow_value_to_json(&Value::Float(3.14)), "3.14");
+        assert_eq!(tallow_value_to_json(&Value::Float(f64::NAN)), "null");
+        assert_eq!(tallow_value_to_json(&Value::Float(f64::INFINITY)), "null");
     }
 
     #[test]
     fn to_string_string() {
         assert_eq!(
-            nixe_value_to_json(&Value::String("hello".into())),
+            tallow_value_to_json(&Value::String("hello".into())),
             "\"hello\""
         );
         assert_eq!(
-            nixe_value_to_json(&Value::String("a\"b".into())),
+            tallow_value_to_json(&Value::String("a\"b".into())),
             "\"a\\\"b\""
         );
     }
@@ -134,7 +134,7 @@ mod tests {
     #[test]
     fn to_string_array() {
         let arr = Value::Array(vec![Value::Int(1), Value::Int(2), Value::Int(3)]);
-        assert_eq!(nixe_value_to_json(&arr), "[1,2,3]");
+        assert_eq!(tallow_value_to_json(&arr), "[1,2,3]");
     }
 
     #[test]
@@ -143,7 +143,7 @@ mod tests {
             Value::String("key".into()),
             Value::String("val".into()),
         )]);
-        assert_eq!(nixe_value_to_json(&map), "{\"key\":\"val\"}");
+        assert_eq!(tallow_value_to_json(&map), "{\"key\":\"val\"}");
     }
 
     #[test]
@@ -152,15 +152,15 @@ mod tests {
             name: "Config".into(),
             fields: vec![("port".into(), Value::Int(8080))],
         };
-        assert_eq!(nixe_value_to_json(&s), "{\"port\":8080}");
+        assert_eq!(tallow_value_to_json(&s), "{\"port\":8080}");
     }
 
     #[test]
     fn to_string_privacy_redacted() {
         let p = Value::Private(Box::new(Value::String("secret@mail.com".into())));
-        assert_eq!(nixe_value_to_json(&p), "\"[REDACTED]\"");
+        assert_eq!(tallow_value_to_json(&p), "\"[REDACTED]\"");
         let s = Value::Secret(Box::new(Value::String("api-key-123".into())));
-        assert_eq!(nixe_value_to_json(&s), "\"[REDACTED]\"");
+        assert_eq!(tallow_value_to_json(&s), "\"[REDACTED]\"");
     }
 
     #[test]

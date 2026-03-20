@@ -1,9 +1,9 @@
-//! Standard library: `nixe.log` -- Structured logging (privacy-aware).
+//! Standard library: `tallow.log` -- Structured logging (privacy-aware).
 
 use super::StdlibResult;
 use crate::interp::Value;
 
-/// Dispatch a `nixe.log.*` function call.
+/// Dispatch a `tallow.log.*` function call.
 ///
 /// All log functions (info, warn, error, debug, fatal) are implemented inline
 /// in interp.rs — return None to fall through.
@@ -16,7 +16,7 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
     }
 }
 
-/// Dispatch a method call on a `nixe.log` object.
+/// Dispatch a method call on a `tallow.log` object.
 pub fn dispatch_method(_object: &Value, _method: &str, _args: Vec<Value>) -> Option<StdlibResult> {
     None
 }

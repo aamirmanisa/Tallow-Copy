@@ -1,11 +1,11 @@
-//! Standard library: `nixe.rand` -- CSPRNG.
+//! Standard library: `tallow.rand` -- CSPRNG.
 
 use super::StdlibResult;
 use crate::interp::Value;
 use base64::Engine;
 use rand::Rng;
 
-/// Dispatch a `nixe.rand.*` function call.
+/// Dispatch a `tallow.rand.*` function call.
 pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
     match function {
         "bytes" => Some(rand_bytes(&args)),
@@ -17,7 +17,7 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
     }
 }
 
-/// Dispatch a method call on a `nixe.rand` object.
+/// Dispatch a method call on a `tallow.rand` object.
 pub fn dispatch_method(_object: &Value, _method: &str, _args: Vec<Value>) -> Option<StdlibResult> {
     None
 }

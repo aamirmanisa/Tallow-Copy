@@ -1,4 +1,4 @@
-//! Standard library: `nixe.mesh` -- Peer-to-peer mesh networking with gossip and DHT.
+//! Standard library: `tallow.mesh` -- Peer-to-peer mesh networking with gossip and DHT.
 //!
 //! MeshNode provides in-memory simulation of:
 //! - Gossip-based broadcast messaging

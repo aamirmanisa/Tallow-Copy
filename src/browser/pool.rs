@@ -1,4 +1,4 @@
-//! Browser pool manager for Nixe.
+//! Browser pool manager for Tallow.
 //!
 //! Manages a pool of browser instances with semaphore-gated acquire/release,
 //! crash detection and replacement, recycling between tasks, proxy rotation,

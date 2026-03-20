@@ -23,7 +23,7 @@ key-files:
   modified:
     - src/stdlib/net.rs
     - src/stdlib/mod.rs
-    - stdlib/net.nx
+    - stdlib/net.tl
     - Cargo.toml
 
 key-decisions:
@@ -67,13 +67,13 @@ completed: 2026-03-06
 Each task was committed atomically:
 
 1. **Task 1: Add Cargo deps + TorPool and ProxyChain types** - `be373f6` (feat)
-2. **Task 2: Add WireGuard Tunnel type + dispatch routing + net.nx stubs** - `d140ba7` (test)
+2. **Task 2: Add WireGuard Tunnel type + dispatch routing + net.tl stubs** - `d140ba7` (test)
 
 ## Files Created/Modified
 - `Cargo.toml` - Added tor, wireguard feature flags
 - `src/stdlib/net.rs` - TorPool, ProxyChain, Tunnel, OnionAddr implementations + 13 tests (1829 lines total)
 - `src/stdlib/mod.rs` - dispatch_method routing for TorPool, ProxyChain, Tunnel, OnionAddr
-- `stdlib/net.nx` - API stubs for all new types with doc comments
+- `stdlib/net.tl` - API stubs for all new types with doc comments
 
 ## Decisions Made
 - **Simulated approach chosen over heavy deps**: arti-client and boringtun would add massive transitive dependency trees. Instead, TorPool uses ureq SOCKS5 proxy to local Tor daemon (standard pattern), and Tunnel simulates WireGuard handshake/send. Feature flags are ready for real implementations.

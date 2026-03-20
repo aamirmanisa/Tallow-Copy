@@ -34,8 +34,8 @@ human_verification:
 | 1 | Agents have confidence, urgency, uncertainty signals (0.0-1.0) that update after each operation | VERIFIED | `EmotionalState` struct with EMA alpha=0.15 in `src/agent_runtime.rs:30`, 14 unit tests passing |
 | 2 | High uncertainty triggers automatic human checkpoint pause in pre_step() | VERIFIED | `src/agent_runtime.rs:543-545`: `if emotional_state.should_checkpoint(threshold) { return Ok(StepAction::PauseForHumanCheckpoint) }` |
 | 3 | Urgency signal modulates resource priority based on budget/time remaining | VERIFIED | `urgency_factor()` returns `1.0 + urgency`, wired into fetch timeout modulation: base 30s / urgency_factor = effective timeout. Higher urgency = shorter timeout (fail fast, move on). |
-| 4 | All emotional signals accessible from Nixe code via agent runtime methods | VERIFIED | 7 interpreter builtins: `agent_confidence()`, `agent_urgency()`, `agent_uncertainty()`, `agent_set_confidence()`, `agent_set_urgency()`, `agent_set_uncertainty()`, `agent_emotional_summary()` all in `src/interp.rs:1986-2109` |
-| 5 | Agents save learned functions as skills to procedural memory | VERIFIED | `learn_function()` builtin at `src/interp.rs:1870` — parses Nixe source, validates, stores in procedural memory, registers in env |
+| 4 | All emotional signals accessible from Tallow code via agent runtime methods | VERIFIED | 7 interpreter builtins: `agent_confidence()`, `agent_urgency()`, `agent_uncertainty()`, `agent_set_confidence()`, `agent_set_urgency()`, `agent_set_uncertainty()`, `agent_emotional_summary()` all in `src/interp.rs:1986-2109` |
+| 5 | Agents save learned functions as skills to procedural memory | VERIFIED | `learn_function()` builtin at `src/interp.rs:1870` — parses Tallow source, validates, stores in procedural memory, registers in env |
 | 6 | Agents adjust strategy based on outcome history | VERIFIED | `outcome_history()` query + consecutive failure detection triggers `record_outcome(false, 0, 1000)` in strategy refinement at `src/interp.rs:3467-3470` |
 | 7 | Memory rollback reverts persistent regions to previous snapshot | VERIFIED | `Brain::snapshot()/rollback_to()` via `CREATE TABLE AS SELECT` at `src/agent_memory.rs:1117-1155`, interpreter dispatch at `src/interp.rs:3541-3567` |
 | 8 | Quarantine flags suspect memories, excluded from normal recall | VERIFIED | `quarantined INTEGER DEFAULT 0` column on all 3 persistent regions with `WHERE quarantined = 0` in all queries; `quarantine()/restore_from_quarantine()/list_quarantined()` on each region |
@@ -77,7 +77,7 @@ human_verification:
 
 | Requirement | Source Plan | Description | Status | Evidence |
 |-------------|-------------|-------------|--------|---------|
-| AGEM-01 | 09-01 | Confidence signal affects decision thresholds | PARTIAL | Signal exists, updated via EMA, readable from Nixe code — but confidence doesn't automatically gate any internal decision; Nixe code must read it explicitly |
+| AGEM-01 | 09-01 | Confidence signal affects decision thresholds | PARTIAL | Signal exists, updated via EMA, readable from Tallow code — but confidence doesn't automatically gate any internal decision; Tallow code must read it explicitly |
 | AGEM-02 | 09-01 | Urgency signal affects resource allocation priority | SATISFIED | urgency_factor() wired into fetch timeout: 30s / urgency_factor(). Higher urgency = shorter timeout for faster fail-over. |
 | AGEM-03 | 09-01 | Uncertainty signal triggers checkpoint/human review | SATISFIED | pre_step() PauseForHumanCheckpoint when uncertainty > threshold; wired and tested |
 | AGEM-04 | 09-01 | Signals observable in agent telemetry | SATISFIED | agent_emotional_summary() + agent_telemetry() return all signals plus LLM cost data |
@@ -132,7 +132,7 @@ human_verification:
 ## Gaps Summary
 
 **Gap 1 — Urgency resource modulation not wired (AGEM-02 partial):**
-`urgency_factor()` returns `1.0 + urgency` as a multiplier and is tested with 3 assertions, but it is never called anywhere in `src/interp.rs` or any other execution path. The urgency signal updates correctly via EMA after operations, and Nixe code can read it via `agent_urgency()`, but the interpreter never uses it to automatically scale concurrency limits, rate limits, or any resource allocation. AGEM-02 requires "observably affects resource allocation priority" — the current implementation requires Nixe code to read the signal and implement its own branching, which is not the same as automatic behavioral effect.
+`urgency_factor()` returns `1.0 + urgency` as a multiplier and is tested with 3 assertions, but it is never called anywhere in `src/interp.rs` or any other execution path. The urgency signal updates correctly via EMA after operations, and Tallow code can read it via `agent_urgency()`, but the interpreter never uses it to automatically scale concurrency limits, rate limits, or any resource allocation. AGEM-02 requires "observably affects resource allocation priority" — the current implementation requires Tallow code to read the signal and implement its own branching, which is not the same as automatic behavioral effect.
 
 **Gap 2 — AGLI-02 not fully implemented (embedded local inference):**
 The requirement specifies "embedded local inference (llama.cpp-style, bundled with binary)." The implementation provides a LocalLLM backend that POSTs to an Ollama API endpoint (`http://localhost:11434`). This requires an external Ollama daemon to be running — the binary does not bundle any model. The research document (09-RESEARCH.md:60) explicitly acknowledges this: "Ollama API is proven, already works in Phase 7" and defers "true embedded" to the codegen phase. The gap is real but was a deliberate deferral.

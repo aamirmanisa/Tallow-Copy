@@ -40,7 +40,7 @@ key-files:
     - src/lib.rs
 
 key-decisions:
-  - "Stealth scripts injected via Page.addScriptToEvaluateOnNewDocument in nixe-stealth isolated world"
+  - "Stealth scripts injected via Page.addScriptToEvaluateOnNewDocument in tallow-stealth isolated world"
   - "Stealth NOT auto-applied on page creation -- explicit page.apply_stealth() opt-in matches Playwright pattern"
   - "BrowserConfig.stealth controls Chrome flags only; JS evasion is separate per-page concern"
   - "Canvas noise uses deterministic xorshift64 PRNG seeded per context (same seed = same output)"
@@ -103,7 +103,7 @@ Each task was committed atomically:
 - `src/lib.rs` - Added pub mod stealth_pass
 
 ## Decisions Made
-- Stealth scripts injected in "nixe-stealth" isolated world via Page.addScriptToEvaluateOnNewDocument
+- Stealth scripts injected in "tallow-stealth" isolated world via Page.addScriptToEvaluateOnNewDocument
 - Explicit page.apply_stealth() opt-in rather than auto-applying on page creation (matches Playwright pattern)
 - BrowserConfig.stealth only controls Chrome launch flags; JS evasion is a separate per-page concern
 - Canvas noise uses deterministic xorshift64 PRNG (same seed = same fingerprint output)

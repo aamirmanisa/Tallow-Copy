@@ -6,7 +6,7 @@
 
 ## Summary
 
-Phase 40 adds compiled SOAR playbooks, alert triage with enrichment, host-based IOC scanning, typed containment actions with @agent_task boundaries, incident timeline construction with ATT&CK mapping, and STIX/TAXII feed ingestion as first-class Nixe language primitives.
+Phase 40 adds compiled SOAR playbooks, alert triage with enrichment, host-based IOC scanning, typed containment actions with @agent_task boundaries, incident timeline construction with ATT&CK mapping, and STIX/TAXII feed ingestion as first-class Tallow language primitives.
 
 The implementation builds on Phase 38's STIX 2.1 types (already in IntelGraph/osint.rs with `stix_id()` helper, STIX bundle export, Admiralty confidence codes), Phase 39's detection rules (YARA/Sigma), Phase 30's DORA incident infrastructure (`DoraCitIncident` immutable-update pattern), and Phase 22's IOC enrichment (`ioc.enrich()` with VirusTotal/AbuseIPDB/Shodan APIs). The @agent_task permission boundary system (agent_pass.rs, E03xx codes) provides the containment action authorization framework.
 
@@ -33,7 +33,7 @@ No new Rust crate dependencies required. Phase 40 builds entirely on existing in
 
 | Component | Location | Purpose | Why Standard |
 |-----------|----------|---------|--------------|
-| Value::Struct | `src/interp.rs` | All IR types are Value::Struct with named fields | Established pattern for all Nixe types |
+| Value::Struct | `src/interp.rs` | All IR types are Value::Struct with named fields | Established pattern for all Tallow types |
 | Module sentinels | `src/interp.rs:1280-1297` | `__module_X__` pattern for namespace dispatch | How all capitalized types route |
 | call_function dispatch | `src/interp.rs:2156+` | Static method dispatch (Type.method) | DoraCitIncident, MpcSession pattern |
 | osint::dispatch | `src/stdlib/osint.rs` | STIX types, IntelGraph, IOC enrichment | Phase 22 foundation |
@@ -123,7 +123,7 @@ At the interpreter level, these check the current execution context for @agent_t
 ### Pattern 3: STIX Bundle Ingestion (Feed → Typed Objects)
 
 **What:** StixBundle.ingest(json) parses STIX 2.1 JSON bundles into typed Value::Struct objects.
-**When to use:** Converting external threat intelligence feeds into Nixe-native types.
+**When to use:** Converting external threat intelligence feeds into Tallow-native types.
 **Why:** IR-06 and the STIX/TAXII integration requirement.
 
 ```rust
@@ -348,7 +348,7 @@ None -- existing test infrastructure covers all phase requirements. Tests will b
 
 1. **ATT&CK Technique Granularity**
    - What we know: 14 tactics, 200+ techniques, 600+ sub-techniques
-   - What's unclear: How deep to encode the taxonomy in Nixe
+   - What's unclear: How deep to encode the taxonomy in Tallow
    - Recommendation: Use string-based technique IDs with regex validation (`T\d{4}(\.\d{3})?`), provide tactic lookup as a function, not an exhaustive enum
 
 2. **Real vs Simulated TAXII Client**

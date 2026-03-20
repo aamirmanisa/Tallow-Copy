@@ -979,7 +979,7 @@ mod tests {
 
     #[test]
     fn hello_nx() {
-        let source = include_str!("../tests/fixtures/hello.nx");
+        let source = include_str!("../tests/fixtures/hello.tl");
         let (tokens, errors) = tokenize(source);
         assert!(errors.is_empty(), "lex errors: {errors:?}");
 
@@ -991,7 +991,7 @@ mod tests {
             TokenKind::LBrace,
             TokenKind::Ident("print".into()),
             TokenKind::LParen,
-            TokenKind::StringLit("hello from nixe".into()),
+            TokenKind::StringLit("hello from tallow".into()),
             TokenKind::RParen,
             TokenKind::RBrace,
             TokenKind::Eof,
@@ -2093,7 +2093,7 @@ mod tests {
         assert_eq!(k, vec![TokenKind::Comma, TokenKind::Eof]);
     }
 
-    // Float literal with no leading digit before the dot is NOT a valid Nixe float;
+    // Float literal with no leading digit before the dot is NOT a valid Tallow float;
     // verify that `.5` is tokenised as Dot + IntLit(5) (or as the lexer actually handles
     // it) rather than silently producing a wrong FloatLit.
 

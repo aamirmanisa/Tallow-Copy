@@ -6,9 +6,9 @@
 
 ## Summary
 
-Phase 33 adds six advanced cryptographic protocols to Nixe's stdlib crypto module: FROST threshold signatures (RFC 9591), OPAQUE asymmetric PAKE (RFC 9807), BBS+ anonymous credentials, Noise Framework encrypted channels, RSA blind signatures (RFC 9474), and SPAKE2 balanced PAKE (RFC 9382). All six have mature Rust crate implementations with security audits.
+Phase 33 adds six advanced cryptographic protocols to Tallow's stdlib crypto module: FROST threshold signatures (RFC 9591), OPAQUE asymmetric PAKE (RFC 9807), BBS+ anonymous credentials, Noise Framework encrypted channels, RSA blind signatures (RFC 9474), and SPAKE2 balanced PAKE (RFC 9382). All six have mature Rust crate implementations with security audits.
 
-The implementation follows the established pattern from Phase 29: new functions are added to `src/stdlib/crypto.rs` dispatch table, the interpreter routes calls via the `__module_crypto__` sentinel in `src/interp.rs`, and the stdlib stub file `stdlib/crypto.nx` documents the API surface. Given the project's precedent of simulating complex protocols via BLAKE3 when real crate dependencies are too heavy (SLH-DSA, FALCON, FrodoKEM, AEGIS), and using real crates where practical (AES-GCM-SIV, XChaCha20, HKDF, AES-KW, Ed25519, X25519), the research recommends a mixed approach: **real crates for SPAKE2 and snow (small dependency footprint)**, and **BLAKE3-simulated for FROST, OPAQUE, BBS+, and blind-rsa-signatures (heavy dependency trees)**. This keeps the binary size manageable while delivering correct API shapes and test coverage.
+The implementation follows the established pattern from Phase 29: new functions are added to `src/stdlib/crypto.rs` dispatch table, the interpreter routes calls via the `__module_crypto__` sentinel in `src/interp.rs`, and the stdlib stub file `stdlib/crypto.tl` documents the API surface. Given the project's precedent of simulating complex protocols via BLAKE3 when real crate dependencies are too heavy (SLH-DSA, FALCON, FrodoKEM, AEGIS), and using real crates where practical (AES-GCM-SIV, XChaCha20, HKDF, AES-KW, Ed25519, X25519), the research recommends a mixed approach: **real crates for SPAKE2 and snow (small dependency footprint)**, and **BLAKE3-simulated for FROST, OPAQUE, BBS+, and blind-rsa-signatures (heavy dependency trees)**. This keeps the binary size manageable while delivering correct API shapes and test coverage.
 
 **Primary recommendation:** Simulate FROST/OPAQUE/BBS+/blind-RSA via BLAKE3 domain-separated hashing (matching Phase 29 SLH-DSA/FALCON pattern), use real `snow` crate for Noise Framework, and real `spake2` crate for SPAKE2. All six protocols get full API shape, struct returns, and comprehensive tests.
 
@@ -76,7 +76,7 @@ src/stdlib/crypto.rs
 
 ### Pattern 1: Module Sentinel Dispatch (existing)
 
-**What:** All crypto functions route through `crypto.function_name(args)` in Nixe source, which resolves to `__module_crypto__` sentinel -> FieldAccess -> `call_function("crypto.function_name", args)` -> `stdlib::crypto::dispatch()`.
+**What:** All crypto functions route through `crypto.function_name(args)` in Tallow source, which resolves to `__module_crypto__` sentinel -> FieldAccess -> `call_function("crypto.function_name", args)` -> `stdlib::crypto::dispatch()`.
 
 **When to use:** Every new function.
 
@@ -404,7 +404,7 @@ fn crypto_spake2_exchange(args: &[Value]) -> StdlibResult {
 
 3. **BBS+ credential schema**
    - What we know: BBS+ signs vectors of messages; selective disclosure reveals a subset.
-   - What's unclear: What credential attributes to model in the Nixe API.
+   - What's unclear: What credential attributes to model in the Tallow API.
    - Recommendation: Use generic string array attributes (e.g., `["name", "age", "country"]`), let user choose which to disclose. Matches W3C VC model.
 
 ## Sources

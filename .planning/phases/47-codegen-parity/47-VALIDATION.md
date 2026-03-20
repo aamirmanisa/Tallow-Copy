@@ -56,7 +56,7 @@ created: 2026-03-06
 ## Wave 0 Requirements
 
 - [ ] Tests in `src/codegen.rs` — test stubs for string/array/map/result method codegen
-- [ ] Test fixtures in `tests/fixtures/` — .nx files exercising each method category
+- [ ] Test fixtures in `tests/fixtures/` — .tl files exercising each method category
 
 *Existing test infrastructure covers framework needs. Only test case creation needed.*
 
@@ -66,8 +66,8 @@ created: 2026-03-06
 
 | Behavior | Requirement | Why Manual | Test Instructions |
 |----------|-------------|------------|-------------------|
-| Compiled binary output matches interpreter | CGEN-01..08 | Requires running both modes and diffing | `nixe run test.nx > interp.txt && nixe build test.nx && ./test > codegen.txt && diff interp.txt codegen.txt` |
-| Multi-file compiled binary links correctly | CGEN-05 | Requires actual .nx file dependency tree | Build examples/multifile/ via codegen, verify output |
+| Compiled binary output matches interpreter | CGEN-01..08 | Requires running both modes and diffing | `tallow run test.tl > interp.txt && tallow build test.tl && ./test > codegen.txt && diff interp.txt codegen.txt` |
+| Multi-file compiled binary links correctly | CGEN-05 | Requires actual .tl file dependency tree | Build examples/multifile/ via codegen, verify output |
 | Stdlib FFI works on clean system | CGEN-06, CGEN-07 | Requires system without dev libraries | Test on minimal Windows/Linux install |
 
 ---

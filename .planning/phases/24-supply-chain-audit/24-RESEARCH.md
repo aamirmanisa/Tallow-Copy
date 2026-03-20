@@ -6,9 +6,9 @@
 
 ## Summary
 
-Phase 24 adds six supply chain security and audit capabilities to Nixe. The requirements split into two categories: (1) software supply chain integrity (SBOM generation, reproducible builds, package signatures with SLSA provenance) and (2) runtime security and data audit (seccomp-bpf sandboxing, hash-chained Merkle tree audit logs, data lineage tracking).
+Phase 24 adds six supply chain security and audit capabilities to Tallow. The requirements split into two categories: (1) software supply chain integrity (SBOM generation, reproducible builds, package signatures with SLSA provenance) and (2) runtime security and data audit (seccomp-bpf sandboxing, hash-chained Merkle tree audit logs, data lineage tracking).
 
-All six requirements can be implemented using Nixe's existing infrastructure patterns. SBOM generation is a CLI command that reads `Cargo.lock` and `nixe.lock` to produce CycloneDX JSON -- no external crate needed since the format is straightforward JSON. Reproducible builds require adding deterministic clang flags to the codegen pipeline. Package signatures use `ed25519-dalek` (already in deps) with SLSA provenance JSON. The `@sandbox` annotation follows the established annotation pattern (like `@legal`, `@agent_task`), emitting seccomp-bpf filters at runtime on Linux. Merkle tree audit logs extend the existing `nixe audit` infrastructure. Data lineage tracking adds a `Provenance` value wrapper in the interpreter.
+All six requirements can be implemented using Tallow's existing infrastructure patterns. SBOM generation is a CLI command that reads `Cargo.lock` and `tallow.lock` to produce CycloneDX JSON -- no external crate needed since the format is straightforward JSON. Reproducible builds require adding deterministic clang flags to the codegen pipeline. Package signatures use `ed25519-dalek` (already in deps) with SLSA provenance JSON. The `@sandbox` annotation follows the established annotation pattern (like `@legal`, `@agent_task`), emitting seccomp-bpf filters at runtime on Linux. Merkle tree audit logs extend the existing `tallow audit` infrastructure. Data lineage tracking adds a `Provenance` value wrapper in the interpreter.
 
 **Primary recommendation:** Implement in three plans: (1) SBOM + reproducible builds (HARDEN-05, HARDEN-06), (2) package signing + SLSA provenance (HARDEN-07), (3) `@sandbox` + Merkle audit logs + data lineage (AUDIT-01, AUDIT-02, AUDIT-03).
 
@@ -17,8 +17,8 @@ All six requirements can be implemented using Nixe's existing infrastructure pat
 
 | ID | Description | Research Support |
 |----|-------------|-----------------|
-| HARDEN-05 | `nixe sbom` generates CycloneDX or SPDX bill of materials | CLI command parsing Cargo.lock + nixe.lock, emitting CycloneDX 1.6 JSON. No new crates -- hand-roll JSON from serde_json. |
-| HARDEN-06 | Reproducible builds -- same source + same nixe version = byte-identical binary | Deterministic clang flags (`-Wdate-time`, `/Brepro`), stable IR emission order, no random hash seeds in codegen |
+| HARDEN-05 | `tallow sbom` generates CycloneDX or SPDX bill of materials | CLI command parsing Cargo.lock + tallow.lock, emitting CycloneDX 1.6 JSON. No new crates -- hand-roll JSON from serde_json. |
+| HARDEN-06 | Reproducible builds -- same source + same tallow version = byte-identical binary | Deterministic clang flags (`-Wdate-time`, `/Brepro`), stable IR emission order, no random hash seeds in codegen |
 | HARDEN-07 | Package signatures via Sigstore/cosign with SLSA provenance attestation | Ed25519 signing (already have ed25519-dalek), in-toto Statement + SLSA Provenance predicate JSON, keyless mode deferred |
 | AUDIT-01 | seccomp-bpf sandboxing via `@sandbox` annotation limiting syscalls per function (Linux only) | New annotation + compiler pass, runtime seccomp filter installation via libc syscalls. Windows: annotation validated but no-op. |
 | AUDIT-02 | Tamper-evident logging -- hash-chained Merkle tree append-only audit logs | Extend existing audit infrastructure with BLAKE3 hash chaining and Merkle proof generation. No new crates. |
@@ -31,13 +31,13 @@ All six requirements can be implemented using Nixe's existing infrastructure pat
 
 | Component | Implementation | Purpose |
 |-----------|---------------|---------|
-| `src/sbom.rs` | New module | CycloneDX 1.6 SBOM generation from Cargo.lock + nixe.lock |
+| `src/sbom.rs` | New module | CycloneDX 1.6 SBOM generation from Cargo.lock + tallow.lock |
 | `src/sandbox_pass.rs` | New compiler pass | `@sandbox` annotation validation, syscall allowlist verification |
 | `src/sandbox_runtime.rs` | New module | seccomp-bpf filter generation and installation (Linux-only) |
 | `src/merkle_audit.rs` | New module | Hash-chained Merkle tree audit log with append/verify/prove |
 | `src/lineage_pass.rs` | New compiler pass | Data lineage propagation validation |
 | `src/codegen.rs` | Extended | Deterministic IR emission, reproducible build flags |
-| `src/main.rs` | Extended | `nixe sbom`, `nixe sign`, `nixe verify` CLI commands |
+| `src/main.rs` | Extended | `tallow sbom`, `tallow sign`, `tallow verify` CLI commands |
 | `src/interp.rs` | Extended | `Value::Provenance` wrapper, lineage-aware operations |
 
 ### Supporting (Already in Cargo.toml)
@@ -83,14 +83,14 @@ src/
   lineage_pass.rs      # Data lineage propagation compiler pass
 ```
 
-### Pattern 1: SBOM Generation (nixe sbom)
+### Pattern 1: SBOM Generation (tallow sbom)
 
 **What:** CLI command that reads dependency lockfiles and produces CycloneDX 1.6 JSON.
-**When to use:** `nixe sbom` command or as part of `nixe build --sbom`.
+**When to use:** `tallow sbom` command or as part of `tallow build --sbom`.
 
 The SBOM must enumerate two dependency trees:
-1. **Rust crate dependencies** -- parsed from `Cargo.lock` (the nixe compiler's own deps that get statically linked into the runtime)
-2. **Nixe package dependencies** -- parsed from `nixe.lock` (the project's declared deps)
+1. **Rust crate dependencies** -- parsed from `Cargo.lock` (the tallow compiler's own deps that get statically linked into the runtime)
+2. **Tallow package dependencies** -- parsed from `tallow.lock` (the project's declared deps)
 
 CycloneDX 1.6 JSON structure:
 ```json
@@ -100,7 +100,7 @@ CycloneDX 1.6 JSON structure:
   "version": 1,
   "metadata": {
     "timestamp": "2026-03-06T12:00:00Z",
-    "tools": [{ "vendor": "nixe-lang", "name": "nixe", "version": "0.3.0" }],
+    "tools": [{ "vendor": "tallow-lang", "name": "tallow", "version": "0.3.0" }],
     "component": { "type": "application", "name": "my-project", "version": "0.1.0" }
   },
   "components": [
@@ -116,20 +116,20 @@ CycloneDX 1.6 JSON structure:
 ```
 
 Key decisions:
-- Use `pkg:cargo/` PURL for Rust crates, `pkg:nixe/` PURL for Nixe packages
+- Use `pkg:cargo/` PURL for Rust crates, `pkg:tallow/` PURL for Tallow packages
 - Parse `Cargo.lock` format (TOML with `[[package]]` entries)
 - Hash values from lockfile checksums
 - SPDX output is secondary -- CycloneDX is primary format
 
 ### Pattern 2: Reproducible Builds
 
-**What:** Same source + same nixe version = byte-identical binary.
+**What:** Same source + same tallow version = byte-identical binary.
 **Sources of non-determinism to eliminate:**
 
 | Source | Fix |
 |--------|-----|
 | Timestamps in PE/COFF | Add `/Brepro` flag (Windows clang-cl) or `-Wl,/Brepro` |
-| `__TIME__`/`__DATE__` macros | Not used in Nixe IR -- no fix needed |
+| `__TIME__`/`__DATE__` macros | Not used in Tallow IR -- no fix needed |
 | HashMap iteration order in codegen | Use `BTreeMap` or sort keys before emission |
 | String constant ordering | Already deterministic (sequential in source order) |
 | Debug info paths | Use `-fdebug-compilation-dir .` for relative paths |
@@ -139,16 +139,16 @@ Key decisions:
 Implementation approach:
 1. Audit `codegen.rs` for any `HashMap` iteration that affects output ordering -- replace with `BTreeMap` or sorted iteration
 2. Add clang flags: `-Wdate-time`, `/Brepro` (Windows), `-fno-ident` (suppress compiler version comment)
-3. Add `nixe build --reproducible` flag (or make it default)
+3. Add `tallow build --reproducible` flag (or make it default)
 4. Test: build twice, compare SHA-256 of output binaries
 
 ### Pattern 3: Package Signatures with SLSA Provenance
 
-**What:** Published Nixe packages carry Ed25519 signatures and SLSA provenance attestation.
+**What:** Published Tallow packages carry Ed25519 signatures and SLSA provenance attestation.
 
 Signing flow:
 ```
-nixe pkg publish
+tallow pkg publish
   1. Build package archive (.tar.zst)
   2. Compute SHA-256 of archive
   3. Sign hash with Ed25519 private key
@@ -168,12 +168,12 @@ SLSA Provenance (in-toto Statement v1):
   "predicateType": "https://slsa.dev/provenance/v1",
   "predicate": {
     "buildDefinition": {
-      "buildType": "https://nixe-lang.org/NixeBuild/v1",
+      "buildType": "https://tallow-lang.org/TallowBuild/v1",
       "externalParameters": { "source": "...", "version": "0.1.0" },
-      "internalParameters": { "nixe_version": "0.3.0" }
+      "internalParameters": { "tallow_version": "0.3.0" }
     },
     "runDetails": {
-      "builder": { "id": "https://nixe-lang.org/builder/local" },
+      "builder": { "id": "https://tallow-lang.org/builder/local" },
       "metadata": { "invocationId": "...", "startedOn": "...", "finishedOn": "..." }
     }
   }
@@ -182,7 +182,7 @@ SLSA Provenance (in-toto Statement v1):
 
 Verification flow:
 ```
-nixe pkg verify my-package
+tallow pkg verify my-package
   1. Fetch package + signature + provenance
   2. Verify Ed25519 signature against known public key
   3. Verify provenance statement signature
@@ -273,7 +273,7 @@ struct AuditEntry {
 
 Verify integrity: walk the chain, recompute each hash, confirm match. Verify inclusion: standard Merkle proof (sibling hashes from leaf to root).
 
-This extends the existing `nixe audit` command -- the current audit generates a report from `@legal` annotations. The Merkle log adds runtime tamper-evident storage.
+This extends the existing `tallow audit` command -- the current audit generates a report from `@legal` annotations. The Merkle log adds runtime tamper-evident storage.
 
 ### Pattern 6: Data Lineage Tracking
 
@@ -327,7 +327,7 @@ Key behavior:
 | Ed25519 signing | Custom signing | `ed25519-dalek` (already in deps) | Constant-time, audited implementation |
 | BLAKE3 hashing | Custom hash | `blake3` (already in deps) | Fastest cryptographic hash, already in use |
 | SHA-256 for SBOM | Custom hash | `sha2` (already in deps) | Standard, required for PURL hashes |
-| TOML parsing (Cargo.lock) | Custom parser | `toml` (already in deps) | Already used for nixe.toml |
+| TOML parsing (Cargo.lock) | Custom parser | `toml` (already in deps) | Already used for tallow.toml |
 | JSON serialization | Custom JSON | `serde_json` (already in deps) | CycloneDX, SLSA provenance are JSON |
 
 **Key insight:** Every library needed for this phase is already in `Cargo.toml`. Zero new dependencies expected.
@@ -337,7 +337,7 @@ Key behavior:
 ### Pitfall 1: seccomp Filter Irreversibility
 **What goes wrong:** seccomp filters cannot be removed once installed. If you install a restrictive filter, the entire process is restricted for the remainder of its lifetime.
 **Why it happens:** Linux kernel design -- seccomp is a one-way ratchet for security.
-**How to avoid:** Either (a) use thread-level sandboxing where the sandboxed function runs in a dedicated thread that exits after completion, or (b) use fork-exec to run sandboxed code in a subprocess. For Nixe codegen, emit a `fork()` + sandboxed execution pattern.
+**How to avoid:** Either (a) use thread-level sandboxing where the sandboxed function runs in a dedicated thread that exits after completion, or (b) use fork-exec to run sandboxed code in a subprocess. For Tallow codegen, emit a `fork()` + sandboxed execution pattern.
 **Warning signs:** Tests hanging or crashing after seccomp installation because the test harness itself can't make syscalls.
 
 ### Pitfall 2: Non-Deterministic HashMap in Codegen
@@ -426,7 +426,7 @@ fn install_seccomp_filter(allowed_syscalls: &[u32]) {
 ### SLSA Provenance Statement
 ```rust
 // Source: in-toto Statement v1 + SLSA Provenance v1
-fn slsa_provenance(artifact_name: &str, sha256: &str, nixe_version: &str) -> serde_json::Value {
+fn slsa_provenance(artifact_name: &str, sha256: &str, tallow_version: &str) -> serde_json::Value {
     serde_json::json!({
         "_type": "https://in-toto.io/Statement/v1",
         "subject": [{
@@ -436,12 +436,12 @@ fn slsa_provenance(artifact_name: &str, sha256: &str, nixe_version: &str) -> ser
         "predicateType": "https://slsa.dev/provenance/v1",
         "predicate": {
             "buildDefinition": {
-                "buildType": "https://nixe-lang.org/NixeBuild/v1",
+                "buildType": "https://tallow-lang.org/TallowBuild/v1",
                 "externalParameters": {},
-                "internalParameters": { "nixe_version": nixe_version }
+                "internalParameters": { "tallow_version": tallow_version }
             },
             "runDetails": {
-                "builder": { "id": "https://nixe-lang.org/builder/local" }
+                "builder": { "id": "https://tallow-lang.org/builder/local" }
             }
         }
     })
@@ -479,7 +479,7 @@ fn slsa_provenance(artifact_name: &str, sha256: &str, nixe_version: &str) -> ser
 3. **Reproducible builds across platforms**
    - What we know: LLVM can produce deterministic output with right flags. Cross-compilation may introduce differences.
    - What's unclear: Can we guarantee byte-identical output across Windows/Linux/macOS for the same target?
-   - Recommendation: Define "reproducible" as "same host OS + same nixe version + same source = identical binary". Cross-OS reproducibility is a non-goal for v0.4.
+   - Recommendation: Define "reproducible" as "same host OS + same tallow version + same source = identical binary". Cross-OS reproducibility is a non-goal for v0.4.
 
 ## Validation Architecture
 

@@ -75,20 +75,20 @@ No TODOs, FIXMEs, placeholders, empty implementations, or stub returns found in 
 
 ### 1. OTel Span Export to Real Trace Viewer
 
-**Test:** Run a Nixe agent program, collect SpanBuffer output, import into Jaeger or Grafana Tempo
+**Test:** Run a Tallow agent program, collect SpanBuffer output, import into Jaeger or Grafana Tempo
 **Expected:** Spans appear as connected trace tree with parent-child relationships, LLM call spans nested under step spans
 **Why human:** OTLP/JSON format correctness beyond structural validation requires a real trace viewer to confirm visual rendering
 
 ### 2. Graceful Shutdown Under Real Ctrl-C
 
-**Test:** Run a long-running agent (`nixe run agent.nx`), press Ctrl-C during execution
-**Expected:** "[nixe] Shutdown signal received..." then "[nixe] Graceful shutdown: agent state persisted at step N", exit code 0
+**Test:** Run a long-running agent (`tallow run agent.tl`), press Ctrl-C during execution
+**Expected:** "[tallow] Shutdown signal received..." then "[tallow] Graceful shutdown: agent state persisted at step N", exit code 0
 **Why human:** Signal handling is platform-specific and race-condition sensitive; automated test simulates flag but not actual signal
 
 ### 3. Crash Recovery End-to-End
 
 **Test:** Run agent, let it checkpoint, forcefully terminate (kill process), re-run same agent
-**Expected:** "[nixe] Recovered agent 'X' from checkpoint (step N)", agent continues from step N instead of step 0
+**Expected:** "[tallow] Recovered agent 'X' from checkpoint (step N)", agent continues from step N instead of step 0
 **Why human:** True crash simulation requires process kill, not just test fixture
 
 ### Gaps Summary

@@ -79,9 +79,9 @@ completed: 2026-03-07
 - Call sites resolve to specialized version via re-inference at emit time
 
 ### Name Mangling
-- `identity<i32>` called with int -> `nixe.identity.i64`
-- `identity<String>` called with string -> `nixe.identity.String`
-- Multi-param: `pair<i64, String>` -> `nixe.pair.i64.String`
+- `identity<i32>` called with int -> `tallow.identity.i64`
+- `identity<String>` called with string -> `tallow.identity.String`
+- Multi-param: `pair<i64, String>` -> `tallow.pair.i64.String`
 
 ## Test Results
 

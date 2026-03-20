@@ -1,4 +1,4 @@
-# NIXE Programming Language — Complete Design Documentation
+# TALLOW Programming Language — Complete Design Documentation
 > Export for Claude Code  
 > Version: 0.1-design  
 > Status: Pre-compiler, syntax + architecture locked
@@ -28,10 +28,10 @@
 ## 1. IDENTITY & VISION
 
 ### Name
-**NIXE** (pronounced /nɪks/ — rhymes with "fix")
+**TALLOW** (pronounced /nɪks/ — rhymes with "fix")
 
 ### Etymology
-- *Nixe* (German): a water nymph that appears, then vanishes — perfect privacy metaphor
+- *Tallow* (German): a water nymph that appears, then vanishes — perfect privacy metaphor
 - *To nix*: to cancel, erase, void — zero data retention
 - The river Styx: what crosses over doesn't come back
 
@@ -39,38 +39,38 @@
 > *privacy-first systems language*
 
 ### File Extension
-`.nx`
+`.tl`
 
 ### CLI
 ```bash
-nixe build main.nx
-nixe run scraper.nx
-nixe audit              # generates legal compliance report
-nixe version            # 0.1.0
+tallow build main.tl
+tallow run scraper.tl
+tallow audit              # generates legal compliance report
+tallow version            # 0.1.0
 ```
 
 ### Core Philosophy
 > **Illegal operations don't compile. Legal ones are fast by default.**
 
 ### The One Sentence Pitch
-*Nixe is a systems programming language where privacy, legal compliance, and post-quantum cryptography are enforced at compile time — not bolted on after.*
+*Tallow is a systems programming language where privacy, legal compliance, and post-quantum cryptography are enforced at compile time — not bolted on after.*
 
-### Why Nixe Exists
+### Why Tallow Exists
 Every existing language treats privacy as a library problem. Developers:
 - Import `crypto` and hope they use it right
 - Add GDPR compliance as a post-launch checklist
 - Implement IP rotation via fragile third-party proxies
 - Migrate to post-quantum crypto only when forced
 
-Nixe makes all of this **wrong by default impossible**.
+Tallow makes all of this **wrong by default impossible**.
 
 ---
 
 ## 2. COMPETITIVE LANDSCAPE
 
-### What Every Competitor Does vs. Nixe
+### What Every Competitor Does vs. Tallow
 
-| Feature | Rust | Mojo | Go | Carbon | Jule | **Nixe** |
+| Feature | Rust | Mojo | Go | Carbon | Jule | **Tallow** |
 |---------|------|------|-----|--------|------|----------|
 | Memory safety | ✅ | ✅ | Partial | ✅ | ✅ | ✅ |
 | Systems performance | ✅ | ✅ | Partial | ✅ | ✅ | ✅ |
@@ -110,7 +110,7 @@ Nixe makes all of this **wrong by default impossible**.
 
 **Speed targets vs Python + uv:**
 
-| Operation | Python + uv | Nixe Target | Method |
+| Operation | Python + uv | Tallow Target | Method |
 |-----------|------------|-------------|--------|
 | Script startup | 80ms | <1ms | Native binary, no interpreter |
 | HTTP fetch (1 req) | ~2ms | ~50µs | io_uring |
@@ -135,7 +135,7 @@ Nixe makes all of this **wrong by default impossible**.
   - `.contract` — contractual necessity
   - `.vital_interests` — emergency situations
 - Jurisdiction-aware: auto-detects and applies relevant law
-- `nixe audit` generates court-ready compliance documentation
+- `tallow audit` generates court-ready compliance documentation
 
 ### Pillar 4: Post-Quantum Cryptography Default
 - ML-KEM-768 for key exchange (NIST PQC standard)
@@ -159,7 +159,7 @@ Nixe makes all of this **wrong by default impossible**.
 ### Variables and Mutability
 ```nx
 // Immutable by default
-let name = "nixe"           // String, immutable
+let name = "tallow"           // String, immutable
 var count = 0               // Int, mutable
 
 // Explicit types
@@ -472,7 +472,7 @@ Every `@legal`-annotated function automatically generates:
   "retain_until": "2026-03-31",
   "records_processed": 4821,
   "compliance_status": "COMPLIANT",
-  "nixe_version": "0.1.0"
+  "tallow_version": "0.1.0"
 }
 ```
 
@@ -500,12 +500,12 @@ fn collect_emails(urls: []URL) -> []Email {
 }
 ```
 
-### The `nixe audit` Command
+### The `tallow audit` Command
 ```bash
-nixe audit                    # audit current project
-nixe audit --format json      # machine-readable
-nixe audit --jurisdiction eu  # EU-specific compliance check
-nixe audit --since 2026-01-01 # audit period
+tallow audit                    # audit current project
+tallow audit --format json      # machine-readable
+tallow audit --jurisdiction eu  # EU-specific compliance check
+tallow audit --since 2026-01-01 # audit period
 
 # Output:
 # ✅ 12 functions audited
@@ -527,10 +527,10 @@ Crypto is a method on the **type**, not an imported library function.
 
 ```nx
 // NOT this (library approach):
-import nixe.crypto
+import tallow.crypto
 let sealed = crypto.encrypt(secret, algo: .aes_256)
 
-// THIS (Nixe approach):
+// THIS (Tallow approach):
 let sealed = secret.encrypt()        // crypto is a method on String
 ```
 
@@ -647,7 +647,7 @@ let resp = fetch("https://example.com")
 let resp = fetch("https://example.com",
     method:    .GET,
     timeout:   10.seconds,
-    headers:   {"User-Agent": "nixe/0.1", "Accept": "text/html"},
+    headers:   {"User-Agent": "tallow/0.1", "Accept": "text/html"},
     body:      nil,
     rotate_ip: true,            // use IPPool if available
     follow_redirects: true,     // default true
@@ -748,7 +748,7 @@ fn main() {
     // net.ipv4.ip_local_port_range = 1024 65535
     // net.ipv4.tcp_tw_reuse = 1
     // net.core.somaxconn = 65535
-    // All changes logged to /tmp/nixe-kernel-changes.log
+    // All changes logged to /tmp/tallow-kernel-changes.log
     // Reversed on exit via defer
 }
 ```
@@ -928,40 +928,40 @@ fn init_required_resource() -> Resource {
 ## 11. STANDARD LIBRARY STRUCTURE
 
 ```
-nixe.http          — HTTP client/server
-nixe.html          — HTML parsing, CSS selectors
-nixe.crypto        — All cryptographic primitives
-nixe.net           — IPPool, sockets, DNS, TLS
-nixe.fs            — Filesystem operations
-nixe.db            — Database connections (pg, sqlite, redis)
-nixe.json          — JSON parse/serialize
-nixe.legal         — @legal runtime + audit log generation
-nixe.agent         — Agent task runtime
-nixe.time          — Time, duration, timezone
-nixe.log           — Structured logging (privacy-aware)
-nixe.env           — Environment variables
-nixe.process       — Process management
-nixe.sync          — Channels, mutexes, atomics
-nixe.test          — Testing framework
-nixe.fmt           — String formatting
-nixe.math          — Math utilities
-nixe.rand          — CSPRNG
-nixe.regex         — Regular expressions
-nixe.url           — URL parsing/manipulation
-nixe.cli           — CLI argument parsing
-nixe.config        — Config file parsing (TOML/YAML/JSON)
-nixe.compress      — gzip/zstd/brotli
-nixe.mime          — MIME type detection
+tallow.http          — HTTP client/server
+tallow.html          — HTML parsing, CSS selectors
+tallow.crypto        — All cryptographic primitives
+tallow.net           — IPPool, sockets, DNS, TLS
+tallow.fs            — Filesystem operations
+tallow.db            — Database connections (pg, sqlite, redis)
+tallow.json          — JSON parse/serialize
+tallow.legal         — @legal runtime + audit log generation
+tallow.agent         — Agent task runtime
+tallow.time          — Time, duration, timezone
+tallow.log           — Structured logging (privacy-aware)
+tallow.env           — Environment variables
+tallow.process       — Process management
+tallow.sync          — Channels, mutexes, atomics
+tallow.test          — Testing framework
+tallow.fmt           — String formatting
+tallow.math          — Math utilities
+tallow.rand          — CSPRNG
+tallow.regex         — Regular expressions
+tallow.url           — URL parsing/manipulation
+tallow.cli           — CLI argument parsing
+tallow.config        — Config file parsing (TOML/YAML/JSON)
+tallow.compress      — gzip/zstd/brotli
+tallow.mime          — MIME type detection
 ```
 
-### Key Module: `nixe.http`
+### Key Module: `tallow.http`
 ```nx
-import nixe.http
+import tallow.http
 
 // Client
 let client = http.Client {
     timeout:    30.seconds,
-    user_agent: "nixe/0.1",
+    user_agent: "tallow/0.1",
     follow_redirects: true
 }
 
@@ -975,7 +975,7 @@ let resp = client.post("https://api.example.com/data",
 let server = http.Server { port: 8080 }
 
 server.get("/") { req -> 
-    http.Response.ok("hello from nixe")
+    http.Response.ok("hello from tallow")
 }
 
 server.post("/data") { req ->
@@ -987,9 +987,9 @@ server.post("/data") { req ->
 server.listen()
 ```
 
-### Key Module: `nixe.log`
+### Key Module: `tallow.log`
 ```nx
-import nixe.log
+import tallow.log
 
 // Privacy-aware logging — automatically redacts private types
 log.info("processing user {email}")         // logs "processing user e***@***.com"
@@ -1019,11 +1019,11 @@ log.fatal("unrecoverable: {err}")  // exits after logging
 - **Frontend**: Hand-written lexer + recursive descent parser in Rust
 - **IR**: Custom typed AST → LLVM IR
 - **Backend**: LLVM (x86-64, ARM64, RISC-V)
-- **Self-hosting**: Nixe compiler written in Nixe (milestone target)
+- **Self-hosting**: Tallow compiler written in Tallow (milestone target)
 
 ### Compilation Pipeline
 ```
-Source (.nx)
+Source (.tl)
     ↓
 Lexer → Token stream
     ↓
@@ -1088,7 +1088,7 @@ Native binary / WASM
 
 ## 13. BUILD TOOLCHAIN
 
-### `nixe.toml` — Project Manifest
+### `tallow.toml` — Project Manifest
 ```toml
 [package]
 name    = "my-scraper"
@@ -1097,8 +1097,8 @@ author  = "Your Name"
 license = "MIT"
 
 [dependencies]
-nixe-html   = "0.3"
-nixe-db     = "0.2"
+tallow-html   = "0.3"
+tallow-db     = "0.2"
 
 [legal]
 # Default legal settings for the project
@@ -1119,60 +1119,60 @@ audit_enabled   = true
 ### CLI Commands
 ```bash
 # Create new project
-nixe new my-project
-nixe new my-project --template scraper
-nixe new my-project --template agent
-nixe new my-project --template api
+tallow new my-project
+tallow new my-project --template scraper
+tallow new my-project --template agent
+tallow new my-project --template api
 
 # Build
-nixe build                      # debug build
-nixe build --release            # optimized
-nixe build --target wasm        # WebAssembly
-nixe build --target arm64-linux # cross-compile
+tallow build                      # debug build
+tallow build --release            # optimized
+tallow build --target wasm        # WebAssembly
+tallow build --target arm64-linux # cross-compile
 
 # Run
-nixe run                        # build + run
-nixe run main.nx               # run specific file
-nixe run -- --arg1 val1         # pass args to program
+tallow run                        # build + run
+tallow run main.tl               # run specific file
+tallow run -- --arg1 val1         # pass args to program
 
 # Test
-nixe test                       # run all tests
-nixe test --filter "http"       # run matching tests
-nixe test --coverage            # with coverage report
+tallow test                       # run all tests
+tallow test --filter "http"       # run matching tests
+tallow test --coverage            # with coverage report
 
 # Audit
-nixe audit                      # full compliance audit
-nixe audit --format json        # machine-readable
-nixe audit --jurisdiction eu    # jurisdiction-specific
+tallow audit                      # full compliance audit
+tallow audit --format json        # machine-readable
+tallow audit --jurisdiction eu    # jurisdiction-specific
 
 # Package management
-nixe add nixe-html              # add dependency
-nixe remove nixe-html           # remove dependency
-nixe update                     # update all dependencies
-nixe list                       # list installed packages
+tallow add tallow-html              # add dependency
+tallow remove tallow-html           # remove dependency
+tallow update                     # update all dependencies
+tallow list                       # list installed packages
 
 # Tools
-nixe fmt                        # format code (opinionated)
-nixe lint                       # static analysis
-nixe check                      # type-check without building
-nixe doc                        # generate documentation
+tallow fmt                        # format code (opinionated)
+tallow lint                       # static analysis
+tallow check                      # type-check without building
+tallow doc                        # generate documentation
 ```
 
 ### Project Structure
 ```
 my-scraper/
-├── nixe.toml           # project manifest
+├── tallow.toml           # project manifest
 ├── src/
-│   ├── main.nx         # entry point
-│   ├── scraper.nx      # scraping logic
-│   ├── parser.nx       # HTML parsing
-│   └── models.nx       # data types
+│   ├── main.tl         # entry point
+│   ├── scraper.tl      # scraping logic
+│   ├── parser.tl       # HTML parsing
+│   └── models.tl       # data types
 ├── tests/
-│   ├── scraper_test.nx
-│   └── parser_test.nx
+│   ├── scraper_test.tl
+│   └── parser_test.tl
 ├── logs/
 │   └── audit/          # auto-generated compliance logs
-└── nixe.lock           # locked dependency versions
+└── tallow.lock           # locked dependency versions
 ```
 
 ---
@@ -1185,11 +1185,11 @@ my-scraper/
 - [ ] `@legal` annotation pass + audit log generation
 - [ ] LLVM IR generation
 - [ ] Linux x86-64 binary output
-- [ ] Core stdlib: `nixe.http`, `nixe.crypto`, `nixe.net`, `nixe.legal`
+- [ ] Core stdlib: `tallow.http`, `tallow.crypto`, `tallow.net`, `tallow.legal`
 - [ ] `IPPool` with epoll backend (100K connections)
-- [ ] `nixe build`, `nixe run`, `nixe audit` CLI
+- [ ] `tallow build`, `tallow run`, `tallow audit` CLI
 - [ ] LSP server (VS Code + Neovim support)
-- [ ] nixe-lang.org website
+- [ ] tallow-lang.org website
 
 ### Phase 2 — Scale (Months 12-24)
 - [ ] DPDK backend for IPPool (10M+ connections)
@@ -1197,8 +1197,8 @@ my-scraper/
 - [ ] `@agent_task` system
 - [ ] WebAssembly target
 - [ ] macOS + Windows support
-- [ ] Package registry (pkg.nixe-lang.org)
-- [ ] Self-hosted compiler (Nixe compiling Nixe)
+- [ ] Package registry (pkg.tallow-lang.org)
+- [ ] Self-hosted compiler (Tallow compiling Tallow)
 - [ ] Legal database auto-update module
 
 ### Phase 3 — Ecosystem (Years 2-5)
@@ -1216,7 +1216,7 @@ my-scraper/
 
 ### Example 1: Compliant Price Scraper
 ```nx
-// price_scraper.nx
+// price_scraper.tl
 
 @legal(
     basis:        .public_data,
@@ -1251,7 +1251,7 @@ fn scrape_competitors(domains: []Domain) -> Result<[]Price> {
 }
 
 fn parse_prices(html: Bytes) -> Result<[]Price> {
-    let doc = nixe.html.parse(html)
+    let doc = tallow.html.parse(html)
     doc.select(".price")
        .map { el ->
            let text  = el.text().trim()
@@ -1284,7 +1284,7 @@ fn main() {
 
 ### Example 2: PQC-Encrypted Data Pipeline
 ```nx
-// pipeline.nx
+// pipeline.tl
 
 struct Pipeline {
     keypair: KeyPair,
@@ -1349,7 +1349,7 @@ fn main() {
 
 ### Example 3: Privacy-Safe User Processing
 ```nx
-// users.nx
+// users.tl
 
 struct User {
     id:    u64,
@@ -1391,7 +1391,7 @@ fn send_welcome(user: User) -> Result<()> {
     let link = "https://app.example.com/verify?id={user.id}"
     // user.token in a URL string would fail: ❌ COMPILE ERROR
 
-    nixe.email.send(
+    tallow.email.send(
         to:      user.email,         // Email type — encrypted in transit automatically
         subject: "Welcome {user.name.first()}",
         body:    "Click to verify: {link}"
@@ -1401,7 +1401,7 @@ fn send_welcome(user: User) -> Result<()> {
 
 ### Example 4: Autonomous Research Agent
 ```nx
-// research_agent.nx
+// research_agent.tl
 
 @agent_task(
     id:           task_id,
@@ -1489,7 +1489,7 @@ fn main() {
 
 ---
 
-## APPENDIX B: NIXE vs RUST QUICK COMPARISON
+## APPENDIX B: TALLOW vs RUST QUICK COMPARISON
 
 ```
 // Rust
@@ -1506,14 +1506,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-// Nixe
+// Tallow
 fn main() {
     let resp = fetch("https://example.com").text()
     print(resp)
 }
 ```
 
-Nixe is more concise for application code while matching Rust's safety guarantees — and adding privacy + legal guarantees Rust doesn't have.
+Tallow is more concise for application code while matching Rust's safety guarantees — and adding privacy + legal guarantees Rust doesn't have.
 
 ---
 
@@ -1530,14 +1530,14 @@ Nixe is more concise for application code while matching Rust's safety guarantee
 | `?` operator | Propagate Result error up the call stack |
 | `.redact()` | Method on private types: returns safe-to-log version |
 | PQC | Post-quantum cryptography (ML-KEM, ML-DSA) |
-| `nixe audit` | CLI command generating legal compliance report |
+| `tallow audit` | CLI command generating legal compliance report |
 | comptime | Compile-time execution — zero runtime cost |
 | io_uring | Linux kernel interface for async I/O (high performance) |
 | DPDK | Data Plane Development Kit — kernel bypass networking |
 
 ---
 
-*End of Nixe Complete Design Documentation*  
+*End of Tallow Complete Design Documentation*  
 *Generated: 2026-03-01*  
-*Session: nixe-lang-design*  
-*Next step: Compiler bootstrap (Rust → Nixe)*
+*Session: tallow-lang-design*  
+*Next step: Compiler bootstrap (Rust → Tallow)*

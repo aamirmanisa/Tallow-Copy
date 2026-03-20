@@ -6,9 +6,9 @@
 
 ## Summary
 
-Phase 30 adds three EU regulatory frameworks to Nixe's compile-time enforcement: the Cyber Resilience Act (CRA) for software product security with SBOM mandates, the NIS2 Directive for network/information security with cryptographic policy mapping, and DORA for digital operational resilience in financial services with ICT incident logging. All three regulations entered force between 2023-2025 with staggered compliance deadlines (NIS2: October 2024 transposition, DORA: January 2025 application, CRA: December 2027 main obligations).
+Phase 30 adds three EU regulatory frameworks to Tallow's compile-time enforcement: the Cyber Resilience Act (CRA) for software product security with SBOM mandates, the NIS2 Directive for network/information security with cryptographic policy mapping, and DORA for digital operational resilience in financial services with ICT incident logging. All three regulations entered force between 2023-2025 with staggered compliance deadlines (NIS2: October 2024 transposition, DORA: January 2025 application, CRA: December 2027 main obligations).
 
-The implementation builds directly on Phase 24's existing SBOM infrastructure (`src/sbom.rs` with CycloneDX 1.6 generation from Cargo.lock/nixe.lock) and Phase 29's crypto algorithm inventory (`src/stdlib/crypto.rs` with 50+ dispatch arms covering PQC, classical, and simulated algorithms). CRA compliance extends the existing `nixe sbom` command with vulnerability cross-referencing and a new `@cra_class` annotation. NIS2 adds a crypto policy compiler pass that validates algorithm usage against BSI TR-02102-1 recommendations. DORA adds ICT incident logging types and severity classification in the interpreter with a `nixe audit --dora` report generator.
+The implementation builds directly on Phase 24's existing SBOM infrastructure (`src/sbom.rs` with CycloneDX 1.6 generation from Cargo.lock/tallow.lock) and Phase 29's crypto algorithm inventory (`src/stdlib/crypto.rs` with 50+ dispatch arms covering PQC, classical, and simulated algorithms). CRA compliance extends the existing `tallow sbom` command with vulnerability cross-referencing and a new `@cra_class` annotation. NIS2 adds a crypto policy compiler pass that validates algorithm usage against BSI TR-02102-1 recommendations. DORA adds ICT incident logging types and severity classification in the interpreter with a `tallow audit --dora` report generator.
 
 **Primary recommendation:** Implement in three plans: (1) CRA SBOM extension + `@cra_class` annotation, (2) NIS2 crypto policy pass + BSI TR-02102 algorithm table, (3) DORA ICT incident logging + severity classification + audit reports.
 
@@ -19,17 +19,17 @@ The roadmap specifies "CRA-01 through CRA-05, NIS2-01 through NIS2-03, DORA-01 t
 
 | ID | Description | Research Support |
 |----|-------------|-----------------|
-| CRA-01 | `nixe audit --cra` generates CycloneDX/SPDX SBOM with vulnerability cross-references meeting CRA Annex I | Extend existing `sbom.rs` with vulnerabilities array, VEX status, and SPDX output format. Use CycloneDX 1.6 vulnerabilities schema. |
+| CRA-01 | `tallow audit --cra` generates CycloneDX/SPDX SBOM with vulnerability cross-references meeting CRA Annex I | Extend existing `sbom.rs` with vulnerabilities array, VEX status, and SPDX output format. Use CycloneDX 1.6 vulnerabilities schema. |
 | CRA-02 | `@cra_class(level)` annotation classifies software products (default, class_i, class_ii, critical) | New compiler pass (`cra_pass.rs`) validating annotation; class_ii triggers additional checks (documented vuln handling, SBOM mandatory, third-party assessment flag) |
 | CRA-03 | CRA Annex I essential security requirements validated at compile time | Extend `@cra_class` pass to enforce: secure defaults, data protection, update capability, incident reporting hooks |
 | CRA-04 | Vulnerability handling obligations tracked per CRA Art.11 | SBOM generation includes known vulnerability lookup against component PURLs; vulnerability disclosure timeline tracking |
-| CRA-05 | CRA compliance report generation with Annex I checklist | `nixe audit --cra` text/JSON output with per-requirement pass/fail status |
+| CRA-05 | CRA compliance report generation with Annex I checklist | `tallow audit --cra` text/JSON output with per-requirement pass/fail status |
 | NIS2-01 | NIS2 Art.21 crypto policy mapping with BSI TR-02102 compliance | New `nis2_pass.rs` compiler pass scanning crypto function calls, mapping algorithms to BSI TR-02102 recommendation status |
 | NIS2-02 | Warn on non-compliant algorithm usage (deprecated/weak algorithms) | BSI TR-02102-1 algorithm table: SHA-1 deprecated, RSA<2048 deprecated, 3DES deprecated, MD5 forbidden, etc. |
-| NIS2-03 | `nixe audit --nis2` produces NIS2-specific compliance report | Report covers Art.21 measures: crypto policy, incident response capability, supply chain security, access control |
+| NIS2-03 | `tallow audit --nis2` produces NIS2-specific compliance report | Report covers Art.21 measures: crypto policy, incident response capability, supply chain security, access control |
 | DORA-01 | DORA ICT incident logging with all required fields per Art.19 | New `DoraCitIncident` struct with: id, timestamp, detection_time, classification, description, affected_services, impact_assessment, root_cause, recovery_actions |
 | DORA-02 | Automatic severity classification per DORA RTS criteria | Classification based on: affected clients count, financial impact, duration, data sensitivity, cross-border impact, criticality of service |
-| DORA-03 | `nixe audit --dora` produces DORA-specific compliance report with 24h/72h notification timeline tracking | Report includes: incident inventory, severity stats, notification deadline compliance, ICT risk indicators |
+| DORA-03 | `tallow audit --dora` produces DORA-specific compliance report with 24h/72h notification timeline tracking | Report includes: incident inventory, severity stats, notification deadline compliance, ICT risk indicators |
 </phase_requirements>
 
 ## Standard Stack
@@ -41,10 +41,10 @@ The roadmap specifies "CRA-01 through CRA-05, NIS2-01 through NIS2-03, DORA-01 t
 | `src/cra_pass.rs` | New compiler pass | `@cra_class` annotation validation, Annex I requirement checks |
 | `src/nis2_pass.rs` | New compiler pass | NIS2 Art.21 crypto policy mapping, BSI TR-02102 algorithm validation |
 | `src/sbom.rs` | Extended | Add SPDX output, vulnerability cross-references, VEX status |
-| `src/main.rs` | Extended | `nixe audit --cra`, `--nis2`, `--dora` subcommand flags; DORA incident logging |
+| `src/main.rs` | Extended | `tallow audit --cra`, `--nis2`, `--dora` subcommand flags; DORA incident logging |
 | `src/interp.rs` | Extended | DoraCitIncident type sentinels, NIS2 crypto policy runtime |
 | `src/lib.rs` | Extended | Register `cra_pass` and `nis2_pass` modules |
-| `stdlib/legal.nx` | Extended | Add CRA/NIS2/DORA type stubs and reporting functions |
+| `stdlib/legal.tl` | Extended | Add CRA/NIS2/DORA type stubs and reporting functions |
 
 ### Supporting (Already in Cargo.toml)
 
@@ -54,7 +54,7 @@ The roadmap specifies "CRA-01 through CRA-05, NIS2-01 through NIS2-03, DORA-01 t
 | `blake3` | Content hashing for SBOM integrity | Yes |
 | `sha2` | SHA-256 for SBOM artifact hashes | Yes |
 | `chrono` (stub) | ISO 8601 timestamps for incidents | Yes (timestamp function in main.rs) |
-| `toml` | Reading nixe.toml for CRA class configuration | Yes |
+| `toml` | Reading tallow.toml for CRA class configuration | Yes |
 
 ### Alternatives Considered
 
@@ -62,7 +62,7 @@ The roadmap specifies "CRA-01 through CRA-05, NIS2-01 through NIS2-03, DORA-01 t
 |------------|-----------|----------|
 | Hand-rolled SPDX JSON | `spdx-rs` crate | Adds dependency; SPDX 2.3 JSON is simple enough for serde_json |
 | In-memory vuln DB | NVD API calls | Phase 30 uses offline PURL-based matching; live NVD integration is Phase 36 (supply chain integrity) |
-| Full DORA incident management | External ITSM | Nixe provides the logging/classification primitives; integration with ITSM tools is out of scope |
+| Full DORA incident management | External ITSM | Tallow provides the logging/classification primitives; integration with ITSM tools is out of scope |
 
 **Installation:** No new `cargo add` commands needed. All features implemented using existing dependencies.
 
@@ -77,13 +77,13 @@ src/
   main.rs               # Extended: --cra/--nis2/--dora audit flags + DORA incident types
   interp.rs             # Extended: DoraCitIncident sentinels, nis2 crypto policy dispatch
 stdlib/
-  legal.nx              # Extended: CRA/NIS2/DORA type stubs
+  legal.tl              # Extended: CRA/NIS2/DORA type stubs
 ```
 
 ### Pattern 1: @cra_class Annotation (Compiler Pass)
 
 **What:** New annotation classifying software products per CRA categories.
-**When to use:** Any Nixe project that ships software in the EU market.
+**When to use:** Any Tallow project that ships software in the EU market.
 **Follows:** Existing `@ai_risk_level` annotation pass pattern (ai_act_pass.rs).
 
 ```nx
@@ -222,7 +222,7 @@ Error codes: **E20xx** range for NIS2 pass (note: check no collision).
 - W2000: Algorithm is deprecated per BSI TR-02102
 - E2000: Algorithm is forbidden per BSI TR-02102
 - E2001: Key size below BSI minimum
-- W2001: No crypto policy declared in nixe.toml
+- W2001: No crypto policy declared in tallow.toml
 - W2002: Classical algorithm used where PQC alternative exists
 
 ### Pattern 3: DORA ICT Incident Logging
@@ -253,7 +253,7 @@ LOW:      all others
 
 ### Pattern 4: Audit Report Extension
 
-**What:** Extend the existing `nixe audit` CLI command with `--cra`, `--nis2`, `--dora` flags.
+**What:** Extend the existing `tallow audit` CLI command with `--cra`, `--nis2`, `--dora` flags.
 **Follows:** Existing audit implementation pattern in main.rs (line 1794+).
 
 ```rust
@@ -284,11 +284,11 @@ SPDX 2.3 JSON minimal structure:
     "spdxVersion": "SPDX-2.3",
     "dataLicense": "CC0-1.0",
     "SPDXID": "SPDXRef-DOCUMENT",
-    "name": "nixe-project-sbom",
-    "documentNamespace": "https://nixe-lang.org/spdx/project-name-uuid",
+    "name": "tallow-project-sbom",
+    "documentNamespace": "https://tallow-lang.org/spdx/project-name-uuid",
     "creationInfo": {
         "created": "2026-03-17T00:00:00Z",
-        "creators": ["Tool: nixe-0.3.0"],
+        "creators": ["Tool: tallow-0.3.0"],
         "licenseListVersion": "3.25"
     },
     "packages": [
@@ -314,9 +314,9 @@ SPDX 2.3 JSON minimal structure:
 ### Anti-Patterns to Avoid
 
 - **Live NVD API calls in SBOM:** Do NOT fetch vulnerabilities from NVD/OSV at SBOM generation time. Use offline PURL matching or a local cache. Live API calls add latency and network dependency to a build tool. Live vulnerability scanning belongs to Phase 36 (supply chain integrity).
-- **Full DORA incident management system:** Nixe provides logging primitives and severity classification. Do NOT build a full incident response workflow -- that's operational tooling, not a language feature.
+- **Full DORA incident management system:** Tallow provides logging primitives and severity classification. Do NOT build a full incident response workflow -- that's operational tooling, not a language feature.
 - **Overcomplicating CRA class enforcement:** `@cra_class` is a declaration with validation. Do NOT try to auto-detect the correct CRA class from code analysis -- the product classification is a business/legal decision.
-- **BSI TR-02102 as hard errors by default:** Algorithm deprecation should be WARNINGS, not errors, to avoid breaking existing code. Only `Forbidden` algorithms (MD5) are errors. Provide `[crypto_policy]` nixe.toml override for strictness level.
+- **BSI TR-02102 as hard errors by default:** Algorithm deprecation should be WARNINGS, not errors, to avoid breaking existing code. Only `Forbidden` algorithms (MD5) are errors. Provide `[crypto_policy]` tallow.toml override for strictness level.
 
 ## Don't Hand-Roll
 
@@ -345,7 +345,7 @@ SPDX 2.3 JSON minimal structure:
 **Warning signs:** Crypto code using deprecated algorithms without any compiler warnings.
 
 ### Pitfall 3: Audit Flag Interaction
-**What goes wrong:** `nixe audit --cra --nis2 --dora` simultaneously may produce garbled output.
+**What goes wrong:** `tallow audit --cra --nis2 --dora` simultaneously may produce garbled output.
 **Why it happens:** Each audit mode generates different report sections.
 **How to avoid:** When multiple flags are set, generate a combined report with clearly separated sections. When no flag is set, fall back to the existing `@legal` audit behavior.
 **Warning signs:** Reports mixing CRA and DORA fields, unclear section boundaries.
@@ -353,13 +353,13 @@ SPDX 2.3 JSON minimal structure:
 ### Pitfall 4: SPDX Namespace Uniqueness
 **What goes wrong:** SPDX `documentNamespace` must be globally unique per spec. Generating the same namespace for different projects violates the spec.
 **Why it happens:** Using a fixed namespace template without project-specific components.
-**How to avoid:** Include project name, version, and a UUID or content hash in the namespace: `https://nixe-lang.org/spdx/{project_name}-{version}-{blake3_first8}`
+**How to avoid:** Include project name, version, and a UUID or content hash in the namespace: `https://tallow-lang.org/spdx/{project_name}-{version}-{blake3_first8}`
 **Warning signs:** SPDX validation tools rejecting the generated SBOM.
 
 ### Pitfall 5: DORA Severity Classification Thresholds
 **What goes wrong:** Hardcoding severity thresholds that don't match the actual DORA RTS values.
 **Why it happens:** DORA delegated RTS (regulatory technical standards) define specific quantitative criteria that evolved during the legislative process.
-**How to avoid:** Make severity thresholds configurable via `[dora]` section in nixe.toml. Default to the values in the DORA RTS (Art.18 of Delegated Regulation 2024/1772): >10% clients for major, >2h duration for significant, etc.
+**How to avoid:** Make severity thresholds configurable via `[dora]` section in tallow.toml. Default to the values in the DORA RTS (Art.18 of Delegated Regulation 2024/1772): >10% clients for major, >2h duration for significant, etc.
 **Warning signs:** Severity classifications that don't match auditor expectations.
 
 ## Code Examples
@@ -487,7 +487,7 @@ pub fn generate_spdx(
     let timestamp = chrono_stub();
     let namespace_hash = blake3::hash(format!("{project_name}-{project_version}").as_bytes());
     let namespace = format!(
-        "https://nixe-lang.org/spdx/{project_name}-{project_version}-{}",
+        "https://tallow-lang.org/spdx/{project_name}-{project_version}-{}",
         &hex_encode(&namespace_hash.as_bytes()[..8])
     );
 
@@ -519,7 +519,7 @@ pub fn generate_spdx(
         "documentNamespace": namespace,
         "creationInfo": {
             "created": timestamp,
-            "creators": [format!("Tool: nixe-{}", env!("CARGO_PKG_VERSION"))],
+            "creators": [format!("Tool: tallow-{}", env!("CARGO_PKG_VERSION"))],
             "licenseListVersion": "3.25"
         },
         "packages": packages
@@ -535,7 +535,7 @@ pub fn generate_spdx(
 | GDPR-only crypto rules | NIS2 Art.21 + BSI TR-02102 mandatory crypto policy | NIS2 transposition deadline Oct 2024 | Specific algorithm requirements for essential entities |
 | Ad-hoc incident reporting | DORA structured ICT incident classification | DORA application Jan 2025 | Financial entities need typed incident logging |
 | CycloneDX-only SBOM | CycloneDX + SPDX dual format | CRA references both formats | SPDX support needed alongside CycloneDX |
-| Post-hoc compliance checks | Compile-time regulatory enforcement | Nixe innovation | Violations caught before deployment |
+| Post-hoc compliance checks | Compile-time regulatory enforcement | Tallow innovation | Violations caught before deployment |
 
 **Regulatory timeline summary:**
 - **CRA**: Entry into force Dec 10, 2024. Reporting obligations Sep 11, 2026. Main obligations Dec 11, 2027.
@@ -547,23 +547,23 @@ pub fn generate_spdx(
 
 1. **Vulnerability database for CRA SBOM**
    - What we know: CRA requires SBOM with known vulnerabilities cross-referenced. OSV and NVD provide PURL-based vulnerability lookup.
-   - What's unclear: Should `nixe audit --cra` do live vulnerability checks or use a cached/bundled database?
+   - What's unclear: Should `tallow audit --cra` do live vulnerability checks or use a cached/bundled database?
    - Recommendation: Phase 30 uses a static PURL lookup table (bundled known vulns for common crates). Live NVD/OSV integration is deferred to Phase 36 (supply chain integrity) where `DependencyAudit.check(lockfile)` is defined.
 
 2. **NIS2 scope detection**
-   - What we know: NIS2 applies to "essential" and "important" entities. Not every Nixe project is subject to NIS2.
-   - What's unclear: Should NIS2 warnings be opt-in (via nixe.toml) or always-on?
-   - Recommendation: NIS2 checks are triggered by `[nis2]` section in nixe.toml or `--nis2` audit flag. Not on by default.
+   - What we know: NIS2 applies to "essential" and "important" entities. Not every Tallow project is subject to NIS2.
+   - What's unclear: Should NIS2 warnings be opt-in (via tallow.toml) or always-on?
+   - Recommendation: NIS2 checks are triggered by `[nis2]` section in tallow.toml or `--nis2` audit flag. Not on by default.
 
 3. **DORA financial sector specificity**
    - What we know: DORA applies specifically to financial entities (banks, insurance, payment providers, crypto-asset providers).
-   - What's unclear: Should DORA types be in core stdlib or a separate `nixe.dora` module?
-   - Recommendation: DORA types live in the interpreter as sentinels (consistent with all other Phase 30+ types). The `nixe audit --dora` report is the CLI entry point. A separate `dora.nx` stdlib stub is optional.
+   - What's unclear: Should DORA types be in core stdlib or a separate `tallow.dora` module?
+   - Recommendation: DORA types live in the interpreter as sentinels (consistent with all other Phase 30+ types). The `tallow audit --dora` report is the CLI entry point. A separate `dora.tl` stdlib stub is optional.
 
 4. **@cra_class scope**
    - What we know: CRA classification applies to the entire product, not individual functions.
    - What's unclear: Should `@cra_class` be a file-level or project-level annotation?
-   - Recommendation: Support both. Project-level via `[cra]` in nixe.toml (preferred), function-level via `@cra_class` annotation for marking specific modules in a larger product.
+   - Recommendation: Support both. Project-level via `[cra]` in tallow.toml (preferred), function-level via `@cra_class` annotation for marking specific modules in a larger product.
 
 ## Validation Architecture
 
@@ -578,7 +578,7 @@ pub fn generate_spdx(
 ### Phase Requirements -> Test Map
 | Req ID | Behavior | Test Type | Automated Command | File Exists? |
 |--------|----------|-----------|-------------------|-------------|
-| CRA-01 | `nixe audit --cra` generates SBOM with vulns | unit + integration | `cargo test --lib sbom_cra` | No -- Wave 0 |
+| CRA-01 | `tallow audit --cra` generates SBOM with vulns | unit + integration | `cargo test --lib sbom_cra` | No -- Wave 0 |
 | CRA-02 | `@cra_class` annotation validation | unit | `cargo test --lib cra_pass` | No -- Wave 0 |
 | CRA-03 | CRA Annex I requirement enforcement | unit | `cargo test --lib cra_pass -- annex_i` | No -- Wave 0 |
 | CRA-04 | Vulnerability tracking in SBOM | unit | `cargo test --lib sbom -- vuln` | No -- Wave 0 |
@@ -601,7 +601,7 @@ pub fn generate_spdx(
 - [ ] `src/sbom.rs` -- extend with SPDX output, vulnerabilities, VEX fields
 - [ ] `src/main.rs` -- `--cra`/`--nis2`/`--dora` audit flags + DORA incident sentinels
 - [ ] `src/interp.rs` -- DoraCitIncident type sentinels + nis2 crypto policy runtime
-- [ ] `stdlib/legal.nx` -- CRA/NIS2/DORA type stubs
+- [ ] `stdlib/legal.tl` -- CRA/NIS2/DORA type stubs
 
 ## Sources
 
@@ -630,7 +630,7 @@ pub fn generate_spdx(
 - Standard stack: HIGH -- zero new dependencies, all patterns proven in prior phases
 - Architecture: HIGH -- follows existing annotation pass pattern (ai_act_pass.rs) and SBOM extension (sbom.rs)
 - CRA requirements: HIGH -- CRA Annex I and product classification are well-defined in the published regulation
-- NIS2/BSI TR-02102: MEDIUM -- BSI algorithm recommendations are well-known but exact policy mapping to Nixe's algorithm names needs implementation-time verification
+- NIS2/BSI TR-02102: MEDIUM -- BSI algorithm recommendations are well-known but exact policy mapping to Tallow's algorithm names needs implementation-time verification
 - DORA incident classification: MEDIUM -- DORA RTS defines criteria but exact thresholds should be configurable
 - Pitfalls: HIGH -- error code allocation, audit flag interaction, and SPDX namespace uniqueness are all well-understood
 

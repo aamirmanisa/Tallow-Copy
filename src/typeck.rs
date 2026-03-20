@@ -1,4 +1,4 @@
-//! Type checker for Nixe.
+//! Type checker for Tallow.
 //!
 //! Responsibilities:
 //! - Resolve type names to concrete types
@@ -1908,7 +1908,7 @@ mod tests {
     // 20. Import statement — must not crash the checker.
     #[test]
     fn import_statement_does_not_crash() {
-        let (env, diags) = check("import nixe.http");
+        let (env, diags) = check("import tallow.http");
         assert!(diags.items.is_empty());
         let _ = env;
     }
@@ -2050,7 +2050,7 @@ mod tests {
     fn const_decl_no_crash() {
         let (_, diags) = check(r#"
             const MAX = 100
-            const NAME = "nixe"
+            const NAME = "tallow"
             fn use_const() -> i64 { MAX }
         "#);
         assert!(!diags.has_errors());
@@ -2059,8 +2059,8 @@ mod tests {
     #[test]
     fn import_decl_no_crash() {
         let (_, diags) = check(r#"
-            import nixe.http
-            import nixe.crypto
+            import tallow.http
+            import tallow.crypto
             fn main() { }
         "#);
         assert!(!diags.has_errors());

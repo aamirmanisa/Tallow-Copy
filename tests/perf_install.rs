@@ -1,6 +1,6 @@
-use nixe::pkg::cache::GlobalCache;
-use nixe::pkg::cli::pkg_install;
-use nixe::pkg::registry::LocalRegistry;
+use tallow::pkg::cache::GlobalCache;
+use tallow::pkg::cli::pkg_install;
+use tallow::pkg::registry::LocalRegistry;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -25,7 +25,7 @@ fn publish_test_package(
     let toml = format!(
         "[package]\nname = \"{name}\"\nversion = \"{version}\"\n{dep_section}"
     );
-    fs::write(pkg_dir.join("nixe.toml"), &toml).unwrap();
+    fs::write(pkg_dir.join("tallow.toml"), &toml).unwrap();
     fs::write(
         pkg_dir.join("src").join("main.nx"),
         format!("let x = 42\n"),
@@ -71,15 +71,15 @@ fn create_test_ecosystem(tmp: &Path) -> (PathBuf, PathBuf) {
     for i in 1..=50 {
         toml.push_str(&format!("pkg-{:03} = \"*\"\n", i));
     }
-    fs::write(project_dir.join("nixe.toml"), &toml).unwrap();
+    fs::write(project_dir.join("tallow.toml"), &toml).unwrap();
 
     (project_dir, registry_path)
 }
 
 /// Perform a full cold install: resolve deps, fetch, generate lockfile, link.
 fn cold_install(project_dir: &Path, registry_path: &Path) {
-    use nixe::pkg::cache::GlobalCache;
-    use nixe::pkg::cli::pkg_update;
+    use tallow::pkg::cache::GlobalCache;
+    use tallow::pkg::cli::pkg_update;
 
     // pkg_update does resolve_and_link (resolve, fetch, lock, link)
     pkg_update(project_dir, registry_path).unwrap();
@@ -98,15 +98,15 @@ fn perf_cold_install() {
     eprintln!("  Elapsed: {:.3}s ({} ms)", elapsed.as_secs_f64(), elapsed.as_millis());
 
     // Verify all 50 packages are linked
-    let modules_dir = project_dir.join("nixe_modules");
-    assert!(modules_dir.exists(), "nixe_modules should exist");
+    let modules_dir = project_dir.join("tallow_modules");
+    assert!(modules_dir.exists(), "tallow_modules should exist");
     for i in 1..=50 {
         let pkg_dir = modules_dir.join(format!("pkg-{:03}", i));
-        assert!(pkg_dir.exists(), "nixe_modules/pkg-{:03} should exist", i);
+        assert!(pkg_dir.exists(), "tallow_modules/pkg-{:03} should exist", i);
     }
 
     // Verify lockfile was created
-    assert!(project_dir.join("nixe.lock").exists(), "nixe.lock should exist");
+    assert!(project_dir.join("tallow.lock").exists(), "tallow.lock should exist");
 
     // PERF-01: Cold install < 2 seconds
     assert!(
@@ -124,11 +124,11 @@ fn perf_warm_install() {
     // Do a cold install first to populate cache + lockfile
     cold_install(&project_dir, &registry_path);
 
-    // Delete nixe_modules/ but keep nixe.lock and cache intact
-    let modules_dir = project_dir.join("nixe_modules");
-    assert!(modules_dir.exists(), "nixe_modules should exist after cold install");
+    // Delete tallow_modules/ but keep tallow.lock and cache intact
+    let modules_dir = project_dir.join("tallow_modules");
+    assert!(modules_dir.exists(), "tallow_modules should exist after cold install");
     fs::remove_dir_all(&modules_dir).unwrap();
-    assert!(!modules_dir.exists(), "nixe_modules should be deleted");
+    assert!(!modules_dir.exists(), "tallow_modules should be deleted");
 
     // Warm install: lockfile exists, cache populated, just needs symlinks/junctions
     let start = Instant::now();
@@ -139,11 +139,11 @@ fn perf_warm_install() {
     eprintln!("  Elapsed: {:.3}s ({} ms)", elapsed.as_secs_f64(), elapsed.as_millis());
 
     // Verify all 50 packages are linked
-    let modules_dir = project_dir.join("nixe_modules");
-    assert!(modules_dir.exists(), "nixe_modules should exist after warm install");
+    let modules_dir = project_dir.join("tallow_modules");
+    assert!(modules_dir.exists(), "tallow_modules should exist after warm install");
     for i in 1..=50 {
         let pkg_dir = modules_dir.join(format!("pkg-{:03}", i));
-        assert!(pkg_dir.exists(), "nixe_modules/pkg-{:03} should exist after warm install", i);
+        assert!(pkg_dir.exists(), "tallow_modules/pkg-{:03} should exist after warm install", i);
     }
 
     // PERF-02: Warm install < 500ms (generous bound for Windows junction overhead)

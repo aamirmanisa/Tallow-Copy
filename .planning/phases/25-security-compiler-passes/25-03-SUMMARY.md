@@ -18,7 +18,7 @@ tech-stack:
   patterns: [greedy-generalization-k-anonymity, static-method-dispatch-on-ident, annotation-validation-pass]
 
 key-files:
-  created: [src/ai_act_pass.rs, tests/fixtures/anonymize.nx, tests/fixtures/ai_act.nx]
+  created: [src/ai_act_pass.rs, tests/fixtures/anonymize.tl, tests/fixtures/ai_act.tl]
   modified: [src/interp.rs, src/lib.rs, src/main.rs]
 
 key-decisions:
@@ -68,8 +68,8 @@ Each task was committed atomically:
 - `src/interp.rs` - k_anonymize() helper, dataset_synthesize() method, .anonymize() dispatch, Dataset.synthesize static dispatch
 - `src/lib.rs` - Register ai_act_pass module
 - `src/main.rs` - Wire AiActPass as Phase 16 in compiler pipeline
-- `tests/fixtures/anonymize.nx` - Demo fixture for k-anonymity + synthetic data
-- `tests/fixtures/ai_act.nx` - Demo fixture for AI Act annotations
+- `tests/fixtures/anonymize.tl` - Demo fixture for k-anonymity + synthetic data
+- `tests/fixtures/ai_act.tl` - Demo fixture for AI Act annotations
 
 ## Decisions Made
 - k-anonymity uses greedy top-down generalization: strings shorten by 1 char per level, full suppression to "*" when level >= length. Integers round to 10^level. This ensures convergence.

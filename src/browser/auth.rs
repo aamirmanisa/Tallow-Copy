@@ -1,4 +1,4 @@
-//! Authentication helpers for Nixe browser automation.
+//! Authentication helpers for Tallow browser automation.
 //!
 //! Provides login session persistence (wrapping session module),
 //! TOTP 2FA code generation (RFC 6238), and OAuth redirect flow capture.

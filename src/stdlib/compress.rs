@@ -1,4 +1,4 @@
-//! Standard library: `nixe.compress` -- gzip/zstd/brotli compression.
+//! Standard library: `tallow.compress` -- gzip/zstd/brotli compression.
 
 use super::StdlibResult;
 use crate::interp::Value;
@@ -6,7 +6,7 @@ use crate::interp::Value;
 use base64::Engine;
 use std::io::{Read as IoRead, Write as IoWrite};
 
-/// Dispatch a `nixe.compress.*` function call.
+/// Dispatch a `tallow.compress.*` function call.
 ///
 /// Intercepts ALL compress functions with real implementations.
 pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
@@ -21,7 +21,7 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
     }
 }
 
-/// Dispatch a method call on a `nixe.compress` object.
+/// Dispatch a method call on a `tallow.compress` object.
 pub fn dispatch_method(_object: &Value, _method: &str, _args: Vec<Value>) -> Option<StdlibResult> {
     None
 }

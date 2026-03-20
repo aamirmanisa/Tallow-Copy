@@ -4,7 +4,7 @@
 //! - E2700: Deprecated algorithm used (classical when PQC required)
 //! - W2700: Classical algorithm used during PQC transition period
 //!
-//! Also provides `is_quantum_safe()` helper and `nixe crypto-inventory` support.
+//! Also provides `is_quantum_safe()` helper and `tallow crypto-inventory` support.
 
 use std::collections::HashSet;
 

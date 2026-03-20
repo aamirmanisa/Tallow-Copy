@@ -10,8 +10,8 @@ import {
 let client: LanguageClient;
 
 export function activate(context: ExtensionContext) {
-  const config = workspace.getConfiguration("nixe");
-  const serverCommand = config.get<string>("serverPath") || "nixe";
+  const config = workspace.getConfiguration("tallow");
+  const serverCommand = config.get<string>("serverPath") || "tallow";
 
   const serverOptions: ServerOptions = {
     command: serverCommand,
@@ -20,15 +20,15 @@ export function activate(context: ExtensionContext) {
   };
 
   const clientOptions: LanguageClientOptions = {
-    documentSelector: [{ scheme: "file", language: "nixe" }],
+    documentSelector: [{ scheme: "file", language: "tallow" }],
     synchronize: {
-      fileEvents: workspace.createFileSystemWatcher("**/*.nx"),
+      fileEvents: workspace.createFileSystemWatcher("**/*.tl"),
     },
   };
 
   client = new LanguageClient(
-    "nixe-lsp",
-    "Nixe Language Server",
+    "tallow-lsp",
+    "Tallow Language Server",
     serverOptions,
     clientOptions
   );

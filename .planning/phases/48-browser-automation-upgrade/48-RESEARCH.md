@@ -1,7 +1,7 @@
 # Phase 48: Browser Automation Upgrade — Research Summary
 
 ## Goal
-Upgrade nixe.browser to be 100x faster, handle 50+ concurrent tabs, add privacy-first features, and provide smart extraction capabilities that no other tool offers.
+Upgrade tallow.browser to be 100x faster, handle 50+ concurrent tabs, add privacy-first features, and provide smart extraction capabilities that no other tool offers.
 
 ## Key Architecture Decisions
 1. Pipe transport (--remote-debugging-pipe) for 10x per-call speedup

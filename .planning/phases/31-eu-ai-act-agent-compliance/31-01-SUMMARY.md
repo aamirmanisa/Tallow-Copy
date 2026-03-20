@@ -14,7 +14,7 @@ provides:
   - "@ai_system annotation with Art.9 risk management sub-field validation"
   - "E1403 error for missing Art.9 fields, E1406 for non-function usage"
   - "W1402 migration warning from @ai_risk_level to @ai_system"
-  - "AiRiskLevel enum and AiSystemInfo struct stubs in stdlib/legal.nx"
+  - "AiRiskLevel enum and AiSystemInfo struct stubs in stdlib/legal.tl"
 affects: [31-02-PLAN, 31-03-PLAN]
 
 # Tech tracking
@@ -26,7 +26,7 @@ key-files:
   created: []
   modified:
     - src/ai_act_pass.rs
-    - stdlib/legal.nx
+    - stdlib/legal.tl
 
 key-decisions:
   - "@ai_system uses named arg (risk: .high) vs @ai_risk_level positional (.high) -- distinguishes new vs legacy"
@@ -61,18 +61,18 @@ completed: 2026-03-17
 - Added E1403 (missing Art.9 fields), E1406 (non-function), W1402 (migration/missing art9) error codes
 - Full backward compatibility: all 8 existing @ai_risk_level tests pass unchanged
 - 17 total tests passing (8 existing + 9 new)
-- AiRiskLevel enum and AiSystemInfo struct stubs added to stdlib/legal.nx
+- AiRiskLevel enum and AiSystemInfo struct stubs added to stdlib/legal.tl
 
 ## Task Commits
 
 Each task was committed atomically:
 
 1. **Task 1: Extend ai_act_pass.rs with @ai_system annotation and Art.9 validation** - `34e4b40` (feat)
-2. **Task 2: Add AI Act type stubs to stdlib/legal.nx** - `466b4c3` (feat)
+2. **Task 2: Add AI Act type stubs to stdlib/legal.tl** - `466b4c3` (feat)
 
 ## Files Created/Modified
 - `src/ai_act_pass.rs` - Extended with @ai_system annotation, Art.9 validation, extract_risk_level/has_field_true helpers, E1403/E1406/W1402 codes, 9 new tests
-- `stdlib/legal.nx` - Added AiRiskLevel enum (Prohibited/High/Limited/Minimal) and AiSystemInfo struct for Art.71 registration
+- `stdlib/legal.tl` - Added AiRiskLevel enum (Prohibited/High/Limited/Minimal) and AiSystemInfo struct for Art.71 registration
 
 ## Decisions Made
 - @ai_system uses named arg `risk: .high` to distinguish from @ai_risk_level positional `.high` -- enables richer annotation syntax
@@ -98,7 +98,7 @@ None - no external service configuration required.
 ## Self-Check: PASSED
 
 - [x] src/ai_act_pass.rs exists
-- [x] stdlib/legal.nx exists
+- [x] stdlib/legal.tl exists
 - [x] 31-01-SUMMARY.md exists
 - [x] Commit 34e4b40 exists (Task 1)
 - [x] Commit 466b4c3 exists (Task 2)

@@ -8,7 +8,7 @@
 
 Phase 42 adds compile-time and runtime infrastructure for cloud-native security: an IaC type system that validates Kubernetes RBAC policies, a `@sandboxed` annotation that emits seccomp BPF profiles, container image hash verification tied to Phase 36's supply chain signing, IAM policy types that detect privilege escalation paths via graph analysis, and an eBPF security policy compilation target.
 
-This phase builds on Nixe's established annotation-based compiler pass architecture (23 existing passes). The `@sandboxed` annotation extends the existing `@sandbox` pass (E11xx) from Phase 24, which already validates syscall allow-lists at compile time but does NOT emit actual seccomp-bpf bytecode. The new `@sandboxed` annotation will both validate AND emit real BPF filter programs. Container image verification leverages the existing `signing.rs` (Ed25519 + SLSA provenance) and `sbom.rs` infrastructure. eBPF compilation is the most novel piece -- it requires emitting eBPF bytecode from Nixe source, a fundamentally different compilation target from LLVM IR.
+This phase builds on Tallow's established annotation-based compiler pass architecture (23 existing passes). The `@sandboxed` annotation extends the existing `@sandbox` pass (E11xx) from Phase 24, which already validates syscall allow-lists at compile time but does NOT emit actual seccomp-bpf bytecode. The new `@sandboxed` annotation will both validate AND emit real BPF filter programs. Container image verification leverages the existing `signing.rs` (Ed25519 + SLSA provenance) and `sbom.rs` infrastructure. eBPF compilation is the most novel piece -- it requires emitting eBPF bytecode from Tallow source, a fundamentally different compilation target from LLVM IR.
 
 **Primary recommendation:** Implement as three plans: (1) IaC type system with K8s RBAC/IAM policy types and compile-time validation, (2) @sandboxed annotation with real seccomp BPF bytecode emission, (3) container image hash verification and eBPF security policy compilation. Use the established `__module_` sentinel pattern for runtime types and annotation-pass pattern for compile-time checks.
 
@@ -29,14 +29,14 @@ This phase builds on Nixe's established annotation-based compiler pass architect
 
 ### Core
 
-These are implemented within the Nixe compiler/interpreter -- no external crates needed for the type system and compiler passes. The runtime types use the established `Value::Struct` + `__module_` sentinel pattern.
+These are implemented within the Tallow compiler/interpreter -- no external crates needed for the type system and compiler passes. The runtime types use the established `Value::Struct` + `__module_` sentinel pattern.
 
 | Component | Location | Purpose | Why Standard |
 |-----------|----------|---------|--------------|
 | Annotation pass | `src/cloud_pass.rs` (new) | Validate @sandboxed annotation | Follows sandbox_pass.rs / ai_act_pass.rs pattern |
 | IaC types | `src/interp.rs` (module sentinels) | IacScanner, CloudPolicy, etc. | Follows DoraCitIncident/MpcSession pattern |
 | Seccomp BPF emission | `src/interp.rs` or new `src/seccomp.rs` | Generate real seccomp-bpf bytecode | Minimal struct-based BPF program builder |
-| eBPF bytecode | `src/ebpf.rs` (new) | Emit eBPF ELF objects from Nixe source | Custom bytecode emitter for eBPF instruction set |
+| eBPF bytecode | `src/ebpf.rs` (new) | Emit eBPF ELF objects from Tallow source | Custom bytecode emitter for eBPF instruction set |
 
 ### Supporting
 
@@ -53,7 +53,7 @@ These are implemented within the Nixe compiler/interpreter -- no external crates
 |------------|-----------|----------|
 | Custom BPF emitter | `libseccomp` crate | External dep vs self-contained; seccomp-bpf is a simple bytecode format (8 bytes/instruction) -- hand-rolling is practical |
 | Custom eBPF emitter | `libbpf-rs` crate | Real eBPF loading needs kernel headers; simulation is appropriate for compile-time policy definition |
-| YAML parser for K8s | `serde_yaml` crate | Not needed -- K8s manifests can be represented as Nixe structs with compile-time validation |
+| YAML parser for K8s | `serde_yaml` crate | Not needed -- K8s manifests can be represented as Tallow structs with compile-time validation |
 
 **No new Cargo dependencies required.** All functionality builds on existing crates.
 
@@ -67,7 +67,7 @@ src/
 ├── seccomp.rs             # Seccomp BPF bytecode generation
 ├── ebpf.rs                # eBPF instruction encoding and ELF emission
 ├── interp.rs              # Module sentinels + call_function dispatch for 6 new types
-└── main.rs                # @sandboxed pass registration + nixe audit --cloud
+└── main.rs                # @sandboxed pass registration + tallow audit --cloud
 ```
 
 ### Pattern 1: Module Sentinel Registration
@@ -141,7 +141,7 @@ This is fully simulatable without kernel interaction.
 
 ### Pattern 5: eBPF Instruction Encoding
 
-**What:** Encode Nixe security policy functions into eBPF bytecode.
+**What:** Encode Tallow security policy functions into eBPF bytecode.
 
 **Details:** eBPF instructions are 8 bytes (extended to 16 for wide immediates):
 ```
@@ -159,7 +159,7 @@ eBPF has 11 registers (r0-r10), r10 is frame pointer. Programs return via r0. Fo
 2. Compare against policy rules
 3. Return allow/deny verdict
 
-The Nixe approach: define security policy functions in Nixe syntax, compile to eBPF bytecode (ELF .o format), which can then be loaded via bpf() syscall.
+The Tallow approach: define security policy functions in Tallow syntax, compile to eBPF bytecode (ELF .o format), which can then be loaded via bpf() syscall.
 
 ### Anti-Patterns to Avoid
 
@@ -190,7 +190,7 @@ The Nixe approach: define security policy functions in Nixe syntax, compile to e
 ### Pitfall 2: eBPF Verifier Rejection
 **What goes wrong:** Generated eBPF bytecode is syntactically valid but rejected by the kernel verifier.
 **Why it happens:** eBPF verifier enforces: no loops, bounded execution, valid register usage, no uninitialized reads, no out-of-bounds access.
-**How to avoid:** The Nixe eBPF compiler should emit straight-line code with bounded comparisons only. No loop emission. Policy functions should map to if-else chains, not general-purpose code.
+**How to avoid:** The Tallow eBPF compiler should emit straight-line code with bounded comparisons only. No loop emission. Policy functions should map to if-else chains, not general-purpose code.
 **Warning signs:** Programs compile but `bpf()` syscall returns EACCES.
 
 ### Pitfall 3: IAM Privilege Escalation is Graph-Complete
@@ -350,11 +350,11 @@ fn encode_ebpf_insn(insn: &EbpfInsn) -> [u8; 8] {
 
 | Old Approach | Current Approach | When Changed | Impact |
 |--------------|------------------|--------------|--------|
-| Manual seccomp profiles | Auto-generated from binary analysis (e.g., `strace` + convert) | 2022-2024 | Nixe goes further: compile-time generation from annotation |
-| OPA/Rego for K8s policies | Compile-time type validation | 2024-2025 | Nixe embeds policy validation in the language, not a sidecar |
-| BPF filters via C + clang | Higher-level eBPF languages (Cilium, BCC) | 2020-present | Nixe adds type-safe eBPF compilation from its own syntax |
-| IAM audit via manual review | Graph-based automated analysis (PMapper, Cloudsplaining) | 2020-present | Nixe integrates IAM graph analysis as a language primitive |
-| Container scanning as CI step | Supply-chain verification at deploy time | 2023-present | Nixe's image hash verification is compile-time enforced |
+| Manual seccomp profiles | Auto-generated from binary analysis (e.g., `strace` + convert) | 2022-2024 | Tallow goes further: compile-time generation from annotation |
+| OPA/Rego for K8s policies | Compile-time type validation | 2024-2025 | Tallow embeds policy validation in the language, not a sidecar |
+| BPF filters via C + clang | Higher-level eBPF languages (Cilium, BCC) | 2020-present | Tallow adds type-safe eBPF compilation from its own syntax |
+| IAM audit via manual review | Graph-based automated analysis (PMapper, Cloudsplaining) | 2020-present | Tallow integrates IAM graph analysis as a language primitive |
+| Container scanning as CI step | Supply-chain verification at deploy time | 2023-present | Tallow's image hash verification is compile-time enforced |
 
 **Deprecated/outdated:**
 - Classic Docker `--cap-drop` without seccomp: replaced by seccomp profiles
@@ -370,7 +370,7 @@ fn encode_ebpf_insn(insn: &EbpfInsn) -> [u8; 8] {
 
 2. **eBPF simulation depth**
    - What we know: Real eBPF loading requires Linux kernel 3.18+, root/CAP_BPF, and passes kernel verifier
-   - What's unclear: How deep should Nixe's eBPF compilation go? Full ELF emission or bytecode-only?
+   - What's unclear: How deep should Tallow's eBPF compilation go? Full ELF emission or bytecode-only?
    - Recommendation: Emit eBPF bytecode as byte arrays (like seccomp BPF). Full ELF wrapping is a future enhancement. The bytecode can be loaded via `bpf()` syscall by the user. Simulation in interpreter validates bytecode structure.
 
 3. **Cloud provider coverage scope**
@@ -430,7 +430,7 @@ For each of the 8 new types (IacScanner, CloudPolicy, IdentityAudit, StorageScan
 4. Add tests in interp.rs `#[cfg(test)]` module
 
 ### Plan Distribution (3 plans)
-- **42-01**: IaC type system (IacScanner, CloudPolicy, IdentityAudit, StorageScan, ServiceMesh, CloudTrail) -- 6 runtime types with ~20 methods + `nixe audit --cloud` CLI command. Covers CLOUD-01 through CLOUD-06.
+- **42-01**: IaC type system (IacScanner, CloudPolicy, IdentityAudit, StorageScan, ServiceMesh, CloudTrail) -- 6 runtime types with ~20 methods + `tallow audit --cloud` CLI command. Covers CLOUD-01 through CLOUD-06.
 - **42-02**: @sandboxed annotation compiler pass (cloud_pass.rs) + seccomp BPF bytecode generation (seccomp.rs). Extends Phase 24's @sandbox with real bytecode emission.
 - **42-03**: Container image hash verification (OCI digest comparison) + eBPF security policy compilation (ebpf.rs). Leverages signing.rs for image attestation.
 
@@ -458,7 +458,7 @@ For each of the 8 new types (IacScanner, CloudPolicy, IdentityAudit, StorageScan
 ## Metadata
 
 **Confidence breakdown:**
-- Standard stack: HIGH - builds entirely on established Nixe patterns, no new deps
+- Standard stack: HIGH - builds entirely on established Tallow patterns, no new deps
 - Architecture: HIGH - annotation pass + module sentinel patterns proven across 23+ passes
 - IaC/Cloud policy semantics: MEDIUM - policy rule tables based on well-known best practices but web verification unavailable
 - Seccomp BPF emission: HIGH - classic BPF is a simple, stable instruction set

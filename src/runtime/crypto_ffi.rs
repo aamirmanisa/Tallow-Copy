@@ -1,9 +1,9 @@
-//! FFI wrappers for Nixe crypto operations.
+//! FFI wrappers for Tallow crypto operations.
 //!
 //! Compiled binaries call these via LLVM IR `call` instructions.
 //! Each function follows the C convention: null/negative on error,
 //! set_last_error for details. Memory allocated by FFI functions
-//! is freed by `nixe_free_string` or `nixe_free_bytes`.
+//! is freed by `tallow_free_string` or `tallow_free_bytes`.
 
 use std::os::raw::c_char;
 
@@ -18,9 +18,9 @@ fn hex_encode(bytes: &[u8]) -> String {
 // ── BLAKE3 ─────────────────────────────────────────────────────────────────
 
 /// Hash a null-terminated C string with BLAKE3. Returns hex-encoded hash.
-/// Caller must free the result with `nixe_free_string`.
+/// Caller must free the result with `tallow_free_string`.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_blake3_hash(data: *const c_char) -> *mut c_char {
+pub extern "C" fn tallow_blake3_hash(data: *const c_char) -> *mut c_char {
     let s = match unsafe { cstr_to_str(data) } {
         Some(s) => s,
         None => {
@@ -33,9 +33,9 @@ pub extern "C" fn nixe_blake3_hash(data: *const c_char) -> *mut c_char {
 }
 
 /// Hash raw bytes with BLAKE3. Returns hex-encoded hash.
-/// Caller must free the result with `nixe_free_string`.
+/// Caller must free the result with `tallow_free_string`.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_blake3_hash_bytes(data: *const u8, len: usize) -> *mut c_char {
+pub extern "C" fn tallow_blake3_hash_bytes(data: *const u8, len: usize) -> *mut c_char {
     if data.is_null() {
         set_last_error("null data".into());
         return std::ptr::null_mut();
@@ -53,9 +53,9 @@ pub extern "C" fn nixe_blake3_hash_bytes(data: *const u8, len: usize) -> *mut c_
 /// - `plaintext` + `plaintext_len`: input data
 /// - `out_len`: receives ciphertext length (plaintext + 16-byte auth tag)
 ///
-/// Returns heap-allocated ciphertext. Free with `nixe_free_bytes`.
+/// Returns heap-allocated ciphertext. Free with `tallow_free_bytes`.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_aes256_gcm_encrypt(
+pub extern "C" fn tallow_aes256_gcm_encrypt(
     key: *const u8,
     nonce: *const u8,
     plaintext: *const u8,
@@ -96,9 +96,9 @@ pub extern "C" fn nixe_aes256_gcm_encrypt(
 /// - `ciphertext` + `ciphertext_len`: input (ciphertext + 16-byte auth tag)
 /// - `out_len`: receives plaintext length
 ///
-/// Returns heap-allocated plaintext. Free with `nixe_free_bytes`.
+/// Returns heap-allocated plaintext. Free with `tallow_free_bytes`.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_aes256_gcm_decrypt(
+pub extern "C" fn tallow_aes256_gcm_decrypt(
     key: *const u8,
     nonce: *const u8,
     ciphertext: *const u8,
@@ -143,7 +143,7 @@ pub extern "C" fn nixe_aes256_gcm_decrypt(
 ///
 /// Returns 0 on success, -1 on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_argon2id_hash(
+pub extern "C" fn tallow_argon2id_hash(
     password: *const c_char,
     salt: *const u8,
     salt_len: usize,
@@ -162,7 +162,7 @@ pub extern "C" fn nixe_argon2id_hash(
     }
     // Argon2 requires salt >= 8 bytes
     let salt_slice = if salt.is_null() || salt_len < 8 {
-        &[0x4eu8, 0x69, 0x78, 0x65, 0x53, 0x61, 0x6c, 0x74, // "NixeSalt"
+        &[0x4eu8, 0x69, 0x78, 0x65, 0x53, 0x61, 0x6c, 0x74, // "TallowSalt"
           0x44, 0x65, 0x66, 0x61, 0x75, 0x6c, 0x74, 0x21][..] // "Default!"
     } else {
         unsafe { std::slice::from_raw_parts(salt, salt_len) }
@@ -186,9 +186,9 @@ pub extern "C" fn nixe_argon2id_hash(
 // ── SHA-2 family ───────────────────────────────────────────────────────────
 
 /// SHA-256 hash of a null-terminated string. Returns hex-encoded hash.
-/// Caller must free with `nixe_free_string`.
+/// Caller must free with `tallow_free_string`.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_sha256(data: *const c_char) -> *mut c_char {
+pub extern "C" fn tallow_sha256(data: *const c_char) -> *mut c_char {
     let s = match unsafe { cstr_to_str(data) } {
         Some(s) => s,
         None => return std::ptr::null_mut(),
@@ -199,9 +199,9 @@ pub extern "C" fn nixe_sha256(data: *const c_char) -> *mut c_char {
 }
 
 /// SHA-384 hash of a null-terminated string. Returns hex-encoded hash.
-/// Caller must free with `nixe_free_string`.
+/// Caller must free with `tallow_free_string`.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_sha384(data: *const c_char) -> *mut c_char {
+pub extern "C" fn tallow_sha384(data: *const c_char) -> *mut c_char {
     let s = match unsafe { cstr_to_str(data) } {
         Some(s) => s,
         None => return std::ptr::null_mut(),
@@ -212,9 +212,9 @@ pub extern "C" fn nixe_sha384(data: *const c_char) -> *mut c_char {
 }
 
 /// SHA-512 hash of a null-terminated string. Returns hex-encoded hash.
-/// Caller must free with `nixe_free_string`.
+/// Caller must free with `tallow_free_string`.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_sha512(data: *const c_char) -> *mut c_char {
+pub extern "C" fn tallow_sha512(data: *const c_char) -> *mut c_char {
     let s = match unsafe { cstr_to_str(data) } {
         Some(s) => s,
         None => return std::ptr::null_mut(),
@@ -227,9 +227,9 @@ pub extern "C" fn nixe_sha512(data: *const c_char) -> *mut c_char {
 // ── SHA-3 ──────────────────────────────────────────────────────────────────
 
 /// SHA3-256 hash of a null-terminated string. Returns hex-encoded hash.
-/// Caller must free with `nixe_free_string`.
+/// Caller must free with `tallow_free_string`.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_sha3_256(data: *const c_char) -> *mut c_char {
+pub extern "C" fn tallow_sha3_256(data: *const c_char) -> *mut c_char {
     let s = match unsafe { cstr_to_str(data) } {
         Some(s) => s,
         None => return std::ptr::null_mut(),
@@ -242,9 +242,9 @@ pub extern "C" fn nixe_sha3_256(data: *const c_char) -> *mut c_char {
 // ── HMAC-SHA-256 ───────────────────────────────────────────────────────────
 
 /// HMAC-SHA-256. Returns hex-encoded MAC.
-/// Caller must free with `nixe_free_string`.
+/// Caller must free with `tallow_free_string`.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_hmac_sha256(key: *const c_char, data: *const c_char) -> *mut c_char {
+pub extern "C" fn tallow_hmac_sha256(key: *const c_char, data: *const c_char) -> *mut c_char {
     let k = match unsafe { cstr_to_str(key) } {
         Some(s) => s,
         None => return std::ptr::null_mut(),
@@ -276,7 +276,7 @@ pub extern "C" fn nixe_hmac_sha256(key: *const c_char, data: *const c_char) -> *
 ///
 /// Returns 0 on success, -1 on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_hkdf_sha256(
+pub extern "C" fn tallow_hkdf_sha256(
     ikm: *const u8,
     ikm_len: usize,
     salt: *const u8,
@@ -331,7 +331,7 @@ pub extern "C" fn nixe_hkdf_sha256(
 ///
 /// Returns 0 on success, -1 on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_ed25519_sign(
+pub extern "C" fn tallow_ed25519_sign(
     secret_key: *const u8,
     message: *const u8,
     message_len: usize,
@@ -367,7 +367,7 @@ pub extern "C" fn nixe_ed25519_sign(
 ///
 /// Returns 0 if valid, -1 if invalid or error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_ed25519_verify(
+pub extern "C" fn tallow_ed25519_verify(
     public_key: *const u8,
     message: *const u8,
     message_len: usize,
@@ -411,7 +411,7 @@ pub extern "C" fn nixe_ed25519_verify(
 ///
 /// Returns 0 on success, -1 on error.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_x25519(
+pub extern "C" fn tallow_x25519(
     secret_key: *const u8,
     public_key: *const u8,
     shared_secret_out: *mut u8,
@@ -439,7 +439,7 @@ pub extern "C" fn nixe_x25519(
 
 /// Fill a buffer with cryptographically secure random bytes.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_random_bytes(out: *mut u8, len: usize) {
+pub extern "C" fn tallow_random_bytes(out: *mut u8, len: usize) {
     if out.is_null() {
         return;
     }
@@ -456,9 +456,9 @@ pub extern "C" fn nixe_random_bytes(out: *mut u8, len: usize) {
 /// - `level`: compression level (1-22, typically 3)
 /// - `out_len`: receives compressed data length
 ///
-/// Returns heap-allocated compressed data. Free with `nixe_free_bytes`.
+/// Returns heap-allocated compressed data. Free with `tallow_free_bytes`.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_zstd_compress(
+pub extern "C" fn tallow_zstd_compress(
     data: *const u8,
     data_len: usize,
     level: i32,
@@ -488,9 +488,9 @@ pub extern "C" fn nixe_zstd_compress(
 /// - `data` + `data_len`: compressed input
 /// - `out_len`: receives decompressed data length
 ///
-/// Returns heap-allocated decompressed data. Free with `nixe_free_bytes`.
+/// Returns heap-allocated decompressed data. Free with `tallow_free_bytes`.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_zstd_decompress(
+pub extern "C" fn tallow_zstd_decompress(
     data: *const u8,
     data_len: usize,
     out_len: *mut usize,
@@ -521,9 +521,9 @@ pub extern "C" fn nixe_zstd_decompress(
 /// - `data` + `data_len`: input
 /// - `out_len`: receives compressed data length
 ///
-/// Returns heap-allocated compressed data. Free with `nixe_free_bytes`.
+/// Returns heap-allocated compressed data. Free with `tallow_free_bytes`.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_lz4_compress(
+pub extern "C" fn tallow_lz4_compress(
     data: *const u8,
     data_len: usize,
     out_len: *mut usize,
@@ -545,9 +545,9 @@ pub extern "C" fn nixe_lz4_compress(
 /// - `data` + `data_len`: compressed input
 /// - `out_len`: receives decompressed data length
 ///
-/// Returns heap-allocated decompressed data. Free with `nixe_free_bytes`.
+/// Returns heap-allocated decompressed data. Free with `tallow_free_bytes`.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_lz4_decompress(
+pub extern "C" fn tallow_lz4_decompress(
     data: *const u8,
     data_len: usize,
     out_len: *mut usize,
@@ -580,9 +580,9 @@ pub extern "C" fn nixe_lz4_decompress(
 /// - `plaintext` + `plaintext_len`: input data
 /// - `out_len`: receives ciphertext length (plaintext + 16-byte tag)
 ///
-/// Returns heap-allocated ciphertext. Free with `nixe_free_bytes`.
+/// Returns heap-allocated ciphertext. Free with `tallow_free_bytes`.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_chacha20_poly1305_encrypt(
+pub extern "C" fn tallow_chacha20_poly1305_encrypt(
     key: *const u8,
     nonce: *const u8,
     plaintext: *const u8,
@@ -623,9 +623,9 @@ pub extern "C" fn nixe_chacha20_poly1305_encrypt(
 /// - `ciphertext` + `ciphertext_len`: input (ciphertext + 16-byte tag)
 /// - `out_len`: receives plaintext length
 ///
-/// Returns heap-allocated plaintext. Free with `nixe_free_bytes`.
+/// Returns heap-allocated plaintext. Free with `tallow_free_bytes`.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_chacha20_poly1305_decrypt(
+pub extern "C" fn tallow_chacha20_poly1305_decrypt(
     key: *const u8,
     nonce: *const u8,
     ciphertext: *const u8,
@@ -668,9 +668,9 @@ pub extern "C" fn nixe_chacha20_poly1305_decrypt(
 /// - `recovery_shards`: number of recovery shards
 /// - `out_len`: receives total output length (all shards concatenated)
 ///
-/// Returns heap-allocated buffer of all shards. Free with `nixe_free_bytes`.
+/// Returns heap-allocated buffer of all shards. Free with `tallow_free_bytes`.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_reed_solomon_encode(
+pub extern "C" fn tallow_reed_solomon_encode(
     data: *const u8,
     data_len: usize,
     data_shards: usize,
@@ -717,7 +717,7 @@ pub extern "C" fn nixe_reed_solomon_encode(
 /// Free a byte buffer previously returned by a runtime FFI function.
 /// Safe to call with null.
 #[unsafe(no_mangle)]
-pub extern "C" fn nixe_free_bytes(ptr: *mut u8, len: usize) {
+pub extern "C" fn tallow_free_bytes(ptr: *mut u8, len: usize) {
     if !ptr.is_null() && len > 0 {
         unsafe {
             let _ = Box::from_raw(std::slice::from_raw_parts_mut(ptr, len));
@@ -735,83 +735,83 @@ mod tests {
     #[test]
     fn test_blake3_hash_ffi() {
         let input = CString::new("hello").unwrap();
-        let result = nixe_blake3_hash(input.as_ptr());
+        let result = tallow_blake3_hash(input.as_ptr());
         assert!(!result.is_null());
         let hash = unsafe { CStr::from_ptr(result).to_str().unwrap() };
         assert_eq!(hash.len(), 64); // 32 bytes = 64 hex chars
         // Verify against known BLAKE3 hash of "hello"
         let expected = blake3::hash(b"hello").to_hex().to_string();
         assert_eq!(hash, expected);
-        super::super::nixe_free_string(result);
+        super::super::tallow_free_string(result);
     }
 
     #[test]
     fn test_blake3_hash_null() {
-        let result = nixe_blake3_hash(std::ptr::null());
+        let result = tallow_blake3_hash(std::ptr::null());
         assert!(result.is_null());
     }
 
     #[test]
     fn test_blake3_hash_bytes_ffi() {
         let data = b"hello world";
-        let result = nixe_blake3_hash_bytes(data.as_ptr(), data.len());
+        let result = tallow_blake3_hash_bytes(data.as_ptr(), data.len());
         assert!(!result.is_null());
         let hash = unsafe { CStr::from_ptr(result).to_str().unwrap() };
         assert_eq!(hash.len(), 64);
-        super::super::nixe_free_string(result);
+        super::super::tallow_free_string(result);
     }
 
     #[test]
     fn test_sha256_ffi() {
         let input = CString::new("hello").unwrap();
-        let result = nixe_sha256(input.as_ptr());
+        let result = tallow_sha256(input.as_ptr());
         assert!(!result.is_null());
         let hash = unsafe { CStr::from_ptr(result).to_str().unwrap() };
         // SHA-256 of "hello" = 2cf24dba...
         assert!(hash.starts_with("2cf24dba"));
         assert_eq!(hash.len(), 64);
-        super::super::nixe_free_string(result);
+        super::super::tallow_free_string(result);
     }
 
     #[test]
     fn test_sha384_ffi() {
         let input = CString::new("hello").unwrap();
-        let result = nixe_sha384(input.as_ptr());
+        let result = tallow_sha384(input.as_ptr());
         assert!(!result.is_null());
         let hash = unsafe { CStr::from_ptr(result).to_str().unwrap() };
         assert_eq!(hash.len(), 96); // 48 bytes = 96 hex chars
-        super::super::nixe_free_string(result);
+        super::super::tallow_free_string(result);
     }
 
     #[test]
     fn test_sha512_ffi() {
         let input = CString::new("hello").unwrap();
-        let result = nixe_sha512(input.as_ptr());
+        let result = tallow_sha512(input.as_ptr());
         assert!(!result.is_null());
         let hash = unsafe { CStr::from_ptr(result).to_str().unwrap() };
         assert_eq!(hash.len(), 128); // 64 bytes = 128 hex chars
-        super::super::nixe_free_string(result);
+        super::super::tallow_free_string(result);
     }
 
     #[test]
     fn test_sha3_256_ffi() {
         let input = CString::new("hello").unwrap();
-        let result = nixe_sha3_256(input.as_ptr());
+        let result = tallow_sha3_256(input.as_ptr());
         assert!(!result.is_null());
         let hash = unsafe { CStr::from_ptr(result).to_str().unwrap() };
         assert_eq!(hash.len(), 64);
-        super::super::nixe_free_string(result);
+        super::super::tallow_free_string(result);
     }
 
     #[test]
     fn test_hmac_sha256_ffi() {
         let key = CString::new("secret-key").unwrap();
         let data = CString::new("message").unwrap();
-        let result = nixe_hmac_sha256(key.as_ptr(), data.as_ptr());
+        let result = tallow_hmac_sha256(key.as_ptr(), data.as_ptr());
         assert!(!result.is_null());
         let mac = unsafe { CStr::from_ptr(result).to_str().unwrap() };
         assert_eq!(mac.len(), 64); // 32 bytes = 64 hex chars
-        super::super::nixe_free_string(result);
+        super::super::tallow_free_string(result);
     }
 
     #[test]
@@ -820,7 +820,7 @@ mod tests {
         let nonce = [0u8; 12];
         let plaintext = b"hello world";
         let mut ct_len: usize = 0;
-        let ct = nixe_aes256_gcm_encrypt(
+        let ct = tallow_aes256_gcm_encrypt(
             key.as_ptr(),
             nonce.as_ptr(),
             plaintext.as_ptr(),
@@ -832,14 +832,14 @@ mod tests {
 
         let mut pt_len: usize = 0;
         let pt =
-            nixe_aes256_gcm_decrypt(key.as_ptr(), nonce.as_ptr(), ct, ct_len, &mut pt_len);
+            tallow_aes256_gcm_decrypt(key.as_ptr(), nonce.as_ptr(), ct, ct_len, &mut pt_len);
         assert!(!pt.is_null());
         assert_eq!(pt_len, plaintext.len());
         let recovered = unsafe { std::slice::from_raw_parts(pt, pt_len) };
         assert_eq!(recovered, plaintext);
 
-        nixe_free_bytes(ct, ct_len);
-        nixe_free_bytes(pt, pt_len);
+        tallow_free_bytes(ct, ct_len);
+        tallow_free_bytes(pt, pt_len);
     }
 
     #[test]
@@ -849,7 +849,7 @@ mod tests {
         let nonce = [0u8; 12];
         let plaintext = b"secret";
         let mut ct_len: usize = 0;
-        let ct = nixe_aes256_gcm_encrypt(
+        let ct = tallow_aes256_gcm_encrypt(
             key.as_ptr(),
             nonce.as_ptr(),
             plaintext.as_ptr(),
@@ -859,7 +859,7 @@ mod tests {
         assert!(!ct.is_null());
 
         let mut pt_len: usize = 0;
-        let pt = nixe_aes256_gcm_decrypt(
+        let pt = tallow_aes256_gcm_decrypt(
             wrong_key.as_ptr(),
             nonce.as_ptr(),
             ct,
@@ -868,7 +868,7 @@ mod tests {
         );
         assert!(pt.is_null()); // decryption should fail
 
-        nixe_free_bytes(ct, ct_len);
+        tallow_free_bytes(ct, ct_len);
     }
 
     #[test]
@@ -877,7 +877,7 @@ mod tests {
         let nonce = [0x01u8; 12];
         let plaintext = b"chacha test data";
         let mut ct_len: usize = 0;
-        let ct = nixe_chacha20_poly1305_encrypt(
+        let ct = tallow_chacha20_poly1305_encrypt(
             key.as_ptr(),
             nonce.as_ptr(),
             plaintext.as_ptr(),
@@ -888,7 +888,7 @@ mod tests {
         assert!(ct_len > plaintext.len());
 
         let mut pt_len: usize = 0;
-        let pt = nixe_chacha20_poly1305_decrypt(
+        let pt = tallow_chacha20_poly1305_decrypt(
             key.as_ptr(),
             nonce.as_ptr(),
             ct,
@@ -900,23 +900,23 @@ mod tests {
         let recovered = unsafe { std::slice::from_raw_parts(pt, pt_len) };
         assert_eq!(recovered, plaintext);
 
-        nixe_free_bytes(ct, ct_len);
-        nixe_free_bytes(pt, pt_len);
+        tallow_free_bytes(ct, ct_len);
+        tallow_free_bytes(pt, pt_len);
     }
 
     #[test]
     fn test_argon2id_hash_ffi() {
         let pw = CString::new("password123").unwrap();
-        let salt = b"NixeSaltDefault!";
+        let salt = b"TallowSaltDflt!";
         let mut out = [0u8; 32];
-        let ret = nixe_argon2id_hash(pw.as_ptr(), salt.as_ptr(), salt.len(), out.as_mut_ptr());
+        let ret = tallow_argon2id_hash(pw.as_ptr(), salt.as_ptr(), salt.len(), out.as_mut_ptr());
         assert_eq!(ret, 0);
         // Key should not be all zeros after hashing
         assert!(out.iter().any(|&b| b != 0));
 
         // Same password + salt should produce same key
         let mut out2 = [0u8; 32];
-        let ret2 = nixe_argon2id_hash(pw.as_ptr(), salt.as_ptr(), salt.len(), out2.as_mut_ptr());
+        let ret2 = tallow_argon2id_hash(pw.as_ptr(), salt.as_ptr(), salt.len(), out2.as_mut_ptr());
         assert_eq!(ret2, 0);
         assert_eq!(out, out2);
     }
@@ -927,7 +927,7 @@ mod tests {
         let msg = b"sign this message";
         let mut sig = [0u8; 64];
         assert_eq!(
-            nixe_ed25519_sign(sk.as_ptr(), msg.as_ptr(), msg.len(), sig.as_mut_ptr()),
+            tallow_ed25519_sign(sk.as_ptr(), msg.as_ptr(), msg.len(), sig.as_mut_ptr()),
             0
         );
 
@@ -935,14 +935,14 @@ mod tests {
         let signing_key = ed25519_dalek::SigningKey::from_bytes(&sk);
         let pk = signing_key.verifying_key().to_bytes();
         assert_eq!(
-            nixe_ed25519_verify(pk.as_ptr(), msg.as_ptr(), msg.len(), sig.as_ptr()),
+            tallow_ed25519_verify(pk.as_ptr(), msg.as_ptr(), msg.len(), sig.as_ptr()),
             0
         );
 
         // Tamper with the message — verification should fail
         let wrong_msg = b"tampered message!";
         assert_eq!(
-            nixe_ed25519_verify(pk.as_ptr(), wrong_msg.as_ptr(), wrong_msg.len(), sig.as_ptr()),
+            tallow_ed25519_verify(pk.as_ptr(), wrong_msg.as_ptr(), wrong_msg.len(), sig.as_ptr()),
             -1
         );
     }
@@ -960,14 +960,14 @@ mod tests {
         ];
         let mut alice_pk = [0u8; 32];
         let mut bob_pk = [0u8; 32];
-        assert_eq!(nixe_x25519(alice_sk.as_ptr(), base_point.as_ptr(), alice_pk.as_mut_ptr()), 0);
-        assert_eq!(nixe_x25519(bob_sk.as_ptr(), base_point.as_ptr(), bob_pk.as_mut_ptr()), 0);
+        assert_eq!(tallow_x25519(alice_sk.as_ptr(), base_point.as_ptr(), alice_pk.as_mut_ptr()), 0);
+        assert_eq!(tallow_x25519(bob_sk.as_ptr(), base_point.as_ptr(), bob_pk.as_mut_ptr()), 0);
 
         // Compute shared secrets
         let mut alice_shared = [0u8; 32];
         let mut bob_shared = [0u8; 32];
-        assert_eq!(nixe_x25519(alice_sk.as_ptr(), bob_pk.as_ptr(), alice_shared.as_mut_ptr()), 0);
-        assert_eq!(nixe_x25519(bob_sk.as_ptr(), alice_pk.as_ptr(), bob_shared.as_mut_ptr()), 0);
+        assert_eq!(tallow_x25519(alice_sk.as_ptr(), bob_pk.as_ptr(), alice_shared.as_mut_ptr()), 0);
+        assert_eq!(tallow_x25519(bob_sk.as_ptr(), alice_pk.as_ptr(), bob_shared.as_mut_ptr()), 0);
 
         // Both should agree on the same shared secret
         assert_eq!(alice_shared, bob_shared);
@@ -976,7 +976,7 @@ mod tests {
     #[test]
     fn test_random_bytes_ffi() {
         let mut buf = [0u8; 32];
-        nixe_random_bytes(buf.as_mut_ptr(), 32);
+        tallow_random_bytes(buf.as_mut_ptr(), 32);
         // Very unlikely all zeros after random fill
         assert!(buf.iter().any(|&b| b != 0));
     }
@@ -985,36 +985,36 @@ mod tests {
     fn test_zstd_roundtrip_ffi() {
         let data = b"hello world hello world hello world";
         let mut ct_len: usize = 0;
-        let ct = nixe_zstd_compress(data.as_ptr(), data.len(), 3, &mut ct_len);
+        let ct = tallow_zstd_compress(data.as_ptr(), data.len(), 3, &mut ct_len);
         assert!(!ct.is_null());
 
         let mut pt_len: usize = 0;
-        let pt = nixe_zstd_decompress(ct, ct_len, &mut pt_len);
+        let pt = tallow_zstd_decompress(ct, ct_len, &mut pt_len);
         assert!(!pt.is_null());
         assert_eq!(pt_len, data.len());
         let recovered = unsafe { std::slice::from_raw_parts(pt, pt_len) };
         assert_eq!(recovered, data);
 
-        nixe_free_bytes(ct, ct_len);
-        nixe_free_bytes(pt, pt_len);
+        tallow_free_bytes(ct, ct_len);
+        tallow_free_bytes(pt, pt_len);
     }
 
     #[test]
     fn test_lz4_roundtrip_ffi() {
         let data = b"lz4 compression test data repeated repeated repeated";
         let mut ct_len: usize = 0;
-        let ct = nixe_lz4_compress(data.as_ptr(), data.len(), &mut ct_len);
+        let ct = tallow_lz4_compress(data.as_ptr(), data.len(), &mut ct_len);
         assert!(!ct.is_null());
 
         let mut pt_len: usize = 0;
-        let pt = nixe_lz4_decompress(ct, ct_len, &mut pt_len);
+        let pt = tallow_lz4_decompress(ct, ct_len, &mut pt_len);
         assert!(!pt.is_null());
         assert_eq!(pt_len, data.len());
         let recovered = unsafe { std::slice::from_raw_parts(pt, pt_len) };
         assert_eq!(recovered, data);
 
-        nixe_free_bytes(ct, ct_len);
-        nixe_free_bytes(pt, pt_len);
+        tallow_free_bytes(ct, ct_len);
+        tallow_free_bytes(pt, pt_len);
     }
 
     #[test]
@@ -1024,7 +1024,7 @@ mod tests {
         let info = b"context info";
         let mut out = [0u8; 32];
 
-        let ret = nixe_hkdf_sha256(
+        let ret = tallow_hkdf_sha256(
             ikm.as_ptr(),
             ikm.len(),
             salt.as_ptr(),
@@ -1039,7 +1039,7 @@ mod tests {
 
         // Same inputs produce same output (deterministic)
         let mut out2 = [0u8; 32];
-        let ret2 = nixe_hkdf_sha256(
+        let ret2 = tallow_hkdf_sha256(
             ikm.as_ptr(),
             ikm.len(),
             salt.as_ptr(),
@@ -1057,17 +1057,17 @@ mod tests {
     fn test_reed_solomon_encode_ffi() {
         let data = b"reed solomon test data for erasure coding ffi";
         let mut out_len: usize = 0;
-        let result = nixe_reed_solomon_encode(data.as_ptr(), data.len(), 4, 2, &mut out_len);
+        let result = tallow_reed_solomon_encode(data.as_ptr(), data.len(), 4, 2, &mut out_len);
         assert!(!result.is_null());
         // Output should be larger: 4 data shards + 2 recovery shards
         assert!(out_len > data.len());
-        nixe_free_bytes(result, out_len);
+        tallow_free_bytes(result, out_len);
     }
 
     #[test]
     fn test_free_bytes_null() {
         // Should not panic or crash
-        nixe_free_bytes(std::ptr::null_mut(), 0);
-        nixe_free_bytes(std::ptr::null_mut(), 100);
+        tallow_free_bytes(std::ptr::null_mut(), 0);
+        tallow_free_bytes(std::ptr::null_mut(), 100);
     }
 }

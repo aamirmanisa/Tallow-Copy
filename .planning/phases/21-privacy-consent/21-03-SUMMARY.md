@@ -11,7 +11,7 @@ provides:
   - "ErasurePass compiler pass for @erasable copy tracking and purge verification"
   - "Type::Erasable(Box<Type>) variant in type system"
   - "Value::Erasable { inner, erasure_id } variant in interpreter"
-  - "nixe pia CLI command for Privacy Impact Assessment generation"
+  - "tallow pia CLI command for Privacy Impact Assessment generation"
 affects: [22-intelligence, privacy-pass, codegen]
 
 tech-stack:
@@ -21,8 +21,8 @@ tech-stack:
 key-files:
   created:
     - src/erasure_pass.rs
-    - tests/fixtures/erasure_valid.nx
-    - tests/fixtures/erasure_invalid.nx
+    - tests/fixtures/erasure_valid.tl
+    - tests/fixtures/erasure_invalid.tl
   modified:
     - src/lib.rs
     - src/main.rs
@@ -48,7 +48,7 @@ completed: 2026-03-06
 
 # Phase 21 Plan 03: Erasable Types & Privacy Impact Assessment Summary
 
-**@erasable type qualifier with copy tracking/purge verification and nixe pia CLI command for automated Privacy Impact Assessment generation**
+**@erasable type qualifier with copy tracking/purge verification and tallow pia CLI command for automated Privacy Impact Assessment generation**
 
 ## Performance
 
@@ -62,7 +62,7 @@ completed: 2026-03-06
 - ErasurePass compiler pass validates @erasable types with E0505 (storage without purge), W0502 (serialization), W0503 (missing purge handler)
 - Type::Erasable(Box<Type>) variant wraps types annotated with @erasable
 - Value::Erasable { inner, erasure_id } in interpreter for runtime tracking
-- nixe pia command generates structured PIA reports from code analysis
+- tallow pia command generates structured PIA reports from code analysis
 - PIA covers: data types, legal bases, epsilon budgets, jurisdictions, erasable types, recommendations
 - Text and JSON output formats
 - 18 new tests (8 erasure_pass + 10 PIA)
@@ -72,7 +72,7 @@ completed: 2026-03-06
 Each task was committed atomically:
 
 1. **Task 1: Create erasure pass with @erasable copy tracking and purge verification** - `f18b29b` (feat)
-2. **Task 2: Implement nixe pia CLI command for Privacy Impact Assessment** - `490ddcf` (feat)
+2. **Task 2: Implement tallow pia CLI command for Privacy Impact Assessment** - `490ddcf` (feat)
 
 ## Files Created/Modified
 - `src/erasure_pass.rs` - ErasurePass: @erasable copy tracking, IO sink detection, purge path verification
@@ -80,8 +80,8 @@ Each task was committed atomically:
 - `src/main.rs` - Wired ErasurePass (Phase 10), added Pia CLI command with report generation
 - `src/typeck.rs` - Type::Erasable variant, is_erasable() helper, @erasable annotation wrapping
 - `src/interp.rs` - Value::Erasable variant, type_name, as_string support
-- `tests/fixtures/erasure_valid.nx` - Valid erasable usage fixture
-- `tests/fixtures/erasure_invalid.nx` - Invalid erasable usage fixture
+- `tests/fixtures/erasure_valid.tl` - Valid erasable usage fixture
+- `tests/fixtures/erasure_invalid.tl` - Invalid erasable usage fixture
 
 ## Decisions Made
 - @erasable uses the TypeAlias annotation mechanism added by Plan 02 (consistent with @jurisdiction)

@@ -267,13 +267,13 @@ impl<'a> MpcPass<'a> {
                             expr.span,
                         );
                     }
-                    if obj_name == "nixe" {
+                    if obj_name == "tallow" {
                         let io_methods = ["fetch", "read_file", "write_file", "connect", "send"];
                         if io_methods.contains(&method.as_str()) {
                             self.diags.error(
                                 "E1803",
                                 format!(
-                                    "side effect 'nixe.{method}' in @mpc function '{fn_name}' \
+                                    "side effect 'tallow.{method}' in @mpc function '{fn_name}' \
                                      -- @mpc functions must be pure"
                                 ),
                                 expr.span,

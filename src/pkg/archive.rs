@@ -21,30 +21,30 @@ pub fn archive_content_hash(archive_bytes: &[u8]) -> String {
 
 /// Create a .tar.zst archive from a project directory.
 ///
-/// The archive contains `nixe.toml` and all `.nx` files from `src/`.
+/// The archive contains `tallow.toml` and all `.nx` files from `src/`.
 /// Returns metadata including the BLAKE3 content hash of the archive.
 pub fn create_archive(project_dir: &Path, output_path: &Path) -> Result<ArchiveMetadata> {
-    // Read and parse nixe.toml
-    let toml_path = project_dir.join("nixe.toml");
+    // Read and parse tallow.toml
+    let toml_path = project_dir.join("tallow.toml");
     if !toml_path.exists() {
-        bail!("nixe.toml not found in {}", project_dir.display());
+        bail!("tallow.toml not found in {}", project_dir.display());
     }
     let toml_content = fs::read_to_string(&toml_path)
-        .context("failed to read nixe.toml")?;
+        .context("failed to read tallow.toml")?;
     let manifest = parse_manifest(&toml_content)
-        .context("failed to parse nixe.toml")?;
+        .context("failed to parse tallow.toml")?;
 
     // Build tar archive in memory
     let mut tar_builder = tar::Builder::new(Vec::new());
 
-    // Add nixe.toml
+    // Add tallow.toml
     let toml_bytes = toml_content.as_bytes();
     let mut header = tar::Header::new_gnu();
     header.set_size(toml_bytes.len() as u64);
     header.set_mode(0o644);
     header.set_cksum();
-    tar_builder.append_data(&mut header, "nixe.toml", toml_bytes)
-        .context("failed to add nixe.toml to archive")?;
+    tar_builder.append_data(&mut header, "tallow.toml", toml_bytes)
+        .context("failed to add tallow.toml to archive")?;
 
     // Add all .nx files from src/
     let src_dir = project_dir.join("src");
@@ -125,10 +125,10 @@ pub fn extract_archive(archive_path: &Path, dest_dir: &Path) -> Result<ArchiveMe
     archive.unpack(dest_dir)
         .context("failed to extract tar archive")?;
 
-    // Parse nixe.toml from extracted contents
-    let toml_path = dest_dir.join("nixe.toml");
+    // Parse tallow.toml from extracted contents
+    let toml_path = dest_dir.join("tallow.toml");
     if !toml_path.exists() {
-        bail!("extracted archive does not contain nixe.toml");
+        bail!("extracted archive does not contain tallow.toml");
     }
     let toml_content = fs::read_to_string(&toml_path)?;
     let manifest = parse_manifest(&toml_content)?;

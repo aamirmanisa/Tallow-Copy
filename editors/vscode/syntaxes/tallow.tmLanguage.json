@@ -1,0 +1,163 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Tallow",
+  "scopeName": "source.tallow",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#keywords" },
+    { "include": "#annotations" },
+    { "include": "#types" },
+    { "include": "#numbers" },
+    { "include": "#operators" },
+    { "include": "#functions" },
+    { "include": "#constants" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.tallow",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.tallow",
+          "begin": "/\\*",
+          "end": "\\*/"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.tallow",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.tallow",
+              "match": "\\\\."
+            },
+            {
+              "name": "meta.interpolation.tallow",
+              "begin": "\\{",
+              "end": "\\}",
+              "beginCaptures": { "0": { "name": "punctuation.section.interpolation.begin.tallow" } },
+              "endCaptures": { "0": { "name": "punctuation.section.interpolation.end.tallow" } },
+              "patterns": [
+                { "include": "source.tallow" }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.tallow",
+          "match": "\\b(if|else|match|for|while|return|break|continue|in|bail|bail_if|async|await)\\b"
+        },
+        {
+          "name": "keyword.declaration.tallow",
+          "match": "\\b(fn|let|var|const|struct|enum|impl|import|type)\\b"
+        },
+        {
+          "name": "keyword.other.tallow",
+          "match": "\\b(self|nil|print)\\b"
+        }
+      ]
+    },
+    "annotations": {
+      "patterns": [
+        {
+          "name": "meta.annotation.tallow",
+          "match": "@\\w+",
+          "captures": {
+            "0": { "name": "entity.name.decorator.tallow" }
+          }
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "storage.type.primitive.tallow",
+          "match": "\\b(i8|i16|i32|i64|i128|u8|u16|u32|u64|u128|f32|f64|bool|char|String|Bytes|isize|usize)\\b"
+        },
+        {
+          "name": "storage.type.tallow",
+          "match": "\\b(Result|Option|Map|Set|Queue|Chan|Ok|Err|Some|None)\\b"
+        },
+        {
+          "name": "storage.type.privacy.tallow",
+          "match": "\\b(private|secret)\\b"
+        },
+        {
+          "name": "entity.name.type.tallow",
+          "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.float.tallow",
+          "match": "\\b[0-9][0-9_]*\\.[0-9][0-9_]*\\b"
+        },
+        {
+          "name": "constant.numeric.hex.tallow",
+          "match": "\\b0x[0-9a-fA-F_]+\\b"
+        },
+        {
+          "name": "constant.numeric.binary.tallow",
+          "match": "\\b0b[01_]+\\b"
+        },
+        {
+          "name": "constant.numeric.integer.tallow",
+          "match": "\\b[0-9][0-9_]*\\b"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.tallow",
+          "match": "(->|\\?\\.?|\\.\\.|\\.)"
+        },
+        {
+          "name": "keyword.operator.comparison.tallow",
+          "match": "(==|!=|<=|>=|<|>)"
+        },
+        {
+          "name": "keyword.operator.assignment.tallow",
+          "match": "(=|\\+=|-=|\\*=|/=)"
+        },
+        {
+          "name": "keyword.operator.arithmetic.tallow",
+          "match": "(\\+|-|\\*|/|%)"
+        },
+        {
+          "name": "keyword.operator.logical.tallow",
+          "match": "(&&|\\|\\||!)"
+        }
+      ]
+    },
+    "functions": {
+      "patterns": [
+        {
+          "name": "entity.name.function.tallow",
+          "match": "\\b([a-z_][a-zA-Z0-9_]*)\\s*(?=\\()"
+        }
+      ]
+    },
+    "constants": {
+      "patterns": [
+        {
+          "name": "constant.language.tallow",
+          "match": "\\b(true|false|nil)\\b"
+        }
+      ]
+    }
+  }
+}

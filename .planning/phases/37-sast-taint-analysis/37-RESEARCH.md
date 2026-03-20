@@ -6,9 +6,9 @@
 
 ## Summary
 
-Phase 37 adds interprocedural taint analysis to the Nixe compiler, making SQL injection (CWE-89), XSS (CWE-79), command injection (CWE-78), path traversal (CWE-22), and unsafe deserialization (CWE-502) into compile-time type errors. The core mechanism is an `Untrusted<T>` wrapper type (similar to existing `Private<T>`/`Secret<T>`/`Consent<T>`) that taints all values originating from external sources. Tainted values cannot reach sensitive sinks (SQL execution, shell commands, filesystem paths, HTML output) without passing through an `@sanitizer`-annotated function.
+Phase 37 adds interprocedural taint analysis to the Tallow compiler, making SQL injection (CWE-89), XSS (CWE-79), command injection (CWE-78), path traversal (CWE-22), and unsafe deserialization (CWE-502) into compile-time type errors. The core mechanism is an `Untrusted<T>` wrapper type (similar to existing `Private<T>`/`Secret<T>`/`Consent<T>`) that taints all values originating from external sources. Tainted values cannot reach sensitive sinks (SQL execution, shell commands, filesystem paths, HTML output) without passing through an `@sanitizer`-annotated function.
 
-The implementation builds directly on Nixe's existing wrapper type infrastructure (`Type::Private`, `Type::Secret`, `Type::Trusted`, `Type::Unverified` in typeck.rs) and the two-phase collect-then-validate compiler pass pattern used by `ConstTimePass`, `SandboxPass`, `OpsecPass`, and all other security passes. SARIF 2.1.0 JSON output enables CI/CD integration. CWE cross-references on all error codes enable SAST tool interoperability.
+The implementation builds directly on Tallow's existing wrapper type infrastructure (`Type::Private`, `Type::Secret`, `Type::Trusted`, `Type::Unverified` in typeck.rs) and the two-phase collect-then-validate compiler pass pattern used by `ConstTimePass`, `SandboxPass`, `OpsecPass`, and all other security passes. SARIF 2.1.0 JSON output enables CI/CD integration. CWE cross-references on all error codes enable SAST tool interoperability.
 
 **Primary recommendation:** Implement as three compiler passes: (1) `TaintPass` for source-sink-sanitizer framework with `Untrusted<T>` type, (2) injection-specific passes (`SQLQuery` parameterized type, `JailedPath` type, `@unsafe_shell` annotation), (3) interprocedural analysis + SARIF emitter + CWE mapping on existing error codes. Use error code range **E21xx** (next available after E20xx NIS2).
 
@@ -68,8 +68,8 @@ src/
 ├── interp.rs              # Runtime: SQLQuery, JailedPath, @sanitizer dispatch
 ├── lib.rs                 # pub mod sast_pass;
 └── tests/fixtures/
-    ├── sast_taint.nx      # Taint flow test fixtures
-    └── sast_injection.nx  # Injection prevention test fixtures
+    ├── sast_taint.tl      # Taint flow test fixtures
+    └── sast_injection.tl  # Injection prevention test fixtures
 ```
 
 ### Pattern 1: Untrusted<T> Wrapper Type (Type System Extension)
@@ -178,7 +178,7 @@ enum SinkKind {
 
 **What:** Generate SARIF JSON from diagnostics for CI/CD integration.
 
-**When to use:** `nixe sast` CLI command output.
+**When to use:** `tallow sast` CLI command output.
 
 **SARIF structure:**
 ```json
@@ -188,7 +188,7 @@ enum SinkKind {
   "runs": [{
     "tool": {
       "driver": {
-        "name": "nixe-sast",
+        "name": "tallow-sast",
         "version": "0.4.0",
         "rules": [
           {
@@ -206,7 +206,7 @@ enum SinkKind {
         "message": { "text": "untrusted value reaches SQL sink without sanitization" },
         "locations": [{
           "physicalLocation": {
-            "artifactLocation": { "uri": "src/main.nx" },
+            "artifactLocation": { "uri": "src/main.tl" },
             "region": { "startLine": 12, "startColumn": 5 }
           }
         }]
@@ -220,7 +220,7 @@ enum SinkKind {
 
 - **Over-tainting:** Do NOT taint values derived from constants, literals, or compile-time-known data. Only external sources introduce taint.
 - **False positives on method chains:** `x.to_upper().trim()` on a tainted x should preserve taint, but `.len()` on a tainted string produces an integer -- integers are NOT taint-propagating for SQL/XSS (though they could be for command injection via `process.exec("cmd " + x.len())`). Keep taint for string-derived operations, strip for numeric coercions.
-- **Ignoring implicit flows:** Nixe's SAST is explicit taint tracking (data flow), not implicit flow (control flow). We do NOT track `if tainted { x = 1 } else { x = 2 }` -- that's information flow analysis, which is Phase 46 territory with MetaPrivate<T>.
+- **Ignoring implicit flows:** Tallow's SAST is explicit taint tracking (data flow), not implicit flow (control flow). We do NOT track `if tainted { x = 1 } else { x = 2 }` -- that's information flow analysis, which is Phase 46 territory with MetaPrivate<T>.
 
 ## Don't Hand-Roll
 
@@ -228,9 +228,9 @@ enum SinkKind {
 |---------|-------------|-------------|-----|
 | SARIF JSON | Custom serialization | serde_json with manual struct fields | serde_json already in deps, SARIF is straightforward JSON |
 | SQL parameterization | Custom SQL parser | Pattern-matching on Binary{op:Add} involving SQL context | Full SQL parsing is massive scope; detecting string concat into SQL context is sufficient |
-| Path jail enforcement | OS-level chroot | Type-system restriction on JailedPath | Compile-time is better than runtime; matches Nixe philosophy |
+| Path jail enforcement | OS-level chroot | Type-system restriction on JailedPath | Compile-time is better than runtime; matches Tallow philosophy |
 | CWE database | External CWE API | Static lookup table | Only ~10 CWE IDs needed; stable identifiers |
-| Call graph | External analysis tool | AST walking with HashMap<String, Vec<String>> | Nixe programs are single-module; simple adjacency list suffices |
+| Call graph | External analysis tool | AST walking with HashMap<String, Vec<String>> | Tallow programs are single-module; simple adjacency list suffices |
 
 **Key insight:** SAST in a compiler is fundamentally about type-system enforcement, not pattern matching on strings. By making taint a type wrapper, the compiler's existing type-checking infrastructure does most of the work. The pass itself only needs to track propagation through assignments and flag sink violations.
 
@@ -263,14 +263,14 @@ enum SinkKind {
 ### Pitfall 5: Interprocedural Analysis Performance
 **What goes wrong:** Analyzing call graphs in large programs causes compile time to explode.
 **Why it happens:** Naive interprocedural analysis is O(n^2) in program size.
-**How to avoid:** Limit analysis depth (e.g., max 5 call levels). Functions without Untrusted params and not calling sources can be skipped entirely. Most Nixe programs are <10K lines.
+**How to avoid:** Limit analysis depth (e.g., max 5 call levels). Functions without Untrusted params and not calling sources can be skipped entirely. Most Tallow programs are <10K lines.
 **Warning signs:** Compile time increases dramatically with program size.
 
 ## Code Examples
 
 ### Source/Sink/Sanitizer Framework
 ```nx
-// Source: Nixe SAST design
+// Source: Tallow SAST design
 
 // TAINT SOURCE: fetch() returns Untrusted<Response>
 let resp = fetch("https://api.example.com/data")  // resp is Untrusted<Response>
@@ -291,7 +291,7 @@ db.query(safe)                                      // OK: sanitized
 
 ### SQLQuery Parameterized Type
 ```nx
-// Source: Nixe SAST design
+// Source: Tallow SAST design
 
 // WRONG: String concatenation into SQL
 let query = "SELECT * FROM users WHERE name = '" + user_input + "'"
@@ -304,7 +304,7 @@ db.execute(query)  // OK: parameterized, immune to injection
 
 ### JailedPath Type
 ```nx
-// Source: Nixe SAST design
+// Source: Tallow SAST design
 
 // WRONG: User input as path
 let path = "/data/" + user_input
@@ -317,7 +317,7 @@ fs.read_file(jailed.resolve())  // OK: path is jail-restricted
 
 ### @unsafe_shell Annotation
 ```nx
-// Source: Nixe SAST design
+// Source: Tallow SAST design
 
 // WRONG: Shell execution without annotation
 fn run_command(cmd: String) {
@@ -387,7 +387,7 @@ fn run_admin_command(cmd: Untrusted<String>) {
 | Runtime SQL escaping | Compile-time parameterized types (sqlx) | 2020+ | Eliminates entire class of runtime vulnerabilities |
 | WAF-based XSS filtering | Type-safe HTML templating (Yew, Leptos) | 2022+ | XSS becomes impossible, not just filtered |
 | Runtime path validation | Capability-based path restriction | 2023+ | Path traversal eliminated at type level |
-| SAST as external tool (Semgrep, CodeQL) | SAST built into compiler | Emerging (Nixe) | Zero-config, zero false negatives on tracked patterns |
+| SAST as external tool (Semgrep, CodeQL) | SAST built into compiler | Emerging (Tallow) | Zero-config, zero false negatives on tracked patterns |
 
 **Deprecated/outdated:**
 - Manual SQL escaping with `mysql_real_escape_string` equivalent -- parameterized queries are strictly superior
@@ -403,20 +403,20 @@ fn run_admin_command(cmd: Untrusted<String>) {
 
 2. **How deep should interprocedural analysis go?**
    - What we know: Full interprocedural analysis is undecidable in general; practical tools limit depth
-   - What's unclear: What depth suffices for Nixe programs (typically <10K lines)
+   - What's unclear: What depth suffices for Tallow programs (typically <10K lines)
    - Recommendation: Limit to 5 call levels. Functions beyond that depth get W2101 warning suggesting explicit Untrusted<T> annotation on params.
 
 3. **Should taint propagate through closures?**
    - What we know: Closures capture variables from enclosing scope
    - What's unclear: Whether closure bodies should be analyzed inline or as separate functions
-   - Recommendation: Analyze inline (closures are syntactic sugar for anonymous functions in Nixe). If a captured variable is tainted, the closure body inherits that taint.
+   - Recommendation: Analyze inline (closures are syntactic sugar for anonymous functions in Tallow). If a captured variable is tainted, the closure body inherits that taint.
 
 ## Validation Architecture
 
 ### Test Framework
 | Property | Value |
 |----------|-------|
-| Framework | Rust #[test] with inline Nixe source (same as all passes) |
+| Framework | Rust #[test] with inline Tallow source (same as all passes) |
 | Config file | Cargo.toml (existing) |
 | Quick run command | `cargo test sast_pass --lib -- --test-threads=1` |
 | Full suite command | `RUST_MIN_STACK=8388608 cargo test --lib` |
@@ -463,11 +463,11 @@ fn run_admin_command(cmd: Untrusted<String>) {
 ## Sources
 
 ### Primary (HIGH confidence)
-- Nixe codebase: `src/typeck.rs` -- Type enum with wrapper types (Private, Secret, Consent, Erasable, Trusted, Unverified)
-- Nixe codebase: `src/consttime_pass.rs` -- Two-phase taint propagation pattern (closest existing analogue)
-- Nixe codebase: `src/privacy_pass.rs` -- Privacy flow analysis (sink detection for print/log/serialize)
-- Nixe codebase: `src/sandbox_pass.rs` -- Annotation validation pattern
-- Nixe codebase: `src/main.rs` -- Compiler pass wiring (Phase 4-22 sequence)
+- Tallow codebase: `src/typeck.rs` -- Type enum with wrapper types (Private, Secret, Consent, Erasable, Trusted, Unverified)
+- Tallow codebase: `src/consttime_pass.rs` -- Two-phase taint propagation pattern (closest existing analogue)
+- Tallow codebase: `src/privacy_pass.rs` -- Privacy flow analysis (sink detection for print/log/serialize)
+- Tallow codebase: `src/sandbox_pass.rs` -- Annotation validation pattern
+- Tallow codebase: `src/main.rs` -- Compiler pass wiring (Phase 4-22 sequence)
 - SARIF 2.1.0 specification (OASIS standard, TC document SARIF-v2.1.0-OS)
 - CWE/MITRE: CWE-89 (SQLi), CWE-79 (XSS), CWE-78 (OS Cmd Injection), CWE-22 (Path Traversal), CWE-502 (Deserialization)
 
@@ -482,11 +482,11 @@ fn run_admin_command(cmd: Untrusted<String>) {
 ## Metadata
 
 **Confidence breakdown:**
-- Standard stack: HIGH -- all components use existing Nixe patterns directly
+- Standard stack: HIGH -- all components use existing Tallow patterns directly
 - Architecture: HIGH -- two-phase pass pattern is proven across 15+ existing passes
 - Pitfalls: HIGH -- derived from studying consttime_pass taint propagation behavior
 - CWE mapping: HIGH -- stable identifiers, unchanged for years
-- SARIF output: MEDIUM -- format is well-known but integration with nixe CLI needs implementation
+- SARIF output: MEDIUM -- format is well-known but integration with tallow CLI needs implementation
 
 **Research date:** 2026-03-17
 **Valid until:** 2026-06-17 (stable domain, no fast-moving dependencies)

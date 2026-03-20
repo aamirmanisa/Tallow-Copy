@@ -1,4 +1,4 @@
-//! Standard library: `nixe.net` -- Networking (QUIC, WebSocket, PacketCapture, sockets, DNS, TLS).
+//! Standard library: `tallow.net` -- Networking (QUIC, WebSocket, PacketCapture, sockets, DNS, TLS).
 
 use super::StdlibResult;
 use crate::interp::Value;
@@ -205,7 +205,7 @@ static CAPTURES: LazyLock<Mutex<HashMap<u64, pcap::Capture<pcap::Active>>>> =
 // Public dispatch entry points
 // ══════════════════════════════════════════════════════════════════
 
-/// Dispatch a `nixe.net.*` function call.
+/// Dispatch a `tallow.net.*` function call.
 pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
     match function {
         "quic_connect" => Some(quic_connect(args)),
@@ -245,7 +245,7 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
     }
 }
 
-/// Dispatch a method call on a `nixe.net` object.
+/// Dispatch a method call on a `tallow.net` object.
 pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option<StdlibResult> {
     if let Value::Struct { name, .. } = object {
         match name.as_str() {
@@ -1133,7 +1133,7 @@ fn proxy_chain_create(args: Vec<Value>) -> StdlibResult {
     let hop_count = hops.len();
     let id = next_net_id();
 
-    // Build array of ProxyHop structs for the Nixe Value
+    // Build array of ProxyHop structs for the Tallow Value
     let hops_value: Vec<Value> = hops
         .iter()
         .map(|h| Value::Struct {
@@ -2287,7 +2287,7 @@ fn extract_id(object: &Value) -> Result<u64, String> {
 //   Tor:  SOCKS5 proxy at 127.0.0.1:9050 (requires Tor daemon)
 //   I2P:  SAMv3 bridge at 127.0.0.1:7656 (requires I2P router)
 // The simulated versions return typed structs with correct field names
-// so Nixe programs can be written and tested without running daemons.
+// so Tallow programs can be written and tested without running daemons.
 
 /// tor_connect(target_address) → TorCircuit
 ///
@@ -3387,11 +3387,11 @@ mod tests {
 
     #[test]
     fn test_stealth_net_fixture() {
-        let source = std::fs::read_to_string("tests/fixtures/stealth_net.nx")
+        let source = std::fs::read_to_string("tests/fixtures/stealth_net.tl")
             .expect("failed to read stealth_net.nx fixture");
         let (tokens, lex_errors) = crate::lexer::tokenize(&source);
         assert!(lex_errors.is_empty(), "lex errors: {lex_errors:?}");
-        let program = crate::parser::Parser::parse(tokens).expect("parse error in stealth_net.nx");
+        let program = crate::parser::Parser::parse(tokens).expect("parse error in stealth_net.tl");
         let mut interp = crate::interp::Interpreter::new();
         let result = interp.run(&program);
         assert!(result.is_ok(), "stealth_net.nx failed: {:?}", result.err());

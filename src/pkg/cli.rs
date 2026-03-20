@@ -10,15 +10,15 @@ use crate::pkg::manifest::parse_manifest;
 use crate::pkg::registry::LocalRegistry;
 use crate::pkg::resolver::{PackageRegistry, resolve_dependencies};
 
-/// Find the project root by walking up from `start` looking for nixe.toml.
+/// Find the project root by walking up from `start` looking for tallow.toml.
 pub fn find_project_root(start: &Path) -> Result<PathBuf> {
     let mut current = start.to_path_buf();
     loop {
-        if current.join("nixe.toml").exists() {
+        if current.join("tallow.toml").exists() {
             return Ok(current);
         }
         if !current.pop() {
-            bail!("could not find nixe.toml in {} or any parent directory", start.display());
+            bail!("could not find tallow.toml in {} or any parent directory", start.display());
         }
     }
 }
@@ -29,12 +29,12 @@ pub fn default_registry_path() -> PathBuf {
         dirs::data_local_dir().unwrap_or_else(|| PathBuf::from("."))
     } else {
         dirs::home_dir()
-            .map(|h| h.join(".nixe"))
-            .unwrap_or_else(|| PathBuf::from(".nixe"))
+            .map(|h| h.join(".tallow"))
+            .unwrap_or_else(|| PathBuf::from(".tallow"))
     };
 
     if cfg!(windows) {
-        base.join("nixe").join("registry")
+        base.join("tallow").join("registry")
     } else {
         base.join("registry")
     }
@@ -64,11 +64,11 @@ fn resolve_and_link(
     registry: &LocalRegistry,
     cache: &GlobalCache,
 ) -> Result<HashMap<String, Version>> {
-    let toml_path = project_dir.join("nixe.toml");
+    let toml_path = project_dir.join("tallow.toml");
     let toml_content = fs::read_to_string(&toml_path)
         .with_context(|| format!("failed to read {}", toml_path.display()))?;
     let manifest = parse_manifest(&toml_content)
-        .context("failed to parse nixe.toml")?;
+        .context("failed to parse tallow.toml")?;
 
     let resolved = resolve_dependencies(&manifest, registry)
         .context("dependency resolution failed")?;
@@ -82,28 +82,28 @@ fn resolve_and_link(
     // Build content hashes and generate lockfile
     let content_hashes = get_content_hashes(registry, &resolved);
     let lockfile = generate_lockfile(&resolved, registry, &content_hashes);
-    write_lockfile(&lockfile, &project_dir.join("nixe.lock"))?;
+    write_lockfile(&lockfile, &project_dir.join("tallow.lock"))?;
 
-    // Link into nixe_modules/
+    // Link into tallow_modules/
     cache.link_all(&lockfile, project_dir)?;
 
     Ok(resolved)
 }
 
-/// Add a dependency to nixe.toml, resolve, lock, and link.
+/// Add a dependency to tallow.toml, resolve, lock, and link.
 pub fn pkg_add(
     pkg_name: &str,
     version_req: Option<&str>,
     project_dir: &Path,
     registry_path: &Path,
 ) -> Result<()> {
-    let toml_path = project_dir.join("nixe.toml");
+    let toml_path = project_dir.join("tallow.toml");
     let toml_content = fs::read_to_string(&toml_path)
         .with_context(|| format!("failed to read {}", toml_path.display()))?;
 
     // Use toml_edit to preserve formatting
     let mut doc: toml_edit::DocumentMut = toml_content.parse::<toml_edit::DocumentMut>()
-        .context("failed to parse nixe.toml")?;
+        .context("failed to parse tallow.toml")?;
 
     // Ensure [dependencies] table exists
     if doc.get("dependencies").is_none() {
@@ -131,7 +131,7 @@ pub fn pkg_add(
 
     // Write back
     fs::write(&toml_path, doc.to_string())
-        .context("failed to write nixe.toml")?;
+        .context("failed to write tallow.toml")?;
 
     // Resolve, fetch, lock, link
     let cache = GlobalCache::new(registry_path.join(".cache"));
@@ -151,18 +151,18 @@ pub fn pkg_add(
     Ok(())
 }
 
-/// Remove a dependency from nixe.toml, re-resolve, and update lockfile.
+/// Remove a dependency from tallow.toml, re-resolve, and update lockfile.
 pub fn pkg_remove(
     pkg_name: &str,
     project_dir: &Path,
     registry_path: &Path,
 ) -> Result<()> {
-    let toml_path = project_dir.join("nixe.toml");
+    let toml_path = project_dir.join("tallow.toml");
     let toml_content = fs::read_to_string(&toml_path)
         .with_context(|| format!("failed to read {}", toml_path.display()))?;
 
     let mut doc: toml_edit::DocumentMut = toml_content.parse::<toml_edit::DocumentMut>()
-        .context("failed to parse nixe.toml")?;
+        .context("failed to parse tallow.toml")?;
 
     // Check dependency exists
     let deps = doc.get_mut("dependencies")
@@ -181,15 +181,15 @@ pub fn pkg_remove(
 
     // Write back
     fs::write(&toml_path, doc.to_string())
-        .context("failed to write nixe.toml")?;
+        .context("failed to write tallow.toml")?;
 
     // Re-resolve remaining deps
     let cache = GlobalCache::new(registry_path.join(".cache"));
     let registry = LocalRegistry::open(registry_path.to_path_buf(), cache.clone());
     let _resolved = resolve_and_link(project_dir, &registry, &cache)?;
 
-    // Remove from nixe_modules/ if present
-    let modules_path = project_dir.join("nixe_modules").join(pkg_name);
+    // Remove from tallow_modules/ if present
+    let modules_path = project_dir.join("tallow_modules").join(pkg_name);
     if modules_path.exists() || modules_path.symlink_metadata().is_ok() {
         #[cfg(windows)]
         {
@@ -232,14 +232,14 @@ pub fn pkg_update(
 
 /// Auto-install missing dependencies before running a program.
 ///
-/// Checks if nixe.toml exists in the project root. If it has dependencies:
-/// 1. If nixe.lock exists, checks if nixe_modules/ has all packages. If any missing, runs pkg_install.
-/// 2. If nixe.lock does NOT exist, runs pkg_update (full resolution) then install.
+/// Checks if tallow.toml exists in the project root. If it has dependencies:
+/// 1. If tallow.lock exists, checks if tallow_modules/ has all packages. If any missing, runs pkg_install.
+/// 2. If tallow.lock does NOT exist, runs pkg_update (full resolution) then install.
 ///
 /// This is a no-op if:
-/// - No nixe.toml is found (standalone script, no project)
-/// - nixe.toml has no [dependencies] section or it's empty
-/// - nixe_modules/ already exists and has all expected packages
+/// - No tallow.toml is found (standalone script, no project)
+/// - tallow.toml has no [dependencies] section or it's empty
+/// - tallow_modules/ already exists and has all expected packages
 pub fn auto_install_if_needed(source_file: &Path) -> Result<()> {
     auto_install_with_registry(source_file, &default_registry_path())
 }
@@ -253,8 +253,8 @@ pub fn auto_install_with_registry(source_file: &Path, registry_path: &Path) -> R
         Err(_) => return Ok(()), // standalone script, no project
     };
 
-    // Check if nixe.toml has dependencies
-    let toml_path = project_dir.join("nixe.toml");
+    // Check if tallow.toml has dependencies
+    let toml_path = project_dir.join("tallow.toml");
     let manifest = match crate::pkg::manifest::parse_manifest_file(&toml_path) {
         Ok(m) => m,
         Err(_) => return Ok(()), // can't parse, skip silently
@@ -264,12 +264,12 @@ pub fn auto_install_with_registry(source_file: &Path, registry_path: &Path) -> R
         return Ok(()); // no deps, nothing to do
     }
 
-    let lock_path = project_dir.join("nixe.lock");
+    let lock_path = project_dir.join("tallow.lock");
 
     if lock_path.exists() {
-        // Fast path: check if all locked packages exist in nixe_modules/
+        // Fast path: check if all locked packages exist in tallow_modules/
         let lockfile = read_lockfile(&lock_path)?;
-        let modules_dir = project_dir.join("nixe_modules");
+        let modules_dir = project_dir.join("tallow_modules");
         let mut missing = 0usize;
 
         for name in lockfile.packages.keys() {
@@ -295,15 +295,15 @@ pub fn auto_install_with_registry(source_file: &Path, registry_path: &Path) -> R
     Ok(())
 }
 
-/// Install dependencies from nixe.lock.
+/// Install dependencies from tallow.lock.
 pub fn pkg_install(
     project_dir: &Path,
     registry_path: &Path,
     offline: bool,
 ) -> Result<()> {
-    let lock_path = project_dir.join("nixe.lock");
+    let lock_path = project_dir.join("tallow.lock");
     if !lock_path.exists() {
-        bail!("no nixe.lock found, run 'nixe add' first");
+        bail!("no tallow.lock found, run 'tallow add' first");
     }
 
     let lockfile = read_lockfile(&lock_path)?;
@@ -327,7 +327,7 @@ pub fn pkg_install(
         }
     }
 
-    // Link all into nixe_modules/
+    // Link all into tallow_modules/
     cache.link_all(&lockfile, project_dir)?;
 
     let count = lockfile.packages.len();
@@ -341,11 +341,11 @@ pub fn pkg_install(
 /// public API surface (signatures, types, constants), and writes it to
 /// `{project_dir}/pkg.nxi`.
 pub fn pkg_generate_interface(project_dir: &Path) -> Result<PathBuf> {
-    // Look for src/main.nx or main.nx
-    let source_path = if project_dir.join("src").join("main.nx").exists() {
-        project_dir.join("src").join("main.nx")
-    } else if project_dir.join("main.nx").exists() {
-        project_dir.join("main.nx")
+    // Look for src/main.nx or main.tl
+    let source_path = if project_dir.join("src").join("main.tl").exists() {
+        project_dir.join("src").join("main.tl")
+    } else if project_dir.join("main.tl").exists() {
+        project_dir.join("main.tl")
     } else {
         bail!("no main.nx found in {} or {}/src/", project_dir.display(), project_dir.display());
     };
@@ -399,11 +399,11 @@ pub fn pkg_search(query: &str, registry_path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Find workspace root by walking up from `start` looking for nixe.toml with [workspace].
+/// Find workspace root by walking up from `start` looking for tallow.toml with [workspace].
 pub fn find_workspace_root(start: &Path) -> Option<PathBuf> {
     let mut current = start.to_path_buf();
     loop {
-        let toml_path = current.join("nixe.toml");
+        let toml_path = current.join("tallow.toml");
         if toml_path.exists() {
             if let Ok(content) = fs::read_to_string(&toml_path) {
                 if content.contains("[workspace]") {
@@ -426,11 +426,11 @@ pub fn auto_install_workspace_aware(source_file: &Path, registry_path: &Path) ->
         let ws = crate::pkg::workspace::load_workspace(&ws_root)
             .context("failed to load workspace")?;
 
-        // Check if all members have their deps in nixe_modules/
-        let lock_path = ws_root.join("nixe.lock");
+        // Check if all members have their deps in tallow_modules/
+        let lock_path = ws_root.join("tallow.lock");
         if lock_path.exists() {
             let lockfile = crate::pkg::lockfile::read_lockfile(&lock_path)?;
-            let modules_dir = ws_root.join("nixe_modules");
+            let modules_dir = ws_root.join("tallow_modules");
             let missing: usize = lockfile.packages.keys()
                 .filter(|name| !modules_dir.join(name).exists())
                 .count();
@@ -459,7 +459,7 @@ pub fn auto_install_workspace_aware(source_file: &Path, registry_path: &Path) ->
         let lockfile = crate::pkg::workspace::generate_workspace_lockfile(
             &ws, &external_resolved, &registry, &content_hashes,
         );
-        crate::pkg::lockfile::write_lockfile(&lockfile, &ws_root.join("nixe.lock"))?;
+        crate::pkg::lockfile::write_lockfile(&lockfile, &ws_root.join("tallow.lock"))?;
 
         // Fetch and link only external deps
         for (name, version) in &external_resolved {
@@ -469,8 +469,8 @@ pub fn auto_install_workspace_aware(source_file: &Path, registry_path: &Path) ->
             cache.link_all(&lockfile, &ws_root)?;
         }
 
-        // Create symlinks for workspace members in nixe_modules/
-        let modules_dir = ws_root.join("nixe_modules");
+        // Create symlinks for workspace members in tallow_modules/
+        let modules_dir = ws_root.join("tallow_modules");
         if !ws.members.is_empty() {
             fs::create_dir_all(&modules_dir).ok();
             for member in &ws.members {
@@ -501,20 +501,20 @@ pub fn auto_install_workspace_aware(source_file: &Path, registry_path: &Path) ->
 
 /// Explain why a package is present in the dependency graph.
 ///
-/// Reads `nixe.lock`, builds a reverse-dependency map, then BFS-walks from
+/// Reads `tallow.lock`, builds a reverse-dependency map, then BFS-walks from
 /// the named package back to direct dependencies of the root project.
 ///
 /// With `full = true` every path is printed; with `full = false` only the
 /// shortest BFS path per distinct root is shown.
 pub fn pkg_why(package: &str, full: bool, project_dir: &Path) -> Result<()> {
-    let lock_path = project_dir.join("nixe.lock");
+    let lock_path = project_dir.join("tallow.lock");
     if !lock_path.exists() {
-        bail!("no nixe.lock found — run 'nixe install' first");
+        bail!("no tallow.lock found — run 'tallow install' first");
     }
     let lockfile = read_lockfile(&lock_path)?;
 
     if !lockfile.packages.contains_key(package) {
-        bail!("package '{}' is not in nixe.lock", package);
+        bail!("package '{}' is not in tallow.lock", package);
     }
 
     // Build reverse-dep map: child -> list of packages that directly depend on it.
@@ -596,13 +596,13 @@ pub fn pkg_patch(
     project_dir: &Path,
     registry_path: &Path,
 ) -> Result<()> {
-    let lock_path = project_dir.join("nixe.lock");
+    let lock_path = project_dir.join("tallow.lock");
     if !lock_path.exists() {
-        bail!("no nixe.lock found — run 'nixe install' first");
+        bail!("no tallow.lock found — run 'tallow install' first");
     }
     let lockfile = read_lockfile(&lock_path)?;
     let locked = lockfile.packages.get(pkg_name)
-        .with_context(|| format!("package '{}' is not in nixe.lock", pkg_name))?;
+        .with_context(|| format!("package '{}' is not in tallow.lock", pkg_name))?;
 
     let dest: PathBuf = if let Some(d) = edit_dir {
         d.to_path_buf()
@@ -627,7 +627,7 @@ pub fn pkg_patch(
 
     if !archive_path.exists() {
         bail!(
-            "archive not found in registry: {}\nRun 'nixe install' to fetch dependencies first.",
+            "archive not found in registry: {}\nRun 'tallow install' to fetch dependencies first.",
             archive_path.display()
         );
     }
@@ -642,7 +642,7 @@ pub fn pkg_patch(
     eprintln!("  {}", dest.display());
     eprintln!();
     eprintln!("Edit the files, then commit your changes with:");
-    eprintln!("  nixe patch-commit {}", dest.display());
+    eprintln!("  tallow patch-commit {}", dest.display());
 
     Ok(())
 }
@@ -659,7 +659,7 @@ pub fn pkg_patch_commit(edit_path: &Path, project_dir: &Path) -> Result<()> {
         .unwrap_or("unknown");
     let pkg_name = dir_name.strip_suffix("-edit").unwrap_or(dir_name);
 
-    let lock_path = project_dir.join("nixe.lock");
+    let lock_path = project_dir.join("tallow.lock");
     let version_str = if lock_path.exists() {
         if let Ok(lf) = read_lockfile(&lock_path) {
             lf.packages.get(pkg_name)
@@ -680,8 +680,8 @@ pub fn pkg_patch_commit(edit_path: &Path, project_dir: &Path) -> Result<()> {
     let patch_path = patches_dir.join(&patch_name);
 
     let mut patch_content = String::new();
-    patch_content.push_str(&format!("# nixe patch for {} {}\n", pkg_name, version_str));
-    patch_content.push_str(&format!("# Generated by: nixe patch-commit {}\n", edit_path.display()));
+    patch_content.push_str(&format!("# tallow patch for {} {}\n", pkg_name, version_str));
+    patch_content.push_str(&format!("# Generated by: tallow patch-commit {}\n", edit_path.display()));
     patch_content.push_str(&format!("# Edit directory: {}\n\n", edit_path.display()));
 
     let mut file_count = 0usize;
@@ -691,13 +691,13 @@ pub fn pkg_patch_commit(edit_path: &Path, project_dir: &Path) -> Result<()> {
     fs::write(&patch_path, &patch_content)
         .with_context(|| format!("failed to write {}", patch_path.display()))?;
 
-    let toml_path = project_dir.join("nixe.toml");
+    let toml_path = project_dir.join("tallow.toml");
     if toml_path.exists() {
         let toml_content = fs::read_to_string(&toml_path)
-            .context("failed to read nixe.toml")?;
+            .context("failed to read tallow.toml")?;
         let mut doc: toml_edit::DocumentMut = toml_content
             .parse::<toml_edit::DocumentMut>()
-            .context("failed to parse nixe.toml")?;
+            .context("failed to parse tallow.toml")?;
 
         if doc.get("patches").is_none() {
             doc["patches"] = toml_edit::Item::Table(toml_edit::Table::new());
@@ -705,8 +705,8 @@ pub fn pkg_patch_commit(edit_path: &Path, project_dir: &Path) -> Result<()> {
         doc["patches"][pkg_name] = toml_edit::value(patch_path.to_string_lossy().as_ref());
 
         fs::write(&toml_path, doc.to_string())
-            .context("failed to write nixe.toml")?;
-        eprintln!("nixe.toml updated: [patches].{} = \"{}\"", pkg_name, patch_path.display());
+            .context("failed to write tallow.toml")?;
+        eprintln!("tallow.toml updated: [patches].{} = \"{}\"", pkg_name, patch_path.display());
     }
 
     eprintln!("patch committed: {}", patch_path.display());
@@ -732,9 +732,9 @@ fn pkg_patch_walk_dir(base: &Path, dir: &Path, out: &mut String, count: &mut usi
     Ok(())
 }
 
-/// Remove a patch: delete the `.patch` file and the `[patches]` entry in nixe.toml.
+/// Remove a patch: delete the `.patch` file and the `[patches]` entry in tallow.toml.
 pub fn pkg_patch_remove(pkg_name: &str, project_dir: &Path) -> Result<()> {
-    let toml_path = project_dir.join("nixe.toml");
+    let toml_path = project_dir.join("tallow.toml");
     let patches_dir = project_dir.join("patches");
 
     let mut removed_file = false;
@@ -755,10 +755,10 @@ pub fn pkg_patch_remove(pkg_name: &str, project_dir: &Path) -> Result<()> {
     let mut removed_toml = false;
     if toml_path.exists() {
         let toml_content = fs::read_to_string(&toml_path)
-            .context("failed to read nixe.toml")?;
+            .context("failed to read tallow.toml")?;
         let mut doc: toml_edit::DocumentMut = toml_content
             .parse::<toml_edit::DocumentMut>()
-            .context("failed to parse nixe.toml")?;
+            .context("failed to parse tallow.toml")?;
 
         if let Some(patches) = doc.get_mut("patches").and_then(|v| v.as_table_like_mut()) {
             if patches.get(pkg_name).is_some() {
@@ -769,8 +769,8 @@ pub fn pkg_patch_remove(pkg_name: &str, project_dir: &Path) -> Result<()> {
 
         if removed_toml {
             fs::write(&toml_path, doc.to_string())
-                .context("failed to write nixe.toml")?;
-            eprintln!("removed [patches].{} from nixe.toml", pkg_name);
+                .context("failed to write tallow.toml")?;
+            eprintln!("removed [patches].{} from tallow.toml", pkg_name);
         }
     }
 
@@ -785,17 +785,17 @@ pub fn pkg_patch_remove(pkg_name: &str, project_dir: &Path) -> Result<()> {
 
 /// Print the dependency tree rooted at the current project.
 pub fn pkg_tree(max_depth: usize, as_json: bool, project_dir: &Path) -> Result<()> {
-    let toml_path = project_dir.join("nixe.toml");
+    let toml_path = project_dir.join("tallow.toml");
     if !toml_path.exists() {
-        bail!("no nixe.toml found in {}", project_dir.display());
+        bail!("no tallow.toml found in {}", project_dir.display());
     }
 
     let toml_content = fs::read_to_string(&toml_path)
-        .context("failed to read nixe.toml")?;
+        .context("failed to read tallow.toml")?;
     let manifest = parse_manifest(&toml_content)
-        .context("failed to parse nixe.toml")?;
+        .context("failed to parse tallow.toml")?;
 
-    let lock_path = project_dir.join("nixe.lock");
+    let lock_path = project_dir.join("tallow.lock");
     let lockfile = if lock_path.exists() {
         Some(read_lockfile(&lock_path)?)
     } else {
@@ -933,7 +933,7 @@ pub fn pkg_cache_prune(registry_path: &Path) -> Result<()> {
 
     let mut referenced: HashSet<String> = HashSet::new();
     if let Ok(cwd) = std::env::current_dir() {
-        let lock_path = cwd.join("nixe.lock");
+        let lock_path = cwd.join("tallow.lock");
         if let Ok(lf) = read_lockfile(&lock_path) {
             for pkg in lf.packages.values() {
                 referenced.insert(pkg.content_hash.clone());
@@ -1116,14 +1116,14 @@ fn cache_hash_dir_blake3(dir: &Path) -> Result<String> {
 
 /// Compare all locked dependency versions against the latest in the registry.
 pub fn pkg_outdated(as_json: bool, project_dir: &Path, registry_path: &Path) -> Result<()> {
-    let lock_path = project_dir.join("nixe.lock");
+    let lock_path = project_dir.join("tallow.lock");
     if !lock_path.exists() {
-        bail!("no nixe.lock found — run 'nixe install' first");
+        bail!("no tallow.lock found — run 'tallow install' first");
     }
     let lockfile = read_lockfile(&lock_path)?;
 
     if lockfile.packages.is_empty() {
-        eprintln!("no dependencies found in nixe.lock");
+        eprintln!("no dependencies found in tallow.lock");
         return Ok(());
     }
 
@@ -1216,7 +1216,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let sub = tmp.path().join("a").join("b").join("c");
         fs::create_dir_all(&sub).unwrap();
-        fs::write(tmp.path().join("nixe.toml"), "[package]\nname = \"test\"\nversion = \"1.0.0\"\n").unwrap();
+        fs::write(tmp.path().join("tallow.toml"), "[package]\nname = \"test\"\nversion = \"1.0.0\"\n").unwrap();
 
         let root = find_project_root(&sub).unwrap();
         assert_eq!(root, tmp.path());
@@ -1233,14 +1233,14 @@ mod tests {
     #[test]
     fn test_default_registry_path() {
         let path = default_registry_path();
-        assert!(path.to_string_lossy().contains("nixe"));
+        assert!(path.to_string_lossy().contains("tallow"));
     }
 
     #[test]
     fn test_find_workspace_root() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path();
-        fs::write(root.join("nixe.toml"), "[workspace]\nmembers = [\"packages/*\"]\n").unwrap();
+        fs::write(root.join("tallow.toml"), "[workspace]\nmembers = [\"packages/*\"]\n").unwrap();
         let sub = root.join("packages").join("a");
         fs::create_dir_all(&sub).unwrap();
 
@@ -1255,48 +1255,48 @@ mod tests {
         let root = tmp.path();
 
         // Workspace root
-        fs::write(root.join("nixe.toml"), "[workspace]\nmembers = [\"packages/*\"]\n").unwrap();
+        fs::write(root.join("tallow.toml"), "[workspace]\nmembers = [\"packages/*\"]\n").unwrap();
 
         // Member a: no external deps
         let pkg_a = root.join("packages").join("a");
         fs::create_dir_all(pkg_a.join("src")).unwrap();
-        fs::write(pkg_a.join("nixe.toml"), "[package]\nname = \"a\"\nversion = \"1.0.0\"\n").unwrap();
-        fs::write(pkg_a.join("src").join("main.nx"), "fn main() {}\n").unwrap();
+        fs::write(pkg_a.join("tallow.toml"), "[package]\nname = \"a\"\nversion = \"1.0.0\"\n").unwrap();
+        fs::write(pkg_a.join("src").join("main.tl"), "fn main() {}\n").unwrap();
 
         // Member b: depends on a
         let pkg_b = root.join("packages").join("b");
         fs::create_dir_all(pkg_b.join("src")).unwrap();
-        fs::write(pkg_b.join("nixe.toml"), "[package]\nname = \"b\"\nversion = \"2.0.0\"\n\n[dependencies]\na = { path = \"../a\" }\n").unwrap();
-        fs::write(pkg_b.join("src").join("main.nx"), "fn main() {}\n").unwrap();
+        fs::write(pkg_b.join("tallow.toml"), "[package]\nname = \"b\"\nversion = \"2.0.0\"\n\n[dependencies]\na = { path = \"../a\" }\n").unwrap();
+        fs::write(pkg_b.join("src").join("main.tl"), "fn main() {}\n").unwrap();
 
         // Create a registry (empty, since all deps are local)
         let reg_dir = tmp.path().join("test-registry");
         fs::create_dir_all(&reg_dir).unwrap();
 
         // Run workspace-aware auto-install from member b's source file
-        let source = pkg_b.join("src").join("main.nx");
+        let source = pkg_b.join("src").join("main.tl");
         let result = auto_install_workspace_aware(&source, &reg_dir);
         assert!(result.is_ok(), "workspace auto-install failed: {:?}", result.err());
 
         // Verify lockfile was created at workspace root
-        assert!(root.join("nixe.lock").exists(), "nixe.lock should exist at workspace root");
+        assert!(root.join("tallow.lock").exists(), "tallow.lock should exist at workspace root");
     }
 
     #[test]
     fn test_pkg_why_not_in_lockfile() {
         let tmp = tempfile::tempdir().unwrap();
-        let lock_content = "# nixe.lock -- DO NOT EDIT\n# Generated by nixe package manager\nlockfile-version = 1\n\n[[package]]\nname = \"blake3\"\nversion = \"1.8.0\"\nintegrity = \"blake3:\"\ndependencies = []\n";
-        fs::write(tmp.path().join("nixe.lock"), lock_content).unwrap();
+        let lock_content = "# tallow.lock -- DO NOT EDIT\n# Generated by tallow package manager\nlockfile-version = 1\n\n[[package]]\nname = \"blake3\"\nversion = \"1.8.0\"\nintegrity = \"blake3:\"\ndependencies = []\n";
+        fs::write(tmp.path().join("tallow.lock"), lock_content).unwrap();
         let result = pkg_why("nonexistent", false, tmp.path());
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("not in nixe.lock"));
+        assert!(result.unwrap_err().to_string().contains("not in tallow.lock"));
     }
 
     #[test]
     fn test_pkg_why_root_dep() {
         let tmp = tempfile::tempdir().unwrap();
-        let lock_content = "# nixe.lock -- DO NOT EDIT\n# Generated by nixe package manager\nlockfile-version = 1\n\n[[package]]\nname = \"blake3\"\nversion = \"1.8.0\"\nintegrity = \"blake3:\"\ndependencies = []\n";
-        fs::write(tmp.path().join("nixe.lock"), lock_content).unwrap();
+        let lock_content = "# tallow.lock -- DO NOT EDIT\n# Generated by tallow package manager\nlockfile-version = 1\n\n[[package]]\nname = \"blake3\"\nversion = \"1.8.0\"\nintegrity = \"blake3:\"\ndependencies = []\n";
+        fs::write(tmp.path().join("tallow.lock"), lock_content).unwrap();
         let result = pkg_why("blake3", false, tmp.path());
         assert!(result.is_ok());
     }
@@ -1305,8 +1305,8 @@ mod tests {
     fn test_pkg_why_transitive() {
         let tmp = tempfile::tempdir().unwrap();
         // serde_derive is required by serde; serde is a root dep
-        let lock_content = "# nixe.lock -- DO NOT EDIT\nlockfile-version = 1\n\n[[package]]\nname = \"serde\"\nversion = \"1.0.0\"\nintegrity = \"blake3:\"\ndependencies = [\"serde_derive\"]\n\n[[package]]\nname = \"serde_derive\"\nversion = \"1.0.0\"\nintegrity = \"blake3:\"\ndependencies = []\n";
-        fs::write(tmp.path().join("nixe.lock"), lock_content).unwrap();
+        let lock_content = "# tallow.lock -- DO NOT EDIT\nlockfile-version = 1\n\n[[package]]\nname = \"serde\"\nversion = \"1.0.0\"\nintegrity = \"blake3:\"\ndependencies = [\"serde_derive\"]\n\n[[package]]\nname = \"serde_derive\"\nversion = \"1.0.0\"\nintegrity = \"blake3:\"\ndependencies = []\n";
+        fs::write(tmp.path().join("tallow.lock"), lock_content).unwrap();
         // serde_derive should trace back through serde to root
         let result = pkg_why("serde_derive", false, tmp.path());
         assert!(result.is_ok());
@@ -1317,14 +1317,14 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let result = pkg_tree(10, false, tmp.path());
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("no nixe.toml"));
+        assert!(result.unwrap_err().to_string().contains("no tallow.toml"));
     }
 
     #[test]
     fn test_pkg_tree_json_no_deps() {
         let tmp = tempfile::tempdir().unwrap();
         fs::write(
-            tmp.path().join("nixe.toml"),
+            tmp.path().join("tallow.toml"),
             "[package]\nname = \"myapp\"\nversion = \"0.1.0\"\n",
         ).unwrap();
         let result = pkg_tree(10, true, tmp.path());
@@ -1372,14 +1372,14 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let result = pkg_outdated(false, tmp.path(), tmp.path());
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("nixe.lock"));
+        assert!(result.unwrap_err().to_string().contains("tallow.lock"));
     }
 
     #[test]
     fn test_pkg_outdated_empty_lockfile() {
         let tmp = tempfile::tempdir().unwrap();
-        let lock_content = "# nixe.lock -- DO NOT EDIT\nlockfile-version = 1\n";
-        fs::write(tmp.path().join("nixe.lock"), lock_content).unwrap();
+        let lock_content = "# tallow.lock -- DO NOT EDIT\nlockfile-version = 1\n";
+        fs::write(tmp.path().join("tallow.lock"), lock_content).unwrap();
         let result = pkg_outdated(false, tmp.path(), tmp.path());
         assert!(result.is_ok());
     }
@@ -1399,13 +1399,13 @@ mod tests {
         fs::create_dir_all(&reg).unwrap();
         let result = pkg_patch("somepkg", None, tmp.path(), &reg);
         assert!(result.is_err());
-        assert!(result.unwrap_err().to_string().contains("nixe.lock"));
+        assert!(result.unwrap_err().to_string().contains("tallow.lock"));
     }
 
     #[test]
     fn test_pkg_patch_commit_missing_dir() {
         let tmp = tempfile::tempdir().unwrap();
-        fs::write(tmp.path().join("nixe.toml"), "[package]\nname = \"myapp\"\nversion = \"1.0.0\"\n").unwrap();
+        fs::write(tmp.path().join("tallow.toml"), "[package]\nname = \"myapp\"\nversion = \"1.0.0\"\n").unwrap();
         let result = pkg_patch_commit(&tmp.path().join("nonexistent-edit"), tmp.path());
         assert!(result.is_err());
         assert!(result.unwrap_err().to_string().contains("does not exist"));

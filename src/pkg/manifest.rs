@@ -5,7 +5,7 @@ use std::path::Path;
 
 use crate::pkg::semver_req::{VersionReq, parse_version_req};
 
-/// Parsed nixe.toml manifest.
+/// Parsed tallow.toml manifest.
 #[derive(Debug, Clone)]
 pub struct Manifest {
     pub name: String,
@@ -26,7 +26,7 @@ pub struct Manifest {
 /// A single dependency specification from [dependencies].
 #[derive(Debug, Clone)]
 pub struct DependencySpec {
-    /// Raw version requirement string as written in nixe.toml (e.g., "^1.2")
+    /// Raw version requirement string as written in tallow.toml (e.g., "^1.2")
     pub version_req_raw: String,
     /// Parsed version requirement
     pub parsed: VersionReq,
@@ -43,7 +43,7 @@ pub struct WorkspaceConfig {
 
 /// License compliance policy from [licenses] section.
 ///
-/// Example nixe.toml:
+/// Example tallow.toml:
 /// ```toml
 /// [licenses]
 /// allowed = ["MIT", "Apache-2.0", "BSD-3-Clause"]
@@ -59,7 +59,7 @@ pub struct LicensePolicy {
 
 /// Dependency pinning and integrity policy from [policy] section.
 ///
-/// Example nixe.toml:
+/// Example tallow.toml:
 /// ```toml
 /// [policy]
 /// pin_strategy      = "exact"   # "exact" | "compatible" (default) | "latest"
@@ -71,7 +71,7 @@ pub struct LicensePolicy {
 pub struct PolicyConfig {
     /// Pin strategy: `"exact"`, `"compatible"` (default), or `"latest"`.
     pub pin_strategy: Option<String>,
-    /// If `true`, operations fail when no nixe.lock exists.
+    /// If `true`, operations fail when no tallow.lock exists.
     pub require_lockfile: bool,
     /// Maximum allowed dependency age in days (0 = no limit).
     pub max_dependency_age: u64,
@@ -81,17 +81,17 @@ pub struct PolicyConfig {
 
 /// Authenticated registry configuration from `[[registries]]` entries.
 ///
-/// Example nixe.toml:
+/// Example tallow.toml:
 /// ```toml
 /// [[registries]]
 /// name = "internal"
-/// url  = "https://pkg.company.com/nixe"
+/// url  = "https://pkg.company.com/tallow"
 /// auth = "token"
 /// ```
 ///
 /// Token resolution order:
-/// 1. `NIXE_REGISTRY_TOKEN` environment variable
-/// 2. `~/.nixe/credentials.toml` key matching `name`
+/// 1. `TALLOW_REGISTRY_TOKEN` environment variable
+/// 2. `~/.tallow/credentials.toml` key matching `name`
 /// 3. Error if not found
 #[derive(Debug, Clone)]
 pub struct RegistryConfig {
@@ -106,8 +106,8 @@ pub struct RegistryConfig {
 impl RegistryConfig {
     /// Resolve the authentication token for this registry.
     ///
-    /// Checks `NIXE_REGISTRY_TOKEN` env var first, then
-    /// `~/.nixe/credentials.toml`, then returns `None` if
+    /// Checks `TALLOW_REGISTRY_TOKEN` env var first, then
+    /// `~/.tallow/credentials.toml`, then returns `None` if
     /// auth is `"none"`.
     pub fn resolve_token(&self) -> Option<String> {
         if self.auth == "none" {
@@ -115,15 +115,15 @@ impl RegistryConfig {
         }
 
         // 1. Environment variable
-        if let Ok(tok) = std::env::var("NIXE_REGISTRY_TOKEN") {
+        if let Ok(tok) = std::env::var("TALLOW_REGISTRY_TOKEN") {
             if !tok.is_empty() {
                 return Some(tok);
             }
         }
 
-        // 2. ~/.nixe/credentials.toml
+        // 2. ~/.tallow/credentials.toml
         if let Some(home) = dirs::home_dir() {
-            let cred_path = home.join(".nixe").join("credentials.toml");
+            let cred_path = home.join(".tallow").join("credentials.toml");
             if let Ok(content) = std::fs::read_to_string(&cred_path) {
                 if let Ok(doc) = content.parse::<toml::Table>() {
                     // Look for [registries.<name>] token = "..."
@@ -146,10 +146,10 @@ impl RegistryConfig {
     }
 }
 
-/// Parse a nixe.toml manifest from its string content.
+/// Parse a tallow.toml manifest from its string content.
 pub fn parse_manifest(content: &str) -> Result<Manifest> {
     let doc: toml::Table = content.parse::<toml::Table>()
-        .context("failed to parse nixe.toml as TOML")?;
+        .context("failed to parse tallow.toml as TOML")?;
 
     // Parse [workspace] section if present
     let workspace = if let Some(ws) = doc.get("workspace").and_then(|v| v.as_table()) {
@@ -170,7 +170,7 @@ pub fn parse_manifest(content: &str) -> Result<Manifest> {
     let package = doc.get("package").and_then(|v| v.as_table());
 
     if package.is_none() && workspace.is_none() {
-        bail!("missing [package] section in nixe.toml");
+        bail!("missing [package] section in tallow.toml");
     }
 
     let (name, version, author, license) = if let Some(package) = package {
@@ -341,7 +341,7 @@ pub fn parse_manifest(content: &str) -> Result<Manifest> {
     })
 }
 
-/// Parse a nixe.toml manifest from a file path.
+/// Parse a tallow.toml manifest from a file path.
 pub fn parse_manifest_file(path: &Path) -> Result<Manifest> {
     let content = std::fs::read_to_string(path)
         .with_context(|| format!("failed to read manifest file: {}", path.display()))?;
@@ -539,12 +539,12 @@ version = "1.0.0"
 
 [[registries]]
 name = "internal"
-url  = "https://pkg.company.com/nixe"
+url  = "https://pkg.company.com/tallow"
 auth = "token"
 
 [[registries]]
 name = "public"
-url  = "https://registry.nixe-lang.org"
+url  = "https://registry.tallow-lang.org"
 auth = "none"
 "#;
         let manifest = parse_manifest(toml).unwrap();

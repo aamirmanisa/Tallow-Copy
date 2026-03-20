@@ -8,7 +8,7 @@ re_verification: false
 
 # Phase 24: Supply Chain Audit Verification Report
 
-**Phase Goal:** Nixe projects produce verifiable software supply chain artifacts, with tamper-evident audit trails and data lineage tracking
+**Phase Goal:** Tallow projects produce verifiable software supply chain artifacts, with tamper-evident audit trails and data lineage tracking
 **Verified:** 2026-03-06T22:30:00Z
 **Status:** passed
 **Re-verification:** No -- initial verification
@@ -19,10 +19,10 @@ re_verification: false
 
 | # | Truth | Status | Evidence |
 |---|-------|--------|----------|
-| 1 | nixe sbom generates CycloneDX 1.6 JSON listing all Cargo.lock dependencies with name, version, PURL, and SHA-256 hashes | VERIFIED | `src/sbom.rs` (343 lines): parse_cargo_lock, parse_nixe_lock, generate_cyclonedx functions. 5 tests pass confirming CycloneDX 1.6 format, PURL `pkg:cargo/name@version`, SHA-256 hashes from checksums. CLI wired in main.rs (Sbom subcommand, run_sbom handler). |
-| 2 | nixe sbom also lists Nixe package dependencies from nixe.lock when present | VERIFIED | `parse_nixe_lock()` in sbom.rs parses `[[package]]` blocks with `pkg:nixe/` PURL prefix. Test `sbom_parse_nixe_lock_components` confirms 2 packages extracted with correct version and hash. `generate_sbom()` reads nixe.lock if it exists. |
-| 3 | Building same source with same nixe version produces byte-identical binary output (reproducible builds) | VERIFIED | `src/codegen.rs`: `struct_layouts` uses BTreeMap (line 140), `build_deterministic_clang_args()` emits `-Wdate-time`, `-fno-ident`, `-Wl,/Brepro` (Windows). 6 reproducible tests pass confirming sorted emission and deterministic flags. |
-| 4 | Published Nixe packages can be signed with Ed25519 and carry SLSA provenance attestation | VERIFIED | `src/signing.rs` (315 lines): generate_keypair, sign_artifact, sign_package, verify_package, generate_slsa_provenance. SLSA uses in-toto Statement v1 with NixePackageBuild/v1 buildType. 6 tests pass including roundtrip and tamper detection. |
+| 1 | tallow sbom generates CycloneDX 1.6 JSON listing all Cargo.lock dependencies with name, version, PURL, and SHA-256 hashes | VERIFIED | `src/sbom.rs` (343 lines): parse_cargo_lock, parse_tallow_lock, generate_cyclonedx functions. 5 tests pass confirming CycloneDX 1.6 format, PURL `pkg:cargo/name@version`, SHA-256 hashes from checksums. CLI wired in main.rs (Sbom subcommand, run_sbom handler). |
+| 2 | tallow sbom also lists Tallow package dependencies from tallow.lock when present | VERIFIED | `parse_tallow_lock()` in sbom.rs parses `[[package]]` blocks with `pkg:tallow/` PURL prefix. Test `sbom_parse_tallow_lock_components` confirms 2 packages extracted with correct version and hash. `generate_sbom()` reads tallow.lock if it exists. |
+| 3 | Building same source with same tallow version produces byte-identical binary output (reproducible builds) | VERIFIED | `src/codegen.rs`: `struct_layouts` uses BTreeMap (line 140), `build_deterministic_clang_args()` emits `-Wdate-time`, `-fno-ident`, `-Wl,/Brepro` (Windows). 6 reproducible tests pass confirming sorted emission and deterministic flags. |
+| 4 | Published Tallow packages can be signed with Ed25519 and carry SLSA provenance attestation | VERIFIED | `src/signing.rs` (315 lines): generate_keypair, sign_artifact, sign_package, verify_package, generate_slsa_provenance. SLSA uses in-toto Statement v1 with TallowPackageBuild/v1 buildType. 6 tests pass including roundtrip and tamper detection. |
 | 5 | @sandbox annotation is parsed, validated by compiler pass, and restricts syscall allowlist | VERIFIED | `src/sandbox_pass.rs` (365 lines): SandboxPass validates 34 syscall names, E1100 (unknown syscall), E1101 (duplicate), W1100 (missing deny_default), W1101 (caller not sandboxed). 6 tests pass. Wired in main.rs line 426. |
 | 6 | Audit logs are hash-chained with BLAKE3 -- each entry includes hash of previous entry forming tamper-evident chain | VERIFIED | `src/merkle_audit.rs` (454 lines): AuditLog with append, verify_chain, hash_entry using BLAKE3(data || prev_hash). 11 tests pass including tamper detection (data modification, entry removal), 1000-entry performance. |
 | 7 | Merkle tree over audit entries enables efficient inclusion proofs | VERIFIED | `prove_inclusion()` generates MerkleProof with sibling hashes; `verify_proof()` recomputes root from leaf+siblings. Tests confirm valid/invalid proof verification across 5 entries. |
@@ -34,7 +34,7 @@ re_verification: false
 
 | Artifact | Expected | Status | Details |
 |----------|----------|--------|---------|
-| `src/sbom.rs` | CycloneDX SBOM generation (min 100 lines) | VERIFIED | 343 lines, parse_cargo_lock, parse_nixe_lock, generate_cyclonedx, 5 tests |
+| `src/sbom.rs` | CycloneDX SBOM generation (min 100 lines) | VERIFIED | 343 lines, parse_cargo_lock, parse_tallow_lock, generate_cyclonedx, 5 tests |
 | `src/signing.rs` | Package signing Ed25519 + SLSA provenance (min 120 lines) | VERIFIED | 315 lines, sign/verify roundtrip, SLSA v1 in-toto Statement, 6 tests |
 | `src/sandbox_pass.rs` | @sandbox annotation validation (min 80 lines) | VERIFIED | 365 lines, 34 syscalls, E1100/E1101/W1100/W1101, 6 tests |
 | `src/merkle_audit.rs` | Hash-chained Merkle tree audit log (min 150 lines) | VERIFIED | 454 lines, append/verify/prove/verify_proof, 11 tests |
@@ -46,8 +46,8 @@ re_verification: false
 
 | From | To | Via | Status | Details |
 |------|----|-----|--------|---------|
-| src/main.rs | src/sbom.rs | nixe sbom CLI command | WIRED | Sbom subcommand (line 144), run_sbom handler (line 854), calls sbom::generate_sbom (line 907) |
-| src/main.rs | src/signing.rs | nixe sign / nixe verify CLI commands | WIRED | Sign (line 153), Verify (line 162) subcommands, run_sign (line 761), run_verify (line 798) |
+| src/main.rs | src/sbom.rs | tallow sbom CLI command | WIRED | Sbom subcommand (line 144), run_sbom handler (line 854), calls sbom::generate_sbom (line 907) |
+| src/main.rs | src/signing.rs | tallow sign / tallow verify CLI commands | WIRED | Sign (line 153), Verify (line 162) subcommands, run_sign (line 761), run_verify (line 798) |
 | src/main.rs | src/sandbox_pass.rs | SandboxPass in compile pipeline | WIRED | import (line 17), SandboxPass::new(&program).check() (line 426) |
 | src/main.rs | src/lineage_pass.rs | LineagePass in compile pipeline | WIRED | import (line 16), LineagePass::new(&program, &env).check() (line 429) |
 | src/codegen.rs | clang | deterministic build flags | WIRED | build_deterministic_clang_args() called in compile (line 240), flags: -Wdate-time, -fno-ident, -Wl,/Brepro |
@@ -60,8 +60,8 @@ re_verification: false
 
 | Requirement | Source Plan | Description | Status | Evidence |
 |-------------|------------|-------------|--------|----------|
-| HARDEN-05 | 24-01 | nixe sbom generates CycloneDX or SPDX bill of materials | SATISFIED | CycloneDX 1.6 JSON with Cargo.lock + nixe.lock dependencies, PURLs, SHA-256 hashes. 5 tests pass. |
-| HARDEN-06 | 24-01 | Reproducible builds -- same source + same nixe version produces byte-identical binary | SATISFIED | BTreeMap for struct_layouts, build_deterministic_clang_args with -Wdate-time, -fno-ident, /Brepro. 6 tests pass. |
+| HARDEN-05 | 24-01 | tallow sbom generates CycloneDX or SPDX bill of materials | SATISFIED | CycloneDX 1.6 JSON with Cargo.lock + tallow.lock dependencies, PURLs, SHA-256 hashes. 5 tests pass. |
+| HARDEN-06 | 24-01 | Reproducible builds -- same source + same tallow version produces byte-identical binary | SATISFIED | BTreeMap for struct_layouts, build_deterministic_clang_args with -Wdate-time, -fno-ident, /Brepro. 6 tests pass. |
 | HARDEN-07 | 24-02 | Package signatures via Ed25519 with SLSA provenance attestation | SATISFIED | Ed25519 keypair gen, sign_artifact, sign_package/verify_package, in-toto Statement v1 SLSA provenance. 6 tests pass. |
 | AUDIT-01 | 24-02 | seccomp-bpf sandboxing via @sandbox annotation limiting syscalls per function | SATISFIED | SandboxPass validates 34 Linux syscalls, E1100/E1101/W1100/W1101 diagnostics, integrated in compile pipeline. Runtime seccomp-bpf deferred to codegen (by design). 6 tests pass. |
 | AUDIT-02 | 24-03 | Tamper-evident logging -- hash-chained Merkle tree append-only audit logs | SATISFIED | AuditLog with BLAKE3 hash chain, Merkle root, inclusion proofs, tamper detection (data modification + entry removal). 11 tests pass including 1000-entry stress test. |
@@ -77,21 +77,21 @@ No orphaned requirements -- all 6 requirement IDs (HARDEN-05, HARDEN-06, HARDEN-
 
 ### Human Verification Required
 
-### 1. nixe sbom CLI end-to-end
+### 1. tallow sbom CLI end-to-end
 
-**Test:** Run `nixe sbom` in the Nixe project directory and inspect JSON output
+**Test:** Run `tallow sbom` in the Tallow project directory and inspect JSON output
 **Expected:** CycloneDX 1.6 JSON with all Cargo.lock dependencies listed as components with PURLs and hashes
 **Why human:** Requires running compiled binary and inspecting actual Cargo.lock parsing
 
-### 2. nixe sign / nixe verify roundtrip
+### 2. tallow sign / tallow verify roundtrip
 
-**Test:** Create Ed25519 keypair, sign a .tar.zst archive with `nixe sign`, verify with `nixe verify`
+**Test:** Create Ed25519 keypair, sign a .tar.zst archive with `tallow sign`, verify with `tallow verify`
 **Expected:** Signing produces .sig + .provenance.json files; verification reports VALID
 **Why human:** Requires real file I/O and key file management
 
 ### 3. Reproducible build verification
 
-**Test:** Build the same .nx file twice with same nixe version, compare binary output bytes
+**Test:** Build the same .tl file twice with same tallow version, compare binary output bytes
 **Expected:** Byte-identical output (or near-identical with only timestamp differences from OS)
 **Why human:** Requires two separate build invocations and binary comparison
 

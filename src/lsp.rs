@@ -1,4 +1,4 @@
-//! Nixe Language Server Protocol (LSP) implementation.
+//! Tallow Language Server Protocol (LSP) implementation.
 //!
 //! Provides IDE features for .nx files:
 //! - Diagnostics (errors/warnings) on save/open
@@ -36,12 +36,12 @@ struct SymbolDef {
 
 // ── LSP Backend ─────────────────────────────────────────────────────────────
 
-pub struct NixeLanguageServer {
+pub struct TallowLanguageServer {
     client: Client,
     documents: RwLock<HashMap<Url, DocumentState>>,
 }
 
-impl NixeLanguageServer {
+impl TallowLanguageServer {
     pub fn new(client: Client) -> Self {
         Self {
             client,
@@ -62,7 +62,7 @@ impl NixeLanguageServer {
                 range: span_to_range(&err.span(), source),
                 severity: Some(DiagnosticSeverity::ERROR),
                 code: None,
-                source: Some("nixe".into()),
+                source: Some("tallow".into()),
                 message: format!("{err}"),
                 related_information: None,
                 tags: None,
@@ -81,7 +81,7 @@ impl NixeLanguageServer {
                     range: span_to_range(&err.span, source),
                     severity: Some(DiagnosticSeverity::ERROR),
                     code: None,
-                    source: Some("nixe".into()),
+                    source: Some("tallow".into()),
                     message: format!("{err}"),
                     related_information: None,
                     tags: None,
@@ -116,7 +116,7 @@ impl NixeLanguageServer {
                     .chain(privacy_diags.items.iter())
                     .chain(agent_diags.items.iter())
                 {
-                    lsp_diags.push(nixe_diag_to_lsp(d, source));
+                    lsp_diags.push(tallow_diag_to_lsp(d, source));
                 }
             }
         }
@@ -140,7 +140,7 @@ impl NixeLanguageServer {
 }
 
 #[tower_lsp::async_trait]
-impl LanguageServer for NixeLanguageServer {
+impl LanguageServer for TallowLanguageServer {
     async fn initialize(&self, _: InitializeParams) -> Result<InitializeResult> {
         Ok(InitializeResult {
             capabilities: ServerCapabilities {
@@ -157,7 +157,7 @@ impl LanguageServer for NixeLanguageServer {
                 ..Default::default()
             },
             server_info: Some(ServerInfo {
-                name: "nixe-lsp".into(),
+                name: "tallow-lsp".into(),
                 version: Some(env!("CARGO_PKG_VERSION").into()),
             }),
         })
@@ -165,7 +165,7 @@ impl LanguageServer for NixeLanguageServer {
 
     async fn initialized(&self, _: InitializedParams) {
         self.client
-            .log_message(MessageType::INFO, "Nixe LSP initialized")
+            .log_message(MessageType::INFO, "Tallow LSP initialized")
             .await;
     }
 
@@ -223,7 +223,7 @@ impl LanguageServer for NixeLanguageServer {
             for def in &doc.definitions {
                 if def.name == word {
                     let hover_text = format!(
-                        "```nixe\n{}\n```",
+                        "```tallow\n{}\n```",
                         def.detail
                     );
                     return Ok(Some(Hover {
@@ -574,7 +574,7 @@ fn format_type_expr(ty: &TypeExpr) -> String {
     }
 }
 
-fn nixe_diag_to_lsp(d: &crate::error::Diagnostic, source: &str) -> Diagnostic {
+fn tallow_diag_to_lsp(d: &crate::error::Diagnostic, source: &str) -> Diagnostic {
     let severity = match d.severity {
         Severity::Error => DiagnosticSeverity::ERROR,
         Severity::Warning => DiagnosticSeverity::WARNING,
@@ -589,7 +589,7 @@ fn nixe_diag_to_lsp(d: &crate::error::Diagnostic, source: &str) -> Diagnostic {
         range: span_to_range(&d.span, source),
         severity: Some(severity),
         code: Some(NumberOrString::String(d.code.to_string())),
-        source: Some("nixe".into()),
+        source: Some("tallow".into()),
         message,
         related_information: None,
         tags: None,
@@ -600,20 +600,20 @@ fn nixe_diag_to_lsp(d: &crate::error::Diagnostic, source: &str) -> Diagnostic {
 
 fn keyword_info(word: &str) -> Option<&'static str> {
     match word {
-        "fn" => Some("**fn** — Declare a function\n\n```nixe\nfn name(params) -> ReturnType { body }\n```"),
-        "let" => Some("**let** — Immutable variable binding\n\n```nixe\nlet x = 42\n```"),
-        "var" => Some("**var** — Mutable variable binding\n\n```nixe\nvar count = 0\ncount = count + 1\n```"),
-        "const" => Some("**const** — Compile-time constant\n\n```nixe\nconst MAX = 100\n```"),
-        "struct" => Some("**struct** — Define a data structure\n\n```nixe\nstruct Point { x: f64, y: f64 }\n```"),
-        "enum" => Some("**enum** — Define a tagged union\n\n```nixe\nenum Status { Active, Inactive, Pending(reason: String) }\n```"),
-        "impl" => Some("**impl** — Implement methods on a type\n\n```nixe\nimpl Point { fn distance(self) -> f64 { ... } }\n```"),
-        "match" => Some("**match** — Exhaustive pattern matching\n\n```nixe\nmatch value { 1 -> \"one\", _ -> \"other\" }\n```"),
-        "for" => Some("**for** — Iterate over a collection or range\n\n```nixe\nfor item in items { ... }\nfor i in 0..10 { ... }\n```"),
-        "while" => Some("**while** — Loop while condition is true\n\n```nixe\nwhile count < 10 { count = count + 1 }\n```"),
-        "if" => Some("**if** — Conditional expression\n\n```nixe\nif condition { then_branch } else { else_branch }\n```"),
+        "fn" => Some("**fn** — Declare a function\n\n```tallow\nfn name(params) -> ReturnType { body }\n```"),
+        "let" => Some("**let** — Immutable variable binding\n\n```tallow\nlet x = 42\n```"),
+        "var" => Some("**var** — Mutable variable binding\n\n```tallow\nvar count = 0\ncount = count + 1\n```"),
+        "const" => Some("**const** — Compile-time constant\n\n```tallow\nconst MAX = 100\n```"),
+        "struct" => Some("**struct** — Define a data structure\n\n```tallow\nstruct Point { x: f64, y: f64 }\n```"),
+        "enum" => Some("**enum** — Define a tagged union\n\n```tallow\nenum Status { Active, Inactive, Pending(reason: String) }\n```"),
+        "impl" => Some("**impl** — Implement methods on a type\n\n```tallow\nimpl Point { fn distance(self) -> f64 { ... } }\n```"),
+        "match" => Some("**match** — Exhaustive pattern matching\n\n```tallow\nmatch value { 1 -> \"one\", _ -> \"other\" }\n```"),
+        "for" => Some("**for** — Iterate over a collection or range\n\n```tallow\nfor item in items { ... }\nfor i in 0..10 { ... }\n```"),
+        "while" => Some("**while** — Loop while condition is true\n\n```tallow\nwhile count < 10 { count = count + 1 }\n```"),
+        "if" => Some("**if** — Conditional expression\n\n```tallow\nif condition { then_branch } else { else_branch }\n```"),
         "return" => Some("**return** — Early return from function"),
-        "bail" => Some("**bail** — Return Err(...) from function\n\n```nixe\nbail \"something went wrong\"\n```"),
-        "import" => Some("**import** — Import items from another module\n\n```nixe\nimport math\nimport models.Point\n```"),
+        "bail" => Some("**bail** — Return Err(...) from function\n\n```tallow\nbail \"something went wrong\"\n```"),
+        "import" => Some("**import** — Import items from another module\n\n```tallow\nimport math\nimport models.Point\n```"),
         "async" => Some("**async** — Mark function as asynchronous"),
         "await" => Some("**await** — Await an async result"),
         "private" => Some("**private** — GDPR personal data type qualifier. Compiler-tracked, cannot be logged raw."),
@@ -628,6 +628,6 @@ pub async fn run_lsp_server() {
     let stdin = tokio::io::stdin();
     let stdout = tokio::io::stdout();
 
-    let (service, socket) = LspService::new(|client| NixeLanguageServer::new(client));
+    let (service, socket) = LspService::new(|client| TallowLanguageServer::new(client));
     Server::new(stdin, stdout, socket).serve(service).await;
 }

@@ -6,7 +6,7 @@
 
 ## Summary
 
-Phase 20 adds typed OSINT intelligence primitives to Nixe's interpreter and stdlib. This means a new `src/stdlib/osint.rs` module (following the same dispatch pattern as `net.rs`, `http.rs`, `crypto.rs`) that provides: Target seed types with provenance tracking, subdomain enumeration via CT logs and DNS brute-force, Wappalyzer-style technology fingerprinting, WHOIS/DNS/ASN intelligence queries, email intelligence (SPF/DMARC/breach checking), and document metadata extraction (PDF/Office/EXIF) with `private` type enforcement on PII fields.
+Phase 20 adds typed OSINT intelligence primitives to Tallow's interpreter and stdlib. This means a new `src/stdlib/osint.rs` module (following the same dispatch pattern as `net.rs`, `http.rs`, `crypto.rs`) that provides: Target seed types with provenance tracking, subdomain enumeration via CT logs and DNS brute-force, Wappalyzer-style technology fingerprinting, WHOIS/DNS/ASN intelligence queries, email intelligence (SPF/DMARC/breach checking), and document metadata extraction (PDF/Office/EXIF) with `private` type enforcement on PII fields.
 
 All six requirements (OSINT-01 through OSINT-06) are interpreter-level stdlib implementations. The core pattern is: register capitalized type names (Target, DomainIntel, ASNIntel, EmailIntel, TechStack) as `__module_X__` sentinels in the interpreter's Ident handler, route `Type.method()` static calls through `call_function` to `stdlib::osint::dispatch`, and route instance method calls through `stdlib::dispatch_method`. Provenance tracking is implemented as a `provenance` field on all result structs -- an array of provenance entries recording source, timestamp, and parent operation. Privacy enforcement uses `Value::Private` wrapping on PII fields (author names, email addresses, GPS coordinates in EXIF data).
 
@@ -69,7 +69,7 @@ src/stdlib/
 src/interp.rs       # Add 5 module sentinels: Target, DomainIntel, ASNIntel, EmailIntel, TechStack
                     # Add bytes.parse_document() in call_method
 stdlib/
-  osint.nx          # NEW: API stub file for documentation/LSP
+  osint.tl          # NEW: API stub file for documentation/LSP
 ```
 
 ### Pattern 1: Module Sentinel + Static Constructor (established pattern)
@@ -153,7 +153,7 @@ Value::Struct {
 | SPF record parsing | Regex on TXT records | Structured parser | SPF has `include:`, `redirect=`, `ip4:`, `ip6:`, `a:`, `mx:` mechanisms with qualifiers |
 | Technology detection | Simple header matching | Signature table with categories | Wappalyzer-style detection needs multi-vector matching (headers + HTML + scripts + cookies) |
 
-**Key insight:** OSINT operations deal with messy real-world protocols (WHOIS, PDF, EXIF, DNS TXT). Each has decades of quirks and edge cases. Use battle-tested parsers for the binary/protocol parts; build the Nixe type system integration yourself.
+**Key insight:** OSINT operations deal with messy real-world protocols (WHOIS, PDF, EXIF, DNS TXT). Each has decades of quirks and edge cases. Use battle-tested parsers for the binary/protocol parts; build the Tallow type system integration yourself.
 
 ## Common Pitfalls
 
@@ -381,7 +381,7 @@ fn extract_exif_metadata(bytes: &[u8]) -> StdlibResult {
 
 **Deprecated/outdated:**
 - WHOIS protocol (RFC 3912) is being superseded by RDAP, but WHOIS still has broader server coverage. Support both eventually, start with WHOIS.
-- Python-based OSINT tools (Sublist3r, theHarvester) are the dominant ecosystem -- Nixe provides typed alternatives with provenance tracking that these tools lack.
+- Python-based OSINT tools (Sublist3r, theHarvester) are the dominant ecosystem -- Tallow provides typed alternatives with provenance tracking that these tools lack.
 
 ## Open Questions
 
@@ -428,14 +428,14 @@ fn extract_exif_metadata(bytes: &[u8]) -> StdlibResult {
 ### Wave 0 Gaps
 - [ ] `tests/stdlib_osint.rs` -- integration tests for all 6 OSINT requirements
 - [ ] `src/stdlib/osint.rs` -- new module (does not exist yet)
-- [ ] `stdlib/osint.nx` -- API stub file for documentation
+- [ ] `stdlib/osint.tl` -- API stub file for documentation
 
 ## Sources
 
 ### Primary (HIGH confidence)
-- Nixe codebase: `src/stdlib/net.rs` (1130 lines) -- established dispatch pattern for struct-based types
-- Nixe codebase: `src/stdlib/mod.rs` -- central dispatch router pattern
-- Nixe codebase: `src/interp.rs` -- module sentinel pattern (`__module_X__`), Value::Private wrapping
+- Tallow codebase: `src/stdlib/net.rs` (1130 lines) -- established dispatch pattern for struct-based types
+- Tallow codebase: `src/stdlib/mod.rs` -- central dispatch router pattern
+- Tallow codebase: `src/interp.rs` -- module sentinel pattern (`__module_X__`), Value::Private wrapping
 
 ### Secondary (MEDIUM confidence)
 - [whois-rust crate](https://crates.io/crates/whois-rust) -- WHOIS client library, v1.5, async support
@@ -451,7 +451,7 @@ fn extract_exif_metadata(bytes: &[u8]) -> StdlibResult {
 
 **Confidence breakdown:**
 - Standard stack: HIGH -- all crates verified on crates.io, mature and maintained
-- Architecture: HIGH -- follows established Nixe patterns exactly (net.rs, http.rs precedent)
+- Architecture: HIGH -- follows established Tallow patterns exactly (net.rs, http.rs precedent)
 - Pitfalls: HIGH -- based on real-world OSINT tool experience and protocol quirks
 - Provenance tracking: MEDIUM -- design is sound but implementation details need validation during development
 

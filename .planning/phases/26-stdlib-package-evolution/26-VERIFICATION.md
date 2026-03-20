@@ -91,13 +91,13 @@ Note: `net.rs` line 227 has `not_yet("net.connect")` but that is a pre-existing 
 
 ### 1. Filesystem Watcher Event Latency
 
-**Test:** Create a `.nx` script using `fs.watch` on a temp directory, write a file, and verify events appear within ~1 second.
+**Test:** Create a `.tl` script using `fs.watch` on a temp directory, write a file, and verify events appear within ~1 second.
 **Expected:** `watch_poll` returns at least one `create` or `modify` event struct.
 **Why human:** Timing-sensitive behavior; notify crate debouncing and OS-specific event delivery varies.
 
 ### 2. TCP Server Echo Test
 
-**Test:** Run a Nixe script that calls `net.listen(port)`, then connect with netcat/curl and send data.
+**Test:** Run a Tallow script that calls `net.listen(port)`, then connect with netcat/curl and send data.
 **Expected:** `accept()` returns connection, `recv()` gets the data, `send()` replies.
 **Why human:** Requires real network I/O across processes; automated unit tests use loopback but end-to-end requires manual verification.
 

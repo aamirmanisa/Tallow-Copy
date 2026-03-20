@@ -3,9 +3,9 @@
 //! Verifies json.to_string serialization, json.parse/decode round-trip,
 //! json.stringify backward compatibility, and typed access on parsed JSON values.
 
-use nixe::interp::Interpreter;
-use nixe::lexer;
-use nixe::parser;
+use tallow::interp::Interpreter;
+use tallow::lexer;
+use tallow::parser;
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
 

@@ -21,7 +21,7 @@ tech-stack:
 key-files:
   created:
     - src/contract_pass.rs
-    - tests/fixtures/contracts.nx
+    - tests/fixtures/contracts.tl
   modified:
     - src/lib.rs
     - src/main.rs
@@ -73,10 +73,10 @@ Each task was committed atomically:
 ## Files Created/Modified
 - `src/contract_pass.rs` - Two-phase validation pass for contract and property annotations (10 unit tests)
 - `src/interp.rs` - @requires precondition, @ensures postcondition, @invariant checks at call site; call_fn_with_args() API
-- `src/main.rs` - ContractPass wired as Phase 16; property test discovery and execution in nixe test
+- `src/main.rs` - ContractPass wired as Phase 16; property test discovery and execution in tallow test
 - `src/parser.rs` - Expression annotation args: backtrack when operator follows ident in annotation
 - `src/lib.rs` - pub mod contract_pass registration
-- `tests/fixtures/contracts.nx` - factorial + absolute + prop_absolute_non_negative property test
+- `tests/fixtures/contracts.tl` - factorial + absolute + prop_absolute_non_negative property test
 
 ## Decisions Made
 - Parser extended to support full expressions in annotation args via backtrack on operator detection (Rule 3 -- blocking: annotations like `@requires(n > 0)` failed to parse without this)
@@ -89,11 +89,11 @@ Each task was committed atomically:
 ### Auto-fixed Issues
 
 **1. [Rule 3 - Blocking] Parser cannot handle expression annotation args**
-- **Found during:** Task 3 (running contracts.nx fixture)
+- **Found during:** Task 3 (running contracts.tl fixture)
 - **Issue:** `@requires(n > 0)` failed to parse -- parser treated `n` as positional ident and choked on `>`
 - **Fix:** Added operator lookahead in `parse_annotation_arg` with backtrack to full expression parsing
 - **Files modified:** src/parser.rs
-- **Verification:** contracts.nx parses and runs correctly
+- **Verification:** contracts.tl parses and runs correctly
 - **Committed in:** d309843 (Task 3 commit)
 
 ---
@@ -109,7 +109,7 @@ None - no external service configuration required.
 
 ## Next Phase Readiness
 - Contract system fully operational for compile-time validation and runtime enforcement
-- Property-based testing integrated into `nixe test` command
+- Property-based testing integrated into `tallow test` command
 - Ready for Phase 26+ features that may use contract annotations
 
 ---

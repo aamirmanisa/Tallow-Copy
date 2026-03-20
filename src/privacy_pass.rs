@@ -1,6 +1,6 @@
 //! Privacy type flow analysis pass.
 //!
-//! Enforces Nixe's privacy invariants:
+//! Enforces Tallow's privacy invariants:
 //!
 //! **private types:**
 //! - Cannot be passed to print/log without .redact() or .hash()
@@ -597,7 +597,7 @@ mod tests {
 
     #[test]
     fn fixtures_privacy_valid() {
-        let source = include_str!("../tests/fixtures/privacy_valid.nx");
+        let source = include_str!("../tests/fixtures/privacy_valid.tl");
         let diags = run_privacy_pass(source);
         assert!(
             !diags.has_errors(),
@@ -608,7 +608,7 @@ mod tests {
 
     #[test]
     fn fixtures_privacy_invalid() {
-        let source = include_str!("../tests/fixtures/privacy_invalid.nx");
+        let source = include_str!("../tests/fixtures/privacy_invalid.tl");
         let diags = run_privacy_pass(source);
         assert!(
             diags.has_errors(),

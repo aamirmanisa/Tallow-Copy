@@ -4,7 +4,7 @@
 //! - E2000: forbidden algorithm (e.g. MD5)
 //! - E2001: key size below BSI minimum
 //! - W2000: deprecated algorithm with recommended replacement
-//! - W2001: no crypto policy in nixe.toml (reserved)
+//! - W2001: no crypto policy in tallow.toml (reserved)
 //! - W2002: classical algorithm used where PQC alternative exists
 
 use crate::ast::*;

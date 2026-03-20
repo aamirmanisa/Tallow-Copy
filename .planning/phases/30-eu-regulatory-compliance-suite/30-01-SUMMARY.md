@@ -9,12 +9,12 @@ requires:
   - phase: 25-security-compiler-passes
     provides: "AI Act pass pattern, annotation validation infrastructure"
   - phase: 24-supply-chain-integrity
-    provides: "SBOM generation (CycloneDX 1.6), parse_cargo_lock, parse_nixe_lock"
+    provides: "SBOM generation (CycloneDX 1.6), parse_cargo_lock, parse_tallow_lock"
 provides:
   - "@cra_class annotation compiler pass with E19xx error codes"
   - "SPDX 2.3 JSON generation for CRA compliance"
   - "CycloneDX with vulnerability cross-references and VEX status"
-  - "nixe audit --cra CLI with Annex I compliance checklist"
+  - "tallow audit --cra CLI with Annex I compliance checklist"
   - "--nis2 and --dora audit flag placeholders"
 affects: [30-02-nis2-directive, 30-03-dora-act, eu-compliance-tooling]
 
@@ -52,7 +52,7 @@ completed: 2026-03-17
 
 # Phase 30 Plan 01: CRA Compliance Infrastructure Summary
 
-**@cra_class compiler pass with E19xx error codes, SPDX 2.3 + CycloneDX vulnerability SBOMs, and nixe audit --cra Annex I compliance checklist**
+**@cra_class compiler pass with E19xx error codes, SPDX 2.3 + CycloneDX vulnerability SBOMs, and tallow audit --cra Annex I compliance checklist**
 
 ## Performance
 
@@ -66,7 +66,7 @@ completed: 2026-03-17
 - CraPass validates @cra_class(.default|.class_i|.class_ii|.critical) with 5 error/warning codes
 - SPDX 2.3 JSON generation with proper documentNamespace and PURL external references
 - CycloneDX extended with vulnerabilities array, VEX status, and CRA metadata properties
-- nixe audit --cra produces CRA Annex I compliance checklist (4/5 checks pass by default)
+- tallow audit --cra produces CRA Annex I compliance checklist (4/5 checks pass by default)
 - --nis2 and --dora flags registered as placeholders for Phase 30 Plans 02/03
 
 ## Task Commits
@@ -107,7 +107,7 @@ Each task was committed atomically:
 **Impact on plan:** Necessary correction to match actual AST structure. No scope creep.
 
 ## Issues Encountered
-- Pre-existing flaky test (interp::tests::test_mesh_dht_from_nixe) fails non-deterministically in full suite but passes in isolation -- unrelated to this plan's changes
+- Pre-existing flaky test (interp::tests::test_mesh_dht_from_tallow) fails non-deterministically in full suite but passes in isolation -- unrelated to this plan's changes
 
 ## User Setup Required
 None - no external service configuration required.

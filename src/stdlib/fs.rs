@@ -1,4 +1,4 @@
-//! Standard library: `nixe.fs` -- Filesystem operations.
+//! Standard library: `tallow.fs` -- Filesystem operations.
 
 use super::StdlibResult;
 use crate::interp::Value;
@@ -32,7 +32,7 @@ struct FsEvent {
 static WATCHERS: LazyLock<Mutex<HashMap<u64, WatcherEntry>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// Dispatch a `nixe.fs.*` function call.
+/// Dispatch a `tallow.fs.*` function call.
 ///
 /// Functions already implemented inline in interp.rs (exists, is_file, is_dir,
 /// read, write, append, copy, mkdir, delete/remove, list_dir/readdir) return
@@ -62,7 +62,7 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
     }
 }
 
-/// Dispatch a method call on a `nixe.fs` object (e.g., FileInfo, FsWatcher).
+/// Dispatch a method call on a `tallow.fs` object (e.g., FileInfo, FsWatcher).
 pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option<StdlibResult> {
     if let Value::Struct { name, fields } = object {
         if name == "FileInfo" {
@@ -183,7 +183,7 @@ fn do_temp_file(args: Vec<Value>) -> StdlibResult {
     let _ = args;
     let tmp_dir = std::env::temp_dir();
     let unique = rand::random::<u32>();
-    let filename = format!("nixe_tmp_{}_{}", std::process::id(), unique);
+    let filename = format!("tallow_tmp_{}_{}", std::process::id(), unique);
     let path = tmp_dir.join(filename);
     std::fs::File::create(&path).map_err(|e| format!("fs.temp_file: {e}"))?;
     Ok(Value::String(path.to_string_lossy().to_string()))

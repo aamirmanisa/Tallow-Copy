@@ -56,7 +56,7 @@ created: 2026-03-07
 
 ## Wave 0 Requirements
 
-- [ ] `src/async_runtime.rs` — Async runtime FFI bridge for compiled Nixe code
+- [ ] `src/async_runtime.rs` — Async runtime FFI bridge for compiled Tallow code
 - [ ] `src/monomorphize.rs` — Monomorphization pass for generics codegen
 - [ ] `src/trait_system.rs` or AST extensions — Trait declarations and impl dispatch
 - [ ] Tests in respective modules

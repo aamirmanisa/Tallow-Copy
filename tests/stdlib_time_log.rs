@@ -1,10 +1,10 @@
 //! Integration tests for time and log stdlib functions (Phase 12-03).
 
-use nixe::interp::Interpreter;
-use nixe::lexer;
-use nixe::parser::Parser;
+use tallow::interp::Interpreter;
+use tallow::lexer;
+use tallow::parser::Parser;
 
-fn run_interp_output(source: &str) -> (nixe::interp::Value, Vec<String>) {
+fn run_interp_output(source: &str) -> (tallow::interp::Value, Vec<String>) {
     let (tokens, lex_errors) = lexer::tokenize(source);
     assert!(lex_errors.is_empty(), "lex errors: {lex_errors:?}");
     let program = Parser::parse(tokens).expect("parse error");

@@ -33,7 +33,7 @@ requirements: [CGEN-02, CGEN-08, CGEN-03]
 
 # Phase 47 Plan 01: Codegen Method Parity Summary
 
-String, Result, and Array method codegen for compiled Nixe binaries via LLVM IR emit_method_call extensions.
+String, Result, and Array method codegen for compiled Tallow binaries via LLVM IR emit_method_call extensions.
 
 ## What Was Done
 

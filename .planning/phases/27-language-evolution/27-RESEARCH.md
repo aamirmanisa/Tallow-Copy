@@ -8,23 +8,23 @@
 
 Phase 27 is the most architecturally significant phase in v0.4. It spans 8 requirements across 5 major domains: async runtime, generics monomorphization in codegen, a trait system, a real testing framework, and multi-target compilation (cross-compile, WASM, macOS, self-hosting). Each of these is individually a large feature; together they represent a fundamental maturation of the language.
 
-The Nixe compiler currently emits LLVM IR as text via `codegen.rs` (~12K lines) and invokes `clang` to produce native binaries. The target triple is hardcoded at Rust compile time via `cfg!(target_os)`. Generics exist in the AST (`type_params` on `FnDecl`, `StructDecl`, `EnumDecl`) and work in the interpreter (which is dynamically typed), but codegen treats them as untyped -- a `fn identity<T>(x: T) -> T` emits as a single function with `i64` default type. There is no monomorphization pass. There is no trait/interface system in the AST. `ImplBlock` exists but has no `trait_name` field. The `async` keyword and `Await` expression exist in the AST but are not wired in codegen. The test runner exists but is interpreter-only with basic `fn test_*()` discovery and `@property` support.
+The Tallow compiler currently emits LLVM IR as text via `codegen.rs` (~12K lines) and invokes `clang` to produce native binaries. The target triple is hardcoded at Rust compile time via `cfg!(target_os)`. Generics exist in the AST (`type_params` on `FnDecl`, `StructDecl`, `EnumDecl`) and work in the interpreter (which is dynamically typed), but codegen treats them as untyped -- a `fn identity<T>(x: T) -> T` emits as a single function with `i64` default type. There is no monomorphization pass. There is no trait/interface system in the AST. `ImplBlock` exists but has no `trait_name` field. The `async` keyword and `Await` expression exist in the AST but are not wired in codegen. The test runner exists but is interpreter-only with basic `fn test_*()` discovery and `@property` support.
 
-**Primary recommendation:** Split this phase into 5 plans: (1) async runtime with coroutine-based IR, (2) generics monomorphization + trait system in codegen, (3) enhanced testing framework, (4) cross-compilation + WASM + macOS targets, (5) self-hosting bootstrap. The self-hosting requirement (LANG-01) should be scoped as a proof-of-concept that compiles a Nixe subset, not the full compiler.
+**Primary recommendation:** Split this phase into 5 plans: (1) async runtime with coroutine-based IR, (2) generics monomorphization + trait system in codegen, (3) enhanced testing framework, (4) cross-compilation + WASM + macOS targets, (5) self-hosting bootstrap. The self-hosting requirement (LANG-01) should be scoped as a proof-of-concept that compiles a Tallow subset, not the full compiler.
 
 <phase_requirements>
 ## Phase Requirements
 
 | ID | Description | Research Support |
 |----|-------------|-----------------|
-| LANG-01 | Self-hosting -- Nixe compiler written in Nixe | Self-hosting bootstrap section; requires generics + traits first |
-| LANG-02 | Cross-compilation -- `nixe build --target arm64-linux` | Cross-compilation via clang `--target` flag + sysroot |
-| LANG-03 | WebAssembly target -- `nixe build --target wasm` | WASM via clang `--target=wasm32-wasi` + wasi-sdk sysroot |
+| LANG-01 | Self-hosting -- Tallow compiler written in Tallow | Self-hosting bootstrap section; requires generics + traits first |
+| LANG-02 | Cross-compilation -- `tallow build --target arm64-linux` | Cross-compilation via clang `--target` flag + sysroot |
+| LANG-03 | WebAssembly target -- `tallow build --target wasm` | WASM via clang `--target=wasm32-wasi` + wasi-sdk sysroot |
 | LANG-04 | macOS support -- native ARM64 and x86-64 | macOS target triple already partially in codegen; needs dynamic selection |
 | LANG-05 | Async runtime -- async/await with io_uring/IOCP | Coroutine-based IR or green thread runtime; AST already has is_async/Await |
 | LANG-06 | Generics in codegen -- LLVM monomorphization | Monomorphization pass before IR emission; collect call sites, stamp out specialized functions |
 | LANG-07 | Trait system -- interfaces with compile-time dispatch | AST additions (TraitDecl, impl Trait for Type), vtable-free static dispatch via monomorphization |
-| LANG-08 | Testing framework -- nixe test with assertions, setup/teardown, coverage | Extend existing test runner; add before_each/after_each, coverage via IR instrumentation |
+| LANG-08 | Testing framework -- tallow test with assertions, setup/teardown, coverage | Extend existing test runner; add before_each/after_each, coverage via IR instrumentation |
 </phase_requirements>
 
 ## Standard Stack
@@ -32,7 +32,7 @@ The Nixe compiler currently emits LLVM IR as text via `codegen.rs` (~12K lines) 
 ### Core (Already in Project)
 | Library | Version | Purpose | Why Standard |
 |---------|---------|---------|--------------|
-| clang/LLVM | 18+ | Backend compiler for .ll -> binary | Already the Nixe backend; supports all target triples |
+| clang/LLVM | 18+ | Backend compiler for .ll -> binary | Already the Tallow backend; supports all target triples |
 | tokio | 1.x | Async runtime (Rust side) | Already a dependency; needed for io_uring/IOCP backend |
 
 ### Supporting (New for This Phase)
@@ -70,7 +70,7 @@ src/codegen.rs (12,379 lines)
 ### Pattern 1: Monomorphization Pass
 **What:** Before IR emission, walk all call sites to collect concrete type instantiations of generic functions/structs. For each unique instantiation, stamp out a specialized copy with concrete types.
 **When to use:** LANG-06
-**How it works in Nixe's architecture:**
+**How it works in Tallow's architecture:**
 ```
 AST with generics
     |
@@ -79,8 +79,8 @@ MonomorphizationPass::collect(program) -> HashMap<(fn_name, Vec<ConcreteType>), 
     |
     v
 CodeGen emits each specialized version with mangled name:
-  identity<i32>  -> @nixe.identity.i32
-  identity<String> -> @nixe.identity.String
+  identity<i32>  -> @tallow.identity.i32
+  identity<String> -> @tallow.identity.String
 ```
 
 **Key insight:** The interpreter already handles generics dynamically (it's untyped). The codegen needs a pre-pass that:
@@ -130,7 +130,7 @@ pub enum Item {
 ### Pattern 3: Cross-Compilation via Target Triple
 **What:** The target triple and data layout are passed as parameters rather than selected at Rust compile time.
 **When to use:** LANG-02, LANG-03, LANG-04
-**Current problem:** `cfg!(target_os)` is evaluated when the Nixe compiler itself is compiled, not when the user runs `nixe build --target`.
+**Current problem:** `cfg!(target_os)` is evaluated when the Tallow compiler itself is compiled, not when the user runs `tallow build --target`.
 **Fix:**
 ```rust
 pub struct TargetConfig {
@@ -158,19 +158,19 @@ impl TargetConfig {
 ### Pattern 4: Async as Green Threads with Runtime Shim
 **What:** Rather than LLVM coroutines (extremely complex IR), use a lightweight runtime that manages green threads. `async fn` compiles to a normal function that yields to the runtime. The runtime uses io_uring on Linux, IOCP on Windows.
 **When to use:** LANG-05
-**Key insight:** Since Nixe already links a Rust static library (`nixe_runtime` / `libnixe.a`), the async runtime can be implemented in Rust and exposed as C FFI functions that the LLVM IR calls.
+**Key insight:** Since Tallow already links a Rust static library (`tallow_runtime` / `libtallow.a`), the async runtime can be implemented in Rust and exposed as C FFI functions that the LLVM IR calls.
 
 ```
 async fn fetch_data(url: String) -> Result<String> { ... }
 
 Compiles to:
-  1. Normal function that calls runtime FFI: nixe_async_spawn(fn_ptr, args) -> future_handle
-  2. await compiles to: nixe_async_await(future_handle) -> result
+  1. Normal function that calls runtime FFI: tallow_async_spawn(fn_ptr, args) -> future_handle
+  2. await compiles to: tallow_async_await(future_handle) -> result
   3. Runtime (Rust) manages the event loop with tokio/io_uring
 ```
 
 ### Pattern 5: Testing Framework Enhancement
-**What:** Extend existing `nixe test` with setup/teardown lifecycle, assertion library, and coverage.
+**What:** Extend existing `tallow test` with setup/teardown lifecycle, assertion library, and coverage.
 **When to use:** LANG-08
 **Current state:** `run_tests()` in main.rs discovers `fn test_*()` and `@property` functions, runs via interpreter. No setup/teardown, no coverage.
 **Enhancement:**
@@ -190,10 +190,10 @@ assert_ok(result)
 ```
 
 ### Anti-Patterns to Avoid
-- **Type erasure for generics:** Do NOT use runtime type info (boxed trait objects). Nixe's design is zero-overhead; monomorphization is the correct approach.
+- **Type erasure for generics:** Do NOT use runtime type info (boxed trait objects). Tallow's design is zero-overhead; monomorphization is the correct approach.
 - **Full coroutine IR:** LLVM coroutines (`llvm.coro.*` intrinsics) are extremely complex to emit as text IR. Use a runtime-based approach.
-- **Self-hosting the full compiler:** The Rust compiler is ~46K lines. Writing a full Nixe-in-Nixe compiler is a multi-month project. Scope to a meaningful subset.
-- **Dynamic dispatch for traits:** Nixe's trait system should be compile-time only (like Rust), not runtime vtable dispatch.
+- **Self-hosting the full compiler:** The Rust compiler is ~46K lines. Writing a full Tallow-in-Tallow compiler is a multi-month project. Scope to a meaningful subset.
+- **Dynamic dispatch for traits:** Tallow's trait system should be compile-time only (like Rust), not runtime vtable dispatch.
 
 ## Don't Hand-Roll
 
@@ -210,7 +210,7 @@ assert_ok(result)
 ### Pitfall 1: Monomorphization Explosion
 **What goes wrong:** Generic functions called with many different type combinations create exponential code bloat.
 **Why it happens:** Each unique type combination creates a new function copy.
-**How to avoid:** Track instantiation count per generic function. Warn when a single generic exceeds 50 specializations. For Nixe's current usage patterns (simple generics like `first<T>`), this is unlikely but worth monitoring.
+**How to avoid:** Track instantiation count per generic function. Warn when a single generic exceeds 50 specializations. For Tallow's current usage patterns (simple generics like `first<T>`), this is unlikely but worth monitoring.
 **Warning signs:** Binary size suddenly doubles.
 
 ### Pitfall 2: Target Triple vs Host Triple Confusion
@@ -228,13 +228,13 @@ assert_ok(result)
 ### Pitfall 4: Async + Codegen Integration
 **What goes wrong:** Async functions need to suspend and resume, but LLVM IR functions are straight-line code.
 **Why it happens:** Green thread suspension requires either coroutine transforms or OS-level context switching.
-**How to avoid:** Use the Rust runtime approach: async Nixe functions compile to synchronous functions that call into the Rust runtime for I/O. The runtime handles multiplexing. This avoids needing coroutine IR entirely.
+**How to avoid:** Use the Rust runtime approach: async Tallow functions compile to synchronous functions that call into the Rust runtime for I/O. The runtime handles multiplexing. This avoids needing coroutine IR entirely.
 **Warning signs:** Attempting to emit `llvm.coro.*` intrinsics from text IR.
 
 ### Pitfall 5: Self-Hosting Scope Creep
-**What goes wrong:** Attempting to rewrite the full 46K-line Rust compiler in Nixe.
+**What goes wrong:** Attempting to rewrite the full 46K-line Rust compiler in Tallow.
 **Why it happens:** "Self-hosting" sounds like it means "complete replacement."
-**How to avoid:** Define a clear subset: lexer + parser + basic expression evaluation + simple codegen for arithmetic. Demonstrate the bootstrap chain: Rust compiler compiles Nixe subset compiler, Nixe subset compiler compiles itself.
+**How to avoid:** Define a clear subset: lexer + parser + basic expression evaluation + simple codegen for arithmetic. Demonstrate the bootstrap chain: Rust compiler compiles Tallow subset compiler, Tallow subset compiler compiles itself.
 **Warning signs:** Requirements expanding beyond core language features.
 
 ### Pitfall 6: Trait Method Resolution Ambiguity
@@ -256,8 +256,8 @@ fn mangle_generic_name(base: &str, type_args: &[String]) -> String {
         mangle_name(&format!("{base}.{suffix}"))
     }
 }
-// identity<i32> -> @nixe.identity.i32
-// first<String> -> @nixe.identity.String
+// identity<i32> -> @tallow.identity.i32
+// first<String> -> @tallow.identity.String
 ```
 
 ### Target Configuration for Cross-Compilation
@@ -274,16 +274,16 @@ fn target_ir_header(target: &TargetConfig) -> String {
 ### Async FFI Bridge Pattern
 ```c
 // Runtime C API (implemented in Rust, exposed as C FFI)
-typedef void* nixe_future_t;
-typedef void* (*nixe_async_fn_t)(void* args);
+typedef void* tallow_future_t;
+typedef void* (*tallow_async_fn_t)(void* args);
 
-nixe_future_t nixe_async_spawn(nixe_async_fn_t fn, void* args);
-void* nixe_async_await(nixe_future_t future);
-void nixe_async_runtime_init(void);
-void nixe_async_runtime_shutdown(void);
+tallow_future_t tallow_async_spawn(tallow_async_fn_t fn, void* args);
+void* tallow_async_await(tallow_future_t future);
+void tallow_async_runtime_init(void);
+void tallow_async_runtime_shutdown(void);
 ```
 
-### Trait Declaration Syntax (Nixe)
+### Trait Declaration Syntax (Tallow)
 ```nx
 trait Display {
     fn to_string(self) -> String
@@ -325,16 +325,16 @@ fn print_all<T: Display>(items: []T) {
 
 2. **WASM stdlib surface**
    - What we know: WASI provides fs, env, args, clock. No networking.
-   - What's unclear: Which Nixe stdlib modules should be available in WASM mode.
+   - What's unclear: Which Tallow stdlib modules should be available in WASM mode.
    - Recommendation: Enable math, json, crypto (pure computation). Disable fs/net/http/process. Compile error on import of disabled modules when target is WASM.
 
 3. **Self-hosting scope**
    - What we know: Full compiler is ~46K lines Rust. Parser alone is 4.4K lines.
    - What's unclear: What subset is meaningful for "self-hosting" proof of concept.
-   - Recommendation: Nixe subset compiler that can lex, parse, and codegen arithmetic expressions + function calls + if/else + while loops. Demonstrate: the subset compiler compiles itself.
+   - Recommendation: Tallow subset compiler that can lex, parse, and codegen arithmetic expressions + function calls + if/else + while loops. Demonstrate: the subset compiler compiles itself.
 
 4. **Coverage mechanism**
-   - What we know: clang supports `-fprofile-instr-generate` for LLVM-level coverage. But Nixe test runner uses the interpreter.
+   - What we know: clang supports `-fprofile-instr-generate` for LLVM-level coverage. But Tallow test runner uses the interpreter.
    - What's unclear: Should coverage work for interpreted tests, compiled tests, or both?
    - Recommendation: Interpreter-level coverage first (count function/block entries during interpretation). Compiled coverage via clang instrumentation as a follow-up.
 
@@ -373,8 +373,8 @@ fn print_all<T: Display>(items: []T) {
 ## Sources
 
 ### Primary (HIGH confidence)
-- Nixe source code: `src/codegen.rs`, `src/ast.rs`, `src/interp.rs`, `src/main.rs` -- direct inspection
-- Nixe CLAUDE.md -- language design spec (syntax, semantics, goals)
+- Tallow source code: `src/codegen.rs`, `src/ast.rs`, `src/interp.rs`, `src/main.rs` -- direct inspection
+- Tallow CLAUDE.md -- language design spec (syntax, semantics, goals)
 - LLVM Language Reference -- target triple format, data layouts
 - Clang cross-compilation documentation -- `--target`, `--sysroot` flags
 
@@ -385,14 +385,14 @@ fn print_all<T: Display>(items: []T) {
 
 ### Tertiary (LOW confidence)
 - io_uring kernel version requirements -- needs verification per distro
-- IOCP async model for Windows -- Rust tokio handles this, but Nixe runtime integration untested
+- IOCP async model for Windows -- Rust tokio handles this, but Tallow runtime integration untested
 
 ## Metadata
 
 **Confidence breakdown:**
 - Standard stack: HIGH - using existing clang backend, well-understood
-- Architecture (monomorphization): MEDIUM - pattern is well-known but integration with Nixe's text-IR emitter needs care
-- Architecture (async): MEDIUM - runtime-based approach is sound but FFI bridge is new territory for Nixe
+- Architecture (monomorphization): MEDIUM - pattern is well-known but integration with Tallow's text-IR emitter needs care
+- Architecture (async): MEDIUM - runtime-based approach is sound but FFI bridge is new territory for Tallow
 - Architecture (traits): MEDIUM - AST changes are clear, type-checker integration is the complex part
 - Cross-compilation: HIGH - clang `--target` is mature
 - Self-hosting: LOW - scope is unclear, highly dependent on what subset is "enough"

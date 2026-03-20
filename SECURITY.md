@@ -13,7 +13,7 @@
 
 ### How to Report
 
-Email: security@nixe-lang.org
+Email: security@tallow-lang.org
 
 Or use GitHub's private vulnerability reporting:
 1. Go to the Security tab of this repository
@@ -44,11 +44,11 @@ We follow coordinated disclosure with a 90-day embargo period. After 90 days, or
 ### Scope
 
 In scope:
-- Nixe compiler (lexer, parser, type checker, codegen, interpreter)
+- Tallow compiler (lexer, parser, type checker, codegen, interpreter)
 - All compiler passes (legal, privacy, agent, safety, etc.)
 - Package manager (resolver, registry client, archive handling)
 - Browser automation module (CDP client, session management)
-- NixeTransfer (QUIC, encryption, erasure coding)
+- TallowTransfer (QUIC, encryption, erasure coding)
 - Cryptographic implementations
 - LSP server
 
@@ -63,7 +63,7 @@ Security researchers who responsibly disclose vulnerabilities will be credited i
 
 ## Cryptography Notice
 
-Nixe includes cryptographic software:
+Tallow includes cryptographic software:
 - AES-256-GCM (via aes-gcm crate)
 - ChaCha20-Poly1305 (via chacha20poly1305 crate)
 - BLAKE3 (via blake3 crate)

@@ -28,7 +28,7 @@ key-files:
     - "src/codegen.rs"
 
 key-decisions:
-  - "Enum data variants use same pattern as NixeResult: { i64 disc, i64 payload... } via malloc"
+  - "Enum data variants use same pattern as TallowResult: { i64 disc, i64 payload... } via malloc"
   - "Discriminant-only enums remain as bare i64 (zero allocation, backward compat)"
   - "Map key type tracked at let-binding time from MapLit first entry"
   - "Map set uses scan-for-existing + realloc-and-append pattern"

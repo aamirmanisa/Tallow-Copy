@@ -1,4 +1,4 @@
-//! Standard library: `nixe.osint` -- OSINT intelligence types and operations.
+//! Standard library: `tallow.osint` -- OSINT intelligence types and operations.
 //!
 //! Provides Target seed types with provenance tracking, subdomain enumeration
 //! via CT logs and DNS brute-force, and Wappalyzer-style technology fingerprinting.
@@ -3759,7 +3759,7 @@ OriginAS:       AS15169
     fn test_document_meta_pdf() {
         // Minimal PDF with Info dictionary containing Title and Author
         // This is a valid minimal PDF structure
-        let pdf_bytes = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n3 0 obj\n<< /Title (Test Document) /Author (John Doe) /Creator (NixeTest) >>\nendobj\nxref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \ntrailer\n<< /Size 4 /Root 1 0 R /Info 3 0 R >>\nstartxref\n210\n%%EOF";
+        let pdf_bytes = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n3 0 obj\n<< /Title (Test Document) /Author (John Doe) /Creator (TallowTest) >>\nendobj\nxref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n0000000058 00000 n \n0000000115 00000 n \ntrailer\n<< /Size 4 /Root 1 0 R /Info 3 0 R >>\nstartxref\n210\n%%EOF";
 
         let result = parse_document(vec![Value::Array(
             pdf_bytes.iter().map(|b| Value::Int(*b as i128)).collect(),
@@ -4217,7 +4217,7 @@ OriginAS:       AS15169
     fn test_web_archive_snapshot_url_format() {
         let cdx_json = r#"[
             ["timestamp","original","statuscode","digest"],
-            ["20240315143022","https://nixe-lang.org/docs","200","XYZ789"]
+            ["20240315143022","https://tallow-lang.org/docs","200","XYZ789"]
         ]"#;
         let result = parse_cdx_response(cdx_json).unwrap();
         if let Value::Array(snapshots) = &result {
@@ -4232,7 +4232,7 @@ OriginAS:       AS15169
                     "snapshot_url must contain timestamp"
                 );
                 assert!(
-                    url.ends_with("https://nixe-lang.org/docs"),
+                    url.ends_with("https://tallow-lang.org/docs"),
                     "snapshot_url must end with original URL"
                 );
             }

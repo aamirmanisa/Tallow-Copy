@@ -1385,9 +1385,9 @@ pub fn generate_sarif(findings: &[SarifFinding]) -> String {
     {{
       "tool": {{
         "driver": {{
-          "name": "nixe-sast",
+          "name": "tallow-sast",
           "version": "0.1.0",
-          "informationUri": "https://nixe-lang.org",
+          "informationUri": "https://tallow-lang.org",
           "rules": [
             {}
           ]
@@ -1432,7 +1432,7 @@ fn escape_json_string(s: &str) -> String {
 mod tests {
     use super::*;
 
-    /// Helper: parse Nixe source and run the SAST pass, returning diagnostics.
+    /// Helper: parse Tallow source and run the SAST pass, returning diagnostics.
     fn run_sast(source: &str) -> Diagnostics {
         let (tokens, lex_errors) = crate::lexer::tokenize(source);
         assert!(lex_errors.is_empty(), "lex errors: {:?}", lex_errors);
@@ -1440,7 +1440,7 @@ mod tests {
         SastPass::new(&program).check()
     }
 
-    /// Helper: parse Nixe source and run the SAST pass, returning diagnostics and findings.
+    /// Helper: parse Tallow source and run the SAST pass, returning diagnostics and findings.
     fn run_sast_with_findings(source: &str) -> (Diagnostics, Vec<SarifFinding>) {
         let (tokens, lex_errors) = crate::lexer::tokenize(source);
         assert!(lex_errors.is_empty(), "lex errors: {:?}", lex_errors);
@@ -1679,7 +1679,7 @@ fn handle_search(input: String) -> String {
         assert!(!findings.is_empty(), "should have findings");
         let sarif = generate_sarif(&findings);
         assert!(sarif.contains("\"version\": \"2.1.0\""), "should be SARIF 2.1.0");
-        assert!(sarif.contains("nixe-sast"), "should contain tool name");
+        assert!(sarif.contains("tallow-sast"), "should contain tool name");
         assert!(sarif.contains("E2200"), "should contain rule ID");
         assert!(sarif.contains("CWE-89"), "should contain CWE mapping");
     }

@@ -6,9 +6,9 @@
 
 ## Summary
 
-Phase 39 builds on Phase 38's STIX 2.1 types and MITRE ATT&CK taxonomy to deliver a complete detection engineering toolkit within Nixe. The core deliverables are: (1) YARA-X rule compilation and scanning as language primitives, (2) Sigma rule type system with multi-target SIEM emission, (3) a `@detection` compiler annotation mapping rules to ATT&CK techniques, (4) detection-as-code CI/CD validation, and (5) `nixe audit --detection-coverage` for ATT&CK gap analysis.
+Phase 39 builds on Phase 38's STIX 2.1 types and MITRE ATT&CK taxonomy to deliver a complete detection engineering toolkit within Tallow. The core deliverables are: (1) YARA-X rule compilation and scanning as language primitives, (2) Sigma rule type system with multi-target SIEM emission, (3) a `@detection` compiler annotation mapping rules to ATT&CK techniques, (4) detection-as-code CI/CD validation, and (5) `tallow audit --detection-coverage` for ATT&CK gap analysis.
 
-The established Nixe patterns for this are well-proven: module sentinels in `interp.rs` for type dispatch (like `DoraCitIncident`, `MpcSession`, `IntelGraph`), annotation-based compiler passes (like `opsec_pass.rs`, `cra_pass.rs`, `nis2_pass.rs`), and `nixe audit --flag` CLI extensions (like `--cra`, `--nis2`, `--dora`). Phase 39 follows these patterns exactly.
+The established Tallow patterns for this are well-proven: module sentinels in `interp.rs` for type dispatch (like `DoraCitIncident`, `MpcSession`, `IntelGraph`), annotation-based compiler passes (like `opsec_pass.rs`, `cra_pass.rs`, `nis2_pass.rs`), and `tallow audit --flag` CLI extensions (like `--cra`, `--nis2`, `--dora`). Phase 39 follows these patterns exactly.
 
 **Primary recommendation:** Simulate YARA-X and Sigma at the type system level (struct-based rule representation with method dispatch) rather than pulling in the full `yara-x` crate (~42K SLOC) or Sigma parsing crates. This matches the project's established pattern of simulating complex external systems while maintaining correct API shapes (like WireGuard, Tor, HSM, HACL* in prior phases). The `@detection` pass follows the two-phase collect-then-validate pattern used by `OpsecPass`, `CraPass`, and `Nis2Pass`.
 
@@ -32,8 +32,8 @@ The established Nixe patterns for this are well-proven: module sentinels in `int
 | SC-1 | `YaraRule.compile(source).scan(target)` integrates YARA-X | Module sentinel + compile/scan method dispatch; simulated matching engine |
 | SC-2 | `SigmaRule` type with multi-target emission (Splunk/Elastic/Sentinel) | Sigma YAML parsing via serde_yaml + backend string emitters |
 | SC-3 | `@detection` annotation maps rules to ATT&CK techniques | DetectionPass compiler pass with E19xx error codes |
-| SC-4 | Detection-as-code CI/CD validates rule quality | `nixe detection validate` or equivalent subcommand |
-| SC-5 | `nixe audit --detection-coverage` reports ATT&CK gaps | CLI extension following --cra/--nis2/--dora pattern |
+| SC-4 | Detection-as-code CI/CD validates rule quality | `tallow detection validate` or equivalent subcommand |
+| SC-5 | `tallow audit --detection-coverage` reports ATT&CK gaps | CLI extension following --cra/--nis2/--dora pattern |
 
 ## Standard Stack
 
@@ -79,7 +79,7 @@ src/
 │                              # HuntNotebook, DetectionCoverage dispatch
 ├── detection_pass.rs          # @detection annotation compiler pass (E19xx)
 ├── interp.rs                  # Module sentinels + call_function dispatch
-├── main.rs                    # nixe audit --detection-coverage CLI
+├── main.rs                    # tallow audit --detection-coverage CLI
 └── ast.rs                     # (no changes expected -- @detection uses existing annotation syntax)
 ```
 
@@ -148,7 +148,7 @@ impl<'a> DetectionPass<'a> {
 
 ### Pattern 4: Audit CLI Extension
 
-**What:** `nixe audit --detection-coverage` added alongside `--cra`, `--nis2`, `--dora` in main.rs audit command.
+**What:** `tallow audit --detection-coverage` added alongside `--cra`, `--nis2`, `--dora` in main.rs audit command.
 **When to use:** For the detection coverage gap report.
 **Example:**
 ```rust
@@ -163,7 +163,7 @@ if args.contains(&"--detection-coverage".to_string()) {
 
 - **Pulling in full yara-x crate:** Adds ~42K SLOC and heavy dep tree. Simulate the API shape instead, as done with WireGuard, Tor, HSM, HACL* in prior phases.
 - **Real Sigma evaluation engine:** No mature Rust crate exists. Simulate evaluation; real engine deferred.
-- **Mutable struct methods:** All Nixe types use immutable-update pattern. Never modify Value::Struct in place.
+- **Mutable struct methods:** All Tallow types use immutable-update pattern. Never modify Value::Struct in place.
 - **Hardcoded ATT&CK technique list:** Use a static lookup table with technique ID validation (Txxxx / Txxxx.xxx format) rather than embedding the full MITRE matrix.
 
 ## Don't Hand-Roll
@@ -194,7 +194,7 @@ if args.contains(&"--detection-coverage".to_string()) {
 
 ### Pitfall 3: YARA Rule String Escaping
 **What goes wrong:** YARA rule source strings containing backslashes, hex patterns, or regex are mangled
-**Why it happens:** Nixe string interpolation or escaping interferes with YARA syntax
+**Why it happens:** Tallow string interpolation or escaping interferes with YARA syntax
 **How to avoid:** Treat YARA source as raw string (no interpolation). The `YaraRule.compile(source)` method takes the source verbatim.
 **Warning signs:** YARA rules with `\x` hex patterns or `/regex/` failing to compile
 
@@ -396,7 +396,7 @@ fn run_detection_coverage_audit(filename: &str, json_output: bool) {
     if json_output {
         // JSON report
     } else {
-        println!("nixe audit --detection-coverage: {filename}");
+        println!("tallow audit --detection-coverage: {filename}");
         println!("ATT&CK Detection Coverage Report");
         println!("========================================");
         println!("  Techniques covered:  {covered}/{total} ({:.0}%)",
@@ -464,7 +464,7 @@ fn run_detection_coverage_audit(filename: &str, json_output: bool) {
 | SC-2 | SigmaRule multi-target emission (Splunk/Elastic/Sentinel) | unit | `cargo test sigma_rule --lib` | No -- Wave 0 |
 | SC-3 | @detection pass validates technique IDs | unit | `cargo test detection_pass --lib` | No -- Wave 0 |
 | SC-4 | Detection-as-code validation (rule quality checks) | unit | `cargo test detection_validate --lib` | No -- Wave 0 |
-| SC-5 | nixe audit --detection-coverage gap report | unit | `cargo test detection_coverage --lib` | No -- Wave 0 |
+| SC-5 | tallow audit --detection-coverage gap report | unit | `cargo test detection_coverage --lib` | No -- Wave 0 |
 
 ### Sampling Rate
 - **Per task commit:** `RUST_MIN_STACK=8388608 cargo test detection --lib 2>&1 | tail -20`
@@ -486,7 +486,7 @@ fn run_detection_coverage_audit(filename: &str, json_output: bool) {
 - [Sigma rule specification](https://sigmahq.io/docs/basics/rules.html) -- YAML format, detection section, logsource, condition syntax
 - [Sigma backends](https://sigmahq.io/docs/digging-deeper/backends) -- Splunk, Elastic, Sentinel conversion architecture
 - [MITRE ATT&CK](https://attack.mitre.org/) -- technique taxonomy and coverage framework
-- Existing Nixe codebase: `src/stdlib/osint.rs` (STIX export, IntelGraph), `src/opsec_pass.rs` (annotation pass pattern), `src/cra_pass.rs` (audit CLI pattern), `src/nis2_pass.rs` (crypto inventory pattern)
+- Existing Tallow codebase: `src/stdlib/osint.rs` (STIX export, IntelGraph), `src/opsec_pass.rs` (annotation pass pattern), `src/cra_pass.rs` (audit CLI pattern), `src/nis2_pass.rs` (crypto inventory pattern)
 
 ### Secondary (MEDIUM confidence)
 - [sigma-rust](https://github.com/jopohl/sigma-rust) -- Rust Sigma evaluation library (API reference for struct shapes)
@@ -500,8 +500,8 @@ fn run_detection_coverage_audit(filename: &str, json_output: bool) {
 
 **Confidence breakdown:**
 - Standard stack: HIGH -- serde_yaml is established; all other deps already in project
-- Architecture: HIGH -- follows proven Nixe patterns (module sentinel, annotation pass, audit CLI)
-- Pitfalls: HIGH -- based on direct codebase experience and known Nixe patterns
+- Architecture: HIGH -- follows proven Tallow patterns (module sentinel, annotation pass, audit CLI)
+- Pitfalls: HIGH -- based on direct codebase experience and known Tallow patterns
 - YARA-X API shape: HIGH -- verified from official docs.rs documentation
 - Sigma format: HIGH -- verified from official sigmahq.io specification
 - ATT&CK coverage approach: MEDIUM -- based on industry tools, no direct ATT&CK data format verification

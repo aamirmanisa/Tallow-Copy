@@ -70,7 +70,7 @@ created: 2026-03-07
 | Behavior | Requirement | Why Manual | Test Instructions |
 |----------|-------------|------------|-------------------|
 | Real io_uring on Linux | STDX-02 | Requires Linux 5.1+ kernel | `cargo test --ignored io_uring_live` on Linux |
-| Registry publish/download | PKGX-02 | Requires running HTTP server | Start registry, run `nixe publish` + `nixe add` |
+| Registry publish/download | PKGX-02 | Requires running HTTP server | Start registry, run `tallow publish` + `tallow add` |
 | fs.watch event delivery | STDX-01 | Requires filesystem timing | Create/modify files, verify callbacks fire |
 
 ---

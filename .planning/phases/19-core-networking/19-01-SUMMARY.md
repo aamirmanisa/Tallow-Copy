@@ -24,7 +24,7 @@ tech-stack:
   patterns: [block_on_async with thread::spawn for Send safety, take-and-return pattern for mutex-guarded async resources]
 
 key-files:
-  created: [stdlib/net.nx]
+  created: [stdlib/net.tl]
   modified: [src/stdlib/net.rs, src/stdlib/mod.rs, Cargo.toml, Cargo.lock]
 
 key-decisions:
@@ -75,7 +75,7 @@ Each task was committed atomically:
 - `Cargo.lock` - Updated lockfile with new dependency tree
 - `src/stdlib/net.rs` - Full QUIC/WebSocket/PacketCapture dispatch with global registries
 - `src/stdlib/mod.rs` - Added QuicStream, WebSocket, PacketCapture dispatch_method arms
-- `stdlib/net.nx` - API stubs for QuicStream, WebSocket, PacketCapture types with method signatures
+- `stdlib/net.tl` - API stubs for QuicStream, WebSocket, PacketCapture types with method signatures
 
 ## Decisions Made
 - Used `http_types` rename for the `http` crate to avoid collision with `crate::stdlib::http`

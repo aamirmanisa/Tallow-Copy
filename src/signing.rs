@@ -64,7 +64,7 @@ pub fn verify_artifact(data: &[u8], signature_bytes: &[u8], pub_key: &VerifyingK
 pub fn generate_slsa_provenance(
     artifact_name: &str,
     sha256_hex: &str,
-    nixe_version: &str,
+    tallow_version: &str,
 ) -> serde_json::Value {
     serde_json::json!({
         "_type": "https://in-toto.io/Statement/v1",
@@ -77,7 +77,7 @@ pub fn generate_slsa_provenance(
         "predicateType": "https://slsa.dev/provenance/v1",
         "predicate": {
             "buildDefinition": {
-                "buildType": "https://nixe-lang.org/NixePackageBuild/v1",
+                "buildType": "https://tallow-lang.org/TallowPackageBuild/v1",
                 "externalParameters": {
                     "source": artifact_name
                 },
@@ -86,9 +86,9 @@ pub fn generate_slsa_provenance(
             },
             "runDetails": {
                 "builder": {
-                    "id": format!("https://nixe-lang.org/builder/v1/{nixe_version}"),
+                    "id": format!("https://tallow-lang.org/builder/v1/{tallow_version}"),
                     "version": {
-                        "nixe": nixe_version
+                        "tallow": tallow_version
                     }
                 },
                 "metadata": {
@@ -157,7 +157,7 @@ fn is_leap(y: u64) -> bool {
 pub fn sign_package(
     archive: &[u8],
     name: &str,
-    nixe_version: &str,
+    tallow_version: &str,
     key: &SigningKey,
 ) -> PackageSignature {
     let mut hasher = Sha256::new();
@@ -166,7 +166,7 @@ pub fn sign_package(
     let sha256_hex = hex::encode(hash_bytes);
 
     let signature_bytes = sign_artifact(archive, key);
-    let provenance = generate_slsa_provenance(name, &sha256_hex, nixe_version);
+    let provenance = generate_slsa_provenance(name, &sha256_hex, tallow_version);
 
     PackageSignature {
         artifact_sha256: sha256_hex,
@@ -302,7 +302,7 @@ pub struct SlsaProvenance {
 /// Generate SLSA Level 3 provenance JSON (honestly claiming Level 1 for local builds).
 ///
 /// Parameters:
-/// - `builder`: Builder identifier (e.g. "nixe-compiler/0.2.0")
+/// - `builder`: Builder identifier (e.g. "tallow-compiler/0.2.0")
 /// - `source`: Source repository or artifact name
 /// - `materials`: List of (name, digest) pairs for build inputs
 pub fn slsa_provenance(
@@ -310,7 +310,7 @@ pub fn slsa_provenance(
     source: &str,
     materials: &[(&str, &str)],
 ) -> SlsaProvenance {
-    let nixe_version = env!("CARGO_PKG_VERSION");
+    let tallow_version = env!("CARGO_PKG_VERSION");
     let timestamp = chrono_now_iso();
 
     let material_entries: Vec<serde_json::Value> = materials
@@ -343,7 +343,7 @@ pub fn slsa_provenance(
         "predicateType": "https://slsa.dev/provenance/v1",
         "predicate": {
             "buildDefinition": {
-                "buildType": "https://nixe-lang.org/NixePackageBuild/v1",
+                "buildType": "https://tallow-lang.org/TallowPackageBuild/v1",
                 "externalParameters": {
                     "source": source,
                 },
@@ -354,9 +354,9 @@ pub fn slsa_provenance(
             },
             "runDetails": {
                 "builder": {
-                    "id": format!("https://nixe-lang.org/builder/v1/{builder}"),
+                    "id": format!("https://tallow-lang.org/builder/v1/{builder}"),
                     "version": {
-                        "nixe": nixe_version,
+                        "tallow": tallow_version,
                     }
                 },
                 "metadata": {
@@ -396,7 +396,7 @@ mod tests {
     #[test]
     fn test_sign_artifact_verifies() {
         let (signing_key, verifying_key) = generate_keypair();
-        let data = b"hello nixe package data";
+        let data = b"hello tallow package data";
         let sig_bytes = sign_artifact(data, &signing_key);
         assert_eq!(sig_bytes.len(), 64);
         // Should verify successfully
@@ -419,12 +419,12 @@ mod tests {
 
         // Build definition
         let build_def = &prov["predicate"]["buildDefinition"];
-        assert!(build_def["buildType"].as_str().unwrap().contains("NixePackageBuild"));
+        assert!(build_def["buildType"].as_str().unwrap().contains("TallowPackageBuild"));
 
         // Run details
         let run_details = &prov["predicate"]["runDetails"];
         assert!(run_details["builder"]["id"].as_str().unwrap().contains("0.2.0"));
-        assert_eq!(run_details["builder"]["version"]["nixe"], "0.2.0");
+        assert_eq!(run_details["builder"]["version"]["tallow"], "0.2.0");
     }
 
     #[test]
@@ -504,7 +504,7 @@ mod tests {
     #[test]
     fn test_sigstore_verify_roundtrip() {
         let data = b"test data for sigstore verification";
-        let result = sigstore_sign(data, "builder@nixe-lang.org");
+        let result = sigstore_sign(data, "builder@tallow-lang.org");
 
         // Should verify successfully
         let verified = sigstore_verify(data, &result);
@@ -541,7 +541,7 @@ mod tests {
             ("Cargo.lock", "abc123"),
             ("src/main.rs", "def456"),
         ];
-        let prov = slsa_provenance("nixe-compiler/0.2.0", "my-project", &materials);
+        let prov = slsa_provenance("tallow-compiler/0.2.0", "my-project", &materials);
 
         // Must have the predicate field in the statement
         assert_eq!(
@@ -570,7 +570,7 @@ mod tests {
         assert!(builder["id"]
             .as_str()
             .unwrap()
-            .contains("nixe-compiler/0.2.0"));
+            .contains("tallow-compiler/0.2.0"));
 
         // Metadata
         let metadata = &prov.statement["predicate"]["runDetails"]["metadata"];
@@ -580,7 +580,7 @@ mod tests {
 
     #[test]
     fn test_slsa_provenance_empty_materials() {
-        let prov = slsa_provenance("nixe/0.1.0", "test-src", &[]);
+        let prov = slsa_provenance("tallow/0.1.0", "test-src", &[]);
         let deps = prov.statement["predicate"]["buildDefinition"]["resolvedDependencies"]
             .as_array()
             .unwrap();

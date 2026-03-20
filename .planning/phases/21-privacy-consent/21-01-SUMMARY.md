@@ -20,8 +20,8 @@ tech-stack:
 key-files:
   created:
     - src/dp_pass.rs
-    - tests/fixtures/dp_valid.nx
-    - tests/fixtures/dp_invalid.nx
+    - tests/fixtures/dp_valid.tl
+    - tests/fixtures/dp_invalid.tl
   modified:
     - src/lib.rs
     - src/main.rs
@@ -75,8 +75,8 @@ Each task was committed atomically:
 - `src/main.rs` - Wired DPBudgetPass into compiler pipeline (Phase 8, after stealth_pass)
 - `src/parser.rs` - Extended parse_annotation_arg for positional numeric/string/bool/negative args
 - `src/interp.rs` - add_noise method dispatch with Laplace and Gaussian noise generation
-- `tests/fixtures/dp_valid.nx` - Valid DP usage fixture
-- `tests/fixtures/dp_invalid.nx` - Invalid DP usage fixture (E0500, E0501, E0506)
+- `tests/fixtures/dp_valid.tl` - Valid DP usage fixture
+- `tests/fixtures/dp_invalid.tl` - Invalid DP usage fixture (E0500, E0501, E0506)
 
 ## Decisions Made
 - Extended parser for positional annotation args rather than requiring named args (enables clean `@epsilon(0.1)` syntax)

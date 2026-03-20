@@ -6,7 +6,7 @@
 
 ## Summary
 
-Binary hardening for Nixe involves emitting LLVM IR-level security attributes and module flags that cause clang/LLVM to generate hardened native binaries. Since Nixe emits LLVM IR as text (not via the C API), all hardening features must be expressed as text-format attributes, metadata nodes, and clang command-line flags.
+Binary hardening for Tallow involves emitting LLVM IR-level security attributes and module flags that cause clang/LLVM to generate hardened native binaries. Since Tallow emits LLVM IR as text (not via the C API), all hardening features must be expressed as text-format attributes, metadata nodes, and clang command-line flags.
 
 The four requirements map cleanly to well-understood LLVM mechanisms: (1) LLVM CFI requires LTO and `!type` metadata -- but on Windows x86_64, Intel CET IBT via `-fcf-protection=branch` is the practical forward-edge CFI mechanism; (2) backward-edge protection via Intel CET shadow stack (`-fcf-protection=return` + `/CETCOMPAT` linker flag) -- ShadowCallStack sanitizer does NOT support x86_64; (3) stack canaries via `sspstrong` function attribute; (4) W^X is already enforced by default on Windows PE binaries via NXCOMPAT.
 
@@ -17,7 +17,7 @@ The four requirements map cleanly to well-understood LLVM mechanisms: (1) LLVM C
 
 | ID | Description | Research Support |
 |----|-------------|-----------------|
-| HARDEN-01 | Forward-edge CFI via LLVM CFI metadata (`!type` + `llvm.type.test`) | CET IBT module flags + clang `-fcf-protection=branch` are the x86_64 approach. Type-based CFI requires LTO which Nixe's text IR emitter cannot provide. CET IBT inserts ENDBR64 at indirect branch targets. |
+| HARDEN-01 | Forward-edge CFI via LLVM CFI metadata (`!type` + `llvm.type.test`) | CET IBT module flags + clang `-fcf-protection=branch` are the x86_64 approach. Type-based CFI requires LTO which Tallow's text IR emitter cannot provide. CET IBT inserts ENDBR64 at indirect branch targets. |
 | HARDEN-02 | Shadow stack for backward-edge CFI (return address protection) | Intel CET shadow stack via `-fcf-protection=return` + `/CETCOMPAT` PE flag. ShadowCallStack sanitizer is aarch64/RISC-V only -- removed from x86_64 in LLVM 9.0. |
 | HARDEN-03 | Stack canaries via `-fstack-protector-strong` equivalent | `sspstrong` function attribute on all `define` statements in emitted IR. Verified working with LLVM 18 on Windows. |
 | HARDEN-04 | W^X enforcement -- no RWX pages | Already enforced by clang's default linking on Windows (NXCOMPAT flag set, no RWX sections). Verification via `llvm-readobj --sections` + `--file-headers`. |
@@ -28,7 +28,7 @@ The four requirements map cleanly to well-understood LLVM mechanisms: (1) LLVM C
 ### Core
 | Tool | Version | Purpose | Why Standard |
 |------|---------|---------|--------------|
-| LLVM/Clang | 18.1.8 | Already installed, compiles .ll to binary | Nixe's existing backend |
+| LLVM/Clang | 18.1.8 | Already installed, compiles .ll to binary | Tallow's existing backend |
 | llvm-readobj | 18.1.8 | PE/ELF header inspection for verification | Ships with LLVM |
 | llvm-objdump | 18.1.8 | Disassembly verification (ENDBR64 presence) | Ships with LLVM |
 
@@ -50,8 +50,8 @@ The four requirements map cleanly to well-understood LLVM mechanisms: (1) LLVM C
 ### Current Codegen Structure (Relevant Points)
 
 The codegen emits `define` at exactly 6 locations in `src/codegen.rs`:
-1. **Line 466**: `nixe_replace_all` helper function
-2. **Line 524**: `__nixe_entry` wrapper
+1. **Line 466**: `tallow_replace_all` helper function
+2. **Line 524**: `__tallow_entry` wrapper
 3. **Line 531**: `main` C entry point
 4. **Line 656**: User-defined void functions
 5. **Line 661**: User-defined functions with return values
@@ -65,7 +65,7 @@ All 6 must receive the `#0` attribute group reference. The attribute group and m
 **Example:**
 ```llvm
 ; Every function definition gets #0
-define void @nixe.main() #0 {
+define void @tallow.main() #0 {
 entry:
   ret void
 }
@@ -99,7 +99,7 @@ cmd.args([&ll_str, "-o", &output_str, "-O2",
 ```
 
 ### Anti-Patterns to Avoid
-- **Trying to use LLVM type-based CFI without LTO:** LLVM CFI (`-fsanitize=cfi`) requires `-flto` to work. Nixe emits text IR and calls clang on a single .ll file -- there is no multi-module LTO pipeline. Use CET IBT instead.
+- **Trying to use LLVM type-based CFI without LTO:** LLVM CFI (`-fsanitize=cfi`) requires `-flto` to work. Tallow emits text IR and calls clang on a single .ll file -- there is no multi-module LTO pipeline. Use CET IBT instead.
 - **Using ShadowCallStack on x86_64:** It was removed in LLVM 9.0 due to "critical performance and security deficiencies." Only aarch64 and RISC-V are supported.
 - **Adding stack protector via clang flags instead of IR attributes:** The `-fstack-protector-strong` flag only applies to C/C++ source compilation. For .ll input, the `sspstrong` attribute must be on the function definition in the IR itself.
 
@@ -112,13 +112,13 @@ cmd.args([&ll_str, "-o", &output_str, "-O2",
 | Stack canaries | Manual canary insertion in IR | `sspstrong` attribute | LLVM's stack protector pass handles placement, randomization, and checking |
 | W^X verification | Custom section analyzer | `llvm-readobj --sections --file-headers` | Already handles all PE/ELF formats |
 
-**Key insight:** All four hardening mechanisms are implemented by LLVM's backend passes -- Nixe just needs to emit the right IR annotations and pass the right flags. Zero custom security code needed.
+**Key insight:** All four hardening mechanisms are implemented by LLVM's backend passes -- Tallow just needs to emit the right IR annotations and pass the right flags. Zero custom security code needed.
 
 ## Common Pitfalls
 
 ### Pitfall 1: Attribute Group Numbering Conflicts
 **What goes wrong:** If the IR already uses `#0` for something else, adding hardening attributes can conflict.
-**Why it happens:** Current Nixe IR emitter does NOT emit any attribute groups.
+**Why it happens:** Current Tallow IR emitter does NOT emit any attribute groups.
 **How to avoid:** Use `#0` for the hardening attribute group. If future features need different attribute groups, use `#1`, `#2`, etc.
 **Warning signs:** LLVM parse errors mentioning "redefined attribute group."
 
@@ -141,8 +141,8 @@ cmd.args([&ll_str, "-o", &output_str, "-O2",
 **Warning signs:** `/CETCOMPAT` flag present but `IMAGE_DLL_CHARACTERISTICS_EX_CET_COMPAT` not set in final binary.
 
 ### Pitfall 5: Test Assertions Breaking
-**What goes wrong:** Existing codegen tests assert exact IR strings like `define void @nixe.main()` -- adding `#0` attribute ref changes these.
-**Why it happens:** Tests use `ir.contains("define void @nixe.main()")` which no longer matches `define void @nixe.main() #0`.
+**What goes wrong:** Existing codegen tests assert exact IR strings like `define void @tallow.main()` -- adding `#0` attribute ref changes these.
+**Why it happens:** Tests use `ir.contains("define void @tallow.main()")` which no longer matches `define void @tallow.main() #0`.
 **How to avoid:** Update test assertions to account for the `#0` suffix, or use more flexible matching.
 **Warning signs:** Many test failures after adding attributes.
 
@@ -150,29 +150,29 @@ cmd.args([&ll_str, "-o", &output_str, "-O2",
 
 ### Complete Hardened Module IR (Minimal)
 ```llvm
-; ModuleID = 'nixe'
-source_filename = "nixe"
+; ModuleID = 'tallow'
+source_filename = "tallow"
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-%struct.NixeResult = type { i64, i64, i64 }
+%struct.TallowResult = type { i64, i64, i64 }
 
 declare i32 @printf(ptr, ...)
 
-define void @nixe.main() #0 {
+define void @tallow.main() #0 {
 entry:
   ret void
 }
 
-define i32 @__nixe_entry() #0 {
+define i32 @__tallow_entry() #0 {
 entry:
-  call void @nixe.main()
+  call void @tallow.main()
   ret i32 0
 }
 
 define i32 @main(i32 %argc, ptr %argv) #0 {
 entry:
-  %ret = call i32 @__nixe_entry()
+  %ret = call i32 @__tallow_entry()
   ret i32 %ret
 }
 
@@ -219,10 +219,10 @@ ir.push_str("!2 = !{i32 7, !\"uwtable\", i32 2}\n");
 ### Updating Function Definitions (Pattern)
 ```rust
 // Before (current):
-ir.push_str("define void @nixe.main() {\n");
+ir.push_str("define void @tallow.main() {\n");
 
 // After (hardened):
-ir.push_str("define void @nixe.main() #0 {\n");
+ir.push_str("define void @tallow.main() #0 {\n");
 ```
 
 ### Verification Commands
@@ -264,16 +264,16 @@ The requirement says "LLVM CFI metadata (`!type` + `llvm.type.test`)." This is t
 **Type-based CFI (LLVM CFI):**
 - Requires `-flto` for the LowerTypeTests pass
 - Adds `!type` metadata to functions and `llvm.type.test` intrinsic calls at indirect call sites
-- Cannot work with Nixe's text IR emitter (single .ll file, no LTO pipeline)
+- Cannot work with Tallow's text IR emitter (single .ll file, no LTO pipeline)
 - Would require switching to the LLVM C API or inkwell
 
 **Intel CET IBT:**
 - Works via module flags in IR + clang flag
 - Inserts ENDBR64 at all valid indirect branch targets
 - Hardware-enforced on modern Intel CPUs (11th gen+), NOP on older CPUs
-- Compatible with Nixe's text IR → clang pipeline
+- Compatible with Tallow's text IR → clang pipeline
 
-**Recommendation:** Implement CET IBT (module flags + clang flag). Document that LLVM type-based CFI is deferred until Nixe gets an LTO pipeline. The CET IBT approach provides equivalent forward-edge protection on supported hardware.
+**Recommendation:** Implement CET IBT (module flags + clang flag). Document that LLVM type-based CFI is deferred until Tallow gets an LTO pipeline. The CET IBT approach provides equivalent forward-edge protection on supported hardware.
 
 ## HARDEN-02 Deep Dive: Shadow Stack
 
@@ -288,7 +288,7 @@ The requirement says "LLVM CFI metadata (`!type` + `llvm.type.test`)." This is t
 **ShadowCallStack sanitizer:**
 - Only aarch64 and RISC-V
 - x86_64 support removed in LLVM 9.0
-- NOT an option for Nixe's Windows x86_64 target
+- NOT an option for Tallow's Windows x86_64 target
 
 ## HARDEN-03 Deep Dive: Stack Canaries
 
@@ -309,7 +309,7 @@ The requirement says "LLVM CFI metadata (`!type` + `llvm.type.test`)." This is t
 - `.data` section: `IMAGE_SCN_MEM_READ | IMAGE_SCN_MEM_WRITE` (no EXECUTE)
 - No section has both WRITE and EXECUTE flags
 
-**Implementation:** Verification only. Add a test that compiles a Nixe program and checks the binary with `llvm-readobj`.
+**Implementation:** Verification only. Add a test that compiles a Tallow program and checks the binary with `llvm-readobj`.
 
 ## Scope of Changes in codegen.rs
 
@@ -332,7 +332,7 @@ The requirement says "LLVM CFI metadata (`!type` + `llvm.type.test`)." This is t
 
 2. **LLVM type-based CFI for future**
    - What we know: Requires LTO pipeline, not available with text IR emitter
-   - What's unclear: Whether Nixe will ever adopt an LTO pipeline
+   - What's unclear: Whether Tallow will ever adopt an LTO pipeline
    - Recommendation: Document as deferred. CET IBT provides equivalent forward-edge protection on supported hardware.
 
 3. **`/CETCOMPAT` with clang on Windows**
@@ -375,7 +375,7 @@ The requirement says "LLVM CFI metadata (`!type` + `llvm.type.test`)." This is t
 ### Primary (HIGH confidence)
 - LLVM 18.1.8 on this machine -- generated IR with `-fcf-protection=full` and `-fstack-protector-strong` to verify exact syntax
 - `llvm-readobj` on this machine -- verified PE headers and section flags for W^X
-- Nixe codegen source (`src/codegen.rs`) -- verified 6 `define` emission points and clang invocation
+- Tallow codegen source (`src/codegen.rs`) -- verified 6 `define` emission points and clang invocation
 
 ### Secondary (MEDIUM confidence)
 - [Clang ShadowCallStack docs](https://clang.llvm.org/docs/ShadowCallStack.html) -- confirmed x86_64 removal in LLVM 9.0, aarch64/RISC-V only
