@@ -105,15 +105,48 @@ pub fn parse_resolution(s: &str) -> (u32, u32) {
 // Encoding: Strategy A — ffmpeg
 // ---------------------------------------------------------------------------
 
-/// Check whether `ffmpeg` is available on PATH.
+/// Return the name or absolute path of a working `ffmpeg` binary, or `None`.
+///
+/// Checks PATH first (via `"ffmpeg"`), then falls back to well-known install
+/// locations used by `nixe ffmpeg install` on each platform.
+pub fn find_ffmpeg() -> Option<&'static str> {
+    #[cfg(target_os = "windows")]
+    const CANDIDATES: &[&str] = &[
+        "ffmpeg",
+        r"C:\ProgramData\chocolatey\bin\ffmpeg.exe",
+        r"C:\Program Files\ffmpeg\bin\ffmpeg.exe",
+    ];
+    #[cfg(target_os = "macos")]
+    const CANDIDATES: &[&str] = &[
+        "ffmpeg",
+        "/usr/local/bin/ffmpeg",
+        "/opt/homebrew/bin/ffmpeg",
+    ];
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    const CANDIDATES: &[&str] = &[
+        "ffmpeg",
+        "/usr/bin/ffmpeg",
+        "/usr/local/bin/ffmpeg",
+    ];
+
+    for &candidate in CANDIDATES {
+        let ok = Command::new(candidate)
+            .arg("-version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if ok {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// Check whether `ffmpeg` is available (PATH or known install locations).
 pub fn ffmpeg_available() -> bool {
-    Command::new("ffmpeg")
-        .arg("-version")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
+    find_ffmpeg().is_some()
 }
 
 /// Write `frames` as individual JPEG files to `frame_dir`, then invoke ffmpeg
@@ -148,7 +181,10 @@ pub fn encode_with_ffmpeg(
         "libx264"
     };
 
-    let status = Command::new("ffmpeg")
+    let ffmpeg_bin = find_ffmpeg()
+        .ok_or_else(|| "ffmpeg not found; run `nixe ffmpeg install`".to_string())?;
+
+    let status = Command::new(ffmpeg_bin)
         .args([
             "-y", // overwrite without asking
             "-framerate",

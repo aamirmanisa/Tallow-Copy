@@ -741,6 +741,11 @@ enum Command {
         #[command(subcommand)]
         action: WorkspaceAction,
     },
+    /// Manage ffmpeg installation
+    Ffmpeg {
+        #[command(subcommand)]
+        action: FfmpegAction,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -788,6 +793,18 @@ enum BrowserAction {
 }
 
 #[derive(Subcommand, Debug)]
+enum FfmpegAction {
+    /// Download and install ffmpeg
+    Install,
+    /// Show ffmpeg installation path
+    Path,
+    /// Show ffmpeg version
+    Version,
+    /// Remove ffmpeg installation
+    Remove,
+}
+
+#[derive(Subcommand, Debug)]
 enum ConfigAction {
     /// Get a config value
     Get {
@@ -817,6 +834,196 @@ enum CacheAction {
     Clean,
     /// Verify BLAKE3 integrity of all cached packages
     Verify,
+}
+
+// ── ffmpeg management helpers ───────────────────────────────────────────────
+
+/// Return the path string of a working `ffmpeg` binary, or `None` if not found.
+fn which_ffmpeg() -> Option<String> {
+    // Static candidates augment the PATH search.
+    #[cfg(target_os = "windows")]
+    let candidates: &[&str] = &[
+        "ffmpeg",
+        "ffmpeg.exe",
+        r"C:\ProgramData\chocolatey\bin\ffmpeg.exe",
+        r"C:\Program Files\ffmpeg\bin\ffmpeg.exe",
+    ];
+    #[cfg(target_os = "macos")]
+    let candidates: &[&str] = &[
+        "ffmpeg",
+        "/usr/local/bin/ffmpeg",
+        "/opt/homebrew/bin/ffmpeg",
+    ];
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let candidates: &[&str] = &[
+        "ffmpeg",
+        "/usr/bin/ffmpeg",
+        "/usr/local/bin/ffmpeg",
+    ];
+
+    for &candidate in candidates {
+        let ok = std::process::Command::new(candidate)
+            .arg("-version")
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if ok {
+            return Some(candidate.to_string());
+        }
+    }
+    None
+}
+
+/// `nixe ffmpeg install` — detect existing install, then try OS package
+/// managers in order, and fall back to manual instructions.
+fn ffmpeg_install() {
+    // 1. Already installed?
+    if let Some(path) = which_ffmpeg() {
+        let version_out = std::process::Command::new(&path)
+            .arg("-version")
+            .output()
+            .ok()
+            .and_then(|o| String::from_utf8(o.stdout).ok())
+            .unwrap_or_default();
+        let first_line = version_out.lines().next().unwrap_or("unknown");
+        println!("ffmpeg is already installed: {}", first_line);
+        println!("Path: {}", path);
+        return;
+    }
+
+    // 2. Attempt OS package manager.
+    #[cfg(target_os = "windows")]
+    {
+        println!("Installing ffmpeg for Windows...");
+        // Try winget.
+        let winget_ok = std::process::Command::new("winget")
+            .args(["install", "Gyan.FFmpeg",
+                   "--accept-package-agreements",
+                   "--accept-source-agreements"])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if winget_ok {
+            println!("ffmpeg installed via winget.");
+            println!("Restart your terminal, then run: nixe ffmpeg version");
+            return;
+        }
+        // Try Chocolatey.
+        let choco_ok = std::process::Command::new("choco")
+            .args(["install", "ffmpeg", "-y"])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if choco_ok {
+            println!("ffmpeg installed via chocolatey.");
+            return;
+        }
+        // Fallback instructions.
+        println!("Auto-install failed. Install manually:");
+        println!("  Option 1: winget install Gyan.FFmpeg");
+        println!("  Option 2: choco install ffmpeg");
+        println!("  Option 3: Download from https://www.gyan.dev/ffmpeg/builds/");
+        println!("            Extract ffmpeg.exe to a folder in your PATH");
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        println!("Installing ffmpeg for macOS...");
+        let brew_ok = std::process::Command::new("brew")
+            .args(["install", "ffmpeg"])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if brew_ok {
+            println!("ffmpeg installed via Homebrew.");
+            return;
+        }
+        println!("Auto-install failed. Install manually:");
+        println!("  brew install ffmpeg");
+    }
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        println!("Installing ffmpeg for Linux...");
+        // Try apt.
+        let apt_ok = std::process::Command::new("sudo")
+            .args(["apt", "install", "-y", "ffmpeg"])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if apt_ok {
+            println!("ffmpeg installed via apt.");
+            return;
+        }
+        // Try dnf.
+        let dnf_ok = std::process::Command::new("sudo")
+            .args(["dnf", "install", "-y", "ffmpeg"])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if dnf_ok {
+            println!("ffmpeg installed via dnf.");
+            return;
+        }
+        // Try pacman.
+        let pacman_ok = std::process::Command::new("sudo")
+            .args(["pacman", "-S", "--noconfirm", "ffmpeg"])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if pacman_ok {
+            println!("ffmpeg installed via pacman.");
+            return;
+        }
+        println!("Auto-install failed. Install manually:");
+        println!("  Ubuntu/Debian: sudo apt install ffmpeg");
+        println!("  Fedora/RHEL:   sudo dnf install ffmpeg");
+        println!("  Arch:          sudo pacman -S ffmpeg");
+    }
+}
+
+/// `nixe ffmpeg path` — print the resolved path or exit with an error.
+fn ffmpeg_path() {
+    match which_ffmpeg() {
+        Some(path) => println!("{}", path),
+        None => {
+            eprintln!("ffmpeg not found. Run: nixe ffmpeg install");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// `nixe ffmpeg version` — print the first three lines of `ffmpeg -version`.
+fn ffmpeg_version() {
+    match std::process::Command::new("ffmpeg").arg("-version").output() {
+        Ok(out) if out.status.success() => {
+            let text = String::from_utf8_lossy(&out.stdout);
+            for line in text.lines().take(3) {
+                println!("{}", line);
+            }
+        }
+        _ => {
+            eprintln!("ffmpeg not found. Run: nixe ffmpeg install");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// `nixe ffmpeg remove` — print platform-specific uninstall instructions.
+fn ffmpeg_remove() {
+    println!("To remove ffmpeg:");
+    #[cfg(target_os = "windows")]
+    println!("  winget uninstall Gyan.FFmpeg   (or: choco uninstall ffmpeg)");
+    #[cfg(target_os = "macos")]
+    println!("  brew uninstall ffmpeg");
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    {
+        println!("  Ubuntu/Debian: sudo apt remove ffmpeg");
+        println!("  Fedora/RHEL:   sudo dnf remove ffmpeg");
+        println!("  Arch:          sudo pacman -R ffmpeg");
+    }
 }
 
 fn main() {
@@ -3190,6 +3397,15 @@ fn real_main() -> anyhow::Result<()> {
                         }
                     }
                 }
+            }
+            return Ok(());
+        }
+        Command::Ffmpeg { ref action } => {
+            match action {
+                FfmpegAction::Install => ffmpeg_install(),
+                FfmpegAction::Path    => ffmpeg_path(),
+                FfmpegAction::Version => ffmpeg_version(),
+                FfmpegAction::Remove  => ffmpeg_remove(),
             }
             return Ok(());
         }
