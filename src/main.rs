@@ -498,6 +498,9 @@ enum Command {
         /// Verify copies with BLAKE3 hash after write
         #[arg(long)]
         verify: bool,
+        /// Use VSS (Volume Shadow Copy) fallback for locked files (Windows only, default: auto)
+        #[arg(long)]
+        vss: bool,
     },
     /// Encrypt an entire directory with AES-256-GCM + Argon2id
     EncryptDir {
@@ -1658,7 +1661,7 @@ fn real_main() -> anyhow::Result<()> {
                     };
                     if needs_copy {
                         if let Some(p) = df.parent() { let _ = std::fs::create_dir_all(p); }
-                        match std::fs::copy(&sf, &df) {
+                        match tallow::stdlib::transfer::copy_file_with_fallback(&sf, &df) {
                             Ok(n) => { at_copied.fetch_add(1, Ordering::Relaxed); at_bytes.fetch_add(n, Ordering::Relaxed); }
                             Err(e) => { if at_copied.load(Ordering::Relaxed) < 5 { eprintln!("  WARN: {}: {}", fi.rel.display(), e); } }
                         }
@@ -1710,7 +1713,7 @@ fn real_main() -> anyhow::Result<()> {
             max_age, min_size, max_size,
             copy_acls, symlinks, ref save_job, ref load_job,
             ref run_hours, preserve_permissions, preserve_owner,
-            follow_symlinks, bytes: show_bytes, quiet, verify,
+            follow_symlinks, bytes: show_bytes, quiet, verify, vss: _vss,
         } => {
             use rayon::prelude::*;
             use std::sync::atomic::{AtomicUsize, AtomicU64, Ordering};
@@ -2222,7 +2225,7 @@ fn real_main() -> anyhow::Result<()> {
                             at_bytes.fetch_add(fi.size, Ordering::Relaxed);
                         } else {
                             // Retry loop with exponential backoff
-                            let mut last_err: Option<std::io::Error> = None;
+                            let mut last_err: Option<String> = None;
                             let mut succeeded = false;
                             for attempt in 0..=retries {
                                 if attempt > 0 {
@@ -2233,7 +2236,7 @@ fn real_main() -> anyhow::Result<()> {
                                 if let Some(p) = df.parent() {
                                     let _ = std::fs::create_dir_all(p);
                                 }
-                                match std::fs::copy(&sf, &df) {
+                                match tallow::stdlib::transfer::copy_file_with_fallback(&sf, &df) {
                                     Ok(n) => {
                                         // ── BLAKE3 verify ──
                                         if verify {
@@ -2243,7 +2246,7 @@ fn real_main() -> anyhow::Result<()> {
                                                 if blake3::hash(&s) != blake3::hash(&d) {
                                                     at_verify_retries.fetch_add(1, Ordering::Relaxed);
                                                     // Verification failed — retry copy once more
-                                                    let _ = std::fs::copy(&sf, &df);
+                                                    let _ = tallow::stdlib::transfer::copy_file_with_fallback(&sf, &df);
                                                 }
                                             }
                                         }

@@ -1,5 +1,8 @@
 @echo off
-robocopy "E:\Tallow" "\\192.168.4.3\docker\tallow" /MIR /NP
+REM Tallow NAS Sync -- edit SOURCE and TARGET below
+set SOURCE=E:\MyProject
+set TARGET=\\NAS_HOSTNAME\share\backup
+tallow delta-sync "%SOURCE%" "%TARGET%" --mirror -j 16 --exclude-dir .git
 echo.
 echo EXIT CODE: %ERRORLEVEL%
 pause

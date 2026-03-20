@@ -524,7 +524,8 @@ fn fast_copy(args: &[Value]) -> StdlibResult {
     let src = match get_string_arg(args, 0) { Some(s) => s, None => return Err("transfer.fast_copy: requires src".into()) };
     let dst = match get_string_arg(args, 1) { Some(s) => s, None => return Err("transfer.fast_copy: requires dst".into()) };
     let start = Instant::now();
-    let bc = std::fs::copy(&src, &dst).map_err(|e| format!("transfer.fast_copy: {}", e))?;
+    let bc = copy_file_with_fallback(Path::new(&src), Path::new(&dst))
+        .map_err(|e| format!("transfer.fast_copy: {}", e))?;
     let ms = start.elapsed().as_millis() as i128;
     let tp = if ms > 0 { (bc as f64 / 1_048_576.0) / (ms as f64 / 1000.0) } else { 0.0 };
     Ok(Value::Struct { name: "CopyStats".to_string(), fields: vec![
@@ -554,9 +555,125 @@ fn copy_dir_recursive(src: &Path, dst: &Path, fc: &mut i128, dc: &mut i128, bc: 
         let se = entry.path(); let de = dst.join(entry.file_name());
         let md = entry.metadata().map_err(|e| format!("transfer.fast_copy_dir: metadata: {}", e))?;
         if md.is_dir() { copy_dir_recursive(&se, &de, fc, dc, bc)?; }
-        else if md.is_file() { let c = std::fs::copy(&se, &de).map_err(|e| format!("transfer.fast_copy_dir: copy: {}", e))?; *fc += 1; *bc += c as i128; }
+        else if md.is_file() {
+            let c = copy_file_with_fallback(&se, &de)
+                .map_err(|e| format!("transfer.fast_copy_dir: copy: {}", e))?;
+            *fc += 1; *bc += c as i128;
+        }
     }
     Ok(())
+}
+
+/// Copy a file using normal `std::fs::copy`. On Windows, if the file is locked (sharing
+/// violation / lock violation), transparently falls back to opening with maximum share flags
+/// and, if that also fails, to a PowerShell VSS shadow-copy as the last resort.
+///
+/// On non-Windows platforms the function returns an `Err` for locked files (Unix does not
+/// lock files the same way and has no VSS equivalent).
+pub fn copy_file_with_fallback(src: &Path, dst: &Path) -> Result<u64, String> {
+    match std::fs::copy(src, dst) {
+        Ok(n) => Ok(n),
+        Err(e) if is_sharing_violation(&e) => {
+            #[cfg(windows)]
+            {
+                copy_via_vss(src, dst)
+            }
+            #[cfg(not(windows))]
+            {
+                Err(format!("file is locked: {}: {}", src.display(), e))
+            }
+        }
+        Err(e) => Err(format!("copy failed: {}: {}", src.display(), e)),
+    }
+}
+
+/// Returns `true` when the OS error is a Windows sharing/lock violation (error 32 or 33).
+fn is_sharing_violation(e: &std::io::Error) -> bool {
+    // ERROR_SHARING_VIOLATION = 32, ERROR_LOCK_VIOLATION = 33
+    matches!(e.raw_os_error(), Some(32) | Some(33))
+}
+
+/// Windows: copy a locked file by first trying to open it with full share flags so that
+/// other processes holding non-exclusive handles cannot block us. Falls back to a
+/// PowerShell VSS shadow copy if even that fails.
+#[cfg(windows)]
+fn copy_via_vss(src: &Path, dst: &Path) -> Result<u64, String> {
+    use std::os::windows::fs::OpenOptionsExt as _;
+
+    // FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE = 0x01 | 0x02 | 0x04
+    const SHARE_ALL: u32 = 0x00000001 | 0x00000002 | 0x00000004;
+
+    match std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(SHARE_ALL)
+        .open(src)
+    {
+        Ok(mut reader) => {
+            if let Some(parent) = dst.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let mut writer = std::fs::File::create(dst)
+                .map_err(|e| format!("VSS: cannot create destination {}: {}", dst.display(), e))?;
+            let bytes = std::io::copy(&mut reader, &mut writer)
+                .map_err(|e| format!("VSS: copy failed: {}", e))?;
+            Ok(bytes)
+        }
+        Err(_) => copy_via_vss_subprocess(src, dst),
+    }
+}
+
+/// Windows last-resort: create a VSS shadow copy via PowerShell/WMI, read the file from
+/// the shadow device, then delete the shadow. Handles SQL Server `.mdf`, Exchange `.edb`,
+/// and other files held with exclusive locks by services.
+#[cfg(windows)]
+fn copy_via_vss_subprocess(src: &Path, dst: &Path) -> Result<u64, String> {
+    let src_str = src.to_string_lossy();
+    let drive = src_str
+        .chars()
+        .next()
+        .ok_or_else(|| format!("VSS: cannot determine drive letter from {}", src.display()))?;
+
+    // Strip "X:\" prefix so we can append the relative path to the shadow device path.
+    let drive_prefix = format!("{}:\\", drive);
+    let rel_path = src_str
+        .strip_prefix(&drive_prefix)
+        .unwrap_or(&src_str)
+        .replace('/', "\\");
+
+    let dst_str = dst.display().to_string();
+
+    let ps_script = format!(
+        r#"
+$ErrorActionPreference = 'Stop'
+$shadow = (Get-WmiObject -List Win32_ShadowCopy).Create('{drive}:\', 'ClientAccessible')
+$shadowId = $shadow.ShadowID
+$shadowObj = Get-WmiObject Win32_ShadowCopy | Where-Object {{ $_.ID -eq $shadowId }}
+$shadowDevice = $shadowObj.DeviceObject + '\'
+$sourcePath = $shadowDevice + '{rel}'
+Copy-Item $sourcePath '{dst}' -Force
+$shadowObj.Delete()
+"#,
+        drive = drive,
+        rel = rel_path,
+        dst = dst_str,
+    );
+
+    let output = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &ps_script])
+        .output()
+        .map_err(|e| format!("VSS: PowerShell launch failed: {}", e))?;
+
+    if output.status.success() {
+        let size = std::fs::metadata(dst).map(|m| m.len()).unwrap_or(0);
+        Ok(size)
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        Err(format!(
+            "VSS shadow copy failed for {}: {}",
+            src.display(),
+            stderr.trim()
+        ))
+    }
 }
 
 fn compress_data(args: &[Value]) -> StdlibResult {
