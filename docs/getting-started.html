@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Nixe Getting Started Guide</title>
+<title>Tallow Getting Started Guide</title>
 <style>
 @page { size: A4; margin: 20mm; }
 @media print { body { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
@@ -96,7 +96,7 @@ li::marker { color: #60a5fa; }
 
 <!-- COVER PAGE -->
 <div class="cover">
-<h1>NIXE</h1>
+<h1>TALLOW</h1>
 <div class="subtitle">Getting Started Guide</div>
 <div class="version">v0.4.0 &mdash; March 2026</div>
 <p><strong>Privacy-first systems language</strong></p>
@@ -107,7 +107,7 @@ li::marker { color: #60a5fa; }
 <div class="toc">
 <h3>Table of Contents</h3>
 <ol>
-<li><a href="#intro">What is Nixe?</a></li>
+<li><a href="#intro">What is Tallow?</a></li>
 <li><a href="#install">Installation</a></li>
 <li><a href="#hello">Your First Program</a></li>
 <li><a href="#types">Variables and Types</a></li>
@@ -124,12 +124,12 @@ li::marker { color: #60a5fa; }
 
 <div class="divider"></div>
 
-<!-- SECTION 1: WHAT IS NIXE? -->
-<h2 id="intro">1. What is Nixe?</h2>
+<!-- SECTION 1: WHAT IS TALLOW? -->
+<h2 id="intro">1. What is Tallow?</h2>
 
-<p>Nixe is a privacy-first systems programming language designed to eliminate the most dangerous data handling errors at compile time, not runtime. While Rust prevents memory errors, Nixe prevents <em>legal</em> errors.</p>
+<p>Tallow is a privacy-first systems programming language designed to eliminate the most dangerous data handling errors at compile time, not runtime. While Rust prevents memory errors, Tallow prevents <em>legal</em> errors.</p>
 
-<p>Every program you write in Nixe is:</p>
+<p>Every program you write in Tallow is:</p>
 
 <div class="feature-grid">
 <div class="feature-item">
@@ -150,7 +150,7 @@ li::marker { color: #60a5fa; }
 </div>
 </div>
 
-<p>Nixe compiles to standalone executables. No runtime, no interpreter, no dependencies. Copy your binary anywhere and it just works.</p>
+<p>Tallow compiles to standalone executables. No runtime, no interpreter, no dependencies. Copy your binary anywhere and it just works.</p>
 
 <div class="divider"></div>
 
@@ -158,44 +158,44 @@ li::marker { color: #60a5fa; }
 <h2 id="install">2. Installation</h2>
 
 <h3>On Windows (PowerShell)</h3>
-<pre><code><span class="kw">iwr</span> https://github.com/nixe-lang/nixe/releases/download/v0.4.0/nixe-0.4.0-win64.zip -OutFile nixe.zip
-<span class="kw">Expand-Archive</span> nixe.zip -DestinationPath <span class="str">$env:ProgramFiles\Nixe</span>
-$env:PATH += <span class="str">";$env:ProgramFiles\Nixe"</span></code></pre>
+<pre><code><span class="kw">iwr</span> https://github.com/tallow-lang/tallow/releases/download/v0.4.0/tallow-0.4.0-win64.zip -OutFile tallow.zip
+<span class="kw">Expand-Archive</span> tallow.zip -DestinationPath <span class="str">$env:ProgramFiles\Tallow</span>
+$env:PATH += <span class="str">";$env:ProgramFiles\Tallow"</span></code></pre>
 
 <h3>On Linux / macOS (Bash)</h3>
-<pre><code><span class="cmd">curl</span> -L https://github.com/nixe-lang/nixe/releases/download/v0.4.0/nixe-0.4.0-linux-x64.tar.gz | tar xz
-<span class="cmd">sudo mv</span> nixe /usr/local/bin/</code></pre>
+<pre><code><span class="cmd">curl</span> -L https://github.com/tallow-lang/tallow/releases/download/v0.4.0/tallow-0.4.0-linux-x64.tar.gz | tar xz
+<span class="cmd">sudo mv</span> tallow /usr/local/bin/</code></pre>
 
 <h3>Verify Installation</h3>
-<pre><code><span class="cmd">nixe</span> version</code></pre>
+<pre><code><span class="cmd">tallow</span> version</code></pre>
 
-<p>Should output: <code>Nixe v0.4.0 — March 2026</code></p>
+<p>Should output: <code>Tallow v0.4.0 — March 2026</code></p>
 
 <div class="divider"></div>
 
 <!-- SECTION 3: YOUR FIRST PROGRAM -->
 <h2 id="hello">3. Your First Program</h2>
 
-<h3>Create a file: hello.nx</h3>
+<h3>Create a file: hello.tl</h3>
 <pre><code><span class="kw">fn</span> main() {
-    <span class="kw">print</span>(<span class="str">"Hello, Nixe!"</span>)
+    <span class="kw">print</span>(<span class="str">"Hello, Tallow!"</span>)
 }</code></pre>
 
 <h3>Run it immediately</h3>
-<pre><code><span class="cmd">nixe run</span> hello.nx</code></pre>
+<pre><code><span class="cmd">tallow run</span> hello.tl</code></pre>
 
 <p>Output:</p>
-<pre><code>Hello, Nixe!</code></pre>
+<pre><code>Hello, Tallow!</code></pre>
 
 <h3>Or build it to an executable</h3>
-<pre><code><span class="cmd">nixe build</span> hello.nx</code></pre>
+<pre><code><span class="cmd">tallow build</span> hello.tl</code></pre>
 
 <p>This creates <code>hello.exe</code> (Windows) or <code>hello</code> (Linux/macOS). The binary is self-contained and requires no runtime.</p>
 
 <div class="card highlight">
 <h4>Key insight</h4>
-<p><code>nixe run</code> = compile and execute immediately. Good for learning.</p>
-<p><code>nixe build</code> = compile to reusable binary. Use for distribution.</p>
+<p><code>tallow run</code> = compile and execute immediately. Good for learning.</p>
+<p><code>tallow build</code> = compile to reusable binary. Use for distribution.</p>
 </div>
 
 <div class="divider"></div>
@@ -365,7 +365,7 @@ count = count + <span class="str">1</span>
 <!-- SECTION 7: ERROR HANDLING -->
 <h2 id="errors">7. Error Handling</h2>
 
-<p>Nixe has no exceptions. Errors are values using the <code>Result&lt;T&gt;</code> type.</p>
+<p>Tallow has no exceptions. Errors are values using the <code>Result&lt;T&gt;</code> type.</p>
 
 <h3>Result Type</h3>
 <pre><code><span class="type-kw">Result&lt;T&gt;</span> = Ok(T) <span class="kw">or</span> Err(String)</code></pre>
@@ -397,7 +397,7 @@ count = count + <span class="str">1</span>
 <!-- SECTION 8: BROWSER AUTOMATION -->
 <h2 id="browser">8. Browser Automation Example</h2>
 
-<p><span class="tag beginner">Beginner</span> Nixe's built-in Browser API makes web automation simple and legal.</p>
+<p><span class="tag beginner">Beginner</span> Tallow's built-in Browser API makes web automation simple and legal.</p>
 
 <h3>A Complete Web Scraper</h3>
 <pre><code><span class="kw">@legal</span>(
@@ -445,7 +445,7 @@ count = count + <span class="str">1</span>
 
 <h3>What are Private and Secret Types?</h3>
 
-<p>Nixe enforces privacy through the type system. Some data is more sensitive than others:</p>
+<p>Tallow enforces privacy through the type system. Some data is more sensitive than others:</p>
 
 <div class="feature-grid">
 <div class="feature-item">
@@ -532,7 +532,7 @@ count = count + <span class="str">1</span>
 
 <div class="card success">
 <h4>Automatic compliance audits</h4>
-<p>When you compile, Nixe generates audit logs for every <code>@legal</code>-annotated function. These are court-ready proofs of compliance.</p>
+<p>When you compile, Tallow generates audit logs for every <code>@legal</code>-annotated function. These are court-ready proofs of compliance.</p>
 </div>
 
 <div class="divider"></div>
@@ -620,57 +620,57 @@ count = count + <span class="str">1</span>
 
 <div class="step">
 <span class="step-num">1</span>
-<strong>Write your code</strong> in a <code>.nx</code> file
+<strong>Write your code</strong> in a <code>.tl</code> file
 </div>
 
 <div class="step">
 <span class="step-num">2</span>
-<strong>Test immediately</strong> with <code>nixe run</code>
+<strong>Test immediately</strong> with <code>tallow run</code>
 </div>
 
 <div class="step">
 <span class="step-num">3</span>
-<strong>Check for errors</strong> with <code>nixe check</code> (type-check only, no compilation)
+<strong>Check for errors</strong> with <code>tallow check</code> (type-check only, no compilation)
 </div>
 
 <div class="step">
 <span class="step-num">4</span>
-<strong>Format code</strong> with <code>nixe fmt</code> (opinionated style)
+<strong>Format code</strong> with <code>tallow fmt</code> (opinionated style)
 </div>
 
 <div class="step">
 <span class="step-num">5</span>
-<strong>Build for release</strong> with <code>nixe build --release</code>
+<strong>Build for release</strong> with <code>tallow build --release</code>
 </div>
 
 <h3>Build Targets</h3>
 
 <pre><code><span class="comment">// Linux 64-bit (default)</span>
-<span class="cmd">nixe build</span> --target x86_64-linux
+<span class="cmd">tallow build</span> --target x86_64-linux
 
 <span class="comment">// Windows 64-bit</span>
-<span class="cmd">nixe build</span> --target x86_64-windows
+<span class="cmd">tallow build</span> --target x86_64-windows
 
 <span class="comment">// macOS ARM64 (Apple Silicon)</span>
-<span class="cmd">nixe build</span> --target aarch64-macos
+<span class="cmd">tallow build</span> --target aarch64-macos
 
 <span class="comment">// WebAssembly</span>
-<span class="cmd">nixe build</span> --target wasm
+<span class="cmd">tallow build</span> --target wasm
 
 <span class="comment">// Release build (optimized, stripped)</span>
-<span class="cmd">nixe build</span> --release</code></pre>
+<span class="cmd">tallow build</span> --release</code></pre>
 
 <h3>Project Structure</h3>
 
 <pre><code>my-project/
-├── nixe.toml              <span class="comment">// Project manifest</span>
+├── tallow.toml              <span class="comment">// Project manifest</span>
 ├── src/
-│   └── main.nx            <span class="comment">// Entry point</span>
+│   └── main.tl            <span class="comment">// Entry point</span>
 ├── examples/
-│   └── demo.nx
+│   └── demo.tl
 ├── tests/
-│   └── main_test.nx
-└── nixe.lock              <span class="comment">// Locked dependencies</span></code></pre>
+│   └── main_test.tl
+└── tallow.lock              <span class="comment">// Locked dependencies</span></code></pre>
 
 <div class="divider"></div>
 
@@ -680,100 +680,100 @@ count = count + <span class="str">1</span>
 <h3>Project Management</h3>
 
 <div class="cmd-ref">
-<span class="cmd">nixe new</span> <span class="desc">Create a new project</span><br>
-<code>nixe new my-project</code>
+<span class="cmd">tallow new</span> <span class="desc">Create a new project</span><br>
+<code>tallow new my-project</code>
 </div>
 
 <div class="cmd-ref">
-<span class="cmd">nixe init</span> <span class="desc">Initialize Nixe in current directory</span><br>
-<code>nixe init</code>
+<span class="cmd">tallow init</span> <span class="desc">Initialize Tallow in current directory</span><br>
+<code>tallow init</code>
 </div>
 
 <h3>Building & Running</h3>
 
 <div class="cmd-ref">
-<span class="cmd">nixe run</span> <span class="desc">Build and execute (development)</span><br>
-<code>nixe run myfile.nx</code>
+<span class="cmd">tallow run</span> <span class="desc">Build and execute (development)</span><br>
+<code>tallow run myfile.tl</code>
 </div>
 
 <div class="cmd-ref">
-<span class="cmd">nixe build</span> <span class="desc">Compile to executable</span><br>
-<code>nixe build --release</code>
+<span class="cmd">tallow build</span> <span class="desc">Compile to executable</span><br>
+<code>tallow build --release</code>
 </div>
 
 <div class="cmd-ref">
-<span class="cmd">nixe check</span> <span class="desc">Type-check without compiling</span><br>
-<code>nixe check</code>
+<span class="cmd">tallow check</span> <span class="desc">Type-check without compiling</span><br>
+<code>tallow check</code>
 </div>
 
 <h3>Code Quality</h3>
 
 <div class="cmd-ref">
-<span class="cmd">nixe fmt</span> <span class="desc">Format code (opinionated)</span><br>
-<code>nixe fmt src/</code>
+<span class="cmd">tallow fmt</span> <span class="desc">Format code (opinionated)</span><br>
+<code>tallow fmt src/</code>
 </div>
 
 <div class="cmd-ref">
-<span class="cmd">nixe lint</span> <span class="desc">Static analysis and warnings</span><br>
-<code>nixe lint</code>
+<span class="cmd">tallow lint</span> <span class="desc">Static analysis and warnings</span><br>
+<code>tallow lint</code>
 </div>
 
 <div class="cmd-ref">
-<span class="cmd">nixe test</span> <span class="desc">Run all tests</span><br>
-<code>nixe test --filter "http"</code>
+<span class="cmd">tallow test</span> <span class="desc">Run all tests</span><br>
+<code>tallow test --filter "http"</code>
 </div>
 
 <h3>Compliance & Audit</h3>
 
 <div class="cmd-ref">
-<span class="cmd">nixe audit</span> <span class="desc">Generate compliance audit report</span><br>
-<code>nixe audit --jurisdiction eu</code>
+<span class="cmd">tallow audit</span> <span class="desc">Generate compliance audit report</span><br>
+<code>tallow audit --jurisdiction eu</code>
 </div>
 
 <h3>Dependencies</h3>
 
 <div class="cmd-ref">
-<span class="cmd">nixe add</span> <span class="desc">Add a dependency</span><br>
-<code>nixe add nixe-html@0.3</code>
+<span class="cmd">tallow add</span> <span class="desc">Add a dependency</span><br>
+<code>tallow add tallow-html@0.3</code>
 </div>
 
 <div class="cmd-ref">
-<span class="cmd">nixe remove</span> <span class="desc">Remove a dependency</span><br>
-<code>nixe remove nixe-html</code>
+<span class="cmd">tallow remove</span> <span class="desc">Remove a dependency</span><br>
+<code>tallow remove tallow-html</code>
 </div>
 
 <div class="cmd-ref">
-<span class="cmd">nixe update</span> <span class="desc">Update all dependencies</span><br>
-<code>nixe update</code>
+<span class="cmd">tallow update</span> <span class="desc">Update all dependencies</span><br>
+<code>tallow update</code>
 </div>
 
 <h3>Documentation</h3>
 
 <div class="cmd-ref">
-<span class="cmd">nixe doc</span> <span class="desc">Generate documentation from comments</span><br>
-<code>nixe doc</code>
+<span class="cmd">tallow doc</span> <span class="desc">Generate documentation from comments</span><br>
+<code>tallow doc</code>
 </div>
 
 <div class="cmd-ref">
-<span class="cmd">nixe help</span> <span class="desc">Show help for any command</span><br>
-<code>nixe help build</code>
+<span class="cmd">tallow help</span> <span class="desc">Show help for any command</span><br>
+<code>tallow help build</code>
 </div>
 
 <h3>Tools</h3>
 
 <div class="cmd-ref">
-<span class="cmd">nixe repl</span> <span class="desc">Interactive read-eval-print loop</span><br>
-<code>nixe repl</code>
+<span class="cmd">tallow repl</span> <span class="desc">Interactive read-eval-print loop</span><br>
+<code>tallow repl</code>
 </div>
 
 <div class="cmd-ref">
-<span class="cmd">nixe lsp</span> <span class="desc">Start LSP server for editor integration</span><br>
-<code>nixe lsp</code>
+<span class="cmd">tallow lsp</span> <span class="desc">Start LSP server for editor integration</span><br>
+<code>tallow lsp</code>
 </div>
 
 <div class="cmd-ref">
-<span class="cmd">nixe version</span> <span class="desc">Show compiler version</span><br>
-<code>nixe version</code>
+<span class="cmd">tallow version</span> <span class="desc">Show compiler version</span><br>
+<code>tallow version</code>
 </div>
 
 <div class="divider"></div>
@@ -782,7 +782,7 @@ count = count + <span class="str">1</span>
 <h2>Next Steps</h2>
 
 <div class="card highlight">
-<h4>You now know Nixe</h4>
+<h4>You now know Tallow</h4>
 <p>You can write real programs. Try these challenges:</p>
 <ul>
 <li>Build a web scraper with browser automation</li>
@@ -796,10 +796,10 @@ count = count + <span class="str">1</span>
 
 <ul>
 <li><strong>Full Language Spec:</strong> Read <code>CLAUDE.md</code> in the repo for complete syntax and architecture</li>
-<li><strong>Transfer & Browser Guide:</strong> See <code>nixe-transfer-browser-guide.html</code> for advanced features</li>
+<li><strong>Transfer & Browser Guide:</strong> See <code>tallow-transfer-browser-guide.html</code> for advanced features</li>
 <li><strong>Example Programs:</strong> Explore <code>examples/</code> folder for real-world code</li>
 <li><strong>Standard Library:</strong> View <code>stdlib/</code> for all available modules</li>
-<li><strong>Community:</strong> Join GitHub discussions at nixe-lang/nixe</li>
+<li><strong>Community:</strong> Join GitHub discussions at tallow-lang/tallow</li>
 </ul>
 
 <h3>Key Resources</h3>
@@ -814,11 +814,11 @@ count = count + <span class="str">1</span>
 <td>Complete language specification (types, syntax, features)</td>
 </tr>
 <tr>
-<td><code>nixe-transfer-browser-guide.html</code></td>
+<td><code>tallow-transfer-browser-guide.html</code></td>
 <td>Deep dive into file transfer, browser, and cryptography</td>
 </tr>
 <tr>
-<td><code>examples/*.nx</code></td>
+<td><code>examples/*.tl</code></td>
 <td>Real working programs demonstrating language features</td>
 </tr>
 <tr>
@@ -826,7 +826,7 @@ count = count + <span class="str">1</span>
 <td>API stubs for all standard library modules</td>
 </tr>
 <tr>
-<td>nixe-lang.org</td>
+<td>tallow-lang.org</td>
 <td>Official website with tutorials and documentation</td>
 </tr>
 </table>
@@ -835,7 +835,7 @@ count = count + <span class="str">1</span>
 
 <!-- FOOTER -->
 <div style="text-align: center; padding: 40px 0; border-top: 2px solid #1e293b; color: #64748b; margin-top: 60px;">
-<p><strong>Nixe v0.4.0</strong> — Privacy-first systems language</p>
+<p><strong>Tallow v0.4.0</strong> — Privacy-first systems language</p>
 <p>Illegal operations don't compile. Legal ones are fast by default.</p>
 <p style="font-size: 0.85em; margin-top: 20px;">March 2026 — Compiled for PDF printing. Print with Ctrl+P to preserve styling.</p>
 </div>

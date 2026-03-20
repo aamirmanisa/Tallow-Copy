@@ -768,7 +768,7 @@ struct RelayReceiveResult {
     code: String,
 }
 
-/// Start a NixeTransfer relay server on the given port
+/// Start a TallowTransfer relay server on the given port
 fn Relay.start(port: i64 = 6880) -> RelayServer {
     // native: bind TCP listener, match sender/receiver by code phrase
 }

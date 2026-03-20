@@ -1,6 +1,6 @@
 // Comprehensive Tallow test: exercises multiple language features together
 
-const APP_NAME = "NixeTest"
+const APP_NAME = "TallowTest"
 const MAX_ITEMS = 5
 
 fn fibonacci(n: i32) -> i32 {

@@ -1,6 +1,6 @@
 [sync]
-source = "E:/Nixe"
-target = "//192.168.4.3/docker/nixe"
+source = "E:/Tallow"
+target = "//192.168.4.3/docker/tallow"
 mirror = true
 threads = 16
 exclude_patterns = []

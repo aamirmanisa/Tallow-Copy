@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Nixe Browser — Complete API Reference</title>
+<title>Tallow Browser — Complete API Reference</title>
 <style>
 @page { size: A4; margin: 20mm; }
 @media print { body { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
@@ -111,7 +111,7 @@ li::marker { color: #60a5fa; }
 
 <!-- COVER PAGE -->
 <div class="cover">
-<h1>Nixe Browser</h1>
+<h1>Tallow Browser</h1>
 <div class="subtitle">Complete API Reference & Implementation Guide</div>
 <div class="version">v0.4.0 &mdash; March 2026</div>
 <div class="stat-grid">
@@ -157,9 +157,9 @@ li::marker { color: #60a5fa; }
 
 <h2 id="overview">1. Overview & Core Concepts</h2>
 
-<h3>What is Nixe Browser?</h3>
+<h3>What is Tallow Browser?</h3>
 
-<p>Nixe Browser is a <strong>Chrome DevTools Protocol (CDP)</strong> automation library that controls real Chrome/Chromium instances for web scraping, testing, and automation. It provides:</p>
+<p>Tallow Browser is a <strong>Chrome DevTools Protocol (CDP)</strong> automation library that controls real Chrome/Chromium instances for web scraping, testing, and automation. It provides:</p>
 
 <ul>
 <li><strong>100% real browser automation</strong> — controls actual Chrome, not a fake implementation</li>
@@ -218,25 +218,25 @@ fn scrape_prices(domain: String) -> Result<[]Price> {
 
 <div class="card highlight">
 <h4>Install Chrome (Download)</h4>
-<pre><code>nixe browser install</code></pre>
+<pre><code>tallow browser install</code></pre>
 <p>Downloads and verifies Chrome in system cache. Shows path when complete.</p>
 </div>
 
 <div class="card">
 <h4>List Installed Versions</h4>
-<pre><code>nixe browser list</code></pre>
+<pre><code>tallow browser list</code></pre>
 <p>Shows all cached Chrome versions and their paths.</p>
 </div>
 
 <div class="card">
 <h4>Show Chrome Path</h4>
-<pre><code>nixe browser path</code></pre>
+<pre><code>tallow browser path</code></pre>
 <p>Returns the path to the current Chrome executable for custom scripts.</p>
 </div>
 
 <div class="card warning">
 <h4>Remove Installation</h4>
-<pre><code>nixe browser remove</code></pre>
+<pre><code>tallow browser remove</code></pre>
 <p>Uninstalls cached Chrome binaries. Does not affect system Chrome.</p>
 </div>
 
@@ -635,7 +635,7 @@ log.info(<span class="string">"Position: ({bbox.x}, {bbox.y})"</span>)</code></p
 
 <h2 id="selectors">7. CSS Selectors Guide</h2>
 
-<p>Nixe Browser accepts standard CSS selectors in <code>query_selector()</code> and <code>query_selector_all()</code>.</p>
+<p>Tallow Browser accepts standard CSS selectors in <code>query_selector()</code> and <code>query_selector_all()</code>.</p>
 
 <h3>Common Selector Patterns</h3>
 
@@ -749,7 +749,7 @@ log.info(<span class="string">"WebGL vendor: {fingerprint.webgl_vendor}"</span>)
 
 <h2 id="devices">9. Device Emulation (163 Profiles)</h2>
 
-<p>Nixe includes 163 pre-configured device profiles matching Playwright's descriptors. Each profile includes viewport, pixel ratio, user-agent, and touch capabilities.</p>
+<p>Tallow includes 163 pre-configured device profiles matching Playwright's descriptors. Each profile includes viewport, pixel ratio, user-agent, and touch capabilities.</p>
 
 <h3>Device Categories</h3>
 
@@ -1154,7 +1154,7 @@ fn scrape_and_deduplicate() -> Result<()> {
 <h3>Watch Automation in Real-Time</h3>
 
 <pre><code><span class="comment">// Start live viewer on port 9090</span>
-nixe live-view --port 9090
+tallow live-view --port 9090
 
 <span class="comment">// In browser code</span>
 @legal(basis: .public_data, purpose: "live monitoring")
@@ -1308,11 +1308,11 @@ write_file(<span class="string">"metrics.txt"</span>, prometheus_text)?</code></
 
 <h2 id="comparison">19. Comparison vs Competitors</h2>
 
-<h3>Nixe Browser vs Playwright / Puppeteer</h3>
+<h3>Tallow Browser vs Playwright / Puppeteer</h3>
 
 <table>
-<tr><th>Feature</th><th>Nixe Browser</th><th>Playwright</th><th>Puppeteer</th></tr>
-<tr><td><strong>Language</strong></td><td>Nixe (compiled)</td><td>Node.js, Python, .NET, Java</td><td>Node.js</td></tr>
+<tr><th>Feature</th><th>Tallow Browser</th><th>Playwright</th><th>Puppeteer</th></tr>
+<tr><td><strong>Language</strong></td><td>Tallow (compiled)</td><td>Node.js, Python, .NET, Java</td><td>Node.js</td></tr>
 <tr><td><strong>Startup</strong></td><td>&lt;1ms (native binary)</td><td>50-100ms (interpreter)</td><td>80-150ms (Node.js)</td></tr>
 <tr><td><strong>Binary Size</strong></td><td>11.6 MB (all stdlib)</td><td>NPM install 200+ MB</td><td>NPM install 150+ MB</td></tr>
 <tr><td><strong>@legal Annotation</strong></td><td>Required at compile time</td><td>Not available</td><td>Not available</td></tr>
@@ -1582,9 +1582,9 @@ fn scrape_batch(urls: []String) -> Result<[]String> {
 
 <!-- FOOTER -->
 <div style="text-align: center; margin-top: 60px; padding-top: 30px; border-top: 1px solid #1e293b; color: #64748b; font-size: 0.9em;">
-<p>Nixe Browser v0.4.0 — March 2026</p>
+<p>Tallow Browser v0.4.0 — March 2026</p>
 <p>Privacy-first browser automation. @legal enforcement at compile time.</p>
-<p>For updates and examples, visit the Nixe documentation at <code>docs/</code></p>
+<p>For updates and examples, visit the Tallow documentation at <code>docs/</code></p>
 </div>
 
 </div>

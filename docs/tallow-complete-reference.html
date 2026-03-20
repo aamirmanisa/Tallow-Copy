@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Nixe — Complete Language Reference</title>
+<title>Tallow — Complete Language Reference</title>
 <style>
 @page { size: A4; margin: 20mm; }
 @media print { body { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
@@ -87,7 +87,7 @@ li::marker { color: #60a5fa; }
 
 <!-- COVER PAGE -->
 <div class="cover">
-<h1>NIXE</h1>
+<h1>TALLOW</h1>
 <div class="subtitle">Complete Language Reference</div>
 <div class="tagline">Privacy-first systems programming language</div>
 <div class="version">v0.4.0 — March 2026</div>
@@ -98,8 +98,8 @@ li::marker { color: #60a5fa; }
 <div class="toc">
 <h3>Table of Contents</h3>
 <ol>
-<li><a href="#intro">Introduction to Nixe</a></li>
-<li><a href="#why">Why Nixe Exists</a></li>
+<li><a href="#intro">Introduction to Tallow</a></li>
+<li><a href="#why">Why Tallow Exists</a></li>
 <li><a href="#features">Core Features & Five Pillars</a></li>
 <li><a href="#install">Installation</a></li>
 <li><a href="#hello">Your First Program</a></li>
@@ -122,7 +122,7 @@ li::marker { color: #60a5fa; }
 <li><a href="#http">HTTP Module</a></li>
 <li><a href="#logging">Logging Module</a></li>
 <li><a href="#crypto-module">Crypto Module</a></li>
-<li><a href="#toml">nixe.toml Manifest</a></li>
+<li><a href="#toml">tallow.toml Manifest</a></li>
 <li><a href="#cli">CLI Commands</a></li>
 <li><a href="#compiler">Compiler Architecture</a></li>
 <li><a href="#glossary">Glossary</a></li>
@@ -133,18 +133,18 @@ li::marker { color: #60a5fa; }
 <div class="divider"></div>
 
 <!-- SECTION 1 -->
-<h2 id="intro">Introduction to Nixe</h2>
+<h2 id="intro">Introduction to Tallow</h2>
 
-<p><strong>Nixe</strong> (pronounced /nɪks/ — rhymes with "fix") is a privacy-first systems programming language that enforces legal compliance and cryptographic security at compile time, not runtime.</p>
+<p><strong>Tallow</strong> (pronounced /nɪks/ — rhymes with "fix") is a privacy-first systems programming language that enforces legal compliance and cryptographic security at compile time, not runtime.</p>
 
 <div class="card highlight">
 <h4>The One-Sentence Pitch</h4>
-<p>Nixe is a systems programming language where privacy, legal compliance, and post-quantum cryptography are enforced at compile time — not bolted on after.</p>
+<p>Tallow is a systems programming language where privacy, legal compliance, and post-quantum cryptography are enforced at compile time — not bolted on after.</p>
 </div>
 
 <h3>Etymology</h3>
 <ul>
-<li><strong>Nixe</strong> (German): a water nymph that appears, then vanishes — perfect privacy metaphor</li>
+<li><strong>Tallow</strong> (German): a water nymph that appears, then vanishes — perfect privacy metaphor</li>
 <li><strong>To nix</strong>: to cancel, erase, void — zero data retention</li>
 <li><strong>The river Styx</strong>: what crosses over doesn't come back</li>
 </ul>
@@ -152,12 +152,12 @@ li::marker { color: #60a5fa; }
 <h3>Core Philosophy</h3>
 <p>Every existing language treats privacy as a library problem. Developers import `crypto`, add GDPR compliance as a post-launch checklist, and implement IP rotation via fragile third-party proxies.</p>
 
-<p>Nixe makes this <strong>wrong by default impossible</strong>.</p>
+<p>Tallow makes this <strong>wrong by default impossible</strong>.</p>
 
 <div class="divider"></div>
 
 <!-- SECTION 2 -->
-<h2 id="why">Why Nixe Exists</h2>
+<h2 id="why">Why Tallow Exists</h2>
 
 <h3>The Problem</h3>
 <ul>
@@ -177,7 +177,7 @@ li::marker { color: #60a5fa; }
 <th>Go</th>
 <th>Carbon</th>
 <th>Jule</th>
-<th>Nixe</th>
+<th>Tallow</th>
 </tr>
 <tr>
 <td>Memory safety</td>
@@ -262,7 +262,7 @@ li::marker { color: #60a5fa; }
 <tr>
 <th>Operation</th>
 <th>Python + uv</th>
-<th>Nixe Target</th>
+<th>Tallow Target</th>
 <th>Method</th>
 </tr>
 <tr>
@@ -311,7 +311,7 @@ li::marker { color: #60a5fa; }
 <li>Compiler generates audit logs automatically</li>
 <li>Legal basis maps directly to GDPR Article 6</li>
 <li>Jurisdiction-aware: auto-detects and applies relevant law</li>
-<li><code>nixe audit</code> generates court-ready compliance documentation</li>
+<li><code>tallow audit</code> generates court-ready compliance documentation</li>
 </ul>
 
 <h3>Pillar 4: Post-Quantum Cryptography Default</h3>
@@ -338,34 +338,34 @@ li::marker { color: #60a5fa; }
 <h2 id="install">Installation</h2>
 
 <h3>Windows (PowerShell)</h3>
-<pre><code><span class="kw">iwr</span> https://github.com/nixe-lang/nixe/releases/download/v0.4.0/nixe-0.4.0-win64.zip -OutFile nixe.zip
-<span class="kw">Expand-Archive</span> nixe.zip -DestinationPath <span class="str">$env:ProgramFiles\Nixe</span>
-$env:PATH += <span class="str">";$env:ProgramFiles\Nixe"</span></code></pre>
+<pre><code><span class="kw">iwr</span> https://github.com/tallow-lang/tallow/releases/download/v0.4.0/tallow-0.4.0-win64.zip -OutFile tallow.zip
+<span class="kw">Expand-Archive</span> tallow.zip -DestinationPath <span class="str">$env:ProgramFiles\Tallow</span>
+$env:PATH += <span class="str">";$env:ProgramFiles\Tallow"</span></code></pre>
 
 <h3>Linux / macOS (Bash)</h3>
-<pre><code><span class="kw">curl</span> -L https://github.com/nixe-lang/nixe/releases/download/v0.4.0/nixe-0.4.0-linux-x64.tar.gz | tar xz
-<span class="kw">sudo mv</span> nixe /usr/local/bin/</code></pre>
+<pre><code><span class="kw">curl</span> -L https://github.com/tallow-lang/tallow/releases/download/v0.4.0/tallow-0.4.0-linux-x64.tar.gz | tar xz
+<span class="kw">sudo mv</span> tallow /usr/local/bin/</code></pre>
 
 <h3>Verify Installation</h3>
-<pre><code><span class="kw">nixe</span> version</code></pre>
+<pre><code><span class="kw">tallow</span> version</code></pre>
 
 <div class="divider"></div>
 
 <!-- SECTION 5 -->
 <h2 id="hello">Your First Program</h2>
 
-<h3>Create hello.nx</h3>
+<h3>Create hello.tl</h3>
 <pre><code><span class="kw">fn</span> main() {
-    <span class="kw">print</span>(<span class="str">"Hello, Nixe!"</span>)
+    <span class="kw">print</span>(<span class="str">"Hello, Tallow!"</span>)
 }</code></pre>
 
 <h3>Run It</h3>
-<pre><code><span class="kw">nixe run</span> hello.nx</code></pre>
+<pre><code><span class="kw">tallow run</span> hello.tl</code></pre>
 
-<p>Output: <code>Hello, Nixe!</code></p>
+<p>Output: <code>Hello, Tallow!</code></p>
 
 <h3>Or Build It</h3>
-<pre><code><span class="kw">nixe build</span> hello.nx</code></pre>
+<pre><code><span class="kw">tallow build</span> hello.tl</code></pre>
 
 <p>Creates a standalone executable with zero dependencies. Copy it anywhere and it just works.</p>
 
@@ -375,7 +375,7 @@ $env:PATH += <span class="str">";$env:ProgramFiles\Nixe"</span></code></pre>
 <h2 id="vars">Variables & Mutability</h2>
 
 <h3>Immutable by Default (let)</h3>
-<pre><code><span class="kw">let</span> name = <span class="str">"nixe"</span>
+<pre><code><span class="kw">let</span> name = <span class="str">"tallow"</span>
 <span class="kw">let</span> age = <span class="str">25</span>
 <span class="kw">let</span> rate = <span class="str">2.5</span></code></pre>
 
@@ -471,7 +471,7 @@ count = count + <span class="str">1</span>
 
 <div class="card highlight">
 <h4>Core Concept</h4>
-<p>Nixe uses the type system to track privacy-sensitive data. The compiler rejects dangerous operations at compile time, not after deployment.</p>
+<p>Tallow uses the type system to track privacy-sensitive data. The compiler rejects dangerous operations at compile time, not after deployment.</p>
 </div>
 
 <h3>Built-in Private Types</h3>
@@ -893,7 +893,7 @@ count = count + <span class="str">1</span>
   <span class="str">"retain_until"</span>: <span class="str">"2026-03-31"</span>,
   <span class="str">"records_processed"</span>: <span class="str">4821</span>,
   <span class="str">"compliance_status"</span>: <span class="str">"COMPLIANT"</span>,
-  <span class="str">"nixe_version"</span>: <span class="str">"0.4.0"</span>
+  <span class="str">"tallow_version"</span>: <span class="str">"0.4.0"</span>
 }</code></pre>
 
 <h3>Compile-Time Violations (Examples)</h3>
@@ -922,10 +922,10 @@ count = count + <span class="str">1</span>
 <p>Crypto is a <strong>method on the type</strong>, not an imported library function.</p>
 
 <pre><code><span class="comment">// NOT this (library approach):</span>
-<span class="kw">import</span> nixe.crypto
+<span class="kw">import</span> tallow.crypto
 <span class="kw">let</span> sealed = crypto.encrypt(secret, algo: <span class="str">.aes_256</span>)
 
-<span class="comment">// THIS (Nixe approach):</span>
+<span class="comment">// THIS (Tallow approach):</span>
 <span class="kw">let</span> sealed = secret.encrypt()        <span class="comment">// method on String</span></code></pre>
 
 <h3>Encryption</h3>
@@ -1021,7 +1021,7 @@ count = count + <span class="str">1</span>
 <span class="kw">let</span> resp = fetch(<span class="str">"https://example.com"</span>,
     method:    <span class="str">.GET</span>,
     timeout:   <span class="str">10.seconds</span>,
-    headers:   {<span class="str">"User-Agent"</span>: <span class="str">"nixe/0.4"</span>},
+    headers:   {<span class="str">"User-Agent"</span>: <span class="str">"tallow/0.4"</span>},
     body:      nil,
     rotate_ip: true,
     follow_redirects: true,
@@ -1271,107 +1271,107 @@ research_prices(<span class="str">"query"</span>).spawn()
 <th>Purpose</th>
 </tr>
 <tr>
-<td><code>nixe.http</code></td>
+<td><code>tallow.http</code></td>
 <td>HTTP client/server (fetch, server routing)</td>
 </tr>
 <tr>
-<td><code>nixe.html</code></td>
+<td><code>tallow.html</code></td>
 <td>HTML parsing, CSS selectors, DOM traversal</td>
 </tr>
 <tr>
-<td><code>nixe.crypto</code></td>
+<td><code>tallow.crypto</code></td>
 <td>All cryptographic primitives (encryption, hashing, keys)</td>
 </tr>
 <tr>
-<td><code>nixe.net</code></td>
+<td><code>tallow.net</code></td>
 <td>IPPool, sockets, DNS, TLS connections</td>
 </tr>
 <tr>
-<td><code>nixe.fs</code></td>
+<td><code>tallow.fs</code></td>
 <td>Filesystem operations (read, write, delete)</td>
 </tr>
 <tr>
-<td><code>nixe.db</code></td>
+<td><code>tallow.db</code></td>
 <td>Database connections (PostgreSQL, SQLite, Redis)</td>
 </tr>
 <tr>
-<td><code>nixe.json</code></td>
+<td><code>tallow.json</code></td>
 <td>JSON parse/serialize</td>
 </tr>
 <tr>
-<td><code>nixe.legal</code></td>
+<td><code>tallow.legal</code></td>
 <td>@legal runtime + audit log generation</td>
 </tr>
 <tr>
-<td><code>nixe.agent</code></td>
+<td><code>tallow.agent</code></td>
 <td>Agent task runtime</td>
 </tr>
 <tr>
-<td><code>nixe.time</code></td>
+<td><code>tallow.time</code></td>
 <td>Time, duration, timezone, formatting</td>
 </tr>
 <tr>
-<td><code>nixe.log</code></td>
+<td><code>tallow.log</code></td>
 <td>Structured logging (privacy-aware)</td>
 </tr>
 <tr>
-<td><code>nixe.env</code></td>
+<td><code>tallow.env</code></td>
 <td>Environment variables</td>
 </tr>
 <tr>
-<td><code>nixe.process</code></td>
+<td><code>tallow.process</code></td>
 <td>Process management</td>
 </tr>
 <tr>
-<td><code>nixe.sync</code></td>
+<td><code>tallow.sync</code></td>
 <td>Channels, mutexes, atomics</td>
 </tr>
 <tr>
-<td><code>nixe.test</code></td>
+<td><code>tallow.test</code></td>
 <td>Testing framework</td>
 </tr>
 <tr>
-<td><code>nixe.fmt</code></td>
+<td><code>tallow.fmt</code></td>
 <td>String formatting</td>
 </tr>
 <tr>
-<td><code>nixe.math</code></td>
+<td><code>tallow.math</code></td>
 <td>Math utilities</td>
 </tr>
 <tr>
-<td><code>nixe.rand</code></td>
+<td><code>tallow.rand</code></td>
 <td>CSPRNG</td>
 </tr>
 <tr>
-<td><code>nixe.regex</code></td>
+<td><code>tallow.regex</code></td>
 <td>Regular expressions</td>
 </tr>
 <tr>
-<td><code>nixe.url</code></td>
+<td><code>tallow.url</code></td>
 <td>URL parsing/manipulation</td>
 </tr>
 <tr>
-<td><code>nixe.cli</code></td>
+<td><code>tallow.cli</code></td>
 <td>CLI argument parsing</td>
 </tr>
 <tr>
-<td><code>nixe.config</code></td>
+<td><code>tallow.config</code></td>
 <td>Config file parsing (TOML/YAML/JSON)</td>
 </tr>
 <tr>
-<td><code>nixe.compress</code></td>
+<td><code>tallow.compress</code></td>
 <td>gzip/zstd/brotli compression</td>
 </tr>
 <tr>
-<td><code>nixe.mime</code></td>
+<td><code>tallow.mime</code></td>
 <td>MIME type detection</td>
 </tr>
 <tr>
-<td><code>nixe.browser</code></td>
+<td><code>tallow.browser</code></td>
 <td>Browser automation (headless Chrome/Firefox)</td>
 </tr>
 <tr>
-<td><code>nixe.transfer</code></td>
+<td><code>tallow.transfer</code></td>
 <td>File transfer with QUIC, encryption, delta-sync</td>
 </tr>
 </table>
@@ -1379,14 +1379,14 @@ research_prices(<span class="str">"query"</span>).spawn()
 <div class="divider"></div>
 
 <!-- SECTION 22 -->
-<h2 id="http">nixe.http Module</h2>
+<h2 id="http">tallow.http Module</h2>
 
 <h3>HTTP Client</h3>
-<pre><code><span class="kw">import</span> nixe.http
+<pre><code><span class="kw">import</span> tallow.http
 
 <span class="kw">let</span> client = http.Client {
     timeout:    <span class="str">30.seconds</span>,
-    user_agent: <span class="str">"nixe/0.4"</span>,
+    user_agent: <span class="str">"tallow/0.4"</span>,
     follow_redirects: true
 }
 
@@ -1400,7 +1400,7 @@ research_prices(<span class="str">"query"</span>).spawn()
 <pre><code><span class="kw">let</span> server = http.Server { port: <span class="str">8080</span> }
 
 server.get(<span class="str">"/"</span>) { req <span class="kw">-></span>
-    http.Response.ok(<span class="str">"hello from nixe"</span>)
+    http.Response.ok(<span class="str">"hello from tallow"</span>)
 }
 
 server.post(<span class="str">"/"</span>) { req <span class="kw">-></span>
@@ -1414,10 +1414,10 @@ server.listen()</code></pre>
 <div class="divider"></div>
 
 <!-- SECTION 23 -->
-<h2 id="logging">nixe.log Module</h2>
+<h2 id="logging">tallow.log Module</h2>
 
 <h3>Privacy-Aware Logging</h3>
-<pre><code><span class="kw">import</span> nixe.log
+<pre><code><span class="kw">import</span> tallow.log
 
 <span class="comment">// Automatically redacts private types</span>
 log.info(<span class="str">"processing user {email}"</span>)         <span class="comment">// logs "processing user e***@***.com"</span>
@@ -1441,7 +1441,7 @@ log.fatal(<span class="str">"unrecoverable: {err}"</span>)  <span class="comment
 <div class="divider"></div>
 
 <!-- SECTION 24 -->
-<h2 id="crypto-module">nixe.crypto Module</h2>
+<h2 id="crypto-module">tallow.crypto Module</h2>
 
 <p>Complete cryptographic operations. See <a href="#crypto">Cryptography Primitives</a> above for full reference.</p>
 
@@ -1488,9 +1488,9 @@ log.fatal(<span class="str">"unrecoverable: {err}"</span>)  <span class="comment
 <div class="divider"></div>
 
 <!-- SECTION 25 -->
-<h2 id="toml">nixe.toml Manifest</h2>
+<h2 id="toml">tallow.toml Manifest</h2>
 
-<h3>Complete nixe.toml Format</h3>
+<h3>Complete tallow.toml Format</h3>
 <pre><code>[package]
 name    = <span class="str">"my-scraper"</span>
 version = <span class="str">"0.1.0"</span>
@@ -1498,8 +1498,8 @@ author  = <span class="str">"Your Name"</span>
 license = <span class="str">"MIT"</span>
 
 [dependencies]
-nixe-html   = <span class="str">"0.3"</span>
-nixe-db     = <span class="str">"0.2"</span>
+tallow-html   = <span class="str">"0.3"</span>
+tallow-db     = <span class="str">"0.2"</span>
 
 [legal]
 default_jurisdiction = [<span class="str">"us"</span>, <span class="str">"eu"</span>]
@@ -1529,14 +1529,14 @@ audit_enabled   = true</code></pre>
 <th>Example</th>
 </tr>
 <tr>
-<td><code>nixe new</code></td>
+<td><code>tallow new</code></td>
 <td>Create new project</td>
-<td><code>nixe new my-project</code></td>
+<td><code>tallow new my-project</code></td>
 </tr>
 <tr>
-<td><code>nixe init</code></td>
-<td>Initialize Nixe in current directory</td>
-<td><code>nixe init</code></td>
+<td><code>tallow init</code></td>
+<td>Initialize Tallow in current directory</td>
+<td><code>tallow init</code></td>
 </tr>
 </table>
 
@@ -1549,19 +1549,19 @@ audit_enabled   = true</code></pre>
 <th>Example</th>
 </tr>
 <tr>
-<td><code>nixe run</code></td>
+<td><code>tallow run</code></td>
 <td>Build and execute (development)</td>
-<td><code>nixe run myfile.nx</code></td>
+<td><code>tallow run myfile.tl</code></td>
 </tr>
 <tr>
-<td><code>nixe build</code></td>
+<td><code>tallow build</code></td>
 <td>Compile to executable</td>
-<td><code>nixe build --release</code></td>
+<td><code>tallow build --release</code></td>
 </tr>
 <tr>
-<td><code>nixe check</code></td>
+<td><code>tallow check</code></td>
 <td>Type-check without compiling</td>
-<td><code>nixe check</code></td>
+<td><code>tallow check</code></td>
 </tr>
 </table>
 
@@ -1574,19 +1574,19 @@ audit_enabled   = true</code></pre>
 <th>Example</th>
 </tr>
 <tr>
-<td><code>nixe fmt</code></td>
+<td><code>tallow fmt</code></td>
 <td>Format code (opinionated)</td>
-<td><code>nixe fmt src/</code></td>
+<td><code>tallow fmt src/</code></td>
 </tr>
 <tr>
-<td><code>nixe lint</code></td>
+<td><code>tallow lint</code></td>
 <td>Static analysis and warnings</td>
-<td><code>nixe lint</code></td>
+<td><code>tallow lint</code></td>
 </tr>
 <tr>
-<td><code>nixe test</code></td>
+<td><code>tallow test</code></td>
 <td>Run all tests</td>
-<td><code>nixe test --filter "http"</code></td>
+<td><code>tallow test --filter "http"</code></td>
 </tr>
 </table>
 
@@ -1599,9 +1599,9 @@ audit_enabled   = true</code></pre>
 <th>Example</th>
 </tr>
 <tr>
-<td><code>nixe audit</code></td>
+<td><code>tallow audit</code></td>
 <td>Generate compliance report</td>
-<td><code>nixe audit --jurisdiction eu</code></td>
+<td><code>tallow audit --jurisdiction eu</code></td>
 </tr>
 </table>
 
@@ -1614,19 +1614,19 @@ audit_enabled   = true</code></pre>
 <th>Example</th>
 </tr>
 <tr>
-<td><code>nixe add</code></td>
+<td><code>tallow add</code></td>
 <td>Add a dependency</td>
-<td><code>nixe add nixe-html@0.3</code></td>
+<td><code>tallow add tallow-html@0.3</code></td>
 </tr>
 <tr>
-<td><code>nixe remove</code></td>
+<td><code>tallow remove</code></td>
 <td>Remove a dependency</td>
-<td><code>nixe remove nixe-html</code></td>
+<td><code>tallow remove tallow-html</code></td>
 </tr>
 <tr>
-<td><code>nixe update</code></td>
+<td><code>tallow update</code></td>
 <td>Update all dependencies</td>
-<td><code>nixe update</code></td>
+<td><code>tallow update</code></td>
 </tr>
 </table>
 
@@ -1639,29 +1639,29 @@ audit_enabled   = true</code></pre>
 <th>Example</th>
 </tr>
 <tr>
-<td><code>nixe doc</code></td>
+<td><code>tallow doc</code></td>
 <td>Generate documentation from comments</td>
-<td><code>nixe doc</code></td>
+<td><code>tallow doc</code></td>
 </tr>
 <tr>
-<td><code>nixe help</code></td>
+<td><code>tallow help</code></td>
 <td>Show help for any command</td>
-<td><code>nixe help build</code></td>
+<td><code>tallow help build</code></td>
 </tr>
 <tr>
-<td><code>nixe repl</code></td>
+<td><code>tallow repl</code></td>
 <td>Interactive read-eval-print loop</td>
-<td><code>nixe repl</code></td>
+<td><code>tallow repl</code></td>
 </tr>
 <tr>
-<td><code>nixe lsp</code></td>
+<td><code>tallow lsp</code></td>
 <td>Start LSP server for editor integration</td>
-<td><code>nixe lsp</code></td>
+<td><code>tallow lsp</code></td>
 </tr>
 <tr>
-<td><code>nixe version</code></td>
+<td><code>tallow version</code></td>
 <td>Show compiler version</td>
-<td><code>nixe version</code></td>
+<td><code>tallow version</code></td>
 </tr>
 </table>
 
@@ -1672,7 +1672,7 @@ audit_enabled   = true</code></pre>
 
 <h3>Compilation Pipeline</h3>
 
-<pre><code>Source (.nx)
+<pre><code>Source (.tl)
     ↓
 Lexer → Token stream
     ↓
@@ -1802,10 +1802,10 @@ Native binary / WASM</code></pre>
 </tr>
 <tr>
 <td>PQC</td>
-<td>Post-quantum cryptography. ML-KEM-768 and ML-DSA are Nixe defaults.</td>
+<td>Post-quantum cryptography. ML-KEM-768 and ML-DSA are Tallow defaults.</td>
 </tr>
 <tr>
-<td><code>nixe audit</code></td>
+<td><code>tallow audit</code></td>
 <td>CLI command generating legal compliance report for all @legal-annotated functions.</td>
 </tr>
 <tr>
@@ -1917,7 +1917,7 @@ Native binary / WASM</code></pre>
 <span class="kw">fn</span> send_welcome(user: User) <span class="kw">-></span> Result&lt;()&gt; {
     <span class="kw">let</span> link = <span class="str">"https://app.example.com/verify?id={user.id}"</span>
 
-    nixe.email.send(
+    tallow.email.send(
         to:      user.email,
         subject: <span class="str">"Welcome {user.name}"</span>,
         body:    <span class="str">"Click to verify: {link}"</span>
@@ -1982,7 +1982,7 @@ Native binary / WASM</code></pre>
 
 <!-- FOOTER -->
 <div style="text-align: center; padding: 40px 0; border-top: 2px solid #1e293b; color: #64748b; margin-top: 60px;">
-<p><strong>Nixe v0.4.0 — Complete Language Reference</strong></p>
+<p><strong>Tallow v0.4.0 — Complete Language Reference</strong></p>
 <p>Privacy-first systems language</p>
 <p style="font-size: 0.85em; margin-top: 20px;">March 2026 — Compiled for PDF printing. Use Ctrl+P to preserve styling.</p>
 <p style="font-size: 0.8em; margin-top: 30px;">For browser automation details, see <a href="browser-reference.html" style="color: #60a5fa;">browser-reference.html</a></p>

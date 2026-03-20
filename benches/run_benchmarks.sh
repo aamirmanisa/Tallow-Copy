@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run Nixe compiler performance benchmarks.
+# Run Tallow compiler performance benchmarks.
 #
 # Usage:
 #   bash benches/run_benchmarks.sh            # debug build (slower but catches issues)
@@ -8,7 +8,7 @@
 set -e
 
 PROFILE="${1:---release}"
-echo "=== Nixe Compiler Benchmarks ==="
+echo "=== Tallow Compiler Benchmarks ==="
 echo "Profile: $PROFILE"
 echo ""
 
