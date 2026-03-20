@@ -13,6 +13,7 @@
 import types
 import lexer
 import parser
+import typeck
 
 fn main() {
     let args = env.args()
@@ -31,7 +32,7 @@ fn main() {
         print("  [x] Core types (types.nx)")
         print("  [x] Lexer (lexer.nx)")
         print("  [x] Parser (parser.nx)")
-        print("  [ ] Type checker (typeck.nx)")
+        print("  [x] Type checker (typeck.nx)")
         print("  [ ] Codegen (codegen.nx)")
         return ""
     }
@@ -41,6 +42,7 @@ fn main() {
     // Check for flags
     var emit_tokens = false
     var emit_ast = false
+    var skip_typecheck = false
     var i = 1
     while i < args.len {
         if args[i] == "--emit-tokens" {
@@ -48,6 +50,9 @@ fn main() {
         }
         if args[i] == "--emit-ast" {
             emit_ast = true
+        }
+        if args[i] == "--skip-typecheck" {
+            skip_typecheck = true
         }
         i = i + 1
     }
@@ -99,9 +104,32 @@ fn main() {
             return ""
         }
 
+        // ── Type Check ──
+        if !skip_typecheck {
+            print("  type checking...")
+            let tc_result = check_program(program)
+            let tc_diags = get_typecheck_diagnostics(tc_result)
+
+            if tc_diags.has_errors {
+                print("")
+                print_diagnostics(tc_diags)
+                print("")
+                print("nixe-sh: type check failed with errors")
+                return ""
+            }
+
+            let tc_count = tc_diags.items.len
+            if tc_count > 0 {
+                print("  type check: {tc_count} warnings")
+                print_diagnostics(tc_diags)
+            } else {
+                print("  type check: OK")
+            }
+        }
+
         // ── Future phases ──
         print("")
-        print("nixe-sh: parse complete")
+        print("nixe-sh: compile complete")
     } else {
         print("error: could not read file: {source_file}")
     }
