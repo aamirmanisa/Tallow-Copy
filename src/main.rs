@@ -547,6 +547,9 @@ enum Command {
         /// SOCKS5 proxy (e.g., socks5://127.0.0.1:9050 for Tor)
         #[arg(long)]
         proxy: Option<String>,
+        /// Signal server for global peer discovery (e.g., signal.nixe-lang.org:6890)
+        #[arg(long)]
+        signal: Option<String>,
     },
     /// Receive a file over QUIC (encrypted, BLAKE3-verified)
     Receive {
@@ -580,6 +583,9 @@ enum Command {
         /// SOCKS5 proxy (e.g., socks5://127.0.0.1:9050 for Tor)
         #[arg(long)]
         proxy: Option<String>,
+        /// Signal server for global peer discovery (e.g., signal.nixe-lang.org:6890)
+        #[arg(long)]
+        signal: Option<String>,
     },
     /// Pack a directory into a NIXD archive (preserves full folder structure)
     Pack {
@@ -606,6 +612,12 @@ enum Command {
     Relay {
         /// Port to listen on
         #[arg(long, default_value = "6880")]
+        port: u16,
+    },
+    /// Start a signaling server for global peer discovery
+    Signal {
+        /// Port to listen on
+        #[arg(long, default_value = "6890")]
         port: u16,
     },
     /// Watch a directory for changes and sync
@@ -1023,6 +1035,152 @@ fn ffmpeg_remove() {
         println!("  Ubuntu/Debian: sudo apt remove ffmpeg");
         println!("  Fedora/RHEL:   sudo dnf remove ffmpeg");
         println!("  Arch:          sudo pacman -R ffmpeg");
+    }
+}
+
+// ── Signal server: global peer discovery ──
+
+/// Default signal server address (no public server yet - run your own with `nixe signal`).
+/// Kept as a named constant for future `--signal default` shorthand.
+#[allow(dead_code)]
+const DEFAULT_SIGNAL_SERVER: &str = "signal.nixe-lang.org:6890";
+
+/// Detect this machine's local outbound IP address.
+/// For true public IP detection use an external service; this returns the
+/// interface IP that would be used to reach the internet.
+fn detect_public_ip() -> Option<String> {
+    match std::net::TcpStream::connect("8.8.8.8:80") {
+        Ok(stream) => stream.local_addr().ok().map(|a| a.ip().to_string()),
+        Err(_) => None,
+    }
+}
+
+/// Handle a single client connection on the signal server.
+/// Protocol (line-oriented, newline-terminated):
+///   Sender:   `REGISTER <code-phrase> <quic-port>\n`
+///   Receiver: `LOOKUP <code-phrase>\n`
+fn handle_signal_client(
+    mut stream: std::net::TcpStream,
+    peers: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, (String, std::net::TcpStream)>>>,
+    peer_addr: String,
+) {
+    use std::io::{BufRead, Write};
+
+    // 5-minute read timeout — prevents stale registrations from blocking forever
+    stream.set_read_timeout(Some(std::time::Duration::from_secs(300))).ok();
+    let reader_clone = match stream.try_clone() {
+        Ok(c) => c,
+        Err(_) => return,
+    };
+    let mut reader = std::io::BufReader::new(reader_clone);
+    let mut line = String::new();
+    if reader.read_line(&mut line).is_err() {
+        return;
+    }
+    let line = line.trim().to_string();
+    let parts: Vec<&str> = line.splitn(3, ' ').collect();
+
+    match parts.first().copied() {
+        Some("REGISTER") => {
+            if parts.len() < 3 {
+                let _ = stream.write_all(b"ERR missing args: REGISTER <code> <quic-port>\n");
+                return;
+            }
+            let code = parts[1].to_string();
+            let quic_port = parts[2].trim().to_string();
+            // Build the sender's address: their public IP (from TCP) + their QUIC port
+            let sender_ip = peer_addr.split(':').next().unwrap_or(&peer_addr).to_string();
+            let sender_addr = format!("{}:{}", sender_ip, quic_port);
+
+            println!("[signal] REGISTER '{}' from {}", code, sender_addr);
+            let _ = stream.write_all(b"OK registered - waiting for receiver...\n");
+
+            // Park the stream in the map; receiver handler will write to it
+            peers.lock().unwrap().insert(code, (sender_addr, stream));
+            // The thread just holds the stream open until the receiver matches it.
+            // The socket will be dropped either by the receiver handler or by timeout.
+        }
+        Some("LOOKUP") => {
+            if parts.len() < 2 {
+                let _ = stream.write_all(b"ERR missing code: LOOKUP <code>\n");
+                return;
+            }
+            let code = parts[1].trim().to_string();
+            println!("[signal] LOOKUP '{}' from {}", code, peer_addr);
+
+            let entry = peers.lock().unwrap().remove(&code);
+            match entry {
+                Some((sender_addr, mut sender_stream)) => {
+                    use std::io::Write;
+                    // Tell the receiver where the sender is
+                    let _ = stream.write_all(format!("PEER {}\n", sender_addr).as_bytes());
+                    // Tell the sender where the receiver is
+                    let _ = sender_stream.write_all(format!("PEER {}\n", peer_addr).as_bytes());
+                    println!("[signal] MATCHED '{}': {} <-> {}", code, sender_addr, peer_addr);
+                }
+                None => {
+                    let _ = stream.write_all(b"ERR code not found - check phrase or try again\n");
+                    println!("[signal] NOT FOUND '{}'", code);
+                }
+            }
+        }
+        _ => {
+            let _ = stream.write_all(
+                b"ERR unknown command\nUsage:\n  REGISTER <code> <quic-port>\n  LOOKUP <code>\n",
+            );
+        }
+    }
+}
+
+/// Run the signal server (blocks forever).
+fn run_signal_server(port: u16) {
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
+    let bind_addr = format!("0.0.0.0:{}", port);
+    let listener = match std::net::TcpListener::bind(&bind_addr) {
+        Ok(l) => l,
+        Err(e) => {
+            eprintln!("error: cannot bind signal server on {}: {}", bind_addr, e);
+            std::process::exit(1);
+        }
+    };
+
+    let local_ip = detect_public_ip().unwrap_or_else(|| "unknown".to_string());
+
+    println!("Nixe Signal Server");
+    println!("==================");
+    println!("Listening on  : {}", bind_addr);
+    println!("Local IP      : {}", local_ip);
+    println!("Protocol      : TCP, line-delimited");
+    println!("Session TTL   : 5 minutes");
+    println!();
+    println!("Sender usage  : nixe send <file> --signal <this-host>:{}", port);
+    println!("Receiver usage: nixe receive <code> --signal <this-host>:{}", port);
+    println!();
+    println!("Commands accepted from clients:");
+    println!("  REGISTER <code-phrase> <quic-port>");
+    println!("  LOOKUP <code-phrase>");
+    println!();
+    println!("Press Ctrl-C to stop.");
+
+    // In-memory peer table: code-phrase -> (sender_addr, parked_stream)
+    let peers: Arc<Mutex<HashMap<String, (String, std::net::TcpStream)>>> =
+        Arc::new(Mutex::new(HashMap::new()));
+
+    for incoming in listener.incoming() {
+        let stream = match incoming {
+            Ok(s) => s,
+            Err(_) => continue,
+        };
+        let peer_addr = stream
+            .peer_addr()
+            .map(|a| a.to_string())
+            .unwrap_or_else(|_| "0.0.0.0:0".to_string());
+        let peers = Arc::clone(&peers);
+        std::thread::spawn(move || {
+            handle_signal_client(stream, peers, peer_addr);
+        });
     }
 }
 
@@ -2419,7 +2577,7 @@ fn real_main() -> anyhow::Result<()> {
             return Ok(());
         }
         // ── Phase 59/60: QUIC file transfer commands ──
-        Command::Send { ref files, ref text, stdin, ref to, ref relay, ref code, ref compress, ref bwlimit, ref proxy } => {
+        Command::Send { ref files, ref text, stdin, ref to, ref relay, ref code, ref compress, ref bwlimit, ref proxy, ref signal } => {
             use nixe::interp::Value;
             use indicatif::{ProgressBar, ProgressStyle};
 
@@ -2645,13 +2803,45 @@ fn real_main() -> anyhow::Result<()> {
                 println!("Sending {} ({} bytes)", filename, size);
                 println!("Code phrase: {}", code_phrase);
                 println!("On the other computer, run:");
-                println!("  nixe receive {}", code_phrase);
+                if let Some(sig_addr) = signal {
+                    println!("  nixe receive {} --signal {}", code_phrase, sig_addr);
+                } else {
+                    println!("  nixe receive {}", code_phrase);
+                }
                 println!();
+
+                // Register with signal server if --signal provided
+                if let Some(sig_addr) = signal {
+                    use std::io::{BufRead, Write};
+                    eprintln!("Registering with signal server: {}", sig_addr);
+                    match std::net::TcpStream::connect(sig_addr.as_str()) {
+                        Ok(mut sig_stream) => {
+                            let msg = format!("REGISTER {} {}\n", code_phrase, port);
+                            let _ = sig_stream.write_all(msg.as_bytes());
+                            let mut sig_reader = std::io::BufReader::new(sig_stream.try_clone().unwrap());
+                            let mut sig_resp = String::new();
+                            let _ = sig_reader.read_line(&mut sig_resp);
+                            eprintln!("Signal: {}", sig_resp.trim());
+                            // Wait for PEER message — signal server notifies us when receiver connects
+                            sig_resp.clear();
+                            sig_stream.set_read_timeout(Some(std::time::Duration::from_secs(300))).ok();
+                            let _ = sig_reader.read_line(&mut sig_resp);
+                            if sig_resp.starts_with("PEER ") {
+                                let receiver_ip = sig_resp.trim_start_matches("PEER ").trim();
+                                eprintln!("Receiver connected from: {}", receiver_ip);
+                            }
+                        }
+                        Err(e) => {
+                            eprintln!("Warning: could not reach signal server {}: {}", sig_addr, e);
+                            eprintln!("Falling back to direct mode (receiver needs your IP)");
+                        }
+                    }
+                }
+
                 println!("Waiting for receiver on port {}...", port);
 
                 // Use direct QUIC send to 0.0.0.0:<port> -- receiver will listen there
-                // For now, just print the code and listen address
-                let listen_addr = format!("0.0.0.0:{}", port);
+                let _listen_addr = format!("0.0.0.0:{}", port);
                 let pb = ProgressBar::new(size);
                 pb.set_style(ProgressStyle::with_template(
                     "{spinner:.green} [{elapsed_precise}] [{wide_bar:.cyan/blue}] {bytes}/{total_bytes} ({bytes_per_sec}, {eta})"
@@ -2707,7 +2897,7 @@ fn real_main() -> anyhow::Result<()> {
             }
             return Ok(());
         }
-        Command::Receive { ref code_positional, ref listen, ref output, timeout, ref code, ref relay, stdout, overwrite, yes, ref proxy } => {
+        Command::Receive { ref code_positional, ref listen, ref output, timeout, ref code, ref relay, stdout, overwrite, yes, ref proxy, ref signal } => {
             use nixe::interp::Value;
             use indicatif::{ProgressBar, ProgressStyle};
 
@@ -2760,6 +2950,59 @@ fn real_main() -> anyhow::Result<()> {
                     _ => { pb.finish_with_message("failed"); eprintln!("error: relay receive dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
                 }
                 return Ok(());
+            }
+
+            // Mode 2a: Signal + code phrase mode -- look up sender address via signal server
+            if let (Some(code_phrase), Some(sig_addr)) = (&effective_code, signal) {
+                use std::io::{BufRead, Write};
+                eprintln!("Looking up '{}' on signal server: {}", code_phrase, sig_addr);
+                match std::net::TcpStream::connect(sig_addr.as_str()) {
+                    Ok(mut sig_stream) => {
+                        let msg = format!("LOOKUP {}\n", code_phrase);
+                        let _ = sig_stream.write_all(msg.as_bytes());
+                        let mut sig_reader = std::io::BufReader::new(sig_stream);
+                        let mut sig_resp = String::new();
+                        let _ = sig_reader.read_line(&mut sig_resp);
+                        if sig_resp.starts_with("PEER ") {
+                            let sender_addr = sig_resp.trim_start_matches("PEER ").trim().to_string();
+                            eprintln!("Sender found at: {}", sender_addr);
+                            println!("Receiving from {} via QUIC...", sender_addr);
+                            println!("  output: {}", output.display());
+                            let pb = ProgressBar::new_spinner();
+                            pb.set_style(ProgressStyle::with_template(
+                                "{spinner:.green} [{elapsed_precise}] Receiving..."
+                            ).unwrap());
+                            pb.enable_steady_tick(std::time::Duration::from_millis(100));
+                            let result = nixe::stdlib::transfer_net::dispatch("quic_receive_file", vec![
+                                Value::String(format!("0.0.0.0:0")),
+                                Value::String(output.display().to_string()),
+                                Value::Int(timeout as i128),
+                            ]);
+                            match result {
+                                Some(Ok(Value::Struct { fields, .. })) => {
+                                    pb.finish_with_message("received!");
+                                    let recv_filename = fields.iter().find(|(k,_)| k == "filename").map(|(_,v)| v.as_string()).unwrap_or_default();
+                                    let recv_size = fields.iter().find(|(k,_)| k == "size").map(|(_,v)| v.as_string()).unwrap_or_default();
+                                    let verified = fields.iter().find(|(k,_)| k == "verified")
+                                        .and_then(|(_,v)| if let Value::Bool(b) = v { Some(*b) } else { None }).unwrap_or(false);
+                                    println!("  received: {} ({} bytes)", recv_filename, recv_size);
+                                    println!("  BLAKE3 verified: {}", if verified { "PASS" } else { "FAIL" });
+                                    println!("  protocol: QUIC (TLS 1.3) via signal");
+                                }
+                                Some(Err(e)) => { pb.finish_with_message("failed"); eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
+                                _ => { pb.finish_with_message("failed"); eprintln!("error: receive dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
+                            }
+                            return Ok(());
+                        } else {
+                            eprintln!("Signal: {}", sig_resp.trim());
+                            eprintln!("Falling back to direct listen mode...");
+                        }
+                    }
+                    Err(e) => {
+                        eprintln!("Warning: could not reach signal server {}: {}", sig_addr, e);
+                        eprintln!("Falling back to direct listen mode...");
+                    }
+                }
             }
 
             // Mode 2: Code phrase mode (--code or positional code, derives port from code)
@@ -2884,6 +3127,10 @@ fn real_main() -> anyhow::Result<()> {
                 Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
                 _ => { eprintln!("error: relay start failed"); std::process::exit(exit_codes::IO_ERROR); }
             }
+            return Ok(());
+        }
+        Command::Signal { port } => {
+            run_signal_server(port);
             return Ok(());
         }
         // ── Phase 61: Watch command ──
