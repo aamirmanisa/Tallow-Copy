@@ -1,8 +1,17 @@
-import { useEffect } from "react";
+import { useHotkeys } from "react-hotkeys-hook";
 import { useAppStore } from "@/lib/store";
+import { useSettingsStore } from "@/lib/settings-store";
 
-interface KeyboardShortcutCallbacks {
+// ---------------------------------------------------------------------------
+// Types
+// ---------------------------------------------------------------------------
+
+export interface KeyboardShortcutCallbacks {
   onCopy?: () => void;
+  onSync?: () => void;
+  onSend?: () => void;
+  onEncrypt?: () => void;
+  onHash?: () => void;
   onDelete?: () => void;
   onRefresh?: () => void;
   onNewFolder?: () => void;
@@ -11,123 +20,75 @@ interface KeyboardShortcutCallbacks {
   onRename?: () => void;
   onNavigateParent?: (panelId: "left" | "right") => void;
   onEnterDirectory?: () => void;
+  onCommandPalette?: () => void;
+  onSwitchPanel?: () => void;
+  /** Vim: move selection up/down */
+  onMoveSelection?: (direction: "up" | "down") => void;
+  /** Vim: jump to first/last */
+  onJumpEdge?: (edge: "first" | "last") => void;
   isDialogOpen?: boolean;
 }
 
-export function useKeyboardShortcuts(callbacks: KeyboardShortcutCallbacks) {
-  const {
-    activePanel,
-    setActivePanel,
-    clearSelection,
-    leftPanelPath,
-    rightPanelPath,
-    setLeftPanelPath,
-    setRightPanelPath,
-  } = useAppStore();
+// ---------------------------------------------------------------------------
+// Hook
+// ---------------------------------------------------------------------------
 
-  useEffect(() => {
-    function handleKeyDown(e: KeyboardEvent) {
-      // Skip when a dialog is open or user is typing in an input
-      if (callbacks.isDialogOpen) return;
-      const target = e.target as HTMLElement;
-      if (
-        target.tagName === "INPUT" ||
-        target.tagName === "TEXTAREA" ||
-        target.isContentEditable
-      ) {
-        return;
-      }
+export function useKeyboardShortcuts(cb: KeyboardShortcutCallbacks) {
+  const activePanel = useAppStore((s) => s.activePanel);
+  const setActivePanel = useAppStore((s) => s.setActivePanel);
+  const clearSelection = useAppStore((s) => s.clearSelection);
+  const vimMode = useSettingsStore((s) => s.vimMode);
 
-      const ctrl = e.ctrlKey || e.metaKey;
+  const enabled = !cb.isDialogOpen;
+  const opts = { enabled, enableOnFormTags: false as const, preventDefault: true };
 
-      // Tab: Switch active panel
-      if (e.key === "Tab" && !ctrl && !e.shiftKey) {
-        e.preventDefault();
-        setActivePanel(activePanel === "left" ? "right" : "left");
-        return;
-      }
+  // ---- Standard shortcuts ----
 
-      // Escape: Clear selection
-      if (e.key === "Escape") {
-        e.preventDefault();
-        clearSelection();
-        return;
-      }
+  useHotkeys("ctrl+k", () => cb.onCommandPalette?.(), opts);
+  useHotkeys("ctrl+c", () => cb.onCopy?.(), opts);
+  useHotkeys("ctrl+s", (e) => { e.preventDefault(); cb.onSync?.(); }, { ...opts, enableOnFormTags: false });
+  useHotkeys("ctrl+shift+s", () => cb.onSend?.(), opts);
+  useHotkeys("ctrl+e", () => cb.onEncrypt?.(), opts);
+  useHotkeys("ctrl+h", () => cb.onHash?.(), opts);
 
-      // Ctrl+C: Copy selected files to other panel
-      if (ctrl && e.key === "c") {
-        e.preventDefault();
-        callbacks.onCopy?.();
-        return;
-      }
+  useHotkeys("backspace", () => cb.onNavigateParent?.(activePanel), opts);
+  useHotkeys("f5", () => cb.onRefresh?.(), opts);
+  useHotkeys("ctrl+r", () => cb.onRefresh?.(), opts);
+  useHotkeys("ctrl+comma", () => cb.onSettings?.(), opts);
+  useHotkeys("f2", () => cb.onRename?.(), opts);
+  useHotkeys("ctrl+n", () => cb.onNewFolder?.(), opts);
+  useHotkeys("ctrl+a", () => cb.onSelectAll?.(activePanel), opts);
+  useHotkeys("delete", () => cb.onDelete?.(), opts);
+  useHotkeys("enter", () => cb.onEnterDirectory?.(), opts);
 
-      // Delete / Backspace (without Alt): Delete selected files
-      if (e.key === "Delete" || (e.key === "Backspace" && !e.altKey)) {
-        e.preventDefault();
-        callbacks.onDelete?.();
-        return;
-      }
+  useHotkeys("escape", () => clearSelection(), opts);
 
-      // F5 or Ctrl+R: Refresh current panel
-      if (e.key === "F5" || (ctrl && e.key === "r")) {
-        e.preventDefault();
-        callbacks.onRefresh?.();
-        return;
-      }
+  useHotkeys(
+    "tab",
+    () => {
+      setActivePanel(activePanel === "left" ? "right" : "left");
+      cb.onSwitchPanel?.();
+    },
+    opts,
+  );
 
-      // Ctrl+N: New folder
-      if (ctrl && e.key === "n") {
-        e.preventDefault();
-        callbacks.onNewFolder?.();
-        return;
-      }
+  // Arrow keys for file list navigation
+  useHotkeys("up", () => cb.onMoveSelection?.("up"), opts);
+  useHotkeys("down", () => cb.onMoveSelection?.("down"), opts);
 
-      // Ctrl+A: Select all files in active panel
-      if (ctrl && e.key === "a") {
-        e.preventDefault();
-        callbacks.onSelectAll?.(activePanel);
-        return;
-      }
+  // ---- Vim mode shortcuts (only active when vimMode enabled) ----
 
-      // Ctrl+,: Open settings
-      if (ctrl && e.key === ",") {
-        e.preventDefault();
-        callbacks.onSettings?.();
-        return;
-      }
+  const vimOpts = { ...opts, enabled: enabled && vimMode };
 
-      // F2: Rename selected file
-      if (e.key === "F2") {
-        e.preventDefault();
-        callbacks.onRename?.();
-        return;
-      }
+  useHotkeys("j", () => cb.onMoveSelection?.("down"), vimOpts);
+  useHotkeys("k", () => cb.onMoveSelection?.("up"), vimOpts);
+  useHotkeys("h", () => cb.onNavigateParent?.(activePanel), vimOpts);
+  useHotkeys("l", () => cb.onEnterDirectory?.(), vimOpts);
 
-      // Alt+Up or Backspace+Alt: Navigate to parent directory
-      if ((e.altKey && e.key === "ArrowUp") || (e.altKey && e.key === "Backspace")) {
-        e.preventDefault();
-        callbacks.onNavigateParent?.(activePanel);
-        return;
-      }
+  // gg -> jump to first, G -> jump to last
+  useHotkeys("g g", () => cb.onJumpEdge?.("first"), vimOpts);
+  useHotkeys("shift+g", () => cb.onJumpEdge?.("last"), vimOpts);
 
-      // Enter: Open selected directory
-      if (e.key === "Enter") {
-        e.preventDefault();
-        callbacks.onEnterDirectory?.();
-        return;
-      }
-    }
-
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
-  }, [
-    activePanel,
-    setActivePanel,
-    clearSelection,
-    leftPanelPath,
-    rightPanelPath,
-    setLeftPanelPath,
-    setRightPanelPath,
-    callbacks,
-  ]);
+  // / -> open command palette (search)
+  useHotkeys("slash", () => cb.onCommandPalette?.(), vimOpts);
 }
