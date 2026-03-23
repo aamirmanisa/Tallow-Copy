@@ -1,11 +1,12 @@
 import { useState, useCallback } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { Panel, PanelGroup, PanelResizeHandle } from "react-resizable-panels";
+import { ThemeProvider } from "@/components/providers/ThemeProvider";
 import { TitleBar } from "@/components/layout/TitleBar";
-import { Sidebar } from "@/components/layout/Sidebar";
+import { IconRail } from "@/components/layout/IconRail";
+import { DestinationSidebar } from "@/components/layout/DestinationSidebar";
 import { StatusBar } from "@/components/layout/StatusBar";
 import { FilePanel } from "@/components/panels/FilePanel";
-import { TransferQueue } from "@/components/panels/TransferQueue";
 import { EncryptDialog } from "@/components/dialogs/EncryptDialog";
 import { SyncConfigDialog } from "@/components/dialogs/SyncConfigDialog";
 import { SettingsDialog } from "@/components/dialogs/SettingsDialog";
@@ -80,42 +81,30 @@ function AppContent() {
   });
 
   return (
-    <div className="flex flex-col h-screen bg-zinc-950 text-zinc-50 overflow-hidden">
+    <div className="flex flex-col h-screen bg-[var(--surface-base)] text-[var(--text-primary)] overflow-hidden" style={{ fontFamily: "'Inter', system-ui, sans-serif" }}>
       <TitleBar />
       <div className="flex flex-1 overflow-hidden">
-        <Sidebar />
-        <PanelGroup direction="vertical" className="flex-1">
-          {/* File panels area */}
-          <Panel defaultSize={showQueue ? 75 : 100} minSize={40}>
-            <PanelGroup direction="horizontal" className="h-full">
-              <Panel defaultSize={50} minSize={30}>
-                <FilePanel
-                  panelId="left"
-                  onOpenEncrypt={handleOpenEncrypt}
-                  onOpenSync={handleOpenSync}
-                />
-              </Panel>
-              <PanelResizeHandle className="w-1 bg-zinc-800 hover:bg-blue-500 transition-colors" />
-              <Panel defaultSize={50} minSize={30}>
-                <FilePanel
-                  panelId="right"
-                  onOpenEncrypt={handleOpenEncrypt}
-                  onOpenSync={handleOpenSync}
-                />
-              </Panel>
-            </PanelGroup>
-          </Panel>
-
-          {/* Transfer queue (collapsible) */}
-          {showQueue && (
-            <>
-              <PanelResizeHandle className="h-1 bg-zinc-800 hover:bg-blue-500 transition-colors" />
-              <Panel defaultSize={25} minSize={10} maxSize={50}>
-                <TransferQueue />
-              </Panel>
-            </>
-          )}
-        </PanelGroup>
+        <IconRail />
+        <DestinationSidebar />
+        <div className="flex-1 overflow-hidden">
+          <PanelGroup direction="horizontal" className="h-full">
+            <Panel defaultSize={50} minSize={30}>
+              <FilePanel
+                panelId="left"
+                onOpenEncrypt={handleOpenEncrypt}
+                onOpenSync={handleOpenSync}
+              />
+            </Panel>
+            <PanelResizeHandle className="w-1 bg-[var(--surface-sidebar)] hover:bg-[var(--accent-600)] transition-colors" />
+            <Panel defaultSize={50} minSize={30}>
+              <FilePanel
+                panelId="right"
+                onOpenEncrypt={handleOpenEncrypt}
+                onOpenSync={handleOpenSync}
+              />
+            </Panel>
+          </PanelGroup>
+        </div>
       </div>
       <StatusBar
         onToggleQueue={toggleQueue}
@@ -147,7 +136,9 @@ function AppContent() {
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <AppContent />
+      <ThemeProvider>
+        <AppContent />
+      </ThemeProvider>
     </QueryClientProvider>
   );
 }
