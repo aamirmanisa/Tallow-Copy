@@ -1,4 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+} from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -12,8 +20,19 @@ const queryClient = new QueryClient({
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
-      <div className="min-h-screen bg-zinc-950 text-zinc-50 flex items-center justify-center">
-        <h1 className="text-4xl font-bold tracking-tight">TallowSync</h1>
+      <div className="min-h-screen bg-background text-foreground flex items-center justify-center">
+        <Card className="w-[400px]">
+          <CardHeader>
+            <CardTitle className="text-2xl">TallowSync</CardTitle>
+            <CardDescription>
+              Desktop file sync powered by the Tallow engine
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="flex gap-2">
+            <Button variant="default">Get Started</Button>
+            <Button variant="outline">Settings</Button>
+          </CardContent>
+        </Card>
       </div>
     </QueryClientProvider>
   );
