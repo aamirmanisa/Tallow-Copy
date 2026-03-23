@@ -653,3 +653,19 @@ Plans:
 - [ ] 48-04-PLAN.md — Transfer operations: TanStack Query hooks, progress streaming, TransferQueue, dialogs
 - [ ] 48-05-PLAN.md — System tray daemon, settings dialog, keyboard shortcuts
 - [ ] 48-06-PLAN.md — Integration pass + end-to-end verification
+
+### Phase 49: Full TallowSync UI redesign — Ive 2026 philosophy, destinations-not-modes, OKLCH cyan teal, Arc personality, all 24 commands
+
+**Goal:** Transform TallowSync from traditional dual-pane file manager into Ive 2026 destinations-not-modes app with Arc Browser personality, OKLCH cyan teal accent system, drag-to-destination interaction, command palette, and all 24 CLI commands mapped to UI
+**Requirements:** [TSUI-01, TSUI-02, TSUI-03, TSUI-04, TSUI-05, TSUI-06, TSUI-07, TSUI-08, TSUI-09, TSUI-10]
+**Depends on:** Phase 48
+**Plans:** 7 plans
+
+Plans:
+- [ ] 49-01-PLAN.md -- OKLCH color system, deps, types, ThemeProvider, NoiseTexture
+- [ ] 49-02-PLAN.md -- IconRail + DestinationSidebar navigation
+- [ ] 49-03-PLAN.md -- App shell restructure, native chrome, Inter font
+- [ ] 49-04-PLAN.md -- DnD infrastructure, FilePanel compact redesign
+- [ ] 49-05-PLAN.md -- Command palette, context menu, sounds, keyboard shortcuts
+- [ ] 49-06-PLAN.md -- Floating transfer overlay, conflict diff panel
+- [ ] 49-07-PLAN.md -- Integration, onboarding tour, settings, visual polish, verification
