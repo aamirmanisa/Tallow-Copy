@@ -24,34 +24,93 @@
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
+
+  /* 5-layer stacked shadow system (Pattern 7) */
+  --shadow-layered:
+    0 1px 2px oklch(0 0 0 / 0.04),
+    0 2px 4px oklch(0 0 0 / 0.04),
+    0 4px 8px oklch(0 0 0 / 0.04),
+    0 8px 16px oklch(0 0 0 / 0.04),
+    0 16px 32px oklch(0 0 0 / 0.04);
 }
+
+/* ---------------------------------------------------------------------------
+ * OKLCH Accent Color System
+ *
+ * --accent-hue drives the entire branded palette. Default 192 (cyan teal).
+ * Individual --accent-{shade} vars are pre-computed by applyAccentHue()
+ * in theme.ts for cross-browser safety (avoids var() in OKLCH channels).
+ * The values below are the static defaults at hue=192.
+ * --------------------------------------------------------------------------- */
 
 :root {
   --radius: 0.5rem;
+
+  /* User-customizable accent hue (0-360) */
+  --accent-hue: 192;
+
+  /* Pre-computed accent palette at default hue=192 */
+  --accent-50:  oklch(0.97 0.02 192);
+  --accent-100: oklch(0.93 0.04 192);
+  --accent-200: oklch(0.86 0.08 192);
+  --accent-300: oklch(0.78 0.12 192);
+  --accent-400: oklch(0.72 0.16 192);
+  --accent-500: oklch(0.72 0.19 192);  /* Primary accent */
+  --accent-600: oklch(0.60 0.18 192);
+  --accent-700: oklch(0.50 0.16 192);
+  --accent-800: oklch(0.40 0.12 192);
+  --accent-900: oklch(0.30 0.08 192);
+
+  /* Semantic surfaces -- warm dark violet (not neutral zinc) */
+  --surface-base:    oklch(0.10 0.008 270);
+  --surface-sidebar: oklch(0.08 0.010 270);
+  --surface-card:    oklch(0.13 0.006 270);
+  --surface-hover:   oklch(0.16 0.008 270);
+  --surface-active:  oklch(0.18 0.010 192 / 0.15);
+
+  /* Text hierarchy */
+  --text-primary:   oklch(0.95 0.005 270);
+  --text-secondary: oklch(0.70 0.005 270);
+  --text-tertiary:  oklch(0.50 0.005 270);
+
+  /* Sidebar gradient (Arc-style: accent-tinted at top, fading to base) */
+  --sidebar-gradient: linear-gradient(
+    180deg,
+    oklch(0.12 0.04 192) 0%,
+    oklch(0.08 0.01 270) 100%
+  );
 }
+
+/* ---------------------------------------------------------------------------
+ * shadcn/ui CSS variable mapping to OKLCH tokens
+ * --------------------------------------------------------------------------- */
 
 .dark,
 :root {
-  --background: oklch(0.145 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.145 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.145 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.985 0 0);
-  --primary-foreground: oklch(0.205 0 0);
-  --secondary: oklch(0.269 0 0);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.269 0 0);
-  --muted-foreground: oklch(0.708 0 0);
-  --accent: oklch(0.269 0 0);
-  --accent-foreground: oklch(0.985 0 0);
+  --background: var(--surface-base);
+  --foreground: var(--text-primary);
+  --card: var(--surface-card);
+  --card-foreground: var(--text-primary);
+  --popover: var(--surface-card);
+  --popover-foreground: var(--text-primary);
+  --primary: var(--accent-500);
+  --primary-foreground: oklch(0.15 0.01 192);
+  --secondary: var(--surface-hover);
+  --secondary-foreground: var(--text-primary);
+  --muted: var(--surface-hover);
+  --muted-foreground: var(--text-secondary);
+  --accent: var(--accent-500);
+  --accent-foreground: oklch(0.15 0.01 192);
   --destructive: oklch(0.396 0.141 25.723);
   --destructive-foreground: oklch(0.637 0.237 25.331);
-  --border: oklch(0.269 0 0);
-  --input: oklch(0.269 0 0);
-  --ring: oklch(0.556 0 0);
+  --border: oklch(0.22 0.008 270);
+  --input: oklch(0.22 0.008 270);
+  --ring: var(--accent-400);
 }
+
+/* ---------------------------------------------------------------------------
+ * Base layer
+ * --------------------------------------------------------------------------- */
 
 @layer base {
   * {
@@ -60,6 +119,36 @@
 
   body {
     @apply bg-background text-foreground;
+    font-family: "Inter", "Inter Variable", system-ui, -apple-system, sans-serif;
     font-feature-settings: "rlig" 1, "calt" 1;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
   }
+}
+
+/* ---------------------------------------------------------------------------
+ * Design tokens -- typography, corners, glass, noise
+ * --------------------------------------------------------------------------- */
+
+/* Negative tracking for headings (-0.04em, Ive/Linear style) */
+.heading {
+  letter-spacing: -0.04em;
+  font-weight: 600;
+}
+
+/* Squircle corners -- progressive enhancement (Chrome 139+ / Tauri WebView2) */
+.squircle {
+  border-radius: 12px;
+  corner-shape: squircle;
+}
+
+/* Frosted glass -- overlays only (backdrop-filter: blur + saturate) */
+.frosted {
+  backdrop-filter: blur(12px) saturate(180%);
+  -webkit-backdrop-filter: blur(12px) saturate(180%);
+}
+
+/* Shadow utility */
+.shadow-layered {
+  box-shadow: var(--shadow-layered);
 }

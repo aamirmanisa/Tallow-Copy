@@ -15,6 +15,9 @@ export interface SettingsState {
   // Appearance
   theme: "dark";
   sidebarDefaultCollapsed: boolean;
+  accentHue: number;
+  soundEnabled: boolean;
+  vimMode: boolean;
 
   // Actions
   setDefaultLeftPath: (path: string) => void;
@@ -24,6 +27,9 @@ export interface SettingsState {
   setDefaultParallelJobs: (jobs: number) => void;
   setVerifyAfterCopy: (verify: boolean) => void;
   setSidebarDefaultCollapsed: (collapsed: boolean) => void;
+  setAccentHue: (hue: number) => void;
+  setSoundEnabled: (enabled: boolean) => void;
+  setVimMode: (enabled: boolean) => void;
 }
 
 export const useSettingsStore = create<SettingsState>()(
@@ -42,6 +48,9 @@ export const useSettingsStore = create<SettingsState>()(
       // Appearance defaults
       theme: "dark" as const,
       sidebarDefaultCollapsed: false,
+      accentHue: 192,
+      soundEnabled: true,
+      vimMode: false,
 
       // Actions
       setDefaultLeftPath: (path) => set({ defaultLeftPath: path }),
@@ -53,6 +62,10 @@ export const useSettingsStore = create<SettingsState>()(
       setVerifyAfterCopy: (verify) => set({ verifyAfterCopy: verify }),
       setSidebarDefaultCollapsed: (collapsed) =>
         set({ sidebarDefaultCollapsed: collapsed }),
+      setAccentHue: (hue) =>
+        set({ accentHue: Math.max(0, Math.min(360, hue)) }),
+      setSoundEnabled: (enabled) => set({ soundEnabled: enabled }),
+      setVimMode: (enabled) => set({ vimMode: enabled }),
     }),
     {
       name: "tallowsync-settings",
