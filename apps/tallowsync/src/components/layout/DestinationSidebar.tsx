@@ -10,11 +10,13 @@ import {
   Monitor,
   Server,
   User,
+  Users,
 } from "lucide-react";
 import { useAppStore, type Section } from "@/lib/store";
 import { useGetDrives } from "@/lib/tauri";
+import { EmptyState } from "@/components/shared/EmptyState";
 
-// ── Section Headers ──────────────────────────────────────────────────
+// -- Section Headers ----------------------------------------------------------
 
 const SECTION_TITLES: Record<Section, string> = {
   local: "Local",
@@ -23,7 +25,7 @@ const SECTION_TITLES: Record<Section, string> = {
   vaults: "Encrypted Vaults",
 };
 
-// ── Quick Access Items ───────────────────────────────────────────────
+// -- Quick Access Items -------------------------------------------------------
 
 interface NavItem {
   label: string;
@@ -45,7 +47,7 @@ const FALLBACK_DRIVES = [
   { label: "E:", path: "E:\\", is_removable: false },
 ];
 
-// ── Network Destinations (placeholder) ───────────────────────────────
+// -- Network Destinations (placeholder) ----------------------------------------
 
 interface NetworkDest {
   label: string;
@@ -61,7 +63,7 @@ const NETWORK_DESTINATIONS: NetworkDest[] = [
   { label: "FTP Server", address: "ftp://files.example.com", icon: <Globe className="w-4 h-4" />, online: false, direction: "one-way" },
 ];
 
-// ── Contacts (placeholder) ───────────────────────────────────────────
+// -- Contacts (placeholder) ---------------------------------------------------
 
 interface Contact {
   name: string;
@@ -75,7 +77,7 @@ const CONTACTS: Contact[] = [
   { name: "Carol Rivera", initials: "CR", online: false },
 ];
 
-// ── Vaults (placeholder) ─────────────────────────────────────────────
+// -- Vaults (placeholder) -----------------------------------------------------
 
 interface Vault {
   name: string;
@@ -87,7 +89,7 @@ const VAULTS: Vault[] = [
   { name: "Work Vault", lastAccessed: "3 days ago" },
 ];
 
-// ── Section Content Components ───────────────────────────────────────
+// -- Section Content Components -----------------------------------------------
 
 function LocalSection() {
   const activePanel = useAppStore((s) => s.activePanel);
@@ -131,6 +133,16 @@ function LocalSection() {
 }
 
 function ConnectedSection() {
+  if (NETWORK_DESTINATIONS.length === 0) {
+    return (
+      <EmptyState
+        icon={Globe}
+        title="No connected devices"
+        description="Add network endpoints to sync files with remote machines."
+      />
+    );
+  }
+
   return (
     <>
       <SidebarGroup title="Endpoints">
@@ -142,17 +154,17 @@ function ConnectedSection() {
             </span>
             <div className="flex flex-col min-w-0">
               <span className="truncate text-sm leading-tight">{dest.label}</span>
-              <span className="truncate text-[10px] text-[var(--muted-foreground)] leading-tight">
+              <span className="truncate text-[10px] leading-tight" style={{ color: "var(--text-tertiary)" }}>
                 {dest.address}
               </span>
             </div>
-            <span className="ml-auto text-[10px] text-[var(--muted-foreground)]">
+            <span className="ml-auto text-[10px]" style={{ color: "var(--text-tertiary)" }}>
               {dest.direction === "two-way" ? "\u2194" : "\u2192"}
             </span>
           </SidebarRow>
         ))}
       </SidebarGroup>
-      <p className="px-3 text-[10px] text-[var(--muted-foreground)] italic mt-2">
+      <p className="px-3 text-[10px] italic mt-2" style={{ color: "var(--text-tertiary)" }}>
         Drop files here to sync
       </p>
     </>
@@ -160,6 +172,16 @@ function ConnectedSection() {
 }
 
 function PeopleSection() {
+  if (CONTACTS.length === 0) {
+    return (
+      <EmptyState
+        icon={Users}
+        title="No contacts yet"
+        description="Discover peers on your network or add contacts to send files directly."
+      />
+    );
+  }
+
   return (
     <>
       <SidebarGroup title="People">
@@ -173,7 +195,7 @@ function PeopleSection() {
           </SidebarRow>
         ))}
       </SidebarGroup>
-      <p className="px-3 text-[10px] text-[var(--muted-foreground)] italic mt-2">
+      <p className="px-3 text-[10px] italic mt-2" style={{ color: "var(--text-tertiary)" }}>
         Drop files here to send
       </p>
     </>
@@ -181,6 +203,17 @@ function PeopleSection() {
 }
 
 function VaultsSection() {
+  if (VAULTS.length === 0) {
+    return (
+      <EmptyState
+        icon={Lock}
+        title="No vaults"
+        description="Create an encrypted vault to protect sensitive files with AES-256-GCM."
+        action={{ label: "Create vault", onClick: () => {} }}
+      />
+    );
+  }
+
   return (
     <>
       <SidebarGroup title="Vaults">
@@ -189,26 +222,29 @@ function VaultsSection() {
             <Lock className="w-4 h-4" />
             <div className="flex flex-col min-w-0">
               <span className="truncate text-sm leading-tight">{vault.name}</span>
-              <span className="truncate text-[10px] text-[var(--muted-foreground)] leading-tight">
+              <span className="truncate text-[10px] leading-tight" style={{ color: "var(--text-tertiary)" }}>
                 {vault.lastAccessed}
               </span>
             </div>
           </SidebarRow>
         ))}
       </SidebarGroup>
-      <p className="px-3 text-[10px] text-[var(--muted-foreground)] italic mt-2">
+      <p className="px-3 text-[10px] italic mt-2" style={{ color: "var(--text-tertiary)" }}>
         Drop files here to encrypt
       </p>
     </>
   );
 }
 
-// ── Shared Primitives ────────────────────────────────────────────────
+// -- Shared Primitives --------------------------------------------------------
 
 function SidebarGroup({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="mb-3">
-      <h3 className="text-[10px] uppercase font-semibold px-3 mb-1 text-[var(--muted-foreground)]" style={{ letterSpacing: "0.06em" }}>
+      <h3
+        className="text-[10px] uppercase font-semibold px-3 mb-1"
+        style={{ color: "var(--text-tertiary)", letterSpacing: "0.06em" }}
+      >
         {title}
       </h3>
       <div className="flex flex-col">{children}</div>
@@ -238,13 +274,13 @@ function StatusDot({ online }: { online: boolean }) {
     <span
       className={[
         "absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full border border-[var(--surface-sidebar,oklch(0.12_0.008_270))]",
-        online ? "bg-emerald-500" : "bg-zinc-500",
+        online ? "bg-emerald-500" : "bg-[var(--text-tertiary)]",
       ].join(" ")}
     />
   );
 }
 
-// ── Section Switcher ─────────────────────────────────────────────────
+// -- Section Switcher ---------------------------------------------------------
 
 const SECTION_CONTENT: Record<Section, React.FC> = {
   local: LocalSection,
@@ -253,7 +289,7 @@ const SECTION_CONTENT: Record<Section, React.FC> = {
   vaults: VaultsSection,
 };
 
-// ── Main Component ───────────────────────────────────────────────────
+// -- Main Component -----------------------------------------------------------
 
 export function DestinationSidebar() {
   const activeSection = useAppStore((s) => s.activeSection);
@@ -263,6 +299,7 @@ export function DestinationSidebar() {
 
   return (
     <div
+      data-tour="destination-sidebar"
       className="flex flex-col h-full shrink-0 border-r border-[var(--border)] overflow-hidden transition-[width] duration-200 ease-out"
       style={{
         width: sidebarExpanded ? 220 : 0,
@@ -274,8 +311,8 @@ export function DestinationSidebar() {
           {/* Section title */}
           <div className="px-3 pt-3 pb-2">
             <h2
-              className="text-[11px] uppercase font-semibold text-[var(--muted-foreground)]"
-              style={{ letterSpacing: "-0.04em" }}
+              className="text-[11px] uppercase font-semibold"
+              style={{ color: "var(--text-tertiary)", letterSpacing: "-0.04em" }}
             >
               {SECTION_TITLES[activeSection]}
             </h2>
