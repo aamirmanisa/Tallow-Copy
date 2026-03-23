@@ -8,6 +8,7 @@ import { FilePanel } from "@/components/panels/FilePanel";
 import { TransferQueue } from "@/components/panels/TransferQueue";
 import { EncryptDialog } from "@/components/dialogs/EncryptDialog";
 import { SyncConfigDialog } from "@/components/dialogs/SyncConfigDialog";
+import { SettingsDialog } from "@/components/dialogs/SettingsDialog";
 import { useAppStore } from "@/lib/store";
 import { useTransferStore } from "@/hooks/useTransferProgress";
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
@@ -40,6 +41,7 @@ function AppContent() {
     "encrypt"
   );
   const [syncOpen, setSyncOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const handleOpenEncrypt = (files: string[], mode: "encrypt" | "decrypt") => {
     setEncryptFiles(files);
@@ -53,7 +55,7 @@ function AppContent() {
 
   const runningCount = jobs.filter((j) => j.status === "running").length;
 
-  const isDialogOpen = encryptOpen || syncOpen;
+  const isDialogOpen = encryptOpen || syncOpen || settingsOpen;
 
   const handleNavigateParent = useCallback(
     (panelId: "left" | "right") => {
@@ -74,6 +76,7 @@ function AppContent() {
     onRefresh: () => {
       queryClient.invalidateQueries({ queryKey: ["directory"] });
     },
+    onSettings: () => setSettingsOpen(true),
   });
 
   return (
@@ -132,6 +135,10 @@ function AppContent() {
         onClose={() => setSyncOpen(false)}
         srcPath={leftPanelPath}
         destPath={rightPanelPath}
+      />
+      <SettingsDialog
+        open={settingsOpen}
+        onOpenChange={setSettingsOpen}
       />
     </div>
   );

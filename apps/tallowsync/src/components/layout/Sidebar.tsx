@@ -5,9 +5,11 @@ import {
   FileText,
   HardDrive,
   Home,
+  Loader2,
   Monitor,
 } from "lucide-react";
 import { useAppStore } from "@/lib/store";
+import { useGetDrives } from "@/lib/tauri";
 
 interface QuickAccessItem {
   label: string;
@@ -38,10 +40,11 @@ const QUICK_ACCESS: QuickAccessItem[] = [
   },
 ];
 
-const DRIVES = [
-  { label: "C:", path: "C:\\" },
-  { label: "D:", path: "D:\\" },
-  { label: "E:", path: "E:\\" },
+// Fallback drives when Tauri IPC is unavailable (dev mode)
+const FALLBACK_DRIVES = [
+  { label: "C:", path: "C:\\", is_removable: false },
+  { label: "D:", path: "D:\\", is_removable: false },
+  { label: "E:", path: "E:\\", is_removable: false },
 ];
 
 export function Sidebar() {
@@ -52,6 +55,10 @@ export function Sidebar() {
     setLeftPanelPath,
     setRightPanelPath,
   } = useAppStore();
+
+  // Fetch real drives from Rust backend
+  const { data: drives, isLoading: drivesLoading } = useGetDrives();
+  const driveList = drives ?? FALLBACK_DRIVES;
 
   const navigateTo = (path: string) => {
     if (activePanel === "left") {
@@ -103,7 +110,12 @@ export function Sidebar() {
             <h3 className="text-[10px] uppercase tracking-wider text-zinc-500 font-semibold px-2 mb-1">
               Drives
             </h3>
-            {DRIVES.map((drive) => (
+            {drivesLoading && (
+              <div className="flex items-center justify-center py-2">
+                <Loader2 className="w-3.5 h-3.5 text-zinc-500 animate-spin" />
+              </div>
+            )}
+            {driveList.map((drive) => (
               <button
                 key={drive.path}
                 onClick={() => navigateTo(drive.path)}
@@ -111,6 +123,9 @@ export function Sidebar() {
               >
                 <HardDrive className="w-4 h-4 text-zinc-400" />
                 <span>{drive.label}</span>
+                {drive.is_removable && (
+                  <span className="text-[9px] text-zinc-500 ml-auto">USB</span>
+                )}
               </button>
             ))}
           </div>
