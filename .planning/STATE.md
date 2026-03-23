@@ -4,13 +4,13 @@ milestone: v0.4
 milestone_name: Security Intelligence Platform
 status: in-progress
 stopped_at: Completed 49-06-PLAN.md
-last_updated: "2026-03-23T15:15:21Z"
+last_updated: "2026-03-23T15:17:08.601Z"
 last_activity: 2026-03-23 -- Phase 49 Plan 06 complete (Transfer Overlay + Conflict Diff Panel)
 progress:
   total_phases: 32
   completed_phases: 14
   total_plans: 107
-  completed_plans: 59
+  completed_plans: 58
   percent: 61
 ---
 
@@ -181,6 +181,7 @@ Phase 26 decisions:
 - [Phase 49]: Warm dark violet surfaces (hue 270) not neutral zinc; 24 commands in 3 layers with 7 eliminated (absorbed into behavior)
 - [Phase 49]: Native decorations: true replaces frameless window; TransferQueue removed from layout for floating overlay
 - [Phase 49]: PointerSensor 8px activation distance prevents DnD from stealing clicks; 4 surface commands (Copy/Sync/Send/Chat) in FilePanel toolbar
+- [Phase 49]: Installed motion (framer-motion successor) for spring animation and AnimatePresence in floating overlay
 
 ### Roadmap Evolution
 
