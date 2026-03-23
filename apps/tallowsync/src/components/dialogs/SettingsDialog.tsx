@@ -1,0 +1,190 @@
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+} from "@/components/ui/dialog";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { useSettingsStore } from "@/lib/settings-store";
+import { Shield, Zap, Palette, Info } from "lucide-react";
+
+interface SettingsDialogProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+}
+
+export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
+  const settings = useSettingsStore();
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-[540px]">
+        <DialogHeader>
+          <DialogTitle>Settings</DialogTitle>
+          <DialogDescription>
+            Configure TallowSync preferences
+          </DialogDescription>
+        </DialogHeader>
+
+        <Tabs defaultValue="general" className="w-full">
+          <TabsList className="grid w-full grid-cols-4">
+            <TabsTrigger value="general" className="gap-1.5 text-xs">
+              <Shield className="h-3.5 w-3.5" />
+              General
+            </TabsTrigger>
+            <TabsTrigger value="transfer" className="gap-1.5 text-xs">
+              <Zap className="h-3.5 w-3.5" />
+              Transfer
+            </TabsTrigger>
+            <TabsTrigger value="appearance" className="gap-1.5 text-xs">
+              <Palette className="h-3.5 w-3.5" />
+              Appearance
+            </TabsTrigger>
+            <TabsTrigger value="about" className="gap-1.5 text-xs">
+              <Info className="h-3.5 w-3.5" />
+              About
+            </TabsTrigger>
+          </TabsList>
+
+          {/* General Tab */}
+          <TabsContent value="general" className="space-y-4 mt-4">
+            <div className="space-y-2">
+              <Label htmlFor="left-path">Default left panel path</Label>
+              <Input
+                id="left-path"
+                value={settings.defaultLeftPath}
+                onChange={(e) => settings.setDefaultLeftPath(e.target.value)}
+                placeholder="C:\"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="right-path">Default right panel path</Label>
+              <Input
+                id="right-path"
+                value={settings.defaultRightPath}
+                onChange={(e) => settings.setDefaultRightPath(e.target.value)}
+                placeholder="C:\"
+              />
+            </div>
+            <div className="flex items-center justify-between">
+              <Label htmlFor="show-hidden">Show hidden files</Label>
+              <Switch
+                id="show-hidden"
+                checked={settings.showHiddenFiles}
+                onCheckedChange={settings.setShowHiddenFiles}
+              />
+            </div>
+            <div className="flex items-center justify-between">
+              <Label htmlFor="confirm-delete">Confirm before delete</Label>
+              <Switch
+                id="confirm-delete"
+                checked={settings.confirmBeforeDelete}
+                onCheckedChange={settings.setConfirmBeforeDelete}
+              />
+            </div>
+          </TabsContent>
+
+          {/* Transfer Tab */}
+          <TabsContent value="transfer" className="space-y-4 mt-4">
+            <div className="space-y-2">
+              <Label htmlFor="parallel-jobs">
+                Default parallel jobs (1-32)
+              </Label>
+              <Input
+                id="parallel-jobs"
+                type="number"
+                min={1}
+                max={32}
+                value={settings.defaultParallelJobs}
+                onChange={(e) =>
+                  settings.setDefaultParallelJobs(parseInt(e.target.value) || 8)
+                }
+              />
+            </div>
+            <div className="flex items-center justify-between">
+              <div>
+                <Label htmlFor="verify-copy">Verify after copy</Label>
+                <p className="text-xs text-zinc-500 mt-0.5">
+                  BLAKE3 hash verification after each file copy
+                </p>
+              </div>
+              <Switch
+                id="verify-copy"
+                checked={settings.verifyAfterCopy}
+                onCheckedChange={settings.setVerifyAfterCopy}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label>Default encryption algorithm</Label>
+              <div className="text-sm text-zinc-400 bg-zinc-800 rounded-md px-3 py-2">
+                AES-256-GCM (hardware-accelerated)
+              </div>
+            </div>
+          </TabsContent>
+
+          {/* Appearance Tab */}
+          <TabsContent value="appearance" className="space-y-4 mt-4">
+            <div className="space-y-2">
+              <Label>Theme</Label>
+              <div className="text-sm text-zinc-400 bg-zinc-800 rounded-md px-3 py-2">
+                Dark (default)
+              </div>
+              <p className="text-xs text-zinc-500">
+                Light mode coming in a future update
+              </p>
+            </div>
+            <div className="flex items-center justify-between">
+              <Label htmlFor="sidebar-collapsed">
+                Sidebar collapsed by default
+              </Label>
+              <Switch
+                id="sidebar-collapsed"
+                checked={settings.sidebarDefaultCollapsed}
+                onCheckedChange={settings.setSidebarDefaultCollapsed}
+              />
+            </div>
+          </TabsContent>
+
+          {/* About Tab */}
+          <TabsContent value="about" className="space-y-4 mt-4">
+            <div className="space-y-3">
+              <div>
+                <Label className="text-zinc-500">Application</Label>
+                <p className="text-sm text-zinc-200 mt-1">TallowSync v0.1.0</p>
+              </div>
+              <div>
+                <Label className="text-zinc-500">Engine</Label>
+                <p className="text-sm text-zinc-200 mt-1">
+                  Powered by Tallow v0.4
+                </p>
+              </div>
+              <div>
+                <Label className="text-zinc-500">Features</Label>
+                <ul className="text-sm text-zinc-400 mt-1 space-y-1">
+                  <li>AES-256-GCM + Argon2id encryption</li>
+                  <li>BLAKE3 file verification</li>
+                  <li>Parallel delta-sync with rayon</li>
+                  <li>QUIC peer-to-peer transfer</li>
+                </ul>
+              </div>
+              <div className="pt-2 border-t border-zinc-800">
+                <button
+                  className="text-sm text-blue-400 hover:text-blue-300 transition-colors"
+                  onClick={() => {
+                    window.open("https://tallow-lang.org", "_blank");
+                  }}
+                >
+                  tallow-lang.org
+                </button>
+              </div>
+            </div>
+          </TabsContent>
+        </Tabs>
+      </DialogContent>
+    </Dialog>
+  );
+}
