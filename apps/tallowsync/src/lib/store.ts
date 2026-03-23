@@ -1,5 +1,8 @@
 import { create } from "zustand";
 
+/** Navigation sections for the icon rail / destination sidebar */
+export type Section = "local" | "connected" | "people" | "vaults";
+
 export interface AppStore {
   // Panel state
   leftPanelPath: string;
@@ -19,8 +22,15 @@ export interface AppStore {
   showHidden: boolean;
   toggleShowHidden: () => void;
 
-  // Sidebar
+  // Sidebar (new: destinations model)
+  activeSection: Section;
+  setActiveSection: (section: Section) => void;
+  sidebarExpanded: boolean;
+  toggleSidebarExpanded: () => void;
+
+  /** @deprecated Use sidebarExpanded (inverted) */
   sidebarCollapsed: boolean;
+  /** @deprecated Use toggleSidebarExpanded */
   toggleSidebar: () => void;
 
   // Active panel
@@ -52,10 +62,24 @@ export const useAppStore = create<AppStore>((set) => ({
   showHidden: false,
   toggleShowHidden: () => set((state) => ({ showHidden: !state.showHidden })),
 
-  // Sidebar
+  // Sidebar — destinations model
+  activeSection: "local",
+  setActiveSection: (section) => set({ activeSection: section }),
+  sidebarExpanded: true,
+  toggleSidebarExpanded: () =>
+    set((state) => ({
+      sidebarExpanded: !state.sidebarExpanded,
+      sidebarCollapsed: state.sidebarExpanded, // keep legacy in sync
+    })),
+
+  /** @deprecated */
   sidebarCollapsed: false,
+  /** @deprecated */
   toggleSidebar: () =>
-    set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
+    set((state) => ({
+      sidebarCollapsed: !state.sidebarCollapsed,
+      sidebarExpanded: state.sidebarCollapsed, // keep new field in sync
+    })),
 
   // Active panel
   activePanel: "left",
