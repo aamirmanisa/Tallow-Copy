@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v0.4
 milestone_name: Security Intelligence Platform
 status: in-progress
-stopped_at: Completed 48-03-PLAN.md (TallowSync core UI shell)
-last_updated: "2026-03-23T04:18:24.102Z"
+stopped_at: Completed 48-02-PLAN.md (TallowSync IPC commands and TypeScript bindings)
+last_updated: "2026-03-23T04:23:33.951Z"
 last_activity: 2026-03-23 -- Phase 48 Plan 03 complete (TallowSync core UI shell)
 progress:
   total_phases: 31
   completed_phases: 14
   total_plans: 100
-  completed_plans: 49
+  completed_plans: 50
   percent: 57
 ---
 
@@ -173,6 +173,7 @@ Phase 26 decisions:
 - [Phase 31]: @ai_system uses named arg (risk: .high) vs @ai_risk_level positional (.high); W1402 for migration; Art.9 sub-fields independent of HIGH_RISK_REQUIRED_FIELDS
 - [Phase 48]: Path dependency (tallow = { path = '../../../' }) instead of Cargo workspace; manual file creation for full control; frameless window; dark-only zinc theme
 - [Phase 48]: Mock data fallback in FilePanel via dynamic import try/catch for Tauri bindings
+- [Phase 48]: Pinned specta to rc.22 (required by tauri-specta rc.21); manual bindings.ts fallback since specta export only triggers at runtime
 
 ### Roadmap Evolution
 
@@ -205,6 +206,6 @@ Phase 24 decisions:
 
 ## Session Continuity
 
-Last session: 2026-03-23T04:18:24.088Z
-Stopped at: Completed 48-03-PLAN.md (TallowSync core UI shell)
+Last session: 2026-03-23T04:23:33.939Z
+Stopped at: Completed 48-02-PLAN.md (TallowSync IPC commands and TypeScript bindings)
 Resume file: None
