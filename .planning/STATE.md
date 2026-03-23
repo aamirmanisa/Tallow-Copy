@@ -3,14 +3,14 @@ gsd_state_version: 1.0
 milestone: v0.4
 milestone_name: Security Intelligence Platform
 status: in-progress
-stopped_at: Completed 49-02-PLAN.md
-last_updated: "2026-03-23T15:07:52.244Z"
+stopped_at: Completed 49-01-PLAN.md
+last_updated: "2026-03-23T15:10:43.829Z"
 last_activity: 2026-03-23 -- Phase 49 Plan 02 complete (Icon Rail + Destination Sidebar)
 progress:
   total_phases: 32
   completed_phases: 14
   total_plans: 107
-  completed_plans: 53
+  completed_plans: 54
   percent: 57
 ---
 
@@ -177,6 +177,8 @@ Phase 26 decisions:
 - [Phase 48]: TanStack Query hooks wrap bindings.ts for cache invalidation; transfer store separate from app store
 - [Phase 48]: StatusBar optional props for backward compat with plan 04 TransferQueue; Zustand persist for settings localStorage; show_menu_on_left_click replaces deprecated API
 - [Phase 49]: Section type defined inline in store.ts (plan 01 not yet executed)
+- [Phase 49]: Pre-compute OKLCH accent shades via JS instead of var() in OKLCH channels for cross-browser safety
+- [Phase 49]: Warm dark violet surfaces (hue 270) not neutral zinc; 24 commands in 3 layers with 7 eliminated (absorbed into behavior)
 
 ### Roadmap Evolution
 
@@ -210,6 +212,6 @@ Phase 24 decisions:
 
 ## Session Continuity
 
-Last session: 2026-03-23T15:07:52.232Z
-Stopped at: Completed 49-02-PLAN.md
+Last session: 2026-03-23T15:10:43.820Z
+Stopped at: Completed 49-01-PLAN.md
 Resume file: None
