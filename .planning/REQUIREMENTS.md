@@ -480,6 +480,26 @@ Close the interpreter-codegen gap from 32% to 90%+.
 | CGEN-07 | Stdlib codegen tier 2 (crypto, http, net, db) | SHOULD | 4 complex stdlib modules compile via FFI; PQC crypto, HTTP client, TCP/UDP sockets, SQLite queries work in compiled binaries |
 | CGEN-08 | Result/Option method codegen | MUST | Result methods (map, unwrap_or, and_then, is_ok/is_err) and Option methods compile; ? operator chain works in compiled code |
 
+## Domain 39: TallowSync Desktop App
+
+Cross-platform desktop GUI wrapping tallow's transfer/sync/crypto engine in a Tauri v2 + React 19 application.
+
+| ID | Requirement | Priority | Acceptance Criteria |
+|----|-------------|----------|---------------------|
+| TSYNC-01 | Tauri v2 project scaffold | MUST | `cargo tauri dev` launches a desktop window with React 19 + Vite frontend and Rust backend depending on tallow lib crate |
+| TSYNC-02 | shadcn/ui + Tailwind v4 setup | MUST | Dark-themed component library initialized with button, card, dialog components and Tailwind v4 JIT |
+| TSYNC-03 | Filesystem IPC commands | MUST | list_directory, create_directory, delete_files, rename_file, get_file_info, get_drives exposed as typed Tauri commands |
+| TSYNC-04 | Transfer IPC commands | MUST | copy_files, fast_copy, delta_sync wrapped as #[tauri::command] with Channel-based progress streaming throttled to 60fps |
+| TSYNC-05 | Crypto IPC commands | MUST | encrypt_file, decrypt_file, hash_file, encrypt_directory, decrypt_directory bridged from tallow vault functions |
+| TSYNC-06 | Dual file panel UI | MUST | Two resizable file panels with directory listings showing icon, name, size, date; double-click navigation; multi-select |
+| TSYNC-07 | Layout components | MUST | Custom frameless title bar with window controls, collapsible sidebar with drive list, breadcrumb navigation, status bar |
+| TSYNC-08 | TanStack Query integration | MUST | All Tauri commands wrapped in TanStack Query hooks with caching, invalidation, and mutation patterns |
+| TSYNC-09 | Transfer queue UI | MUST | Active and completed transfers shown with progress bars, current file, speed, cancel button |
+| TSYNC-10 | Encryption and sync dialogs | MUST | EncryptDialog with password input/validation; SyncConfigDialog with verify/delete-extra/jobs options |
+| TSYNC-11 | System tray daemon | MUST | Tray icon with Show/Pause/Quit menu; close hides to tray; left-click restores window |
+| TSYNC-12 | Settings and shortcuts | SHOULD | Settings dialog with persistence (Zustand + localStorage); 10+ keyboard shortcuts for common file ops |
+
+
 ## Traceability
 
 | Requirement | Phase | Status |
@@ -532,12 +552,13 @@ Close the interpreter-codegen gap from 32% to 90%+.
 | LTECH-01..08 | Phase 46 | Pending |
 | ETHICS-01..10 | Phase 46 | Pending |
 | CGEN-01..08 | Phase 47 | Pending |
+| TSYNC-01..12 | Phase 48 | Pending |
 
 **Coverage:**
-- v0.4 requirements: 333 total
-- Mapped to phases: 325
+- v0.4 requirements: 345 total
+- Mapped to phases: 337
 - Unmapped: 0
 
 ---
 *Requirements defined: 2026-03-05*
-*Last updated: 2026-03-05 -- full security intelligence platform (214 new, 325 total across 37 domains)*
+*Last updated: 2026-03-22 -- added TallowSync desktop app requirements (TSYNC-01..12, 12 new, 345 total across 39 domains)*

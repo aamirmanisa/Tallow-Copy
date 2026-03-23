@@ -630,3 +630,26 @@ Plans:
 - [x] 47-04-PLAN.md — Stdlib tier 2 stubs (crypto, http, net, db, compress, regex) + parity test
 - [ ] 47-05-PLAN.md — Gap closure: 8 missing array methods + real regex/compress FFI
 - [ ] 47-06-PLAN.md — Gap closure: self_host.tl compilation + parity verification
+
+
+### Phase 48: Build TallowSync Tauri v2 desktop app
+
+**Goal:** Cross-platform desktop GUI wrapping tallow's 24 transfer/sync/crypto CLI commands into a polished file manager with dual-panel navigation, real-time progress streaming, encryption dialogs, and system tray daemon mode
+**Depends on:** Phase 47
+**Requirements**: TSYNC-01 through TSYNC-12
+**Success Criteria** (what must be TRUE):
+  1. `cargo tauri dev` launches a frameless desktop window with React 19 + shadcn/ui frontend
+  2. Rust backend depends on tallow lib crate and wraps transfer/crypto functions as typed IPC commands
+  3. Dual resizable file panels browse real directories with breadcrumb navigation
+  4. File copy/sync operations show real-time progress via Tauri Channel streaming
+  5. Encrypt/decrypt dialogs wrap tallow vault functions with password input
+  6. System tray icon with hide-to-tray on close and Show/Pause/Quit menu
+**Plans**: 6 plans
+
+Plans:
+- [ ] 48-01-PLAN.md — Project scaffolding: Tauri v2 + React 19 + Vite + shadcn/ui + tallow path dependency
+- [ ] 48-02-PLAN.md — Rust IPC commands: filesystem, copy, sync, crypto, system with tauri-specta bindings
+- [ ] 48-03-PLAN.md — Frontend core UI: TitleBar, Sidebar, dual FilePanel, StatusBar, Zustand store
+- [ ] 48-04-PLAN.md — Transfer operations: TanStack Query hooks, progress streaming, TransferQueue, dialogs
+- [ ] 48-05-PLAN.md — System tray daemon, settings dialog, keyboard shortcuts
+- [ ] 48-06-PLAN.md — Integration pass + end-to-end verification
