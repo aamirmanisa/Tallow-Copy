@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v0.4
 milestone_name: Security Intelligence Platform
 status: in-progress
-stopped_at: Completed 49-03-PLAN.md
-last_updated: "2026-03-23T15:14:44.419Z"
-last_activity: 2026-03-23 -- Phase 49 Plan 03 complete (App Shell Restructure)
+stopped_at: Completed 49-06-PLAN.md
+last_updated: "2026-03-23T15:15:21Z"
+last_activity: 2026-03-23 -- Phase 49 Plan 06 complete (Transfer Overlay + Conflict Diff Panel)
 progress:
   total_phases: 32
   completed_phases: 14
   total_plans: 107
-  completed_plans: 55
-  percent: 59
+  completed_plans: 59
+  percent: 61
 ---
 
 # Project State
@@ -27,11 +27,11 @@ See: .planning/PROJECT.md (updated 2026-03-05)
 
 Milestone: v0.4 Security Intelligence Platform
 Phase: 49 of 49 (Full TallowSync UI Redesign)
-Plan: 3 of 10 complete
+Plan: 6 of 10 complete
 Status: in-progress
-Last activity: 2026-03-23 -- Phase 49 Plan 03 complete (App Shell Restructure)
+Last activity: 2026-03-23 -- Phase 49 Plan 06 complete (Transfer Overlay + Conflict Diff Panel)
 
-Progress: [██████░░░░] 59%
+Progress: [██████░░░░] 61%
 
 ## Performance Metrics
 
@@ -180,6 +180,7 @@ Phase 26 decisions:
 - [Phase 49]: Pre-compute OKLCH accent shades via JS instead of var() in OKLCH channels for cross-browser safety
 - [Phase 49]: Warm dark violet surfaces (hue 270) not neutral zinc; 24 commands in 3 layers with 7 eliminated (absorbed into behavior)
 - [Phase 49]: Native decorations: true replaces frameless window; TransferQueue removed from layout for floating overlay
+- [Phase 49]: PointerSensor 8px activation distance prevents DnD from stealing clicks; 4 surface commands (Copy/Sync/Send/Chat) in FilePanel toolbar
 
 ### Roadmap Evolution
 
@@ -213,6 +214,6 @@ Phase 24 decisions:
 
 ## Session Continuity
 
-Last session: 2026-03-23T15:14:44.409Z
-Stopped at: Completed 49-03-PLAN.md
+Last session: 2026-03-23T15:16:20.439Z
+Stopped at: Completed 49-04-PLAN.md
 Resume file: None
