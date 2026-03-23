@@ -3,6 +3,7 @@ use tauri_specta::{collect_commands, Builder};
 
 mod commands;
 mod progress;
+mod tray;
 
 pub fn run() {
     let builder = Builder::<tauri::Wry>::new()
@@ -43,6 +44,23 @@ pub fn run() {
         .invoke_handler(builder.invoke_handler())
         .setup(move |app| {
             builder.mount_events(app);
+
+            // System tray with Show/Pause/Quit menu
+            tray::setup_tray(app)?;
+
+            // Hide to tray on window close (instead of quitting)
+            let app_handle = app.handle().clone();
+            if let Some(window) = app.get_webview_window("main") {
+                window.on_window_event(move |event| {
+                    if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                        api.prevent_close();
+                        if let Some(win) = app_handle.get_webview_window("main") {
+                            let _ = win.hide();
+                        }
+                    }
+                });
+            }
+
             #[cfg(debug_assertions)]
             {
                 let window = app.get_webview_window("main").unwrap();
