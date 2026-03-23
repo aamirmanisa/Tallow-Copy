@@ -3,15 +3,15 @@ gsd_state_version: 1.0
 milestone: v0.4
 milestone_name: Security Intelligence Platform
 status: in-progress
-stopped_at: Completed 49-01-PLAN.md
-last_updated: "2026-03-23T15:10:43.829Z"
-last_activity: 2026-03-23 -- Phase 49 Plan 02 complete (Icon Rail + Destination Sidebar)
+stopped_at: Completed 49-03-PLAN.md
+last_updated: "2026-03-23T15:14:44.419Z"
+last_activity: 2026-03-23 -- Phase 49 Plan 03 complete (App Shell Restructure)
 progress:
   total_phases: 32
   completed_phases: 14
   total_plans: 107
-  completed_plans: 54
-  percent: 57
+  completed_plans: 55
+  percent: 59
 ---
 
 # Project State
@@ -27,11 +27,11 @@ See: .planning/PROJECT.md (updated 2026-03-05)
 
 Milestone: v0.4 Security Intelligence Platform
 Phase: 49 of 49 (Full TallowSync UI Redesign)
-Plan: 2 of 10 complete
+Plan: 3 of 10 complete
 Status: in-progress
-Last activity: 2026-03-23 -- Phase 49 Plan 02 complete (Icon Rail + Destination Sidebar)
+Last activity: 2026-03-23 -- Phase 49 Plan 03 complete (App Shell Restructure)
 
-Progress: [██████░░░░] 57%
+Progress: [██████░░░░] 59%
 
 ## Performance Metrics
 
@@ -179,6 +179,7 @@ Phase 26 decisions:
 - [Phase 49]: Section type defined inline in store.ts (plan 01 not yet executed)
 - [Phase 49]: Pre-compute OKLCH accent shades via JS instead of var() in OKLCH channels for cross-browser safety
 - [Phase 49]: Warm dark violet surfaces (hue 270) not neutral zinc; 24 commands in 3 layers with 7 eliminated (absorbed into behavior)
+- [Phase 49]: Native decorations: true replaces frameless window; TransferQueue removed from layout for floating overlay
 
 ### Roadmap Evolution
 
@@ -212,6 +213,6 @@ Phase 24 decisions:
 
 ## Session Continuity
 
-Last session: 2026-03-23T15:10:43.820Z
-Stopped at: Completed 49-01-PLAN.md
+Last session: 2026-03-23T15:14:44.409Z
+Stopped at: Completed 49-03-PLAN.md
 Resume file: None
