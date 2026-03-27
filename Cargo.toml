@@ -89,6 +89,28 @@ lz4_flex = "0.11"
 filetime = "0.2"
 rayon = "1.10"
 
+# Post-Quantum Crypto — real PQClean C implementations
+pqcrypto-traits = "0.3"
+pqcrypto-sphincsplus = "0.7"
+pqcrypto-falcon = "0.4"
+pqcrypto-frodo = "0.4"
+pqcrypto-classicmceliece = "0.2"
+
+# BLS signatures (Supranational C/asm library)
+blst = "0.3"
+
+# Chinese national standards (OSCCA)
+sm3 = "0.4"
+sm4 = "0.5"
+
+# Russian national standards (GOST)
+streebog = "0.10"
+kuznyechik = "0.8"
+
+# Block cipher modes
+cbc = "0.1"
+fast_rsync = "0.2.0"
+
 [features]
 default = []
 packet-capture = ["dep:pcap"]

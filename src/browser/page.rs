@@ -93,6 +93,18 @@ pub struct Page {
 }
 
 impl Page {
+    /// Create a Page from an existing CDP client and session ID.
+    /// Used by BrowserPool to wrap acquired pool handles as Page objects.
+    pub fn from_cdp(client: CdpClient, session_id: String) -> Self {
+        Self {
+            client,
+            session_id,
+            frame_id: String::new(),
+            timeout: Duration::from_secs(30),
+            iframe_doc_object_id: None,
+        }
+    }
+
     /// Navigate to a URL and wait for the specified lifecycle event.
     pub async fn navigate(
         &self,

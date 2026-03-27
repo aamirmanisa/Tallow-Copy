@@ -3,6 +3,17 @@ pub mod copy;
 pub mod sync;
 pub mod crypto;
 pub mod system;
+pub mod network;
+pub mod cloud;
+pub mod security;
+pub mod transfers;
+pub mod identity;
+pub mod oauth;
+pub mod lan;
+pub mod lan_scan;
+pub mod relay;
+pub mod wire;
+pub mod chat;
 
 use tallow::interp::Value;
 

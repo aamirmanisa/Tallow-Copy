@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Concept 4 — Terminal Native</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&display=swap');
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:'JetBrains Mono',monospace;background:#0A0A0A;color:rgba(255,255,255,0.5);width:1200px;height:800px;overflow:hidden;display:grid;grid-template-rows:32px 1fr 24px}
+  .top{background:#0A0A0A;border-bottom:1px solid rgba(255,255,255,0.06);display:flex;align-items:center;padding:0 12px;gap:0;font-size:12px}
+  .tab{padding:6px 14px;color:rgba(255,255,255,0.25);border-bottom:1px solid transparent}
+  .tab.a{color:rgba(255,255,255,0.8);border-bottom-color:#4ADE80}
+  .ver{margin-left:auto;font-size:11px;color:rgba(255,255,255,0.15)}
+  .term{padding:20px 24px;overflow-y:auto;font-size:13px;line-height:1.9}
+  .p{color:#4ADE80} .c{color:rgba(255,255,255,0.85)} .f{color:#60A5FA} .pa{color:#FBBF24} .d{color:rgba(255,255,255,0.18)} .ok{color:#4ADE80} .e{color:#F87171} .i{color:#60A5FA}
+  .block{background:rgba(255,255,255,0.02);border:1px solid rgba(255,255,255,0.04);border-radius:6px;padding:12px 16px;margin:8px 0}
+  .br{display:flex;justify-content:space-between}
+  .ip{display:inline-block;width:140px;height:2px;background:rgba(255,255,255,0.06);border-radius:1px;vertical-align:middle;margin:0 8px;overflow:hidden}
+  .ipf{height:100%;background:#4ADE80;border-radius:1px}
+  .il{display:flex;align-items:center;gap:8px;margin-top:16px;padding-top:16px;border-top:1px solid rgba(255,255,255,0.04)}
+  .cur{display:inline-block;width:8px;height:16px;background:#4ADE80;animation:b 1s step-end infinite}
+  @keyframes b{50%{opacity:0}}
+  .sl{background:#0A0A0A;border-top:1px solid rgba(255,255,255,0.06);display:flex;align-items:center;justify-content:space-between;padding:0 12px;font-size:11px;color:rgba(255,255,255,0.18)}
+  .mode{background:#4ADE80;color:#0A0A0A;padding:2px 8px;font-weight:600;font-size:10px}
+</style>
+</head>
+<body>
+<div class="top">
+  <div class="tab a">transfers</div><div class="tab">network</div><div class="tab">vault</div><div class="tab">cloud</div><div class="tab">config</div>
+  <span class="ver">tallow-sync v1.0.0</span>
+</div>
+<div class="term">
+  <div><span class="p">❯</span> <span class="c">sync</span> <span class="f">--mode</span> delta <span class="f">--verify</span> <span class="f">--threads</span> 16 <span class="pa">E:\Tallow</span> <span class="pa">C:\Users\User\Documents\Tallow</span></div>
+  <div class="block">
+    <div class="br"><span><span class="i">scanning</span> E:\Tallow <span class="d">·</span> 115,046 files <span class="d">·</span> 30.9 GB</span><span class="d">3.2s</span></div>
+    <div class="br"><span><span class="i">scanning</span> C:\Users\User\Documents\Tallow <span class="d">·</span> 115,044 files</span><span class="d">3.8s</span></div>
+    <div class="br" style="margin-top:8px"><span><span class="i">comparing</span> 115,046 files</span></div>
+    <div style="margin-top:4px">&nbsp;&nbsp;<span class="ok">+ ADD</span>&nbsp;&nbsp;config.toml <span class="d">2.4 KB</span></div>
+    <div>&nbsp;&nbsp;<span class="i">~ UPD</span>&nbsp;&nbsp;.mcp.json <span class="d">0 B</span></div>
+    <div>&nbsp;&nbsp;<span class="e">- DEL</span>&nbsp;&nbsp;old_cache.tmp <span class="d">removed from dest</span></div>
+    <div style="margin-top:8px"><span class="d">progress</span> <div class="ip"><div class="ipf" style="width:72%"></div></div> <span class="c">72%</span> <span class="d">22.3/30.9 GB · 104 MB/s · eta 1:23</span></div>
+  </div>
+  <div style="margin-top:4px"><span class="p">❯</span> <span class="c">quic send</span> <span class="pa">report.pdf</span> <span class="f">--to</span> 192.168.1.105:6881</div>
+  <div class="block">
+    <div><span class="ok">✓ sent</span> report.pdf <span class="d">4.2 MB in 0.3s · blake3 verified · TLS 1.3</span></div>
+  </div>
+  <div style="margin-top:4px"><span class="p">❯</span> <span class="c">peers</span></div>
+  <div class="block">
+    <div>&nbsp;&nbsp;<span class="ok">●</span> Cosmic Mole&nbsp;&nbsp;&nbsp;&nbsp;<span class="d">badge-canyon-quartz-yacht&nbsp;&nbsp;&nbsp;&nbsp;192.168.1.101</span></div>
+    <div>&nbsp;&nbsp;<span class="ok">●</span> Violet Bass&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span class="d">muse-citrus-robin-polar&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;192.168.4.212</span></div>
+    <div>&nbsp;&nbsp;<span class="ok">●</span> Misty Lark&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span class="d">larch-shelf-trail-axle&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;192.168.1.105</span></div>
+    <div>&nbsp;&nbsp;<span class="ok">●</span> Sage Pike&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span class="d">sage-solar-bone-scout&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;192.168.1.110</span></div>
+  </div>
+  <div style="margin-top:4px"><span class="p">❯</span> <span class="c">vault encrypt</span> <span class="pa">C:\Users\User\Downloads\report.xlsx</span> <span class="f">--algo</span> aes-256-gcm</div>
+  <div class="block">
+    <div><span class="ok">✓ encrypted</span> report.xlsx → report.xlsx.enc <span class="d">1.1 MB · AES-256-GCM · Argon2id</span></div>
+  </div>
+  <div class="il"><span class="p">❯</span><span class="cur"></span></div>
+</div>
+<div class="sl"><div style="display:flex;gap:8px;align-items:center"><span class="mode">NORMAL</span><span>1 active · 4 peers · engine ok</span></div><span>BLAKE3 725 MB/s · AES-256 30 MB/s · disk 400 MB/s</span></div>
+</body></html>

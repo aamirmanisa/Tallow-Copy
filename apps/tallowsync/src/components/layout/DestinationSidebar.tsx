@@ -58,7 +58,7 @@ interface NetworkDest {
 }
 
 const NETWORK_DESTINATIONS: NetworkDest[] = [
-  { label: "NAS", address: "\\\\192.168.4.3", icon: <Server className="w-4 h-4" />, online: true, direction: "two-way" },
+  { label: "NAS", address: "\\\\192.168.1.100", icon: <Server className="w-4 h-4" />, online: true, direction: "two-way" },
   { label: "S3 Bucket", address: "s3://my-backup", icon: <Cloud className="w-4 h-4" />, online: true, direction: "one-way" },
   { label: "FTP Server", address: "ftp://files.example.com", icon: <Globe className="w-4 h-4" />, online: false, direction: "one-way" },
 ];

@@ -1,212 +1,10 @@
 // TanStack Query hooks wrapping all Tauri IPC commands
-// Provides reactive data fetching and mutation with cache invalidation
+// Uses specta-generated bindings from @/bindings
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Channel } from "@tauri-apps/api/core";
-import {
-  listDirectory,
-  getDrives,
-  createDirectory,
-  deleteFiles,
-  renameFile,
-  getFileInfo,
-  copyFiles,
-  fastCopy,
-  deltaSync,
-  encryptFile,
-  decryptFile,
-  encryptDirectory,
-  decryptDirectory,
-  hashFile,
-  speedTest,
-  getAppVersion,
-  type FileEntry,
-  type DriveInfo,
-  type CopyResult,
-  type SyncOptions,
-  type SyncResult,
-  type EncryptResult,
-  type DecryptResult,
-  type HashResult,
-  type SpeedTestResult,
-  type CopyProgress,
-  type SyncProgress,
-  type FileInfo,
-} from "@/bindings";
-
-// ── Directory Queries ─────────────────────────────────────────────────
-
-export function useListDirectory(path: string) {
-  return useQuery({
-    queryKey: ["directory", path],
-    queryFn: () => listDirectory(path),
-    staleTime: 2000,
-    refetchOnWindowFocus: true,
-    enabled: !!path,
-  });
-}
-
-export function useGetDrives() {
-  return useQuery({
-    queryKey: ["drives"],
-    queryFn: () => getDrives(),
-    staleTime: 30000,
-  });
-}
-
-export function useGetFileInfo(path: string) {
-  return useQuery({
-    queryKey: ["fileInfo", path],
-    queryFn: () => getFileInfo(path),
-    enabled: !!path,
-  });
-}
-
-export function useGetAppVersion() {
-  return useQuery({
-    queryKey: ["appVersion"],
-    queryFn: () => getAppVersion(),
-    staleTime: Infinity,
-  });
-}
-
-// ── Copy Mutations ────────────────────────────────────────────────────
-
-export function useCopyFilesMutation() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async ({
-      src,
-      dest,
-      onProgress,
-    }: {
-      src: string;
-      dest: string;
-      onProgress?: (event: CopyProgress) => void;
-    }) => copyFiles(src, dest, onProgress),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["directory"] });
-    },
-  });
-}
-
-export function useFastCopyMutation() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async ({ src, dest }: { src: string; dest: string }) =>
-      fastCopy(src, dest),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["directory"] });
-    },
-  });
-}
-
-// ── Sync Mutations ────────────────────────────────────────────────────
-
-export function useDeltaSyncMutation() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async ({
-      src,
-      dest,
-      options,
-      onProgress,
-    }: {
-      src: string;
-      dest: string;
-      options: SyncOptions;
-      onProgress?: (event: SyncProgress) => void;
-    }) => deltaSync(src, dest, options, onProgress),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["directory"] });
-    },
-  });
-}
-
-// ── Crypto Mutations ──────────────────────────────────────────────────
-
-export function useEncryptFileMutation() {
-  return useMutation({
-    mutationFn: async ({ path, password }: { path: string; password: string }) =>
-      encryptFile(path, password),
-  });
-}
-
-export function useDecryptFileMutation() {
-  return useMutation({
-    mutationFn: async ({ path, password }: { path: string; password: string }) =>
-      decryptFile(path, password),
-  });
-}
-
-export function useEncryptDirectoryMutation() {
-  return useMutation({
-    mutationFn: async ({ path, password }: { path: string; password: string }) =>
-      encryptDirectory(path, password),
-  });
-}
-
-export function useDecryptDirectoryMutation() {
-  return useMutation({
-    mutationFn: async ({ path, password }: { path: string; password: string }) =>
-      decryptDirectory(path, password),
-  });
-}
-
-export function useHashFileMutation() {
-  return useMutation({
-    mutationFn: async ({ path }: { path: string }) => hashFile(path),
-  });
-}
-
-// ── System Mutations ──────────────────────────────────────────────────
-
-export function useSpeedTestMutation() {
-  return useMutation({
-    mutationFn: () => speedTest(),
-  });
-}
-
-// ── Filesystem Mutations ──────────────────────────────────────────────
-
-export function useDeleteFilesMutation() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (paths: string[]) => deleteFiles(paths),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["directory"] });
-    },
-  });
-}
-
-export function useCreateDirectoryMutation() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async (path: string) => createDirectory(path),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["directory"] });
-    },
-  });
-}
-
-export function useRenameFileMutation() {
-  const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: async ({
-      oldPath,
-      newPath,
-    }: {
-      oldPath: string;
-      newPath: string;
-    }) => renameFile(oldPath, newPath),
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["directory"] });
-    },
-  });
-}
-
-// Re-export types for convenience
-export type {
+import { commands } from "@/bindings";
+import type {
   FileEntry,
   DriveInfo,
   CopyResult,
@@ -219,4 +17,186 @@ export type {
   CopyProgress,
   SyncProgress,
   FileInfo,
-};
+} from "@/bindings";
+
+// Re-export types for convenience
+export type { FileEntry, DriveInfo, CopyResult, SyncResult, EncryptResult, DecryptResult, HashResult, SpeedTestResult, CopyProgress, SyncProgress, FileInfo };
+
+// Helper to unwrap specta Result
+function unwrap<T>(result: { status: "ok"; data: T } | { status: "error"; error: string }): T {
+  if (result.status === "error") throw new Error(result.error);
+  return result.data;
+}
+
+// ── Directory Queries ─────────────────────────────────────────────────
+
+export function useListDirectory(path: string) {
+  return useQuery({
+    queryKey: ["directory", path],
+    queryFn: async () => unwrap(await commands.listDirectory(path)),
+    enabled: !!path,
+  });
+}
+
+export function useGetDrives() {
+  return useQuery({
+    queryKey: ["drives"],
+    queryFn: async () => unwrap(await commands.getDrives()),
+    staleTime: 30000,
+  });
+}
+
+export function useGetFileInfo(path: string) {
+  return useQuery({
+    queryKey: ["fileInfo", path],
+    queryFn: async () => unwrap(await commands.getFileInfo(path)),
+    enabled: !!path,
+  });
+}
+
+// ── File Mutations ────────────────────────────────────────────────────
+
+export function useCreateDirectory() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (path: string) => unwrap(await commands.createDirectory(path)),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["directory"] }),
+  });
+}
+
+export function useDeleteFiles() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (paths: string[]) => unwrap(await commands.deleteFiles(paths)),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["directory"] }),
+  });
+}
+
+export function useRenameFile() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ oldPath, newPath }: { oldPath: string; newPath: string }) =>
+      unwrap(await commands.renameFile(oldPath, newPath)),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["directory"] }),
+  });
+}
+
+// ── Copy Operations ───────────────────────────────────────────────────
+
+export function useCopyFiles() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      sources,
+      destination,
+      onProgress,
+    }: {
+      sources: string[];
+      destination: string;
+      onProgress?: (progress: import("@/bindings").CopyProgress) => void;
+    }) => {
+      // copyFiles binding takes a single src string — iterate sources
+      const channel = new Channel<import("@/bindings").CopyProgress>();
+      if (onProgress) channel.onmessage = onProgress;
+      const src = sources[0] ?? "";
+      return unwrap(await commands.copyFiles(src, destination, channel));
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["directory"] }),
+  });
+}
+
+export function useFastCopy() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ src, dest }: { src: string; dest: string }) =>
+      unwrap(await commands.fastCopy(src, dest)),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["directory"] }),
+  });
+}
+
+// ── Sync Operations ───────────────────────────────────────────────────
+
+export function useDeltaSync() {
+  return useMutation({
+    mutationFn: async ({
+      source,
+      target,
+      options,
+      onProgress,
+    }: {
+      source: string;
+      target: string;
+      options?: Partial<SyncOptions>;
+      onProgress?: (progress: SyncProgress) => void;
+    }) => {
+      const channel = new Channel<SyncProgress>();
+      if (onProgress) channel.onmessage = onProgress;
+      const resolvedOptions: SyncOptions = {
+        verify: options?.verify ?? false,
+        delete_extra: options?.delete_extra ?? false,
+        jobs: options?.jobs ?? 8,
+        exclude: [],
+        compress: false,
+        encrypt: false,
+        encrypt_password: null,
+        bandwidth_limit_mbps: null,
+        mode: "delta",
+      };
+      return unwrap(
+        await commands.deltaSync(source, target, resolvedOptions, channel),
+      );
+    },
+  });
+}
+
+// ── Crypto Operations ─────────────────────────────────────────────────
+
+export function useEncryptFile() {
+  return useMutation({
+    mutationFn: async ({ path, password }: { path: string; password: string }) =>
+      unwrap(await commands.encryptFile(path, password)),
+  });
+}
+
+export function useDecryptFile() {
+  return useMutation({
+    mutationFn: async ({ path, password }: { path: string; password: string }) =>
+      unwrap(await commands.decryptFile(path, password)),
+  });
+}
+
+export function useEncryptDirectory() {
+  return useMutation({
+    mutationFn: async ({ path, password }: { path: string; password: string }) =>
+      unwrap(await commands.encryptDirectory(path, password)),
+  });
+}
+
+export function useDecryptDirectory() {
+  return useMutation({
+    mutationFn: async ({ path, password }: { path: string; password: string }) =>
+      unwrap(await commands.decryptDirectory(path, password)),
+  });
+}
+
+export function useHashFile() {
+  return useMutation({
+    mutationFn: async (path: string) => unwrap(await commands.hashFile(path)),
+  });
+}
+
+// ── System ────────────────────────────────────────────────────────────
+
+export function useSpeedTest() {
+  return useMutation({
+    mutationFn: async () => unwrap(await commands.speedTest()),
+  });
+}
+
+export function useGetAppVersion() {
+  return useQuery({
+    queryKey: ["appVersion"],
+    queryFn: () => commands.getAppVersion(),
+    staleTime: Infinity,
+  });
+}

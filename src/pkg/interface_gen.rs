@@ -1,6 +1,6 @@
-//! Package interface file (.nxi) generation.
+//! Package interface file (.tli) generation.
 //!
-//! Generates `.nxi` files containing only public API surface:
+//! Generates `.tli` files containing only public API surface:
 //! function signatures, struct/enum definitions, type aliases, and constants.
 //! No implementation code (function bodies) is included.
 
@@ -295,7 +295,7 @@ mod tests {
     fn test_roundtrip_parseable() {
         // Generate interface from source, then verify structs/enums/consts
         // are parseable. Function signatures use `;` terminator which is
-        // a .nxi convention (not full Tallow syntax), so we replace `;` with
+        // a .tli convention (not full Tallow syntax), so we replace `;` with
         // `{}` for roundtrip parsing validation.
         let source = r#"
 fn add(a: i32, b: i32) -> i32 { a + b }
@@ -325,7 +325,7 @@ const MAX: i32 = 100
         let result = Parser::parse(tokens);
         assert!(
             result.is_ok(),
-            "generated .nxi (with body stubs) should be parseable: {:?}",
+            "generated .tli (with body stubs) should be parseable: {:?}",
             result.err()
         );
     }

@@ -22,7 +22,7 @@ version = "{version}"
 
     let src = dir.join("src");
     fs::create_dir_all(&src).unwrap();
-    fs::write(src.join("main.nx"), "fn main() { print(\"hello\") }\n").unwrap();
+    fs::write(src.join("main.tl"), "fn main() { print(\"hello\") }\n").unwrap();
 }
 
 #[test]
@@ -45,7 +45,7 @@ fn test_store_creates_dir_by_content_hash() {
 
     // Verify contents were copied
     assert!(cached_path.join("tallow.toml").exists());
-    assert!(cached_path.join("src").join("main.nx").exists());
+    assert!(cached_path.join("src").join("main.tl").exists());
 }
 
 #[test]

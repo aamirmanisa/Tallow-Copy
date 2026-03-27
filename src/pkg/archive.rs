@@ -21,7 +21,7 @@ pub fn archive_content_hash(archive_bytes: &[u8]) -> String {
 
 /// Create a .tar.zst archive from a project directory.
 ///
-/// The archive contains `tallow.toml` and all `.nx` files from `src/`.
+/// The archive contains `tallow.toml` and all `.tl` files from `src/`.
 /// Returns metadata including the BLAKE3 content hash of the archive.
 pub fn create_archive(project_dir: &Path, output_path: &Path) -> Result<ArchiveMetadata> {
     // Read and parse tallow.toml
@@ -46,7 +46,7 @@ pub fn create_archive(project_dir: &Path, output_path: &Path) -> Result<ArchiveM
     tar_builder.append_data(&mut header, "tallow.toml", toml_bytes)
         .context("failed to add tallow.toml to archive")?;
 
-    // Add all .nx files from src/
+    // Add all .tl files from src/
     let src_dir = project_dir.join("src");
     if src_dir.exists() && src_dir.is_dir() {
         add_nx_files_recursive(&mut tar_builder, &src_dir, Path::new("src"))?;
@@ -78,7 +78,7 @@ pub fn create_archive(project_dir: &Path, output_path: &Path) -> Result<ArchiveM
     })
 }
 
-/// Recursively add .nx files from a directory to the tar archive.
+/// Recursively add .tl files from a directory to the tar archive.
 fn add_nx_files_recursive(
     builder: &mut tar::Builder<Vec<u8>>,
     dir: &Path,

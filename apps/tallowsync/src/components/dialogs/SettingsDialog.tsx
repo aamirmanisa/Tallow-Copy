@@ -36,7 +36,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
         <DialogHeader>
           <DialogTitle>Settings</DialogTitle>
           <DialogDescription>
-            Configure TallowSync preferences
+            Configure Tallow preferences
           </DialogDescription>
         </DialogHeader>
 
@@ -260,7 +260,7 @@ export function SettingsDialog({ open, onOpenChange }: SettingsDialogProps) {
               <div>
                 <Label style={{ color: "var(--text-tertiary)" }}>Application</Label>
                 <p className="text-sm mt-1" style={{ color: "var(--text-primary)" }}>
-                  TallowSync v0.1.0
+                  Tallow v0.1.0
                 </p>
               </div>
               <div>

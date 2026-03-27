@@ -1,0 +1,53 @@
+[package]
+name = "tallow-crypto-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+arbitrary = { version = "1", features = ["derive"] }
+
+[dependencies.tallow-crypto]
+path = ".."
+
+# Prevent this from interfering with workspaces
+[workspace]
+members = ["."]
+
+# ─────────────────────────────────────────────────────────────
+# Fuzz targets covering critical crypto attack surfaces
+# ─────────────────────────────────────────────────────────────
+
+[[bin]]
+name = "fuzz_aes_gcm"
+path = "fuzz_targets/fuzz_aes_gcm.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_hkdf"
+path = "fuzz_targets/fuzz_hkdf.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_ed25519_verify"
+path = "fuzz_targets/fuzz_ed25519_verify.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_x25519_dh"
+path = "fuzz_targets/fuzz_x25519_dh.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_file_chunk"
+path = "fuzz_targets/fuzz_file_chunk.rs"
+doc = false
+
+[[bin]]
+name = "fuzz_nonce_gen"
+path = "fuzz_targets/fuzz_nonce_gen.rs"
+doc = false

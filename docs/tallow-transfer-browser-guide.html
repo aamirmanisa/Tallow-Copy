@@ -151,13 +151,13 @@ li::marker { color: #60a5fa; }
 </div>
 
 <div class="card">
-<h4>Pack / Unpack Directories (NIXD Format)</h4>
+<h4>Pack / Unpack Directories (TWD Format)</h4>
 <pre><code><span class="comment"># Pack a folder into a compressed archive</span>
-<span class="cmd">tallow pack</span> <span class="arg">./my-project</span> <span class="arg">project.nixd</span>
+<span class="cmd">tallow pack</span> <span class="arg">./my-project</span> <span class="arg">project.twd</span>
 <span class="comment"># Full folder structure preserved, zstd compressed, BLAKE3 integrity</span>
 
 <span class="comment"># Unpack</span>
-<span class="cmd">tallow unpack</span> <span class="arg">project.nixd</span> <span class="flag">--output</span> <span class="arg">./restored</span>
+<span class="cmd">tallow unpack</span> <span class="arg">project.twd</span> <span class="flag">--output</span> <span class="arg">./restored</span>
 <span class="comment"># All files, subdirs, nested folders restored exactly</span></code></pre>
 </div>
 
@@ -272,7 +272,7 @@ li::marker { color: #60a5fa; }
 
 <span class="comment"># Share entire folder</span>
 <span class="cmd">tallow share</span> <span class="arg">./my-project</span>
-<span class="comment"># Auto-packs as NIXD archive, serves for download</span></code></pre>
+<span class="comment"># Auto-packs as TWD archive, serves for download</span></code></pre>
 </div>
 
 <div class="divider"></div>
@@ -307,7 +307,7 @@ li::marker { color: #60a5fa; }
 <h4>Multi-File + Folder Send</h4>
 <pre><code><span class="cmd">tallow send</span> <span class="arg">file1.txt file2.pdf ./mydir</span> <span class="flag">--to</span> <span class="arg">192.168.1.5:6881</span> <span class="flag">--compress</span>
 <span class="comment"># Multiple files + directories in one transfer
-# Auto-compressed with zstd, folder structure preserved (NIXD format)</span></code></pre>
+# Auto-compressed with zstd, folder structure preserved (TWD format)</span></code></pre>
 </div>
 
 <div class="card">

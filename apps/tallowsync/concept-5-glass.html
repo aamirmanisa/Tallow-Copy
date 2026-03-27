@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Concept 5 — Native Glass</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap');
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:'Inter',sans-serif;background:#1C1C1E;color:rgba(255,255,255,0.8);width:1200px;height:800px;overflow:hidden;display:grid;grid-template-columns:190px 1fr 1fr;grid-template-rows:38px 40px 1fr 32px}
+  .tb{grid-column:1/-1;background:rgba(44,44,46,0.7);backdrop-filter:blur(40px) saturate(180%);border-bottom:1px solid rgba(255,255,255,0.06);display:flex;align-items:center;padding:0 16px}
+  .dots{display:flex;gap:8px;margin-right:16px}
+  .dot{width:12px;height:12px;border-radius:50%}
+  .dr{background:#FF5F57} .dy{background:#FEBC2E} .dg{background:#28C840}
+  .tbt{flex:1;text-align:center;font-size:13px;color:rgba(255,255,255,0.5);font-weight:500}
+  .tl{grid-column:1/-1;background:rgba(44,44,46,0.5);backdrop-filter:blur(20px);border-bottom:1px solid rgba(255,255,255,0.04);display:flex;align-items:center;padding:0 12px;gap:4px}
+  .tb2{padding:5px 12px;border-radius:6px;border:none;background:rgba(255,255,255,0.06);color:rgba(255,255,255,0.5);font-size:12px;font-family:'Inter'}
+  .tb2.a{background:rgba(10,132,255,0.2);color:#0A84FF}
+  .sep{width:1px;height:20px;background:rgba(255,255,255,0.06);margin:0 4px}
+  .fav{background:rgba(44,44,46,0.4);backdrop-filter:blur(30px) saturate(160%);border-right:1px solid rgba(255,255,255,0.04);padding:12px 8px;overflow-y:auto}
+  .fs{font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:rgba(255,255,255,0.18);padding:8px;margin-top:8px}
+  .fi{padding:6px 8px;border-radius:6px;font-size:12px;color:rgba(255,255,255,0.45);display:flex;align-items:center;gap:6px}
+  .fi.a{background:rgba(10,132,255,0.12);color:#0A84FF}
+  .fic{font-size:14px;opacity:0.5}
+  .pane{overflow-y:auto}
+  .ph{padding:8px 16px;background:rgba(44,44,46,0.3);border-bottom:1px solid rgba(255,255,255,0.03);font-family:'JetBrains Mono';font-size:11px;color:rgba(255,255,255,0.35);display:flex;align-items:center;gap:6px}
+  .ph span{margin-left:auto;opacity:0.5}
+  .col-h{display:flex;padding:4px 16px;border-bottom:1px solid rgba(255,255,255,0.04);font-size:10px;color:rgba(255,255,255,0.2);text-transform:uppercase;letter-spacing:0.04em}
+  .col-h div:nth-child(1){flex:1} .col-h div:nth-child(2){width:70px;text-align:right} .col-h div:nth-child(3){width:90px;text-align:right}
+  .fr{display:flex;align-items:center;padding:5px 16px;font-size:12px;color:rgba(255,255,255,0.55);gap:8px}
+  .fr:hover{background:rgba(255,255,255,0.03)}
+  .fr.sel{background:rgba(10,132,255,0.15);color:#fff}
+  .fr.miss{opacity:0.4}
+  .fr .ic{font-size:14px;opacity:0.5}
+  .fr .n{flex:1}
+  .fr .sz{font-family:'JetBrains Mono';font-size:11px;color:rgba(255,255,255,0.2);width:70px;text-align:right}
+  .fr .dt{font-family:'JetBrains Mono';font-size:11px;color:rgba(255,255,255,0.15);width:90px;text-align:right}
+  .fr .miss-t{color:rgba(248,113,113,0.7)}
+  .xb{grid-column:1/-1;background:rgba(44,44,46,0.6);backdrop-filter:blur(20px);border-top:1px solid rgba(255,255,255,0.04);display:flex;align-items:center;padding:0 16px;font-size:11px;color:rgba(255,255,255,0.3);gap:12px}
+  .xp{flex:1;height:3px;background:rgba(255,255,255,0.06);border-radius:2px;overflow:hidden}
+  .xf{height:100%;background:#0A84FF;border-radius:2px;width:65%}
+  .pane-r{border-left:1px solid rgba(255,255,255,0.04)}
+</style>
+</head>
+<body>
+<div class="tb"><div class="dots"><div class="dot dr"></div><div class="dot dy"></div><div class="dot dg"></div></div><div class="tbt">TallowSync — E:\Tallow ↔ C:\Documents\Tallow</div></div>
+<div class="tl">
+  <button class="tb2 a">⇄ Sync</button><button class="tb2">↑ Upload</button><button class="tb2">↓ Download</button>
+  <div class="sep"></div><button class="tb2">🔒 Encrypt</button><button class="tb2">☁ Cloud</button>
+  <div class="sep"></div><button class="tb2">👁 Preview</button><button class="tb2">⇵ Compare</button>
+  <div style="flex:1"></div><button class="tb2">⚙</button>
+</div>
+<div class="fav">
+  <div class="fs">Favorites</div>
+  <div class="fi a"><span class="fic">📁</span> E:\Tallow</div>
+  <div class="fi"><span class="fic">📁</span> Documents</div>
+  <div class="fi"><span class="fic">📁</span> Downloads</div>
+  <div class="fs">Servers</div>
+  <div class="fi"><span class="fic">🖥</span> NAS (192.168.1.3)</div>
+  <div class="fi"><span class="fic">☁</span> S3: my-bucket</div>
+  <div class="fs">Peers</div>
+  <div class="fi"><span class="fic">💻</span> Cosmic Mole</div>
+  <div class="fi"><span class="fic">💻</span> Violet Bass</div>
+  <div class="fi"><span class="fic">💻</span> Misty Lark</div>
+  <div class="fi"><span class="fic">💻</span> Sage Pike</div>
+</div>
+<div class="pane">
+  <div class="ph">📁 E:\Tallow <span>115,046 items · 30.9 GB</span></div>
+  <div class="col-h"><div>Name</div><div>Size</div><div>Modified</div></div>
+  <div class="fr"><span class="ic">📁</span><span class="n">src</span><span class="sz">—</span><span class="dt">Today</span></div>
+  <div class="fr"><span class="ic">📁</span><span class="n">apps</span><span class="sz">—</span><span class="dt">Today</span></div>
+  <div class="fr"><span class="ic">📁</span><span class="n">stdlib</span><span class="sz">—</span><span class="dt">Mar 23</span></div>
+  <div class="fr"><span class="ic">📁</span><span class="n">examples</span><span class="sz">—</span><span class="dt">Mar 22</span></div>
+  <div class="fr"><span class="ic">📁</span><span class="n">tests</span><span class="sz">—</span><span class="dt">Mar 21</span></div>
+  <div class="fr sel"><span class="ic">📄</span><span class="n">Cargo.toml</span><span class="sz">4.2 KB</span><span class="dt">Today</span></div>
+  <div class="fr"><span class="ic">📄</span><span class="n">Cargo.lock</span><span class="sz">89 KB</span><span class="dt">Today</span></div>
+  <div class="fr"><span class="ic">📄</span><span class="n">CLAUDE.md</span><span class="sz">28 KB</span><span class="dt">Mar 20</span></div>
+  <div class="fr"><span class="ic">📄</span><span class="n">README.md</span><span class="sz">3.1 KB</span><span class="dt">Mar 18</span></div>
+  <div class="fr"><span class="ic">📄</span><span class="n">.gitignore</span><span class="sz">412 B</span><span class="dt">Mar 15</span></div>
+</div>
+<div class="pane pane-r">
+  <div class="ph">📁 C:\Documents\Tallow <span>115,044 items · 30.8 GB</span></div>
+  <div class="col-h"><div>Name</div><div>Size</div><div>Modified</div></div>
+  <div class="fr"><span class="ic">📁</span><span class="n">src</span><span class="sz">—</span><span class="dt">Today</span></div>
+  <div class="fr"><span class="ic">📁</span><span class="n">apps</span><span class="sz">—</span><span class="dt">Today</span></div>
+  <div class="fr"><span class="ic">📁</span><span class="n">stdlib</span><span class="sz">—</span><span class="dt">Mar 23</span></div>
+  <div class="fr"><span class="ic">📁</span><span class="n">examples</span><span class="sz">—</span><span class="dt">Mar 22</span></div>
+  <div class="fr"><span class="ic">📁</span><span class="n">tests</span><span class="sz">—</span><span class="dt">Mar 21</span></div>
+  <div class="fr sel"><span class="ic">📄</span><span class="n">Cargo.toml</span><span class="sz">4.2 KB</span><span class="dt">Today</span></div>
+  <div class="fr"><span class="ic">📄</span><span class="n">Cargo.lock</span><span class="sz">89 KB</span><span class="dt">Today</span></div>
+  <div class="fr miss"><span class="ic">📄</span><span class="n miss-t">CLAUDE.md</span><span class="sz miss-t">missing</span><span class="dt">—</span></div>
+  <div class="fr"><span class="ic">📄</span><span class="n">README.md</span><span class="sz">3.1 KB</span><span class="dt">Mar 18</span></div>
+  <div class="fr"><span class="ic">📄</span><span class="n">.gitignore</span><span class="sz">412 B</span><span class="dt">Mar 15</span></div>
+</div>
+<div class="xb"><span>⇄ Syncing: 2 files remaining</span><div class="xp"><div class="xf"></div></div><span style="font-family:'JetBrains Mono'">65% · 104 MB/s</span></div>
+</body></html>

@@ -397,6 +397,11 @@ impl<'src> Lexer<'src> {
             return self.scan_string();
         }
 
+        // ── Single-quoted string literals (no interpolation, raw) ──
+        if ch == b'\'' {
+            return self.scan_single_quote_string();
+        }
+
         // ── Number literals ──
         if ch.is_ascii_digit() {
             return self.scan_number();
@@ -561,6 +566,48 @@ impl<'src> Lexer<'src> {
                     TokenKind::StringStart(value),
                     Span::new(start, self.pos),
                 ));
+            }
+
+            value.push(ch as char);
+            self.advance();
+        }
+
+        Ok(Token::new(
+            TokenKind::StringLit(value),
+            Span::new(start, self.pos),
+        ))
+    }
+
+    /// Scan a single-quoted string literal: `'...'`
+    /// No interpolation, no escape sequences — raw content between `'` delimiters.
+    /// This enables embedding JS code with double quotes: `'document.querySelector("button")'`
+    fn scan_single_quote_string(&mut self) -> Result<Token, LexError> {
+        let start = self.pos;
+        self.advance(); // consume opening '
+
+        let mut value = String::new();
+
+        loop {
+            if self.is_at_end() {
+                return Err(LexError::new(
+                    "unterminated single-quoted string literal",
+                    Span::new(start, self.pos),
+                ));
+            }
+
+            let ch = self.peek().unwrap();
+
+            if ch == b'\'' {
+                self.advance(); // consume closing '
+                break;
+            }
+
+            // Allow backslash-escaped single quote inside: \'
+            if ch == b'\\' && self.pos + 1 < self.source.len() && self.source.as_bytes()[self.pos + 1] == b'\'' {
+                self.advance(); // skip backslash
+                value.push('\'');
+                self.advance(); // skip the quote
+                continue;
             }
 
             value.push(ch as char);

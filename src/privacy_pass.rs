@@ -601,7 +601,7 @@ mod tests {
         let diags = run_privacy_pass(source);
         assert!(
             !diags.has_errors(),
-            "privacy_valid.nx should pass: {:?}",
+            "privacy_valid.tl should pass: {:?}",
             diags.items
         );
     }
@@ -612,7 +612,7 @@ mod tests {
         let diags = run_privacy_pass(source);
         assert!(
             diags.has_errors(),
-            "privacy_invalid.nx should fail"
+            "privacy_invalid.tl should fail"
         );
         assert!(diags.items[0].code == "E0200");
     }

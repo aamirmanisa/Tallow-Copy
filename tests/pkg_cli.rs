@@ -34,7 +34,7 @@ fn publish_test_package(
         "[package]\nname = \"{name}\"\nversion = \"{version}\"\n{dep_section}"
     );
     fs::write(pkg_dir.join("tallow.toml"), &toml).unwrap();
-    fs::write(pkg_dir.join("src").join("main.nx"), "fn main() { }\n").unwrap();
+    fs::write(pkg_dir.join("src").join("main.tl"), "fn main() { }\n").unwrap();
     registry.publish_package(&pkg_dir).unwrap();
 }
 
@@ -235,8 +235,8 @@ fn test_pkg_install_offline_uncached_fails() {
 #[test]
 fn test_auto_install_standalone_script_noop() {
     let tmp = tempfile::tempdir().unwrap();
-    // Just a .nx file, no tallow.toml
-    let script = tmp.path().join("hello.nx");
+    // Just a .tl file, no tallow.toml
+    let script = tmp.path().join("hello.tl");
     fs::write(&script, "fn main() { print(\"hello\") }").unwrap();
 
     let result = auto_install_with_registry(&script, &tmp.path().join("fake_registry"));
@@ -255,7 +255,7 @@ fn test_auto_install_no_deps_noop() {
         project_dir.join("tallow.toml"),
         "[package]\nname = \"nodeps\"\nversion = \"1.0.0\"\n",
     ).unwrap();
-    let script = project_dir.join("main.nx");
+    let script = project_dir.join("main.tl");
     fs::write(&script, "fn main() { }").unwrap();
 
     let result = auto_install_with_registry(&script, &tmp.path().join("fake_registry"));
@@ -280,7 +280,7 @@ fn test_auto_install_creates_tallow_modules() {
     assert!(!modules_dir.exists());
 
     // Auto-install should recreate tallow_modules/foo
-    let script = project_dir.join("main.nx");
+    let script = project_dir.join("main.tl");
     fs::write(&script, "fn main() { }").unwrap();
     auto_install_with_registry(&script, &registry_path).unwrap();
 
@@ -300,7 +300,7 @@ fn test_auto_install_skips_if_already_installed() {
     // tallow_modules/foo already exists -- auto_install should be a no-op
     assert!(project_dir.join("tallow_modules").join("foo").exists());
 
-    let script = project_dir.join("main.nx");
+    let script = project_dir.join("main.tl");
     fs::write(&script, "fn main() { }").unwrap();
     let result = auto_install_with_registry(&script, &registry_path);
     assert!(result.is_ok(), "auto_install should succeed when already installed");

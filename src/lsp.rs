@@ -1,6 +1,6 @@
 //! Tallow Language Server Protocol (LSP) implementation.
 //!
-//! Provides IDE features for .nx files:
+//! Provides IDE features for .tl files:
 //! - Diagnostics (errors/warnings) on save/open
 //! - Go-to-definition for functions, structs, enums
 //! - Hover type information

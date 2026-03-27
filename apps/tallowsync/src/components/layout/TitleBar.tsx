@@ -11,7 +11,7 @@ export function TitleBar() {
       <div className="flex items-center gap-2">
         <FolderSync className="w-4 h-4 text-[var(--accent-400)]" />
         <span className="text-sm font-medium text-[var(--text-secondary)]">
-          TallowSync
+          Tallow
         </span>
       </div>
     </div>

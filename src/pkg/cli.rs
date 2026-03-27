@@ -335,19 +335,19 @@ pub fn pkg_install(
     Ok(())
 }
 
-/// Generate a .nxi interface file for the project.
+/// Generate a .tli interface file for the project.
 ///
 /// Parses the main source file, generates an interface containing only
 /// public API surface (signatures, types, constants), and writes it to
-/// `{project_dir}/pkg.nxi`.
+/// `{project_dir}/pkg.tli`.
 pub fn pkg_generate_interface(project_dir: &Path) -> Result<PathBuf> {
-    // Look for src/main.nx or main.tl
+    // Look for src/main.tl or main.tl
     let source_path = if project_dir.join("src").join("main.tl").exists() {
         project_dir.join("src").join("main.tl")
     } else if project_dir.join("main.tl").exists() {
         project_dir.join("main.tl")
     } else {
-        bail!("no main.nx found in {} or {}/src/", project_dir.display(), project_dir.display());
+        bail!("no main.tl found in {} or {}/src/", project_dir.display(), project_dir.display());
     };
 
     let source = fs::read_to_string(&source_path)
@@ -357,7 +357,7 @@ pub fn pkg_generate_interface(project_dir: &Path) -> Result<PathBuf> {
     let program = crate::parser::Parser::parse(tokens)
         .map_err(|e| anyhow::anyhow!("parse error: {:?}", e))?;
 
-    let output_path = project_dir.join("pkg.nxi");
+    let output_path = project_dir.join("pkg.tli");
     crate::pkg::interface_gen::write_interface(&program.items, &output_path)
         .with_context(|| format!("failed to write {}", output_path.display()))?;
 

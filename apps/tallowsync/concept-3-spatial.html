@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Concept 3 — Spatial Browser</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap');
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:'Inter',sans-serif;background:#12101A;color:#fff;width:1200px;height:800px;overflow:hidden;display:grid;grid-template-columns:54px 240px 1fr;grid-template-rows:44px 1fr 32px}
+  .sr{grid-row:1/-1;background:linear-gradient(180deg,#1E1633,#161230);display:flex;flex-direction:column;align-items:center;padding:14px 0;gap:8px;border-right:1px solid rgba(255,255,255,0.03)}
+  .si{width:36px;height:36px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:600;color:#fff}
+  .si.s1{background:linear-gradient(135deg,#6366F1,#8B5CF6)}
+  .si.s2{background:linear-gradient(135deg,#D97706,#F59E0B)}
+  .si.s3{background:linear-gradient(135deg,#059669,#10B981)}
+  .si.a{box-shadow:0 0 0 2px rgba(255,255,255,0.25)}
+  .si.add{background:none;border:1px dashed rgba(255,255,255,0.15);color:rgba(255,255,255,0.3);font-size:18px;font-weight:300}
+  .top{grid-column:2/4;background:rgba(18,16,26,0.85);backdrop-filter:blur(30px);border-bottom:1px solid rgba(255,255,255,0.04);display:flex;align-items:center;padding:0 20px;gap:12px}
+  .tt{font-size:14px;font-weight:500}
+  .tbadge{font-size:10px;padding:2px 10px;border-radius:10px;background:rgba(99,102,241,0.15);color:#818CF8}
+  .search{margin-left:auto;font-size:12px;color:rgba(255,255,255,0.25)}
+  .fp{background:rgba(18,16,26,0.5);backdrop-filter:blur(20px);border-right:1px solid rgba(255,255,255,0.03);padding:16px;overflow-y:auto}
+  .fi{padding:7px 10px;border-radius:8px;font-size:13px;color:rgba(255,255,255,0.45);display:flex;align-items:center;gap:8px}
+  .fi.a{background:rgba(99,102,241,0.1);color:#A5B4FC}
+  .fi .ic{font-size:14px;opacity:0.5}
+  .sep{border-top:1px solid rgba(255,255,255,0.04);margin:12px 0}
+  .sec{font-size:10px;color:rgba(255,255,255,0.18);padding:4px 10px;text-transform:uppercase;letter-spacing:0.06em}
+  .fi.dim{opacity:0.45}
+  .ca{padding:28px 36px;overflow-y:auto}
+  h1{font-size:20px;font-weight:600;letter-spacing:-0.02em;margin-bottom:4px}
+  .sub{font-size:12px;color:rgba(255,255,255,0.25);margin-bottom:24px}
+  .tc{background:rgba(255,255,255,0.02);border:1px solid rgba(255,255,255,0.04);border-radius:10px;padding:16px 20px;margin-bottom:10px}
+  .tr{display:flex;justify-content:space-between;align-items:center}
+  .tn{font-size:13px;font-weight:500;color:rgba(255,255,255,0.8)}
+  .tm{font-family:'JetBrains Mono';font-size:11px;color:rgba(255,255,255,0.3)}
+  .tp{height:2px;background:rgba(255,255,255,0.04);border-radius:1px;margin-top:10px;overflow:hidden}
+  .tf{height:100%;border-radius:1px}
+  .note{margin-top:24px;font-size:12px;color:rgba(255,255,255,0.15);font-style:italic}
+  .sb{grid-column:2/4;background:rgba(18,16,26,0.9);border-top:1px solid rgba(255,255,255,0.03);display:flex;align-items:center;justify-content:space-between;padding:0 16px;font-size:11px;color:rgba(255,255,255,0.18)}
+  .dot{width:6px;height:6px;border-radius:50%;background:#10B981;display:inline-block;margin-right:6px}
+</style>
+</head>
+<body>
+<div class="sr">
+  <div class="si s1 a">T</div><div class="si s2">W</div><div class="si s3">N</div>
+  <div style="flex:1"></div><div class="si add">+</div>
+</div>
+<div class="top"><span class="tt">Tallow Sync</span><span class="tbadge">Personal Space</span><span class="search">⌘K Search</span></div>
+<div class="fp">
+  <div class="fi a"><span class="ic">⇄</span> Quick Sync</div>
+  <div class="fi"><span class="ic">⬡</span> Network</div>
+  <div class="fi"><span class="ic">🔒</span> Vault</div>
+  <div class="fi"><span class="ic">☁</span> Cloud</div>
+  <div class="fi"><span class="ic">👥</span> Peers</div>
+  <div class="sep"></div>
+  <div class="sec">Pinned</div>
+  <div class="fi"><span class="ic">📌</span> E:\Tallow → Docs</div>
+  <div class="fi"><span class="ic">📌</span> NAS Backup</div>
+  <div class="sep"></div>
+  <div class="sec">Recent</div>
+  <div class="fi dim"><span class="ic">↻</span> USB Copy (2h ago)</div>
+  <div class="fi dim"><span class="ic">↻</span> Cloud upload (5h)</div>
+</div>
+<div class="ca">
+  <h1>Active Transfers</h1>
+  <div class="sub">3 operations across 2 spaces</div>
+  <div class="tc">
+    <div class="tr"><div class="tn">E:\Tallow → C:\Documents\Tallow</div><div class="tm">72% · 104 MB/s · ETA 1:23</div></div>
+    <div class="tp"><div class="tf" style="width:72%;background:#818CF8"></div></div>
+  </div>
+  <div class="tc">
+    <div class="tr"><div class="tn">QUIC → Cosmic Mole (192.168.1.101)</div><div class="tm">100% · 847 MB/s</div></div>
+    <div class="tp"><div class="tf" style="width:100%;background:#10B981"></div></div>
+  </div>
+  <div class="tc">
+    <div class="tr"><div class="tn">S3 Upload → my-bucket/backups/</div><div class="tm">34% · 12.4 MB/s</div></div>
+    <div class="tp"><div class="tf" style="width:34%;background:#F59E0B"></div></div>
+  </div>
+  <div class="note">Completed transfers auto-archive after 24 hours</div>
+</div>
+<div class="sb"><span><span class="dot"></span>Tallow Engine · 3 active · 4 peers</span><span>Personal Space · BLAKE3 725 MB/s</span></div>
+</body></html>

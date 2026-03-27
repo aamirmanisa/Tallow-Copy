@@ -1,12 +1,12 @@
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use semver::Version;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::pkg::lockfile::{generate_lockfile, Lockfile};
-use crate::pkg::manifest::{parse_manifest, parse_manifest_file, Manifest, WorkspaceConfig};
-use crate::pkg::resolver::{PackageRegistry, InMemoryRegistry, resolve_dependencies};
+use crate::pkg::manifest::{parse_manifest_file, Manifest};
+use crate::pkg::resolver::{PackageRegistry, resolve_dependencies};
 use crate::pkg::semver_req::VersionReq;
 
 /// A member of a workspace.
@@ -181,7 +181,7 @@ pub fn resolve_workspace(
 
 /// Generate a single shared lockfile for the entire workspace.
 pub fn generate_workspace_lockfile(
-    ws: &Workspace,
+    _ws: &Workspace,
     resolved: &HashMap<String, Version>,
     registry: &dyn PackageRegistry,
     content_hashes: &HashMap<String, String>,

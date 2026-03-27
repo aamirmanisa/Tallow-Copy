@@ -27,7 +27,7 @@ fn publish_test_package(
     );
     fs::write(pkg_dir.join("tallow.toml"), &toml).unwrap();
     fs::write(
-        pkg_dir.join("src").join("main.nx"),
+        pkg_dir.join("src").join("main.tl"),
         format!("let x = 42\n"),
     )
     .unwrap();

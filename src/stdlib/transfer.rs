@@ -21,8 +21,11 @@ static TRANSFER_SESSIONS: LazyLock<Mutex<HashMap<String, TransferSessionState>>>
 static SESSION_COUNTER: LazyLock<Mutex<u64>> = LazyLock::new(|| Mutex::new(0));
 // Phase 57 global state
 static DHT_STORE: LazyLock<Mutex<HashMap<String, String>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static DHT_SOCKETS: LazyLock<Mutex<HashMap<String, std::net::UdpSocket>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+static DHT_PEERS: LazyLock<Mutex<Vec<String>>> = LazyLock::new(|| Mutex::new(Vec::new()));
 
 #[derive(Clone, Debug)]
+#[allow(dead_code)]
 struct TransferSessionState {
     _root_hash: String, total_size: usize, _chunk_count: usize,
     status: String, _encrypt: bool, bytes_transferred: usize,
@@ -128,16 +131,30 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "airgap_from_qr"  => Some(airgap_from_qr(&args)),
         "airgap_to_audio" => Some(airgap_to_audio(&args)),
         // ── Feature 8: Cloud storage sync primitives ──
-        // Simulated AWS S3, Google Cloud Storage, Azure Blob Storage.
+        // Real AWS S3 REST API with Signature V4. GCS/Azure via gcs_dispatch/azure_dispatch.
         "cloud_s3_list"       => Some(cloud_s3_list(&args)),
         "cloud_s3_upload"     => Some(cloud_s3_upload(&args)),
         "cloud_s3_download"   => Some(cloud_s3_download(&args)),
-        "cloud_gcs_list"      => Some(cloud_generic("cloud_gcs_list", &args, "gcs")),
-        "cloud_gcs_upload"    => Some(cloud_generic("cloud_gcs_upload", &args, "gcs")),
-        "cloud_gcs_download"  => Some(cloud_generic("cloud_gcs_download", &args, "gcs")),
-        "cloud_azure_list"    => Some(cloud_generic("cloud_azure_list", &args, "azure")),
-        "cloud_azure_upload"  => Some(cloud_generic("cloud_azure_upload", &args, "azure")),
-        "cloud_azure_download" => Some(cloud_generic("cloud_azure_download", &args, "azure")),
+        "cloud_s3_delete"     => Some(cloud_s3_delete(&args)),
+        "cloud_s3_head"       => Some(cloud_s3_head(&args)),
+        "cloud_gcs_list"      => Some(cloud_gcs_dispatch("cloud_gcs_list",    "list",     &args)),
+        "cloud_gcs_upload"    => Some(cloud_gcs_dispatch("cloud_gcs_upload",   "upload",   &args)),
+        "cloud_gcs_download"  => Some(cloud_gcs_dispatch("cloud_gcs_download", "download", &args)),
+        "cloud_azure_list"    => Some(cloud_azure_dispatch("cloud_azure_list",    "list",     &args)),
+        "cloud_azure_upload"  => Some(cloud_azure_dispatch("cloud_azure_upload",   "upload",   &args)),
+        "cloud_azure_download" => Some(cloud_azure_dispatch("cloud_azure_download", "download", &args)),
+        // Block-level delta sync (fast_rsync — Dropbox AVX2 rsync algorithm)
+        "block_signature" | "BlockSync.signature" => Some(block_signature(&args)),
+        "block_delta"     | "BlockSync.delta"     => Some(block_delta(&args)),
+        "block_apply"     | "BlockSync.apply"     => Some(block_apply(&args)),
+        "block_sync_file" | "BlockSync.sync_file" => Some(block_sync_file(&args)),
+        "block_sync_dir"  | "BlockSync.sync_dir"  => Some(block_sync_dir(&args)),
+        // Two-way sync engine
+        "twoway_init"    | "TwoWaySync.init"    => Some(twoway_init(&args)),
+        "twoway_scan"    | "TwoWaySync.scan"    => Some(twoway_scan(&args)),
+        "twoway_plan"    | "TwoWaySync.plan"    => Some(twoway_plan(&args)),
+        "twoway_execute" | "TwoWaySync.execute" => Some(twoway_execute(&args)),
+        "twoway_sync"    | "TwoWaySync.sync"    => Some(twoway_sync(&args)),
         _ => None,
     }
 }
@@ -961,17 +978,110 @@ fn swarm_schedule(args: &[Value]) -> StdlibResult {
 }
 fn dht_create(args: &[Value]) -> StdlibResult {
     let nid = b3hex(&get_string_arg(args, 0).unwrap_or_else(|| "default".into()));
-    Ok(Value::Struct { name: "DhtNode".into(), fields: vec![("node_id".into(), Value::String(nid)), ("routing_table_size".into(), Value::Int(20)), ("stored_keys".into(), Value::Int(0)), ("address".into(), Value::String(get_string_arg(args, 1).unwrap_or_else(|| "127.0.0.1".into()))), ("port".into(), Value::Int(get_int_arg(args, 2).unwrap_or(4001)))] })
+    let addr = get_string_arg(args, 1).unwrap_or_else(|| "127.0.0.1".into());
+    let port = get_int_arg(args, 2).unwrap_or(4001);
+    // Bind a real UDP socket for DHT communication
+    let bind_addr = format!("{}:{}", addr, port);
+    let socket_bound = match std::net::UdpSocket::bind(&bind_addr) {
+        Ok(sock) => {
+            sock.set_nonblocking(true).ok();
+            sock.set_read_timeout(Some(std::time::Duration::from_millis(100))).ok();
+            // Store socket for later use
+            let port_actual = sock.local_addr().map(|a| a.port() as i128).unwrap_or(port);
+            DHT_SOCKETS.lock().unwrap().insert(nid.clone(), sock);
+            port_actual
+        }
+        Err(_) => port, // fallback to in-memory mode
+    };
+    Ok(Value::Struct { name: "DhtNode".into(), fields: vec![
+        ("node_id".into(), Value::String(nid)),
+        ("routing_table_size".into(), Value::Int(20)),
+        ("stored_keys".into(), Value::Int(0)),
+        ("address".into(), Value::String(addr)),
+        ("port".into(), Value::Int(socket_bound)),
+        ("mode".into(), Value::String(if DHT_SOCKETS.lock().unwrap().contains_key(&b3hex(&get_string_arg(args, 0).unwrap_or_else(|| "default".into()))) { "udp".into() } else { "memory".into() })),
+    ] })
 }
 fn dht_announce(args: &[Value]) -> StdlibResult {
     let key = get_string_arg(args, 1).unwrap_or_default();
-    DHT_STORE.lock().unwrap().insert(key.clone(), get_string_arg(args, 2).unwrap_or_default());
-    Ok(Value::Struct { name: "DhtAnnounce".into(), fields: vec![("key".into(), Value::String(key)), ("stored".into(), Value::Bool(true)), ("replicas".into(), Value::Int(3)), ("ttl_seconds".into(), Value::Int(3600))] })
+    let val = get_string_arg(args, 2).unwrap_or_default();
+    // Store locally
+    DHT_STORE.lock().unwrap().insert(key.clone(), val.clone());
+    // Try to announce via UDP to known peers
+    let mut sent_to = 0i128;
+    if let Some(node_id) = args.first().and_then(|v| if let Value::Struct { fields, .. } = v { gsf(fields, "node_id").map(|v| v.as_string()) } else { None }) {
+        let sockets = DHT_SOCKETS.lock().unwrap();
+        if let Some(sock) = sockets.get(&node_id) {
+            let msg = format!("ANNOUNCE\t{}\t{}", key, val);
+            // Broadcast to peers in routing table
+            let peers = DHT_PEERS.lock().unwrap();
+            for peer_addr in peers.iter() {
+                if sock.send_to(msg.as_bytes(), peer_addr).is_ok() {
+                    sent_to += 1;
+                }
+            }
+        }
+    }
+    Ok(Value::Struct { name: "DhtAnnounce".into(), fields: vec![
+        ("key".into(), Value::String(key)),
+        ("stored".into(), Value::Bool(true)),
+        ("replicas".into(), Value::Int(1 + sent_to)),
+        ("ttl_seconds".into(), Value::Int(3600)),
+        ("udp_peers_notified".into(), Value::Int(sent_to)),
+    ] })
 }
 fn dht_lookup(args: &[Value]) -> StdlibResult {
     let key = get_string_arg(args, 1).unwrap_or_default();
-    let s = DHT_STORE.lock().unwrap(); let (found, val) = match s.get(&key) { Some(v) => (true, v.clone()), None => (false, String::new()) };
-    Ok(Value::Struct { name: "DhtLookup".into(), fields: vec![("key".into(), Value::String(key)), ("found".into(), Value::Bool(found)), ("value".into(), Value::String(val)), ("hops".into(), Value::Int(3)), ("latency_ms".into(), Value::Int(12))] })
+    let start = Instant::now();
+    // Check local store first
+    let local = DHT_STORE.lock().unwrap().get(&key).cloned();
+    if let Some(val) = local {
+        return Ok(Value::Struct { name: "DhtLookup".into(), fields: vec![
+            ("key".into(), Value::String(key)),
+            ("found".into(), Value::Bool(true)),
+            ("value".into(), Value::String(val)),
+            ("hops".into(), Value::Int(0)),
+            ("latency_ms".into(), Value::Int(start.elapsed().as_millis() as i128)),
+            ("source".into(), Value::String("local".into())),
+        ] });
+    }
+    // Try UDP lookup from peers
+    if let Some(node_id) = args.first().and_then(|v| if let Value::Struct { fields, .. } = v { gsf(fields, "node_id").map(|v| v.as_string()) } else { None }) {
+        let sockets = DHT_SOCKETS.lock().unwrap();
+        if let Some(sock) = sockets.get(&node_id) {
+            let msg = format!("LOOKUP\t{}", key);
+            let peers = DHT_PEERS.lock().unwrap();
+            for peer_addr in peers.iter() {
+                let _ = sock.send_to(msg.as_bytes(), peer_addr);
+            }
+            // Wait briefly for response
+            drop(sockets);
+            drop(peers);
+            let mut buf = [0u8; 4096];
+            if let Ok((n, _src)) = std::net::UdpSocket::bind("0.0.0.0:0")
+                .and_then(|s| { s.set_read_timeout(Some(std::time::Duration::from_millis(200))).ok(); s.recv_from(&mut buf) }) {
+                let resp = String::from_utf8_lossy(&buf[..n]);
+                if let Some(val) = resp.strip_prefix("FOUND\t") {
+                    return Ok(Value::Struct { name: "DhtLookup".into(), fields: vec![
+                        ("key".into(), Value::String(key)),
+                        ("found".into(), Value::Bool(true)),
+                        ("value".into(), Value::String(val.to_string())),
+                        ("hops".into(), Value::Int(1)),
+                        ("latency_ms".into(), Value::Int(start.elapsed().as_millis() as i128)),
+                        ("source".into(), Value::String("udp".into())),
+                    ] });
+                }
+            }
+        }
+    }
+    Ok(Value::Struct { name: "DhtLookup".into(), fields: vec![
+        ("key".into(), Value::String(key)),
+        ("found".into(), Value::Bool(false)),
+        ("value".into(), Value::String(String::new())),
+        ("hops".into(), Value::Int(0)),
+        ("latency_ms".into(), Value::Int(start.elapsed().as_millis() as i128)),
+        ("source".into(), Value::String("none".into())),
+    ] })
 }
 fn manifest_to_url(args: &[Value]) -> StdlibResult {
     let json = get_string_arg(args, 0).unwrap_or_default();
@@ -983,7 +1093,49 @@ fn manifest_from_url(args: &[Value]) -> StdlibResult {
 }
 fn manifest_to_qr(args: &[Value]) -> StdlibResult {
     let json = get_string_arg(args, 0).unwrap_or_default();
-    Ok(Value::String(format!("QR[tallow://transfer/{}...] ({} bytes)", &b3hex(&json)[..16], json.len())))
+    // Build a self-contained HTML page that renders the transfer manifest as a
+    // QR code using the qrcode.js CDN library. The page is returned as a
+    // data:text/html URL that can be opened in any browser.
+    // JS-escape the data string (escape quotes and backslashes only — the
+    // content is base64url-encoded so no other escaping is needed).
+    use base64::Engine;
+    let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(json.as_bytes());
+    let transfer_url = format!("tallow://transfer/{}", encoded);
+    // Percent-encode single quotes in the URL for safe embedding in the HTML
+    let safe_url = transfer_url.replace('\'', "%27").replace('<', "%3C").replace('>', "%3E").replace('"', "%22");
+    let hash_prefix = &b3hex(&json)[..16];
+    let html = format!(
+        r#"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<title>Tallow Transfer QR Code</title>
+<style>
+  body{{font-family:sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#0d1117;color:#e6edf3}}
+  h2{{margin-bottom:8px}}
+  #qr{{background:#fff;padding:16px;border-radius:8px;margin:16px 0}}
+  .meta{{font-size:12px;color:#8b949e;margin-top:8px;word-break:break-all;max-width:400px;text-align:center}}
+</style></head><body>
+<h2>Tallow Transfer</h2>
+<div id="qr"></div>
+<p class="meta">Hash: {hash_prefix}... &nbsp;|&nbsp; {len} bytes</p>
+<p class="meta" id="url"></p>
+<script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js"></script>
+<script>
+var data = '{safe_url}';
+document.getElementById('url').textContent = data;
+QRCode.toCanvas(document.getElementById('qr'), data, {{width:256,margin:2}}, function(err){{
+  if(err){{document.getElementById('qr').textContent='QR generation failed: '+err;}}
+}});
+</script></body></html>"#,
+        hash_prefix = hash_prefix,
+        len = json.len(),
+        safe_url = safe_url
+    );
+    // Encode the HTML as a percent-encoded data URL so it works across all
+    // browsers without dealing with base64 decode limits.
+    let data_url = format!(
+        "data:text/html;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(html.as_bytes())
+    );
+    Ok(Value::String(data_url))
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -2628,171 +2780,2098 @@ fn airgap_to_audio(args: &[Value]) -> StdlibResult {
 // ══════════════════════════════════════════════════════════════════
 // Feature 8: Cloud storage sync primitives
 // ══════════════════════════════════════════════════════════════════
+// Feature 8: Cloud storage sync — real S3 REST API with SigV4
+// ══════════════════════════════════════════════════════════════════
 //
-// Simulated cloud storage for AWS S3, Google Cloud Storage, Azure Blob.
-// Real implementations require cloud SDK credentials; these return
-// correctly-shaped structs so Tallow programs compile and test cleanly.
+// All cloud operations use the AWS S3 REST API signed with AWS Signature V4
+// via ureq + hmac-sha2. One implementation covers:
+//   AWS S3, MinIO, Cloudflare R2, Backblaze B2, Wasabi, DigitalOcean Spaces,
+//   GCS (XML API), Scaleway, IDrive e2, any S3-compatible endpoint.
+//
+// Required environment variables:
+//   AWS_ACCESS_KEY_ID       — access key (required)
+//   AWS_SECRET_ACCESS_KEY   — secret key (required)
+//   AWS_DEFAULT_REGION      — region (default: us-east-1)
+//   AWS_ENDPOINT_URL        — custom endpoint for non-AWS services (optional)
+//
+// GCS:   set GCS_ACCESS_KEY_ID + GCS_SECRET_ACCESS_KEY (HMAC keys from console)
+// Azure: set AZURE_STORAGE_ACCOUNT + AZURE_STORAGE_KEY
 
-/// cloud_s3_list(bucket, prefix?) → S3ListResult
+use hmac::{Hmac, Mac};
+use sha2::Sha256;
+
+type HmacSha256 = Hmac<Sha256>;
+
+// ─── SigV4 credential bundle ─────────────────────────────────────────────────
+
+struct S3Creds {
+    access_key: String,
+    secret_key: String,
+    region:     String,
+    endpoint:   String,
+}
+
+impl S3Creds {
+    fn from_env() -> Result<Self, String> {
+        let access_key = std::env::var("AWS_ACCESS_KEY_ID").map_err(|_| {
+            "cloud: AWS_ACCESS_KEY_ID not set — export AWS_ACCESS_KEY_ID=<key>".to_string()
+        })?;
+        let secret_key = std::env::var("AWS_SECRET_ACCESS_KEY").map_err(|_| {
+            "cloud: AWS_SECRET_ACCESS_KEY not set — export AWS_SECRET_ACCESS_KEY=<secret>"
+                .to_string()
+        })?;
+        let region = std::env::var("AWS_DEFAULT_REGION")
+            .unwrap_or_else(|_| "us-east-1".to_string());
+        let endpoint = std::env::var("AWS_ENDPOINT_URL")
+            .unwrap_or_else(|_| format!("https://s3.{region}.amazonaws.com"));
+        Ok(Self { access_key, secret_key, region, endpoint })
+    }
+
+    fn from_env_gcs() -> Result<Self, String> {
+        let access_key = std::env::var("GCS_ACCESS_KEY_ID")
+            .or_else(|_| std::env::var("AWS_ACCESS_KEY_ID"))
+            .map_err(|_| {
+                "cloud_gcs: GCS_ACCESS_KEY_ID not set — create HMAC keys in GCS console"
+                    .to_string()
+            })?;
+        let secret_key = std::env::var("GCS_SECRET_ACCESS_KEY")
+            .or_else(|_| std::env::var("AWS_SECRET_ACCESS_KEY"))
+            .map_err(|_| "cloud_gcs: GCS_SECRET_ACCESS_KEY not set".to_string())?;
+        let region = std::env::var("AWS_DEFAULT_REGION")
+            .unwrap_or_else(|_| "auto".to_string());
+        let endpoint = std::env::var("GCS_ENDPOINT")
+            .or_else(|_| std::env::var("AWS_ENDPOINT_URL"))
+            .unwrap_or_else(|_| "https://storage.googleapis.com".to_string());
+        Ok(Self { access_key, secret_key, region, endpoint })
+    }
+
+    fn from_env_azure() -> Result<Self, String> {
+        let access_key = std::env::var("AZURE_STORAGE_ACCOUNT")
+            .map_err(|_| "cloud_azure: AZURE_STORAGE_ACCOUNT not set".to_string())?;
+        let secret_key = std::env::var("AZURE_STORAGE_KEY")
+            .map_err(|_| "cloud_azure: AZURE_STORAGE_KEY not set".to_string())?;
+        let region =
+            std::env::var("AWS_DEFAULT_REGION").unwrap_or_else(|_| "auto".to_string());
+        let acct = access_key.clone();
+        let endpoint = std::env::var("AZURE_ENDPOINT")
+            .or_else(|_| std::env::var("AWS_ENDPOINT_URL"))
+            .unwrap_or_else(|_| format!("https://{acct}.blob.core.windows.net"));
+        Ok(Self { access_key, secret_key, region, endpoint })
+    }
+
+    /// Virtual-hosted style for real AWS; path-style for S3-compatible endpoints.
+    fn bucket_url(&self, bucket: &str) -> String {
+        if self.endpoint.contains("amazonaws.com") {
+            format!(
+                "https://{bucket}.s3.{region}.amazonaws.com",
+                region = self.region
+            )
+        } else {
+            format!("{}/{bucket}", self.endpoint.trim_end_matches('/'))
+        }
+    }
+}
+
+// ─── AWS Signature V4 ────────────────────────────────────────────────────────
+
+fn s3_sha256_hex(data: &[u8]) -> String {
+    use sha2::Digest;
+    let mut h = Sha256::new();
+    Digest::update(&mut h, data);
+    format!("{:x}", Digest::finalize(h))
+}
+
+fn s3_hmac_sha256(key: &[u8], data: &[u8]) -> Vec<u8> {
+    let mut mac =
+        HmacSha256::new_from_slice(key).expect("HMAC accepts any key length");
+    mac.update(data);
+    mac.finalize().into_bytes().to_vec()
+}
+
+fn s3_hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Percent-encode a URI path — preserves '/'.
+fn s3_uri_path(s: &str) -> String {
+    s.chars()
+        .flat_map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '~' | '/') {
+                vec![c]
+            } else {
+                format!("%{:02X}", c as u32).chars().collect::<Vec<_>>()
+            }
+        })
+        .collect()
+}
+
+/// Percent-encode a URI query value — encodes '/', '=', '&', etc.
+fn s3_uri_query(s: &str) -> String {
+    s.chars()
+        .flat_map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '~') {
+                vec![c]
+            } else {
+                format!("%{:02X}", c as u32).chars().collect::<Vec<_>>()
+            }
+        })
+        .collect()
+}
+
+/// Current UTC timestamp in SigV4 format "20260101T120000Z".
+fn s3_now() -> String {
+    chrono::Utc::now().format("%Y%m%dT%H%M%SZ").to_string()
+}
+
+/// Compute `Authorization`, `x-amz-date`, and `x-amz-content-sha256` for a
+/// signed S3 request.  Returns `(auth_header, amz_date, content_sha256)`.
+///
+/// # SigV4 algorithm
+/// ```text
+/// CanonicalRequest  = Method + PathEnc + CanonQS + Headers + SignedHdrs + PayloadHash
+/// StringToSign      = "AWS4-HMAC-SHA256" + Timestamp + Scope + SHA256(CanonRequest)
+/// SigningKey        = HMAC(HMAC(HMAC(HMAC("AWS4"+secret, date), region), "s3"), "aws4_request")
+/// Signature         = hex(HMAC(SigningKey, StringToSign))
+/// ```
+fn sigv4_sign(
+    method:  &str,
+    url:     &str,
+    extra:   &[(String, String)],
+    payload: &[u8],
+    creds:   &S3Creds,
+    now:     &str,
+) -> (String, String, String) {
+    let date  = &now[..8];
+    let phash = s3_sha256_hex(payload);
+
+    // Split path + query from URL
+    let (path, qs) = {
+        let tail  = url.trim_start_matches("https://").trim_start_matches("http://");
+        let slash = tail.find('/').unwrap_or(tail.len());
+        let pq    = &tail[slash..];
+        let pq    = if pq.is_empty() { "/" } else { pq };
+        if let Some(q) = pq.find('?') {
+            (pq[..q].to_string(), pq[q + 1..].to_string())
+        } else {
+            (pq.to_string(), String::new())
+        }
+    };
+
+    // Canonical query string: sorted, percent-encoded key=value pairs
+    let canon_qs = {
+        let mut pairs: Vec<(String, String)> = qs
+            .split('&')
+            .filter(|s| !s.is_empty())
+            .map(|kv| {
+                if let Some(eq) = kv.find('=') {
+                    (s3_uri_query(&kv[..eq]), s3_uri_query(&kv[eq + 1..]))
+                } else {
+                    (s3_uri_query(kv), String::new())
+                }
+            })
+            .collect();
+        pairs.sort();
+        pairs
+            .iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+            .join("&")
+    };
+
+    // Extract host
+    let host = {
+        let tail = url.trim_start_matches("https://").trim_start_matches("http://");
+        tail.split('/').next().unwrap_or("").split('?').next().unwrap_or("")
+    };
+
+    // Build full header set (must include host, x-amz-content-sha256, x-amz-date)
+    let mut hdrs: Vec<(String, String)> = extra.to_vec();
+    hdrs.push(("host".to_string(), host.to_string()));
+    hdrs.push(("x-amz-content-sha256".to_string(), phash.clone()));
+    hdrs.push(("x-amz-date".to_string(), now.to_string()));
+    hdrs.sort_by(|a, b| a.0.cmp(&b.0));
+
+    let canon_hdrs: String = hdrs
+        .iter()
+        .map(|(k, v)| format!("{}:{}\n", k, v.trim()))
+        .collect();
+    let signed_hdrs: String = hdrs
+        .iter()
+        .map(|(k, _)| k.clone())
+        .collect::<Vec<_>>()
+        .join(";");
+
+    let canon_req = format!(
+        "{method}\n{path}\n{canon_qs}\n{canon_hdrs}\n{signed_hdrs}\n{phash}",
+        path = s3_uri_path(&path),
+    );
+
+    let scope    = format!("{date}/{region}/s3/aws4_request", region = creds.region);
+    let sts      = format!(
+        "AWS4-HMAC-SHA256\n{now}\n{scope}\n{}",
+        s3_sha256_hex(canon_req.as_bytes())
+    );
+    let k_date   = s3_hmac_sha256(
+        format!("AWS4{}", creds.secret_key).as_bytes(),
+        date.as_bytes(),
+    );
+    let k_region = s3_hmac_sha256(&k_date,   creds.region.as_bytes());
+    let k_svc    = s3_hmac_sha256(&k_region, b"s3");
+    let k_sign   = s3_hmac_sha256(&k_svc,    b"aws4_request");
+    let sig      = s3_hex(&s3_hmac_sha256(&k_sign, sts.as_bytes()));
+
+    let auth = format!(
+        "AWS4-HMAC-SHA256 Credential={}/{scope}, \
+         SignedHeaders={signed_hdrs}, Signature={sig}",
+        creds.access_key,
+    );
+    (auth, now.to_string(), phash)
+}
+
+// ─── ureq helpers ─────────────────────────────────────────────────────────────
+
+fn s3_req_no_body(
+    method: &str,
+    url:    &str,
+    creds:  &S3Creds,
+    extra:  &[(String, String)],
+) -> Result<(u16, String), String> {
+    let now = s3_now();
+    let (auth, amz_date, csha) = sigv4_sign(method, url, extra, &[], creds, &now);
+    let agent = ureq::agent();
+    let mut req = match method {
+        "GET"    => agent.get(url),
+        "HEAD"   => agent.head(url),
+        "DELETE" => agent.delete(url),
+        _        => agent.get(url),
+    };
+    req = req
+        .header("Authorization",        &auth)
+        .header("x-amz-date",           &amz_date)
+        .header("x-amz-content-sha256", &csha);
+    for (k, v) in extra {
+        req = req.header(k.as_str(), v.as_str());
+    }
+    match req.call() {
+        Ok(resp) => {
+            let s = resp.status().as_u16();
+            let b = resp.into_body().read_to_string().unwrap_or_default();
+            if s < 300 || s == 304 {
+                Ok((s, b))
+            } else {
+                Err(format!("S3 {method} {url} -> HTTP {s}: {b}"))
+            }
+        }
+        Err(e) => Err(format!("S3 {method} {url} -> {e}")),
+    }
+}
+
+fn s3_req_with_body(
+    method: &str,
+    url:    &str,
+    creds:  &S3Creds,
+    body:   Vec<u8>,
+    ct:     &str,
+    extra:  &[(String, String)],
+) -> Result<(u16, String), String> {
+    let now = s3_now();
+    let (auth, amz_date, csha) = sigv4_sign(method, url, extra, &body, creds, &now);
+    let agent = ureq::agent();
+    let mut req = match method {
+        "PUT"  => agent.put(url),
+        "POST" => agent.post(url),
+        _      => agent.put(url),
+    };
+    req = req
+        .header("Authorization",        &auth)
+        .header("x-amz-date",           &amz_date)
+        .header("x-amz-content-sha256", &csha)
+        .header("Content-Type",         ct)
+        .header("Content-Length",       &body.len().to_string());
+    for (k, v) in extra {
+        req = req.header(k.as_str(), v.as_str());
+    }
+    match req.send(body) {
+        Ok(resp) => {
+            let s = resp.status().as_u16();
+            let b = resp.into_body().read_to_string().unwrap_or_default();
+            if s < 300 {
+                Ok((s, b))
+            } else {
+                Err(format!("S3 {method} {url} -> HTTP {s}: {b}"))
+            }
+        }
+        Err(e) => Err(format!("S3 {method} {url} -> {e}")),
+    }
+}
+
+/// GET and return raw binary response body (binary-safe).
+fn s3_get_bytes(url: &str, creds: &S3Creds) -> Result<Vec<u8>, String> {
+    let now = s3_now();
+    let (auth, amz_date, csha) = sigv4_sign("GET", url, &[], &[], creds, &now);
+    let agent = ureq::agent();
+    let req = agent
+        .get(url)
+        .header("Authorization",        &auth)
+        .header("x-amz-date",           &amz_date)
+        .header("x-amz-content-sha256", &csha);
+    match req.call() {
+        Ok(resp) => {
+            let s = resp.status().as_u16();
+            let buf = Vec::new();
+            resp.into_body()
+                .read_to_vec()
+                .map_err(|e| format!("S3 GET read: {e}"))?;
+            if s < 300 {
+                Ok(buf)
+            } else {
+                Err(format!(
+                    "S3 GET {url} -> HTTP {s}: {}",
+                    String::from_utf8_lossy(&buf)
+                ))
+            }
+        }
+        Err(e) => Err(format!("S3 GET {url} -> {e}")),
+    }
+}
+
+// ─── XML helpers (no external xml crate needed) ───────────────────────────────
+
+fn xml_all(xml: &str, tag: &str) -> Vec<String> {
+    let open  = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let mut out  = Vec::new();
+    let mut rest = xml;
+    while let Some(s) = rest.find(&open) {
+        let after = &rest[s + open.len()..];
+        if let Some(e) = after.find(&close) {
+            out.push(after[..e].to_string());
+            rest = &after[e + close.len()..];
+        } else {
+            break;
+        }
+    }
+    out
+}
+
+fn xml_one(xml: &str, tag: &str) -> Option<String> {
+    xml_all(xml, tag).into_iter().next()
+}
+
+fn parse_list_xml(xml: &str) -> Vec<(String, i128, String)> {
+    xml_all(xml, "Contents")
+        .into_iter()
+        .map(|b| {
+            let key   = xml_one(&b, "Key").unwrap_or_default();
+            let size  = xml_one(&b, "Size")
+                .unwrap_or_default()
+                .parse()
+                .unwrap_or(0);
+            let mtime = xml_one(&b, "LastModified").unwrap_or_default();
+            (key, size, mtime)
+        })
+        .collect()
+}
+
+fn parse_etag_xml(s: &str) -> String {
+    xml_one(s, "ETag")
+        .unwrap_or_else(|| s.trim().to_string())
+        .trim_matches('"')
+        .to_string()
+}
+
+// ─── Multipart upload ────────────────────────────────────────────────────────
+
+fn s3_multipart_upload(
+    creds:    &S3Creds,
+    base:     &str,
+    key_enc:  &str,
+    blake3h:  &str,
+    data:     Vec<u8>,
+    part_sz:  usize,
+) -> Result<String, String> {
+    let obj_url    = format!("{base}/{key_enc}");
+    let init_url   = format!("{obj_url}?uploads");
+    let init_extra = vec![("x-amz-meta-blake3".to_string(), blake3h.to_string())];
+
+    let (_, init_body) = s3_req_with_body(
+        "POST", &init_url, creds, vec![], "application/octet-stream", &init_extra,
+    )?;
+    let upload_id = xml_one(&init_body, "UploadId")
+        .ok_or_else(|| format!("cloud_s3_upload: no UploadId in: {init_body}"))?;
+
+    let parts: Vec<Vec<u8>> = data.chunks(part_sz).map(|c| c.to_vec()).collect();
+    let nparts = parts.len();
+
+    use rayon::prelude::*;
+    use std::sync::Mutex;
+
+    let results:  Mutex<Vec<(usize, String)>> = Mutex::new(Vec::new());
+    let err_slot: Mutex<Option<String>>        = Mutex::new(None);
+
+    parts.into_par_iter().enumerate().for_each(|(i, chunk)| {
+        if err_slot.lock().unwrap().is_some() {
+            return;
+        }
+        let n    = i + 1;
+        let purl = format!(
+            "{obj_url}?partNumber={n}&uploadId={}",
+            s3_uri_query(&upload_id)
+        );
+        match s3_req_with_body("PUT", &purl, creds, chunk, "application/octet-stream", &[]) {
+            Ok((_, body)) => {
+                results.lock().unwrap().push((n, parse_etag_xml(&body)));
+            }
+            Err(e) => {
+                *err_slot.lock().unwrap() = Some(e);
+            }
+        }
+    });
+
+    if let Some(e) = err_slot.into_inner().unwrap() {
+        let abort = format!("{obj_url}?uploadId={}", s3_uri_query(&upload_id));
+        let _     = s3_req_no_body("DELETE", &abort, creds, &[]);
+        return Err(e);
+    }
+
+    let mut plist = results.into_inner().unwrap();
+    plist.sort_by_key(|(n, _)| *n);
+    assert_eq!(plist.len(), nparts, "multipart: part count mismatch");
+
+    let parts_xml: String = plist
+        .iter()
+        .map(|(n, etag)| {
+            format!("<Part><PartNumber>{n}</PartNumber><ETag>{etag}</ETag></Part>")
+        })
+        .collect::<Vec<_>>()
+        .join("");
+    let complete_xml = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?><CompleteMultipartUpload xmlns="http://s3.amazonaws.com/doc/2006-03-01/">{parts_xml}</CompleteMultipartUpload>"#
+    );
+    let complete_url = format!("{obj_url}?uploadId={}", s3_uri_query(&upload_id));
+    let (_, body) = s3_req_with_body(
+        "POST", &complete_url, creds, complete_xml.into_bytes(), "application/xml", &[],
+    )?;
+    Ok(parse_etag_xml(&body))
+}
+
+// ─── Public API ───────────────────────────────────────────────────────────────
+
+/// `cloud_s3_list(bucket, prefix?) -> S3ListResult`
+///
+/// Lists objects in an S3-compatible bucket. Reads AWS credentials and optional
+/// `AWS_ENDPOINT_URL` for non-AWS services (MinIO, Cloudflare R2, Backblaze B2, etc.).
 fn cloud_s3_list(args: &[Value]) -> StdlibResult {
     let bucket = match args.first() {
         Some(v) => v.as_string(),
-        None => return Err("cloud_s3_list: bucket required".to_string()),
+        None    => return Err("cloud_s3_list: bucket required".to_string()),
     };
     let prefix = args.get(1).map(|v| v.as_string()).unwrap_or_default();
-
+    let creds  = S3Creds::from_env()?;
+    let base   = creds.bucket_url(&bucket);
+    let url = if prefix.is_empty() {
+        format!("{base}/?list-type=2")
+    } else {
+        format!("{base}/?list-type=2&prefix={}", s3_uri_query(&prefix))
+    };
+    let (_, body) = s3_req_no_body("GET", &url, &creds, &[])?;
+    let objects: Vec<Value> = parse_list_xml(&body)
+        .into_iter()
+        .map(|(key, size, mtime)| Value::Struct {
+            name:   "S3Object".into(),
+            fields: vec![
+                ("key".into(),           Value::String(key)),
+                ("size".into(),          Value::Int(size)),
+                ("last_modified".into(), Value::String(mtime)),
+            ],
+        })
+        .collect();
     Ok(Value::Struct {
-        name: "S3ListResult".into(),
+        name:   "S3ListResult".into(),
         fields: vec![
-            ("bucket".into(), Value::String(bucket)),
-            ("prefix".into(), Value::String(prefix)),
-            ("objects".into(), Value::Array(vec![])),
-            ("provider".into(), Value::String("s3".into())),
-            ("status".into(), Value::String("simulated".into())),
+            ("bucket".into(),  Value::String(bucket)),
+            ("prefix".into(),  Value::String(prefix)),
+            ("count".into(),   Value::Int(objects.len() as i128)),
+            ("objects".into(), Value::Array(objects)),
         ],
     })
 }
 
-/// cloud_s3_upload(bucket, key, local_path) → S3UploadResult
-fn cloud_s3_upload(args: &[Value]) -> StdlibResult {
-    let bucket = match args.first() {
-        Some(v) => v.as_string(),
-        None => return Err("cloud_s3_upload: bucket required".to_string()),
-    };
-    let key = match args.get(1) {
-        Some(v) => v.as_string(),
-        None => return Err("cloud_s3_upload: object key required".to_string()),
-    };
-    let local_path = match args.get(2) {
-        Some(v) => v.as_string(),
-        None => return Err("cloud_s3_upload: local_path required".to_string()),
-    };
-
-    let file_size = std::fs::metadata(&local_path)
-        .map(|m| m.len())
-        .unwrap_or(0);
-
-    // Deterministic ETag: BLAKE3 of key (simulated)
-    let etag = {
-        let h = blake3::hash(key.as_bytes());
-        h.to_hex()[..32].to_string()
-    };
-
-    Ok(Value::Struct {
-        name: "S3UploadResult".into(),
-        fields: vec![
-            ("bucket".into(), Value::String(bucket)),
-            ("key".into(), Value::String(key)),
-            ("size".into(), Value::Int(file_size as i128)),
-            ("etag".into(), Value::String(etag)),
-            ("provider".into(), Value::String("s3".into())),
-            ("status".into(), Value::String("simulated".into())),
-        ],
-    })
-}
-
-/// cloud_s3_download(bucket, key, local_path) → S3DownloadResult
-fn cloud_s3_download(args: &[Value]) -> StdlibResult {
-    let bucket = match args.first() {
-        Some(v) => v.as_string(),
-        None => return Err("cloud_s3_download: bucket required".to_string()),
-    };
-    let key = match args.get(1) {
-        Some(v) => v.as_string(),
-        None => return Err("cloud_s3_download: object key required".to_string()),
-    };
-    let local_path = match args.get(2) {
-        Some(v) => v.as_string(),
-        None => return Err("cloud_s3_download: local_path required".to_string()),
-    };
-
-    Ok(Value::Struct {
-        name: "S3DownloadResult".into(),
-        fields: vec![
-            ("bucket".into(), Value::String(bucket)),
-            ("key".into(), Value::String(key)),
-            ("local_path".into(), Value::String(local_path)),
-            ("provider".into(), Value::String("s3".into())),
-            ("status".into(), Value::String("simulated".into())),
-        ],
-    })
-}
-
-/// cloud_generic(op, args, provider) → CloudResult
+/// `cloud_s3_upload(bucket, key, local_path) -> S3UploadResult`
 ///
-/// Shared implementation for GCS and Azure Blob storage operations.
-/// Op format: "cloud_{provider}_{list|upload|download}"
-fn cloud_generic(op: &str, args: &[Value], provider: &str) -> StdlibResult {
-    // Extract the action suffix: list, upload, or download
-    let action = op.rsplit('_').next().unwrap_or("unknown");
+/// Uploads a local file to S3. Single PUT for files < 5 MB; parallel multipart
+/// (8 MB parts via rayon) for larger files. Stores BLAKE3 hash as
+/// `x-amz-meta-blake3` object metadata for integrity verification on download.
+fn cloud_s3_upload(args: &[Value]) -> StdlibResult {
+    let bucket     = match args.first() {
+        Some(v) => v.as_string(),
+        None    => return Err("cloud_s3_upload: bucket required".to_string()),
+    };
+    let key = match args.get(1) {
+        Some(v) => v.as_string(),
+        None    => return Err("cloud_s3_upload: key required".to_string()),
+    };
+    let local_path = match args.get(2) {
+        Some(v) => v.as_string(),
+        None    => return Err("cloud_s3_upload: local_path required".to_string()),
+    };
+
+    let creds = S3Creds::from_env()?;
+    let data  = std::fs::read(&local_path)
+        .map_err(|e| format!("cloud_s3_upload: read {local_path}: {e}"))?;
+    let size  = data.len() as i128;
+    let bh    = blake3::hash(&data).to_hex().to_string();
+
+    const THRESHOLD: usize = 5 * 1024 * 1024;
+    const PART:      usize = 8 * 1024 * 1024;
+
+    let base    = creds.bucket_url(&bucket);
+    let key_enc = s3_uri_path(&key);
+    let obj_url = format!("{base}/{key_enc}");
+
+    let etag = if data.len() <= THRESHOLD {
+        let extra = vec![("x-amz-meta-blake3".to_string(), bh.clone())];
+        let (_, body) = s3_req_with_body(
+            "PUT", &obj_url, &creds, data, "application/octet-stream", &extra,
+        )?;
+        parse_etag_xml(&body)
+    } else {
+        s3_multipart_upload(&creds, &base, &key_enc, &bh, data, PART)?
+    };
+
+    Ok(Value::Struct {
+        name:   "S3UploadResult".into(),
+        fields: vec![
+            ("bucket".into(), Value::String(bucket)),
+            ("key".into(),    Value::String(key)),
+            ("etag".into(),   Value::String(etag)),
+            ("size".into(),   Value::Int(size)),
+            ("blake3".into(), Value::String(bh)),
+        ],
+    })
+}
+
+/// `cloud_s3_download(bucket, key, local_path) -> S3DownloadResult`
+///
+/// Downloads an S3 object to disk and returns its BLAKE3 hash so callers can
+/// verify integrity against the `x-amz-meta-blake3` metadata stored at upload.
+fn cloud_s3_download(args: &[Value]) -> StdlibResult {
+    let bucket     = match args.first() {
+        Some(v) => v.as_string(),
+        None    => return Err("cloud_s3_download: bucket required".to_string()),
+    };
+    let key = match args.get(1) {
+        Some(v) => v.as_string(),
+        None    => return Err("cloud_s3_download: key required".to_string()),
+    };
+    let local_path = match args.get(2) {
+        Some(v) => v.as_string(),
+        None    => return Err("cloud_s3_download: local_path required".to_string()),
+    };
+
+    let creds   = S3Creds::from_env()?;
+    let base    = creds.bucket_url(&bucket);
+    let key_enc = s3_uri_path(&key);
+    let obj_url = format!("{base}/{key_enc}");
+
+    let bytes = s3_get_bytes(&obj_url, &creds)?;
+    let size  = bytes.len() as i128;
+
+    if let Some(p) = std::path::Path::new(&local_path).parent() {
+        std::fs::create_dir_all(p)
+            .map_err(|e| format!("cloud_s3_download: mkdir {}: {e}", p.display()))?;
+    }
+    std::fs::write(&local_path, &bytes)
+        .map_err(|e| format!("cloud_s3_download: write {local_path}: {e}"))?;
+    let bh = blake3::hash(&bytes).to_hex().to_string();
+
+    Ok(Value::Struct {
+        name:   "S3DownloadResult".into(),
+        fields: vec![
+            ("bucket".into(),     Value::String(bucket)),
+            ("key".into(),        Value::String(key)),
+            ("local_path".into(), Value::String(local_path)),
+            ("size".into(),       Value::Int(size)),
+            ("blake3".into(),     Value::String(bh)),
+        ],
+    })
+}
+
+/// `cloud_s3_delete(bucket, key) -> S3DeleteResult`
+///
+/// Issues a signed DELETE request. Returns `{bucket, key, deleted: true}`.
+fn cloud_s3_delete(args: &[Value]) -> StdlibResult {
+    let bucket = match args.first() {
+        Some(v) => v.as_string(),
+        None    => return Err("cloud_s3_delete: bucket required".to_string()),
+    };
+    let key = match args.get(1) {
+        Some(v) => v.as_string(),
+        None    => return Err("cloud_s3_delete: key required".to_string()),
+    };
+
+    let creds   = S3Creds::from_env()?;
+    let base    = creds.bucket_url(&bucket);
+    let key_enc = s3_uri_path(&key);
+    let obj_url = format!("{base}/{key_enc}");
+
+    s3_req_no_body("DELETE", &obj_url, &creds, &[])?;
+
+    Ok(Value::Struct {
+        name:   "S3DeleteResult".into(),
+        fields: vec![
+            ("bucket".into(),  Value::String(bucket)),
+            ("key".into(),     Value::String(key)),
+            ("deleted".into(), Value::Bool(true)),
+        ],
+    })
+}
+
+/// `cloud_s3_head(bucket, key) -> S3HeadResult`
+///
+/// Returns object metadata (size, content-type, ETag, BLAKE3 meta) without
+/// downloading the body. Sets `exists: false` on 404.
+fn cloud_s3_head(args: &[Value]) -> StdlibResult {
+    let bucket = match args.first() {
+        Some(v) => v.as_string(),
+        None    => return Err("cloud_s3_head: bucket required".to_string()),
+    };
+    let key = match args.get(1) {
+        Some(v) => v.as_string(),
+        None    => return Err("cloud_s3_head: key required".to_string()),
+    };
+
+    let creds   = S3Creds::from_env()?;
+    let base    = creds.bucket_url(&bucket);
+    let key_enc = s3_uri_path(&key);
+    let obj_url = format!("{base}/{key_enc}");
+
+    let now = s3_now();
+    let (auth, amz_date, csha) = sigv4_sign("HEAD", &obj_url, &[], &[], &creds, &now);
+    let agent = ureq::agent();
+    let req = agent
+        .head(&obj_url)
+        .header("Authorization",        &auth)
+        .header("x-amz-date",           &amz_date)
+        .header("x-amz-content-sha256", &csha);
+
+    match req.call() {
+        Ok(resp) => {
+            let st = resp.status().as_u16();
+            if st < 300 {
+                let cl: i128 = resp.headers()
+                    .get("content-length")
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or(0);
+                let ct = resp.headers()
+                    .get("content-type")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("application/octet-stream")
+                    .to_string();
+                let etag = resp.headers()
+                    .get("etag")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .trim_matches('"')
+                    .to_string();
+                let bh = resp.headers()
+                    .get("x-amz-meta-blake3")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or("")
+                    .to_string();
+                Ok(Value::Struct {
+                    name:   "S3HeadResult".into(),
+                    fields: vec![
+                        ("bucket".into(),       Value::String(bucket)),
+                        ("key".into(),          Value::String(key)),
+                        ("size".into(),         Value::Int(cl)),
+                        ("content_type".into(), Value::String(ct)),
+                        ("etag".into(),         Value::String(etag)),
+                        ("blake3".into(),       Value::String(bh)),
+                        ("exists".into(),       Value::Bool(true)),
+                    ],
+                })
+            } else {
+                Ok(Value::Struct {
+                    name:   "S3HeadResult".into(),
+                    fields: vec![
+                        ("bucket".into(), Value::String(bucket)),
+                        ("key".into(),    Value::String(key)),
+                        ("exists".into(), Value::Bool(false)),
+                        ("status".into(), Value::Int(st as i128)),
+                    ],
+                })
+            }
+        }
+        Err(e) => Err(format!("cloud_s3_head({bucket}, {key}): {e}")),
+    }
+}
+
+// ─── GCS and Azure shims ──────────────────────────────────────────────────────
+
+fn cloud_gcs_dispatch(op: &str, action: &str, args: &[Value]) -> StdlibResult {
+    let creds = S3Creds::from_env_gcs().map_err(|e| format!("{op}: {e}"))?;
+    cloud_s3_compat(action, args, creds)
+}
+
+fn cloud_azure_dispatch(op: &str, action: &str, args: &[Value]) -> StdlibResult {
+    let creds = S3Creds::from_env_azure().map_err(|e| format!("{op}: {e}"))?;
+    cloud_s3_compat(action, args, creds)
+}
+
+fn cloud_s3_compat(action: &str, args: &[Value], creds: S3Creds) -> StdlibResult {
+    let bucket = match args.first() {
+        Some(v) => v.as_string(),
+        None    => return Err("cloud: bucket required".to_string()),
+    };
+    let base = creds.bucket_url(&bucket);
+
     match action {
         "list" => {
-            let container = match args.first() {
-                Some(v) => v.as_string(),
-                None => return Err(format!("{op}: container/bucket required")),
-            };
             let prefix = args.get(1).map(|v| v.as_string()).unwrap_or_default();
+            let url = if prefix.is_empty() {
+                format!("{base}/?list-type=2")
+            } else {
+                format!("{base}/?list-type=2&prefix={}", s3_uri_query(&prefix))
+            };
+            let (_, body) = s3_req_no_body("GET", &url, &creds, &[])?;
+            let objects: Vec<Value> = parse_list_xml(&body)
+                .into_iter()
+                .map(|(key, size, mtime)| Value::Struct {
+                    name:   "S3Object".into(),
+                    fields: vec![
+                        ("key".into(),           Value::String(key)),
+                        ("size".into(),          Value::Int(size)),
+                        ("last_modified".into(), Value::String(mtime)),
+                    ],
+                })
+                .collect();
             Ok(Value::Struct {
-                name: "CloudListResult".into(),
+                name:   "S3ListResult".into(),
                 fields: vec![
-                    ("container".into(), Value::String(container)),
-                    ("prefix".into(), Value::String(prefix)),
-                    ("objects".into(), Value::Array(vec![])),
-                    ("provider".into(), Value::String(provider.into())),
-                    ("status".into(), Value::String("simulated".into())),
+                    ("bucket".into(),  Value::String(bucket)),
+                    ("prefix".into(),  Value::String(prefix)),
+                    ("count".into(),   Value::Int(objects.len() as i128)),
+                    ("objects".into(), Value::Array(objects)),
                 ],
             })
         }
         "upload" => {
-            let container = match args.first() {
-                Some(v) => v.as_string(),
-                None => return Err(format!("{op}: container required")),
-            };
-            let key = match args.get(1) {
-                Some(v) => v.as_string(),
-                None => return Err(format!("{op}: object key required")),
-            };
-            let path = match args.get(2) {
-                Some(v) => v.as_string(),
-                None => return Err(format!("{op}: local_path required")),
-            };
+            let key = args.get(1).map(|v| v.as_string()).unwrap_or_default();
+            let lp  = args.get(2).map(|v| v.as_string()).unwrap_or_default();
+            let data = std::fs::read(&lp)
+                .map_err(|e| format!("cloud upload: read {lp}: {e}"))?;
+            let size = data.len() as i128;
+            let bh   = blake3::hash(&data).to_hex().to_string();
+            let kenc = s3_uri_path(&key);
+            let url  = format!("{base}/{kenc}");
+            let extra = vec![("x-amz-meta-blake3".to_string(), bh.clone())];
+            s3_req_with_body("PUT", &url, &creds, data, "application/octet-stream", &extra)?;
             Ok(Value::Struct {
-                name: "CloudUploadResult".into(),
+                name:   "S3UploadResult".into(),
                 fields: vec![
-                    ("container".into(), Value::String(container)),
-                    ("key".into(), Value::String(key)),
-                    ("local_path".into(), Value::String(path)),
-                    ("provider".into(), Value::String(provider.into())),
-                    ("status".into(), Value::String("simulated".into())),
+                    ("bucket".into(), Value::String(bucket)),
+                    ("key".into(),    Value::String(key)),
+                    ("size".into(),   Value::Int(size)),
+                    ("blake3".into(), Value::String(bh)),
                 ],
             })
         }
         "download" => {
-            let container = match args.first() {
-                Some(v) => v.as_string(),
-                None => return Err(format!("{op}: container required")),
-            };
-            let key = match args.get(1) {
-                Some(v) => v.as_string(),
-                None => return Err(format!("{op}: object key required")),
-            };
-            let path = match args.get(2) {
-                Some(v) => v.as_string(),
-                None => return Err(format!("{op}: local_path required")),
-            };
+            let key = args.get(1).map(|v| v.as_string()).unwrap_or_default();
+            let lp  = args.get(2).map(|v| v.as_string()).unwrap_or_default();
+            let kenc  = s3_uri_path(&key);
+            let url   = format!("{base}/{kenc}");
+            let bytes = s3_get_bytes(&url, &creds)?;
+            let size  = bytes.len() as i128;
+            if let Some(p) = std::path::Path::new(&lp).parent() {
+                let _ = std::fs::create_dir_all(p);
+            }
+            std::fs::write(&lp, &bytes)
+                .map_err(|e| format!("cloud download: write {lp}: {e}"))?;
+            let bh = blake3::hash(&bytes).to_hex().to_string();
             Ok(Value::Struct {
-                name: "CloudDownloadResult".into(),
+                name:   "S3DownloadResult".into(),
                 fields: vec![
-                    ("container".into(), Value::String(container)),
-                    ("key".into(), Value::String(key)),
-                    ("local_path".into(), Value::String(path)),
-                    ("provider".into(), Value::String(provider.into())),
-                    ("status".into(), Value::String("simulated".into())),
+                    ("bucket".into(),     Value::String(bucket)),
+                    ("key".into(),        Value::String(key)),
+                    ("local_path".into(), Value::String(lp)),
+                    ("size".into(),       Value::Int(size)),
+                    ("blake3".into(),     Value::String(bh)),
                 ],
             })
         }
-        _ => Err(format!("cloud_generic: unknown action '{action}' in op '{op}'")),
+        other => Err(format!("cloud: unknown action '{other}'")),
     }
+}
+// Two-Way Sync Engine
+//
+// Implements a three-snapshot algorithm: left-current, right-current, and the
+// shared baseline stored in a SQLite database from the last successful sync.
+// This is the same conceptual approach used by Syncthing and Unison, but with
+// BLAKE3 hashes (not just mtimes), per-file conflict resolution strategies,
+// and rayon-parallel scanning.
+// ═══════════════════════════════════════════════════════════════════════════════
+
+/// Per-file state snapshot stored in the sync database.
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+struct SyncedFile {
+    rel_path: String,
+    size: i64,
+    mtime: i64,
+    blake3: String,
+}
+
+/// A scanned file on one side of the sync.
+#[derive(Debug, Clone)]
+struct ScannedFile {
+    rel_path: String,
+    abs_path: String,
+    size: i64,
+    mtime: i64,
+    blake3: String,
+}
+
+/// Open or create the sync state SQLite database.
+fn twoway_open_db(db_path: &str) -> Result<rusqlite::Connection, String> {
+    let conn = rusqlite::Connection::open(db_path)
+        .map_err(|e| format!("twoway_sync: cannot open db '{}': {}", db_path, e))?;
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS sync_state (
+            rel_path TEXT NOT NULL,
+            side     TEXT NOT NULL CHECK(side IN ('left','right')),
+            size     INTEGER NOT NULL,
+            mtime    INTEGER NOT NULL,
+            blake3   TEXT NOT NULL,
+            PRIMARY KEY (rel_path, side)
+         );
+         CREATE TABLE IF NOT EXISTS sync_meta (
+            key   TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+         );",
+    )
+    .map_err(|e| format!("twoway_sync: schema init failed: {}", e))?;
+    Ok(conn)
+}
+
+/// Load stored state for one side from the database.
+fn twoway_load_state(
+    conn: &rusqlite::Connection,
+    side: &str,
+) -> Result<HashMap<String, SyncedFile>, String> {
+    let mut stmt = conn
+        .prepare("SELECT rel_path, size, mtime, blake3 FROM sync_state WHERE side = ?1")
+        .map_err(|e| format!("twoway_sync: prepare select: {}", e))?;
+    let rows = stmt
+        .query_map(rusqlite::params![side], |row| {
+            Ok(SyncedFile {
+                rel_path: row.get(0)?,
+                size: row.get(1)?,
+                mtime: row.get(2)?,
+                blake3: row.get(3)?,
+            })
+        })
+        .map_err(|e| format!("twoway_sync: query_map: {}", e))?;
+    let mut map = HashMap::new();
+    for row in rows {
+        let sf = row.map_err(|e| format!("twoway_sync: row read: {}", e))?;
+        map.insert(sf.rel_path.clone(), sf);
+    }
+    Ok(map)
+}
+
+/// Save (upsert) the state of one side into the database after a successful sync.
+fn twoway_save_state(
+    conn: &rusqlite::Connection,
+    side: &str,
+    files: &[ScannedFile],
+) -> Result<(), String> {
+    conn.execute("DELETE FROM sync_state WHERE side = ?1", rusqlite::params![side])
+        .map_err(|e| format!("twoway_sync: delete old state: {}", e))?;
+    let mut stmt = conn
+        .prepare(
+            "INSERT INTO sync_state (rel_path, side, size, mtime, blake3)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+        )
+        .map_err(|e| format!("twoway_sync: prepare insert: {}", e))?;
+    for f in files {
+        stmt.execute(rusqlite::params![f.rel_path, side, f.size, f.mtime, f.blake3])
+            .map_err(|e| format!("twoway_sync: insert state '{}': {}", f.rel_path, e))?;
+    }
+    Ok(())
+}
+
+/// Recursively scan a directory with rayon parallelism.
+/// Returns files sorted by rel_path for deterministic diffs.
+fn twoway_scan_dir(root: &std::path::Path) -> Result<Vec<ScannedFile>, String> {
+    use rayon::prelude::*;
+
+    // Collect paths first (single-threaded walk, I/O bound)
+    let mut paths: Vec<std::path::PathBuf> = Vec::new();
+    collect_paths_recursive(root, &mut paths)?;
+
+    // Hash files in parallel
+    let files: Result<Vec<ScannedFile>, String> = paths
+        .par_iter()
+        .map(|abs_path| {
+            let meta = std::fs::metadata(abs_path)
+                .map_err(|e| format!("twoway_scan: metadata '{}': {}", abs_path.display(), e))?;
+            let size = meta.len() as i64;
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map(|d| d.as_secs() as i64)
+                .unwrap_or(0);
+
+            // Only hash files ≤ 1 GiB inline; larger files use mtime+size as proxy
+            let blake3_hash = if size <= 1_073_741_824 {
+                let data = std::fs::read(abs_path)
+                    .map_err(|e| format!("twoway_scan: read '{}': {}", abs_path.display(), e))?;
+                blake3::hash(&data).to_hex().to_string()
+            } else {
+                format!("large:{size}:{mtime}")
+            };
+
+            let rel_path = abs_path
+                .strip_prefix(root)
+                .unwrap_or(abs_path.as_path())
+                .to_string_lossy()
+                .replace('\\', "/"); // normalise to forward-slashes on Windows
+
+            Ok(ScannedFile {
+                rel_path,
+                abs_path: abs_path.to_string_lossy().to_string(),
+                size,
+                mtime,
+                blake3: blake3_hash,
+            })
+        })
+        .collect();
+
+    let mut files = files?;
+    files.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
+    Ok(files)
+}
+
+fn collect_paths_recursive(
+    dir: &std::path::Path,
+    out: &mut Vec<std::path::PathBuf>,
+) -> Result<(), String> {
+    let rd = std::fs::read_dir(dir)
+        .map_err(|e| format!("twoway_scan: read_dir '{}': {}", dir.display(), e))?;
+    for entry in rd {
+        let entry = entry.map_err(|e| format!("twoway_scan: entry: {}", e))?;
+        let path = entry.path();
+        let meta = entry.metadata().map_err(|e| {
+            format!("twoway_scan: metadata '{}': {}", path.display(), e)
+        })?;
+        if meta.is_dir() {
+            collect_paths_recursive(&path, out)?;
+        } else if meta.is_file() {
+            // Skip the sync state database itself so it doesn't appear as a file
+            // to be synced between the two directories.
+            let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if fname == ".tallow-sync.db" || fname == ".tallow-sync.db-shm" || fname == ".tallow-sync.db-wal" {
+                continue;
+            }
+            out.push(path);
+        }
+        // symlinks are skipped intentionally
+    }
+    Ok(())
+}
+
+/// Determine what actions are needed by comparing current scan against stored state.
+/// Returns (copy_l2r, copy_r2l, del_left, del_right, conflicts).
+#[allow(clippy::too_many_arguments)]
+fn twoway_compute_plan(
+    left_files: &[ScannedFile],
+    right_files: &[ScannedFile],
+    stored_left: &HashMap<String, SyncedFile>,
+    stored_right: &HashMap<String, SyncedFile>,
+) -> TwoWayPlan {
+    let left_map: HashMap<&str, &ScannedFile> =
+        left_files.iter().map(|f| (f.rel_path.as_str(), f)).collect();
+    let right_map: HashMap<&str, &ScannedFile> =
+        right_files.iter().map(|f| (f.rel_path.as_str(), f)).collect();
+
+    // Union of all known rel_paths
+    let mut all_paths: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
+    for f in left_files { all_paths.insert(&f.rel_path); }
+    for f in right_files { all_paths.insert(&f.rel_path); }
+    for k in stored_left.keys() { all_paths.insert(k); }
+    for k in stored_right.keys() { all_paths.insert(k); }
+
+    let mut plan = TwoWayPlan::default();
+
+    for rel in all_paths {
+        let cur_left = left_map.get(rel);
+        let cur_right = right_map.get(rel);
+        let prev_left = stored_left.get(rel);
+        let prev_right = stored_right.get(rel);
+
+        // Whether each side has changed since last sync
+        let left_changed = match (cur_left, prev_left) {
+            (Some(cur), Some(prev)) => cur.blake3 != prev.blake3,
+            (Some(_), None) => true,  // new file on left
+            (None, Some(_)) => true,  // deleted on left
+            (None, None) => false,
+        };
+        let right_changed = match (cur_right, prev_right) {
+            (Some(cur), Some(prev)) => cur.blake3 != prev.blake3,
+            (Some(_), None) => true,  // new file on right
+            (None, Some(_)) => true,  // deleted on right
+            (None, None) => false,
+        };
+
+        match (cur_left, cur_right, prev_left, prev_right, left_changed, right_changed) {
+            // Both present, neither changed → skip
+            (Some(_), Some(_), _, _, false, false) => {
+                plan.skip += 1;
+            }
+            // Both present, only left changed → copy left → right
+            (Some(lf), Some(_), _, _, true, false) => {
+                plan.copy_l2r.push(SyncAction {
+                    rel_path: rel.to_owned(),
+                    src_abs: lf.abs_path.clone(),
+                    mtime: lf.mtime,
+                    size: lf.size,
+                });
+            }
+            // Both present, only right changed → copy right → left
+            (Some(_), Some(rf), _, _, false, true) => {
+                plan.copy_r2l.push(SyncAction {
+                    rel_path: rel.to_owned(),
+                    src_abs: rf.abs_path.clone(),
+                    mtime: rf.mtime,
+                    size: rf.size,
+                });
+            }
+            // Both present, both changed but with identical content → skip (already in sync)
+            // This fires on the very first sync when there's no stored state yet but both
+            // sides already have the same file (e.g. copied manually or seeded together).
+            (Some(lf), Some(rf), _, _, true, true) if lf.blake3 == rf.blake3 => {
+                plan.skip += 1;
+            }
+            // Both present, both changed, different content → conflict
+            (Some(lf), Some(rf), _, _, true, true) => {
+                plan.conflicts.push(ConflictAction {
+                    rel_path: rel.to_owned(),
+                    left_abs: lf.abs_path.clone(),
+                    right_abs: rf.abs_path.clone(),
+                    left_mtime: lf.mtime,
+                    right_mtime: rf.mtime,
+                    left_size: lf.size,
+                    right_size: rf.size,
+                });
+            }
+            // Only on left, no prior state → new file: copy left → right
+            (Some(lf), None, None, None, _, _) => {
+                plan.copy_l2r.push(SyncAction {
+                    rel_path: rel.to_owned(),
+                    src_abs: lf.abs_path.clone(),
+                    mtime: lf.mtime,
+                    size: lf.size,
+                });
+            }
+            // Only on right, no prior state → new file: copy right → left
+            (None, Some(rf), None, None, _, _) => {
+                plan.copy_r2l.push(SyncAction {
+                    rel_path: rel.to_owned(),
+                    src_abs: rf.abs_path.clone(),
+                    mtime: rf.mtime,
+                    size: rf.size,
+                });
+            }
+            // Left deleted (present in stored left), right unchanged → delete right
+            (None, Some(_), Some(_), _, _, false) => {
+                plan.del_right.push(rel.to_owned());
+            }
+            // Right deleted (present in stored right), left unchanged → delete left
+            (Some(_), None, _, Some(_), false, _) => {
+                plan.del_left.push(rel.to_owned());
+            }
+            // Left deleted but right was modified → right wins: copy right → left
+            (None, Some(rf), Some(_), _, _, true) => {
+                plan.copy_r2l.push(SyncAction {
+                    rel_path: rel.to_owned(),
+                    src_abs: rf.abs_path.clone(),
+                    mtime: rf.mtime,
+                    size: rf.size,
+                });
+            }
+            // Right deleted but left was modified → left wins: copy left → right
+            (Some(lf), None, _, Some(_), true, _) => {
+                plan.copy_l2r.push(SyncAction {
+                    rel_path: rel.to_owned(),
+                    src_abs: lf.abs_path.clone(),
+                    mtime: lf.mtime,
+                    size: lf.size,
+                });
+            }
+            // Both absent now and previously — nothing to do
+            _ => {}
+        }
+    }
+
+    plan
+}
+
+#[derive(Debug, Default)]
+struct TwoWayPlan {
+    copy_l2r: Vec<SyncAction>,
+    copy_r2l: Vec<SyncAction>,
+    del_left: Vec<String>,
+    del_right: Vec<String>,
+    conflicts: Vec<ConflictAction>,
+    skip: i64,
+}
+
+#[derive(Debug, Clone)]
+struct SyncAction {
+    rel_path: String,
+    src_abs: String,
+    mtime: i64,
+    size: i64,
+}
+
+#[derive(Debug, Clone)]
+struct ConflictAction {
+    rel_path: String,
+    left_abs: String,
+    right_abs: String,
+    left_mtime: i64,
+    right_mtime: i64,
+    left_size: i64,
+    right_size: i64,
+}
+
+/// Execute a sync plan, resolving conflicts with the given strategy.
+fn twoway_execute_plan(
+    plan: &TwoWayPlan,
+    left_root: &std::path::Path,
+    right_root: &std::path::Path,
+    strategy: &str,
+    dry_run: bool,
+) -> Result<SyncResult, String> {
+    let mut result = SyncResult::default();
+
+    // Copy left → right
+    for action in &plan.copy_l2r {
+        let dst = right_root.join(&action.rel_path);
+        if let Some(p) = dst.parent() {
+            if !dry_run {
+                std::fs::create_dir_all(p)
+                    .map_err(|e| format!("twoway_execute: mkdir '{}': {}", p.display(), e))?;
+            }
+        }
+        if dry_run {
+            result.files_copied += 1;
+        } else {
+            match copy_file_with_fallback(std::path::Path::new(&action.src_abs), &dst) {
+                Ok(bytes) => { result.files_copied += 1; result.bytes_copied += bytes as i64; }
+                Err(e) => { result.errors.push(format!("copy l→r '{}': {}", action.rel_path, e)); }
+            }
+        }
+    }
+
+    // Copy right → left
+    for action in &plan.copy_r2l {
+        let dst = left_root.join(&action.rel_path);
+        if let Some(p) = dst.parent() {
+            if !dry_run {
+                std::fs::create_dir_all(p)
+                    .map_err(|e| format!("twoway_execute: mkdir '{}': {}", p.display(), e))?;
+            }
+        }
+        if dry_run {
+            result.files_copied += 1;
+        } else {
+            match copy_file_with_fallback(std::path::Path::new(&action.src_abs), &dst) {
+                Ok(bytes) => { result.files_copied += 1; result.bytes_copied += bytes as i64; }
+                Err(e) => { result.errors.push(format!("copy r→l '{}': {}", action.rel_path, e)); }
+            }
+        }
+    }
+
+    // Delete on left
+    for rel in &plan.del_left {
+        let target = left_root.join(rel);
+        if dry_run {
+            result.files_deleted += 1;
+        } else {
+            match std::fs::remove_file(&target) {
+                Ok(_) => result.files_deleted += 1,
+                Err(e) => result.errors.push(format!("delete left '{}': {}", rel, e)),
+            }
+        }
+    }
+
+    // Delete on right
+    for rel in &plan.del_right {
+        let target = right_root.join(rel);
+        if dry_run {
+            result.files_deleted += 1;
+        } else {
+            match std::fs::remove_file(&target) {
+                Ok(_) => result.files_deleted += 1,
+                Err(e) => result.errors.push(format!("delete right '{}': {}", rel, e)),
+            }
+        }
+    }
+
+    // Resolve conflicts
+    for conflict in &plan.conflicts {
+        let left_path = std::path::Path::new(&conflict.left_abs);
+        let right_path = std::path::Path::new(&conflict.right_abs);
+
+        match strategy {
+            "newest" => {
+                if conflict.left_mtime >= conflict.right_mtime {
+                    // Left wins: overwrite right
+                    if !dry_run {
+                        copy_file_with_fallback(left_path, right_path)
+                            .map_err(|e| format!("conflict newest l→r '{}': {}", conflict.rel_path, e))?;
+                    }
+                } else {
+                    // Right wins: overwrite left
+                    if !dry_run {
+                        copy_file_with_fallback(right_path, left_path)
+                            .map_err(|e| format!("conflict newest r→l '{}': {}", conflict.rel_path, e))?;
+                    }
+                }
+                result.conflicts_resolved += 1;
+            }
+            "oldest" => {
+                if conflict.left_mtime <= conflict.right_mtime {
+                    if !dry_run { copy_file_with_fallback(left_path, right_path).ok(); }
+                } else {
+                    if !dry_run { copy_file_with_fallback(right_path, left_path).ok(); }
+                }
+                result.conflicts_resolved += 1;
+            }
+            "largest" => {
+                if conflict.left_size >= conflict.right_size {
+                    if !dry_run { copy_file_with_fallback(left_path, right_path).ok(); }
+                } else {
+                    if !dry_run { copy_file_with_fallback(right_path, left_path).ok(); }
+                }
+                result.conflicts_resolved += 1;
+            }
+            "left" => {
+                if !dry_run { copy_file_with_fallback(left_path, right_path).ok(); }
+                result.conflicts_resolved += 1;
+            }
+            "right" => {
+                if !dry_run { copy_file_with_fallback(right_path, left_path).ok(); }
+                result.conflicts_resolved += 1;
+            }
+            "rename" => {
+                // Keep both: rename the loser (left's version) with a conflict suffix.
+                // Winner is the right-side version: left is overwritten by right,
+                // and the old left is preserved as a conflict copy next to left's location.
+                if !dry_run {
+                    let ts = chrono::Local::now().format("%Y%m%d-%H%M%S").to_string();
+                    let conflict_name = rename_conflict(&conflict.rel_path, &ts);
+
+                    // Save old left content to conflict copy (in both dirs)
+                    let left_conflict = left_root.join(&conflict_name);
+                    let right_conflict = right_root.join(&conflict_name);
+
+                    // Copy old left to conflict file on both sides
+                    if let Some(p) = left_conflict.parent() { let _ = std::fs::create_dir_all(p); }
+                    if let Some(p) = right_conflict.parent() { let _ = std::fs::create_dir_all(p); }
+                    let _ = copy_file_with_fallback(left_path, &left_conflict);
+                    let _ = copy_file_with_fallback(left_path, &right_conflict);
+
+                    // Right wins: copy right → left (canonical version)
+                    copy_file_with_fallback(right_path, left_path)
+                        .map_err(|e| format!("conflict rename '{}': {}", conflict.rel_path, e))?;
+                }
+                result.conflicts_resolved += 1;
+            }
+            "skip" | _ => {
+                result.conflicts_skipped += 1;
+            }
+        }
+    }
+
+    Ok(result)
+}
+
+/// Build a conflict-renamed path: `dir/file.sync-conflict-YYYYMMDD-HHMMSS.ext`
+fn rename_conflict(rel_path: &str, timestamp: &str) -> String {
+    let path = std::path::Path::new(rel_path);
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("file");
+    let ext = path.extension().and_then(|s| s.to_str());
+    // Only include parent prefix if it's non-empty (files at root have no parent prefix)
+    let parent_str = path.parent()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
+    let parent = if parent_str.is_empty() {
+        String::new()
+    } else {
+        format!("{}/", parent_str.replace('\\', "/"))
+    };
+    if let Some(e) = ext {
+        format!("{}{}.sync-conflict-{}.{}", parent, stem, timestamp, e)
+    } else {
+        format!("{}{}.sync-conflict-{}", parent, stem, timestamp)
+    }
+}
+
+#[derive(Debug, Default)]
+struct SyncResult {
+    files_copied: i64,
+    bytes_copied: i64,
+    files_deleted: i64,
+    conflicts_resolved: i64,
+    conflicts_skipped: i64,
+    errors: Vec<String>,
+}
+
+fn sync_result_to_value(r: &SyncResult) -> Value {
+    Value::Struct {
+        name: "SyncResult".into(),
+        fields: vec![
+            ("files_copied".into(), Value::Int(r.files_copied as i128)),
+            ("bytes_copied".into(), Value::Int(r.bytes_copied as i128)),
+            ("files_deleted".into(), Value::Int(r.files_deleted as i128)),
+            ("conflicts_resolved".into(), Value::Int(r.conflicts_resolved as i128)),
+            ("conflicts_skipped".into(), Value::Int(r.conflicts_skipped as i128)),
+            ("errors".into(), Value::Array(r.errors.iter().map(|e| Value::String(e.clone())).collect())),
+            ("ok".into(), Value::Bool(r.errors.is_empty())),
+        ],
+    }
+}
+
+// ── Public dispatch functions ──────────────────────────────────────────────────
+
+/// `twoway_init(left_dir, right_dir, db_path?) -> SyncState`
+pub fn twoway_init(args: &[Value]) -> StdlibResult {
+    let left_dir = get_string_arg(args, 0).ok_or("twoway_init: requires left_dir")?;
+    let right_dir = get_string_arg(args, 1).ok_or("twoway_init: requires right_dir")?;
+    let db_path = get_string_arg(args, 2).unwrap_or_else(|| {
+        format!("{}/{}", left_dir, ".tallow-sync.db")
+    });
+
+    let conn = twoway_open_db(&db_path)?;
+    conn.execute(
+        "INSERT OR REPLACE INTO sync_meta (key, value) VALUES ('left_root', ?1)",
+        rusqlite::params![left_dir],
+    ).map_err(|e| format!("twoway_init: store left_root: {}", e))?;
+    conn.execute(
+        "INSERT OR REPLACE INTO sync_meta (key, value) VALUES ('right_root', ?1)",
+        rusqlite::params![right_dir],
+    ).map_err(|e| format!("twoway_init: store right_root: {}", e))?;
+
+    Ok(Value::Struct {
+        name: "SyncState".into(),
+        fields: vec![
+            ("left_root".into(), Value::String(left_dir)),
+            ("right_root".into(), Value::String(right_dir)),
+            ("db_path".into(), Value::String(db_path)),
+            ("initialized".into(), Value::Bool(true)),
+        ],
+    })
+}
+
+/// `twoway_scan(left_dir, right_dir) -> SyncScan`
+pub fn twoway_scan(args: &[Value]) -> StdlibResult {
+    let left_dir = get_string_arg(args, 0).ok_or("twoway_scan: requires left_dir")?;
+    let right_dir = get_string_arg(args, 1).ok_or("twoway_scan: requires right_dir")?;
+
+    let left_path = std::path::Path::new(&left_dir);
+    let right_path = std::path::Path::new(&right_dir);
+
+    if !left_path.is_dir() {
+        return Err(format!("twoway_scan: left '{}' is not a directory", left_dir));
+    }
+    if !right_path.is_dir() {
+        return Err(format!("twoway_scan: right '{}' is not a directory", right_dir));
+    }
+
+    let (left_result, right_result) = rayon::join(
+        || twoway_scan_dir(left_path),
+        || twoway_scan_dir(right_path),
+    );
+    let left_files = left_result?;
+    let right_files = right_result?;
+
+    let to_value = |files: &[ScannedFile]| {
+        Value::Array(
+            files.iter().map(|f| Value::Struct {
+                name: "SyncFile".into(),
+                fields: vec![
+                    ("rel_path".into(), Value::String(f.rel_path.clone())),
+                    ("abs_path".into(), Value::String(f.abs_path.clone())),
+                    ("size".into(), Value::Int(f.size as i128)),
+                    ("mtime".into(), Value::Int(f.mtime as i128)),
+                    ("blake3".into(), Value::String(f.blake3.clone())),
+                ],
+            }).collect()
+        )
+    };
+
+    Ok(Value::Struct {
+        name: "SyncScan".into(),
+        fields: vec![
+            ("left_files".into(), to_value(&left_files)),
+            ("right_files".into(), to_value(&right_files)),
+            ("left_count".into(), Value::Int(left_files.len() as i128)),
+            ("right_count".into(), Value::Int(right_files.len() as i128)),
+        ],
+    })
+}
+
+/// `twoway_plan(left_dir, right_dir, db_path) -> SyncPlan`
+pub fn twoway_plan(args: &[Value]) -> StdlibResult {
+    let left_dir = get_string_arg(args, 0).ok_or("twoway_plan: requires left_dir")?;
+    let right_dir = get_string_arg(args, 1).ok_or("twoway_plan: requires right_dir")?;
+    let db_path = get_string_arg(args, 2).unwrap_or_else(|| {
+        format!("{}/{}", left_dir, ".tallow-sync.db")
+    });
+
+    let left_path = std::path::Path::new(&left_dir);
+    let right_path = std::path::Path::new(&right_dir);
+
+    let (left_result, right_result) = rayon::join(
+        || twoway_scan_dir(left_path),
+        || twoway_scan_dir(right_path),
+    );
+    let left_files = left_result?;
+    let right_files = right_result?;
+
+    let conn = twoway_open_db(&db_path)?;
+    let stored_left = twoway_load_state(&conn, "left")?;
+    let stored_right = twoway_load_state(&conn, "right")?;
+
+    let plan = twoway_compute_plan(&left_files, &right_files, &stored_left, &stored_right);
+
+    let action_to_value = |actions: &[SyncAction]| {
+        Value::Array(actions.iter().map(|a| Value::Struct {
+            name: "SyncAction".into(),
+            fields: vec![
+                ("rel_path".into(), Value::String(a.rel_path.clone())),
+                ("src_abs".into(), Value::String(a.src_abs.clone())),
+                ("size".into(), Value::Int(a.size as i128)),
+                ("mtime".into(), Value::Int(a.mtime as i128)),
+            ],
+        }).collect())
+    };
+
+    let total_actions = (plan.copy_l2r.len()
+        + plan.copy_r2l.len()
+        + plan.del_left.len()
+        + plan.del_right.len()
+        + plan.conflicts.len()) as i128;
+
+    Ok(Value::Struct {
+        name: "SyncPlan".into(),
+        fields: vec![
+            ("copy_left_to_right".into(), action_to_value(&plan.copy_l2r)),
+            ("copy_right_to_left".into(), action_to_value(&plan.copy_r2l)),
+            ("delete_left".into(), Value::Array(plan.del_left.iter().map(|s| Value::String(s.clone())).collect())),
+            ("delete_right".into(), Value::Array(plan.del_right.iter().map(|s| Value::String(s.clone())).collect())),
+            ("conflicts".into(), Value::Array(plan.conflicts.iter().map(|c| Value::Struct {
+                name: "ConflictAction".into(),
+                fields: vec![
+                    ("rel_path".into(), Value::String(c.rel_path.clone())),
+                    ("left_mtime".into(), Value::Int(c.left_mtime as i128)),
+                    ("right_mtime".into(), Value::Int(c.right_mtime as i128)),
+                    ("left_size".into(), Value::Int(c.left_size as i128)),
+                    ("right_size".into(), Value::Int(c.right_size as i128)),
+                ],
+            }).collect())),
+            ("skip".into(), Value::Int(plan.skip as i128)),
+            ("total_actions".into(), Value::Int(total_actions)),
+        ],
+    })
+}
+
+/// `twoway_execute(left_dir, right_dir, db_path, strategy?) -> SyncResult`
+pub fn twoway_execute(args: &[Value]) -> StdlibResult {
+    let left_dir = get_string_arg(args, 0).ok_or("twoway_execute: requires left_dir")?;
+    let right_dir = get_string_arg(args, 1).ok_or("twoway_execute: requires right_dir")?;
+    let db_path = get_string_arg(args, 2).unwrap_or_else(|| {
+        format!("{}/{}", left_dir, ".tallow-sync.db")
+    });
+    let strategy = get_string_arg(args, 3).unwrap_or_else(|| "newest".into());
+
+    twoway_sync_inner(&left_dir, &right_dir, &db_path, &strategy, false)
+}
+
+/// `twoway_sync(left, right, strategy?, db_path?) -> SyncResult`
+pub fn twoway_sync(args: &[Value]) -> StdlibResult {
+    let left_dir = get_string_arg(args, 0).ok_or("twoway_sync: requires left_dir")?;
+    let right_dir = get_string_arg(args, 1).ok_or("twoway_sync: requires right_dir")?;
+    let strategy = get_string_arg(args, 2).unwrap_or_else(|| "newest".into());
+    let db_path = get_string_arg(args, 3).unwrap_or_else(|| {
+        format!("{}/{}", left_dir, ".tallow-sync.db")
+    });
+
+    twoway_sync_inner(&left_dir, &right_dir, &db_path, &strategy, false)
+}
+
+/// Core implementation: init → scan → plan → execute → persist state.
+pub fn twoway_sync_inner(
+    left_dir: &str,
+    right_dir: &str,
+    db_path: &str,
+    strategy: &str,
+    dry_run: bool,
+) -> StdlibResult {
+    let left_path = std::path::Path::new(left_dir);
+    let right_path = std::path::Path::new(right_dir);
+
+    if !left_path.is_dir() {
+        return Err(format!("twoway_sync: left '{}' is not a directory", left_dir));
+    }
+    if !right_path.is_dir() {
+        return Err(format!("twoway_sync: right '{}' is not a directory", right_dir));
+    }
+
+    // Open/create state database
+    let conn = twoway_open_db(db_path)?;
+
+    // Load stored state from last sync
+    let stored_left = twoway_load_state(&conn, "left")?;
+    let stored_right = twoway_load_state(&conn, "right")?;
+
+    // Parallel scan of both sides
+    let (left_result, right_result) = rayon::join(
+        || twoway_scan_dir(left_path),
+        || twoway_scan_dir(right_path),
+    );
+    let left_files = left_result?;
+    let right_files = right_result?;
+
+    // Compute sync plan
+    let plan = twoway_compute_plan(&left_files, &right_files, &stored_left, &stored_right);
+
+    // Execute the plan
+    let result = twoway_execute_plan(&plan, left_path, right_path, strategy, dry_run)?;
+
+    // Persist the new state only if not dry-run and no errors
+    if !dry_run && result.errors.is_empty() {
+        // Re-scan to capture any files that were copied/modified during execution
+        let (new_left, new_right) = rayon::join(
+            || twoway_scan_dir(left_path),
+            || twoway_scan_dir(right_path),
+        );
+        let new_left = new_left.unwrap_or(left_files);
+        let new_right = new_right.unwrap_or(right_files);
+        twoway_save_state(&conn, "left", &new_left)?;
+        twoway_save_state(&conn, "right", &new_right)?;
+    } else if !dry_run {
+        // Partial success: save what we have but don't lose the original state
+        twoway_save_state(&conn, "left", &left_files)?;
+        twoway_save_state(&conn, "right", &right_files)?;
+    }
+
+    Ok(sync_result_to_value(&result))
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Block-level delta sync — fast_rsync (Dropbox AVX2 rsync implementation)
+//
+// Three-step pipeline:
+//   1. block_signature(dst)    → compact rolling-hash signature of destination
+//   2. block_delta(sig, src)   → binary delta (only changed blocks)
+//   3. block_apply(dst, delta) → reconstruct src from dst + delta in-place
+//
+// block_sync_file / block_sync_dir wrap the full pipeline for single files and
+// entire directory trees (rayon parallel).
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Default block size: 128 KiB — balanced for large files and small-change locality.
+const BLOCK_SYNC_DEFAULT_BLOCK_SIZE: u32 = 131_072;
+
+/// MD4 bytes embedded per block in the signature (max 16).
+/// 8 bytes gives 64-bit collision resistance — adequate for content-addressed sync.
+const BLOCK_SYNC_CRYPTO_HASH_SIZE: u32 = 8;
+
+/// Generate a rolling-hash signature of a file.
+///
+/// Arguments: `path: String [, block_size: Int]`
+///
+/// Returns a `BlockSignature` struct with a `signature` field (base64-encoded
+/// bytes) that can be passed to `block_delta`.
+fn block_signature(args: &[Value]) -> StdlibResult {
+    let path = get_string_arg(args, 0).ok_or("block_signature: path required")?;
+    let block_size = args
+        .get(1)
+        .and_then(|v| match v {
+            Value::Int(n) => Some(*n as u32),
+            _ => None,
+        })
+        .unwrap_or(BLOCK_SYNC_DEFAULT_BLOCK_SIZE);
+
+    let data =
+        std::fs::read(&path).map_err(|e| format!("block_signature: read '{path}': {e}"))?;
+    let sig = fast_rsync::Signature::calculate(
+        &data,
+        fast_rsync::SignatureOptions {
+            block_size,
+            crypto_hash_size: BLOCK_SYNC_CRYPTO_HASH_SIZE,
+        },
+    );
+    let sig_bytes = sig.into_serialized();
+    let file_size = data.len() as i128;
+    let sig_size = sig_bytes.len() as i128;
+
+    Ok(Value::Struct {
+        name: "BlockSignature".into(),
+        fields: vec![
+            ("path".into(), Value::String(path)),
+            ("block_size".into(), Value::Int(block_size as i128)),
+            ("file_size".into(), Value::Int(file_size)),
+            ("signature_size".into(), Value::Int(sig_size)),
+            (
+                "signature".into(),
+                Value::String(base64::Engine::encode(
+                    &base64::engine::general_purpose::STANDARD,
+                    &sig_bytes,
+                )),
+            ),
+        ],
+    })
+}
+
+/// Compute a binary delta between an old file's signature and new file content.
+///
+/// Arguments: `old_signature_b64: String, new_path: String`
+///
+/// Returns a `BlockDelta` struct with `delta` (base64) and transfer statistics.
+fn block_delta(args: &[Value]) -> StdlibResult {
+    let sig_b64 =
+        get_string_arg(args, 0).ok_or("block_delta: signature (base64) required")?;
+    let new_path = get_string_arg(args, 1).ok_or("block_delta: new_path required")?;
+
+    let sig_bytes =
+        base64::Engine::decode(&base64::engine::general_purpose::STANDARD, &sig_b64)
+            .map_err(|e| format!("block_delta: bad base64 signature: {e}"))?;
+    let sig = fast_rsync::Signature::deserialize(sig_bytes)
+        .map_err(|e| format!("block_delta: invalid signature: {e}"))?;
+    let indexed = sig.index();
+
+    let new_data = std::fs::read(&new_path)
+        .map_err(|e| format!("block_delta: read '{new_path}': {e}"))?;
+
+    let mut delta_buf = Vec::new();
+    fast_rsync::diff(&indexed, &new_data, &mut delta_buf)
+        .map_err(|e| format!("block_delta: diff error: {e:?}"))?;
+
+    let new_size = new_data.len() as i128;
+    let delta_size = delta_buf.len() as i128;
+    let savings = if new_size > 0 {
+        (1.0 - delta_size as f64 / new_size as f64) * 100.0
+    } else {
+        0.0
+    };
+
+    Ok(Value::Struct {
+        name: "BlockDelta".into(),
+        fields: vec![
+            ("new_path".into(), Value::String(new_path)),
+            ("new_size".into(), Value::Int(new_size)),
+            ("delta_size".into(), Value::Int(delta_size)),
+            ("savings_pct".into(), Value::Float(savings)),
+            (
+                "delta".into(),
+                Value::String(base64::Engine::encode(
+                    &base64::engine::general_purpose::STANDARD,
+                    &delta_buf,
+                )),
+            ),
+        ],
+    })
+}
+
+/// Apply a delta to an old file, producing the reconstructed new file.
+///
+/// Arguments: `old_path: String, delta_b64: String, output_path: String`
+///
+/// Returns a `BlockApplyResult` struct with timing and byte counts.
+fn block_apply(args: &[Value]) -> StdlibResult {
+    let old_path = get_string_arg(args, 0).ok_or("block_apply: old_path required")?;
+    let delta_b64 =
+        get_string_arg(args, 1).ok_or("block_apply: delta (base64) required")?;
+    let output_path = get_string_arg(args, 2).ok_or("block_apply: output_path required")?;
+
+    let start = Instant::now();
+
+    let old_data = std::fs::read(&old_path)
+        .map_err(|e| format!("block_apply: read '{old_path}': {e}"))?;
+    let delta_bytes =
+        base64::Engine::decode(&base64::engine::general_purpose::STANDARD, &delta_b64)
+            .map_err(|e| format!("block_apply: bad base64 delta: {e}"))?;
+
+    let mut result_buf = Vec::new();
+    fast_rsync::apply(&old_data, &delta_bytes, &mut result_buf)
+        .map_err(|e| format!("block_apply: apply error: {e:?}"))?;
+
+    if let Some(p) = Path::new(&output_path).parent() {
+        std::fs::create_dir_all(p)
+            .map_err(|e| format!("block_apply: mkdir '{output_path}': {e}"))?;
+    }
+    std::fs::write(&output_path, &result_buf)
+        .map_err(|e| format!("block_apply: write '{output_path}': {e}"))?;
+
+    Ok(Value::Struct {
+        name: "BlockApplyResult".into(),
+        fields: vec![
+            ("old_path".into(), Value::String(old_path)),
+            ("output_path".into(), Value::String(output_path)),
+            ("output_size".into(), Value::Int(result_buf.len() as i128)),
+            ("elapsed_ms".into(), Value::Int(start.elapsed().as_millis() as i128)),
+        ],
+    })
+}
+
+/// Full block-level delta sync pipeline for a single file.
+///
+/// Arguments: `src: String, dst: String [, block_size: Int]`
+///
+/// If `dst` does not exist, performs a full copy.  Otherwise generates a
+/// signature of `dst`, computes delta against `src`, and applies the delta
+/// to `dst` in-place.
+///
+/// Returns a `BlockSyncResult` struct with `savings_pct`, `bytes_transferred`,
+/// `blocks_reused`, `blocks_transferred`, `method`, and `elapsed_ms`.
+fn block_sync_file(args: &[Value]) -> StdlibResult {
+    let src = get_string_arg(args, 0).ok_or("block_sync_file: src required")?;
+    let dst = get_string_arg(args, 1).ok_or("block_sync_file: dst required")?;
+    let block_size = args
+        .get(2)
+        .and_then(|v| match v {
+            Value::Int(n) => Some(*n as u32),
+            _ => None,
+        })
+        .unwrap_or(BLOCK_SYNC_DEFAULT_BLOCK_SIZE);
+
+    let start = Instant::now();
+    let src_data = std::fs::read(&src)
+        .map_err(|e| format!("block_sync_file: read src '{src}': {e}"))?;
+    let file_size = src_data.len() as i128;
+
+    // ── Destination absent → full copy ────────────────────────────────────
+    if !Path::new(&dst).exists() {
+        if let Some(p) = Path::new(&dst).parent() {
+            std::fs::create_dir_all(p)
+                .map_err(|e| format!("block_sync_file: mkdir '{dst}': {e}"))?;
+        }
+        std::fs::write(&dst, &src_data)
+            .map_err(|e| format!("block_sync_file: write '{dst}': {e}"))?;
+        let blocks_total = (file_size + block_size as i128 - 1) / block_size as i128;
+        return Ok(Value::Struct {
+            name: "BlockSyncResult".into(),
+            fields: vec![
+                ("src".into(), Value::String(src)),
+                ("dst".into(), Value::String(dst)),
+                ("file_size".into(), Value::Int(file_size)),
+                ("bytes_transferred".into(), Value::Int(file_size)),
+                ("blocks_reused".into(), Value::Int(0)),
+                ("blocks_transferred".into(), Value::Int(blocks_total)),
+                ("savings_pct".into(), Value::Float(0.0)),
+                ("elapsed_ms".into(), Value::Int(start.elapsed().as_millis() as i128)),
+                ("method".into(), Value::String("full_copy".into())),
+            ],
+        });
+    }
+
+    // ── Destination exists → sign → diff → apply ──────────────────────────
+    let dst_data = std::fs::read(&dst)
+        .map_err(|e| format!("block_sync_file: read dst '{dst}': {e}"))?;
+
+    let sig = fast_rsync::Signature::calculate(
+        &dst_data,
+        fast_rsync::SignatureOptions {
+            block_size,
+            crypto_hash_size: BLOCK_SYNC_CRYPTO_HASH_SIZE,
+        },
+    );
+    let indexed = sig.index();
+
+    let mut delta_buf = Vec::new();
+    fast_rsync::diff(&indexed, &src_data, &mut delta_buf)
+        .map_err(|e| format!("block_sync_file: diff error: {e:?}"))?;
+
+    let mut result_buf = Vec::new();
+    fast_rsync::apply(&dst_data, &delta_buf, &mut result_buf)
+        .map_err(|e| format!("block_sync_file: apply error: {e:?}"))?;
+
+    std::fs::write(&dst, &result_buf)
+        .map_err(|e| format!("block_sync_file: write '{dst}': {e}"))?;
+
+    let delta_size = delta_buf.len() as i128;
+    let savings = if file_size > 0 {
+        (1.0 - delta_size as f64 / file_size as f64) * 100.0
+    } else {
+        0.0
+    };
+    let blocks_total = (file_size + block_size as i128 - 1) / block_size as i128;
+    let blocks_transferred = (delta_size + block_size as i128 - 1) / block_size as i128;
+    let blocks_reused = (blocks_total - blocks_transferred).max(0);
+
+    Ok(Value::Struct {
+        name: "BlockSyncResult".into(),
+        fields: vec![
+            ("src".into(), Value::String(src)),
+            ("dst".into(), Value::String(dst)),
+            ("file_size".into(), Value::Int(file_size)),
+            ("bytes_transferred".into(), Value::Int(delta_size)),
+            ("blocks_reused".into(), Value::Int(blocks_reused)),
+            ("blocks_transferred".into(), Value::Int(blocks_transferred)),
+            ("savings_pct".into(), Value::Float(savings)),
+            ("elapsed_ms".into(), Value::Int(start.elapsed().as_millis() as i128)),
+            ("method".into(), Value::String("block_delta".into())),
+        ],
+    })
+}
+
+/// Parallel block-level delta sync of an entire directory tree using rayon.
+///
+/// Arguments: `src_dir: String, dst_dir: String [, block_size: Int]`
+///
+/// Strategy:
+/// - New files (absent in dst):            full copy
+/// - Changed files (mtime or size differ): block-level delta
+/// - Identical files (same mtime + size):  skip
+///
+/// Returns a `BlockSyncDirResult` struct with aggregate transfer statistics.
+fn block_sync_dir(args: &[Value]) -> StdlibResult {
+    use rayon::prelude::*;
+    use std::sync::atomic::{AtomicI64, Ordering};
+
+    let src_dir = get_string_arg(args, 0).ok_or("block_sync_dir: src_dir required")?;
+    let dst_dir = get_string_arg(args, 1).ok_or("block_sync_dir: dst_dir required")?;
+    let block_size = args
+        .get(2)
+        .and_then(|v| match v {
+            Value::Int(n) => Some(*n as u32),
+            _ => None,
+        })
+        .unwrap_or(BLOCK_SYNC_DEFAULT_BLOCK_SIZE);
+
+    let start = Instant::now();
+    let src_path = Path::new(&src_dir);
+    let dst_path = Path::new(&dst_dir);
+
+    if !src_path.is_dir() {
+        return Err(format!("block_sync_dir: src '{src_dir}' is not a directory"));
+    }
+
+    // ── Source walk ────────────────────────────────────────────────────────
+    struct FileEntry {
+        rel: std::path::PathBuf,
+        size: u64,
+        mtime: u64,
+    }
+    fn walk_src(base: &Path, dir: &Path, out: &mut Vec<FileEntry>) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in rd.filter_map(|e| e.ok()) {
+            let path = entry.path();
+            let Ok(meta) = std::fs::metadata(&path) else {
+                continue;
+            };
+            if meta.is_dir() {
+                walk_src(base, &path, out);
+            } else if meta.is_file() {
+                let rel = path.strip_prefix(base).unwrap_or(&path).to_path_buf();
+                let mtime = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                out.push(FileEntry {
+                    rel,
+                    size: meta.len(),
+                    mtime,
+                });
+            }
+        }
+    }
+    let mut src_files: Vec<FileEntry> = Vec::new();
+    walk_src(src_path, src_path, &mut src_files);
+
+    // ── Destination cache ──────────────────────────────────────────────────
+    fn walk_dst(
+        base: &Path,
+        dir: &Path,
+        cache: &mut std::collections::HashMap<std::path::PathBuf, (u64, u64)>,
+    ) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in rd.filter_map(|e| e.ok()) {
+            let path = entry.path();
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.is_dir() {
+                walk_dst(base, &path, cache);
+            } else if meta.is_file() {
+                let rel = path.strip_prefix(base).unwrap_or(&path).to_path_buf();
+                let mtime = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                cache.insert(rel, (meta.len(), mtime));
+            }
+        }
+    }
+    let mut dst_cache: std::collections::HashMap<std::path::PathBuf, (u64, u64)> =
+        std::collections::HashMap::new();
+    if dst_path.is_dir() {
+        walk_dst(dst_path, dst_path, &mut dst_cache);
+    }
+
+    // Pre-create all required destination sub-directories
+    {
+        let mut dirs_needed: std::collections::HashSet<std::path::PathBuf> =
+            std::collections::HashSet::new();
+        for f in &src_files {
+            if let Some(p) = dst_path.join(&f.rel).parent() {
+                dirs_needed.insert(p.to_path_buf());
+            }
+        }
+        for d in &dirs_needed {
+            let _ = std::fs::create_dir_all(d);
+        }
+    }
+
+    let total_files = src_files.len() as i128;
+    let total_size: i128 = src_files.iter().map(|f| f.size as i128).sum();
+
+    let at_bytes_xfer = AtomicI64::new(0);
+    let at_files_new = AtomicI64::new(0);
+    let at_files_delta = AtomicI64::new(0);
+    let at_files_skip = AtomicI64::new(0);
+    let at_errors = AtomicI64::new(0);
+
+    src_files.par_iter().for_each(|fi| {
+        let sf = src_path.join(&fi.rel);
+        let df = dst_path.join(&fi.rel);
+
+        let dst_entry = dst_cache.get(&fi.rel);
+        let needs_sync = match dst_entry {
+            Some(&(dst_sz, dst_mt)) => dst_sz != fi.size || dst_mt != fi.mtime,
+            None => true,
+        };
+
+        if !needs_sync {
+            at_files_skip.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+
+        let src_data = match std::fs::read(&sf) {
+            Ok(d) => d,
+            Err(_) => {
+                at_errors.fetch_add(1, Ordering::Relaxed);
+                return;
+            }
+        };
+
+        if dst_entry.is_none() {
+            // New file — full copy
+            match std::fs::write(&df, &src_data) {
+                Ok(()) => {
+                    at_bytes_xfer.fetch_add(src_data.len() as i64, Ordering::Relaxed);
+                    at_files_new.fetch_add(1, Ordering::Relaxed);
+                }
+                Err(_) => {
+                    at_errors.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        } else {
+            // Changed file — block-level delta
+            let dst_data = match std::fs::read(&df) {
+                Ok(d) => d,
+                Err(_) => {
+                    // Unreadable destination — fall back to full copy
+                    match std::fs::write(&df, &src_data) {
+                        Ok(()) => {
+                            at_bytes_xfer.fetch_add(src_data.len() as i64, Ordering::Relaxed);
+                            at_files_new.fetch_add(1, Ordering::Relaxed);
+                        }
+                        Err(_) => {
+                            at_errors.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                    return;
+                }
+            };
+
+            let sig = fast_rsync::Signature::calculate(
+                &dst_data,
+                fast_rsync::SignatureOptions {
+                    block_size,
+                    crypto_hash_size: BLOCK_SYNC_CRYPTO_HASH_SIZE,
+                },
+            );
+            let indexed = sig.index();
+
+            let mut delta_buf = Vec::new();
+            if fast_rsync::diff(&indexed, &src_data, &mut delta_buf).is_err() {
+                at_errors.fetch_add(1, Ordering::Relaxed);
+                return;
+            }
+
+            let mut result_buf = Vec::new();
+            if fast_rsync::apply(&dst_data, &delta_buf, &mut result_buf).is_err() {
+                at_errors.fetch_add(1, Ordering::Relaxed);
+                return;
+            }
+
+            match std::fs::write(&df, &result_buf) {
+                Ok(()) => {
+                    at_bytes_xfer.fetch_add(delta_buf.len() as i64, Ordering::Relaxed);
+                    at_files_delta.fetch_add(1, Ordering::Relaxed);
+                }
+                Err(_) => {
+                    at_errors.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        }
+    });
+
+    let bytes_transferred = at_bytes_xfer.load(Ordering::Relaxed) as i128;
+    let files_new = at_files_new.load(Ordering::Relaxed) as i128;
+    let files_delta = at_files_delta.load(Ordering::Relaxed) as i128;
+    let files_skip = at_files_skip.load(Ordering::Relaxed) as i128;
+    let errors = at_errors.load(Ordering::Relaxed) as i128;
+    let savings_pct = if total_size > 0 {
+        (1.0 - bytes_transferred as f64 / total_size as f64) * 100.0
+    } else {
+        0.0
+    };
+
+    Ok(Value::Struct {
+        name: "BlockSyncDirResult".into(),
+        fields: vec![
+            ("src_dir".into(), Value::String(src_dir)),
+            ("dst_dir".into(), Value::String(dst_dir)),
+            ("total_files".into(), Value::Int(total_files)),
+            ("total_size".into(), Value::Int(total_size)),
+            ("bytes_transferred".into(), Value::Int(bytes_transferred)),
+            ("files_new".into(), Value::Int(files_new)),
+            ("files_delta".into(), Value::Int(files_delta)),
+            ("files_skipped".into(), Value::Int(files_skip)),
+            ("errors".into(), Value::Int(errors)),
+            ("savings_pct".into(), Value::Float(savings_pct)),
+            ("block_size".into(), Value::Int(block_size as i128)),
+            ("elapsed_ms".into(), Value::Int(start.elapsed().as_millis() as i128)),
+        ],
+    })
 }
 
 #[cfg(test)]
@@ -4038,88 +6117,749 @@ mod tests {
         }
     }
 
-    // ── Feature 8: Cloud sync primitive tests ────────────────────────────
+    // ── Feature 8: Cloud sync primitive tests ─────────────────────────
 
     #[test]
-    fn test_cloud_s3_list() {
-        let result = cloud_s3_list(&[
-            Value::String("my-bucket".into()),
-            Value::String("data/".into()),
-        ]).unwrap();
-        match &result {
-            Value::Struct { name, fields } => {
-                assert_eq!(name, "S3ListResult");
-                let bucket = fields.iter().find(|(k,_)| k == "bucket").unwrap().1.as_string();
-                assert_eq!(bucket, "my-bucket");
-                let provider = fields.iter().find(|(k,_)| k == "provider").unwrap().1.as_string();
-                assert_eq!(provider, "s3");
-            }
-            other => panic!("expected Struct, got {other:?}"),
-        }
+    fn test_sigv4_sha256_hex() {
+        // SHA-256 of empty string: NIST test vector
+        assert_eq!(
+            s3_sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        // SHA-256("abc")
+        assert_eq!(
+            s3_sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        // Returns 64 hex chars
+        assert_eq!(s3_sha256_hex(b"hello world").len(), 64);
     }
 
     #[test]
-    fn test_cloud_s3_upload_download() {
-        let d = TempDir::new().unwrap();
-        let local = wtf(&d, "data.txt", "test content");
+    fn test_sigv4_hmac_sha256() {
+        // RFC 4231 test case 1:
+        // Key  = 0x0b * 20
+        // Data = "Hi There"
+        // Expected = b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7
+        let key  = vec![0x0b_u8; 20];
+        let hmac = s3_hmac_sha256(&key, b"Hi There");
+        assert_eq!(
+            s3_hex(&hmac),
+            "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
+        );
+    }
+
+    #[test]
+    fn test_sigv4_uri_encoding() {
+        // Path: forward slashes preserved
+        assert_eq!(s3_uri_path("my/key/file.txt"), "my/key/file.txt");
+        // Path: spaces become %20
+        assert_eq!(s3_uri_path("my key"), "my%20key");
+        // Query: forward slashes encoded
+        assert_eq!(s3_uri_query("my/value"), "my%2Fvalue");
+        // Query: equals encoded
+        assert_eq!(s3_uri_query("a=b"), "a%3Db");
+        // Unreserved chars unchanged
+        assert_eq!(s3_uri_path("abc-def_ghi.jkl~"), "abc-def_ghi.jkl~");
+    }
+
+    #[test]
+    fn test_sigv4_query_sort_stability() {
+        // Verify that query param order does not affect the computed signature.
+        // SigV4 requires lexicographic sorting of query params.
+        let creds = S3Creds {
+            access_key: "AKID".into(),
+            secret_key: "secret".into(),
+            region:     "us-east-1".into(),
+            endpoint:   "https://s3.us-east-1.amazonaws.com".into(),
+        };
+        let now  = "20230101T000000Z";
+        let url1 = "https://bucket.s3.us-east-1.amazonaws.com/?list-type=2&prefix=data";
+        let url2 = "https://bucket.s3.us-east-1.amazonaws.com/?prefix=data&list-type=2";
+        let (auth1, _, _) = sigv4_sign("GET", url1, &[], &[], &creds, now);
+        let (auth2, _, _) = sigv4_sign("GET", url2, &[], &[], &creds, now);
+        assert!(auth1.starts_with("AWS4-HMAC-SHA256"));
+        assert_eq!(auth1, auth2, "query param order must not affect signature");
+    }
+
+    #[test]
+    fn test_sigv4_sign_format() {
+        // Verify authorization header structure conforms to SigV4 spec.
+        let creds = S3Creds {
+            access_key: "AKIAIOSFODNN7EXAMPLE".into(),
+            secret_key: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY".into(),
+            region:     "us-east-1".into(),
+            endpoint:   "https://s3.us-east-1.amazonaws.com".into(),
+        };
+        let now = "20130524T000000Z";
+        let url = "https://examplebucket.s3.amazonaws.com/test.txt";
+        let (auth, amz_date, csha256) = sigv4_sign("GET", url, &[], &[], &creds, now);
+        // Must contain required fields
+        assert!(auth.contains("AWS4-HMAC-SHA256"));
+        assert!(auth.contains("Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request"));
+        assert!(auth.contains("SignedHeaders="));
+        assert!(auth.contains("Signature="));
+        // Signature must be 64 hex chars
+        let sig_part = auth.split("Signature=").nth(1).unwrap_or("");
+        assert_eq!(sig_part.len(), 64, "signature must be 64 hex chars");
+        assert_eq!(amz_date, "20130524T000000Z");
+        assert_eq!(csha256.len(), 64, "payload hash must be 64 hex chars");
+    }
+
+    #[test]
+    fn test_xml_list_parsing() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<ListBucketResult>
+  <Name>my-bucket</Name>
+  <Contents>
+    <Key>data/file1.txt</Key>
+    <Size>1024</Size>
+    <LastModified>2026-01-01T00:00:00.000Z</LastModified>
+  </Contents>
+  <Contents>
+    <Key>data/file2.txt</Key>
+    <Size>2048</Size>
+    <LastModified>2026-01-02T00:00:00.000Z</LastModified>
+  </Contents>
+</ListBucketResult>"#;
+        let objects = parse_list_xml(xml);
+        assert_eq!(objects.len(), 2, "should parse 2 objects");
+        assert_eq!(objects[0].0, "data/file1.txt");
+        assert_eq!(objects[0].1, 1024_i128);
+        assert_eq!(objects[1].0, "data/file2.txt");
+        assert_eq!(objects[1].1, 2048_i128);
+    }
+
+    #[test]
+    fn test_xml_etag_parsing() {
+        // ETag returned as plain text from response header
+        assert_eq!(parse_etag_xml(r#""abc123def456""#), "abc123def456");
+        assert_eq!(parse_etag_xml("abc123"), "abc123");
+        // ETag in XML body (multipart complete response)
+        assert_eq!(parse_etag_xml("<ETag>abc123</ETag>"), "abc123");
+    }
+
+    #[test]
+    fn test_s3_creds_bucket_url_aws() {
+        let creds = S3Creds {
+            access_key: "key".into(),
+            secret_key: "secret".into(),
+            region:     "eu-west-1".into(),
+            endpoint:   "https://s3.eu-west-1.amazonaws.com".into(),
+        };
+        assert_eq!(
+            creds.bucket_url("my-bucket"),
+            "https://my-bucket.s3.eu-west-1.amazonaws.com"
+        );
+    }
+
+    #[test]
+    fn test_s3_creds_bucket_url_minio() {
+        let creds = S3Creds {
+            access_key: "minioadmin".into(),
+            secret_key: "minioadmin".into(),
+            region:     "us-east-1".into(),
+            endpoint:   "http://localhost:9000".into(),
+        };
+        // Non-AWS: path-style (no DNS wildcard needed)
+        assert_eq!(creds.bucket_url("test-bucket"), "http://localhost:9000/test-bucket");
+    }
+
+    #[test]
+    fn test_s3_creds_bucket_url_r2() {
+        let creds = S3Creds {
+            access_key: "key".into(),
+            secret_key: "secret".into(),
+            region:     "auto".into(),
+            endpoint:   "https://abc123.r2.cloudflarestorage.com".into(),
+        };
+        assert_eq!(
+            creds.bucket_url("my-bucket"),
+            "https://abc123.r2.cloudflarestorage.com/my-bucket"
+        );
+    }
+
+    #[test]
+    fn test_cloud_s3_list_no_creds() {
+        unsafe {
+            std::env::remove_var("AWS_ACCESS_KEY_ID");
+            std::env::remove_var("AWS_SECRET_ACCESS_KEY");
+        }
+        let result = cloud_s3_list(&[Value::String("my-bucket".into())]);
+        assert!(result.is_err(), "cloud_s3_list should error without credentials");
+        let err = result.unwrap_err();
+        assert!(
+            err.contains("AWS_ACCESS_KEY_ID") || err.contains("AWS"),
+            "error should mention missing credential: {err}"
+        );
+    }
+
+    #[test]
+    fn test_cloud_s3_upload_download_no_creds() {
+        unsafe {
+            std::env::remove_var("AWS_ACCESS_KEY_ID");
+            std::env::remove_var("AWS_SECRET_ACCESS_KEY");
+        }
 
         let upload = cloud_s3_upload(&[
             Value::String("my-bucket".into()),
             Value::String("backups/data.txt".into()),
-            Value::String(local.clone()),
-        ]).unwrap();
-        match &upload {
-            Value::Struct { name, fields } => {
-                assert_eq!(name, "S3UploadResult");
-                let etag = fields.iter().find(|(k,_)| k == "etag").unwrap().1.as_string();
-                assert_eq!(etag.len(), 32, "etag should be 32 hex chars (BLAKE3 prefix)");
-                // File size should be detected
-                let size = match &fields.iter().find(|(k,_)| k == "size").unwrap().1 {
-                    Value::Int(n) => *n,
-                    other => panic!("{other:?}"),
-                };
-                assert_eq!(size, 12); // "test content" = 12 bytes
-            }
-            other => panic!("expected Struct, got {other:?}"),
-        }
+            Value::String("/tmp/data.txt".into()),
+        ]);
+        assert!(upload.is_err(), "cloud_s3_upload should error without credentials");
 
         let download = cloud_s3_download(&[
             Value::String("my-bucket".into()),
             Value::String("backups/data.txt".into()),
             Value::String("/tmp/data.txt".into()),
-        ]).unwrap();
-        match &download {
-            Value::Struct { name, fields } => {
-                assert_eq!(name, "S3DownloadResult");
-                let key = fields.iter().find(|(k,_)| k == "key").unwrap().1.as_string();
-                assert_eq!(key, "backups/data.txt");
-            }
-            other => panic!("expected Struct, got {other:?}"),
-        }
+        ]);
+        assert!(download.is_err(), "cloud_s3_download should error without credentials");
+
+        let delete = cloud_s3_delete(&[
+            Value::String("my-bucket".into()),
+            Value::String("backups/data.txt".into()),
+        ]);
+        assert!(delete.is_err(), "cloud_s3_delete should error without credentials");
+
+        let head = cloud_s3_head(&[
+            Value::String("my-bucket".into()),
+            Value::String("backups/data.txt".into()),
+        ]);
+        assert!(head.is_err(), "cloud_s3_head should error without credentials");
     }
 
     #[test]
-    fn test_cloud_gcs_and_azure_dispatch() {
-        // GCS list
-        let r = dispatch("cloud_gcs_list", vec![Value::String("my-gcs-bucket".into())]);
-        assert!(r.is_some());
-        let val = r.unwrap().unwrap();
-        if let Value::Struct { fields, .. } = &val {
-            let provider = fields.iter().find(|(k,_)| k == "provider").unwrap().1.as_string();
-            assert_eq!(provider, "gcs");
-        } else { panic!("expected Struct"); }
+    fn test_cloud_gcs_and_azure_dispatch_no_creds() {
+        unsafe {
+            std::env::remove_var("GCS_ACCESS_KEY_ID");
+            std::env::remove_var("AWS_ACCESS_KEY_ID");
+        }
 
-        // Azure upload
+        let r = dispatch("cloud_gcs_list", vec![Value::String("my-gcs-bucket".into())]);
+        assert!(r.is_some(), "cloud_gcs_list should be routable");
+        assert!(r.unwrap().is_err(), "cloud_gcs_list should error without credentials");
+
+        unsafe { std::env::remove_var("AZURE_STORAGE_ACCOUNT"); }
         let r2 = dispatch("cloud_azure_upload", vec![
             Value::String("my-container".into()),
             Value::String("blob-key".into()),
             Value::String("/tmp/data".into()),
         ]);
-        assert!(r2.is_some());
-        let val2 = r2.unwrap().unwrap();
-        if let Value::Struct { fields, .. } = &val2 {
-            let provider = fields.iter().find(|(k,_)| k == "provider").unwrap().1.as_string();
-            assert_eq!(provider, "azure");
-        } else { panic!("expected Struct"); }
+        assert!(r2.is_some(), "cloud_azure_upload should be routable");
+        assert!(r2.unwrap().is_err(), "cloud_azure_upload should error without credentials");
+    }
+
+    #[test]
+    fn test_cloud_s3_delete_head_dispatch() {
+        unsafe {
+            std::env::remove_var("AWS_ACCESS_KEY_ID");
+            std::env::remove_var("AWS_SECRET_ACCESS_KEY");
+        }
+
+        let del = dispatch("cloud_s3_delete", vec![
+            Value::String("bucket".into()),
+            Value::String("key.txt".into()),
+        ]);
+        assert!(del.is_some(), "cloud_s3_delete should be in dispatch table");
+        assert!(del.unwrap().is_err(), "cloud_s3_delete needs credentials");
+
+        let head = dispatch("cloud_s3_head", vec![
+            Value::String("bucket".into()),
+            Value::String("key.txt".into()),
+        ]);
+        assert!(head.is_some(), "cloud_s3_head should be in dispatch table");
+        assert!(head.unwrap().is_err(), "cloud_s3_head needs credentials");
+    }
+
+
+
+    // ── Two-way sync engine tests ─────────────────────────────────────────
+
+    fn make_temp_dirs() -> (TempDir, TempDir) {
+        (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap())
+    }
+
+    fn write_file(dir: &std::path::Path, name: &str, content: &str) {
+        std::fs::write(dir.join(name), content).unwrap();
+    }
+
+    fn db_path(dir: &std::path::Path) -> String {
+        dir.join(".tallow-sync.db").to_string_lossy().to_string()
+    }
+
+    #[test]
+    fn test_twoway_identical_dirs_no_actions() {
+        let (left, right) = make_temp_dirs();
+        write_file(left.path(), "a.txt", "hello");
+        write_file(right.path(), "a.txt", "hello");
+        let db = db_path(left.path());
+        // First sync: no stored state yet, files are NEW on both sides with identical content
+        let result = twoway_sync(&[
+            Value::String(left.path().to_string_lossy().to_string()),
+            Value::String(right.path().to_string_lossy().to_string()),
+            Value::String("newest".into()),
+            Value::String(db.clone()),
+        ]).unwrap();
+        // After first sync the state is recorded; run again — should show 0 actions
+        let result2 = twoway_sync(&[
+            Value::String(left.path().to_string_lossy().to_string()),
+            Value::String(right.path().to_string_lossy().to_string()),
+            Value::String("newest".into()),
+            Value::String(db),
+        ]).unwrap();
+        if let Value::Struct { fields, .. } = result2 {
+            let copied = fields.iter().find(|(k,_)| k == "files_copied").and_then(|(_, v)| if let Value::Int(n) = v { Some(*n) } else { None }).unwrap_or(0);
+            let deleted = fields.iter().find(|(k,_)| k == "files_deleted").and_then(|(_, v)| if let Value::Int(n) = v { Some(*n) } else { None }).unwrap_or(0);
+            assert_eq!(copied, 0, "No files should be copied when dirs are identical");
+            assert_eq!(deleted, 0, "No files should be deleted when dirs are identical");
+        } else {
+            panic!("twoway_sync should return a Struct: {:?}", result);
+        }
+    }
+
+    #[test]
+    fn test_twoway_file_added_on_left() {
+        let (left, right) = make_temp_dirs();
+        let db = db_path(left.path());
+        // Initial sync with empty dirs
+        twoway_sync(&[
+            Value::String(left.path().to_string_lossy().to_string()),
+            Value::String(right.path().to_string_lossy().to_string()),
+            Value::String("newest".into()),
+            Value::String(db.clone()),
+        ]).unwrap();
+        // Add a file only on the left
+        write_file(left.path(), "new_left.txt", "new content");
+        let result = twoway_sync(&[
+            Value::String(left.path().to_string_lossy().to_string()),
+            Value::String(right.path().to_string_lossy().to_string()),
+            Value::String("newest".into()),
+            Value::String(db),
+        ]).unwrap();
+        assert!(right.path().join("new_left.txt").exists(), "File should be copied from left to right");
+        if let Value::Struct { fields, .. } = result {
+            let copied = fields.iter().find(|(k,_)| k == "files_copied").and_then(|(_, v)| if let Value::Int(n) = v { Some(*n) } else { None }).unwrap_or(0);
+            assert!(copied >= 1, "At least 1 file should be copied");
+        }
+    }
+
+    #[test]
+    fn test_twoway_file_added_on_right() {
+        let (left, right) = make_temp_dirs();
+        let db = db_path(left.path());
+        // Initial sync with empty dirs
+        twoway_sync(&[
+            Value::String(left.path().to_string_lossy().to_string()),
+            Value::String(right.path().to_string_lossy().to_string()),
+            Value::String("newest".into()),
+            Value::String(db.clone()),
+        ]).unwrap();
+        // Add a file only on the right
+        write_file(right.path(), "new_right.txt", "right side content");
+        let result = twoway_sync(&[
+            Value::String(left.path().to_string_lossy().to_string()),
+            Value::String(right.path().to_string_lossy().to_string()),
+            Value::String("newest".into()),
+            Value::String(db),
+        ]).unwrap();
+        assert!(left.path().join("new_right.txt").exists(), "File should be copied from right to left");
+        if let Value::Struct { fields, .. } = result {
+            let copied = fields.iter().find(|(k,_)| k == "files_copied").and_then(|(_, v)| if let Value::Int(n) = v { Some(*n) } else { None }).unwrap_or(0);
+            assert!(copied >= 1, "At least 1 file should be copied");
+        }
+    }
+
+    #[test]
+    fn test_twoway_file_modified_on_left() {
+        let (left, right) = make_temp_dirs();
+        let db = db_path(left.path());
+        write_file(left.path(), "shared.txt", "original");
+        write_file(right.path(), "shared.txt", "original");
+        // Establish baseline
+        twoway_sync(&[
+            Value::String(left.path().to_string_lossy().to_string()),
+            Value::String(right.path().to_string_lossy().to_string()),
+            Value::String("newest".into()),
+            Value::String(db.clone()),
+        ]).unwrap();
+        // Modify only left
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        write_file(left.path(), "shared.txt", "modified on left");
+        twoway_sync(&[
+            Value::String(left.path().to_string_lossy().to_string()),
+            Value::String(right.path().to_string_lossy().to_string()),
+            Value::String("newest".into()),
+            Value::String(db),
+        ]).unwrap();
+        let right_content = std::fs::read_to_string(right.path().join("shared.txt")).unwrap();
+        assert_eq!(right_content, "modified on left", "Right should be updated from left");
+    }
+
+    #[test]
+    fn test_twoway_both_modified_conflict_detected() {
+        let (left, right) = make_temp_dirs();
+        let db = db_path(left.path());
+        write_file(left.path(), "conflict.txt", "original");
+        write_file(right.path(), "conflict.txt", "original");
+        // Establish baseline
+        twoway_sync(&[
+            Value::String(left.path().to_string_lossy().to_string()),
+            Value::String(right.path().to_string_lossy().to_string()),
+            Value::String("skip".into()),
+            Value::String(db.clone()),
+        ]).unwrap();
+        // Modify both sides
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        write_file(left.path(), "conflict.txt", "left version");
+        write_file(right.path(), "conflict.txt", "right version");
+        let result = twoway_sync(&[
+            Value::String(left.path().to_string_lossy().to_string()),
+            Value::String(right.path().to_string_lossy().to_string()),
+            Value::String("skip".into()),
+            Value::String(db),
+        ]).unwrap();
+        if let Value::Struct { fields, .. } = result {
+            let conflicts = fields.iter().find(|(k,_)| k == "conflicts_skipped").and_then(|(_, v)| if let Value::Int(n) = v { Some(*n) } else { None }).unwrap_or(0);
+            assert!(conflicts >= 1, "Should detect at least 1 conflict");
+        }
+    }
+
+    #[test]
+    fn test_twoway_conflict_newest_wins() {
+        let (left, right) = make_temp_dirs();
+        let db = db_path(left.path());
+        write_file(left.path(), "conflict.txt", "original");
+        write_file(right.path(), "conflict.txt", "original");
+        twoway_sync(&[
+            Value::String(left.path().to_string_lossy().to_string()),
+            Value::String(right.path().to_string_lossy().to_string()),
+            Value::String("newest".into()),
+            Value::String(db.clone()),
+        ]).unwrap();
+        // Write left first, then right (right is newer).
+        // Use 1.1s sleep to exceed the 1-second mtime granularity on FAT32/some filesystems.
+        write_file(left.path(), "conflict.txt", "left version");
+        std::thread::sleep(std::time::Duration::from_millis(1100));
+        write_file(right.path(), "conflict.txt", "right version (newer)");
+        let result = twoway_sync(&[
+            Value::String(left.path().to_string_lossy().to_string()),
+            Value::String(right.path().to_string_lossy().to_string()),
+            Value::String("newest".into()),
+            Value::String(db),
+        ]).unwrap();
+        // Verify conflict was resolved (not skipped)
+        if let Value::Struct { ref fields, .. } = result {
+            let resolved = fields.iter().find(|(k,_)| k == "conflicts_resolved")
+                .and_then(|(_, v)| if let Value::Int(n) = v { Some(*n) } else { None })
+                .unwrap_or(0);
+            assert!(resolved >= 1, "Expected conflict to be resolved, got result: {:?}", result);
+        }
+        let left_content = std::fs::read_to_string(left.path().join("conflict.txt")).unwrap();
+        assert_eq!(left_content, "right version (newer)", "Newer (right) should win");
+    }
+
+    #[test]
+    fn test_twoway_conflict_rename_keeps_both() {
+        let (left, right) = make_temp_dirs();
+        let db = db_path(left.path());
+        write_file(left.path(), "both.txt", "original");
+        write_file(right.path(), "both.txt", "original");
+        twoway_sync(&[
+            Value::String(left.path().to_string_lossy().to_string()),
+            Value::String(right.path().to_string_lossy().to_string()),
+            Value::String("rename".into()),
+            Value::String(db.clone()),
+        ]).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        write_file(left.path(), "both.txt", "left version");
+        write_file(right.path(), "both.txt", "right version");
+        twoway_sync(&[
+            Value::String(left.path().to_string_lossy().to_string()),
+            Value::String(right.path().to_string_lossy().to_string()),
+            Value::String("rename".into()),
+            Value::String(db),
+        ]).unwrap();
+        // Both dirs should have 2 files: the winner + the conflict-renamed loser
+        let left_entries: Vec<_> = std::fs::read_dir(left.path()).unwrap().collect();
+        let right_entries: Vec<_> = std::fs::read_dir(right.path()).unwrap().collect();
+        assert!(left_entries.len() >= 2, "Left should have original + conflict file, got {}", left_entries.len());
+        assert!(right_entries.len() >= 2, "Right should have original + conflict file, got {}", right_entries.len());
+    }
+
+    #[test]
+    fn test_twoway_delete_on_left_propagates() {
+        let (left, right) = make_temp_dirs();
+        let db = db_path(left.path());
+        write_file(left.path(), "to_delete.txt", "content");
+        write_file(right.path(), "to_delete.txt", "content");
+        // Establish baseline
+        twoway_sync(&[
+            Value::String(left.path().to_string_lossy().to_string()),
+            Value::String(right.path().to_string_lossy().to_string()),
+            Value::String("newest".into()),
+            Value::String(db.clone()),
+        ]).unwrap();
+        // Delete from left
+        std::fs::remove_file(left.path().join("to_delete.txt")).unwrap();
+        twoway_sync(&[
+            Value::String(left.path().to_string_lossy().to_string()),
+            Value::String(right.path().to_string_lossy().to_string()),
+            Value::String("newest".into()),
+            Value::String(db),
+        ]).unwrap();
+        assert!(!right.path().join("to_delete.txt").exists(), "File deleted on left should also be deleted on right");
+    }
+
+    #[test]
+    fn test_twoway_delete_left_but_right_modified_copies_back() {
+        let (left, right) = make_temp_dirs();
+        let db = db_path(left.path());
+        write_file(left.path(), "modified_then_deleted.txt", "original");
+        write_file(right.path(), "modified_then_deleted.txt", "original");
+        // Establish baseline
+        twoway_sync(&[
+            Value::String(left.path().to_string_lossy().to_string()),
+            Value::String(right.path().to_string_lossy().to_string()),
+            Value::String("newest".into()),
+            Value::String(db.clone()),
+        ]).unwrap();
+        // Delete from left, but modify on right (right wins)
+        std::fs::remove_file(left.path().join("modified_then_deleted.txt")).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        write_file(right.path(), "modified_then_deleted.txt", "right modified after delete");
+        twoway_sync(&[
+            Value::String(left.path().to_string_lossy().to_string()),
+            Value::String(right.path().to_string_lossy().to_string()),
+            Value::String("newest".into()),
+            Value::String(db),
+        ]).unwrap();
+        // Right wins: file should be restored on left
+        assert!(left.path().join("modified_then_deleted.txt").exists(), "Modified right should be copied back to left");
+    }
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Block-level delta sync tests
+    // ─────────────────────────────────────────────────────────────────────────
+
+    /// block_sync_file on a new file (dst absent) → full copy, savings 0%.
+    #[test]
+    fn test_block_sync_file_new_file() {
+        let tmp = TempDir::new().unwrap();
+        let src = tmp.path().join("src.bin");
+        let dst = tmp.path().join("dst.bin");
+        let content = b"hello block sync";
+        std::fs::write(&src, content).unwrap();
+
+        let result = block_sync_file(&[
+            Value::String(src.to_string_lossy().into()),
+            Value::String(dst.to_string_lossy().into()),
+        ])
+        .unwrap();
+
+        assert!(dst.exists(), "dst should be created");
+        assert_eq!(std::fs::read(&dst).unwrap(), content);
+
+        if let Value::Struct { name, fields } = &result {
+            assert_eq!(name, "BlockSyncResult");
+            assert_eq!(gsf(fields, "method").unwrap().as_string(), "full_copy");
+            assert!(matches!(gsf(fields, "savings_pct").unwrap(), Value::Float(f) if *f == 0.0));
+            assert!(
+                matches!(gsf(fields, "bytes_transferred").unwrap(), Value::Int(n) if *n == content.len() as i128)
+            );
+        } else {
+            panic!("expected BlockSyncResult struct");
+        }
+    }
+
+    /// block_sync_file on identical files → delta is tiny (rsync overhead only),
+    /// savings > 50%, and dst content still matches src.
+    #[test]
+    fn test_block_sync_file_identical() {
+        let tmp = TempDir::new().unwrap();
+        let src = tmp.path().join("src.bin");
+        let dst = tmp.path().join("dst.bin");
+        // 256 KiB: covers at least two full 128 KiB blocks.
+        let content: Vec<u8> = (0u8..=255).cycle().take(256 * 1024).collect();
+        std::fs::write(&src, &content).unwrap();
+        std::fs::write(&dst, &content).unwrap();
+
+        let result = block_sync_file(&[
+            Value::String(src.to_string_lossy().into()),
+            Value::String(dst.to_string_lossy().into()),
+        ])
+        .unwrap();
+
+        assert_eq!(std::fs::read(&dst).unwrap(), content, "dst content must match src");
+
+        if let Value::Struct { name, fields } = &result {
+            assert_eq!(name, "BlockSyncResult");
+            assert_eq!(gsf(fields, "method").unwrap().as_string(), "block_delta");
+            let savings = gsf(fields, "savings_pct").unwrap();
+            assert!(
+                matches!(savings, Value::Float(f) if *f > 50.0),
+                "expected > 50% savings for identical files, got {savings:?}"
+            );
+            let reused = gsf(fields, "blocks_reused").unwrap();
+            assert!(
+                matches!(reused, Value::Int(n) if *n > 0),
+                "should reuse blocks when files are identical"
+            );
+        } else {
+            panic!("expected BlockSyncResult struct");
+        }
+    }
+
+    /// block_sync_file with one byte changed → only a small delta is transferred
+    /// and dst is correctly reconstructed.
+    #[test]
+    fn test_block_sync_file_one_byte_changed() {
+        let tmp = TempDir::new().unwrap();
+        let src = tmp.path().join("src.bin");
+        let dst = tmp.path().join("dst.bin");
+
+        // 256 KiB = two full 128 KiB blocks. Flip one byte in the first block.
+        let mut original: Vec<u8> = (0u8..=255).cycle().take(256 * 1024).collect();
+        std::fs::write(&dst, &original).unwrap();
+        original[42] ^= 0xFF;
+        std::fs::write(&src, &original).unwrap();
+
+        let result = block_sync_file(&[
+            Value::String(src.to_string_lossy().into()),
+            Value::String(dst.to_string_lossy().into()),
+        ])
+        .unwrap();
+
+        assert_eq!(std::fs::read(&dst).unwrap(), original, "dst must equal src after apply");
+
+        if let Value::Struct { name, fields } = &result {
+            assert_eq!(name, "BlockSyncResult");
+            let xfer = match gsf(fields, "bytes_transferred").unwrap() {
+                Value::Int(n) => *n,
+                v => panic!("expected Int, got {v:?}"),
+            };
+            let file_sz = match gsf(fields, "file_size").unwrap() {
+                Value::Int(n) => *n,
+                v => panic!("expected Int, got {v:?}"),
+            };
+            assert!(
+                xfer < file_sz,
+                "delta ({xfer} B) should be smaller than full file ({file_sz} B)"
+            );
+        } else {
+            panic!("expected BlockSyncResult struct");
+        }
+    }
+
+    /// block_sync_dir: mixed scenario — new file, changed file, identical file.
+    #[test]
+    fn test_block_sync_dir_mixed() {
+        let tmp = TempDir::new().unwrap();
+        let src = tmp.path().join("src");
+        let dst = tmp.path().join("dst");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+
+        // File A: only in src (new)
+        std::fs::write(src.join("new.txt"), b"brand new file").unwrap();
+
+        // File B: identical in both — force same mtime so the dir sync skips it
+        std::fs::write(src.join("same.txt"), b"identical content").unwrap();
+        std::fs::write(dst.join("same.txt"), b"identical content").unwrap();
+        let same_time = filetime::FileTime::from_unix_time(1_700_000_000, 0);
+        filetime::set_file_mtime(src.join("same.txt"), same_time).unwrap();
+        filetime::set_file_mtime(dst.join("same.txt"), same_time).unwrap();
+
+        // File C: changed (different size triggers delta)
+        std::fs::write(src.join("changed.txt"), b"new content abcdef").unwrap();
+        std::fs::write(dst.join("changed.txt"), b"old content xyz").unwrap();
+
+        let result = block_sync_dir(&[
+            Value::String(src.to_string_lossy().into()),
+            Value::String(dst.to_string_lossy().into()),
+        ])
+        .unwrap();
+
+        assert!(dst.join("new.txt").exists(), "new file must be copied to dst");
+        assert_eq!(std::fs::read(dst.join("new.txt")).unwrap(), b"brand new file");
+        assert_eq!(
+            std::fs::read(dst.join("changed.txt")).unwrap(),
+            b"new content abcdef",
+            "changed file must match src after block sync"
+        );
+
+        if let Value::Struct { name, fields } = &result {
+            assert_eq!(name, "BlockSyncDirResult");
+            let new_c = match gsf(fields, "files_new").unwrap() {
+                Value::Int(n) => *n,
+                _ => panic!(),
+            };
+            let skip_c = match gsf(fields, "files_skipped").unwrap() {
+                Value::Int(n) => *n,
+                _ => panic!(),
+            };
+            let errors = match gsf(fields, "errors").unwrap() {
+                Value::Int(n) => *n,
+                _ => panic!(),
+            };
+            assert_eq!(new_c, 1, "one new file expected");
+            assert_eq!(skip_c, 1, "one skipped file expected");
+            assert_eq!(errors, 0, "no errors expected");
+        } else {
+            panic!("expected BlockSyncDirResult struct");
+        }
+    }
+
+    /// block_signature → block_delta → block_apply round-trip.
+    #[test]
+    fn test_block_signature_delta_apply_roundtrip() {
+        let tmp = TempDir::new().unwrap();
+        let old_path = tmp.path().join("old.bin");
+        let new_path = tmp.path().join("new.bin");
+        let out_path = tmp.path().join("out.bin");
+
+        let old_data: Vec<u8> = (0u8..=127).cycle().take(300 * 1024).collect();
+        let mut new_data = old_data.clone();
+        // Change a 1 KiB chunk in the middle
+        for b in new_data[50_000..51_000].iter_mut() {
+            *b ^= 0xAA;
+        }
+
+        std::fs::write(&old_path, &old_data).unwrap();
+        std::fs::write(&new_path, &new_data).unwrap();
+
+        // Step 1: signature of old
+        let sig_result = block_signature(&[Value::String(old_path.to_string_lossy().into())]).unwrap();
+        let sig_b64 = if let Value::Struct { fields, .. } = &sig_result {
+            gsf(fields, "signature").unwrap().as_string()
+        } else {
+            panic!("expected BlockSignature");
+        };
+
+        // Step 2: delta from old sig → new file
+        let delta_result = block_delta(&[
+            Value::String(sig_b64),
+            Value::String(new_path.to_string_lossy().into()),
+        ])
+        .unwrap();
+        let delta_b64 = if let Value::Struct { fields, .. } = &delta_result {
+            gsf(fields, "delta").unwrap().as_string()
+        } else {
+            panic!("expected BlockDelta");
+        };
+
+        // Step 3: apply delta to old → out
+        let apply_result = block_apply(&[
+            Value::String(old_path.to_string_lossy().into()),
+            Value::String(delta_b64),
+            Value::String(out_path.to_string_lossy().into()),
+        ])
+        .unwrap();
+        assert!(matches!(apply_result, Value::Struct { .. }));
+
+        assert_eq!(
+            std::fs::read(&out_path).unwrap(),
+            new_data,
+            "round-trip must reconstruct the new file exactly"
+        );
     }
 }

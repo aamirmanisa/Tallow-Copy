@@ -294,7 +294,7 @@ fn collect_idents_inner(expr: &Expr, idents: &mut Vec<String>) {
                 collect_idents_inner(&arg.value, idents);
             }
         }
-        ExprKind::FieldAccess { object, field } => {
+        ExprKind::FieldAccess { object, field: _ } => {
             // For self.field, don't add self or field to idents
             // (field refs are handled separately by collect_self_field_refs)
             if let ExprKind::Ident(name) = &object.kind {

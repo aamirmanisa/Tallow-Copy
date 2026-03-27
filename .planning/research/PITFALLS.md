@@ -132,7 +132,7 @@ resolved-at = "2026-03-04T12:00:00Z"
 
 ### Pitfall 5: Cross-Platform Path Handling Destroys Windows Support
 
-**What goes wrong:** The stdlib `fs` module works perfectly on Linux (primary target) but breaks on Windows (primary dev platform) because path separators, case sensitivity, reserved names, symlinks, and max path lengths all differ. Since Aamir develops on Windows 11, this means the developer's own machine can't run the stdlib they're building.
+**What goes wrong:** The stdlib `fs` module works perfectly on Linux (primary target) but breaks on Windows (primary dev platform) because path separators, case sensitivity, reserved names, symlinks, and max path lengths all differ. Since the developer works on Windows 11, this means the developer's own machine can't run the stdlib they're building.
 
 **Why it happens:** Path handling differences between Windows and Unix are deep and numerous:
 - Separator: `\` vs `/` (Windows accepts both, but `canonicalize()` returns `\\?\` UNC paths)

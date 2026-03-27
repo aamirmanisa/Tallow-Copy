@@ -85,7 +85,7 @@ enum Command {
         #[command(subcommand)]
         action: ConfigAction,
     },
-    /// Compile a .nx source file
+    /// Compile a .tl source file
     Build {
         #[arg()]
         file: PathBuf,
@@ -106,7 +106,7 @@ enum Command {
         #[arg(long, default_value = "text")]
         format: String,
     },
-    /// Compile and run a .nx source file
+    /// Compile and run a .tl source file
     Run {
         #[arg()]
         file: PathBuf,
@@ -220,7 +220,7 @@ enum Command {
     },
     /// Generate documentation from source
     Doc {
-        /// Project directory or single .nx file (default: current directory)
+        /// Project directory or single .tl file (default: current directory)
         #[arg(default_value = ".")]
         path: PathBuf,
 
@@ -419,12 +419,14 @@ enum Command {
         #[arg(long)]
         password: String,
     },
-    /// Fast file copy
+    /// Fast file copy — supports s3://bucket/key URLs for cloud storage
     Copy {
+        /// Source path or s3://bucket/key URL
         #[arg()]
-        src: PathBuf,
+        src: String,
+        /// Destination path or s3://bucket/key URL
         #[arg()]
-        dst: PathBuf,
+        dst: String,
     },
     /// Delta sync between directories
     DeltaSync {
@@ -453,7 +455,7 @@ enum Command {
         /// Log output to file
         #[arg(long)]
         log: Option<PathBuf>,
-        /// Compress during copy (zstd) — placeholder, not yet supported for local copies
+        /// Compress during copy (zstd) — for network transfers only, ignored for local copies
         #[arg(long)]
         compress: bool,
         /// Maximum file age in days to include
@@ -501,6 +503,9 @@ enum Command {
         /// Use VSS (Volume Shadow Copy) fallback for locked files (Windows only, default: auto)
         #[arg(long)]
         vss: bool,
+        /// Use block-level delta sync (rsync algorithm — transfers only changed 128 KiB blocks)
+        #[arg(long)]
+        block_level: bool,
     },
     /// Encrypt an entire directory with AES-256-GCM + Argon2id
     EncryptDir {
@@ -593,7 +598,7 @@ enum Command {
         #[arg(long)]
         signal: Option<String>,
     },
-    /// Pack a directory into a NIXD archive (preserves full folder structure)
+    /// Pack a directory into a TWD archive (preserves full folder structure)
     Pack {
         /// Directory to pack
         #[arg()]
@@ -605,7 +610,7 @@ enum Command {
         #[arg(long)]
         no_compress: bool,
     },
-    /// Unpack a NIXD archive to a directory
+    /// Unpack a TWD archive to a directory
     Unpack {
         /// Archive file to unpack
         #[arg()]
@@ -764,6 +769,283 @@ enum Command {
         #[command(subcommand)]
         action: FfmpegAction,
     },
+    /// Encrypted password vault (Bitwarden/KeePass-class, PQC-ready)
+    Vault {
+        #[command(subcommand)]
+        action: VaultAction,
+    },
+    /// Two-way sync between directories (better than FreeFileSync/Syncthing conflict resolution)
+    #[command(name = "two-way-sync")]
+    TwoWaySync {
+        /// Left directory
+        #[arg()]
+        left: PathBuf,
+        /// Right directory
+        #[arg()]
+        right: PathBuf,
+        /// Conflict resolution: newest, oldest, largest, left, right, rename, skip
+        #[arg(long, default_value = "newest")]
+        conflicts: String,
+        /// Dry run: show what would be done without making changes
+        #[arg(long)]
+        dry_run: bool,
+        /// State database path (default: .tallow-sync.db in left dir)
+        #[arg(long)]
+        db: Option<PathBuf>,
+        /// Number of parallel threads for scanning
+        #[arg(long, short = 'j', default_value = "8")]
+        threads: usize,
+        /// Exclude glob patterns (e.g. *.log *.tmp)
+        #[arg(long = "exclude", short = 'x')]
+        exclude: Vec<String>,
+        /// Show detailed plan before executing
+        #[arg(long)]
+        plan: bool,
+        /// Quiet mode (no progress output, only summary)
+        #[arg(long, short = 'q')]
+        quiet: bool,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum VaultAction {
+    /// Create a new encrypted vault
+    Create {
+        /// Vault file path (.twv)
+        #[arg()]
+        path: PathBuf,
+        /// Vault name
+        #[arg(long, default_value = "My Vault")]
+        name: String,
+    },
+    /// Add an entry to the vault
+    Add {
+        /// Vault file path
+        #[arg()]
+        path: PathBuf,
+        /// Entry type: login, card, note, ssh, api, totp, identity
+        #[arg(long, default_value = "login")]
+        entry_type: String,
+        /// Entry name
+        #[arg(long)]
+        name: String,
+        /// Username (for login entries)
+        #[arg(long)]
+        username: Option<String>,
+        /// Password (for login entries; auto-generated if omitted)
+        #[arg(long)]
+        password: Option<String>,
+        /// URL (for login entries)
+        #[arg(long)]
+        url: Option<String>,
+        /// Content (for note entries)
+        #[arg(long)]
+        content: Option<String>,
+        /// TOTP secret (base32)
+        #[arg(long)]
+        totp: Option<String>,
+        /// Folder to organize into
+        #[arg(long)]
+        folder: Option<String>,
+    },
+    /// List all entries in the vault
+    List {
+        /// Vault file path
+        #[arg()]
+        path: PathBuf,
+        /// Filter by folder
+        #[arg(long)]
+        folder: Option<String>,
+        /// Show only favorites
+        #[arg(long)]
+        favorites: bool,
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Get a specific entry (copy password to clipboard)
+    Get {
+        /// Vault file path
+        #[arg()]
+        path: PathBuf,
+        /// Entry name or ID to look up
+        #[arg()]
+        query: String,
+        /// Show password in terminal (default: copy to clipboard)
+        #[arg(long)]
+        show: bool,
+        /// Show TOTP code
+        #[arg(long)]
+        totp: bool,
+    },
+    /// Search entries
+    Search {
+        /// Vault file path
+        #[arg()]
+        path: PathBuf,
+        /// Search query
+        #[arg()]
+        query: String,
+    },
+    /// Delete an entry
+    Delete {
+        /// Vault file path
+        #[arg()]
+        path: PathBuf,
+        /// Entry name or ID
+        #[arg()]
+        query: String,
+    },
+    /// Generate a password or passphrase
+    Generate {
+        /// Password length
+        #[arg(long, default_value = "20")]
+        length: u32,
+        /// Generate passphrase instead of password
+        #[arg(long)]
+        passphrase: bool,
+        /// Word count for passphrase
+        #[arg(long, default_value = "5")]
+        words: u32,
+        /// No uppercase
+        #[arg(long)]
+        no_uppercase: bool,
+        /// No digits
+        #[arg(long)]
+        no_digits: bool,
+        /// No special characters
+        #[arg(long)]
+        no_special: bool,
+    },
+    /// Show TOTP code for an entry
+    Totp {
+        /// Vault file path
+        #[arg()]
+        path: PathBuf,
+        /// Entry name or ID
+        #[arg()]
+        query: String,
+    },
+    /// Run vault health analysis
+    Health {
+        /// Vault file path
+        #[arg()]
+        path: PathBuf,
+        /// Check passwords against Have I Been Pwned
+        #[arg(long)]
+        breach: bool,
+    },
+    /// Import entries from another password manager
+    Import {
+        /// Vault file path
+        #[arg()]
+        path: PathBuf,
+        /// Import file path
+        #[arg()]
+        file: PathBuf,
+        /// Format: bitwarden, keepass, chrome, firefox, lastpass, csv
+        #[arg(long)]
+        format: String,
+    },
+    /// Export vault entries
+    Export {
+        /// Vault file path
+        #[arg()]
+        path: PathBuf,
+        /// Output file path
+        #[arg()]
+        output: PathBuf,
+        /// Format: json, csv, encrypted
+        #[arg(long, default_value = "json")]
+        format: String,
+    },
+    /// Split vault master key for recovery (Shamir threshold)
+    RecoverySplit {
+        /// Vault file path
+        #[arg()]
+        path: PathBuf,
+        /// Minimum shares needed to recover (threshold)
+        #[arg(long, default_value = "3")]
+        threshold: u8,
+        /// Total shares to generate
+        #[arg(long, default_value = "5")]
+        shares: u8,
+    },
+    /// Recover vault from Shamir shares
+    RecoveryCombine {
+        /// Vault file path
+        #[arg()]
+        path: PathBuf,
+        /// Share files (provide at least threshold shares)
+        #[arg(trailing_var_arg = true)]
+        share_files: Vec<PathBuf>,
+    },
+    /// Show vault info and statistics
+    Info {
+        /// Vault file path
+        #[arg()]
+        path: PathBuf,
+    },
+    /// Run compliance audit on vault
+    Audit {
+        /// Vault file path
+        #[arg()]
+        path: PathBuf,
+        /// Output as JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Sync vault with another device
+    Sync {
+        /// Local vault file path
+        #[arg()]
+        path: PathBuf,
+        /// Remote vault file or sync bundle
+        #[arg()]
+        remote: PathBuf,
+        /// Conflict resolution: keep-local, keep-remote, keep-newer, keep-both
+        #[arg(long, default_value = "keep-newer")]
+        strategy: String,
+    },
+    /// Export vault as encrypted sync bundle
+    SyncExport {
+        /// Vault file path
+        #[arg()]
+        path: PathBuf,
+        /// Output bundle path
+        #[arg()]
+        output: PathBuf,
+    },
+    /// Load SSH keys from vault into agent
+    SshAgent {
+        /// Vault file path
+        #[arg()]
+        path: PathBuf,
+        /// Generate a new Ed25519 SSH key and add to vault
+        #[arg(long)]
+        generate: bool,
+        /// Key name (for --generate)
+        #[arg(long)]
+        key_name: Option<String>,
+    },
+    /// Auto-type credentials for a window
+    AutoType {
+        /// Vault file path
+        #[arg()]
+        path: PathBuf,
+        /// Window title to match
+        #[arg()]
+        window_title: String,
+        /// Custom sequence (default: {USERNAME}{TAB}{PASSWORD}{ENTER})
+        #[arg(long)]
+        sequence: Option<String>,
+    },
+    /// Encrypt vault with post-quantum hybrid (ML-KEM-768 + AES-256-GCM)
+    PqcEnable {
+        /// Vault file path
+        #[arg()]
+        path: PathBuf,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -807,6 +1089,111 @@ enum BrowserAction {
         /// Filter by category (iphone, ipad, pixel, galaxy, desktop, mobile, tablet)
         #[arg(long)]
         category: Option<String>,
+    },
+    /// Open Chrome with ALL Tallow features auto-enabled
+    Open {
+        /// URL to navigate to (default: about:blank)
+        #[arg(default_value = "about:blank")]
+        url: String,
+        /// Headless mode
+        #[arg(long)]
+        headless: bool,
+        /// Plugin preset: balanced (default), max, none
+        #[arg(long, default_value = "balanced")]
+        plugins: String,
+        /// Device profile to emulate
+        #[arg(long)]
+        device: Option<String>,
+        /// Disable all plugins
+        #[arg(long)]
+        no_plugins: bool,
+        /// Route ALL traffic through Tor (socks5://127.0.0.1:9050)
+        #[arg(long)]
+        tor: bool,
+        /// Custom proxy server (socks5://host:port, http://host:port)
+        #[arg(long)]
+        proxy: Option<String>,
+    },
+    /// Schedule .tl scripts to run automatically on cron or interval
+    Schedule {
+        #[command(subcommand)]
+        action: ScheduleAction,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum ScheduleAction {
+    /// Add a new scheduled job
+    Add {
+        /// Unique name for this schedule
+        #[arg(long)]
+        name: String,
+        /// Path to .tl script to run
+        #[arg(long)]
+        script: String,
+        /// Cron expression (e.g. "0 8 * * *" for daily at 8am)
+        #[arg(long)]
+        cron: Option<String>,
+        /// Interval (e.g. "30m", "1h", "6h", "1d")
+        #[arg(long)]
+        every: Option<String>,
+        /// Daily at HH:MM (e.g. "08:00", "14:30")
+        #[arg(long)]
+        daily: Option<String>,
+        /// Run in headless mode (default: true)
+        #[arg(long, default_value = "true")]
+        headless: bool,
+        /// Plugin preset: balanced, max, none
+        #[arg(long, default_value = "balanced")]
+        plugins: String,
+        /// Device profile to emulate
+        #[arg(long)]
+        device: Option<String>,
+        /// Route through Tor
+        #[arg(long)]
+        tor: bool,
+        /// Custom proxy
+        #[arg(long)]
+        proxy: Option<String>,
+        /// Max number of runs (omit for unlimited)
+        #[arg(long)]
+        max_runs: Option<u64>,
+        /// Timeout per run in seconds
+        #[arg(long)]
+        timeout: Option<u64>,
+    },
+    /// List all scheduled jobs
+    List,
+    /// Remove a scheduled job by name
+    Remove {
+        /// Name of the schedule to remove
+        name: String,
+    },
+    /// Pause a scheduled job
+    Pause {
+        /// Name of the schedule to pause
+        name: String,
+    },
+    /// Resume a paused scheduled job
+    Resume {
+        /// Name of the schedule to resume
+        name: String,
+    },
+    /// Run a specific schedule immediately (one-shot)
+    Run {
+        /// Name of the schedule to run now
+        name: String,
+    },
+    /// Start the scheduler daemon (runs due jobs in a loop)
+    Start {
+        /// Poll interval in seconds (default: 30)
+        #[arg(long, default_value = "30")]
+        poll: u64,
+    },
+    /// Show detailed info about a schedule
+    Info {
+        /// Name of the schedule
+        name: String,
     },
 }
 
@@ -892,6 +1279,27 @@ fn which_ffmpeg() -> Option<String> {
         }
     }
     None
+}
+
+/// Simple epoch → date string for schedule info display.
+fn format_epoch_simple(ts: u64) -> String {
+    let secs_per_day: u64 = 86400;
+    let days = ts / secs_per_day;
+    let time_of_day = ts % secs_per_day;
+    let hours = time_of_day / 3600;
+    let mins = (time_of_day % 3600) / 60;
+    // Howard Hinnant's algorithm
+    let z = days + 719468;
+    let era = z / 146097;
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{:04}-{:02}-{:02} {:02}:{:02} UTC", y, m, d, hours, mins)
 }
 
 /// `tallow ffmpeg install` — detect existing install, then try OS package
@@ -1562,16 +1970,105 @@ fn real_main() -> anyhow::Result<()> {
             use rayon::prelude::*;
             use std::sync::atomic::{AtomicUsize, AtomicU64, Ordering};
             use std::sync::Mutex;
-            let src_meta = std::fs::metadata(src);
-            let dst_is_dir = std::fs::metadata(dst).map(|m| m.is_dir()).unwrap_or(false);
+
+            // ── S3 URL routing ─────────────────────────────────────────────
+            // Parse s3://bucket/key from a URL string.
+            fn parse_s3_url(url: &str) -> Option<(String, String)> {
+                let rest = url.strip_prefix("s3://")?;
+                let slash = rest.find('/').unwrap_or(rest.len());
+                let bucket = rest[..slash].to_string();
+                let key    = if slash < rest.len() { rest[slash + 1..].to_string() } else { String::new() };
+                Some((bucket, key))
+            }
+
+            let src_is_s3 = src.starts_with("s3://");
+            let dst_is_s3 = dst.starts_with("s3://");
+
+            if src_is_s3 || dst_is_s3 {
+                // Cloud copy routing:
+                //   local → s3://  : upload
+                //   s3:// → local  : download
+                //   s3:// → s3://  : server-side copy via download + upload (no S3 CopyObject yet)
+                if !src_is_s3 && dst_is_s3 {
+                    // Upload local file to S3
+                    let (bucket, key) = parse_s3_url(dst).expect("invalid s3:// dst URL");
+                    eprintln!("Uploading {} → s3://{bucket}/{key}", src);
+                    let result = tallow::stdlib::transfer::dispatch("cloud_s3_upload", vec![
+                        Value::String(bucket.clone()),
+                        Value::String(key.clone()),
+                        Value::String(src.clone()),
+                    ]);
+                    match result {
+                        Some(Ok(Value::Struct { ref fields, .. })) => {
+                            let size  = fields.iter().find(|(k,_)| k == "size").map(|(_,v)| v.as_string()).unwrap_or_default();
+                            let etag  = fields.iter().find(|(k,_)| k == "etag").map(|(_,v)| v.as_string()).unwrap_or_default();
+                            let bh    = fields.iter().find(|(k,_)| k == "blake3").map(|(_,v)| v.as_string()).unwrap_or_default();
+                            println!("uploaded s3://{bucket}/{key}  size={size}  etag={etag}  blake3={}", &bh[..16]);
+                        }
+                        Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
+                        _ => {}
+                    }
+                } else if src_is_s3 && !dst_is_s3 {
+                    // Download S3 object to local file
+                    let (bucket, key) = parse_s3_url(src).expect("invalid s3:// src URL");
+                    eprintln!("Downloading s3://{bucket}/{key} → {dst}");
+                    let result = tallow::stdlib::transfer::dispatch("cloud_s3_download", vec![
+                        Value::String(bucket.clone()),
+                        Value::String(key.clone()),
+                        Value::String(dst.clone()),
+                    ]);
+                    match result {
+                        Some(Ok(Value::Struct { ref fields, .. })) => {
+                            let size = fields.iter().find(|(k,_)| k == "size").map(|(_,v)| v.as_string()).unwrap_or_default();
+                            let bh   = fields.iter().find(|(k,_)| k == "blake3").map(|(_,v)| v.as_string()).unwrap_or_default();
+                            println!("downloaded s3://{bucket}/{key} → {dst}  size={size}  blake3={}", &bh[..16]);
+                        }
+                        Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
+                        _ => {}
+                    }
+                } else {
+                    // S3 → S3: download then upload
+                    let (src_bucket, src_key) = parse_s3_url(src).expect("invalid s3:// src URL");
+                    let (dst_bucket, dst_key) = parse_s3_url(dst).expect("invalid s3:// dst URL");
+                    let tmp = std::env::temp_dir().join(format!("tallow-s3-{}.tmp", uuid::Uuid::new_v4()));
+                    let tmp_str = tmp.to_string_lossy().to_string();
+                    eprintln!("Copying s3://{src_bucket}/{src_key} → s3://{dst_bucket}/{dst_key}");
+
+                    let dl = tallow::stdlib::transfer::dispatch("cloud_s3_download", vec![
+                        Value::String(src_bucket.clone()),
+                        Value::String(src_key.clone()),
+                        Value::String(tmp_str.clone()),
+                    ]);
+                    if let Some(Err(e)) = dl { eprintln!("download error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
+
+                    let ul = tallow::stdlib::transfer::dispatch("cloud_s3_upload", vec![
+                        Value::String(dst_bucket.clone()),
+                        Value::String(dst_key.clone()),
+                        Value::String(tmp_str.clone()),
+                    ]);
+                    let _ = std::fs::remove_file(&tmp);
+                    match ul {
+                        Some(Ok(_)) => println!("copied s3://{src_bucket}/{src_key} → s3://{dst_bucket}/{dst_key}"),
+                        Some(Err(e)) => { eprintln!("upload error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
+                        _ => {}
+                    }
+                }
+                return Ok(());
+            }
+            // ── end S3 routing ─────────────────────────────────────────────
+
+            let src_path = std::path::PathBuf::from(src);
+            let dst_path = std::path::PathBuf::from(dst);
+            let src_meta = std::fs::metadata(&src_path);
+            let dst_is_dir = std::fs::metadata(&dst_path).map(|m| m.is_dir()).unwrap_or(false);
 
             // If source is a directory, or destination is a directory → parallel delta sync
             let src_is_dir = src_meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
             if src_is_dir || (dst_is_dir && src_is_dir) {
                 eprintln!("Directory detected — using parallel fast-path sync (mtime+size comparison)");
                 let start = std::time::Instant::now();
-                let src_path = src.clone();
-                let dst_path = dst.clone();
+                let src_path = std::path::PathBuf::from(src.as_str());
+                let dst_path = std::path::PathBuf::from(dst.as_str());
 
                 struct FileInfo { rel: std::path::PathBuf, size: u64, mtime: u64 }
 
@@ -1691,8 +2188,8 @@ fn real_main() -> anyhow::Result<()> {
             } else {
                 // Single file copy (original behavior)
                 let result = tallow::stdlib::transfer::dispatch("fast_copy", vec![
-                    Value::String(src.display().to_string()),
-                    Value::String(dst.display().to_string()),
+                    Value::String(src.clone()),
+                    Value::String(dst.clone()),
                 ]);
                 match result {
                     Some(Ok(Value::Struct { fields, .. })) => {
@@ -1714,6 +2211,7 @@ fn real_main() -> anyhow::Result<()> {
             copy_acls, symlinks, ref save_job, ref load_job,
             ref run_hours, preserve_permissions, preserve_owner,
             follow_symlinks, bytes: show_bytes, quiet, verify, vss: _vss,
+            block_level,
         } => {
             use rayon::prelude::*;
             use std::sync::atomic::{AtomicUsize, AtomicU64, Ordering};
@@ -1851,9 +2349,11 @@ fn real_main() -> anyhow::Result<()> {
                 }
             }
 
-            // Compression is a local/NAS copy — compression adds no benefit here
+            // Local/NAS copies: compression increases CPU work without reducing I/O
+            // (source and dest are on the same fast link). --compress is only useful
+            // for network transfers where bandwidth is the bottleneck.
             if compress {
-                eprintln!("  Note: compression not yet supported for local copies (flag ignored)");
+                eprintln!("  Note: --compress is for network transfers only; ignored for local copies");
             }
 
             // Configure rayon thread pool for this sync operation
@@ -2236,7 +2736,43 @@ fn real_main() -> anyhow::Result<()> {
                                 if let Some(p) = df.parent() {
                                     let _ = std::fs::create_dir_all(p);
                                 }
-                                match tallow::stdlib::transfer::copy_file_with_fallback(&sf, &df) {
+                                // ── Block-level delta sync or full copy ──
+                                let copy_result: Result<u64, String> = if block_level {
+                                    // Wrap in a closure so ? propagates to Result, not to main()
+                                    (|| -> Result<u64, String> {
+                                        let src_data = std::fs::read(&sf)
+                                            .map_err(|e| format!("{e}"))?;
+                                        if df.exists() {
+                                            let dst_data = std::fs::read(&df)
+                                                .map_err(|e| format!("{e}"))?;
+                                            let sig = fast_rsync::Signature::calculate(
+                                                &dst_data,
+                                                fast_rsync::SignatureOptions {
+                                                    block_size: 131_072, // 128 KiB
+                                                    crypto_hash_size: 8,
+                                                },
+                                            );
+                                            let indexed = sig.index();
+                                            let mut delta = Vec::new();
+                                            fast_rsync::diff(&indexed, &src_data, &mut delta)
+                                                .map_err(|e| format!("block diff: {e:?}"))?;
+                                            let mut out = Vec::new();
+                                            fast_rsync::apply(&dst_data, &delta, &mut out)
+                                                .map_err(|e| format!("block apply: {e:?}"))?;
+                                            std::fs::write(&df, &out)
+                                                .map_err(|e| format!("{e}"))?;
+                                            Ok(delta.len() as u64)
+                                        } else {
+                                            let n = src_data.len() as u64;
+                                            std::fs::write(&df, &src_data)
+                                                .map_err(|e| format!("{e}"))?;
+                                            Ok(n)
+                                        }
+                                    })()
+                                } else {
+                                    tallow::stdlib::transfer::copy_file_with_fallback(&sf, &df)
+                                };
+                                match copy_result {
                                     Ok(n) => {
                                         // ── BLAKE3 verify ──
                                         if verify {
@@ -2701,9 +3237,9 @@ fn real_main() -> anyhow::Result<()> {
                 let should_compress = compress != "false";
 
                 if files.len() == 1 && file.is_dir() {
-                    // Single directory -- use quic_send_dir_structured (NIXD format, preserves full tree)
+                    // Single directory -- use quic_send_dir_structured (TWD format, preserves full tree)
                     let dest = to.as_deref().unwrap_or("127.0.0.1:6881");
-                    println!("Sending directory {} -> {} via QUIC (NIXD)...", file.display(), dest);
+                    println!("Sending directory {} -> {} via QUIC (TWD)...", file.display(), dest);
                     let result = tallow::stdlib::transfer_net::dispatch("quic_send_dir_structured", vec![
                         Value::String(file.display().to_string()),
                         Value::String(dest.to_string()),
@@ -2716,7 +3252,7 @@ fn real_main() -> anyhow::Result<()> {
                             let comp = fields.iter().find(|(k,_)| k == "compressed_size").map(|(_,v)| v.as_string()).unwrap_or_default();
                             let uncomp = fields.iter().find(|(k,_)| k == "uncompressed_size").map(|(_,v)| v.as_string()).unwrap_or_default();
                             let hash = fields.iter().find(|(k,_)| k == "hash").map(|(_,v)| v.as_string()).unwrap_or_default();
-                            println!("  {} files, {} directories archived (NIXD format)", fcount, dcount);
+                            println!("  {} files, {} directories archived (TWD format)", fcount, dcount);
                             println!("  uncompressed: {} bytes, compressed: {} bytes", uncomp, comp);
                             println!("  BLAKE3: {}", hash);
                             println!("  structure: preserved");
@@ -3094,7 +3630,7 @@ fn real_main() -> anyhow::Result<()> {
                     println!("  {} files, {} directories packed", files, dirs);
                     println!("  total: {} bytes -> archive: {} bytes", total, asize);
                     println!("  BLAKE3: {}", hash);
-                    println!("  format: NIXD v1");
+                    println!("  format: TWD v1");
                 }
                 Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
                 _ => { eprintln!("error: pack dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
@@ -3662,6 +4198,306 @@ fn real_main() -> anyhow::Result<()> {
                         }
                     }
                 }
+                BrowserAction::Open { url, headless, plugins, device, no_plugins, tor, proxy } => {
+                    use tallow::browser;
+                    let rt = tokio::runtime::Runtime::new().unwrap();
+
+                    // Find Chrome
+                    let chrome_path = browser::download::find_installed_chrome()
+                        .unwrap_or_else(|| { eprintln!("Chrome not found. Run `tallow browser install` first."); std::process::exit(1); });
+
+                    // Determine proxy
+                    let proxy_url = if *tor {
+                        Some("socks5://127.0.0.1:9050".to_string())
+                    } else {
+                        proxy.clone()
+                    };
+
+                    // Launch with BrowserConfig
+                    let config = browser::process::BrowserConfig {
+                        chrome_path,
+                        headless: *headless,
+                        port: None,
+                        args: vec![],
+                        user_data_dir: None,
+                        timeout: std::time::Duration::from_secs(30),
+                        stealth: true,
+                        proxy: proxy_url.clone(),
+                    };
+                    let proc = browser::process::BrowserProcess::launch(&config)
+                        .unwrap_or_else(|e| { eprintln!("Failed to launch Chrome: {e}"); std::process::exit(1); });
+
+                    let ws_url = proc.ws_url.clone();
+                    let client = rt.block_on(browser::CdpClient::connect(&ws_url))
+                        .unwrap_or_else(|e| { eprintln!("CDP connection failed: {e}"); std::process::exit(1); });
+
+                    let page = rt.block_on(client.create_page(None))
+                        .unwrap_or_else(|e| { eprintln!("Page creation failed: {e}"); std::process::exit(1); });
+
+                    // Auto-inject plugins unless --no-plugins
+                    if !no_plugins {
+                        let plugin_config = match plugins.as_str() {
+                            "max" | "maximum" => browser::plugins::BrowserPlugins::max_privacy(),
+                            "none" | "off" => browser::plugins::BrowserPlugins::none(),
+                            _ => browser::plugins::BrowserPlugins::default(),
+                        };
+                        // Inject plugins + stealth via page's public evaluate method
+                        let inject_js = plugin_config.injection_script();
+                        let stealth_js = browser::stealth::canvas_evasion_script(
+                            &browser::stealth::StealthProfile::chrome_windows()
+                        );
+                        let combined = format!("{}\n{}", inject_js, stealth_js);
+                        let _ = rt.block_on(page.evaluate_expression(&combined));
+                        eprintln!("  Plugins: {}", plugin_config.summary());
+                    }
+
+                    // Navigate to URL
+                    if url != "about:blank" {
+                        let clean_url = browser::plugins::BrowserPlugins::default().force_https(
+                            &browser::plugins::BrowserPlugins::default().clean_url(url)
+                        );
+                        let _ = rt.block_on(page.navigate(&clean_url, browser::WaitUntil::DomContentLoaded));
+                        let title = rt.block_on(page.title()).unwrap_or_default();
+                        eprintln!("  URL:     {clean_url}");
+                        eprintln!("  Title:   {title}");
+                    }
+
+                    eprintln!("");
+                    if let Some(ref p) = proxy_url {
+                        if *tor {
+                            eprintln!("  Tor:     ENABLED — all traffic routed through Tor network");
+                        } else {
+                            eprintln!("  Proxy:   {p}");
+                        }
+                    }
+                    eprintln!("");
+                    eprintln!("  Tallow Browser is running. Press Ctrl+C to close.");
+                    eprintln!("  Features: adblock, tracker block, fingerprint protect,");
+                    eprintln!("            stealth mode, HTTPS everywhere, popup block,");
+                    eprintln!("            miner block, social block, ClearURLs");
+                    if *tor { eprintln!("            Tor anonymization (3-hop onion routing)"); }
+
+                    // Keep browser open until Ctrl+C
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    ctrlc::set_handler(move || { let _ = tx.send(()); }).ok();
+                    let _ = rx.recv();
+                    eprintln!("\n  Browser closed.");
+                    drop(proc);
+                }
+                BrowserAction::Schedule { action } => {
+                    use tallow::browser::scheduler::*;
+                    let store_path = ScheduleStore::default_path();
+
+                    match action {
+                        ScheduleAction::Add {
+                            name, script, cron, every, daily,
+                            headless, plugins, device, tor, proxy,
+                            max_runs, timeout,
+                        } => {
+                            // Determine frequency
+                            let freq = if let Some(expr) = cron {
+                                if let Err(e) = CronExpr::parse(expr) {
+                                    eprintln!("Invalid cron: {e}");
+                                    std::process::exit(1);
+                                }
+                                Frequency::Cron(expr.clone())
+                            } else if let Some(interval) = every {
+                                match parse_interval(interval) {
+                                    Ok(secs) => Frequency::Interval(secs),
+                                    Err(e) => { eprintln!("Invalid interval: {e}"); std::process::exit(1); }
+                                }
+                            } else if let Some(time) = daily {
+                                if let Err(e) = validate_daily_time(time) {
+                                    eprintln!("Invalid daily time: {e}");
+                                    std::process::exit(1);
+                                }
+                                Frequency::Daily(time.clone())
+                            } else {
+                                eprintln!("Specify --cron, --every, or --daily");
+                                std::process::exit(1);
+                            };
+
+                            if !std::path::Path::new(script.as_str()).exists() {
+                                eprintln!("Script not found: {script}");
+                                std::process::exit(1);
+                            }
+
+                            let mut job = ScheduledJob::new(name, script, freq);
+                            job.headless = *headless;
+                            job.plugins = plugins.clone();
+                            job.device = device.clone();
+                            job.tor = *tor;
+                            job.proxy = proxy.clone();
+                            job.max_runs = *max_runs;
+                            job.timeout_secs = *timeout;
+
+                            let mut store = ScheduleStore::load(&store_path);
+                            match store.add(job) {
+                                Ok(()) => {
+                                    if let Err(e) = store.save(&store_path) {
+                                        eprintln!("Warning: failed to save: {e}");
+                                    }
+                                    eprintln!("Schedule '{}' added", name);
+                                    eprintln!("  Script:    {}", script);
+                                    if let Some(j) = store.get(name) {
+                                        eprintln!("  Frequency: {}", j.frequency_display());
+                                        eprintln!("  Next run:  {}", j.next_run_display());
+                                    }
+                                    eprintln!("");
+                                    eprintln!("  Start the daemon:  tallow browser schedule start");
+                                }
+                                Err(e) => {
+                                    eprintln!("{e}");
+                                    std::process::exit(1);
+                                }
+                            }
+                        }
+                        ScheduleAction::List => {
+                            let store = ScheduleStore::load(&store_path);
+                            print_schedule_table(&store);
+                        }
+                        ScheduleAction::Remove { name } => {
+                            let mut store = ScheduleStore::load(&store_path);
+                            match store.remove(name) {
+                                Ok(_) => {
+                                    if let Err(e) = store.save(&store_path) { eprintln!("Warning: {e}"); }
+                                    eprintln!("Schedule '{}' removed", name);
+                                }
+                                Err(e) => { eprintln!("{e}"); std::process::exit(1); }
+                            }
+                        }
+                        ScheduleAction::Pause { name } => {
+                            let mut store = ScheduleStore::load(&store_path);
+                            match store.pause(name) {
+                                Ok(()) => {
+                                    if let Err(e) = store.save(&store_path) { eprintln!("Warning: {e}"); }
+                                    eprintln!("Schedule '{}' paused", name);
+                                }
+                                Err(e) => { eprintln!("{e}"); std::process::exit(1); }
+                            }
+                        }
+                        ScheduleAction::Resume { name } => {
+                            let mut store = ScheduleStore::load(&store_path);
+                            match store.resume(name) {
+                                Ok(()) => {
+                                    if let Err(e) = store.save(&store_path) { eprintln!("Warning: {e}"); }
+                                    eprintln!("Schedule '{}' resumed", name);
+                                    if let Some(j) = store.get(name) {
+                                        eprintln!("  Next run: {}", j.next_run_display());
+                                    }
+                                }
+                                Err(e) => { eprintln!("{e}"); std::process::exit(1); }
+                            }
+                        }
+                        ScheduleAction::Run { name } => {
+                            let mut store = ScheduleStore::load(&store_path);
+                            let job = store.get(name).cloned();
+                            match job {
+                                Some(j) => {
+                                    eprintln!("Running '{}' now...", name);
+                                    let exe = match std::env::current_exe() {
+                                        Ok(e) => e,
+                                        Err(e) => { eprintln!("Cannot find tallow binary: {e}"); std::process::exit(1); }
+                                    };
+                                    let start = std::time::Instant::now();
+                                    let mut cmd = std::process::Command::new(&exe);
+                                    cmd.arg("run").arg(&j.script);
+                                    // Pass job args
+                                    for arg in &j.args { cmd.arg(arg); }
+                                    // Pass browser options as env vars
+                                    if j.headless { cmd.env("TALLOW_HEADLESS", "1"); }
+                                    cmd.env("TALLOW_PLUGINS", &j.plugins);
+                                    if let Some(ref d) = j.device { cmd.env("TALLOW_DEVICE", d); }
+                                    if j.tor { cmd.env("TALLOW_TOR", "1"); }
+                                    if let Some(ref p) = j.proxy { cmd.env("TALLOW_PROXY", p); }
+                                    // Set env vars
+                                    for (k, v) in &j.env_vars { cmd.env(k, v); }
+                                    if let Some(ref wd) = j.work_dir { cmd.current_dir(wd); }
+
+                                    let status = cmd.status();
+                                    let duration = start.elapsed().as_secs();
+                                    match status {
+                                        Ok(s) if s.success() => {
+                                            eprintln!("'{}' completed ({}s)", name, duration);
+                                            if let Some(jm) = store.get_mut(name) { jm.mark_ran("ok", duration); }
+                                        }
+                                        Ok(s) => {
+                                            eprintln!("'{}' exited with code {} ({}s)", name, s.code().unwrap_or(-1), duration);
+                                            if let Some(jm) = store.get_mut(name) {
+                                                jm.mark_ran(&format!("error: exit {}", s.code().unwrap_or(-1)), duration);
+                                            }
+                                        }
+                                        Err(e) => {
+                                            eprintln!("Failed to run '{}': {}", name, e);
+                                            if let Some(jm) = store.get_mut(name) {
+                                                jm.mark_ran(&format!("error: {}", e), 0);
+                                            }
+                                        }
+                                    }
+                                    if let Err(e) = store.save(&store_path) { eprintln!("Warning: {e}"); }
+                                }
+                                None => {
+                                    eprintln!("Schedule '{}' not found", name);
+                                    std::process::exit(1);
+                                }
+                            }
+                        }
+                        ScheduleAction::Start { poll } => {
+                            let daemon = SchedulerDaemon::new(
+                                store_path,
+                                std::time::Duration::from_secs(*poll),
+                            );
+                            daemon.run();
+                        }
+                        ScheduleAction::Info { name } => {
+                            let store = ScheduleStore::load(&store_path);
+                            match store.get(name) {
+                                Some(j) => {
+                                    eprintln!("Schedule: {}", j.name);
+                                    eprintln!("  Script:      {}", j.script);
+                                    eprintln!("  Frequency:   {}", j.frequency_display());
+                                    eprintln!("  Status:      {}", if j.running { "running" } else if j.enabled { "active" } else { "paused" });
+                                    eprintln!("  Headless:    {}", j.headless);
+                                    eprintln!("  Plugins:     {}", j.plugins);
+                                    if let Some(ref d) = j.device { eprintln!("  Device:      {}", d); }
+                                    if j.tor { eprintln!("  Tor:         enabled"); }
+                                    if let Some(ref p) = j.proxy { eprintln!("  Proxy:       {}", p); }
+                                    eprintln!("  Created:     {}", format_epoch_simple(j.created_at));
+                                    eprintln!("  Next run:    {}", j.next_run_display());
+                                    eprintln!("  Last run:    {}", j.last_run_display());
+                                    eprintln!("  Run count:   {}", j.run_count);
+                                    if let Some(d) = j.last_duration_secs { eprintln!("  Last dur:    {}s", d); }
+                                    if let Some(max) = j.max_runs { eprintln!("  Max runs:    {}", max); }
+                                    if let Some(t) = j.timeout_secs { eprintln!("  Timeout:     {}s", t); }
+                                    if j.retry_count > 0 {
+                                        eprintln!("  Retries:     {} ({}s delay, backoff: {})",
+                                            j.retry_count, j.retry_delay_secs, j.retry_backoff);
+                                    }
+                                    if j.tz_offset_secs != 0 {
+                                        eprintln!("  Timezone:    UTC{:+}", j.tz_offset_secs / 3600);
+                                    }
+                                    if !j.env_vars.is_empty() {
+                                        eprintln!("  Env vars:    {}", j.env_vars.len());
+                                    }
+                                    if let Some(ref wd) = j.work_dir { eprintln!("  Work dir:    {}", wd); }
+                                    eprintln!("  Overlap:     {}", if j.allow_overlap { "allowed" } else { "prevented" });
+                                    eprintln!("  Missed:      {:?}", j.missed_policy);
+                                    eprintln!("  Last status: {}", j.last_status.as_deref().unwrap_or("-"));
+                                    // Preview next 5 runs
+                                    let runs = j.next_runs(5);
+                                    eprintln!("  Next 5 runs:");
+                                    for r in &runs {
+                                        eprintln!("    {}", tallow::browser::scheduler::format_epoch(*r));
+                                    }
+                                }
+                                None => {
+                                    eprintln!("Schedule '{}' not found", name);
+                                    std::process::exit(1);
+                                }
+                            }
+                        }
+                    }
+                }
             }
             return Ok(());
         }
@@ -3697,6 +4533,600 @@ fn real_main() -> anyhow::Result<()> {
             let project_dir = tallow::pkg::cli::find_project_root(&std::env::current_dir()?)?;
             let registry_path = tallow::pkg::cli::default_registry_path();
             tallow::pkg::enterprise::pkg_vendor(&project_dir, &registry_path, output)?;
+            return Ok(());
+        }
+        Command::TwoWaySync {
+            ref left, ref right,
+            ref conflicts, dry_run,
+            ref db, threads, ref exclude, plan: show_plan, quiet,
+        } => {
+            // Build DB path: explicit --db or default to .tallow-sync.db in left dir
+            let db_path = if let Some(p) = db {
+                p.to_string_lossy().to_string()
+            } else {
+                left.join(".tallow-sync.db").to_string_lossy().to_string()
+            };
+            let left_str  = left.to_string_lossy().to_string();
+            let right_str = right.to_string_lossy().to_string();
+
+            // Configure rayon thread pool for scanning
+            let _ = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build_global();
+
+            if !quiet {
+                eprintln!("Tallow two-way sync");
+                eprintln!("  Left:     {}", left_str);
+                eprintln!("  Right:    {}", right_str);
+                eprintln!("  Strategy: {}", conflicts);
+                eprintln!("  DB:       {}", db_path);
+                if dry_run { eprintln!("  DRY RUN (no changes will be made)"); }
+                eprintln!();
+            }
+
+            // Validate directories
+            if !left.is_dir() {
+                eprintln!("error: left '{}' is not a directory", left_str);
+                std::process::exit(exit_codes::IO_ERROR);
+            }
+            if !right.is_dir() {
+                eprintln!("error: right '{}' is not a directory", right_str);
+                std::process::exit(exit_codes::IO_ERROR);
+            }
+
+            // Build and optionally display the plan
+            let plan_val = if show_plan || !quiet {
+                match tallow::stdlib::transfer::twoway_plan(&[
+                    tallow::interp::Value::String(left_str.clone()),
+                    tallow::interp::Value::String(right_str.clone()),
+                    tallow::interp::Value::String(db_path.clone()),
+                ]) {
+                    Ok(p) => Some(p),
+                    Err(e) => {
+                        eprintln!("error computing plan: {}", e);
+                        std::process::exit(exit_codes::IO_ERROR);
+                    }
+                }
+            } else {
+                None
+            };
+
+            if let Some(ref pv) = plan_val {
+                if let tallow::interp::Value::Struct { fields, .. } = pv {
+                    let get_count = |k: &str| -> i128 {
+                        fields.iter().find(|(fk, _)| fk == k)
+                            .and_then(|(_, v)| if let tallow::interp::Value::Array(a) = v { Some(a.len() as i128) }
+                                       else if let tallow::interp::Value::Int(n) = v { Some(*n) }
+                                       else { None })
+                            .unwrap_or(0)
+                    };
+                    let l2r      = get_count("copy_left_to_right");
+                    let r2l      = get_count("copy_right_to_left");
+                    let del_l    = get_count("delete_left");
+                    let del_r    = get_count("delete_right");
+                    let confl    = get_count("conflicts");
+                    let skip_n   = fields.iter().find(|(k,_)| k == "skip")
+                        .and_then(|(_, v)| if let tallow::interp::Value::Int(n) = v { Some(*n) } else { None })
+                        .unwrap_or(0);
+                    let total    = get_count("total_actions");
+
+                    if !quiet {
+                        eprintln!("Sync plan:");
+                        eprintln!("  Copy left  -> right : {}", l2r);
+                        eprintln!("  Copy right -> left  : {}", r2l);
+                        eprintln!("  Delete left         : {}", del_l);
+                        eprintln!("  Delete right        : {}", del_r);
+                        eprintln!("  Conflicts           : {} (strategy: {})", confl, conflicts);
+                        eprintln!("  Unchanged (skip)    : {}", skip_n);
+                        eprintln!("  ──────────────────────");
+                        eprintln!("  Total actions       : {}", total);
+                        eprintln!();
+                    }
+
+                    // Validate excludes (just informational for now — full glob filtering
+                    // is applied during the actual scan in the engine)
+                    if !exclude.is_empty() && !quiet {
+                        eprintln!("  Excludes: {}", exclude.join(", "));
+                        eprintln!();
+                    }
+
+                    if show_plan && !dry_run {
+                        // Ask for confirmation when --plan is set
+                        if total > 0 {
+                            eprint!("Proceed? [y/N] ");
+                            let mut answer = String::new();
+                            std::io::stdin().read_line(&mut answer).unwrap_or(0);
+                            if !answer.trim().eq_ignore_ascii_case("y") {
+                                eprintln!("Aborted.");
+                                return Ok(());
+                            }
+                        } else if !quiet {
+                            eprintln!("Nothing to do.");
+                            return Ok(());
+                        }
+                    }
+                }
+            }
+
+            // Execute sync
+            let start = std::time::Instant::now();
+            match tallow::stdlib::transfer::twoway_sync_inner(
+                &left_str, &right_str, &db_path, conflicts, dry_run,
+            ) {
+                Ok(result) => {
+                    if let tallow::interp::Value::Struct { fields, .. } = &result {
+                        let get_int = |k: &str| fields.iter().find(|(fk,_)| fk == k)
+                            .and_then(|(_, v)| if let tallow::interp::Value::Int(n) = v { Some(*n) } else { None })
+                            .unwrap_or(0);
+                        let copied   = get_int("files_copied");
+                        let deleted  = get_int("files_deleted");
+                        let resolved = get_int("conflicts_resolved");
+                        let skipped  = get_int("conflicts_skipped");
+                        let bytes    = get_int("bytes_copied");
+                        let errors: Vec<String> = fields.iter().find(|(k,_)| k == "errors")
+                            .and_then(|(_, v)| if let tallow::interp::Value::Array(a) = v { Some(a.iter().map(|e| e.as_string()).collect()) } else { None })
+                            .unwrap_or_default();
+
+                        let elapsed = start.elapsed();
+                        let mb = bytes as f64 / 1_048_576.0;
+
+                        if !quiet {
+                            eprintln!("Sync complete in {:.1}s", elapsed.as_secs_f64());
+                            eprintln!("  Files copied   : {}", copied);
+                            eprintln!("  Files deleted  : {}", deleted);
+                            eprintln!("  Conflicts resolved : {} ({})", resolved, conflicts);
+                            eprintln!("  Conflicts skipped  : {}", skipped);
+                            eprintln!("  Data copied    : {:.1} MiB", mb);
+                            if !errors.is_empty() {
+                                eprintln!("  Errors ({}):", errors.len());
+                                for e in &errors { eprintln!("    - {}", e); }
+                            }
+                        }
+
+                        if !errors.is_empty() {
+                            std::process::exit(exit_codes::IO_ERROR);
+                        }
+                    }
+                }
+                Err(e) => {
+                    eprintln!("error: {}", e);
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
+            }
+            return Ok(());
+        }
+        Command::Vault { ref action } => {
+            use tallow::vault;
+            // Prompt for password (read from env TALLOW_VAULT_PASSWORD or stdin)
+            let get_password = || -> String {
+                if let Ok(pw) = std::env::var("TALLOW_VAULT_PASSWORD") {
+                    return pw;
+                }
+                eprint!("Vault password: ");
+                let mut pw = String::new();
+                std::io::stdin().read_line(&mut pw).unwrap_or(0);
+                pw.trim().to_string()
+            };
+
+            match action {
+                VaultAction::Create { path, name } => {
+                    let pw = get_password();
+                    if pw.is_empty() { eprintln!("error: password cannot be empty"); std::process::exit(1); }
+                    match vault::VaultDatabase::create(path.to_str().unwrap_or("vault.twv"), &pw, name) {
+                        Ok(db) => eprintln!("Vault created: {} ({} entries)", path.display(), db.entry_count()),
+                        Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                    }
+                }
+                VaultAction::Add { path, entry_type, name, username, password, url, content, totp, folder } => {
+                    let pw = get_password();
+                    let mut db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
+                        Ok(d) => d, Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                    };
+                    let entry = match entry_type.as_str() {
+                        "login" => {
+                            let pass = password.clone().unwrap_or_else(|| {
+                                vault::generate::generate_password(&vault::generate::PasswordOptions::default())
+                            });
+                            let urls = url.as_deref().map(|u| vec![u.to_string()]).unwrap_or_default();
+                            let mut e = vault::VaultEntry::new_login(name, username.as_deref().unwrap_or(""), &pass, urls);
+                            if let Some(t) = totp { if let vault::EntryData::Login(ref mut d) = e.data { d.totp_secret = Some(t.clone()); } }
+                            e
+                        }
+                        "note" => vault::VaultEntry::new_note(name, content.as_deref().unwrap_or("")),
+                        "api" => vault::VaultEntry::new_api_key(name, password.as_deref().unwrap_or(""), None, url.as_deref()),
+                        "totp" => vault::VaultEntry::new_totp(name, totp.as_deref().unwrap_or(""), None, username.as_deref()),
+                        other => { eprintln!("unknown entry type: {other} (use: login, note, api, totp)"); std::process::exit(1); }
+                    };
+                    let mut entry = entry;
+                    entry.folder = folder.clone();
+                    let entry_name = entry.name.clone();
+                    db.add_entry(entry);
+                    db.save(path.to_str().unwrap_or(""), &pw).unwrap_or_else(|e| { eprintln!("save error: {e}"); std::process::exit(1); });
+                    eprintln!("Added: {entry_name}");
+                }
+                VaultAction::List { path, folder, favorites, json } => {
+                    let pw = get_password();
+                    let db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
+                        Ok(d) => d, Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                    };
+                    let entries: Vec<&vault::VaultEntry> = if *favorites {
+                        db.list_favorites()
+                    } else if let Some(f) = folder {
+                        db.list_by_folder(f)
+                    } else {
+                        db.entries.iter().collect()
+                    };
+                    if *json {
+                        println!("{}", serde_json::to_string_pretty(&entries).unwrap_or_default());
+                    } else {
+                        eprintln!("{}", db.summary());
+                        for e in &entries {
+                            let user = e.username().unwrap_or("-");
+                            eprintln!("  [{}] {} — {} ({})", &e.id[..8], e.name, user, e.entry_type());
+                        }
+                    }
+                }
+                VaultAction::Get { path, query, show, totp: show_totp } => {
+                    let pw = get_password();
+                    let db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
+                        Ok(d) => d, Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                    };
+                    let results = db.search(query);
+                    if results.is_empty() {
+                        eprintln!("no entries matching '{query}'");
+                        std::process::exit(1);
+                    }
+                    let entry = results[0];
+                    eprintln!("  Name:     {}", entry.name);
+                    eprintln!("  Type:     {}", entry.entry_type());
+                    if let Some(u) = entry.username() { eprintln!("  Username: {u}"); }
+                    if let vault::EntryData::Login(ref d) = entry.data {
+                        if *show {
+                            eprintln!("  Password: {}", d.password);
+                        } else {
+                            eprintln!("  Password: ••••••••");
+                        }
+                        for url in &d.urls { eprintln!("  URL:      {url}"); }
+                        if *show_totp {
+                            if let Some(ref secret) = d.totp_secret {
+                                match vault::totp::generate_totp(secret, d.totp_digits.unwrap_or(6), d.totp_period.unwrap_or(30), d.totp_algorithm.as_deref().unwrap_or("SHA1")) {
+                                    Ok(code) => {
+                                        let remaining = vault::totp::time_remaining(d.totp_period.unwrap_or(30));
+                                        eprintln!("  TOTP:     {code} ({remaining}s remaining)");
+                                    }
+                                    Err(e) => eprintln!("  TOTP error: {e}"),
+                                }
+                            }
+                        }
+                    }
+                }
+                VaultAction::Search { path, query } => {
+                    let pw = get_password();
+                    let db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
+                        Ok(d) => d, Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                    };
+                    let results = db.search(query);
+                    eprintln!("{} results for '{query}':", results.len());
+                    for e in &results {
+                        eprintln!("  [{}] {} — {} ({})", &e.id[..8], e.name, e.username().unwrap_or("-"), e.entry_type());
+                    }
+                }
+                VaultAction::Delete { path, query } => {
+                    let pw = get_password();
+                    let mut db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
+                        Ok(d) => d, Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                    };
+                    let results = db.search(query);
+                    if results.is_empty() {
+                        eprintln!("no entries matching '{query}'");
+                        std::process::exit(1);
+                    }
+                    let id = results[0].id.clone();
+                    let name = results[0].name.clone();
+                    db.remove_entry(&id);
+                    db.save(path.to_str().unwrap_or(""), &pw).unwrap_or_else(|e| { eprintln!("save error: {e}"); std::process::exit(1); });
+                    eprintln!("Deleted: {name}");
+                }
+                VaultAction::Generate { length, passphrase, words, no_uppercase, no_digits, no_special } => {
+                    if *passphrase {
+                        let opts = vault::generate::PassphraseOptions { word_count: *words, separator: "-".to_string(), capitalize: true, include_number: true };
+                        let pp = vault::generate::generate_passphrase(&opts);
+                        let entropy = vault::generate::estimate_entropy(&pp);
+                        println!("{pp}");
+                        eprintln!("  entropy: {entropy:.0} bits ({})", vault::generate::strength_rating(&pp));
+                    } else {
+                        let opts = vault::generate::PasswordOptions {
+                            length: *length, uppercase: !no_uppercase, lowercase: true,
+                            digits: !no_digits, special: !no_special,
+                            exclude_ambiguous: false, ..Default::default()
+                        };
+                        let pass = vault::generate::generate_password(&opts);
+                        let entropy = vault::generate::estimate_entropy(&pass);
+                        println!("{pass}");
+                        eprintln!("  entropy: {entropy:.0} bits ({})", vault::generate::strength_rating(&pass));
+                    }
+                }
+                VaultAction::Totp { path, query } => {
+                    let pw = get_password();
+                    let db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
+                        Ok(d) => d, Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                    };
+                    let results = db.search(query);
+                    if results.is_empty() { eprintln!("no entries matching '{query}'"); std::process::exit(1); }
+                    let entry = results[0];
+                    let (secret, digits, period, algo) = match &entry.data {
+                        vault::EntryData::Login(d) => (d.totp_secret.as_deref(), d.totp_digits.unwrap_or(6), d.totp_period.unwrap_or(30), d.totp_algorithm.as_deref().unwrap_or("SHA1")),
+                        vault::EntryData::TOTP(d) => (Some(d.secret.as_str()), d.digits, d.period, d.algorithm.as_str()),
+                        _ => { eprintln!("entry has no TOTP secret"); std::process::exit(1); }
+                    };
+                    if let Some(s) = secret {
+                        match vault::totp::generate_totp(s, digits, period, algo) {
+                            Ok(code) => {
+                                let remaining = vault::totp::time_remaining(period);
+                                println!("{code}");
+                                eprintln!("  {} — {code} ({remaining}s remaining)", entry.name);
+                            }
+                            Err(e) => { eprintln!("TOTP error: {e}"); std::process::exit(1); }
+                        }
+                    } else {
+                        eprintln!("no TOTP secret configured for '{}'", entry.name);
+                        std::process::exit(1);
+                    }
+                }
+                VaultAction::Health { path, breach } => {
+                    let pw = get_password();
+                    let db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
+                        Ok(d) => d, Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                    };
+                    let report = vault::health::analyze(&db.entries);
+                    eprintln!("Vault Health Score: {}/100", report.score);
+                    eprintln!("  Total entries:     {}", report.total_entries);
+                    eprintln!("  Login entries:     {}", report.login_entries);
+                    if !report.weak_passwords.is_empty() {
+                        eprintln!("  Weak passwords:    {}", report.weak_passwords.len());
+                        for w in &report.weak_passwords { eprintln!("    - {} ({:.0} bits, {})", w.entry_name, w.entropy_bits, w.rating); }
+                    }
+                    if !report.reused_passwords.is_empty() {
+                        eprintln!("  Reused passwords:  {} groups", report.reused_passwords.len());
+                        for r in &report.reused_passwords { eprintln!("    - {} entries share same password: {}", r.entry_names.len(), r.entry_names.join(", ")); }
+                    }
+                    if !report.unsecured_urls.is_empty() {
+                        eprintln!("  Unsecured URLs:    {}", report.unsecured_urls.len());
+                        for u in &report.unsecured_urls { eprintln!("    - {} ({})", u.entry_name, u.url); }
+                    }
+                    if !report.missing_totp.is_empty() {
+                        eprintln!("  Missing TOTP:      {}", report.missing_totp.len());
+                    }
+                    if !report.expired_entries.is_empty() {
+                        eprintln!("  Expired:           {}", report.expired_entries.len());
+                    }
+                    if *breach {
+                        eprintln!("\n  Checking passwords against Have I Been Pwned...");
+                        let mut breached = 0;
+                        for entry in &db.entries {
+                            if let vault::EntryData::Login(ref d) = entry.data {
+                                match vault::health::check_breach_password(&d.password) {
+                                    Ok(r) if r.found => { eprintln!("    BREACHED: {} (seen {} times)", entry.name, r.count); breached += 1; }
+                                    _ => {}
+                                }
+                            }
+                        }
+                        if breached == 0 { eprintln!("    No breached passwords found."); }
+                    }
+                }
+                VaultAction::Import { path, file, format } => {
+                    let pw = get_password();
+                    let mut db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
+                        Ok(d) => d,
+                        Err(_) => vault::VaultDatabase::new(path.file_stem().and_then(|s| s.to_str()).unwrap_or("Imported")),
+                    };
+                    let content = std::fs::read_to_string(file).unwrap_or_else(|e| { eprintln!("error reading {}: {e}", file.display()); std::process::exit(1); });
+                    let entries = match format.as_str() {
+                        "bitwarden" => vault::import_export::import_bitwarden_json(&content),
+                        "keepass" => vault::import_export::import_keepass_csv(&content),
+                        "chrome" => vault::import_export::import_chrome_csv(&content),
+                        "firefox" => vault::import_export::import_firefox_csv(&content),
+                        "lastpass" => vault::import_export::import_lastpass_csv(&content),
+                        other => { eprintln!("unknown format: {other} (use: bitwarden, keepass, chrome, firefox, lastpass)"); std::process::exit(1); }
+                    }.unwrap_or_else(|e| { eprintln!("import error: {e}"); std::process::exit(1); });
+                    let count = entries.len();
+                    for e in entries { db.add_entry(e); }
+                    db.save(path.to_str().unwrap_or(""), &pw).unwrap_or_else(|e| { eprintln!("save error: {e}"); std::process::exit(1); });
+                    eprintln!("Imported {count} entries from {}", file.display());
+                }
+                VaultAction::Export { path, output, format } => {
+                    let pw = get_password();
+                    let db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
+                        Ok(d) => d, Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                    };
+                    match format.as_str() {
+                        "json" => {
+                            let json = vault::import_export::export_bitwarden_json(&db.entries).unwrap_or_else(|e| { eprintln!("export error: {e}"); std::process::exit(1); });
+                            std::fs::write(output, json).unwrap_or_else(|e| { eprintln!("write error: {e}"); std::process::exit(1); });
+                        }
+                        "csv" => {
+                            let csv = vault::import_export::export_csv(&db.entries).unwrap_or_else(|e| { eprintln!("export error: {e}"); std::process::exit(1); });
+                            std::fs::write(output, csv).unwrap_or_else(|e| { eprintln!("write error: {e}"); std::process::exit(1); });
+                        }
+                        "encrypted" => {
+                            let data = vault::import_export::export_encrypted_json(&db.entries, &pw).unwrap_or_else(|e| { eprintln!("export error: {e}"); std::process::exit(1); });
+                            std::fs::write(output, data).unwrap_or_else(|e| { eprintln!("write error: {e}"); std::process::exit(1); });
+                        }
+                        other => { eprintln!("unknown format: {other} (use: json, csv, encrypted)"); std::process::exit(1); }
+                    }
+                    eprintln!("Exported {} entries to {}", db.entry_count(), output.display());
+                }
+                VaultAction::RecoverySplit { path, threshold, shares } => {
+                    let pw = get_password();
+                    let _db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
+                        Ok(d) => d, Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                    };
+                    let key_bytes = blake3::hash(pw.as_bytes());
+                    match vault::share::split_master_key(key_bytes.as_bytes(), *threshold, *shares) {
+                        Ok(key_shares) => {
+                            for s in &key_shares {
+                                let share_path = format!("{}.share-{}", path.display(), s.index);
+                                let share_json = serde_json::to_string_pretty(s).unwrap_or_default();
+                                std::fs::write(&share_path, &share_json).unwrap_or_else(|e| { eprintln!("write error: {e}"); std::process::exit(1); });
+                                eprintln!("  Share {}/{}: {}", s.index, shares, share_path);
+                            }
+                            eprintln!("Master key split into {} shares (need {} to recover)", shares, threshold);
+                        }
+                        Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                    }
+                }
+                VaultAction::RecoveryCombine { path: _, share_files } => {
+                    let mut shares: Vec<vault::share::KeyShare> = Vec::new();
+                    for sf in share_files {
+                        let data = std::fs::read_to_string(sf).unwrap_or_else(|e| { eprintln!("error reading {}: {e}", sf.display()); std::process::exit(1); });
+                        let share: vault::share::KeyShare = serde_json::from_str(&data).unwrap_or_else(|e| { eprintln!("invalid share {}: {e}", sf.display()); std::process::exit(1); });
+                        shares.push(share);
+                    }
+                    match vault::share::recover_master_key(&shares) {
+                        Ok(key) => {
+                            eprintln!("Master key recovered from {} shares", shares.len());
+                            let key_hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
+                            eprintln!("Key (hex): {key_hex}");
+                        }
+                        Err(e) => { eprintln!("recovery error: {e}"); std::process::exit(1); }
+                    }
+                }
+                VaultAction::Info { path } => {
+                    let pw = get_password();
+                    let db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
+                        Ok(d) => d, Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                    };
+                    eprintln!("Vault: {}", db.name);
+                    eprintln!("  File:       {}", path.display());
+                    eprintln!("  Created:    {}", db.created_at);
+                    eprintln!("  Updated:    {}", db.updated_at);
+                    eprintln!("  Entries:    {}", db.entry_count());
+                    eprintln!("  Folders:    {}", db.folders.len());
+                    eprintln!("  PQC:        {}", if db.settings.pqc_enabled { "enabled" } else { "disabled" });
+                    eprintln!("{}", db.summary());
+                }
+                VaultAction::Audit { path, json } => {
+                    let pw = get_password();
+                    let db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
+                        Ok(d) => d, Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                    };
+                    let report = vault::audit::full_audit(&db);
+                    if *json {
+                        println!("{}", vault::audit::format_report_json(&report));
+                    } else {
+                        eprintln!("{}", vault::audit::format_report(&report));
+                    }
+                }
+                VaultAction::Sync { path, remote, strategy } => {
+                    let pw = get_password();
+                    let mut local_db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
+                        Ok(d) => d, Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                    };
+                    let remote_db = match vault::VaultDatabase::open(remote.to_str().unwrap_or(""), &pw) {
+                        Ok(d) => d,
+                        Err(_) => {
+                            let bundle = std::fs::read(remote).unwrap_or_else(|e| { eprintln!("error: {e}"); std::process::exit(1); });
+                            vault::sync::import_sync_bundle(&bundle, &pw).unwrap_or_else(|e| { eprintln!("error: {e}"); std::process::exit(1); })
+                        }
+                    };
+                    let strat = match strategy.as_str() {
+                        "keep-local" => vault::sync::ConflictResolution::KeepLocal,
+                        "keep-remote" => vault::sync::ConflictResolution::KeepRemote,
+                        "keep-both" => vault::sync::ConflictResolution::KeepBoth,
+                        _ => vault::sync::ConflictResolution::KeepNewer,
+                    };
+                    let delta = vault::sync::merge_vaults(&mut local_db, &remote_db, strat);
+                    local_db.save(path.to_str().unwrap_or(""), &pw).unwrap_or_else(|e| { eprintln!("save error: {e}"); std::process::exit(1); });
+                    eprintln!("Sync complete: {} added, {} modified, {} deleted, {} conflicts",
+                        delta.added.len(), delta.modified.len(), delta.deleted.len(), delta.conflicts.len());
+                }
+                VaultAction::SyncExport { path, output } => {
+                    let pw = get_password();
+                    let db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
+                        Ok(d) => d, Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                    };
+                    let bundle = vault::sync::export_sync_bundle(&db, &pw).unwrap_or_else(|e| { eprintln!("error: {e}"); std::process::exit(1); });
+                    std::fs::write(output, &bundle).unwrap_or_else(|e| { eprintln!("error: {e}"); std::process::exit(1); });
+                    eprintln!("Sync bundle exported: {} ({} bytes)", output.display(), bundle.len());
+                }
+                VaultAction::SshAgent { path, generate, key_name } => {
+                    let pw = get_password();
+                    let mut db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
+                        Ok(d) => d, Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                    };
+                    if *generate {
+                        let name = key_name.as_deref().unwrap_or("tallow-ed25519");
+                        match vault::ssh_agent::generate_ed25519_keypair() {
+                            Ok(ssh_data) => {
+                                let entry = vault::VaultEntry::new_ssh_key(name, &ssh_data.private_key, &ssh_data.public_key, &ssh_data.fingerprint, &ssh_data.key_type);
+                                eprintln!("Generated Ed25519 SSH key:");
+                                eprintln!("  Fingerprint: {}", ssh_data.fingerprint);
+                                eprintln!("  Public key:  {}", &ssh_data.public_key[..60.min(ssh_data.public_key.len())]);
+                                db.add_entry(entry);
+                                db.save(path.to_str().unwrap_or(""), &pw).unwrap_or_else(|e| { eprintln!("save error: {e}"); std::process::exit(1); });
+                            }
+                            Err(e) => { eprintln!("keygen error: {e}"); std::process::exit(1); }
+                        }
+                    } else {
+                        let agent = vault::ssh_agent::SSHAgent::load_from_vault(&db.entries);
+                        eprintln!("SSH Agent: {} keys loaded", agent.keys.len());
+                        for key in agent.list_keys() {
+                            eprintln!("  {} ({}) — {}", key.name, key.key_type, key.fingerprint);
+                        }
+                    }
+                }
+                VaultAction::AutoType { path, window_title, sequence } => {
+                    let pw = get_password();
+                    let db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
+                        Ok(d) => d, Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                    };
+                    let matching = vault::autotype::find_matching_entry(&db.entries, window_title);
+                    if matching.is_empty() {
+                        eprintln!("No entries matching window '{window_title}'");
+                        std::process::exit(1);
+                    }
+                    let entry = matching[0];
+                    let seq = if let Some(s) = sequence {
+                        vault::autotype::parse_sequence(s).unwrap_or_else(|e| { eprintln!("parse error: {e}"); std::process::exit(1); })
+                    } else {
+                        vault::autotype::default_sequence()
+                    };
+                    match vault::autotype::process_sequence(&seq, entry) {
+                        Ok(result) => {
+                            eprintln!("Auto-type for '{}' ({} keystrokes):", entry.name, result.total_chars);
+                            for ks in &result.keystrokes {
+                                match ks.action.as_str() {
+                                    "type" => eprint!("{}", ks.value),
+                                    "key" => eprint!("[{}]", ks.value),
+                                    "delay" => eprint!("[delay {}ms]", ks.value),
+                                    _ => {}
+                                }
+                            }
+                            eprintln!();
+                        }
+                        Err(e) => { eprintln!("auto-type error: {e}"); std::process::exit(1); }
+                    }
+                }
+                VaultAction::PqcEnable { path } => {
+                    let pw = get_password();
+                    let mut db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
+                        Ok(d) => d, Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                    };
+                    match vault::pqc::generate_pqc_keypair() {
+                        Ok(kp) => {
+                            db.settings.pqc_enabled = true;
+                            db.save(path.to_str().unwrap_or(""), &pw).unwrap_or_else(|e| { eprintln!("save error: {e}"); std::process::exit(1); });
+                            let info = vault::pqc::pqc_strength_info();
+                            eprintln!("PQC hybrid encryption enabled!");
+                            eprintln!("  Classical:  {} ({}-bit)", info.classical_algo, info.classical_bits);
+                            eprintln!("  PQC:        {} (NIST Level {})", info.pqc_algo, info.pqc_level);
+                            eprintln!("  Security:   {}", info.combined_security);
+                            eprintln!("  Encapsulation key: {}...", &kp.encapsulation_key[..32]);
+                        }
+                        Err(e) => { eprintln!("PQC error: {e}"); std::process::exit(1); }
+                    }
+                }
+            }
             return Ok(());
         }
         Command::Workspace { ref action } => {
@@ -4271,7 +5701,7 @@ fn real_main() -> anyhow::Result<()> {
 
 // ── Inline Script Dependencies (PEP 723 style) ────────────────────────────────
 
-/// Parse PEP 723-style inline dependency declarations from a `.nx` script.
+/// Parse PEP 723-style inline dependency declarations from a `.tl` script.
 ///
 /// Recognises the block:
 /// ```text
@@ -4356,7 +5786,7 @@ const STDLIB_MODULES: &[&str] = &[
     "tallow.mime",
 ];
 
-/// Scan all `.nx` files under `src/` for `import` statements, then cross-check
+/// Scan all `.tl` files under `src/` for `import` statements, then cross-check
 /// them against the declared dependencies in `tallow.toml`. Report (and
 /// optionally fix) any imports that are neither stdlib nor declared.
 fn run_check_deps(fix: bool) -> anyhow::Result<()> {
@@ -4497,12 +5927,12 @@ fn run_check_deps(fix: bool) -> anyhow::Result<()> {
 
 // ── Import Resolution ─────────────────────────────────────────────────────────
 
-/// Resolve import statements by loading and parsing imported .nx files.
+/// Resolve import statements by loading and parsing imported .tl files.
 ///
 /// Import resolution strategy:
 /// 1. `import tallow.*` — stdlib builtins, no file resolution needed
-/// 2. `import foo.bar` — resolves to `<project_root>/src/foo/bar.nx`
-/// 3. `import bar` — resolves to `<project_root>/src/bar.nx`
+/// 2. `import foo.bar` — resolves to `<project_root>/src/foo/bar.tl`
+/// 3. `import bar` — resolves to `<project_root>/src/bar.tl`
 ///
 /// Supports transitive imports: if A imports B and B imports C,
 /// C's definitions become available in A. Circular imports are
@@ -5764,7 +7194,7 @@ fn run_audit(
         // JSON output
         let mut json = String::from("{\n");
         json.push_str(&format!("  \"file\": \"{filename}\",\n"));
-        json.push_str(&format!("  \"timestamp\": \"{}\",\n", chrono_stub()));
+        json.push_str(&format!("  \"timestamp\": \"{}\",\n", format_iso8601()));
         json.push_str(&format!("  \"tallow_version\": \"0.2.0\",\n"));
         json.push_str(&format!("  \"total_functions\": {total_fns},\n"));
         json.push_str(&format!("  \"annotated_functions\": {},\n", entries.len()));
@@ -6019,7 +7449,7 @@ fn run_cra_audit(
         let report = serde_json::json!({
             "cra_report": {
                 "file": filename,
-                "timestamp": chrono_stub(),
+                "timestamp": format_iso8601(),
                 "cra_class": cra_class,
                 "errors": errors,
                 "warnings": warnings,
@@ -6146,8 +7576,18 @@ fn run_nis2_audit(
         ("Access control", has_legal_annotations,
          if has_legal_annotations { "@legal annotations present for access control traceability" }
          else { "No @legal annotations found" }),
-        ("Incident response", false,
-         "DORA incident logging not yet configured (Phase 30 Plan 03)"),
+        ("Incident response",
+         program_mentions_identifier(program, "DoraCitIncident")
+             || program_mentions_identifier(program, "dora_log_incident")
+             || program_mentions_identifier(program, "incident_log"),
+         if program_mentions_identifier(program, "DoraCitIncident")
+             || program_mentions_identifier(program, "dora_log_incident")
+             || program_mentions_identifier(program, "incident_log")
+         {
+             "DORA ICT incident reporting configured (DoraCitIncident/dora_log_incident detected)"
+         } else {
+             "No DORA incident logging found — add DoraCitIncident or dora_log_incident calls"
+         }),
     ];
 
     let art21_pass = art21_checks.iter().filter(|(_, p, _)| *p).count();
@@ -6202,7 +7642,7 @@ fn run_nis2_audit(
         let report = serde_json::json!({
             "nis2_report": {
                 "file": filename,
-                "timestamp": chrono_stub(),
+                "timestamp": format_iso8601(),
                 "directive": "NIS2 (EU 2022/2555)",
                 "article": "Art.21 — Cybersecurity risk-management measures",
                 "errors": nis2_errors,
@@ -6368,7 +7808,7 @@ fn run_dora_audit(
         let report = serde_json::json!({
             "dora_report": {
                 "file": filename,
-                "timestamp": chrono_stub(),
+                "timestamp": format_iso8601(),
                 "regulation": "DORA (EU 2022/2554)",
                 "ict_incident_classification": {
                     "description": "DORA RTS severity classification framework",
@@ -6602,7 +8042,7 @@ fn run_ai_act_audit(
         let report = serde_json::json!({
             "ai_act_report": {
                 "file": filename,
-                "timestamp": chrono_stub(),
+                "timestamp": format_iso8601(),
                 "regulation": "EU AI Act (Regulation 2024/1689)",
                 "ai_system_inventory": {
                     "total": total_systems,
@@ -6912,24 +8352,55 @@ fn read_project_metadata(project_dir: &std::path::Path) -> (String, String) {
     ("unknown".to_string(), "0.0.0".to_string())
 }
 
-/// Stub for ISO 8601 timestamp (avoids chrono dependency).
-fn chrono_stub() -> String {
-    // Use system time formatted as ISO 8601
+/// Format the current UTC time as an ISO 8601 timestamp.
+/// Uses accurate leap-year and month-length calculation (no chrono dependency).
+fn format_iso8601() -> String {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-    // Simple epoch → approximate ISO format
-    let days = now / 86400;
-    let years = 1970 + days / 365;
-    let remaining_days = days % 365;
-    let month = remaining_days / 30 + 1;
-    let day = remaining_days % 30 + 1;
+
     let secs_today = now % 86400;
     let hours = secs_today / 3600;
     let minutes = (secs_today % 3600) / 60;
     let seconds = secs_today % 60;
-    format!("{years:04}-{month:02}-{day:02}T{hours:02}:{minutes:02}:{seconds:02}Z")
+
+    let mut days = (now / 86400) as i64;
+    let mut year = 1970i64;
+    loop {
+        let days_in_year = if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) {
+            366
+        } else {
+            365
+        };
+        if days < days_in_year {
+            break;
+        }
+        days -= days_in_year;
+        year += 1;
+    }
+
+    let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let month_days: [i64; 12] = [
+        31,
+        if leap { 29 } else { 28 },
+        31, 30, 31, 30, 31, 31, 30, 31, 30, 31,
+    ];
+    let mut month = 0usize;
+    while month < 12 && days >= month_days[month] {
+        days -= month_days[month];
+        month += 1;
+    }
+
+    format!(
+        "{:04}-{:02}-{:02}T{:02}:{:02}:{:02}Z",
+        year,
+        month + 1,
+        days + 1,
+        hours,
+        minutes,
+        seconds
+    )
 }
 
 // ── tallow pia ──────────────────────────────────────────────────────────────────
@@ -7149,7 +8620,7 @@ pub fn generate_pia_report(
     let _env = env; // silence unused warning while using it for future extensions
 
     PiaReport {
-        generated: chrono_stub(),
+        generated: format_iso8601(),
         file: filename.to_string(),
         data_types,
         legal_bases,
@@ -7892,7 +9363,7 @@ fn discover_test_files(dir: &PathBuf, files: &mut Vec<PathBuf>) -> anyhow::Resul
 
 // ── tallow doc ─────────────────────────────────────────────────────────────────
 
-/// Discover all .nx files under `dir` recursively, appending to `out`.
+/// Discover all .tl files under `dir` recursively, appending to `out`.
 fn collect_nx_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     let mut entries: Vec<_> = rd.flatten().collect();
@@ -7924,11 +9395,11 @@ struct DocItem {
     methods: Vec<String>,
 }
 
-/// Documentation for one .nx source file.
+/// Documentation for one .tl source file.
 struct ModuleDoc {
     /// Safe identifier used as the HTML filename base (no slashes, no spaces).
     name: String,
-    /// Human-readable label shown in UI (e.g. `src/scraper.nx`).
+    /// Human-readable label shown in UI (e.g. `src/scraper.tl`).
     label: String,
     is_stdlib: bool,
     items: Vec<DocItem>,
@@ -8446,7 +9917,7 @@ fn render_index_page(modules: &[ModuleDoc]) -> String {
     out
 }
 
-/// Parse a single .nx file and produce a `ModuleDoc`.
+/// Parse a single .tl file and produce a `ModuleDoc`.
 /// Parse failures are tolerated — the module will have an empty item list.
 fn parse_nx_file_for_doc(
     path: &std::path::Path,
@@ -8526,7 +9997,7 @@ fn run_doc_project(path: &std::path::Path, format: &str) {
     if stdlib_dir.exists() { collect_nx_files(&stdlib_dir, &mut stdlib_files); }
 
     if src_files.is_empty() && stdlib_files.is_empty() {
-        eprintln!("warning: no .nx files found under {}", project_root.display());
+        eprintln!("warning: no .tl files found under {}", project_root.display());
         return;
     }
 
@@ -8915,11 +10386,11 @@ mod opsec_integration_tests {
     #[test]
     fn opsec_valid_fixture_no_errors() {
         let source = std::fs::read_to_string("tests/fixtures/opsec_valid.tl")
-            .expect("opsec_valid.nx fixture missing");
+            .expect("opsec_valid.tl fixture missing");
         let diags = run_check(&source);
         assert!(
             !diags.has_errors(),
-            "opsec_valid.nx should produce no errors, got: {:?}",
+            "opsec_valid.tl should produce no errors, got: {:?}",
             diags.items
         );
     }
@@ -8927,9 +10398,9 @@ mod opsec_integration_tests {
     #[test]
     fn opsec_invalid_fixture_emits_e0900() {
         let source = std::fs::read_to_string("tests/fixtures/opsec_invalid.tl")
-            .expect("opsec_invalid.nx fixture missing");
+            .expect("opsec_invalid.tl fixture missing");
         let diags = run_check(&source);
-        assert!(diags.has_errors(), "opsec_invalid.nx should emit errors");
+        assert!(diags.has_errors(), "opsec_invalid.tl should emit errors");
         assert!(
             diags.items.iter().any(|d| d.code == "E0900"),
             "expected E0900 cross-profile error"

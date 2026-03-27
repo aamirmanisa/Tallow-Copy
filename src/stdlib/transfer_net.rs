@@ -510,7 +510,7 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "transfer_decrypt_payload" => Some(transfer_decrypt_payload(&args)),
         "broadcast_send" => Some(broadcast_send(&args)),
         "speed_test" => Some(speed_test(&args)),
-        // Directory transfer protocol (NIXD format)
+        // Directory transfer protocol (TWD format)
         "quic_send_dir_structured" => Some(quic_send_dir_structured(&args)),
         "quic_receive_dir" => Some(quic_receive_dir(&args)),
         "pack_directory" => Some(pack_directory(&args)),
@@ -2304,12 +2304,12 @@ fn speed_test(args: &[Value]) -> StdlibResult {
 }
 
 // ══════════════════════════════════════════════════════════════════
-// Directory Transfer Protocol: NIXD archive format
+// Directory Transfer Protocol: TWD archive format
 // ══════════════════════════════════════════════════════════════════
 
 /// Walk a directory tree, collecting files and subdirectory relative paths.
 /// All paths are normalized to forward slashes.
-fn walk_nixd(
+fn walk_twd(
     base: &std::path::Path,
     current: &std::path::Path,
     files: &mut Vec<(String, Vec<u8>)>,
@@ -2330,7 +2330,7 @@ fn walk_nixd(
 
         if path.is_dir() {
             dirs.push(rel.clone());
-            walk_nixd(base, &path, files, dirs, total)?;
+            walk_twd(base, &path, files, dirs, total)?;
         } else {
             let data = std::fs::read(&path)
                 .map_err(|e| format!("read '{}': {e}", path.display()))?;
@@ -2341,17 +2341,17 @@ fn walk_nixd(
     Ok(())
 }
 
-/// Build a NIXD archive from collected dirs and files.
-/// Format: [magic: "NIXD" 4B] [version: 1B] [dir_name_len: 2B] [dir_name]
+/// Build a TWD archive from collected dirs and files.
+/// Format: [magic: "TWD1" 4B] [version: 1B] [dir_name_len: 2B] [dir_name]
 ///         [dir_count: 4B] for each dir: [path_len: 2B] [path]
 ///         [file_count: 4B] for each file: [path_len: 2B] [path] [size: 8B] [data]
-fn build_nixd_archive(
+fn build_twd_archive(
     dir_name: &str,
     dirs: &[String],
     files: &[(String, Vec<u8>)],
 ) -> Vec<u8> {
     let mut archive = Vec::new();
-    archive.extend_from_slice(b"NIXD");
+    archive.extend_from_slice(b"TWD1");
     archive.push(1); // version
     let name_bytes = dir_name.as_bytes();
     archive.extend_from_slice(&(name_bytes.len() as u16).to_le_bytes());
@@ -2378,14 +2378,14 @@ fn build_nixd_archive(
     archive
 }
 
-/// Parse a NIXD archive, creating directories and writing files under `root`.
+/// Parse a TWD archive, creating directories and writing files under `root`.
 /// Returns (dir_name, file_count, dir_count, total_bytes_written).
-fn unpack_nixd_archive(
+fn unpack_twd_archive(
     archive: &[u8],
     output_dir: &str,
 ) -> Result<(String, usize, usize, u64), String> {
-    if archive.len() < 5 || &archive[..4] != b"NIXD" {
-        return Err("invalid directory archive (not NIXD format)".to_string());
+    if archive.len() < 5 || &archive[..4] != b"TWD1" {
+        return Err("invalid directory archive (not TWD format)".to_string());
     }
     let _version = archive[4];
     let mut pos = 5;
@@ -2477,7 +2477,7 @@ fn unpack_nixd_archive(
 }
 
 /// Send a directory over QUIC preserving full folder structure.
-/// Protocol: header (total_len, compressed flag) then NIXD archive bytes.
+/// Protocol: header (total_len, compressed flag) then TWD archive bytes.
 fn quic_send_dir_structured(args: &[Value]) -> StdlibResult {
     let dir_path = get_str(args, 0).ok_or("directory path required")?;
     let dest_addr = get_str(args, 1).ok_or("destination address required")?;
@@ -2495,14 +2495,14 @@ fn quic_send_dir_structured(args: &[Value]) -> StdlibResult {
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     let mut dirs: Vec<String> = Vec::new();
     let mut total_size: u64 = 0;
-    walk_nixd(base, base, &mut files, &mut dirs, &mut total_size)?;
+    walk_twd(base, base, &mut files, &mut dirs, &mut total_size)?;
 
     let dir_name = base
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| "transfer".to_string());
 
-    let archive = build_nixd_archive(&dir_name, &dirs, &files);
+    let archive = build_twd_archive(&dir_name, &dirs, &files);
     let uncompressed_size = archive.len();
 
     // Optionally compress
@@ -2535,7 +2535,6 @@ fn quic_send_dir_structured(args: &[Value]) -> StdlibResult {
         let mut send = conn.open_uni().await.map_err(|e| format!("stream: {e}"))?;
 
         // Send: [total_len: 8] [compressed: 1] [data]
-        use tokio::io::AsyncWriteExt;
         send.write_all(&(final_data.len() as u64).to_le_bytes())
             .await
             .map_err(|e| format!("write: {e}"))?;
@@ -2615,7 +2614,6 @@ fn quic_receive_dir(args: &[Value]) -> StdlibResult {
             .map_err(|e| format!("stream: {e}"))?;
 
         // Read header: [total_len: 8] [compressed: 1]
-        use tokio::io::AsyncReadExt;
         let mut len_buf = [0u8; 8];
         recv.read_exact(&mut len_buf)
             .await
@@ -2645,8 +2643,8 @@ fn quic_receive_dir(args: &[Value]) -> StdlibResult {
             data
         };
 
-        // Parse and unpack NIXD archive
-        unpack_nixd_archive(&archive, &output_dir)
+        // Parse and unpack TWD archive
+        unpack_twd_archive(&archive, &output_dir)
     });
 
     match result {
@@ -2666,7 +2664,7 @@ fn quic_receive_dir(args: &[Value]) -> StdlibResult {
     }
 }
 
-/// Pack a directory into NIXD archive format (local, no network).
+/// Pack a directory into TWD archive format (local, no network).
 fn pack_directory(args: &[Value]) -> StdlibResult {
     let dir_path = get_str(args, 0).ok_or("directory required")?;
     let output_path = get_str(args, 1).ok_or("output path required")?;
@@ -2683,14 +2681,14 @@ fn pack_directory(args: &[Value]) -> StdlibResult {
     let mut files: Vec<(String, Vec<u8>)> = Vec::new();
     let mut dirs: Vec<String> = Vec::new();
     let mut total_size: u64 = 0;
-    walk_nixd(base, base, &mut files, &mut dirs, &mut total_size)?;
+    walk_twd(base, base, &mut files, &mut dirs, &mut total_size)?;
 
     let dir_name = base
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| "archive".into());
 
-    let archive = build_nixd_archive(&dir_name, &dirs, &files);
+    let archive = build_twd_archive(&dir_name, &dirs, &files);
 
     let final_data = if compress {
         zstd::encode_all(std::io::Cursor::new(&archive), 3)
@@ -2715,12 +2713,12 @@ fn pack_directory(args: &[Value]) -> StdlibResult {
             ),
             ("compressed".to_string(), Value::Bool(compress)),
             ("hash".to_string(), Value::String(hash)),
-            ("format".to_string(), Value::String("NIXD".into())),
+            ("format".to_string(), Value::String("TWD1".into())),
         ],
     })
 }
 
-/// Unpack a NIXD archive to a directory.
+/// Unpack a TWD archive to a directory.
 fn unpack_directory(args: &[Value]) -> StdlibResult {
     let archive_path = get_str(args, 0).ok_or("archive path required")?;
     let output_dir = get_str(args, 1).unwrap_or_else(|| ".".to_string());
@@ -2728,8 +2726,8 @@ fn unpack_directory(args: &[Value]) -> StdlibResult {
     let raw =
         std::fs::read(&archive_path).map_err(|e| format!("read: {e}"))?;
 
-    // Detect if compressed (NIXD magic = uncompressed, else try zstd decompress)
-    let archive = if raw.len() >= 4 && &raw[..4] == b"NIXD" {
+    // Detect if compressed (TWD magic = uncompressed, else try zstd decompress)
+    let archive = if raw.len() >= 4 && &raw[..4] == b"TWD1" {
         raw
     } else {
         zstd::decode_all(std::io::Cursor::new(&raw))
@@ -2737,7 +2735,7 @@ fn unpack_directory(args: &[Value]) -> StdlibResult {
     };
 
     let (dir_name, file_count, dir_count, total_bytes) =
-        unpack_nixd_archive(&archive, &output_dir)?;
+        unpack_twd_archive(&archive, &output_dir)?;
 
     let output_root = std::path::Path::new(&output_dir)
         .join(&dir_name)
@@ -2762,10 +2760,12 @@ fn unpack_directory(args: &[Value]) -> StdlibResult {
 
 // ── Helper: extract field from Value::Struct by key ──
 
+#[allow(dead_code)]
 fn get_field(fields: &[(String, Value)], key: &str) -> Option<String> {
     fields.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_string())
 }
 
+#[allow(dead_code)]
 fn get_field_bool(fields: &[(String, Value)], key: &str) -> Option<bool> {
     fields.iter().find(|(k, _)| k == key).and_then(|(_, v)| {
         if let Value::Bool(b) = v { Some(*b) } else { None }
@@ -2995,7 +2995,7 @@ fn share_by_link(args: &[Value]) -> StdlibResult {
     })
 }
 
-/// Share a directory via browser link (packs as NIXD, serves via HTTP).
+/// Share a directory via browser link (packs as TWD, serves via HTTP).
 fn share_dir_by_link(args: &[Value]) -> StdlibResult {
     let dir_path = get_str(args, 0).ok_or("directory required")?;
     let port = match args.get(1) {
@@ -3003,9 +3003,9 @@ fn share_dir_by_link(args: &[Value]) -> StdlibResult {
         _ => 0,
     };
 
-    // Pack to temp NIXD archive
+    // Pack to temp TWD archive
     let tmp_archive = std::env::temp_dir().join(format!(
-        "tallow-share-{}.nixd",
+        "tallow-share-{}.twd",
         rand::random::<u32>()
     ));
     let _pack_result = pack_directory(&[
@@ -4881,13 +4881,13 @@ mod tests {
     }
 
     // ══════════════════════════════════════════════════════════════════
-    // NIXD Directory Transfer Tests
+    // TWD Directory Transfer Tests
     // ══════════════════════════════════════════════════════════════════
 
     #[test]
-    fn test_nixd_format_magic_bytes() {
-        let archive = build_nixd_archive("test", &[], &[]);
-        assert_eq!(&archive[..4], b"NIXD");
+    fn test_twd_format_magic_bytes() {
+        let archive = build_twd_archive("test", &[], &[]);
+        assert_eq!(&archive[..4], b"TWD1");
         assert_eq!(archive[4], 1); // version
     }
 
@@ -4899,7 +4899,7 @@ mod tests {
         std::fs::write(src.join("hello.txt"), b"hello world").unwrap();
         std::fs::write(src.join("sub/nested.txt"), b"nested content").unwrap();
 
-        let archive_path = tmp.path().join("out.nixd");
+        let archive_path = tmp.path().join("out.twd");
         let result = pack_directory(&[
             Value::String(src.to_string_lossy().to_string()),
             Value::String(archive_path.to_string_lossy().to_string()),
@@ -4918,7 +4918,7 @@ mod tests {
             );
             assert_eq!(
                 fields.iter().find(|(k, _)| k == "format").map(|(_, v)| v.as_string()),
-                Some("NIXD".to_string())
+                Some("TWD1".to_string())
             );
         }
 
@@ -4948,7 +4948,7 @@ mod tests {
         std::fs::write(src.join("src/utils/helper.tl"), b"fn help() {}").unwrap();
         std::fs::write(src.join("tests/test.tl"), b"fn test() {}").unwrap();
 
-        let archive_path = tmp.path().join("project.nixd");
+        let archive_path = tmp.path().join("project.twd");
         let _ = pack_directory(&[
             Value::String(src.to_string_lossy().to_string()),
             Value::String(archive_path.to_string_lossy().to_string()),
@@ -4983,7 +4983,7 @@ mod tests {
         std::fs::write(src.join("empty.txt"), b"").unwrap();
         std::fs::write(src.join("unicode.txt"), "Hello \u{1F600} World \u{00E9}").unwrap();
 
-        let archive_path = tmp.path().join("data.nixd");
+        let archive_path = tmp.path().join("data.twd");
         let _ = pack_directory(&[
             Value::String(src.to_string_lossy().to_string()),
             Value::String(archive_path.to_string_lossy().to_string()),
@@ -5020,8 +5020,8 @@ mod tests {
         let big_data = "abcdefghij".repeat(10000);
         std::fs::write(src.join("big.txt"), &big_data).unwrap();
 
-        let comp_path = tmp.path().join("comp.nixd");
-        let uncomp_path = tmp.path().join("uncomp.nixd");
+        let comp_path = tmp.path().join("comp.twd");
+        let uncomp_path = tmp.path().join("uncomp.twd");
 
         let _ = pack_directory(&[
             Value::String(src.to_string_lossy().to_string()),
@@ -5052,7 +5052,7 @@ mod tests {
         std::fs::write(src.join("a/b/c/leaf.txt"), b"leaf").unwrap();
         std::fs::write(src.join("a/root.txt"), b"root").unwrap();
 
-        let archive_path = tmp.path().join("tree.nixd");
+        let archive_path = tmp.path().join("tree.twd");
         let _ = pack_directory(&[
             Value::String(src.to_string_lossy().to_string()),
             Value::String(archive_path.to_string_lossy().to_string()),
@@ -5091,7 +5091,7 @@ mod tests {
         let src = tmp.path().join("empty");
         std::fs::create_dir_all(&src).unwrap();
 
-        let archive_path = tmp.path().join("empty.nixd");
+        let archive_path = tmp.path().join("empty.twd");
         let result = pack_directory(&[
             Value::String(src.to_string_lossy().to_string()),
             Value::String(archive_path.to_string_lossy().to_string()),
@@ -5128,7 +5128,7 @@ mod tests {
         std::fs::write(src.join("level1/level2/b.txt"), b"bb").unwrap();
         std::fs::write(src.join("level1/level2/level3/c.txt"), b"ccc").unwrap();
 
-        let archive_path = tmp.path().join("deep.nixd");
+        let archive_path = tmp.path().join("deep.twd");
         let result = pack_directory(&[
             Value::String(src.to_string_lossy().to_string()),
             Value::String(archive_path.to_string_lossy().to_string()),
@@ -5172,11 +5172,11 @@ mod tests {
         std::fs::create_dir_all(src.join("sub")).unwrap();
         std::fs::write(src.join("sub/file.txt"), b"data").unwrap();
 
-        // Collect via walk_nixd
+        // Collect via walk_twd
         let mut files = Vec::new();
         let mut dirs = Vec::new();
         let mut total = 0u64;
-        walk_nixd(
+        walk_twd(
             src.as_path(),
             src.as_path(),
             &mut files,
@@ -5200,7 +5200,7 @@ mod tests {
 
     #[test]
     fn test_dispatch_routes_dir_transfer() {
-        // Verify all NIXD dispatch keys are routable
+        // Verify all TWD dispatch keys are routable
         let funcs = [
             "quic_send_dir_structured",
             "quic_receive_dir",
@@ -5218,22 +5218,22 @@ mod tests {
     }
 
     #[test]
-    fn test_build_nixd_archive_structure() {
+    fn test_build_twd_archive_structure() {
         let dirs = vec!["sub".to_string(), "sub/deep".to_string()];
         let files = vec![
             ("readme.txt".to_string(), b"hello".to_vec()),
             ("sub/data.bin".to_string(), vec![0xFF, 0x00, 0xAB]),
         ];
-        let archive = build_nixd_archive("myproject", &dirs, &files);
+        let archive = build_twd_archive("myproject", &dirs, &files);
 
         // Verify magic + version
-        assert_eq!(&archive[..4], b"NIXD");
+        assert_eq!(&archive[..4], b"TWD1");
         assert_eq!(archive[4], 1);
 
         // Verify round-trip via unpack
         let tmp = tempfile::tempdir().unwrap();
         let (name, fc, dc, bytes) =
-            unpack_nixd_archive(&archive, &tmp.path().to_string_lossy()).unwrap();
+            unpack_twd_archive(&archive, &tmp.path().to_string_lossy()).unwrap();
         assert_eq!(name, "myproject");
         assert_eq!(fc, 2);
         assert_eq!(dc, 2);
@@ -5281,7 +5281,7 @@ mod tests {
 
     #[test]
     fn test_base64_decode_valid() {
-        let encoded = "SGVsbG8gTml4ZQ=="; // "Hello Tallow"
+        let encoded = "SGVsbG8gVGFsbG93"; // "Hello Tallow"
         let decoded = base64_decode_bytes(encoded).unwrap();
         assert_eq!(decoded, b"Hello Tallow");
     }
@@ -5445,13 +5445,13 @@ mod tests {
                 .map(|(_, v)| v.as_string())
                 .unwrap();
             assert!(url.contains("/dl/"));
-            // The filename should end with .nixd
+            // The filename should end with .twd
             let fname = fields
                 .iter()
                 .find(|(k, _)| k == "filename")
                 .map(|(_, v)| v.as_string())
                 .unwrap();
-            assert!(fname.ends_with(".nixd"));
+            assert!(fname.ends_with(".twd"));
         }
     }
 

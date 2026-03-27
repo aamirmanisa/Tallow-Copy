@@ -3,7 +3,7 @@ use semver::Version;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crate::pkg::registry::{LocalRegistry, PackageMetadata, RegistryIndex};
+use crate::pkg::registry::{LocalRegistry, PackageMetadata};
 use crate::pkg::resolver::PackageRegistry;
 use crate::pkg::semver_req::VersionReq;
 

@@ -16,6 +16,7 @@ use crate::pkg::manifest::parse_manifest_file;
 
 // ── Known vulnerability database (offline, no external calls) ─────────────────
 
+#[allow(dead_code)]
 struct KnownAdvisory {
     package: &'static str,
     /// Inclusive lower bound of affected range (empty string = all versions below fix)

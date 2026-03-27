@@ -56,5 +56,6 @@ export function FileIcon({ name, isDir, extension, className }: FileIconProps) {
     return <Video className={cn(iconClass, "text-red-400")} />;
   }
 
-  return <File className={cn(iconClass, "text-zinc-400")} />;
+  // Default file icon: use OKLCH text-tertiary via inline style
+  return <File className={iconClass} style={{ color: "var(--text-secondary)" }} />;
 }

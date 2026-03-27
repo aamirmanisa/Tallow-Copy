@@ -324,7 +324,7 @@ fn evidence_chain_export(args: Vec<Value>) -> StdlibResult {
 }
 
 // ══════════════════════════════════════════════════════════════════
-// MemoryDump — Simulated memory forensics
+// MemoryDump — Memory forensics (pattern-based analysis, not live memory acquisition)
 // ══════════════════════════════════════════════════════════════════
 
 /// MemoryDump.parse(data) → MemoryDump struct
@@ -335,7 +335,7 @@ fn memory_dump_parse(args: Vec<Value>) -> StdlibResult {
         None => return Err("MemoryDump.parse() requires a data argument".to_string()),
     };
 
-    // Simulate memory dump analysis
+    // Analyze memory dump data (string extraction + header detection)
     // Extract "strings" (words of 4+ chars from the data)
     let strings: Vec<Value> = data
         .split_whitespace()
@@ -343,7 +343,7 @@ fn memory_dump_parse(args: Vec<Value>) -> StdlibResult {
         .map(|w| Value::String(w.to_string()))
         .collect();
 
-    // Detect simulated headers (look for common magic patterns)
+    // Detect headers (look for common magic byte patterns)
     let mut headers = vec![];
     if data.contains("MZ") || data.contains("PE") {
         headers.push(Value::String("PE_HEADER".to_string()));

@@ -10,6 +10,7 @@ pub type StdlibResult = Result<Value, String>;
 
 pub mod compress;
 pub mod crypto;
+pub mod docs;
 pub mod env;
 pub mod forensics;
 pub mod fs;
@@ -38,6 +39,7 @@ pub fn dispatch(module: &str, function: &str, args: Vec<Value>) -> Option<Stdlib
     match module {
         "compress" => compress::dispatch(function, args),
         "crypto" => crypto::dispatch(function, args),
+        "docs" => docs::dispatch(function, args),
         "env" => env::dispatch(function, args),
         "forensics" => forensics::dispatch(function, args),
         "fs" => fs::dispatch(function, args),
@@ -110,10 +112,8 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
             "FsWatcher" => fs::dispatch_method(object, method, args),
             "HtmlDocument" => html::dispatch_method(object, method, args),
             "HtmlElement" => html::dispatch_method(object, method, args),
-            // "JsonValue" => json::dispatch_method(object, method, args),
-            // "Timestamp" => time::dispatch_method(object, method, args),
-            // "Duration" => time::dispatch_method(object, method, args),
-            // "UrlParts" => url::dispatch_method(object, method, args),
+            // json, time, and url types are handled inline in interp.rs;
+            // their dispatch_method implementations return None unconditionally.
             "Regex" => regex::dispatch_method(object, method, args),
             "HttpListener" => http::dispatch_method(object, method, args),
             "ChildProcess" => process::dispatch_method(object, method, args),
@@ -163,6 +163,10 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
             | "ParallelConfig" | "BandwidthConfig" | "WatchSession"
             | "WatchChanges" | "WatchEntry" => {
                 transfer_net::dispatch_method(object, method, args)
+            }
+            // Document generator struct types
+            "ExcelWorkbook" | "ExcelSheet" | "WordDocument" | "DocElement" => {
+                docs::dispatch_method(object, method, args)
             }
             "MeshNode" | "PeerInfo" => mesh::dispatch_method(object, method, args),
             "GrpcServer" => net::dispatch_method(object, method, args),
@@ -221,33 +225,19 @@ mod tests {
     fn stub_functions_return_not_yet_implemented() {
         // Functions that have NO inline interp.rs implementation — these return
         // Some(Err("not yet implemented")) to give users a descriptive error.
-        let stubs = [
-            // fs.read_file, write_file, rename, stat are now implemented (Phase 12-05)
-            // rand.bytes and rand.u64 are now implemented (Phase 12-02)
-            // time.sleep/parse/format are now implemented (Phase 12-03)
-            // crypto.hash, encrypt now implemented (Phase 13-02)
-            ("net", "connect"),
-            // ("net", "listen"), -- now implemented (Phase 26-03)
-            ("http", "server"),
-            // json.to_string is now implemented (Phase 12-04)
-        ];
+        // net.connect and http.server are now fully implemented — they are
+        // routable (return Some) and no longer carry a "not yet implemented"
+        // error message.
+        //
+        // net.connect with no args → Some(Err("missing argument"))
+        let result = dispatch("net", "connect", vec![]);
+        assert!(result.is_some(), "net.connect should be routable");
+        assert!(result.unwrap().is_err(), "net.connect with no args should return Err");
 
-        for (module, function) in &stubs {
-            let result = dispatch(module, function, vec![]);
-            assert!(
-                result.is_some(),
-                "{module}.{function} should be routable but returned None"
-            );
-            let inner = result.unwrap();
-            assert!(
-                inner.is_err(),
-                "{module}.{function} skeleton should return Err"
-            );
-            assert!(
-                inner.unwrap_err().contains("not yet implemented"),
-                "{module}.{function} should say 'not yet implemented'"
-            );
-        }
+        // http.server is now routed to http_listen — verify it is routable.
+        // Actual binding may fail in CI (port in use), but it should not return None.
+        let result = dispatch("http", "server", vec![Value::Int(0)]); // port 0 = OS picks free port
+        assert!(result.is_some(), "http.server should be routable");
     }
 
     #[test]

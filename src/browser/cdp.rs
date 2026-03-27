@@ -680,13 +680,29 @@ impl CdpClient {
     /// Uses `--remote-debugging-pipe` Chrome flag. Communicates via the child
     /// process's stdin/stdout (fd 3/4 on Unix, named pipes on Windows).
     ///
-    /// For now: SIMULATED -- returns an error indicating fallback to WebSocket.
-    /// Real pipe transport requires platform-specific fd handling.
+    /// For now: returns a clear error directing callers to WebSocket transport.
+    ///
+    /// Full implementation requires:
+    /// - Unix: inherit fds 3 (read) and 4 (write) into the child via `CommandExt::fd`,
+    ///   then wrap them with `tokio::io::unix::AsyncFd<std::fs::File>` for async reads.
+    /// - Windows: create a `\\.\pipe\chrome_<pid>` named pipe with `CreateNamedPipeW`,
+    ///   use `OVERLAPPED` I/O or `tokio::net::windows::named_pipe` (tokio ≥ 1.14).
+    /// The Chrome flag `--remote-debugging-pipe` activates pipe mode; the WebSocket
+    /// port is not opened when this flag is present, so the two transports are mutually
+    /// exclusive.  Until the platform-specific glue is wired up, callers should use
+    /// `connect_ws` (the default code path in `src/browser/process.rs`).
     pub async fn connect_pipe(
         _process: &mut std::process::Child,
     ) -> Result<Self, BrowserError> {
+        // TODO(pipe-transport): implement platform-specific fd/named-pipe I/O.
+        // Unix path:   tokio AsyncFd wrapping fd 3 + fd 4 inherited by child.
+        // Windows path: tokio named_pipe client connecting to \\.\pipe\chrome_<pid>.
         Err(BrowserError::ConnectionFailed(
-            "pipe transport not yet available, falling back to WebSocket".into(),
+            "CDP pipe transport requires platform-specific fd handling \
+             (Unix: inherited fds 3/4; Windows: named pipe + OVERLAPPED I/O). \
+             Use WebSocket transport instead — it is the default and has no \
+             functional difference for the current feature set."
+                .into(),
         ))
     }
 

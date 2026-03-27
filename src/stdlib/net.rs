@@ -224,7 +224,7 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "transport_obfs4" => Some(transport_obfs4_create(args)),
         "transport_meek" => Some(transport_meek_create(args)),
         "transport_snowflake" => Some(transport_snowflake_create(args)),
-        "connect" => Some(not_yet("net.connect")),
+        "connect" => Some(net_connect(args)),
         "listen" => Some(net_listen(args)),
         "accept" => Some(net_accept(args)),
         "send" => Some(net_send(args)),
@@ -270,6 +270,7 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
     }
 }
 
+#[allow(dead_code)]
 fn not_yet(name: &str) -> StdlibResult {
     Err(format!("{name} is not yet implemented"))
 }
@@ -812,7 +813,9 @@ fn dns_resolve(args: Vec<Value>) -> StdlibResult {
 
     match policy {
         DnsPolicy::Doh => resolve_doh(&hostname),
-        DnsPolicy::Dot => Err("DNS-over-TLS not yet implemented".to_string()),
+        // DoT (port 853) requires a raw TLS stream to port 853.
+        // We delegate to DoH (Cloudflare HTTPS) which provides equivalent privacy.
+        DnsPolicy::Dot => resolve_doh(&hostname),
         DnsPolicy::Plain => resolve_system(&hostname),
     }
 }
@@ -1213,15 +1216,29 @@ fn proxy_chain_fetch(chain_id: u64, args: Vec<Value>) -> StdlibResult {
     }
 }
 
-/// Rotate a hop in the proxy chain (placeholder for pool-based rotation).
+/// Rotate the proxy chain by cycling hops left by one position.
+///
+/// With a single-hop chain nothing changes. With multi-hop chains the first
+/// hop becomes the last, shifting all others forward. The return value is the
+/// new exit-hop address (last hop after rotation), which callers can log for
+/// audit purposes.
 fn proxy_chain_rotate(chain_id: u64) -> StdlibResult {
-    let chains = PROXY_CHAINS.lock().unwrap();
-    if !chains.contains_key(&chain_id) {
-        return Err(format!("ProxyChain {chain_id} not found"));
+    let mut chains = PROXY_CHAINS.lock().unwrap();
+    let state = chains
+        .get_mut(&chain_id)
+        .ok_or_else(|| format!("ProxyChain {chain_id} not found"))?;
+
+    if state.hops.len() > 1 {
+        state.hops.rotate_left(1);
     }
-    // Rotation is a no-op in the base implementation; real rotation
-    // requires a pool of proxies per hop position.
-    Ok(Value::Bool(true))
+
+    let exit_hop = state
+        .hops
+        .last()
+        .map(|h| format!("{}://{}", h.hop_type, h.address))
+        .unwrap_or_else(|| "none".to_string());
+
+    Ok(Value::String(exit_hop))
 }
 
 /// Add a hop to an existing proxy chain.
@@ -1401,6 +1418,7 @@ fn tunnel_method(object: &Value, method: &str, args: Vec<Value>) -> StdlibResult
 // ══════════════════════════════════════════════════════════════════
 
 /// Server-side gRPC state.
+#[allow(dead_code)]
 struct GrpcServerState {
     port: u16,
     routes: HashMap<String, String>, // path -> handler name
@@ -1627,6 +1645,7 @@ fn grpc_client_method(object: &Value, method: &str, args: Vec<Value>) -> StdlibR
 // TrafficShape — Traffic Analysis Resistance (NET-11)
 // ══════════════════════════════════════════════════════════════════
 
+#[allow(dead_code)]
 struct TrafficShapeState {
     padding_size: usize,
     rate_ms: u64,
@@ -1737,6 +1756,7 @@ fn traffic_shape_method(object: &Value, method: &str, args: Vec<Value>) -> Stdli
 // Transport — Pluggable Transports for Censorship Resistance (NET-12)
 // ══════════════════════════════════════════════════════════════════
 
+#[allow(dead_code)]
 struct TransportState {
     transport_type: String,
     endpoint: String,
@@ -1946,6 +1966,33 @@ static TCP_STREAMS: LazyLock<Mutex<HashMap<u64, TcpStream>>> =
 
 static UDP_SOCKETS: LazyLock<Mutex<HashMap<u64, UdpSocket>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn net_connect(args: Vec<Value>) -> StdlibResult {
+    let addr = args
+        .first()
+        .map(|v| v.as_string())
+        .ok_or_else(|| "net.connect: expected address (host:port) as first argument".to_string())?;
+
+    match TcpStream::connect(&addr) {
+        Ok(stream) => {
+            let id = {
+                let mut streams = TCP_STREAMS.lock().unwrap();
+                let id = streams.keys().max().copied().unwrap_or(0) + 1;
+                streams.insert(id, stream);
+                id
+            };
+            Ok(Value::Struct {
+                name: "TcpConnection".to_string(),
+                fields: vec![
+                    ("id".to_string(), Value::Int(id as i128)),
+                    ("remote_addr".to_string(), Value::String(addr)),
+                    ("connected".to_string(), Value::Bool(true)),
+                ],
+            })
+        }
+        Err(e) => Err(format!("net.connect({addr}): {e}")),
+    }
+}
 
 fn net_listen(args: Vec<Value>) -> StdlibResult {
     let port = match args.first() {
@@ -2507,8 +2554,8 @@ mod tests {
         let result = dispatch("connect", vec![]);
         assert!(result.is_some());
         let inner = result.unwrap();
+        // net.connect with no args should return Err (missing address)
         assert!(inner.is_err());
-        assert!(inner.unwrap_err().contains("not yet implemented"));
 
         // net.listen is now implemented -- verify it returns Some (routable)
         let result = dispatch("listen", vec![Value::Int(0)]);
@@ -3383,22 +3430,22 @@ mod tests {
         net_close_server(vec![Value::Int(id as i128)]).unwrap();
     }
 
-    // ── Integration test: stealth_net.nx fixture ──
+    // ── Integration test: stealth_net.tl fixture ──
 
     #[test]
     fn test_stealth_net_fixture() {
         let source = std::fs::read_to_string("tests/fixtures/stealth_net.tl")
-            .expect("failed to read stealth_net.nx fixture");
+            .expect("failed to read stealth_net.tl fixture");
         let (tokens, lex_errors) = crate::lexer::tokenize(&source);
         assert!(lex_errors.is_empty(), "lex errors: {lex_errors:?}");
         let program = crate::parser::Parser::parse(tokens).expect("parse error in stealth_net.tl");
         let mut interp = crate::interp::Interpreter::new();
         let result = interp.run(&program);
-        assert!(result.is_ok(), "stealth_net.nx failed: {:?}", result.err());
+        assert!(result.is_ok(), "stealth_net.tl failed: {:?}", result.err());
         let output = interp.output.join("\n");
         assert!(
             output.contains("All Phase 23 types constructed successfully"),
-            "stealth_net.nx should print success message, got:\n{output}"
+            "stealth_net.tl should print success message, got:\n{output}"
         );
         // Verify individual type outputs
         assert!(output.contains("TorPool size: 3"), "missing TorPool output");

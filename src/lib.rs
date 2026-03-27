@@ -51,3 +51,4 @@ pub mod detection_pass;
 pub mod otel_pass;
 pub mod pec_pass;
 pub mod error_recovery;
+pub mod vault;

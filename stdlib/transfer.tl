@@ -1472,11 +1472,11 @@ fn Stun.hole_punch(peer_ip: String, peer_port: i64 = 6881, local_port: i64 = 0) 
 }
 
 // ══════════════════════════════════════════════════════════════════
-// NIXD Directory Transfer Protocol
+// TWD Directory Transfer Protocol
 // ══════════════════════════════════════════════════════════════════
 
-// NIXD archive format preserves full directory tree:
-// Magic: "NIXD" (4B) + version (1B) + dir_name + directories + files with relative paths.
+// TWD archive format preserves full directory tree:
+// Magic: "TWD" (4B) + version (1B) + dir_name + directories + files with relative paths.
 // All paths normalized to forward slash. Files written atomically (temp + rename).
 // Compression: zstd level 3 by default.
 
@@ -1524,28 +1524,28 @@ struct UnpackResult {
     structure_preserved: bool,
 }
 
-/// Send a directory over QUIC preserving full folder structure (NIXD format).
+/// Send a directory over QUIC preserving full folder structure (TWD format).
 /// The receiver gets the exact same directory tree with all files, subdirectories, and metadata intact.
 fn DirTransfer.send(dir: String, dest: String, compress: bool = true) -> DirTransferResult {
-    // native: walk dir, build NIXD archive, optionally zstd compress, QUIC send
+    // native: walk dir, build TWD archive, optionally zstd compress, QUIC send
 }
 
 /// Receive a directory over QUIC and restore full folder structure.
-/// Auto-detects NIXD format and unpacks preserving the original directory tree.
+/// Auto-detects TWD format and unpacks preserving the original directory tree.
 fn DirTransfer.receive(listen_addr: String = "0.0.0.0:6881", output_dir: String = ".", timeout: i64 = 60) -> DirReceiveResult {
-    // native: QUIC listen, receive NIXD archive, decompress if needed, unpack
+    // native: QUIC listen, receive TWD archive, decompress if needed, unpack
 }
 
-/// Pack a directory into a NIXD archive file (local, no network).
+/// Pack a directory into a TWD archive file (local, no network).
 /// Useful as a replacement for tar/zip with structure preservation.
 fn DirArchive.pack(dir: String, output: String, compress: bool = true) -> PackResult {
-    // native: walk dir, build NIXD archive, optionally zstd compress, write to file
+    // native: walk dir, build TWD archive, optionally zstd compress, write to file
 }
 
-/// Unpack a NIXD archive to a directory, restoring the full folder structure.
+/// Unpack a TWD archive to a directory, restoring the full folder structure.
 /// Auto-detects compressed vs uncompressed archives.
 fn DirArchive.unpack(archive: String, output_dir: String = ".") -> UnpackResult {
-    // native: read file, decompress if needed, parse NIXD format, create dirs + files
+    // native: read file, decompress if needed, parse TWD format, create dirs + files
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -1578,13 +1578,13 @@ fn ShareLink.create(file: String, port: i64 = 0, password: String? = nil, max_do
     // native: bind TCP, generate token, spawn HTTP server thread, return ShareLink
 }
 
-/// Share a directory via HTTP download link (packs as NIXD archive, serves via HTTP).
-/// Receiver downloads a .nixd file that can be unpacked with `tallow unpack`.
+/// Share a directory via HTTP download link (packs as TWD archive, serves via HTTP).
+/// Receiver downloads a .twd file that can be unpacked with `tallow unpack`.
 ///
 /// @param dir   Path to the directory to share
 /// @param port  Port to bind (0 = auto-assign)
 fn ShareLink.dir(dir: String, port: i64 = 0) -> ShareLink {
-    // native: pack directory to temp NIXD archive, then share_by_link
+    // native: pack directory to temp TWD archive, then share_by_link
 }
 
 // ══════════════════════════════════════════════════════════════════

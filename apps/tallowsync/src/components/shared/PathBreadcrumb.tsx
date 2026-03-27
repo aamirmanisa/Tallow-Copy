@@ -37,11 +37,17 @@ export function PathBreadcrumb({ path, onNavigate }: PathBreadcrumbProps) {
       {segments.map((seg, i) => (
         <div key={seg.fullPath} className="flex items-center gap-0.5 min-w-0">
           {i > 0 && (
-            <ChevronRight className="w-3.5 h-3.5 text-zinc-600 shrink-0" />
+            <ChevronRight
+              className="w-3.5 h-3.5 shrink-0"
+              style={{ color: "var(--text-tertiary)" }}
+            />
           )}
           <button
             onClick={() => onNavigate(seg.fullPath)}
-            className="text-zinc-400 hover:text-zinc-200 transition-colors truncate px-1 py-0.5 rounded hover:bg-zinc-800"
+            className="transition-colors truncate px-1 py-0.5 rounded hover:bg-[var(--surface-hover)]"
+            style={{ color: "var(--text-secondary)" }}
+            onMouseEnter={(e) => (e.currentTarget.style.color = "var(--text-primary)")}
+            onMouseLeave={(e) => (e.currentTarget.style.color = "var(--text-secondary)")}
             title={seg.fullPath}
           >
             {seg.label}

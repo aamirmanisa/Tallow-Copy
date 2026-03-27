@@ -1,10 +1,10 @@
-; ModuleID = 'nixe'
-source_filename = "nixe"
+; ModuleID = 'tallow'
+source_filename = "tallow"
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
 ; Built-in types
-%struct.NixeResult = type { i64, i64 }
+%struct.TallowResult = type { i64, i64 }
 
 %struct.Price = type { i64, ptr }
 
@@ -43,7 +43,7 @@ declare double @llvm.sqrt.f64(double)
 @.str.false = private unnamed_addr constant [6 x i8] c"false\00"
 @.str.nil = private unnamed_addr constant [4 x i8] c"nil\00"
 
-define void @nixe.main() {
+define void @tallow.main() {
 entry:
   %0 = getelementptr %struct.Price, ptr null, i32 1
   %1 = ptrtoint ptr %0 to i64
@@ -124,14 +124,14 @@ forarr.end.3:
 }
 
 ; Entry point
-define i32 @__nixe_entry() {
+define i32 @__tallow_entry() {
 entry:
-  call void @nixe.main()
+  call void @tallow.main()
   ret i32 0
 }
 
 define i32 @main(i32 %argc, ptr %argv) {
 entry:
-  %ret = call i32 @__nixe_entry()
+  %ret = call i32 @__tallow_entry()
   ret i32 %ret
 }

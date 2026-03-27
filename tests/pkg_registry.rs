@@ -5,7 +5,7 @@ use semver::Version;
 use std::fs;
 use std::path::Path;
 
-/// Helper: create a minimal project directory with tallow.toml and src/main.nx
+/// Helper: create a minimal project directory with tallow.toml and src/main.tl
 fn create_test_project(dir: &Path, name: &str, version: &str, deps: &[(&str, &str)]) {
     fs::create_dir_all(dir.join("src")).unwrap();
     let dep_lines: Vec<String> = deps.iter().map(|(n, v)| format!("{n} = \"{v}\"")).collect();
@@ -21,7 +21,7 @@ version = "{version}"
 {dep_section}"#
     );
     fs::write(dir.join("tallow.toml"), toml).unwrap();
-    fs::write(dir.join("src").join("main.nx"), "fn main() { print(\"hello\") }\n").unwrap();
+    fs::write(dir.join("src").join("main.tl"), "fn main() { print(\"hello\") }\n").unwrap();
 }
 
 #[test]

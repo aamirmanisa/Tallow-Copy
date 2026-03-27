@@ -1,0 +1,61 @@
+[package]
+name = "tallow-net"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Networking layer for Tallow — QUIC, TCP+TLS, mDNS, NAT traversal, relay"
+
+[features]
+default = ["quic", "dangerous_skip_verify"]
+quic = ["dep:quinn"]
+onion = []
+## Allow SkipServerVerification — intentional for self-signed relay certs.
+## Disable in hardened builds that require proper CA verification.
+dangerous_skip_verify = []
+
+[dependencies]
+tallow-crypto = { path = "../tallow-crypto" }
+
+# QUIC Transport
+quinn = { version = "0.11", optional = true, default-features = false, features = ["runtime-tokio", "rustls-aws-lc-rs"] }
+
+# TLS (aws-lc-rs backend — ring has compile-time assertion bug on macOS ARM)
+rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "aws_lc_rs"] }
+webpki-roots = "0.26"
+tokio-rustls = "0.26"
+rcgen = { version = "0.13", default-features = false, features = ["aws_lc_rs"] }
+rustls-pemfile = "2"
+
+# DNS (v0.25 uses rustls 0.23/aws-lc-rs, removing ring dependency)
+hickory-resolver = { version = "0.25", default-features = false, features = ["https-aws-lc-rs", "tokio"] }
+
+# Local Discovery
+mdns-sd = "0.11"
+
+# Hex encoding for mDNS TXT records
+hex = "0.4"
+
+# Proxy
+tokio-socks = "0.5"
+
+# UPnP
+igd-next = { version = "0.15", features = ["aio_tokio"] }
+
+# Async
+tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["codec", "io"] }
+futures = "0.3"
+
+# Serialization
+serde = { version = "1", features = ["derive"] }
+bincode = "1.3"
+
+# Utilities
+bytes = "1"
+rand = "0.8"
+tracing = "0.1"
+thiserror = "2"
+zeroize = { version = "1", features = ["derive", "serde"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full", "test-util"] }

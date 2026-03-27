@@ -50,7 +50,10 @@ function JobRow({ job }: { job: TransferJob }) {
   const Icon = typeIcons[job.type];
 
   return (
-    <div className="flex items-center gap-3 px-3 py-2 hover:bg-zinc-800/30 transition-colors">
+    <div
+      className="flex items-center gap-3 px-3 py-2 transition-colors hover:bg-[var(--surface-hover)]"
+      style={{ background: "transparent" }}
+    >
       {/* Type icon */}
       <div className="shrink-0">
         {job.status === "complete" ? (
@@ -58,17 +61,17 @@ function JobRow({ job }: { job: TransferJob }) {
         ) : job.status === "error" ? (
           <AlertCircle className="w-4 h-4 text-red-400" />
         ) : (
-          <Icon className="w-4 h-4 text-zinc-400" />
+          <Icon className="w-4 h-4" style={{ color: "var(--text-secondary)" }} />
         )}
       </div>
 
       {/* Info */}
       <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-1 text-xs text-zinc-300">
+        <div className="flex items-center gap-1 text-xs" style={{ color: "var(--text-secondary)" }}>
           <span className="truncate">{truncatePath(job.src)}</span>
           {job.dest && (
             <>
-              <span className="text-zinc-600 shrink-0">-&gt;</span>
+              <span className="shrink-0" style={{ color: "var(--text-tertiary)" }}>-&gt;</span>
               <span className="truncate">{truncatePath(job.dest)}</span>
             </>
           )}
@@ -78,7 +81,10 @@ function JobRow({ job }: { job: TransferJob }) {
         {job.status === "running" && (
           <div className="mt-1 space-y-0.5">
             <ProgressBar progress={job.progress} />
-            <div className="flex items-center justify-between text-[10px] text-zinc-500">
+            <div
+              className="flex items-center justify-between text-[10px]"
+              style={{ color: "var(--text-tertiary)" }}
+            >
               <span className="truncate max-w-[60%]">{job.currentFile}</span>
               <span className="shrink-0">
                 {formatSpeed(job.bytesDone, job.startedAt)}
@@ -109,10 +115,10 @@ function JobRow({ job }: { job: TransferJob }) {
       {/* Cancel/remove button */}
       <button
         onClick={() => removeJob(job.id)}
-        className="p-1 hover:bg-zinc-700 rounded transition-colors shrink-0"
+        className="p-1 rounded transition-colors shrink-0 hover:bg-[var(--surface-hover)]"
         title={job.status === "running" ? "Cancel" : "Remove"}
       >
-        <X className="w-3 h-3 text-zinc-500" />
+        <X className="w-3 h-3" style={{ color: "var(--text-tertiary)" }} />
       </button>
     </div>
   );
@@ -128,13 +134,31 @@ export function TransferQueue() {
   ).length;
 
   return (
-    <div className="flex flex-col h-full bg-zinc-950 border-t border-zinc-800">
+    <div
+      className="flex flex-col h-full border-t"
+      style={{
+        background: "var(--surface-base)",
+        borderColor: "var(--border)",
+      }}
+    >
       {/* Header */}
-      <div className="flex items-center justify-between px-3 py-1.5 bg-zinc-900/50 border-b border-zinc-800/50">
-        <div className="flex items-center gap-2 text-xs text-zinc-400">
+      <div
+        className="flex items-center justify-between px-3 py-1.5 border-b"
+        style={{
+          background: "var(--surface-card)",
+          borderColor: "var(--border)",
+        }}
+      >
+        <div className="flex items-center gap-2 text-xs" style={{ color: "var(--text-secondary)" }}>
           <span className="font-medium">Transfers</span>
           {runningCount > 0 && (
-            <span className="px-1.5 py-0.5 bg-blue-600/20 text-blue-400 rounded text-[10px]">
+            <span
+              className="px-1.5 py-0.5 rounded text-[10px]"
+              style={{
+                background: "oklch(0.72 0.19 192 / 0.20)",
+                color: "var(--accent-400)",
+              }}
+            >
               {runningCount} active
             </span>
           )}
@@ -142,7 +166,10 @@ export function TransferQueue() {
         {completedCount > 0 && (
           <button
             onClick={clearCompleted}
-            className="flex items-center gap-1 px-2 py-0.5 text-[10px] text-zinc-500 hover:text-zinc-300 hover:bg-zinc-800 rounded transition-colors"
+            className="flex items-center gap-1 px-2 py-0.5 text-[10px] rounded transition-colors hover:bg-[var(--surface-hover)]"
+            style={{ color: "var(--text-tertiary)" }}
+            onMouseEnter={(e) => (e.currentTarget.style.color = "var(--text-secondary)")}
+            onMouseLeave={(e) => (e.currentTarget.style.color = "var(--text-tertiary)")}
           >
             <Trash2 className="w-3 h-3" />
             Clear completed
@@ -153,7 +180,7 @@ export function TransferQueue() {
       {/* Job list */}
       <div className="flex-1 overflow-y-auto max-h-[200px]">
         {jobs.length === 0 ? (
-          <div className="flex items-center justify-center py-6 text-xs text-zinc-600">
+          <div className="flex items-center justify-center py-6 text-xs" style={{ color: "var(--text-tertiary)" }}>
             No transfers
           </div>
         ) : (

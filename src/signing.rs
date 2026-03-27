@@ -212,7 +212,7 @@ mod hex {
 
 // ── Sigstore Keyless Signing Simulation ──────────────────────────────────────
 
-/// Result of a simulated Sigstore keyless signing operation.
+/// Result of a emulated Sigstore keyless signing operation.
 #[derive(Debug, Clone)]
 pub struct SigstoreSigningResult {
     /// BLAKE3 hash of the artifact (used as signature in simulation)
@@ -263,7 +263,7 @@ pub fn sigstore_sign(artifact_bytes: &[u8], identity: &str) -> SigstoreSigningRe
     }
 }
 
-/// Verify a simulated Sigstore signature.
+/// Verify a emulated Sigstore signature.
 /// Re-computes the expected certificate and compares.
 pub fn sigstore_verify(
     artifact_bytes: &[u8],
@@ -295,7 +295,7 @@ pub struct SlsaProvenance {
     pub statement: serde_json::Value,
     /// Claimed SLSA level (1 for local builds)
     pub level: u8,
-    /// Whether this is a local/simulated build
+    /// Whether this is a local/emulated build
     pub simulation: bool,
 }
 

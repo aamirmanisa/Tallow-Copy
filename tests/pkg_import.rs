@@ -54,7 +54,7 @@ fn test_import_local_file_resolves() {
 
     // Create a library file
     fs::write(
-        project_dir.join("src").join("mylib.nx"),
+        project_dir.join("src").join("mylib.tl"),
         r#"
 fn greet(name: String) -> String {
     "hello {name}"
@@ -63,7 +63,7 @@ fn greet(name: String) -> String {
     )
     .unwrap();
 
-    // Create main.nx that imports mylib
+    // Create main.tl that imports mylib
     let main_source = r#"
 import mylib
 
@@ -72,7 +72,7 @@ fn main() {
     print(msg)
 }
 "#;
-    let main_path = project_dir.join("src").join("main.nx");
+    let main_path = project_dir.join("src").join("main.tl");
     fs::write(&main_path, main_source).unwrap();
 
     let program = parse_source(main_source);
@@ -93,7 +93,7 @@ fn test_import_tallow_modules_resolves() {
     let pkg_dir = project_dir.join("tallow_modules").join("mypkg").join("src");
     fs::create_dir_all(&pkg_dir).unwrap();
     fs::write(
-        pkg_dir.join("lib.nx"),
+        pkg_dir.join("lib.tl"),
         r#"
 fn add(a: i32, b: i32) -> i32 {
     a + b
@@ -102,7 +102,7 @@ fn add(a: i32, b: i32) -> i32 {
     )
     .unwrap();
 
-    // Create main.nx that imports the package
+    // Create main.tl that imports the package
     let main_source = r#"
 import mypkg
 
@@ -111,7 +111,7 @@ fn main() {
     print(result)
 }
 "#;
-    let main_path = project_dir.join("src").join("main.nx");
+    let main_path = project_dir.join("src").join("main.tl");
     fs::write(&main_path, main_source).unwrap();
 
     let program = parse_source(main_source);
@@ -132,7 +132,7 @@ fn test_stdlib_takes_priority_over_tallow_modules() {
     let pkg_dir = project_dir.join("tallow_modules").join("fs").join("src");
     fs::create_dir_all(&pkg_dir).unwrap();
     fs::write(
-        pkg_dir.join("lib.nx"),
+        pkg_dir.join("lib.tl"),
         r#"
 fn exists(path: String) -> bool {
     true
@@ -150,7 +150,7 @@ fn main() {
     print(result)
 }
 "#;
-    let main_path = project_dir.join("src").join("main.nx");
+    let main_path = project_dir.join("src").join("main.tl");
     fs::write(&main_path, main_source).unwrap();
 
     let program = parse_source(main_source);
@@ -170,7 +170,7 @@ fn test_double_import_processed_once() {
 
     // Create a library file with a function
     fs::write(
-        project_dir.join("src").join("utils.nx"),
+        project_dir.join("src").join("utils.tl"),
         r#"
 fn helper() -> i32 {
     42
@@ -189,7 +189,7 @@ fn main() {
     print(x)
 }
 "#;
-    let main_path = project_dir.join("src").join("main.nx");
+    let main_path = project_dir.join("src").join("main.tl");
     fs::write(&main_path, main_source).unwrap();
 
     let program = parse_source(main_source);

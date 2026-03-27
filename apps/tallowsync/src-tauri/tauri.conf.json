@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/nicedoc/jschon/main/schemas/tauri-2.0.json",
-  "productName": "TallowSync",
-  "version": "0.1.0",
+  "productName": "Tallow",
+  "version": "1.0.0",
   "identifier": "com.tallow.sync",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -12,12 +12,12 @@
   "app": {
     "windows": [
       {
-        "title": "TallowSync",
+        "title": "Tallow",
         "width": 1200,
         "height": 800,
         "minWidth": 800,
         "minHeight": 600,
-        "decorations": true,
+        "decorations": false,
         "transparent": false,
         "center": true
       }
@@ -30,9 +30,16 @@
     "active": true,
     "targets": "all",
     "icon": [
-      "icons/32x32.png",
-      "icons/128x128.png",
-      "icons/128x128@2x.png",
+      "icons/icon_256.png",
+      "icons/icon_128.png",
+      "icons/icon_64.png",
+      "icons/icon_48.png",
+      "icons/icon_32.png",
+      "icons/icon_24.png",
+      "icons/icon_20.png",
+      "icons/icon_16.png",
+      "icons/icon_512.png",
+      "icons/icon_1024.png",
       "icons/icon.icns",
       "icons/icon.ico"
     ],

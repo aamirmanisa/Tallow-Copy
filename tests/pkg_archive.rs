@@ -15,11 +15,11 @@ version = "1.0.0"
     )
     .unwrap();
 
-    // Create src/main.nx
+    // Create src/main.tl
     let src_dir = dir.join("src");
     fs::create_dir_all(&src_dir).unwrap();
     fs::write(
-        src_dir.join("main.nx"),
+        src_dir.join("main.tl"),
         r#"fn main() {
     print("hello from test-pkg")
 }
@@ -27,9 +27,9 @@ version = "1.0.0"
     )
     .unwrap();
 
-    // Create src/lib.nx (nested file)
+    // Create src/lib.tl (nested file)
     fs::write(
-        src_dir.join("lib.nx"),
+        src_dir.join("lib.tl"),
         r#"fn helper() -> i32 {
     42
 }
@@ -69,10 +69,10 @@ fn test_create_and_extract_archive() {
     let toml_content = fs::read_to_string(extract_dir.path().join("tallow.toml")).unwrap();
     assert!(toml_content.contains("test-pkg"));
 
-    let main_content = fs::read_to_string(extract_dir.path().join("src/main.nx")).unwrap();
+    let main_content = fs::read_to_string(extract_dir.path().join("src/main.tl")).unwrap();
     assert!(main_content.contains("hello from test-pkg"));
 
-    let lib_content = fs::read_to_string(extract_dir.path().join("src/lib.nx")).unwrap();
+    let lib_content = fs::read_to_string(extract_dir.path().join("src/lib.tl")).unwrap();
     assert!(lib_content.contains("helper"));
 }
 

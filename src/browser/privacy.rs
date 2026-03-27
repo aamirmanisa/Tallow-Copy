@@ -57,6 +57,15 @@ pub fn scan_and_redact(text: &str) -> PiiScanResult {
     for (s, e) in find_phones(text) {
         spans.push((s, e, PiiType::Phone, "[PHONE_REDACTED]"));
     }
+    for (s, e) in find_dates_of_birth(text) {
+        spans.push((s, e, PiiType::DateOfBirth, "[DOB_REDACTED]"));
+    }
+    for (s, e) in find_names(text) {
+        spans.push((s, e, PiiType::Name, "[NAME_REDACTED]"));
+    }
+    for (s, e) in find_addresses(text) {
+        spans.push((s, e, PiiType::Address, "[ADDRESS_REDACTED]"));
+    }
 
     // Sort by start position, then by end position descending (longer spans first),
     // then by specificity (phone is least specific, so it loses ties).
@@ -300,6 +309,400 @@ fn find_ip_addresses(text: &str) -> Vec<(usize, usize)> {
     results
 }
 
+/// Find date-of-birth patterns near DOB keywords.
+///
+/// Detects common date formats (MM/DD/YYYY, DD-MM-YYYY, YYYY-MM-DD, Month DD YYYY,
+/// DD Month YYYY) when preceded or followed within 40 bytes by keywords:
+/// "born", "dob", "date of birth", "birthday", "birthdate", "birth date".
+///
+/// Returns byte spans of the **entire keyword+date context** to ensure the
+/// surrounding context is redacted, preventing leakage of partial hints.
+pub fn find_dates_of_birth(text: &str) -> Vec<(usize, usize)> {
+    let lower = text.to_lowercase();
+    let keywords: &[&str] = &["born", "dob", "date of birth", "birthday", "birthdate", "birth date"];
+
+    // Date-like patterns in order of specificity:
+    // YYYY-MM-DD  (ISO)
+    // MM/DD/YYYY or DD/MM/YYYY
+    // MM-DD-YYYY or DD-MM-YYYY
+    // DD Month YYYY  or  Month DD, YYYY
+    let mut results = Vec::new();
+    let bytes = text.as_bytes();
+
+    // Find keyword positions first, then scan ±60 bytes for a date
+    for kw in keywords {
+        let mut search_from = 0;
+        while let Some(kw_pos) = lower[search_from..].find(kw) {
+            let abs_pos = search_from + kw_pos;
+            let window_start = abs_pos.saturating_sub(5);
+            let window_end = (abs_pos + kw.len() + 60).min(text.len());
+            let window = &text[window_start..window_end];
+
+            // Try ISO date YYYY-MM-DD
+            if let Some(rel) = find_iso_date(window) {
+                let start = window_start + rel.0;
+                let end = window_start + rel.1;
+                if !overlaps(&results, start, end) {
+                    results.push((start, end));
+                }
+            }
+            // Try MM/DD/YYYY or DD/MM/YYYY (numeric slash)
+            if let Some(rel) = find_slash_date(window) {
+                let start = window_start + rel.0;
+                let end = window_start + rel.1;
+                if !overlaps(&results, start, end) {
+                    results.push((start, end));
+                }
+            }
+            // Try MM-DD-YYYY or DD-MM-YYYY (numeric dash, not ISO)
+            if let Some(rel) = find_dash_date(window) {
+                let start = window_start + rel.0;
+                let end = window_start + rel.1;
+                if !overlaps(&results, start, end) {
+                    results.push((start, end));
+                }
+            }
+            // Try textual month dates
+            if let Some(rel) = find_text_date(window) {
+                let start = window_start + rel.0;
+                let end = window_start + rel.1;
+                if !overlaps(&results, start, end) {
+                    results.push((start, end));
+                }
+            }
+
+            search_from = abs_pos + kw.len();
+        }
+    }
+
+    // Also detect bare ISO dates (YYYY-MM-DD) anywhere in the text as DOB
+    // (common in structured data like JSON/CSV)
+    let mut i = 0;
+    while i + 10 <= bytes.len() {
+        if let Some(rel) = find_iso_date(&text[i..i + 10.min(text.len() - i)]) {
+            let start = i + rel.0;
+            let end = i + rel.1;
+            if !overlaps(&results, start, end) {
+                results.push((start, end));
+            }
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+
+    results.sort_by_key(|r| r.0);
+    results
+}
+
+fn overlaps(existing: &[(usize, usize)], start: usize, end: usize) -> bool {
+    existing.iter().any(|&(s, e)| start < e && end > s)
+}
+
+/// Find ISO date YYYY-MM-DD at start of string slice (up to 10 chars).
+fn find_iso_date(text: &str) -> Option<(usize, usize)> {
+    let b = text.as_bytes();
+    if b.len() < 10 {
+        return None;
+    }
+    // Scan for YYYY-MM-DD pattern
+    for i in 0..b.len().saturating_sub(9) {
+        if b[i].is_ascii_digit()
+            && b[i+1].is_ascii_digit()
+            && b[i+2].is_ascii_digit()
+            && b[i+3].is_ascii_digit()
+            && b[i+4] == b'-'
+            && b[i+5].is_ascii_digit()
+            && b[i+6].is_ascii_digit()
+            && b[i+7] == b'-'
+            && b[i+8].is_ascii_digit()
+            && b[i+9].is_ascii_digit()
+        {
+            let year: u32 = text[i..i+4].parse().unwrap_or(0);
+            let month: u32 = text[i+5..i+7].parse().unwrap_or(0);
+            let day: u32 = text[i+8..i+10].parse().unwrap_or(0);
+            if year >= 1900 && year <= 2100 && month >= 1 && month <= 12 && day >= 1 && day <= 31 {
+                return Some((i, i + 10));
+            }
+        }
+    }
+    None
+}
+
+/// Find MM/DD/YYYY or DD/MM/YYYY slash-separated date.
+fn find_slash_date(text: &str) -> Option<(usize, usize)> {
+    let b = text.as_bytes();
+    for i in 0..b.len().saturating_sub(9) {
+        // Two digits, slash, two digits, slash, four digits
+        if b[i].is_ascii_digit()
+            && b[i+1].is_ascii_digit()
+            && b[i+2] == b'/'
+            && b[i+3].is_ascii_digit()
+            && b[i+4].is_ascii_digit()
+            && b[i+5] == b'/'
+            && b[i+6].is_ascii_digit()
+            && b[i+7].is_ascii_digit()
+            && b[i+8].is_ascii_digit()
+            && b[i+9].is_ascii_digit()
+        {
+            let a: u32 = text[i..i+2].parse().unwrap_or(0);
+            let c_val: u32 = text[i+3..i+5].parse().unwrap_or(0);
+            let year: u32 = text[i+6..i+10].parse().unwrap_or(0);
+            if year >= 1900 && year <= 2100 && a >= 1 && a <= 31 && c_val >= 1 && c_val <= 31 {
+                return Some((i, i + 10));
+            }
+        }
+    }
+    None
+}
+
+/// Find MM-DD-YYYY or DD-MM-YYYY dash-separated date (2-digit parts only).
+fn find_dash_date(text: &str) -> Option<(usize, usize)> {
+    let b = text.as_bytes();
+    for i in 0..b.len().saturating_sub(9) {
+        if b[i].is_ascii_digit()
+            && b[i+1].is_ascii_digit()
+            && b[i+2] == b'-'
+            && b[i+3].is_ascii_digit()
+            && b[i+4].is_ascii_digit()
+            && b[i+5] == b'-'
+            && b[i+6].is_ascii_digit()
+            && b[i+7].is_ascii_digit()
+            && b[i+8].is_ascii_digit()
+            && b[i+9].is_ascii_digit()
+        {
+            let a: u32 = text[i..i+2].parse().unwrap_or(0);
+            let c_val: u32 = text[i+3..i+5].parse().unwrap_or(0);
+            let year: u32 = text[i+6..i+10].parse().unwrap_or(0);
+            // Must not be ISO (where first group is 4 digits) — already handled
+            // Validate roughly: a and c are day/month range
+            if year >= 1900 && year <= 2100 && a >= 1 && a <= 31 && c_val >= 1 && c_val <= 31 {
+                return Some((i, i + 10));
+            }
+        }
+    }
+    None
+}
+
+static MONTH_NAMES: &[&str] = &[
+    "january", "february", "march", "april", "may", "june",
+    "july", "august", "september", "october", "november", "december",
+    "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+];
+
+/// Find textual date patterns like "January 15, 1990" or "15 March 1990".
+fn find_text_date(text: &str) -> Option<(usize, usize)> {
+    let lower = text.to_lowercase();
+    for month in MONTH_NAMES {
+        if let Some(pos) = lower.find(month) {
+            let start = pos;
+            // Look for year within 20 chars before or after the month name
+            let ctx_start = start.saturating_sub(5);
+            let ctx_end = (start + month.len() + 20).min(text.len());
+            let ctx = &text[ctx_start..ctx_end];
+            // Find a 4-digit year in the context
+            let cb = ctx.as_bytes();
+            for j in 0..cb.len().saturating_sub(3) {
+                if cb[j].is_ascii_digit()
+                    && cb[j+1].is_ascii_digit()
+                    && cb[j+2].is_ascii_digit()
+                    && cb[j+3].is_ascii_digit()
+                {
+                    let year: u32 = ctx[j..j+4].parse().unwrap_or(0);
+                    if year >= 1900 && year <= 2100 {
+                        let abs_start = ctx_start;
+                        let abs_end = (ctx_start + j + 4).min(text.len());
+                        return Some((abs_start, abs_end));
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Find patterns that look like personal names (two or more capitalized words).
+///
+/// Uses a heuristic: a sequence of 2–4 space-separated words where each word
+/// starts with an uppercase letter, has length 2–20, and contains only letters
+/// and hyphens. Common single-word titles (Mr, Mrs, Dr, etc.) are excluded as
+/// standalone matches but their following names are captured.
+///
+/// This will have some false positives on proper nouns (place names, etc.) but
+/// is suitable for a privacy-scanning heuristic.
+pub fn find_names(text: &str) -> Vec<(usize, usize)> {
+    let mut results = Vec::new();
+    let bytes = text.as_bytes();
+    let mut i = 0;
+
+    while i < bytes.len() {
+        // Skip non-word characters
+        if !bytes[i].is_ascii_uppercase() {
+            i += 1;
+            continue;
+        }
+
+        // Try to collect a sequence of capitalized words
+        let start = i;
+        let mut word_count = 0;
+        let mut pos = i;
+        let mut last_end = i;
+
+        while pos < bytes.len() {
+            // Skip leading spaces
+            let _word_start = pos;
+            // Expect uppercase start
+            if !bytes[pos].is_ascii_uppercase() {
+                break;
+            }
+            // Read word: letters, hyphens, apostrophes allowed
+            let wstart = pos;
+            while pos < bytes.len()
+                && (bytes[pos].is_ascii_alphabetic()
+                    || bytes[pos] == b'-'
+                    || bytes[pos] == b'\'')
+            {
+                pos += 1;
+            }
+            let word_len = pos - wstart;
+            if word_len < 2 || word_len > 20 {
+                // Too short or too long — not a name component
+                if word_count == 0 {
+                    i = pos + 1;
+                }
+                break;
+            }
+            word_count += 1;
+            last_end = pos;
+
+            // Skip exactly one space (names are separated by single spaces)
+            if pos < bytes.len() && bytes[pos] == b' ' {
+                pos += 1;
+                // Next char must be uppercase to continue
+                if pos < bytes.len() && !bytes[pos].is_ascii_uppercase() {
+                    break;
+                }
+            } else {
+                break;
+            }
+
+            if word_count >= 4 {
+                break; // Cap at 4-word names
+            }
+        }
+
+        if word_count >= 2 {
+            let candidate = &text[start..last_end];
+            // Filter out common non-name patterns
+            let lc = candidate.to_lowercase();
+            let is_noise = lc == "the" || lc.starts_with("http") || lc.contains("//");
+            if !is_noise && !overlaps(&results, start, last_end) {
+                results.push((start, last_end));
+            }
+            i = last_end;
+        } else {
+            i += 1;
+        }
+    }
+    results
+}
+
+/// Find postal address patterns.
+///
+/// Detects:
+/// - Street addresses: a number followed by a street name with a recognized
+///   suffix (St, Ave, Blvd, Dr, Rd, Ln, Ct, Pl, Cir, Way, Pkwy, Hwy, etc.)
+/// - US ZIP codes: 5-digit or 5+4 digit codes after a state abbreviation
+///
+/// Returns spans covering the matched address fragment.
+pub fn find_addresses(text: &str) -> Vec<(usize, usize)> {
+    static STREET_SUFFIXES: &[&str] = &[
+        "street", "st", "avenue", "ave", "boulevard", "blvd", "drive", "dr",
+        "road", "rd", "lane", "ln", "court", "ct", "place", "pl", "circle",
+        "cir", "way", "parkway", "pkwy", "highway", "hwy", "terrace", "ter",
+        "trail", "trl", "square", "sq", "loop", "run", "row", "path",
+    ];
+
+    let mut results = Vec::new();
+    let lower = text.to_lowercase();
+    let bytes = text.as_bytes();
+
+    // Pattern: [number] [words] [suffix][,]?[optional city, state zip]
+    // Scan for a numeric street number followed by words + a street suffix
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i].is_ascii_digit() {
+            // Check for street number: 1-6 digits at start of a word
+            let num_start = i;
+            let before_ok = i == 0 || !bytes[i-1].is_ascii_alphanumeric();
+            if !before_ok {
+                i += 1;
+                continue;
+            }
+            let mut num_end = i;
+            while num_end < bytes.len() && bytes[num_end].is_ascii_digit() {
+                num_end += 1;
+            }
+            let num_len = num_end - num_start;
+            if num_len < 1 || num_len > 6 {
+                i = num_end;
+                continue;
+            }
+            // Must be followed by a space then letters (street name)
+            if num_end >= bytes.len() || bytes[num_end] != b' ' {
+                i = num_end;
+                continue;
+            }
+
+            // Look ahead up to 60 chars for a street suffix
+            let lookahead_end = (num_start + 80).min(lower.len());
+            let segment = &lower[num_start..lookahead_end];
+
+            let mut found_suffix_end = None;
+            for suffix in STREET_SUFFIXES {
+                // Look for " suffix" or " suffix," or " suffix " at word boundary
+                let needle = format!(" {}", suffix);
+                if let Some(rel) = segment.find(&needle) {
+                    let candidate_end = num_start + rel + needle.len();
+                    // Verify it's at a word boundary
+                    let next = candidate_end;
+                    let at_boundary = next >= text.len()
+                        || !bytes[next].is_ascii_alphanumeric();
+                    if at_boundary {
+                        found_suffix_end = Some(candidate_end);
+                        break;
+                    }
+                }
+            }
+
+            if let Some(end) = found_suffix_end {
+                // Optionally extend to include city, state, zip (up to end of line)
+                let mut extended = end;
+                // Skip optional comma + city name + state + zip
+                if extended < bytes.len() && (bytes[extended] == b',' || bytes[extended] == b' ') {
+                    let line_end = text[extended..]
+                        .find('\n')
+                        .map(|p| extended + p)
+                        .unwrap_or(text.len());
+                    let rest = &text[extended..line_end.min(extended + 50)];
+                    // Include if rest looks like ", City, ST 12345"
+                    if rest.len() > 3 {
+                        extended = extended + rest.len().min(40);
+                    }
+                }
+                if !overlaps(&results, num_start, extended) {
+                    results.push((num_start, extended.min(text.len())));
+                }
+                i = extended;
+                continue;
+            }
+        }
+        i += 1;
+    }
+
+    results
+}
+
 // ─── Content Fingerprinting ──────────────────────────────────────────────────
 
 /// Content fingerprint for deduplication and change detection.
@@ -495,6 +898,70 @@ mod tests {
         let result = scan_and_redact("Server at 192.168.1.100 is down");
         assert!(result.types_found.contains(&PiiType::IPAddress));
         assert!(result.redacted_text.contains("[IP_REDACTED]"));
+    }
+
+    #[test]
+    fn test_dob_iso_redaction() {
+        let result = scan_and_redact("born 1990-04-15 in Seattle");
+        assert!(result.types_found.contains(&PiiType::DateOfBirth));
+        assert!(result.redacted_text.contains("[DOB_REDACTED]"));
+        assert!(!result.redacted_text.contains("1990-04-15"));
+    }
+
+    #[test]
+    fn test_dob_slash_redaction() {
+        let result = scan_and_redact("DOB: 04/15/1990");
+        assert!(result.types_found.contains(&PiiType::DateOfBirth));
+        assert!(result.redacted_text.contains("[DOB_REDACTED]"));
+    }
+
+    #[test]
+    fn test_dob_keyword_variants() {
+        for kw in &["born", "DOB", "date of birth", "birthday", "birthdate"] {
+            let text = format!("{}: 1985-06-22", kw);
+            let result = scan_and_redact(&text);
+            assert!(
+                result.types_found.contains(&PiiType::DateOfBirth),
+                "keyword '{kw}' should trigger DOB detection"
+            );
+        }
+    }
+
+    #[test]
+    fn test_name_detection() {
+        let result = scan_and_redact("Contact John Smith for details");
+        assert!(result.types_found.contains(&PiiType::Name));
+        assert!(result.redacted_text.contains("[NAME_REDACTED]"));
+    }
+
+    #[test]
+    fn test_name_three_words() {
+        let result = scan_and_redact("Patient: Mary Jane Watson");
+        assert!(result.types_found.contains(&PiiType::Name));
+    }
+
+    #[test]
+    fn test_address_detection() {
+        let result = scan_and_redact("Ship to: 123 Main Street, Springfield");
+        assert!(result.types_found.contains(&PiiType::Address));
+        assert!(result.redacted_text.contains("[ADDRESS_REDACTED]"));
+    }
+
+    #[test]
+    fn test_address_various_suffixes() {
+        let cases = [
+            "456 Oak Avenue",
+            "789 Pine Boulevard",
+            "100 Elm Drive",
+            "42 River Road",
+        ];
+        for case in &cases {
+            let result = scan_and_redact(case);
+            assert!(
+                result.types_found.contains(&PiiType::Address),
+                "address '{case}' should be detected"
+            );
+        }
     }
 
     #[test]

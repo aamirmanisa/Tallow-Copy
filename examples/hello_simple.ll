@@ -1,10 +1,10 @@
-; ModuleID = 'nixe'
-source_filename = "nixe"
+; ModuleID = 'tallow'
+source_filename = "tallow"
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
 ; Built-in types
-%struct.NixeResult = type { i64, i64, i64 }
+%struct.TallowResult = type { i64, i64, i64 }
 
 @.str.0 = private unnamed_addr constant [4 x i8] c"big\00"
 @.str.1 = private unnamed_addr constant [6 x i8] c"small\00"
@@ -73,103 +73,103 @@ declare i64 @ftell(ptr)
 declare i32 @_access(ptr, i32)
 declare i32 @remove(ptr)
 
-; Nixe runtime FFI
-declare ptr @nixe_fetch(ptr)
-declare i32 @nixe_response_status(ptr)
-declare ptr @nixe_response_body(ptr)
-declare ptr @nixe_response_url(ptr)
-declare void @nixe_response_free(ptr)
-declare ptr @nixe_browser_launch(i32)
-declare void @nixe_browser_close(ptr)
-declare ptr @nixe_browser_new_page(ptr)
-declare i32 @nixe_page_goto(ptr, ptr)
-declare ptr @nixe_page_title(ptr)
-declare ptr @nixe_page_url(ptr)
-declare i32 @nixe_page_reload(ptr)
-declare ptr @nixe_page_query_selector(ptr, ptr)
-declare ptr @nixe_page_query_selector_all(ptr, ptr)
-declare ptr @nixe_element_text(ptr)
-declare ptr @nixe_element_inner_html(ptr)
-declare ptr @nixe_element_attribute(ptr, ptr)
-declare i32 @nixe_element_click(ptr)
-declare i32 @nixe_element_type_text(ptr, ptr, i32)
-declare void @nixe_element_free(ptr)
-declare i32 @nixe_array_len(ptr)
-declare ptr @nixe_array_get(ptr, i32)
-declare void @nixe_array_free(ptr)
-declare ptr @nixe_last_error()
-declare void @nixe_free_string(ptr)
+; Tallow runtime FFI
+declare ptr @tallow_fetch(ptr)
+declare i32 @tallow_response_status(ptr)
+declare ptr @tallow_response_body(ptr)
+declare ptr @tallow_response_url(ptr)
+declare void @tallow_response_free(ptr)
+declare ptr @tallow_browser_launch(i32)
+declare void @tallow_browser_close(ptr)
+declare ptr @tallow_browser_new_page(ptr)
+declare i32 @tallow_page_goto(ptr, ptr)
+declare ptr @tallow_page_title(ptr)
+declare ptr @tallow_page_url(ptr)
+declare i32 @tallow_page_reload(ptr)
+declare ptr @tallow_page_query_selector(ptr, ptr)
+declare ptr @tallow_page_query_selector_all(ptr, ptr)
+declare ptr @tallow_element_text(ptr)
+declare ptr @tallow_element_inner_html(ptr)
+declare ptr @tallow_element_attribute(ptr, ptr)
+declare i32 @tallow_element_click(ptr)
+declare i32 @tallow_element_type_text(ptr, ptr, i32)
+declare void @tallow_element_free(ptr)
+declare i32 @tallow_array_len(ptr)
+declare ptr @tallow_array_get(ptr, i32)
+declare void @tallow_array_free(ptr)
+declare ptr @tallow_last_error()
+declare void @tallow_free_string(ptr)
 
 ; Crypto FFI
-declare ptr @nixe_blake3_hash(ptr)
-declare ptr @nixe_blake3_hash_bytes(ptr, i64)
-declare ptr @nixe_aes256_gcm_encrypt(ptr, ptr, ptr, i64, ptr)
-declare ptr @nixe_aes256_gcm_decrypt(ptr, ptr, ptr, i64, ptr)
-declare i32 @nixe_argon2id_hash(ptr, ptr, i64, ptr)
-declare ptr @nixe_sha256(ptr)
-declare ptr @nixe_sha384(ptr)
-declare ptr @nixe_sha512(ptr)
-declare ptr @nixe_sha3_256(ptr)
-declare ptr @nixe_hmac_sha256(ptr, ptr)
-declare i32 @nixe_hkdf_sha256(ptr, i64, ptr, i64, ptr, i64, ptr, i64)
-declare i32 @nixe_ed25519_sign(ptr, ptr, i64, ptr)
-declare i32 @nixe_ed25519_verify(ptr, ptr, i64, ptr)
-declare i32 @nixe_x25519(ptr, ptr, ptr)
-declare void @nixe_random_bytes(ptr, i64)
-declare ptr @nixe_zstd_compress(ptr, i64, i32, ptr)
-declare ptr @nixe_zstd_decompress(ptr, i64, ptr)
-declare ptr @nixe_lz4_compress(ptr, i64, ptr)
-declare ptr @nixe_lz4_decompress(ptr, i64, ptr)
-declare ptr @nixe_chacha20_poly1305_encrypt(ptr, ptr, ptr, i64, ptr)
-declare ptr @nixe_chacha20_poly1305_decrypt(ptr, ptr, ptr, i64, ptr)
-declare ptr @nixe_reed_solomon_encode(ptr, i64, i64, i64, ptr)
-declare void @nixe_free_bytes(ptr, i64)
+declare ptr @tallow_blake3_hash(ptr)
+declare ptr @tallow_blake3_hash_bytes(ptr, i64)
+declare ptr @tallow_aes256_gcm_encrypt(ptr, ptr, ptr, i64, ptr)
+declare ptr @tallow_aes256_gcm_decrypt(ptr, ptr, ptr, i64, ptr)
+declare i32 @tallow_argon2id_hash(ptr, ptr, i64, ptr)
+declare ptr @tallow_sha256(ptr)
+declare ptr @tallow_sha384(ptr)
+declare ptr @tallow_sha512(ptr)
+declare ptr @tallow_sha3_256(ptr)
+declare ptr @tallow_hmac_sha256(ptr, ptr)
+declare i32 @tallow_hkdf_sha256(ptr, i64, ptr, i64, ptr, i64, ptr, i64)
+declare i32 @tallow_ed25519_sign(ptr, ptr, i64, ptr)
+declare i32 @tallow_ed25519_verify(ptr, ptr, i64, ptr)
+declare i32 @tallow_x25519(ptr, ptr, ptr)
+declare void @tallow_random_bytes(ptr, i64)
+declare ptr @tallow_zstd_compress(ptr, i64, i32, ptr)
+declare ptr @tallow_zstd_decompress(ptr, i64, ptr)
+declare ptr @tallow_lz4_compress(ptr, i64, ptr)
+declare ptr @tallow_lz4_decompress(ptr, i64, ptr)
+declare ptr @tallow_chacha20_poly1305_encrypt(ptr, ptr, ptr, i64, ptr)
+declare ptr @tallow_chacha20_poly1305_decrypt(ptr, ptr, ptr, i64, ptr)
+declare ptr @tallow_reed_solomon_encode(ptr, i64, i64, i64, ptr)
+declare void @tallow_free_bytes(ptr, i64)
 
 ; Transfer FFI
-declare ptr @nixe_file_hash(ptr)
-declare i32 @nixe_encrypt_file(ptr, ptr, ptr)
-declare i32 @nixe_decrypt_file(ptr, ptr, ptr)
-declare i64 @nixe_copy_file(ptr, ptr)
-declare ptr @nixe_delta_scan(ptr)
+declare ptr @tallow_file_hash(ptr)
+declare i32 @tallow_encrypt_file(ptr, ptr, ptr)
+declare i32 @tallow_decrypt_file(ptr, ptr, ptr)
+declare i64 @tallow_copy_file(ptr, ptr)
+declare ptr @tallow_delta_scan(ptr)
 
 ; Browser extended FFI
-declare ptr @nixe_page_content(ptr)
-declare i32 @nixe_page_set_content(ptr, ptr)
-declare ptr @nixe_page_screenshot(ptr)
-declare ptr @nixe_page_pdf(ptr)
-declare ptr @nixe_page_get_cookies(ptr)
-declare i32 @nixe_page_clear_cookies(ptr)
-declare i32 @nixe_page_set_viewport(ptr, i32, i32, double)
-declare i32 @nixe_page_set_user_agent(ptr, ptr)
-declare i32 @nixe_page_set_geolocation(ptr, double, double, double)
-declare ptr @nixe_element_outer_html(ptr)
-declare ptr @nixe_element_tag_name(ptr)
-declare i32 @nixe_element_bounding_box(ptr, ptr, ptr, ptr, ptr)
-declare i32 @nixe_element_focus(ptr)
-declare i32 @nixe_element_clear(ptr)
-declare i32 @nixe_element_scroll_into_view(ptr)
-declare i32 @nixe_element_is_enabled(ptr)
-declare ptr @nixe_page_extract_all_text(ptr, ptr)
-declare ptr @nixe_page_evaluate(ptr, ptr)
-declare ptr @nixe_page_accessibility_tree(ptr)
-declare ptr @nixe_page_detect_captcha(ptr)
-declare i32 @nixe_page_apply_stealth(ptr)
-declare ptr @nixe_page_enter_iframe(ptr, ptr)
-declare i32 @nixe_page_block_resources(ptr)
-declare i32 @nixe_page_handle_cookie_consent(ptr, i32)
-declare i32 @nixe_page_wait_stable(ptr, i64, i64)
-declare ptr @nixe_page_detect_pagination(ptr)
-declare void @nixe_page_free(ptr)
+declare ptr @tallow_page_content(ptr)
+declare i32 @tallow_page_set_content(ptr, ptr)
+declare ptr @tallow_page_screenshot(ptr)
+declare ptr @tallow_page_pdf(ptr)
+declare ptr @tallow_page_get_cookies(ptr)
+declare i32 @tallow_page_clear_cookies(ptr)
+declare i32 @tallow_page_set_viewport(ptr, i32, i32, double)
+declare i32 @tallow_page_set_user_agent(ptr, ptr)
+declare i32 @tallow_page_set_geolocation(ptr, double, double, double)
+declare ptr @tallow_element_outer_html(ptr)
+declare ptr @tallow_element_tag_name(ptr)
+declare i32 @tallow_element_bounding_box(ptr, ptr, ptr, ptr, ptr)
+declare i32 @tallow_element_focus(ptr)
+declare i32 @tallow_element_clear(ptr)
+declare i32 @tallow_element_scroll_into_view(ptr)
+declare i32 @tallow_element_is_enabled(ptr)
+declare ptr @tallow_page_extract_all_text(ptr, ptr)
+declare ptr @tallow_page_evaluate(ptr, ptr)
+declare ptr @tallow_page_accessibility_tree(ptr)
+declare ptr @tallow_page_detect_captcha(ptr)
+declare i32 @tallow_page_apply_stealth(ptr)
+declare ptr @tallow_page_enter_iframe(ptr, ptr)
+declare i32 @tallow_page_block_resources(ptr)
+declare i32 @tallow_page_handle_cookie_consent(ptr, i32)
+declare i32 @tallow_page_wait_stable(ptr, i64, i64)
+declare ptr @tallow_page_detect_pagination(ptr)
+declare void @tallow_page_free(ptr)
 
 ; Enterprise FFI
-declare ptr @nixe_pii_scan(ptr)
-declare ptr @nixe_pii_redact(ptr)
-declare i64 @nixe_content_fingerprint(ptr)
-declare double @nixe_content_similarity(i64, i64)
-declare ptr @nixe_html_extract_text(ptr, ptr)
-declare ptr @nixe_html_extract_links(ptr)
-declare i32 @nixe_audit_log(ptr, ptr)
-declare ptr @nixe_audit_export()
+declare ptr @tallow_pii_scan(ptr)
+declare ptr @tallow_pii_redact(ptr)
+declare i64 @tallow_content_fingerprint(ptr)
+declare double @tallow_content_similarity(i64, i64)
+declare ptr @tallow_html_extract_text(ptr, ptr)
+declare ptr @tallow_html_extract_links(ptr)
+declare i32 @tallow_audit_log(ptr, ptr)
+declare ptr @tallow_audit_export()
 
 ; Format strings
 @.fmt.int = private unnamed_addr constant [5 x i8] c"%lld\00"
@@ -180,7 +180,7 @@ declare ptr @nixe_audit_export()
 @.str.false = private unnamed_addr constant [6 x i8] c"false\00"
 @.str.nil = private unnamed_addr constant [4 x i8] c"nil\00"
 
-define i32 @nixe.add(i32 %param.a, i32 %param.b) #0 {
+define i32 @tallow.add(i32 %param.a, i32 %param.b) #0 {
 entry:
   %0 = alloca i32
   store i32 %param.a, ptr %0
@@ -195,7 +195,7 @@ entry:
   ret i32 %7
 }
 
-define void @nixe.main() #0 {
+define void @tallow.main() #0 {
 entry:
   %0 = alloca i64
   store i64 10, ptr %0
@@ -205,7 +205,7 @@ entry:
   %3 = trunc i64 %2 to i32
   %4 = load i64, ptr %1
   %5 = trunc i64 %4 to i32
-  %6 = call i32 @nixe.add(i32 %3, i32 %5)
+  %6 = call i32 @tallow.add(i32 %3, i32 %5)
   %7 = alloca i32
   store i32 %6, ptr %7
   %8 = load i32, ptr %7
@@ -229,15 +229,15 @@ if.merge.2:
 }
 
 ; Entry point
-define i32 @__nixe_entry() #0 {
+define i32 @__tallow_entry() #0 {
 entry:
-  call void @nixe.main()
+  call void @tallow.main()
   ret i32 0
 }
 
 define i32 @main(i32 %argc, ptr %argv) #0 {
 entry:
-  %ret = call i32 @__nixe_entry()
+  %ret = call i32 @__tallow_entry()
   ret i32 %ret
 }
 

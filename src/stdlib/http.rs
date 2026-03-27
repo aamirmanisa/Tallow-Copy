@@ -30,7 +30,7 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "listen" => Some(http_listen(args)),
         // Client/Server constructors still fall through to interp.rs inline
         "Client" | "Server" => None,
-        "server" => Some(Err("http.server is not yet implemented".to_string())),
+        "server" => Some(http_listen(args)),
         _ => None,
     }
 }
@@ -47,7 +47,47 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
     }
 }
 
-// ── HTTP Client ──
+// â”€â”€ HTTP Client â”€â”€
+
+/// Detect proxy from TALLOW_PROXY or TALLOW_TOR env vars.
+fn detect_proxy() -> Option<ureq::Proxy> {
+    // Explicit proxy URL: TALLOW_PROXY=socks5://127.0.0.1:9050
+    if let Ok(proxy_url) = std::env::var("TALLOW_PROXY") {
+        if !proxy_url.is_empty() {
+            return ureq::Proxy::new(&proxy_url).ok();
+        }
+    }
+    // Tor shorthand: TALLOW_TOR=1 â†’ socks5://127.0.0.1:9050
+    if std::env::var("TALLOW_TOR").map(|v| v == "1").unwrap_or(false) {
+        return ureq::Proxy::new("socks5://127.0.0.1:9050").ok();
+    }
+    None
+}
+
+/// Build an agent with standard per-phase timeouts and optional proxy.
+fn build_agent(timeout: Option<Duration>) -> ureq::Agent {
+    let t = timeout.unwrap_or(Duration::from_secs(30));
+    let mut builder = ureq::Agent::config_builder()
+        .timeout_global(None)
+        .timeout_per_call(Some(t))
+        .timeout_resolve(Some(Duration::from_secs(10)))
+        .timeout_connect(Some(Duration::from_secs(15)))
+        .timeout_send_request(Some(Duration::from_secs(10)))
+        .timeout_send_body(Some(t))
+        .timeout_recv_response(Some(t))
+        .timeout_recv_body(Some(t))
+        .https_only(false);
+
+    if let Some(proxy) = detect_proxy() {
+        builder = builder.proxy(Some(proxy));
+    }
+    builder.build().new_agent()
+}
+
+/// Shared agent for connection pooling and TLS session reuse.
+static SHARED_AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
+    build_agent(None)
+});
 
 fn extract_headers(args: &[Value]) -> HashMap<String, String> {
     let mut headers = HashMap::new();
@@ -70,6 +110,15 @@ fn extract_timeout(args: &[Value]) -> Option<Duration> {
         }
     }
     None
+}
+
+/// Build an agent with per-call timeout, reusing the shared agent when
+/// no custom timeout is specified.
+fn get_agent(timeout: Option<Duration>) -> ureq::Agent {
+    match timeout {
+        Some(t) => build_agent(Some(t)),
+        None => SHARED_AGENT.clone(),
+    }
 }
 
 fn build_response_value(
@@ -113,14 +162,7 @@ fn http_get(args: Vec<Value>) -> StdlibResult {
 
     let headers = extract_headers(&args[1..]);
     let timeout = extract_timeout(&args[1..]);
-
-    let mut agent_builder = ureq::Agent::config_builder();
-    if let Some(t) = timeout {
-        agent_builder = agent_builder.timeout_global(Some(t));
-    } else {
-        agent_builder = agent_builder.timeout_global(Some(Duration::from_secs(30)));
-    }
-    let agent = agent_builder.build().new_agent();
+    let agent = get_agent(timeout);
 
     let mut req = agent.get(&url);
     for (k, v) in &headers {
@@ -149,14 +191,7 @@ fn http_post(args: Vec<Value>) -> StdlibResult {
     let body = args.get(1).map(|v| v.as_string()).unwrap_or_default();
     let headers = extract_headers(&args[2..]);
     let timeout = extract_timeout(&args[2..]);
-
-    let mut agent_builder = ureq::Agent::config_builder();
-    if let Some(t) = timeout {
-        agent_builder = agent_builder.timeout_global(Some(t));
-    } else {
-        agent_builder = agent_builder.timeout_global(Some(Duration::from_secs(30)));
-    }
-    let agent = agent_builder.build().new_agent();
+    let agent = get_agent(timeout);
 
     let mut req = agent.post(&url);
     let mut has_ct = false;
@@ -192,14 +227,7 @@ fn http_request(method: &str, args: Vec<Value>) -> StdlibResult {
     let body = args.get(1).map(|v| v.as_string()).unwrap_or_default();
     let headers = extract_headers(&args[2..]);
     let timeout = extract_timeout(&args[2..]);
-
-    let mut agent_builder = ureq::Agent::config_builder();
-    if let Some(t) = timeout {
-        agent_builder = agent_builder.timeout_global(Some(t));
-    } else {
-        agent_builder = agent_builder.timeout_global(Some(Duration::from_secs(30)));
-    }
-    let agent = agent_builder.build().new_agent();
+    let agent = get_agent(timeout);
 
     let method_lower = method.to_lowercase();
 
@@ -240,7 +268,7 @@ fn http_request(method: &str, args: Vec<Value>) -> StdlibResult {
     }
 }
 
-// ── HTTP Server ──
+// â”€â”€ HTTP Server â”€â”€
 
 fn http_listen(args: Vec<Value>) -> StdlibResult {
     let port = args
@@ -432,4 +460,30 @@ fn listener_close(port: u16) -> StdlibResult {
     let mut listeners = HTTP_LISTENERS.lock().unwrap();
     listeners.remove(&port);
     Ok(Value::Nil)
+}
+
+/// POST a JSON body to `url` and return the response body, or an error string.
+///
+/// Used by `OtelExporter.export()` (OTLP format) to send spans/metrics to a
+/// configured collector endpoint.  Deliberately separate from the interpreter's
+/// main fetch path so it can be called from `call_otel_sentinel` without
+/// needing access to the `Interpreter` instance.
+pub fn post_json_blocking(url: &str, body: &str) -> Result<String, String> {
+    let agent = SHARED_AGENT.clone();
+    match agent
+        .post(url)
+        .header("Content-Type", "application/json")
+        .send(body.as_bytes())
+    {
+        Ok(resp) => {
+            let status = resp.status().as_u16();
+            let text = resp.into_body().read_to_string().unwrap_or_default();
+            if (200..300).contains(&status) {
+                Ok(text)
+            } else {
+                Err(format!("HTTP {}: {}", status, text))
+            }
+        }
+        Err(e) => Err(e.to_string()),
+    }
 }

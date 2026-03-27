@@ -1,0 +1,11 @@
+node_modules/
+dist/
+src-tauri/target/
+src-tauri/gen/
+src-tauri/Cargo.lock
+*.log
+.vite/
+concept-temp-*.html
+concept-*.png
+mockup-*.html
+favicon-concepts.html

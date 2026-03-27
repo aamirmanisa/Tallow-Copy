@@ -1,6 +1,6 @@
 //! Script runner with inline dependency declarations.
 //!
-//! Supports running standalone `.nx` scripts that declare dependencies
+//! Supports running standalone `.tl` scripts that declare dependencies
 //! inline via either of two comment header formats:
 //!
 //! **PEP 723 style** (auto-detected, no `--script` flag required):
@@ -164,7 +164,7 @@ pub fn parse_pep723_manifest(source: &str) -> Option<HashMap<String, String>> {
 /// 2. Generates tallow.toml with the declared dependencies
 /// 3. Copies the script to the temp project as main.tl
 /// 4. Runs auto_install to fetch dependencies
-/// 5. Returns the path to main.nx in the temp project
+/// 5. Returns the path to main.tl in the temp project
 pub fn prepare_script(script_path: &Path, registry_path: &Path) -> Result<PathBuf, String> {
     let source = std::fs::read_to_string(script_path)
         .map_err(|e| format!("failed to read {}: {}", script_path.display(), e))?;

@@ -334,7 +334,7 @@ pub struct CodeGen<'a> {
     // Merged items: program items + imported items (populated by resolve_imports)
     merged_items: Vec<Item>,
 
-    // Source directory for resolving local imports (relative to .nx file)
+    // Source directory for resolving local imports (relative to .tl file)
     source_dir: Option<String>,
 
     // Whether rand has been seeded in the current function
@@ -567,15 +567,22 @@ impl<'a> CodeGen<'a> {
     /// would replace this in the future.
     pub fn async_stub_source() -> &'static str {
         r#"#include <stdlib.h>
+#include <stdio.h>
 typedef void* (*tallow_async_fn_t)(void*);
 void* tallow_async_spawn(tallow_async_fn_t fn, void* args) { return fn(args); }
 void* tallow_async_await(void* future) { return future; }
-void tallow_async_runtime_init(void) {}
+void tallow_async_runtime_init(void) {
+    static int warned = 0;
+    if (!warned) {
+        warned = 1;
+        fprintf(stderr, "[tallow] warning: async runtime is single-threaded (synchronous stub)\n");
+    }
+}
 void tallow_async_runtime_shutdown(void) {}
 "#
     }
 
-    /// Resolve import statements: parse imported .nx files and merge their items.
+    /// Resolve import statements: parse imported .tl files and merge their items.
     /// stdlib imports (tallow.X) are skipped (handled via module dispatch).
     /// Local imports resolve relative to source_dir.
     fn resolve_imports(&mut self) {
@@ -1125,7 +1132,8 @@ void tallow_async_runtime_shutdown(void) {}
                     self.constants.insert(name, (global, LLType::I8Ptr));
                 }
                 _ => {
-                    // Non-literal const — treat as i64 0 placeholder
+                    // Non-literal const — emit warning and default to i64 0
+                    eprintln!("[codegen] warning: const '{}' has non-literal initializer, defaulting to 0", name);
                     self.constants.insert(name, ("0".into(), LLType::I64));
                 }
             }
@@ -9886,24 +9894,29 @@ impl<'a> CodeGen<'a> {
                 if let Some(arg) = args.first() {
                     let url = self.emit_expr(&arg.value)?;
                     let url_str = self.coerce_to_string(&url)?;
-                    let fmt = self.intern_string("[HTTP GET] %s\\0A");
-                    self.emit_line(&format!("call i32 (ptr, ...) @printf(ptr {fmt}, ptr {url_str})"));
-                    let empty = self.intern_string("");
-                    Ok(Some(LLValue::new(empty, LLType::I8Ptr)))
+                    let resp = self.fresh_reg();
+                    self.emit_line(&format!("{resp} = call ptr @tallow_fetch(ptr {url_str})"));
+                    Ok(Some(LLValue::new(resp, LLType::I8Ptr)))
                 } else {
-                    Ok(Some(LLValue::new("0".into(), LLType::I64)))
+                    Ok(Some(LLValue::new("null".into(), LLType::I8Ptr)))
                 }
             }
             "post" => {
+                // tallow_fetch is GET-only at the FFI layer; body is not forwarded yet.
+                // The URL is passed through so at least the host is contacted.
+                eprintln!("[codegen] warning: http.post() body is not forwarded in compiled mode (FFI stub); only the URL is used");
                 if let Some(arg) = args.first() {
                     let url = self.emit_expr(&arg.value)?;
                     let url_str = self.coerce_to_string(&url)?;
-                    let fmt = self.intern_string("[HTTP POST] %s\\0A");
-                    self.emit_line(&format!("call i32 (ptr, ...) @printf(ptr {fmt}, ptr {url_str})"));
-                    let empty = self.intern_string("");
-                    Ok(Some(LLValue::new(empty, LLType::I8Ptr)))
+                    // Emit (but discard) body arg if present so side-effects are evaluated
+                    if args.len() >= 2 {
+                        let _ = self.emit_expr(&args[1].value)?;
+                    }
+                    let resp = self.fresh_reg();
+                    self.emit_line(&format!("{resp} = call ptr @tallow_fetch(ptr {url_str})"));
+                    Ok(Some(LLValue::new(resp, LLType::I8Ptr)))
                 } else {
-                    Ok(Some(LLValue::new("0".into(), LLType::I64)))
+                    Ok(Some(LLValue::new("null".into(), LLType::I8Ptr)))
                 }
             }
             _ => self.emit_stdlib_stub("http", method),
@@ -9917,7 +9930,7 @@ impl<'a> CodeGen<'a> {
         method: &str,
         _args: &[CallArg],
     ) -> Result<Option<LLValue>, String> {
-        // All net operations are stubs (require socket FFI)
+        eprintln!("[codegen] warning: net.{method}() not yet available in compiled mode");
         self.emit_stdlib_stub("net", method)
     }
 
@@ -9928,7 +9941,7 @@ impl<'a> CodeGen<'a> {
         method: &str,
         _args: &[CallArg],
     ) -> Result<Option<LLValue>, String> {
-        // All db operations are stubs (require SQLite FFI)
+        eprintln!("[codegen] warning: db.{method}() not yet available in compiled mode");
         self.emit_stdlib_stub("db", method)
     }
 
@@ -10062,7 +10075,10 @@ impl<'a> CodeGen<'a> {
                     self.emit_stdlib_stub("compress", method)
                 }
             }
-            _ => self.emit_stdlib_stub("compress", method),
+            _ => {
+                eprintln!("[codegen] warning: compress.{method}() not yet available in compiled mode");
+                self.emit_stdlib_stub("compress", method)
+            }
         }
     }
 
@@ -10220,7 +10236,10 @@ impl<'a> CodeGen<'a> {
                     self.emit_stdlib_stub("regex", method)
                 }
             }
-            _ => self.emit_stdlib_stub("regex", method),
+            _ => {
+                eprintln!("[codegen] warning: regex.{method}() not yet available in compiled mode");
+                self.emit_stdlib_stub("regex", method)
+            }
         }
     }
 }
@@ -10298,6 +10317,7 @@ fn escape_llvm_string(s: &str) -> String {
 /// - `-fno-ident`: Suppresses compiler version comment in output object
 /// - Windows: `-Wl,/Brepro` zeros the PE timestamp field
 /// - Linux: `-Wl,--build-id=sha1` for deterministic build ID
+#[allow(dead_code)]
 fn build_deterministic_clang_args() -> Vec<String> {
     build_deterministic_clang_args_for_target(&TargetConfig::host())
 }
@@ -10351,6 +10371,7 @@ fn find_clang() -> Option<String> {
 /// 2. `lib/` subdirectory next to the tallow binary
 /// 3. `target/release/` relative to CWD (development mode)
 /// 4. `target/debug/` relative to CWD (development mode)
+#[allow(dead_code)]
 fn find_runtime_lib() -> Option<String> {
     find_runtime_lib_for_target(&TargetConfig::host())
 }
@@ -16801,8 +16822,7 @@ mod tests {
                 let resp = http.get("https://example.com")
             }
         "#);
-        assert!(ir.contains("[HTTP GET] %s"), "http.get should have GET format string");
-        assert!(ir.contains("@printf"), "http.get should call printf");
+        assert!(ir.contains("@tallow_fetch"), "http.get should call tallow_fetch FFI");
     }
 
     #[test]
@@ -16812,7 +16832,7 @@ mod tests {
                 let resp = http.post("https://example.com/api")
             }
         "#);
-        assert!(ir.contains("[HTTP POST] %s"), "http.post should have POST format string");
+        assert!(ir.contains("@tallow_fetch"), "http.post should call tallow_fetch FFI");
     }
 
     #[test]
@@ -17746,7 +17766,7 @@ fn main() {
 
     #[test]
     fn async_runtime_e2e_compile() {
-        // End-to-end: compile an async .nx program and verify the IR + stub are correct
+        // End-to-end: compile an async .tl program and verify the IR + stub are correct
         let source = r#"
             async fn fetch_data() -> i64 {
                 42
@@ -18865,18 +18885,18 @@ fn main() {
 
     #[test]
     fn codegen_self_host_compiles() {
-        // Verify self_host.nx (1256-line Tallow subset compiler) generates valid LLVM IR
+        // Verify self_host.tl (1256-line Tallow subset compiler) generates valid LLVM IR
         // without panicking. This is the end-to-end stress test for the codegen pipeline.
         let source = std::fs::read_to_string("examples/self_host.tl")
             .unwrap_or_default();
         if source.is_empty() { return; } // skip if file not found
 
         let (tokens, errors) = lexer::tokenize(&source);
-        assert!(errors.is_empty(), "self_host.nx lex errors: {errors:?}");
-        let program = parser::Parser::parse(tokens).expect("self_host.nx parse error");
+        assert!(errors.is_empty(), "self_host.tl lex errors: {errors:?}");
+        let program = parser::Parser::parse(tokens).expect("self_host.tl parse error");
         let (env, _) = TypeChecker::new(&program).check();
         let mut cg = CodeGen::new(&program, &env);
-        let ir = cg.emit_module().expect("self_host.nx codegen error");
+        let ir = cg.emit_module().expect("self_host.tl codegen error");
 
         // Verify IR has expected structure for a 1256-line program
         assert!(ir.contains("define void @tallow.main()"), "should have main function");

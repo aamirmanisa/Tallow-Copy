@@ -3,7 +3,7 @@
 
 import { useState } from "react";
 import { RefreshCcw, Loader2, X } from "lucide-react";
-import { useDeltaSyncMutation } from "@/lib/tauri";
+import { useDeltaSync } from "@/lib/tauri";
 import {
   useTransferStore,
   createTransferJob,
@@ -28,7 +28,7 @@ export function SyncConfigDialog({
   const [jobs, setJobs] = useState(4);
   const [processing, setProcessing] = useState(false);
 
-  const syncMutation = useDeltaSyncMutation();
+  const syncMutation = useDeltaSync();
   const addJob = useTransferStore((s) => s.addJob);
 
   if (!open) return null;
@@ -44,15 +44,12 @@ export function SyncConfigDialog({
 
     try {
       await syncMutation.mutateAsync({
-        src: srcPath,
-        dest: destPath,
+        source: srcPath,
+        target: destPath,
         options: {
           verify,
           delete_extra: deleteExtra,
           jobs,
-        },
-        onProgress: (event) => {
-          // Progress handled by createSyncProgressChannel
         },
       });
     } catch {
@@ -73,25 +70,35 @@ export function SyncConfigDialog({
     <div className="fixed inset-0 z-50 flex items-center justify-center">
       {/* Backdrop */}
       <div
-        className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+        className="absolute inset-0 backdrop-blur-sm"
+        style={{ background: "oklch(0 0 0 / 0.60)" }}
         onClick={handleClose}
       />
 
       {/* Dialog */}
-      <div className="relative w-full max-w-md bg-zinc-900 border border-zinc-700 rounded-lg shadow-xl">
+      <div
+        className="relative w-full max-w-md rounded-lg shadow-xl border"
+        style={{
+          background: "var(--surface-card)",
+          borderColor: "var(--border)",
+        }}
+      >
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-4 border-b border-zinc-800">
+        <div
+          className="flex items-center justify-between px-5 py-4 border-b"
+          style={{ borderColor: "var(--border)" }}
+        >
           <div className="flex items-center gap-2">
-            <RefreshCcw className="w-5 h-5 text-blue-400" />
-            <h2 className="text-sm font-medium text-zinc-100">
+            <RefreshCcw className="w-5 h-5" style={{ color: "var(--accent-400)" }} />
+            <h2 className="text-sm font-medium" style={{ color: "var(--text-primary)" }}>
               Delta Sync Configuration
             </h2>
           </div>
           <button
             onClick={handleClose}
-            className="p-1 hover:bg-zinc-800 rounded transition-colors"
+            className="p-1 rounded transition-colors hover:bg-[var(--surface-hover)]"
           >
-            <X className="w-4 h-4 text-zinc-400" />
+            <X className="w-4 h-4" style={{ color: "var(--text-secondary)" }} />
           </button>
         </div>
 
@@ -99,20 +106,34 @@ export function SyncConfigDialog({
         <form onSubmit={handleSubmit} className="px-5 py-4 space-y-4">
           {/* Source */}
           <div>
-            <label className="block text-xs text-zinc-400 mb-1">
+            <label className="block text-xs mb-1" style={{ color: "var(--text-secondary)" }}>
               Source Directory
             </label>
-            <div className="px-3 py-2 bg-zinc-950 border border-zinc-800 rounded text-sm text-zinc-300 truncate">
+            <div
+              className="px-3 py-2 rounded text-sm truncate border"
+              style={{
+                background: "var(--surface-base)",
+                borderColor: "var(--border)",
+                color: "var(--text-secondary)",
+              }}
+            >
               {srcPath}
             </div>
           </div>
 
           {/* Destination */}
           <div>
-            <label className="block text-xs text-zinc-400 mb-1">
+            <label className="block text-xs mb-1" style={{ color: "var(--text-secondary)" }}>
               Destination Directory
             </label>
-            <div className="px-3 py-2 bg-zinc-950 border border-zinc-800 rounded text-sm text-zinc-300 truncate">
+            <div
+              className="px-3 py-2 rounded text-sm truncate border"
+              style={{
+                background: "var(--surface-base)",
+                borderColor: "var(--border)",
+                color: "var(--text-secondary)",
+              }}
+            >
               {destPath}
             </div>
           </div>
@@ -124,13 +145,18 @@ export function SyncConfigDialog({
                 type="checkbox"
                 checked={verify}
                 onChange={(e) => setVerify(e.target.checked)}
-                className="w-4 h-4 rounded border-zinc-700 bg-zinc-950 text-blue-600 focus:ring-blue-500"
+                className="w-4 h-4 rounded"
+                style={{
+                  borderColor: "var(--border)",
+                  background: "var(--surface-base)",
+                  accentColor: "var(--accent-500)",
+                }}
               />
               <div>
-                <span className="text-sm text-zinc-200">
+                <span className="text-sm" style={{ color: "var(--text-primary)" }}>
                   Verify with BLAKE3
                 </span>
-                <p className="text-[10px] text-zinc-500">
+                <p className="text-[10px]" style={{ color: "var(--text-tertiary)" }}>
                   Verify file integrity after sync using BLAKE3 hashes
                 </p>
               </div>
@@ -141,20 +167,25 @@ export function SyncConfigDialog({
                 type="checkbox"
                 checked={deleteExtra}
                 onChange={(e) => setDeleteExtra(e.target.checked)}
-                className="w-4 h-4 rounded border-zinc-700 bg-zinc-950 text-blue-600 focus:ring-blue-500"
+                className="w-4 h-4 rounded"
+                style={{
+                  borderColor: "var(--border)",
+                  background: "var(--surface-base)",
+                  accentColor: "var(--accent-500)",
+                }}
               />
               <div>
-                <span className="text-sm text-zinc-200">
+                <span className="text-sm" style={{ color: "var(--text-primary)" }}>
                   Delete extra files
                 </span>
-                <p className="text-[10px] text-zinc-500">
+                <p className="text-[10px]" style={{ color: "var(--text-tertiary)" }}>
                   Remove files in destination that don't exist in source
                 </p>
               </div>
             </label>
 
             <div>
-              <label className="block text-xs text-zinc-400 mb-1">
+              <label className="block text-xs mb-1" style={{ color: "var(--text-secondary)" }}>
                 Parallel Jobs
               </label>
               <input
@@ -165,9 +196,16 @@ export function SyncConfigDialog({
                 onChange={(e) =>
                   setJobs(Math.min(32, Math.max(1, parseInt(e.target.value) || 1)))
                 }
-                className="w-20 px-3 py-1.5 bg-zinc-950 border border-zinc-800 rounded text-sm text-zinc-100 focus:outline-none focus:border-blue-500 transition-colors"
+                className="w-20 px-3 py-1.5 rounded text-sm transition-colors focus:outline-none border"
+                style={{
+                  background: "var(--surface-base)",
+                  borderColor: "var(--border)",
+                  color: "var(--text-primary)",
+                }}
+                onFocus={(e) => (e.currentTarget.style.borderColor = "var(--accent-500)")}
+                onBlur={(e) => (e.currentTarget.style.borderColor = "var(--border)")}
               />
-              <span className="ml-2 text-[10px] text-zinc-500">
+              <span className="ml-2 text-[10px]" style={{ color: "var(--text-tertiary)" }}>
                 (1-32, default 4)
               </span>
             </div>
@@ -179,14 +217,19 @@ export function SyncConfigDialog({
               type="button"
               onClick={handleClose}
               disabled={processing}
-              className="px-4 py-2 text-xs text-zinc-400 hover:bg-zinc-800 rounded transition-colors disabled:opacity-50"
+              className="px-4 py-2 text-xs rounded transition-colors disabled:opacity-50 hover:bg-[var(--surface-hover)]"
+              style={{ color: "var(--text-secondary)" }}
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={processing}
-              className="flex items-center gap-2 px-4 py-2 text-xs text-white bg-blue-600 hover:bg-blue-700 rounded transition-colors disabled:opacity-50"
+              className="flex items-center gap-2 px-4 py-2 text-xs rounded transition-colors disabled:opacity-50 hover:opacity-90"
+              style={{
+                background: "var(--accent-500)",
+                color: "oklch(0.15 0.01 192)",
+              }}
             >
               {processing && <Loader2 className="w-3 h-3 animate-spin" />}
               Start Sync

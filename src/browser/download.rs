@@ -21,6 +21,7 @@ const CFT_LAST_KNOWN_GOOD_URL: &str =
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BrowserPlatform {
     Linux64,
+    LinuxRiscV64,
     MacArm64,
     MacX64,
     Win32,
@@ -32,6 +33,7 @@ impl BrowserPlatform {
     pub fn detect() -> Result<Self, BrowserError> {
         match (std::env::consts::OS, std::env::consts::ARCH) {
             ("linux", "x86_64") => Ok(BrowserPlatform::Linux64),
+            ("linux", "riscv64") => Ok(BrowserPlatform::LinuxRiscV64),
             ("macos", "aarch64") => Ok(BrowserPlatform::MacArm64),
             ("macos", "x86_64") => Ok(BrowserPlatform::MacX64),
             ("windows", "x86_64") => Ok(BrowserPlatform::Win64),
@@ -43,13 +45,44 @@ impl BrowserPlatform {
     }
 
     /// Returns the CfT API platform string.
+    ///
+    /// RISC-V returns a sentinel value because Chrome for Testing does not
+    /// ship RISC-V binaries. Callers that depend on this string to select a
+    /// CfT download should check `is_cft_supported()` first.
     pub fn as_cft_str(&self) -> &'static str {
         match self {
             BrowserPlatform::Linux64 => "linux64",
+            BrowserPlatform::LinuxRiscV64 => "linux-riscv64",
             BrowserPlatform::MacArm64 => "mac-arm64",
             BrowserPlatform::MacX64 => "mac-x64",
             BrowserPlatform::Win32 => "win32",
             BrowserPlatform::Win64 => "win64",
+        }
+    }
+
+    /// Whether this platform has Chrome for Testing binaries available.
+    ///
+    /// Returns `false` for RISC-V — Google does not ship CfT binaries for
+    /// RISC-V. On RISC-V, install Chromium from your distribution:
+    ///   Debian/Ubuntu:  `sudo apt install chromium`
+    ///   Fedora/openSUSE: `sudo dnf install chromium`
+    ///   Arch Linux:     `sudo pacman -S chromium`
+    pub fn is_cft_supported(&self) -> bool {
+        !matches!(self, BrowserPlatform::LinuxRiscV64)
+    }
+
+    /// Returns a human-readable hint for platforms without CfT support.
+    pub fn cft_unsupported_hint(&self) -> Option<&'static str> {
+        match self {
+            BrowserPlatform::LinuxRiscV64 => Some(
+                "Chrome for Testing does not ship RISC-V binaries. \
+                 Install Chromium from your distribution package manager:\n\
+                 \n  Debian/Ubuntu:     sudo apt install chromium\
+                 \n  Fedora/openSUSE:  sudo dnf install chromium\
+                 \n  Arch Linux:       sudo pacman -S chromium\
+                 \n\nThen pass the path with `--chrome-path /usr/bin/chromium`."
+            ),
+            _ => None,
         }
     }
 
@@ -59,6 +92,10 @@ impl BrowserPlatform {
         match self {
             BrowserPlatform::Linux64 => {
                 "chrome-headless-shell-linux64/chrome-headless-shell"
+            }
+            BrowserPlatform::LinuxRiscV64 => {
+                // No managed install — must use system Chromium
+                "chromium"
             }
             BrowserPlatform::MacArm64 => {
                 "chrome-headless-shell-mac-arm64/chrome-headless-shell"
@@ -80,6 +117,7 @@ impl BrowserPlatform {
     pub fn chrome_full_executable(&self) -> &'static str {
         match self {
             BrowserPlatform::Linux64 => "chrome-linux64/chrome",
+            BrowserPlatform::LinuxRiscV64 => "chromium",
             BrowserPlatform::MacArm64 => {
                 "chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
             }
@@ -501,11 +539,12 @@ fn find_system_chrome() -> Option<PathBuf> {
             "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
         )]
     } else {
-        // Linux
+        // Linux (including RISC-V — uses distribution-provided Chromium)
         vec![
             PathBuf::from("/usr/bin/google-chrome"),
             PathBuf::from("/usr/bin/chromium-browser"),
             PathBuf::from("/usr/bin/chromium"),
+            PathBuf::from("/usr/bin/chromium-browser-stable"),
         ]
     };
 
@@ -519,6 +558,13 @@ fn find_system_chrome() -> Option<PathBuf> {
 /// Returns the path to the installed Chrome executable.
 pub fn install_browser(full: bool) -> Result<PathBuf, BrowserError> {
     let platform = BrowserPlatform::detect()?;
+
+    // RISC-V has no Chrome for Testing binaries — return a helpful error
+    if !platform.is_cft_supported() {
+        let hint = platform.cft_unsupported_hint().unwrap_or("No CfT binaries available for this platform.");
+        return Err(BrowserError::DownloadFailed(hint.to_string()));
+    }
+
     let variant = if full { "chrome" } else { "chrome-headless-shell" };
 
     eprintln!("Fetching latest stable Chrome for Testing version...");
@@ -596,6 +642,7 @@ mod tests {
     #[test]
     fn test_as_cft_str_all_variants() {
         assert_eq!(BrowserPlatform::Linux64.as_cft_str(), "linux64");
+        assert_eq!(BrowserPlatform::LinuxRiscV64.as_cft_str(), "linux-riscv64");
         assert_eq!(BrowserPlatform::MacArm64.as_cft_str(), "mac-arm64");
         assert_eq!(BrowserPlatform::MacX64.as_cft_str(), "mac-x64");
         assert_eq!(BrowserPlatform::Win32.as_cft_str(), "win32");
@@ -603,10 +650,39 @@ mod tests {
     }
 
     #[test]
+    fn test_riscv_not_cft_supported() {
+        assert!(!BrowserPlatform::LinuxRiscV64.is_cft_supported());
+        assert!(BrowserPlatform::Linux64.is_cft_supported());
+        assert!(BrowserPlatform::Win64.is_cft_supported());
+        assert!(BrowserPlatform::MacArm64.is_cft_supported());
+    }
+
+    #[test]
+    fn test_riscv_hint_contains_package_manager_instructions() {
+        let hint = BrowserPlatform::LinuxRiscV64.cft_unsupported_hint();
+        assert!(hint.is_some());
+        let h = hint.unwrap();
+        assert!(h.contains("RISC-V"));
+        assert!(h.contains("apt") || h.contains("dnf") || h.contains("pacman"));
+        assert!(h.contains("chromium"));
+    }
+
+    #[test]
+    fn test_non_riscv_platforms_have_no_hint() {
+        assert!(BrowserPlatform::Linux64.cft_unsupported_hint().is_none());
+        assert!(BrowserPlatform::Win64.cft_unsupported_hint().is_none());
+        assert!(BrowserPlatform::MacArm64.cft_unsupported_hint().is_none());
+    }
+
+    #[test]
     fn test_chrome_executable_all_variants() {
         assert_eq!(
             BrowserPlatform::Linux64.chrome_executable(),
             "chrome-headless-shell-linux64/chrome-headless-shell"
+        );
+        assert_eq!(
+            BrowserPlatform::LinuxRiscV64.chrome_executable(),
+            "chromium"
         );
         assert_eq!(
             BrowserPlatform::MacArm64.chrome_executable(),

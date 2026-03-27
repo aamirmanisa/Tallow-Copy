@@ -1,29 +1,33 @@
-# Rust build output
+# Build artifacts
 target/
+dist/
+node_modules/
 
-# Binary artifacts
-*.exe
-*.lib
-*.exp
-*.dll
-*.pdb
-*.o
-*.obj
-
-# Distribution archives
-dist/*.zip
-
-# Editor/IDE
+# IDE
 .vscode/
-*.swp
-*.swo
-*~
+.idea/
+.cursor/
 
 # OS
-Thumbs.db
-Desktop.ini
 .DS_Store
+Thumbs.db
+desktop.ini
 
-# Temporary
-out.txt
-*.tmp
+# Temp/generated
+*.log
+gh_page1.json
+apps/tallowsync/concept-temp-*.html
+apps/tallowsync/concept-*.png
+apps/tallowsync/dist/
+apps/tallowsync/node_modules/
+apps/tallowsync/src-tauri/target/
+apps/tallowsync/src-tauri/gen/
+apps/tallowsync/src-tauri/icons/node_modules/
+crates/*/target/
+
+# Secrets (should never exist, but just in case)
+.env
+.env.*
+*.pem
+*.key
+credentials.json

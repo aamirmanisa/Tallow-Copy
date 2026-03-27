@@ -18,12 +18,14 @@ pub mod html_parser;
 pub mod interaction;
 pub mod network;
 pub mod page;
+pub mod plugins;
 pub mod pool;
 pub mod privacy;
 pub mod process;
 pub mod recording;
 pub mod retry;
 pub mod robots;
+pub mod scheduler;
 pub mod session;
 pub mod stealth;
 pub mod trace;
@@ -84,6 +86,11 @@ pub use visual::{
     capture_screenshot, capture_viewport_screenshot, capture_element_screenshot,
     print_to_pdf, PdfOptions, compare_screenshots, DiffResult,
     save_baseline, load_baseline, compare_with_baseline, BaselineManifest,
+};
+pub use scheduler::{
+    ScheduledJob, ScheduleStore, SchedulerDaemon, Frequency, MissedPolicy,
+    parse_interval, print_schedule_table, CronExpr, validate_daily_time,
+    epoch_secs, format_epoch,
 };
 pub use recording::{
     RecordingConfig, RecordingResult, encode_frames, encode_as_avi_mjpeg,

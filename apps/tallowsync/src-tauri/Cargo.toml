@@ -1,6 +1,6 @@
 [package]
 name = "tallowsync"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2024"
 description = "TallowSync - Desktop file sync powered by the Tallow engine"
 
@@ -12,14 +12,34 @@ tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-updater = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-global-shortcut = "2"
+tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 tallow = { path = "../../../" }
-blake3 = "1.8"
+tallow-crypto = { path = "../../../crates/tallow-crypto" }
+tallow-net = { path = "../../../crates/tallow-net" }
+tallow-protocol = { path = "../../../crates/tallow-protocol" }
 tauri-specta = { version = "2.0.0-rc.21", features = ["typescript"] }
 specta = { version = "=2.0.0-rc.22", features = ["derive"] }
 specta-typescript = "0.0.9"
+ureq = "2"
+urlencoding = "2"
+open = "5"
+base64 = "0.22"
+sha2 = "0.10"
+rand = "0.9"
+image = { version = "0.25.10", features = ["png"] }
+bytes = "1"
+rayon = "1.10"
+rusqlite = { version = "0.34", features = ["bundled"] }
+memmap2 = "0.9"
+notify = { version = "7", features = ["macos_kqueue"] }
+filetime = "0.2"
+dirs-next = "2"
+blake3 = "1"
+lz4_flex = "0.11"
+crossbeam-channel = "0.5"
 
 [features]
 default = ["custom-protocol"]

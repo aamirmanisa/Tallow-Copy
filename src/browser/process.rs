@@ -39,6 +39,12 @@ pub struct BrowserConfig {
     /// `--disable-infobars` to the launch arguments. JS-level evasion is
     /// handled separately by `Page::apply_stealth()`.
     pub stealth: bool,
+    /// Proxy server for all browser traffic.
+    ///
+    /// Supports: `socks5://host:port`, `http://host:port`, `https://host:port`
+    /// For Tor: set to `socks5://127.0.0.1:9050`
+    /// For I2P: set to `http://127.0.0.1:4444`
+    pub proxy: Option<String>,
 }
 
 impl BrowserConfig {
@@ -99,6 +105,7 @@ impl Default for BrowserConfig {
             user_data_dir: None,
             timeout: Duration::from_secs(30),
             stealth: false,
+            proxy: None,
         }
     }
 }
@@ -155,13 +162,18 @@ impl BrowserProcess {
         ]);
 
         // Stealth flags: reduce automation detection at the Chrome process level.
-        // JS-level evasion (navigator.webdriver, etc.) is handled separately
-        // by Page::apply_stealth() / stealth::inject_stealth_scripts().
         if config.stealth {
             cmd.args([
                 "--disable-blink-features=AutomationControlled",
                 "--disable-infobars",
             ]);
+        }
+
+        // Proxy: route ALL browser traffic through proxy (Tor, SOCKS5, HTTP)
+        if let Some(ref proxy) = config.proxy {
+            cmd.arg(format!("--proxy-server={proxy}"));
+            // Bypass proxy for localhost (CDP debugging connection)
+            cmd.arg("--proxy-bypass-list=localhost;127.0.0.1");
         }
 
         // User data directory — always use a temp dir to avoid conflicts with user's Chrome
@@ -460,6 +472,7 @@ mod tests {
             user_data_dir: Some(PathBuf::from("/tmp/chrome-data")),
             timeout: Duration::from_secs(60),
             stealth: false,
+            proxy: None,
         };
 
         assert!(!config.headless);
@@ -525,6 +538,7 @@ mod tests {
         // and test the flag names that would be passed.
         let config = BrowserConfig {
             stealth: true,
+            proxy: None,
             ..BrowserConfig::default()
         };
         assert!(config.stealth);
@@ -542,6 +556,7 @@ mod tests {
     fn test_stealth_false_does_not_add_stealth_args() {
         let config = BrowserConfig {
             stealth: false,
+            proxy: None,
             ..BrowserConfig::default()
         };
         assert!(!config.stealth);

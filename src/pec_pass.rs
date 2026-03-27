@@ -18,6 +18,7 @@ use crate::error::Diagnostics;
 // ── Known PEC functions ─────────────────────────────────────────────────────
 
 /// Functions that ARE valid PEC contexts (can receive MetaPrivate values).
+#[allow(dead_code)]
 const PEC_FUNCTIONS: &[&str] = &[
     "ZkCircuit.prove",
     "ZkCircuit.verify",

@@ -30,7 +30,7 @@ pub async fn speed_test() -> Result<SpeedTestResult, String> {
 
         // BLAKE3 hash speed
         let hash_start = Instant::now();
-        let _hash = blake3::hash(&data);
+        let _hash = tallow_crypto::hash::blake3::hash(&data);
         let hash_elapsed = hash_start.elapsed().as_secs_f64();
         let hash_mb_s = size_mb / hash_elapsed;
 

@@ -322,21 +322,21 @@ summary:hover { color: #93c5fd; }
 <span class="comment"># Auto-parallelizes: 8 threads default, ~3-7 GB/s on NVMe</span></code></pre>
 </div>
 
-<h3>pack / unpack — NIXD Archive Format</h3>
+<h3>pack / unpack — TWD Archive Format</h3>
 
 <div class="card">
-<pre><code><span class="cmd">tallow pack</span> <span class="arg">&lt;directory&gt;</span> <span class="arg">&lt;output.nixd&gt;</span> [<span class="flag">--compress</span>]
-<span class="cmd">tallow unpack</span> <span class="arg">&lt;archive.nixd&gt;</span> <span class="flag">--output</span> <span class="arg">&lt;directory&gt;</span></code></pre>
+<pre><code><span class="cmd">tallow pack</span> <span class="arg">&lt;directory&gt;</span> <span class="arg">&lt;output.twd&gt;</span> [<span class="flag">--compress</span>]
+<span class="cmd">tallow unpack</span> <span class="arg">&lt;archive.twd&gt;</span> <span class="flag">--output</span> <span class="arg">&lt;directory&gt;</span></code></pre>
 
 <div class="badges"><span class="tag real">FULL FOLDER STRUCTURE</span><span class="tag speed">ZSTD COMPRESSION</span></div>
 
 <pre><code><span class="comment"># Pack entire project with compression</span>
-<span class="cmd">tallow pack</span> <span class="arg">./my-project</span> <span class="arg">project.nixd</span> <span class="flag">--compress</span>
-<span class="comment"># Output: project.nixd (zstd compressed, BLAKE3-verified)</span>
+<span class="cmd">tallow pack</span> <span class="arg">./my-project</span> <span class="arg">project.twd</span> <span class="flag">--compress</span>
+<span class="comment"># Output: project.twd (zstd compressed, BLAKE3-verified)</span>
 <span class="comment"># All subdirectories, files, permissions preserved</span>
 
 <span class="comment"># Unpack to restore</span>
-<span class="cmd">tallow unpack</span> <span class="arg">project.nixd</span> <span class="flag">--output</span> <span class="arg">./restored</span>
+<span class="cmd">tallow unpack</span> <span class="arg">project.twd</span> <span class="flag">--output</span> <span class="arg">./restored</span>
 <span class="comment"># All files, structure, timestamps restored exactly</span></code></pre>
 </div>
 
@@ -627,7 +627,7 @@ preserve_owner = false</code></pre>
 <div class="card">
 <pre><code><span class="cmd">tallow send</span> <span class="arg">file1.txt file2.pdf ./mydir</span> <span class="flag">--to</span> <span class="arg">192.168.1.5:6881</span> <span class="flag">--compress</span>
 <span class="comment"># Multiple files + directories in one transfer</span>
-<span class="comment"># Auto-compressed with zstd, folder structure preserved (NIXD format)</span></code></pre>
+<span class="comment"># Auto-compressed with zstd, folder structure preserved (TWD format)</span></code></pre>
 </div>
 
 <h3>send-text — Text Message Transfer</h3>
@@ -682,7 +682,7 @@ preserve_owner = false</code></pre>
 <span class="comment"># Self-destruct after 3 downloads</span>
 <span class="cmd">tallow share</span> <span class="arg">onetime.pdf</span> <span class="flag">--max-downloads</span> <span class="arg">3</span>
 
-<span class="comment"># Share entire folder (auto-pack as NIXD)</span>
+<span class="comment"># Share entire folder (auto-pack as TWD)</span>
 <span class="cmd">tallow share</span> <span class="arg">./my-project</span>
 <span class="comment"># Browser: dark-themed landing page with BLAKE3 hash displayed</span></code></pre>
 
