@@ -906,6 +906,21 @@ void tallow_async_runtime_shutdown(void) {}
         ir.push_str("declare void @tallow_page_free(ptr)\n");
         ir.push('\n');
 
+        // IPPool + io_uring FFI
+        ir.push_str("; IPPool + io_uring FFI\n");
+        ir.push_str("declare ptr @tallow_ippool_create(i32, i32)\n");
+        ir.push_str("declare ptr @tallow_ippool_acquire(ptr)\n");
+        ir.push_str("declare void @tallow_ippool_release(ptr, ptr)\n");
+        ir.push_str("declare i32 @tallow_ippool_active(ptr)\n");
+        ir.push_str("declare i32 @tallow_ippool_capacity(ptr)\n");
+        ir.push_str("declare ptr @tallow_ippool_backend_name(ptr)\n");
+        ir.push_str("declare ptr @tallow_iouring_read_file(ptr)\n");
+        ir.push_str("declare i32 @tallow_iouring_write_file(ptr, ptr, i64)\n");
+        ir.push_str("declare ptr @tallow_iouring_backend_name()\n");
+        ir.push_str("declare i32 @tallow_kernel_tune_apply()\n");
+        ir.push_str("declare void @tallow_kernel_tune_rollback(ptr)\n");
+        ir.push('\n');
+
         // Enterprise FFI declarations
         ir.push_str("; Enterprise FFI\n");
         ir.push_str("declare ptr @tallow_pii_scan(ptr)\n");
@@ -16448,6 +16463,18 @@ mod tests {
         assert!(ir.contains("declare i32 @tallow_page_wait_stable(ptr, i64, i64)"), "should declare tallow_page_wait_stable");
         assert!(ir.contains("declare ptr @tallow_page_detect_pagination(ptr)"), "should declare tallow_page_detect_pagination");
         assert!(ir.contains("declare void @tallow_page_free(ptr)"), "should declare tallow_page_free");
+        // IPPool + io_uring FFI declarations
+        assert!(ir.contains("declare ptr @tallow_ippool_create(i32, i32)"), "should declare tallow_ippool_create");
+        assert!(ir.contains("declare ptr @tallow_ippool_acquire(ptr)"), "should declare tallow_ippool_acquire");
+        assert!(ir.contains("declare void @tallow_ippool_release(ptr, ptr)"), "should declare tallow_ippool_release");
+        assert!(ir.contains("declare i32 @tallow_ippool_active(ptr)"), "should declare tallow_ippool_active");
+        assert!(ir.contains("declare i32 @tallow_ippool_capacity(ptr)"), "should declare tallow_ippool_capacity");
+        assert!(ir.contains("declare ptr @tallow_ippool_backend_name(ptr)"), "should declare tallow_ippool_backend_name");
+        assert!(ir.contains("declare ptr @tallow_iouring_read_file(ptr)"), "should declare tallow_iouring_read_file");
+        assert!(ir.contains("declare i32 @tallow_iouring_write_file(ptr, ptr, i64)"), "should declare tallow_iouring_write_file");
+        assert!(ir.contains("declare ptr @tallow_iouring_backend_name()"), "should declare tallow_iouring_backend_name");
+        assert!(ir.contains("declare i32 @tallow_kernel_tune_apply()"), "should declare tallow_kernel_tune_apply");
+        assert!(ir.contains("declare void @tallow_kernel_tune_rollback(ptr)"), "should declare tallow_kernel_tune_rollback");
         // Enterprise FFI declarations
         assert!(ir.contains("declare ptr @tallow_pii_scan(ptr)"), "should declare tallow_pii_scan");
         assert!(ir.contains("declare ptr @tallow_pii_redact(ptr)"), "should declare tallow_pii_redact");
