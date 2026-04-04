@@ -24,6 +24,37 @@ use std::process::Command;
 // Public types
 // ---------------------------------------------------------------------------
 
+/// Video codec for ffmpeg-based recording.
+#[derive(Debug, Clone, PartialEq)]
+pub enum RecordingCodec {
+    /// H.264 / AVC — widely compatible, fast encoding.
+    H264,
+    /// VP9 — royalty-free, good compression, slower encoding.
+    VP9,
+    /// AV1 — next-gen royalty-free, best compression, slowest encoding.
+    AV1,
+}
+
+impl RecordingCodec {
+    /// Return the ffmpeg encoder name for this codec.
+    pub fn ffmpeg_codec(&self) -> &'static str {
+        match self {
+            RecordingCodec::H264 => "libx264",
+            RecordingCodec::VP9 => "libvpx-vp9",
+            RecordingCodec::AV1 => "libaom-av1",
+        }
+    }
+
+    /// Return the default file extension for this codec.
+    pub fn file_extension(&self) -> &'static str {
+        match self {
+            RecordingCodec::H264 => "mp4",
+            RecordingCodec::VP9 => "webm",
+            RecordingCodec::AV1 => "mp4",
+        }
+    }
+}
+
 /// Configuration for a screencast recording session.
 #[derive(Debug, Clone)]
 pub struct RecordingConfig {
@@ -42,6 +73,14 @@ pub struct RecordingConfig {
     /// Maximum frames to keep in memory at once. Older frames are dropped when
     /// this limit is exceeded. Default: 1800 (60 s at 30 fps).
     pub max_frames_in_memory: usize,
+    /// Video codec for ffmpeg encoding. Default: `RecordingCodec::H264`.
+    pub codec: RecordingCodec,
+    /// Constant Rate Factor (quality). Lower = better quality, larger file.
+    /// Valid range: 0–51 for H264, 0–63 for VP9/AV1. Default: 18.
+    pub crf: u32,
+    /// Whether to capture system audio (requires ffmpeg and platform support).
+    /// Default: `false`.
+    pub capture_audio: bool,
 }
 
 impl Default for RecordingConfig {
@@ -53,6 +92,9 @@ impl Default for RecordingConfig {
             quality: 90,
             format: "mp4".to_string(),
             max_frames_in_memory: 1800,
+            codec: RecordingCodec::H264,
+            crf: 18,
+            capture_audio: false,
         }
     }
 }
@@ -174,12 +216,9 @@ pub fn encode_with_ffmpeg(
         .to_string_lossy()
         .into_owned();
 
-    // Choose codec from format
-    let vcodec = if output_path.ends_with(".webm") {
-        "libvpx-vp9"
-    } else {
-        "libx264"
-    };
+    // Use codec from config instead of guessing from file extension
+    let vcodec = config.codec.ffmpeg_codec();
+    let crf_str = config.crf.to_string();
 
     let ffmpeg_bin = find_ffmpeg()
         .ok_or_else(|| "ffmpeg not found; run `tallow ffmpeg install`".to_string())?;
@@ -194,7 +233,7 @@ pub fn encode_with_ffmpeg(
             "-c:v",
             vcodec,
             "-crf",
-            "18",
+            &crf_str,
             "-pix_fmt",
             "yuv420p",
             "-s",
@@ -734,5 +773,27 @@ mod tests {
     fn test_ffmpeg_available_returns_bool() {
         // We can't assert either way, just verify it doesn't panic
         let _ = ffmpeg_available();
+    }
+
+    #[test]
+    fn recording_codec_ffmpeg_names() {
+        assert_eq!(RecordingCodec::H264.ffmpeg_codec(), "libx264");
+        assert_eq!(RecordingCodec::VP9.ffmpeg_codec(), "libvpx-vp9");
+        assert_eq!(RecordingCodec::AV1.ffmpeg_codec(), "libaom-av1");
+    }
+
+    #[test]
+    fn recording_codec_extensions() {
+        assert_eq!(RecordingCodec::H264.file_extension(), "mp4");
+        assert_eq!(RecordingCodec::VP9.file_extension(), "webm");
+        assert_eq!(RecordingCodec::AV1.file_extension(), "mp4");
+    }
+
+    #[test]
+    fn test_recording_config_new_fields_defaults() {
+        let cfg = RecordingConfig::default();
+        assert_eq!(cfg.codec, RecordingCodec::H264);
+        assert_eq!(cfg.crf, 18);
+        assert!(!cfg.capture_audio);
     }
 }
