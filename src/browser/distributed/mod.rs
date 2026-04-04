@@ -12,3 +12,5 @@ pub mod scheduler;
 pub use coordinator::{ClusterState, NodeCoordinator, NodeInfo};
 pub use discovery::PoolDiscovery;
 pub use registry::{SessionEntry, SessionRegistry};
+pub use relay::CdpRelay;
+pub use scheduler::WorkDistributor;
