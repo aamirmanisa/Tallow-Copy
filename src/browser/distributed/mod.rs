@@ -1,0 +1,12 @@
+//! Distributed browser pool module.
+//!
+//! Provides session registry, coordinator, discovery, relay, and scheduler
+//! for distributing browser sessions across multiple nodes.
+
+pub mod coordinator;
+pub mod discovery;
+pub mod registry;
+pub mod relay;
+pub mod scheduler;
+
+pub use registry::{SessionEntry, SessionRegistry};
