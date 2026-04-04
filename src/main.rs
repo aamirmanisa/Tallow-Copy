@@ -805,6 +805,25 @@ enum Command {
         #[arg(long, short = 'q')]
         quiet: bool,
     },
+    /// Manage Tor daemon instances for anonymous browsing
+    Tor {
+        #[command(subcommand)]
+        action: TorAction,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum TorAction {
+    /// Start Tor daemon instances
+    Start {
+        /// Number of instances (default: 1)
+        #[arg(long, default_value = "1")]
+        instances: usize,
+    },
+    /// Stop all managed Tor instances
+    Stop,
+    /// Show status of Tor instances
+    Status,
 }
 
 #[derive(Subcommand, Debug)]
@@ -4223,6 +4242,7 @@ fn real_main() -> anyhow::Result<()> {
                         timeout: std::time::Duration::from_secs(30),
                         stealth: true,
                         proxy: proxy_url.clone(),
+                        use_pipe: false,
                     };
                     let proc = browser::process::BrowserProcess::launch(&config)
                         .unwrap_or_else(|e| { eprintln!("Failed to launch Chrome: {e}"); std::process::exit(1); });
@@ -4496,6 +4516,44 @@ fn real_main() -> anyhow::Result<()> {
                                 }
                             }
                         }
+                    }
+                }
+            }
+            return Ok(());
+        }
+        Command::Tor { ref action } => {
+            match action {
+                TorAction::Start { instances } => {
+                    let rt = tokio::runtime::Runtime::new().unwrap();
+                    eprintln!("Starting {instances} Tor instance(s)...");
+                    match rt.block_on(tallow::tor::TorManager::start(*instances)) {
+                        Ok(mgr) => {
+                            for inst in mgr.instances() {
+                                eprintln!("  SOCKS: socks5://127.0.0.1:{}  Control: {}", inst.socks_port, inst.control_port);
+                            }
+                            eprintln!("\nTor is running. Press Ctrl+C to stop.");
+                            let (tx, rx) = std::sync::mpsc::channel();
+                            ctrlc::set_handler(move || { let _ = tx.send(()); }).ok();
+                            let _ = rx.recv();
+                            eprintln!("\nStopping Tor...");
+                            drop(mgr);
+                        }
+                        Err(e) => eprintln!("Failed to start Tor: {e}"),
+                    }
+                }
+                TorAction::Stop => {
+                    eprintln!("Note: Managed Tor instances stop automatically when the process exits.");
+                    eprintln!("To stop background instances, kill their processes manually.");
+                }
+                TorAction::Status => {
+                    let rt = tokio::runtime::Runtime::new().unwrap();
+                    match rt.block_on(tallow::tor::TorManager::detect_system_tor()) {
+                        Some(inst) => {
+                            eprintln!("System Tor detected:");
+                            eprintln!("  SOCKS: socks5://127.0.0.1:{}", inst.socks_port);
+                            eprintln!("  Control: {}", inst.control_port);
+                        }
+                        None => eprintln!("No system Tor detected on default ports (9050/9051)."),
                     }
                 }
             }

@@ -66,6 +66,10 @@ pub struct PoolConfig {
     pub browser_config: BrowserConfig,
     /// Proxy URLs for IPPool-style routing (empty = no proxy).
     pub proxies: Vec<String>,
+    /// Route browser traffic through Tor (default: false).
+    pub tor_enabled: bool,
+    /// Number of Tor instances to spawn for pool rotation (default: 1).
+    pub tor_instances: usize,
     /// Clear cookies/storage on release (default: true).
     pub recycle_on_release: bool,
 }
@@ -77,6 +81,8 @@ impl Default for PoolConfig {
             max_tasks_per_instance: 100,
             browser_config: BrowserConfig::default(),
             proxies: Vec::new(),
+            tor_enabled: false,
+            tor_instances: 1,
             recycle_on_release: true,
         }
     }
