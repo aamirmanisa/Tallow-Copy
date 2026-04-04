@@ -45,6 +45,17 @@ pub struct BrowserConfig {
     /// For Tor: set to `socks5://127.0.0.1:9050`
     /// For I2P: set to `http://127.0.0.1:4444`
     pub proxy: Option<String>,
+    /// Use pipe transport (`--remote-debugging-pipe`) instead of WebSocket.
+    ///
+    /// Pipe transport communicates via inherited file descriptors (fd 3/4 on Unix)
+    /// or named pipes on Windows, offering ~1.5x lower latency than WebSocket.
+    /// When enabled, `--remote-debugging-port` is not passed and no TCP port is opened.
+    ///
+    /// **Note:** Pipe transport is not yet fully implemented in the CDP client.
+    /// Setting this to `true` will configure the browser correctly but
+    /// `CdpClient::connect_pipe` will return an error until the write abstraction
+    /// is in place. Default: `false`.
+    pub use_pipe: bool,
 }
 
 impl BrowserConfig {
@@ -106,6 +117,7 @@ impl Default for BrowserConfig {
             timeout: Duration::from_secs(30),
             stealth: false,
             proxy: None,
+            use_pipe: false,
         }
     }
 }
@@ -141,8 +153,12 @@ impl BrowserProcess {
         // Build command
         let mut cmd = Command::new(&config.chrome_path);
 
-        // Core debugging flag
-        cmd.arg(format!("--remote-debugging-port={port}"));
+        // Core debugging flag — pipe vs WebSocket transport
+        if config.use_pipe {
+            cmd.arg("--remote-debugging-pipe");
+        } else {
+            cmd.arg(format!("--remote-debugging-port={port}"));
+        }
 
         // Headless mode
         if config.headless {
@@ -473,6 +489,7 @@ mod tests {
             timeout: Duration::from_secs(60),
             stealth: false,
             proxy: None,
+            use_pipe: false,
         };
 
         assert!(!config.headless);

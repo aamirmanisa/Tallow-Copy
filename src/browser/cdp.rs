@@ -694,14 +694,44 @@ impl CdpClient {
     pub async fn connect_pipe(
         _process: &mut std::process::Child,
     ) -> Result<Self, BrowserError> {
-        // TODO(pipe-transport): implement platform-specific fd/named-pipe I/O.
-        // Unix path:   tokio AsyncFd wrapping fd 3 + fd 4 inherited by child.
-        // Windows path: tokio named_pipe client connecting to \\.\pipe\chrome_<pid>.
+        // TODO(pipe-transport): Full pipe transport implementation.
+        //
+        // The `write` field on CdpClient is currently `Arc<Mutex<WsSink>>` — a
+        // concrete WebSocket sink type.  Pipe transport produces an `AsyncFd`-
+        // backed writer (Unix) or `tokio::net::windows::named_pipe` writer
+        // (Windows), neither of which is type-compatible with `WsSink`.
+        //
+        // To unblock this, the `write` field must be abstracted to a trait object
+        // or enum transport, e.g.:
+        //
+        //   enum CdpWriter {
+        //       WebSocket(WsSink),
+        //       #[cfg(unix)]   Pipe(tokio::io::BufWriter<tokio::fs::File>),
+        //       #[cfg(windows)] Pipe(tokio::net::windows::named_pipe::NamedPipeClient),
+        //   }
+        //
+        // Once that refactor is done the implementation is straightforward:
+        //
+        // Unix path:
+        //   1. Extract fd 3 (browser→host read) and fd 4 (host→browser write)
+        //      from the child process via `ChildStdio` or raw fd.
+        //   2. Wrap in tokio `AsyncFd` / `tokio::fs::File::from_std`.
+        //   3. Frame with newline-delimited JSON (CDP pipe protocol).
+        //   4. Spawn read loop identical to WS but reading from the pipe reader.
+        //
+        // Windows path:
+        //   1. Connect to `\\.\pipe\chrome.{pid}.devtools` named pipe.
+        //   2. Use `tokio::net::windows::named_pipe::ClientOptions`.
+        //   3. Same framing and read loop as Unix.
+        //
+        // The browser must be launched with `--remote-debugging-pipe` (see
+        // BrowserConfig::use_pipe). Port-based and pipe-based debugging are
+        // mutually exclusive in Chromium.
         Err(BrowserError::ConnectionFailed(
-            "CDP pipe transport requires platform-specific fd handling \
-             (Unix: inherited fds 3/4; Windows: named pipe + OVERLAPPED I/O). \
-             Use WebSocket transport instead — it is the default and has no \
-             functional difference for the current feature set."
+            "CDP pipe transport is not yet implemented. The CdpClient::write \
+             field requires abstraction from the concrete WsSink type to support \
+             pipe writers. Set BrowserConfig::use_pipe = false (the default) to \
+             use WebSocket transport instead."
                 .into(),
         ))
     }
@@ -923,6 +953,16 @@ mod tests {
 
         assert_eq!(err.code, -32000);
         assert_eq!(err.message, "Cannot navigate to invalid URL");
+    }
+
+    // -----------------------------------------------------------------------
+    // Pipe transport config
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn transport_mode_pipe_variant_exists() {
+        let mode = TransportMode::Pipe;
+        assert_eq!(mode, TransportMode::Pipe);
     }
 
     // -----------------------------------------------------------------------
