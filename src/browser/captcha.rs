@@ -21,6 +21,14 @@ pub enum CaptchaType {
     HCaptcha,
     /// Cloudflare Turnstile challenge.
     Turnstile,
+    /// AWS WAF CAPTCHA challenge.
+    AwsWaf,
+    /// Arkose Labs (formerly FunCaptcha) enterprise challenge.
+    ArkoseLabs,
+    /// DataDome bot-protection CAPTCHA.
+    DataDome,
+    /// FunCaptcha (legacy Arkose Labs integration).
+    FunCaptcha,
 }
 
 impl CaptchaType {
@@ -31,6 +39,10 @@ impl CaptchaType {
             CaptchaType::ReCaptchaV3 => "RecaptchaV3TaskProxyless",
             CaptchaType::HCaptcha => "HCaptchaTaskProxyless",
             CaptchaType::Turnstile => "TurnstileTaskProxyless",
+            CaptchaType::AwsWaf => "AntiAwsTask",
+            CaptchaType::ArkoseLabs => "ArkoseLabsTaskProxyless",
+            CaptchaType::DataDome => "DataDomeSliderTask",
+            CaptchaType::FunCaptcha => "FunCaptchaTaskProxyless",
         }
     }
 
@@ -40,6 +52,10 @@ impl CaptchaType {
             CaptchaType::ReCaptchaV2 | CaptchaType::ReCaptchaV3 => "gRecaptchaResponse",
             CaptchaType::HCaptcha => "token",
             CaptchaType::Turnstile => "token",
+            CaptchaType::AwsWaf => "cookie",
+            CaptchaType::ArkoseLabs => "token",
+            CaptchaType::DataDome => "cookie",
+            CaptchaType::FunCaptcha => "token",
         }
     }
 }
@@ -51,6 +67,10 @@ impl std::fmt::Display for CaptchaType {
             CaptchaType::ReCaptchaV3 => write!(f, "reCAPTCHA v3"),
             CaptchaType::HCaptcha => write!(f, "hCaptcha"),
             CaptchaType::Turnstile => write!(f, "Cloudflare Turnstile"),
+            CaptchaType::AwsWaf => write!(f, "AWS WAF"),
+            CaptchaType::ArkoseLabs => write!(f, "Arkose Labs"),
+            CaptchaType::DataDome => write!(f, "DataDome"),
+            CaptchaType::FunCaptcha => write!(f, "FunCaptcha"),
         }
     }
 }
@@ -61,6 +81,59 @@ pub struct CaptchaInfo {
     pub captcha_type: CaptchaType,
     pub site_key: Option<String>,
     pub element_selector: String,
+}
+
+// ── CAPTCHA solver backends ─────────────────────────────────────────
+
+/// Supported CAPTCHA solving service backends.
+///
+/// Each variant carries the base URL, submit path, and result path for the
+/// corresponding third-party API.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CaptchaBackend {
+    /// 2Captcha — <https://2captcha.com>
+    TwoCaptcha,
+    /// Anti-Captcha — <https://api.anti-captcha.com>
+    AntiCaptcha,
+    /// CapSolver — <https://api.capsolver.com>
+    CapSolver,
+    /// CapMonster — <https://api.capmonster.cloud>
+    CapMonster,
+    /// Custom service URL using a 2Captcha-compatible API.
+    Custom(String),
+}
+
+impl CaptchaBackend {
+    /// Return the base URL for this backend (no trailing slash).
+    pub fn base_url(&self) -> &str {
+        match self {
+            CaptchaBackend::TwoCaptcha => "https://2captcha.com",
+            CaptchaBackend::AntiCaptcha => "https://api.anti-captcha.com",
+            CaptchaBackend::CapSolver => "https://api.capsolver.com",
+            CaptchaBackend::CapMonster => "https://api.capmonster.cloud",
+            CaptchaBackend::Custom(url) => url.as_str(),
+        }
+    }
+
+    /// Return the path used to submit a new solve task.
+    pub fn submit_path(&self) -> &str {
+        match self {
+            CaptchaBackend::TwoCaptcha | CaptchaBackend::Custom(_) => "/in.php",
+            CaptchaBackend::AntiCaptcha
+            | CaptchaBackend::CapSolver
+            | CaptchaBackend::CapMonster => "/createTask",
+        }
+    }
+
+    /// Return the path used to poll for a solve result.
+    pub fn result_path(&self) -> &str {
+        match self {
+            CaptchaBackend::TwoCaptcha | CaptchaBackend::Custom(_) => "/res.php",
+            CaptchaBackend::AntiCaptcha
+            | CaptchaBackend::CapSolver
+            | CaptchaBackend::CapMonster => "/getTaskResult",
+        }
+    }
 }
 
 // ── Detection (BRCA-01) ─────────────────────────────────────────────
@@ -209,7 +282,12 @@ pub struct CaptchaSolverConfig {
     /// API key for the solver service.
     pub api_key: String,
     /// Base URL of the solver service (e.g., "https://api.2captcha.com").
+    ///
+    /// Kept for backward compatibility. When `backend` is set, the backend's
+    /// `base_url()` takes precedence over this field.
     pub service_url: String,
+    /// Solver backend to use for submit/result endpoints.
+    pub backend: CaptchaBackend,
     /// Maximum time to wait for a solution.
     pub timeout: Duration,
     /// Interval between polling for the solution.
@@ -217,14 +295,22 @@ pub struct CaptchaSolverConfig {
 }
 
 impl CaptchaSolverConfig {
-    /// Create a new config with default timeout (120s) and poll interval (5s).
+    /// Create a new config with default timeout (120s), poll interval (5s),
+    /// and `TwoCaptcha` backend.
     pub fn new(api_key: &str, service_url: &str) -> Self {
         Self {
             api_key: api_key.to_string(),
             service_url: service_url.to_string(),
+            backend: CaptchaBackend::TwoCaptcha,
             timeout: Duration::from_secs(120),
             poll_interval: Duration::from_secs(5),
         }
+    }
+
+    /// Set the solver backend (builder pattern).
+    pub fn with_backend(mut self, backend: CaptchaBackend) -> Self {
+        self.backend = backend;
+        self
     }
 }
 
@@ -426,6 +512,21 @@ pub fn build_inject_js(captcha: &CaptchaInfo, solution: &str) -> String {
                 escaped, escaped
             )
         }
+        // New CAPTCHA types — solution injection is service-specific and
+        // typically handled via cookie or header rather than DOM injection.
+        CaptchaType::AwsWaf
+        | CaptchaType::ArkoseLabs
+        | CaptchaType::DataDome
+        | CaptchaType::FunCaptcha => {
+            format!(
+                r#"(function() {{
+    // Generic token injection: set a hidden input if present.
+    var el = document.querySelector('[name="captcha-response"]');
+    if (el) {{ el.value = "{}"; }}
+}})()"#,
+                escaped
+            )
+        }
     }
 }
 
@@ -549,6 +650,16 @@ fn build_manual_solve_check_js(captcha: &CaptchaInfo) -> String {
         CaptchaType::Turnstile => {
             r#"(function() {
                 var el = document.querySelector('[name="cf-turnstile-response"]');
+                return el !== null && el.value !== '';
+            })()"#
+                .to_string()
+        }
+        CaptchaType::AwsWaf
+        | CaptchaType::ArkoseLabs
+        | CaptchaType::DataDome
+        | CaptchaType::FunCaptcha => {
+            r#"(function() {
+                var el = document.querySelector('[name="captcha-response"]');
                 return el !== null && el.value !== '';
             })()"#
                 .to_string()
@@ -785,5 +896,38 @@ mod tests {
         );
         assert_eq!(CaptchaType::HCaptcha.solution_field(), "token");
         assert_eq!(CaptchaType::Turnstile.solution_field(), "token");
+    }
+
+    #[test]
+    fn captcha_backend_urls() {
+        // TwoCaptcha
+        let b = CaptchaBackend::TwoCaptcha;
+        assert_eq!(b.base_url(), "https://2captcha.com");
+        assert_eq!(b.submit_path(), "/in.php");
+        assert_eq!(b.result_path(), "/res.php");
+
+        // AntiCaptcha
+        let b = CaptchaBackend::AntiCaptcha;
+        assert_eq!(b.base_url(), "https://api.anti-captcha.com");
+        assert_eq!(b.submit_path(), "/createTask");
+        assert_eq!(b.result_path(), "/getTaskResult");
+
+        // CapSolver
+        let b = CaptchaBackend::CapSolver;
+        assert_eq!(b.base_url(), "https://api.capsolver.com");
+        assert_eq!(b.submit_path(), "/createTask");
+        assert_eq!(b.result_path(), "/getTaskResult");
+
+        // CapMonster
+        let b = CaptchaBackend::CapMonster;
+        assert_eq!(b.base_url(), "https://api.capmonster.cloud");
+        assert_eq!(b.submit_path(), "/createTask");
+        assert_eq!(b.result_path(), "/getTaskResult");
+
+        // Custom — uses 2Captcha-compatible paths
+        let b = CaptchaBackend::Custom("https://my-solver.example.com".to_string());
+        assert_eq!(b.base_url(), "https://my-solver.example.com");
+        assert_eq!(b.submit_path(), "/in.php");
+        assert_eq!(b.result_path(), "/res.php");
     }
 }
