@@ -119,6 +119,17 @@ impl RobotsCache {
     }
 }
 
+// ── Robots Policy ──────────────────────────────────────────────────────────
+
+/// Controls behavior when robots.txt is missing (404) or unreachable.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum RobotsPolicy {
+    /// Allow crawling if robots.txt is missing (current default, fail-open).
+    Permissive,
+    /// Block crawling if robots.txt is missing or unreachable.
+    Strict,
+}
+
 // ── Per-Domain Rate Limiter ─────────────────────────────────────────────────
 
 /// Token bucket for a single domain.
@@ -173,6 +184,7 @@ impl TokenBucket {
 pub struct RateLimiter {
     buckets: HashMap<String, TokenBucket>,
     default_rate: f64,
+    crawl_delays: HashMap<String, Duration>,
 }
 
 impl RateLimiter {
@@ -181,7 +193,13 @@ impl RateLimiter {
         Self {
             buckets: HashMap::new(),
             default_rate: f64::MAX,
+            crawl_delays: HashMap::new(),
         }
+    }
+
+    /// Set a Crawl-delay for a specific domain (from robots.txt Crawl-delay directive).
+    pub fn set_crawl_delay(&mut self, domain: &str, delay: Duration) {
+        self.crawl_delays.insert(domain.to_string(), delay);
     }
 
     /// Configure the rate limit for a specific domain (requests per second).
@@ -225,7 +243,15 @@ impl RateLimiter {
     }
 
     /// Async blocking acquire: waits using tokio::time::sleep until a token is available.
+    ///
+    /// If a Crawl-delay has been set for the domain (via `set_crawl_delay`),
+    /// the delay is applied before acquiring from the token bucket.
     pub async fn acquire_async(&mut self, domain: &str) -> Result<(), BrowserError> {
+        // Honour robots.txt Crawl-delay if set for this domain.
+        if let Some(delay) = self.crawl_delays.get(domain) {
+            tokio::time::sleep(*delay).await;
+        }
+
         let bucket = self
             .buckets
             .entry(domain.to_string())
@@ -437,6 +463,21 @@ mod tests {
         for _ in 0..1000 {
             assert!(limiter.try_acquire("unknown.com").is_ok());
         }
+    }
+
+    #[test]
+    fn robots_policy_strict_vs_permissive() {
+        assert_ne!(RobotsPolicy::Strict, RobotsPolicy::Permissive);
+        assert_eq!(RobotsPolicy::Strict, RobotsPolicy::Strict);
+        assert_eq!(RobotsPolicy::Permissive, RobotsPolicy::Permissive);
+    }
+
+    #[test]
+    fn crawl_delay_stored() {
+        let mut limiter = RateLimiter::new();
+        let delay = Duration::from_secs(2);
+        limiter.set_crawl_delay("example.com", delay);
+        assert_eq!(limiter.crawl_delays.get("example.com"), Some(&delay));
     }
 
     #[test]
