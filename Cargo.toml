@@ -110,6 +110,7 @@ kuznyechik = "0.8"
 # Block cipher modes
 cbc = "0.1"
 fast_rsync = "0.2.0"
+io-uring = { version = "0.7", optional = true }
 tallow-net = { path = "crates/tallow-net", default-features = false, features = ["onion"] }
 
 [features]
@@ -117,6 +118,7 @@ default = []
 packet-capture = ["dep:pcap"]
 tor = []
 wireguard = []
+io-uring-backend = ["dep:io-uring"]
 
 [dev-dependencies]
 insta = "1"

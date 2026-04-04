@@ -13,6 +13,7 @@ use std::os::raw::c_char;
 use std::sync::OnceLock;
 
 pub mod browser;
+pub mod io_uring_runtime;
 pub mod crypto_ffi;
 pub mod enterprise_ffi;
 pub mod fetch;
