@@ -1,0 +1,139 @@
+//! Tor-aware stealth profile for Tallow browser automation.
+//!
+//! When routing through Tor, the browser fingerprint must match the Tor Browser
+//! to avoid detection. This module provides a Tor Browser-specific stealth
+//! profile and utilities for detecting Tor proxy connections.
+
+use super::stealth::StealthProfile;
+
+/// Returns a `StealthProfile` matching the Tor Browser fingerprint.
+///
+/// Tor Browser is based on Firefox ESR with specific hardened defaults:
+/// - Window size is fixed at 1000x900
+/// - WebGL is blocked (vendor/renderer report empty)
+/// - Canvas fingerprinting is blocked entirely (seed 0)
+/// - Hardware concurrency is clamped to 2
+/// - Timezone is always UTC regardless of locale
+pub fn tor_browser_profile() -> StealthProfile {
+    StealthProfile {
+        user_agent: "Mozilla/5.0 (Windows NT 10.0; rv:128.0) Gecko/20100101 Firefox/128.0"
+            .to_string(),
+        platform: "Win32".to_string(),
+        vendor: String::new(),
+        languages: vec!["en-US".to_string(), "en".to_string()],
+        hardware_concurrency: 2,
+        device_memory: 8.0,
+        max_touch_points: 0,
+        viewport: (1000, 900),
+        device_scale_factor: 1.0,
+        webgl_vendor: String::new(),
+        webgl_renderer: String::new(),
+        timezone: "UTC".to_string(),
+        locale: "en-US".to_string(),
+        canvas_noise_seed: 0,
+    }
+}
+
+/// Returns `true` if the proxy URL looks like a Tor SOCKS proxy.
+///
+/// Checks for `socks5://` or `socks5h://` schemes pointing to localhost
+/// (`127.0.0.1` or `localhost`) on standard Tor ports 9050-9059
+/// (multi-instance range).
+pub fn is_tor_proxy(proxy: &str) -> bool {
+    let lower = proxy.to_lowercase();
+
+    // Must be a SOCKS5 proxy (Tor uses SOCKS5)
+    let rest = if let Some(r) = lower.strip_prefix("socks5h://") {
+        r
+    } else if let Some(r) = lower.strip_prefix("socks5://") {
+        r
+    } else {
+        return false;
+    };
+
+    // Must be localhost
+    let after_host = if let Some(r) = rest.strip_prefix("127.0.0.1:") {
+        r
+    } else if let Some(r) = rest.strip_prefix("localhost:") {
+        r
+    } else {
+        return false;
+    };
+
+    // Extract port number (strip any trailing path/query)
+    let port_str = after_host.split(&['/', '?', '#'][..]).next().unwrap_or("");
+    if let Ok(port) = port_str.parse::<u16>() {
+        (9050..=9059).contains(&port)
+    } else {
+        false
+    }
+}
+
+/// Adjusts an existing `StealthProfile` to match the Tor Browser fingerprint.
+///
+/// Overrides user agent, viewport, timezone, locale, hardware concurrency,
+/// WebGL vendor/renderer, and canvas noise seed to match `tor_browser_profile()`.
+pub fn adjust_stealth_for_tor(profile: &mut StealthProfile) {
+    let tor = tor_browser_profile();
+    profile.user_agent = tor.user_agent;
+    profile.viewport = tor.viewport;
+    profile.timezone = tor.timezone;
+    profile.locale = tor.locale;
+    profile.hardware_concurrency = tor.hardware_concurrency;
+    profile.webgl_vendor = tor.webgl_vendor;
+    profile.webgl_renderer = tor.webgl_renderer;
+    profile.canvas_noise_seed = tor.canvas_noise_seed;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tor_profile_matches_tor_browser() {
+        let p = tor_browser_profile();
+        assert!(
+            p.user_agent.contains("Firefox/128.0"),
+            "UA should contain Firefox/128.0"
+        );
+        assert_eq!(p.viewport, (1000, 900), "viewport should be 1000x900");
+        assert_eq!(p.timezone, "UTC", "timezone should be UTC");
+        assert_eq!(
+            p.hardware_concurrency, 2,
+            "hardware_concurrency should be 2"
+        );
+        assert!(
+            p.webgl_vendor.is_empty(),
+            "webgl_vendor should be empty (blocked)"
+        );
+        assert!(
+            p.webgl_renderer.is_empty(),
+            "webgl_renderer should be empty (blocked)"
+        );
+    }
+
+    #[test]
+    fn is_tor_proxy_detection() {
+        // Should detect standard Tor SOCKS proxies
+        assert!(is_tor_proxy("socks5://127.0.0.1:9050"));
+        assert!(is_tor_proxy("socks5://127.0.0.1:9052"));
+        assert!(is_tor_proxy("socks5h://127.0.0.1:9050"));
+        assert!(is_tor_proxy("socks5://localhost:9050"));
+
+        // Should reject non-Tor proxies
+        assert!(!is_tor_proxy("socks5://127.0.0.1:1080"));
+        assert!(!is_tor_proxy("http://proxy.example.com:8080"));
+    }
+
+    #[test]
+    fn adjust_stealth_modifies_profile() {
+        let mut profile = StealthProfile::chrome_windows();
+        assert_eq!(profile.viewport, (1920, 1080));
+        assert_eq!(profile.timezone, "America/New_York");
+
+        adjust_stealth_for_tor(&mut profile);
+
+        assert_eq!(profile.viewport, (1000, 900));
+        assert_eq!(profile.timezone, "UTC");
+    }
+}

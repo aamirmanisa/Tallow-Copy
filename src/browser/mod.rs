@@ -28,6 +28,7 @@ pub mod robots;
 pub mod scheduler;
 pub mod session;
 pub mod stealth;
+pub mod tor_stealth;
 pub mod trace;
 pub mod visual;
 
@@ -72,7 +73,7 @@ pub use captcha::{
 pub use stealth::StealthProfile;
 pub use devices::{DeviceDescriptor, get_device, list_devices, list_devices_by_category, device_count};
 pub use accessibility::{
-    AXNode, AXProperty, AXValue, WcagAuditResult, WcagViolation, ConsentBannerInfo,
+    AXNode, AXProperty, AXValue, WcagAuditResult, WcagLevel, WcagViolation, ConsentBannerInfo,
     get_accessibility_tree, query_accessibility_node, run_wcag_audit,
     detect_consent_banner, accept_consent, reject_tracking_cookies, impact_weight,
 };
