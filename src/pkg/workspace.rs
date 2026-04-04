@@ -219,6 +219,7 @@ impl PackageRegistry for WorkspaceRegistry<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pkg::{parse_manifest, InMemoryRegistry};
 
     #[test]
     fn test_discover_members() {

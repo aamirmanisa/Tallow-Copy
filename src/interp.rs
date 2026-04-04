@@ -15568,6 +15568,8 @@ impl Interpreter {
                         ..Default::default()
                     },
                     proxies: Vec::new(),
+                    tor_enabled: false,
+                    tor_instances: 0,
                     recycle_on_release: true,
                 };
                 match rt.block_on(crate::browser::BrowserPool::new(config)) {

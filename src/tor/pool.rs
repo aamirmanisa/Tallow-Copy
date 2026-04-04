@@ -1,1 +1,210 @@
-// Tor connection pool — will be implemented in the next task.
+//! Tor connection pool with circuit rotation policies.
+//!
+//! [`TorPool`] wraps a [`TorManager`] and provides high-level methods for
+//! obtaining fresh Tor circuits, stream-isolated proxy configs, and
+//! round-robin instance selection with configurable rotation.
+
+use std::net::{IpAddr, SocketAddr};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::sync::Mutex;
+
+use tallow_net::privacy::socks5::{ProxyAuth, ProxyConfig};
+use tallow_net::privacy::tor_control::TorError;
+
+use super::manager::TorManager;
+
+// ---------------------------------------------------------------------------
+// RotationPolicy
+// ---------------------------------------------------------------------------
+
+/// Determines when the pool requests a new Tor circuit (NEWNYM).
+#[derive(Debug, Clone)]
+pub enum RotationPolicy {
+    /// Signal NEWNYM before every request.
+    PerRequest,
+    /// Signal NEWNYM every `n` requests.
+    PerBatch(u32),
+    /// Signal NEWNYM every given duration (treated as manual for now).
+    PerDuration(Duration),
+    /// User calls [`TorPool::new_circuit`] explicitly.
+    Manual,
+}
+
+// ---------------------------------------------------------------------------
+// TorPool
+// ---------------------------------------------------------------------------
+
+/// A pool of Tor instances with automatic circuit rotation.
+///
+/// The pool round-robins across instances and applies the configured
+/// [`RotationPolicy`] to decide when to signal NEWNYM for fresh circuits.
+pub struct TorPool {
+    manager: Arc<Mutex<TorManager>>,
+    rotation: RotationPolicy,
+    request_counter: AtomicU64,
+    instance_index: AtomicU64,
+}
+
+impl TorPool {
+    /// Start `instances` Tor daemons and wrap them in a pool with the given
+    /// rotation policy.
+    pub async fn new(instances: usize, rotation: RotationPolicy) -> Result<Self, TorError> {
+        let manager = TorManager::start(instances).await?;
+        Ok(Self {
+            manager: Arc::new(Mutex::new(manager)),
+            rotation,
+            request_counter: AtomicU64::new(0),
+            instance_index: AtomicU64::new(0),
+        })
+    }
+
+    /// Obtain a [`ProxyConfig`] for the next Tor instance, applying the
+    /// rotation policy to decide whether to request a fresh circuit first.
+    ///
+    /// Instance selection is round-robin across all running instances.
+    pub async fn fresh_circuit(&self) -> Result<ProxyConfig, TorError> {
+        let count = self.request_counter.fetch_add(1, Ordering::Relaxed);
+
+        let mut mgr = self.manager.lock().await;
+        let n = mgr.count();
+        if n == 0 {
+            return Err(TorError::Protocol("no tor instances running".into()));
+        }
+
+        let idx = (self.instance_index.fetch_add(1, Ordering::Relaxed) % n as u64) as usize;
+
+        // Apply rotation policy.
+        match &self.rotation {
+            RotationPolicy::PerRequest => {
+                let instance = &mut mgr.instances_mut()[idx];
+                let ctrl = instance.connect_control().await?;
+                ctrl.signal_newnym().await?;
+            }
+            RotationPolicy::PerBatch(batch_size) => {
+                if *batch_size > 0 && count % (*batch_size as u64) == 0 {
+                    let instance = &mut mgr.instances_mut()[idx];
+                    let ctrl = instance.connect_control().await?;
+                    ctrl.signal_newnym().await?;
+                }
+            }
+            RotationPolicy::PerDuration(_) | RotationPolicy::Manual => {
+                // No automatic rotation.
+            }
+        }
+
+        let socks_port = mgr.instances()[idx].socks_port;
+        let socks5_addr: SocketAddr = ([127, 0, 0, 1], socks_port).into();
+
+        Ok(ProxyConfig {
+            socks5_addr,
+            tor_mode: true,
+            auth: None,
+        })
+    }
+
+    /// Return a [`ProxyConfig`] with unique SOCKS5 authentication credentials
+    /// so that Tor's `IsolateSOCKSAuth` gives this stream its own circuit.
+    ///
+    /// The username is the caller-supplied `stream_id` and the password is a
+    /// random hex string, ensuring each call gets an isolated circuit.
+    pub async fn isolate(&self, stream_id: &str) -> Result<ProxyConfig, TorError> {
+        let mgr = self.manager.lock().await;
+        let n = mgr.count();
+        if n == 0 {
+            return Err(TorError::Protocol("no tor instances running".into()));
+        }
+
+        let idx = (self.instance_index.fetch_add(1, Ordering::Relaxed) % n as u64) as usize;
+        let socks_port = mgr.instances()[idx].socks_port;
+        let socks5_addr: SocketAddr = ([127, 0, 0, 1], socks_port).into();
+
+        Ok(ProxyConfig {
+            socks5_addr,
+            tor_mode: true,
+            auth: Some(ProxyAuth {
+                username: stream_id.to_owned(),
+                password: rand_hex_16(),
+            }),
+        })
+    }
+
+    /// Signal NEWNYM on **all** running instances, requesting fresh circuits.
+    pub async fn new_circuit(&self) -> Result<(), TorError> {
+        let mut mgr = self.manager.lock().await;
+        let n = mgr.count();
+        for i in 0..n {
+            let instance = &mut mgr.instances_mut()[i];
+            let ctrl = instance.connect_control().await?;
+            ctrl.signal_newnym().await?;
+        }
+        Ok(())
+    }
+
+    /// Query the exit IP address of a specific Tor instance.
+    pub async fn exit_ip(&self, instance_idx: usize) -> Result<IpAddr, TorError> {
+        let mut mgr = self.manager.lock().await;
+        let instances = mgr.instances_mut();
+        if instance_idx >= instances.len() {
+            return Err(TorError::Protocol(format!(
+                "instance index {instance_idx} out of range (have {})",
+                instances.len()
+            )));
+        }
+        let ctrl = instances[instance_idx].connect_control().await?;
+        ctrl.get_exit_ip().await
+    }
+
+    /// Stop all managed Tor instances.
+    pub async fn stop(&self) {
+        let mut mgr = self.manager.lock().await;
+        mgr.stop().await;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+/// Generate a 16-character hex string derived from the current system time.
+///
+/// This is used to produce unique SOCKS auth passwords for stream isolation.
+/// It is **not** cryptographically secure — it only needs to be unique per
+/// call so that Tor assigns a distinct circuit.
+fn rand_hex_16() -> String {
+    use std::time::SystemTime;
+    let nanos = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_nanos();
+    format!("{:016x}", nanos)
+}
+
+// ---------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rotation_policy_constructible() {
+        let _a = RotationPolicy::PerRequest;
+        let _b = RotationPolicy::PerBatch(10);
+        let _c = RotationPolicy::PerDuration(Duration::from_secs(60));
+        let _d = RotationPolicy::Manual;
+    }
+
+    #[test]
+    fn rand_hex_16_is_16_chars() {
+        let hex = rand_hex_16();
+        assert_eq!(hex.len(), 16, "expected 16 hex chars, got {}: {hex}", hex.len());
+        assert!(
+            hex.chars().all(|c| c.is_ascii_hexdigit()),
+            "expected all hex digits, got: {hex}"
+        );
+    }
+}

@@ -700,6 +700,8 @@ mod tests {
             max_tasks_per_instance: 50,
             browser_config: BrowserConfig::default(),
             proxies: vec!["http://proxy:8080".to_string()],
+            tor_enabled: false,
+            tor_instances: 0,
             recycle_on_release: false,
         };
         assert_eq!(config.max_size, 16);
