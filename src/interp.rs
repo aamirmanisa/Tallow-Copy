@@ -12796,6 +12796,7 @@ impl Interpreter {
                             .ok_or_else(|| RuntimeError::TypeError("invalid page handle".to_string()))?;
                         match rt.block_on(crate::browser::accessibility::run_wcag_audit(
                             &page.client, &page.session_id,
+                            crate::browser::accessibility::WcagLevel::AA,
                         )) {
                             Ok(result) => Ok(Value::Ok(Box::new(Value::Struct {
                                 name: "WcagAuditResult".to_string(),

@@ -13,6 +13,28 @@ use super::cdp::CdpClient;
 use super::error::BrowserError;
 
 // ---------------------------------------------------------------------------
+// WCAG conformance level
+// ---------------------------------------------------------------------------
+
+/// WCAG conformance level for auditing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum WcagLevel {
+    A,
+    AA,
+    AAA,
+}
+
+impl WcagLevel {
+    pub fn axe_tags(&self) -> Vec<&'static str> {
+        match self {
+            WcagLevel::A => vec!["wcag2a", "wcag21a"],
+            WcagLevel::AA => vec!["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"],
+            WcagLevel::AAA => vec!["wcag2a", "wcag2aa", "wcag2aaa", "wcag21a", "wcag21aa", "wcag21aaa"],
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Axe-core JS (vendored)
 // ---------------------------------------------------------------------------
 
@@ -272,6 +294,7 @@ pub async fn query_accessibility_node(
 pub async fn run_wcag_audit(
     client: &CdpClient,
     session_id: &str,
+    level: WcagLevel,
 ) -> Result<WcagAuditResult, BrowserError> {
     // Step 1: Inject axe-core JS into the page
     client
@@ -285,12 +308,18 @@ pub async fn run_wcag_audit(
         )
         .await?;
 
-    // Step 2: Run axe.run() and get JSON results
+    // Step 2: Run axe.run() with WCAG level tag filters and get JSON results
+    let tags_json = serde_json::to_string(&level.axe_tags())
+        .unwrap_or_else(|_| "[]".to_string());
+    let run_expr = format!(
+        "axe.run(document, {{ runOnly: {{ type: 'tag', values: {} }} }}).then(function(r) {{ return JSON.stringify(r); }})",
+        tags_json
+    );
     let run_result = client
         .send_command_with_session(
             "Runtime.evaluate",
             Some(json!({
-                "expression": "axe.run().then(function(r) { return JSON.stringify(r); })",
+                "expression": run_expr,
                 "awaitPromise": true,
                 "returnByValue": true,
             })),
@@ -1227,6 +1256,15 @@ mod tests {
         assert_eq!(deserialized.name, Some("Click me".to_string()));
         assert_eq!(deserialized.children.len(), 1);
         assert_eq!(deserialized.properties.len(), 1);
+    }
+
+    // -- WcagLevel tests --
+
+    #[test]
+    fn wcag_level_tags() {
+        assert_eq!(WcagLevel::A.axe_tags().len(), 2);
+        assert_eq!(WcagLevel::AA.axe_tags().len(), 4);
+        assert_eq!(WcagLevel::AAA.axe_tags().len(), 6);
     }
 
     // -- Consent detection JS constant tests --

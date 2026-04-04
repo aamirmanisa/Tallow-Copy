@@ -9,6 +9,7 @@ pub mod auth;
 pub mod captcha;
 pub mod cdp;
 pub mod devices;
+pub mod distributed;
 pub mod download;
 pub mod element;
 pub mod emulation;
