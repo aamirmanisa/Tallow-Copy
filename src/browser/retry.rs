@@ -120,6 +120,7 @@ pub fn is_retryable(err: &BrowserError) -> bool {
         BrowserError::CaptchaSolveTimeout => false,
         BrowserError::CaptchaNotFound => false,
         BrowserError::ActionFailed(_) => false,
+        BrowserError::ChecksumMismatch { .. } => false,
     }
 }
 

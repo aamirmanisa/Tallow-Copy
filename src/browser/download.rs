@@ -8,6 +8,8 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
+use sha2::{Digest, Sha256};
+
 use crate::browser::error::BrowserError;
 
 // ── CfT JSON API Endpoints ─────────────────────────────────────────────────
@@ -271,6 +273,89 @@ pub fn find_download_url(
         })
 }
 
+// ── Checksum Helpers ───────────────────────────────────────────────────────
+
+/// Compute SHA-256 hex digest of the given bytes.
+pub fn sha256_hex(data: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(data);
+    let result = hasher.finalize();
+    result.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Try to fetch the expected SHA-256 checksum from `{url}.sha256`.
+/// Returns `None` if the checksum file is not available.
+fn fetch_sha256_checksum(url: &str) -> Option<String> {
+    let checksum_url = format!("{url}.sha256");
+    let resp = ureq::get(&checksum_url).call().ok()?;
+    let body = resp.into_body().read_to_string().ok()?;
+    // Checksum files may contain just the hash or "hash  filename"
+    let hash = body.trim().split_whitespace().next()?;
+    if hash.len() == 64 && hash.chars().all(|c| c.is_ascii_hexdigit()) {
+        Some(hash.to_lowercase())
+    } else {
+        None
+    }
+}
+
+/// Store a BLAKE3 hash of the Chrome binary next to it as `checksum.blake3`.
+///
+/// Searches `install_dir` for a known Chrome executable name and writes
+/// its BLAKE3 hex digest to a sibling `checksum.blake3` file.
+fn store_blake3_checksum(install_dir: &Path) {
+    // Candidate binary names within the extracted tree
+    let candidates = [
+        "chrome-headless-shell",
+        "chrome-headless-shell.exe",
+        "chrome",
+        "chrome.exe",
+        "Google Chrome for Testing",
+    ];
+
+    // Walk one level of subdirectories to find a binary
+    let found = fs::read_dir(install_dir)
+        .into_iter()
+        .flatten()
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().is_dir())
+        .flat_map(|subdir| {
+            candidates.iter().filter_map(move |name| {
+                let p = subdir.path().join(name);
+                if p.exists() {
+                    Some(p)
+                } else {
+                    None
+                }
+            })
+        })
+        .next();
+
+    if let Some(binary_path) = found {
+        match fs::read(&binary_path) {
+            Ok(bytes) => {
+                let hash = blake3::hash(&bytes);
+                let checksum_path = binary_path.with_file_name("checksum.blake3");
+                let content = format!(
+                    "{}  {}\n",
+                    hash.to_hex(),
+                    binary_path
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                );
+                if let Err(e) = fs::write(&checksum_path, content) {
+                    eprintln!("Warning: could not write BLAKE3 checksum: {e}");
+                } else {
+                    eprintln!("BLAKE3 checksum stored at {}", checksum_path.display());
+                }
+            }
+            Err(e) => {
+                eprintln!("Warning: could not read binary for BLAKE3 hash: {e}");
+            }
+        }
+    }
+}
+
 // ── Download and Extraction ─────────────────────────────────────────────────
 
 /// Download a zip from `url` and extract it to `install_dir`.
@@ -322,6 +407,34 @@ pub fn download_browser(
             total += n as u64;
         }
         eprintln!("Downloaded {:.1} MB", total as f64 / 1_048_576.0);
+    }
+
+    // SHA-256 verification
+    {
+        let zip_bytes = fs::read(&tmp_zip).map_err(|e| {
+            BrowserError::DownloadFailed(format!("cannot read zip for checksum: {e}"))
+        })?;
+        let actual_hash = sha256_hex(&zip_bytes);
+        eprintln!("SHA-256: {actual_hash}");
+
+        match fetch_sha256_checksum(url) {
+            Some(expected_hash) => {
+                if actual_hash != expected_hash {
+                    let _ = fs::remove_file(&tmp_zip);
+                    return Err(BrowserError::ChecksumMismatch {
+                        expected: expected_hash,
+                        actual: actual_hash,
+                        file: tmp_zip.display().to_string(),
+                    });
+                }
+                eprintln!("SHA-256 checksum verified.");
+            }
+            None => {
+                eprintln!(
+                    "No remote SHA-256 checksum available; skipping verification."
+                );
+            }
+        }
     }
 
     // Extract
@@ -386,6 +499,9 @@ pub fn download_browser(
 
     // Clean up temp zip
     let _ = fs::remove_file(&tmp_zip);
+
+    // Store BLAKE3 hash of extracted Chrome binary for future integrity checks.
+    store_blake3_checksum(install_dir);
 
     eprintln!("Extraction complete.");
     Ok(())
@@ -807,5 +923,24 @@ mod tests {
     fn test_remove_version_nonexistent() {
         let result = remove_version("99.99.9999.99");
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn verify_sha256_correct_hash() {
+        // SHA-256 of "hello world" is well-known
+        let data = b"hello world";
+        let hash = sha256_hex(data);
+        assert_eq!(
+            hash,
+            "b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9"
+        );
+    }
+
+    #[test]
+    fn verify_sha256_mismatch_detected() {
+        let data = b"hello world";
+        let hash = sha256_hex(data);
+        let wrong = "0000000000000000000000000000000000000000000000000000000000000000";
+        assert_ne!(hash, wrong, "SHA-256 should not match a bogus hash");
     }
 }

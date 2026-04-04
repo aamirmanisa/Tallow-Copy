@@ -114,6 +114,14 @@ pub enum BrowserError {
     /// A browser action failed (e.g., DOM snapshot, batch extraction).
     #[error("action failed: {0}")]
     ActionFailed(String),
+
+    /// Downloaded file checksum does not match the expected value.
+    #[error("checksum mismatch for {file}: expected {expected}, got {actual}")]
+    ChecksumMismatch {
+        expected: String,
+        actual: String,
+        file: String,
+    },
 }
 
 /// Typed navigation error variants mapping Chrome net:: errors.
@@ -364,6 +372,19 @@ mod tests {
         assert_eq!(
             err.to_string(),
             "fetch domain error for request req-42: body too large"
+        );
+    }
+
+    #[test]
+    fn test_browser_error_display_checksum_mismatch() {
+        let err = BrowserError::ChecksumMismatch {
+            expected: "aabb".to_string(),
+            actual: "ccdd".to_string(),
+            file: "chrome.zip".to_string(),
+        };
+        assert_eq!(
+            err.to_string(),
+            "checksum mismatch for chrome.zip: expected aabb, got ccdd"
         );
     }
 }
