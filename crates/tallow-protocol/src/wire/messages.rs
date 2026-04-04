@@ -540,6 +540,49 @@ pub enum Message {
         /// 12-byte nonce used for this chunk's encryption
         nonce: [u8; 12],
     },
+
+    // ── Phase: Distributed Browser Pool ──
+
+    /// Request a browser session from a remote node.
+    PoolAcquireRequest {
+        requester_node: String,
+        session_id_prefix: String,
+    },
+    /// Response with allocated session.
+    PoolAcquireResponse {
+        session_id: String,
+        internal_session_id: String,
+        browser_index: u32,
+    },
+    /// Release a remote session.
+    PoolReleaseRequest {
+        session_id: String,
+    },
+    /// Forward a CDP command to a remote browser.
+    DistributedCdpCommand {
+        session_id: String,
+        rpc_id: u64,
+        method: String,
+        params: Option<Vec<u8>>,
+    },
+    /// Response from a remote CDP command.
+    DistributedCdpResponse {
+        rpc_id: u64,
+        result: Option<Vec<u8>>,
+        error: Option<String>,
+    },
+    /// Heartbeat from a node reporting its pool status.
+    PoolHealthReport {
+        node_id: String,
+        active_browsers: u32,
+        idle_browsers: u32,
+        max_browsers: u32,
+        timestamp: u64,
+    },
+    /// Notify that a session has expired.
+    SessionExpired {
+        session_id: String,
+    },
 }
 
 /// Presence information for a nearby device.
@@ -870,6 +913,51 @@ mod tests {
                 index: 9,
                 encrypted_data: vec![],
                 nonce: [0x00; 12],
+            },
+            // Phase: Distributed Browser Pool
+            Message::PoolAcquireRequest {
+                requester_node: "node-1".to_string(),
+                session_id_prefix: "prefix-".to_string(),
+            },
+            Message::PoolAcquireResponse {
+                session_id: "sess-123".to_string(),
+                internal_session_id: "internal-456".to_string(),
+                browser_index: 2,
+            },
+            Message::PoolReleaseRequest {
+                session_id: "sess-123".to_string(),
+            },
+            Message::DistributedCdpCommand {
+                session_id: "sess-123".to_string(),
+                rpc_id: 42,
+                method: "Page.navigate".to_string(),
+                params: Some(vec![0xDE, 0xAD]),
+            },
+            Message::DistributedCdpCommand {
+                session_id: "sess-123".to_string(),
+                rpc_id: 43,
+                method: "DOM.getDocument".to_string(),
+                params: None,
+            },
+            Message::DistributedCdpResponse {
+                rpc_id: 42,
+                result: Some(vec![0xCA, 0xFE]),
+                error: None,
+            },
+            Message::DistributedCdpResponse {
+                rpc_id: 43,
+                result: None,
+                error: Some("not found".to_string()),
+            },
+            Message::PoolHealthReport {
+                node_id: "node-2".to_string(),
+                active_browsers: 3,
+                idle_browsers: 1,
+                max_browsers: 4,
+                timestamp: 1234567890,
+            },
+            Message::SessionExpired {
+                session_id: "sess-old".to_string(),
             },
         ];
 
@@ -1709,6 +1797,43 @@ mod tests {
                 "backward compat failed after rich chat variants for {:?}",
                 msg
             );
+        }
+    }
+
+    #[test]
+    fn pool_acquire_request_roundtrip() {
+        let msg = Message::PoolAcquireRequest {
+            requester_node: "node-1".to_string(),
+            session_id_prefix: "prefix-".to_string(),
+        };
+        let bytes = postcard::to_stdvec(&msg).unwrap();
+        let decoded: Message = postcard::from_bytes(&bytes).unwrap();
+        match decoded {
+            Message::PoolAcquireRequest { requester_node, session_id_prefix } => {
+                assert_eq!(requester_node, "node-1");
+                assert_eq!(session_id_prefix, "prefix-");
+            }
+            _ => panic!("wrong variant"),
+        }
+    }
+
+    #[test]
+    fn pool_health_report_roundtrip() {
+        let msg = Message::PoolHealthReport {
+            node_id: "node-2".to_string(),
+            active_browsers: 3,
+            idle_browsers: 1,
+            max_browsers: 4,
+            timestamp: 1234567890,
+        };
+        let bytes = postcard::to_stdvec(&msg).unwrap();
+        let decoded: Message = postcard::from_bytes(&bytes).unwrap();
+        match decoded {
+            Message::PoolHealthReport { node_id, active_browsers, .. } => {
+                assert_eq!(node_id, "node-2");
+                assert_eq!(active_browsers, 3);
+            }
+            _ => panic!("wrong variant"),
         }
     }
 }
