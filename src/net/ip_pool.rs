@@ -139,17 +139,64 @@ impl IpPoolBackend for EpollBackend {
 }
 
 // ---------------------------------------------------------------------------
-// StubDpdkBackend
+// DpdkConfig + StubDpdkBackend
 // ---------------------------------------------------------------------------
+
+/// Configuration for a future DPDK kernel-bypass backend.
+///
+/// Documents the requirements for a real implementation: hugepage allocation,
+/// PCI NIC passthrough, queue counts, and memory channels.  Carrying this
+/// config now lets callers express intent even before the backend ships.
+#[derive(Debug, Clone)]
+pub struct DpdkConfig {
+    /// Number of hugepages to allocate (typically 1024 x 2MB = 2GB).
+    pub hugepages: usize,
+    /// PCI device address for NIC passthrough (e.g., `"0000:01:00.0"`).
+    pub pci_device: String,
+    /// Number of RX/TX queues per port.
+    pub queue_count: u32,
+    /// Number of memory channels on the platform.
+    pub memory_channels: u32,
+}
+
+impl Default for DpdkConfig {
+    fn default() -> Self {
+        Self {
+            hugepages: 1024,
+            pci_device: String::new(),
+            queue_count: 4,
+            memory_channels: 4,
+        }
+    }
+}
 
 /// Placeholder for the DPDK kernel-bypass backend.
 ///
-/// All operations return an error until the DPDK integration is implemented.
-pub struct StubDpdkBackend;
+/// All operations return a descriptive error until the DPDK integration is
+/// implemented.  The [`DpdkConfig`] carried inside documents what a real
+/// backend would require.
+pub struct StubDpdkBackend {
+    config: DpdkConfig,
+}
+
+impl StubDpdkBackend {
+    pub fn new(config: DpdkConfig) -> Self {
+        Self { config }
+    }
+}
 
 impl IpPoolBackend for StubDpdkBackend {
     fn acquire_connection(&self) -> Result<PooledConnection, String> {
-        Err("DPDK not yet available".to_string())
+        Err(format!(
+            "DPDK backend requires Linux with hugepages ({} x 2MB), NIC passthrough ({}), \
+             and dpdk-sys crate. Not yet implemented.",
+            self.config.hugepages,
+            if self.config.pci_device.is_empty() {
+                "no PCI device configured"
+            } else {
+                &self.config.pci_device
+            }
+        ))
     }
 
     fn release_connection(&self, _conn: PooledConnection) {
@@ -198,7 +245,7 @@ impl IPPool {
             BackendType::Auto | BackendType::Epoll | BackendType::IoUring => {
                 Box::new(EpollBackend::new(default_capacity))
             }
-            BackendType::Dpdk => Box::new(StubDpdkBackend),
+            BackendType::Dpdk => Box::new(StubDpdkBackend::new(DpdkConfig::default())),
         };
 
         Self { backend, config }
@@ -270,12 +317,34 @@ mod tests {
 
     #[test]
     fn dpdk_stub_always_errors() {
-        let backend = StubDpdkBackend;
+        let backend = StubDpdkBackend::new(DpdkConfig::default());
         let result = backend.acquire_connection();
         assert!(result.is_err());
-        assert!(result.unwrap_err().contains("DPDK not yet available"));
+        let msg = result.unwrap_err();
+        assert!(msg.contains("DPDK backend requires Linux"), "unexpected: {msg}");
+        assert!(msg.contains("hugepages"), "should mention hugepages: {msg}");
         assert_eq!(backend.active_count(), 0);
         assert_eq!(backend.capacity(), 0);
+    }
+
+    #[test]
+    fn dpdk_config_default() {
+        let cfg = DpdkConfig::default();
+        assert_eq!(cfg.hugepages, 1024);
+        assert!(cfg.pci_device.is_empty());
+        assert_eq!(cfg.queue_count, 4);
+        assert_eq!(cfg.memory_channels, 4);
+    }
+
+    #[test]
+    fn dpdk_stub_with_pci_device() {
+        let cfg = DpdkConfig {
+            pci_device: "0000:01:00.0".to_string(),
+            ..DpdkConfig::default()
+        };
+        let backend = StubDpdkBackend::new(cfg);
+        let msg = backend.acquire_connection().unwrap_err();
+        assert!(msg.contains("0000:01:00.0"), "should include PCI addr: {msg}");
     }
 
     #[test]
