@@ -90,12 +90,54 @@ type WsSink =
 /// Response map: pending command ID -> oneshot sender for the response Value.
 type ResponseMap = Arc<Mutex<std::collections::HashMap<u64, oneshot::Sender<CdpResponse>>>>;
 
+/// Abstraction over CDP write transports (WebSocket or pipe).
+///
+/// This enum allows `CdpClient` to hold a single `write` field regardless of
+/// whether the underlying transport is a WebSocket connection or a pipe to the
+/// browser process.
+pub enum CdpWriter {
+    /// WebSocket transport — wraps the tungstenite split-sink.
+    WebSocket(WsSink),
+    /// Pipe transport (Unix only) — newline-delimited JSON over an async file descriptor.
+    #[cfg(unix)]
+    Pipe(tokio::io::BufWriter<tokio::fs::File>),
+}
+
+impl CdpWriter {
+    /// Send a serialized CDP JSON message over the underlying transport.
+    pub async fn send_message(&mut self, msg: String) -> Result<(), BrowserError> {
+        match self {
+            CdpWriter::WebSocket(sink) => {
+                sink.send(Message::Text(msg.into()))
+                    .await
+                    .map_err(|e| BrowserError::ConnectionFailed(e.to_string()))
+            }
+            #[cfg(unix)]
+            CdpWriter::Pipe(writer) => {
+                use tokio::io::AsyncWriteExt;
+                writer
+                    .write_all(msg.as_bytes())
+                    .await
+                    .map_err(|e| BrowserError::ConnectionFailed(e.to_string()))?;
+                writer
+                    .write_all(b"\0")
+                    .await
+                    .map_err(|e| BrowserError::ConnectionFailed(e.to_string()))?;
+                writer
+                    .flush()
+                    .await
+                    .map_err(|e| BrowserError::ConnectionFailed(e.to_string()))
+            }
+        }
+    }
+}
+
 /// CDP WebSocket client for communicating with a Chromium browser.
 ///
 /// All methods take `&self` -- the client is cheaply cloneable via Arc internals.
 #[derive(Clone)]
 pub struct CdpClient {
-    write: Arc<Mutex<WsSink>>,
+    write: Arc<Mutex<CdpWriter>>,
     responses: ResponseMap,
     event_tx: broadcast::Sender<CdpEvent>,
     next_id: Arc<AtomicU64>,
@@ -151,7 +193,7 @@ impl CdpClient {
         let console_clone = console_messages.clone();
         let frames_clone = recording_frames.clone();
         let active_clone = recording_active.clone();
-        let write_clone: Arc<Mutex<WsSink>> = Arc::new(Mutex::new(write));
+        let write_clone: Arc<Mutex<CdpWriter>> = Arc::new(Mutex::new(CdpWriter::WebSocket(write)));
         let write_ref = write_clone.clone();
         let max_frames_clone = recording_max_frames.clone();
 
@@ -218,7 +260,7 @@ impl CdpClient {
         console_messages: Arc<Mutex<Vec<ConsoleMessage>>>,
         recording_frames: Arc<Mutex<Vec<Vec<u8>>>>,
         recording_active: Arc<AtomicBool>,
-        write: Arc<Mutex<WsSink>>,
+        write: Arc<Mutex<CdpWriter>>,
         recording_max_frames: Arc<std::sync::atomic::AtomicUsize>,
     ) {
         // Monotonically increasing command ID for acks sent from the read loop.
@@ -292,9 +334,7 @@ impl CdpClient {
                             };
                             if let Ok(ack_text) = serde_json::to_string(&ack) {
                                 let mut w = write.lock().await;
-                                let _ = w
-                                    .send(Message::Text(ack_text.into()))
-                                    .await;
+                                let _ = w.send_message(ack_text).await;
                             }
                         }
                     }
@@ -403,10 +443,7 @@ impl CdpClient {
         let msg_text = serde_json::to_string(&cmd)?;
         {
             let mut write = self.write.lock().await;
-            write
-                .send(Message::Text(msg_text.into()))
-                .await
-                .map_err(|e| BrowserError::ConnectionFailed(e.to_string()))?;
+            write.send_message(msg_text).await?;
         }
 
         // Wait for response with timeout
@@ -694,32 +731,20 @@ impl CdpClient {
     pub async fn connect_pipe(
         _process: &mut std::process::Child,
     ) -> Result<Self, BrowserError> {
-        // TODO(pipe-transport): Full pipe transport implementation.
+        // The CdpWriter enum now supports both WebSocket and Pipe variants,
+        // but the platform-specific pipe setup (extracting fd 3/4 on Unix,
+        // named pipes on Windows) is not yet wired up.
         //
-        // The `write` field on CdpClient is currently `Arc<Mutex<WsSink>>` — a
-        // concrete WebSocket sink type.  Pipe transport produces an `AsyncFd`-
-        // backed writer (Unix) or `tokio::net::windows::named_pipe` writer
-        // (Windows), neither of which is type-compatible with `WsSink`.
-        //
-        // To unblock this, the `write` field must be abstracted to a trait object
-        // or enum transport, e.g.:
-        //
-        //   enum CdpWriter {
-        //       WebSocket(WsSink),
-        //       #[cfg(unix)]   Pipe(tokio::io::BufWriter<tokio::fs::File>),
-        //       #[cfg(windows)] Pipe(tokio::net::windows::named_pipe::NamedPipeClient),
-        //   }
-        //
-        // Once that refactor is done the implementation is straightforward:
-        //
-        // Unix path:
+        // Unix path (TODO):
         //   1. Extract fd 3 (browser→host read) and fd 4 (host→browser write)
-        //      from the child process via `ChildStdio` or raw fd.
-        //   2. Wrap in tokio `AsyncFd` / `tokio::fs::File::from_std`.
-        //   3. Frame with newline-delimited JSON (CDP pipe protocol).
-        //   4. Spawn read loop identical to WS but reading from the pipe reader.
+        //      from the child process via raw fd.
+        //   2. Wrap fd 4 in `tokio::fs::File::from_std` + BufWriter →
+        //      `CdpWriter::Pipe(writer)`.
+        //   3. Wrap fd 3 for the read side, frame with null-delimited JSON
+        //      (CDP pipe protocol uses \0 as delimiter).
+        //   4. Spawn read loop reading from the pipe reader.
         //
-        // Windows path:
+        // Windows path (TODO):
         //   1. Connect to `\\.\pipe\chrome.{pid}.devtools` named pipe.
         //   2. Use `tokio::net::windows::named_pipe::ClientOptions`.
         //   3. Same framing and read loop as Unix.
@@ -728,10 +753,11 @@ impl CdpClient {
         // BrowserConfig::use_pipe). Port-based and pipe-based debugging are
         // mutually exclusive in Chromium.
         Err(BrowserError::ConnectionFailed(
-            "CDP pipe transport is not yet implemented. The CdpClient::write \
-             field requires abstraction from the concrete WsSink type to support \
-             pipe writers. Set BrowserConfig::use_pipe = false (the default) to \
-             use WebSocket transport instead."
+            "CDP pipe transport not yet available: platform-specific pipe \
+             setup is not yet implemented. The CdpWriter abstraction is in \
+             place but fd extraction and read loop are TODO. Set \
+             BrowserConfig::use_pipe = false (the default) to use WebSocket \
+             transport instead."
                 .into(),
         ))
     }
