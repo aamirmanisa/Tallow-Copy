@@ -234,7 +234,7 @@ pub fn is_blocked_page(page_text: &str) -> bool {
 }
 
 /// Simple URL encoding for query strings.
-fn urlencoded(s: &str) -> String {
+pub fn urlencoded(s: &str) -> String {
     s.chars().map(|c| match c {
         ' ' => '+'.to_string(),
         'a'..='z' | 'A'..='Z' | '0'..='9' | '-' | '_' | '.' | '~' => c.to_string(),

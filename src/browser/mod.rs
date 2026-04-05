@@ -100,3 +100,4 @@ pub use recording::{
     RecordingConfig, RecordingResult, encode_frames, encode_as_avi_mjpeg,
     encode_with_ffmpeg, save_as_frames, ffmpeg_available, parse_resolution,
 };
+pub use search_engine::urlencoded as search_engine_urlencoded;
