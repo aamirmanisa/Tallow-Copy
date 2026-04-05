@@ -6251,6 +6251,112 @@ impl Interpreter {
                     ],
                 });
             }
+            "IPPool.new" => {
+                let size = match positional.first() {
+                    Some(Value::Int(n)) => *n,
+                    _ => 10000,
+                };
+                return Ok(Value::Struct {
+                    name: "IPPool".to_string(),
+                    fields: vec![
+                        ("size".to_string(), Value::Int(size)),
+                        ("backend".to_string(), Value::String(crate::runtime::io_uring_runtime::backend_name().to_string())),
+                        ("active".to_string(), Value::Int(0)),
+                        ("rotation".to_string(), Value::String("per_request".to_string())),
+                    ],
+                });
+            }
+
+            // ── TorPool factory methods ──
+            "TorPool.new" => {
+                let instances = match positional.first() {
+                    Some(Value::Int(n)) => *n as i128,
+                    _ => 1,
+                };
+                return Ok(Value::Struct {
+                    name: "TorPool".to_string(),
+                    fields: vec![
+                        ("instances".to_string(), Value::Int(instances)),
+                        ("rotation".to_string(), Value::String("per_request".to_string())),
+                        ("status".to_string(), Value::String("created".to_string())),
+                    ],
+                });
+            }
+            "TorPool.stop" => {
+                // Stub: returns the pool struct with status set to stopped
+                return Ok(Value::Struct {
+                    name: "TorPool".to_string(),
+                    fields: vec![
+                        ("instances".to_string(), Value::Int(0)),
+                        ("rotation".to_string(), Value::String("per_request".to_string())),
+                        ("status".to_string(), Value::String("stopped".to_string())),
+                    ],
+                });
+            }
+            "TorPool.new_circuit" => {
+                // Stub: returns a struct representing a fresh Tor circuit
+                return Ok(Value::Struct {
+                    name: "TorCircuit".to_string(),
+                    fields: vec![
+                        ("circuit_id".to_string(), Value::Int(rand::random::<u32>() as i128)),
+                        ("status".to_string(), Value::String("established".to_string())),
+                    ],
+                });
+            }
+            "TorPool.exit_ip" => {
+                let idx = match positional.first() {
+                    Some(Value::Int(n)) => *n,
+                    _ => 0,
+                };
+                // Stub: returns a placeholder exit IP for the given instance index
+                return Ok(Value::String(format!("10.0.0.{}", (idx % 256) as u8)));
+            }
+
+            // ── Search engine utilities ──
+            "Search.is_blocked" => {
+                let text = positional.first().map(|v| v.as_string()).unwrap_or_default();
+                let blocked = crate::browser::search_engine::is_blocked_page(&text);
+                return Ok(Value::Bool(blocked));
+            }
+            "Search.engines" => {
+                let cfg = crate::browser::search_engine::SearchConfig::default();
+                let names: Vec<Value> = cfg.engines.iter().map(|e| Value::String(e.name().to_string())).collect();
+                return Ok(Value::Array(names));
+            }
+            "Search.config" => {
+                let cfg = crate::browser::search_engine::SearchConfig::default();
+                return Ok(Value::Struct {
+                    name: "SearchConfig".to_string(),
+                    fields: vec![
+                        ("max_results".to_string(), Value::Int(cfg.max_results as i128)),
+                        ("merge_results".to_string(), Value::Bool(cfg.merge_results)),
+                        ("engine_count".to_string(), Value::Int(cfg.engines.len() as i128)),
+                    ],
+                });
+            }
+            "Search.clean_url" => {
+                let url = positional.first().map(|v| v.as_string()).unwrap_or_default();
+                // Strip common tracking params from URLs
+                let cleaned = if let Some(base) = url.split('?').next() {
+                    base.to_string()
+                } else {
+                    url
+                };
+                return Ok(Value::String(cleaned));
+            }
+
+            // ── Distributed BrowserPool ──
+            "BrowserPool.distributed" => {
+                let nodes = positional.first().cloned().unwrap_or(Value::Array(vec![]));
+                return Ok(Value::Struct {
+                    name: "DistributedBrowserPool".to_string(),
+                    fields: vec![
+                        ("nodes".to_string(), nodes),
+                        ("coordination".to_string(), Value::String("gossip".to_string())),
+                        ("status".to_string(), Value::String("created".to_string())),
+                    ],
+                });
+            }
 
             // ══════════════════════════════════════════════════════════════════
             // ── Phase 48: Browser v2 — Performance & Privacy sentinels ──
@@ -7243,6 +7349,27 @@ impl Interpreter {
                         return Ok(Value::Err(Box::new(Value::String(e.to_string()))));
                     }
                 }
+            }
+
+            // ── Google / Search builtins ──────────────────────────────
+            "Google.search" | "Search.google" => {
+                let query = positional.first().map(|v| v.as_string()).unwrap_or_default();
+                // Multi-engine search: build URLs for engines that rarely block
+                let engines: Vec<(&str, String)> = vec![
+                    ("Bing", format!("https://www.bing.com/search?q={}", crate::browser::search_engine_urlencoded(&query))),
+                    ("Yahoo", format!("https://search.yahoo.com/search?p={}", crate::browser::search_engine_urlencoded(&query))),
+                    ("BraveSearch", format!("https://search.brave.com/search?q={}", crate::browser::search_engine_urlencoded(&query))),
+                ];
+                let engine_values: Vec<Value> = engines.iter().map(|(name, url)| {
+                    Value::Struct {
+                        name: "SearchEngine".to_string(),
+                        fields: vec![
+                            ("name".to_string(), Value::String(name.to_string())),
+                            ("url".to_string(), Value::String(url.to_string())),
+                        ],
+                    }
+                }).collect();
+                return Ok(Value::Array(engine_values));
             }
 
             // ── Schedule builtins ──────────────────────────────────────
