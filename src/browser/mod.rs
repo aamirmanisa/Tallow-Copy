@@ -27,6 +27,7 @@ pub mod recording;
 pub mod retry;
 pub mod robots;
 pub mod scheduler;
+pub mod search_engine;
 pub mod session;
 pub mod stealth;
 pub mod stealth_v2;
