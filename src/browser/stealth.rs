@@ -461,6 +461,24 @@ pub async fn inject_stealth_scripts(
             })?;
     }
 
+    // ── Stealth V2: patch remaining 13 detection vectors ──
+    let v2_script = super::stealth_v2::stealth_v2_script(profile);
+    client
+        .send_command_with_session(
+            "Page.addScriptToEvaluateOnNewDocument",
+            Some(json!({
+                "source": v2_script,
+                "worldName": "tallow-stealth",
+                "includeCommandLineAPI": false,
+            })),
+            session_id,
+        )
+        .await
+        .map_err(|e| BrowserError::CdpError {
+            code: -1,
+            message: format!("failed to inject stealth v2 script: {}", e),
+        })?;
+
     Ok(())
 }
 

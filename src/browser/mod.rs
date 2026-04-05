@@ -29,6 +29,7 @@ pub mod robots;
 pub mod scheduler;
 pub mod session;
 pub mod stealth;
+pub mod stealth_v2;
 pub mod tor_stealth;
 pub mod trace;
 pub mod visual;
