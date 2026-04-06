@@ -94,12 +94,8 @@ Discoverability is 100%. Price freshness is tiered:
 | | | | | **Total baseline** | **~820,000/day** |
 
 **Observation budget implications:**
-- Oracle free tier supports ~144K observations/day (original T1.6 constraint). The baseline above is ~5.7× that.
-- **Three options — decision needed (see §14):**
-  - **A.** Keep Oracle free tier. Drop T4 to bi-weekly + cut T3 to 50% → ~360K/day (still 2.5× over). Not viable without moving to daily top-N.
-  - **B.** Move Postgres to Hetzner Ampere CAX11 ($3.92/mo, ARM, 4 vCPU, 8GB RAM, 40GB NVMe) or CX22 ($4.59/mo, x86, 2 vCPU, 4GB) — handles full baseline easily with 3-year cost < $200. This violates "strictly free" but fits a spend budget the user has acknowledged before for critical infrastructure.
-  - **C.** Self-host Postgres on user's own hardware. Zero ongoing cost. Latency for Houston users is fine if the box is in Texas/US-Central region.
-- **Recommendation: C as default, B as fallback if user doesn't have a home server available.** Oracle free tier (A) is infeasible for full catalog.
+
+**RESOLVED 2026-04-06:** Host on **Oracle Cloud Always Free ARM Ampere A1** (4 OCPU + 24 GB RAM + 200 GB storage + 10 TB egress/month, permanently free). Supports full 820K obs/day baseline with ~5 GB RAM headroom. Home region: **`us-ashburn-1`** (primary) or **`us-chicago-1`** (fallback). The prior "Oracle free tier = 144K/day" constraint came from misreading the original T1.6 decision — the AMD micro tier is 1 GB, but the **ARM Ampere free tier gives 24 GB** which is plenty. See §16 for provisioning recipe.
 
 ### 3.3 Storage estimates
 
@@ -768,10 +764,7 @@ Full competitor teardown: `e:\Nixe\docs\research\search-teardown\TEARDOWN.md`
 
 Before writing the implementation plan I need your call on these:
 
-**#1 — Infrastructure for full catalog.** Full-catalog observation budget (~820K obs/day baseline) exceeds the Oracle free tier (~144K/day). Options:
-  - **A.** Self-host Postgres + indexer on your own hardware (zero ongoing cost). **This is my recommendation if you have a box with ~40GB disk + decent uplink.**
-  - **B.** Hetzner Ampere CAX11 (~$3.92/mo ARM, 4 vCPU, 8GB RAM, 40GB NVMe) — violates strict "free" but is the minimum viable paid option. ~$47/yr.
-  - **C.** Stay Oracle free tier + reduce T4 to monthly refresh + tighten T3 to every 3 days — limits long-tail freshness but stays free.
+**#1 — Infrastructure: RESOLVED.** Oracle Cloud Always Free ARM Ampere A1 Flex (4 OCPU / 24 GB RAM / 200 GB disk / 10 TB egress/mo, permanently free). Home region `us-ashburn-1`. See §16.
 
 **#2 — Catalog discovery cadence.** Full weekly catalog re-enumeration per store is ~230K browser page loads/week (~33K/day). Options:
   - **A.** Weekly full + daily diff (recommended, balances freshness with crawler footprint)
@@ -783,6 +776,89 @@ Before writing the implementation plan I need your call on these:
   - **B.** Skip OCR in v1, show "nutrition unavailable" for gaps, add OCR in v1.1
   - **C.** Skip OCR entirely, only show nutrition where OFF/USDA has coverage
 
-Answer #1/#2/#3 (e.g. "1A, 2A, 3A") and I invoke writing-plans.
+Answer #2/#3 (e.g. "2A, 3A") and I invoke writing-plans.
 
-Next step: invoke `superpowers:writing-plans` to produce the implementation plan once #1-#3 are answered.
+---
+
+## 16. Oracle Cloud Always Free — provisioning recipe
+
+Research completed 2026-04-06. Always Free is permanent (no time limit, unlike the $300 trial credit). Credit card required at signup for identity verification only, no charge unless you voluntarily upgrade.
+
+### 16.1 Free tier resources (verified April 2026)
+
+| Resource | Limit |
+|---|---|
+| ARM Ampere A1 Flex | 4 OCPU + 24 GB RAM sustained (splittable 1-4 VMs) |
+| Block storage | 200 GB total across all instances |
+| Outbound bandwidth | 10 TB/month |
+| Object storage | 20 GB + 50K API req/month |
+| Load balancer | 1× Flexible @ 10 Mbps |
+| Autonomous DB | 2× 1 OCPU × 20 GB (bonus — not used by Glint) |
+| Email delivery | 3K/month (port 25 blocked by default) |
+| Time limit | None — permanent |
+
+### 16.2 Idle reclamation rule
+
+Oracle reclaims A1 VMs if **all three** of the following hold over a 7-day rolling window: p95 CPU < 20%, p95 network < 20%, p95 memory < 20%. Glint's hourly T1 scrape + Meilisearch + Postgres baseline clears this comfortably. No artificial load generator needed.
+
+### 16.3 Region selection
+
+Home region is **permanent** — chosen at signup, cannot change. Rankings for April 2026:
+
+| Region | Houston RTT | Ampere capacity | Recommendation |
+|---|---|---|---|
+| `us-ashburn-1` (Virginia) | ~35 ms | ✅ Best | **Primary** |
+| `us-chicago-1` (Illinois) | ~30 ms | ✅ Good | Fallback |
+| `us-phoenix-1` (Arizona) | ~40 ms | ⚠️ OK after A4 rollout | Secondary fallback |
+| `us-sanjose-1` (California) | ~45 ms | ❌ Chronically OOC | **Avoid** |
+
+If "Out of host capacity" at signup, run [hitrov/oci-arm-host-capacity](https://github.com/hitrov/oci-arm-host-capacity) — a polling script that auto-provisions when a slot opens.
+
+### 16.4 Provisioning steps
+
+1. Sign up at [signup.oraclecloud.com](https://signup.oraclecloud.com/), set home region = `us-ashburn-1`
+2. Compute → Create Instance:
+   - Shape: **VM.Standard.A1.Flex** → 4 OCPU, 24 GB RAM
+   - Image: **Ubuntu 24.04 LTS Minimal aarch64**
+   - Boot volume: 150 GB
+   - VCN: new, public subnet, assign IPv4
+   - SSH: paste ed25519 pubkey
+3. Block volume: 50 GB, attach as `/var/lib/postgresql`
+4. Reserve public IP (Networking → Reserved Public IPs → assign)
+5. **Open firewall in BOTH places** (common gotcha):
+   - OCI Security List: Ingress `0.0.0.0/0:443` and `0.0.0.0/0:80`
+   - Ubuntu iptables: `sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 443 -j ACCEPT && sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 80 -j ACCEPT && sudo netfilter-persistent save`
+6. Install stack: Postgres 17, Meilisearch v1.39, fastembed-rs, Axum binary, Tallow scraper, Caddy (TLS reverse proxy)
+7. Bind all internal services to `localhost` only; Caddy terminates TLS on :443 → `127.0.0.1:8080`
+8. Nightly backups: `pg_dump | zstd` → OCI Object Storage via instance principals (no API keys needed)
+9. Monitor: log in to OCI Console at least once per 30 days to prevent account-abandonment flag
+10. Domain: point `glint.yourdomain.com` A record → reserved IP → Caddy auto-TLS via Let's Encrypt
+
+### 16.5 RAM budget on 24 GB Ampere
+
+| Component | RAM | % |
+|---|---|---|
+| Postgres 17 | 8 GB | 33% |
+| Meilisearch v1.39 | 4 GB | 17% |
+| fastembed-rs sidecar (BGE-small) | 1 GB | 4% |
+| Axum API | 512 MB | 2% |
+| Indexer worker | 512 MB | 2% |
+| Tallow scraper (full concurrency) | 4 GB | 17% |
+| OCR fallback bursts | 1 GB | 4% |
+| OS + page cache + headroom | 5 GB | 21% |
+| **Total** | **~24 GB** | 100% |
+
+### 16.6 AUP considerations
+
+Oracle's Acceptable Use Policy does not prohibit web scraping of public data. It does prohibit "sustained high-volume operations beyond the tier's intended use." At ~820K outbound HTTPS requests/day (~9.5/sec average) Glint is in visible-to-Oracle territory. Mitigations:
+- Respect `robots.txt` (enforced by `@legal` at compile time)
+- Rate-limit per domain (≤2 req/sec per store)
+- Keep average CPU + bandwidth well under quotas
+- Rotate User-Agent per request
+- Publish the `/honesty-audit.json` endpoint so Oracle (or anyone) can see we operate in good faith
+
+### 16.7 Fallback if yanked
+
+Hetzner CAX21 — ~$8.60/mo (post-Apr-2026 price hike), 4 vCPU Ampere Altra, 8 GB RAM, 80 GB NVMe, 20 TB egress, EU only (~120 ms RTT Houston). Only seamless paid fallback. Stack runs on 8 GB with throttled Tallow concurrency (~3 concurrent Chromium instead of ~20).
+
+Next step: invoke `superpowers:writing-plans` to produce the implementation plan once #2/#3 are answered.
