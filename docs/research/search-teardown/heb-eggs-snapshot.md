@@ -1,0 +1,34 @@
+- generic [ref=e1]:
+  - generic [ref=e2]:
+    - link "Skip To Content" [ref=e3] [cursor=pointer]:
+      - /url: "#r_body"
+    - banner [ref=e4]:
+      - generic [ref=e6]:
+        - link "H-E-B Home page" [ref=e7] [cursor=pointer]:
+          - /url: /
+        - generic [ref=e17]
+        - button "In-store at" [ref=e31] [cursor=pointer]
+        - button "Shopping at Sienna Market H‑E‑B. Click to change store." [ref=e44] [cursor=pointer]
+        - link "Go to Cart page." [ref=e52] [cursor=pointer]:
+          - /url: /cart
+      - generic [ref=e58]:
+        - navigation "Main navigation" [ref=e59]
+        - list [ref=e102]
+    - main [ref=e117]:
+      - generic [ref=e118]:
+        - heading "“eggs”" [level=1] [ref=e119]
+        - generic [ref=e125]
+    - contentinfo [ref=e3586]:
+      - generic [ref=e3587]:
+        - generic [ref=e3588]
+        - generic [ref=e3691]
+  - generic [ref=e3708]:
+    - log
+    - log
+  - alert [ref=e3710]
+  - dialog "Current shopping store dialog" [ref=e3711]:
+    - generic [ref=e3712]:
+      - generic [ref=e3713]:
+        - paragraph [ref=e3714]: You're shopping Sienna Market H‑E‑B
+        - button "Close current shopping store dialog" [active] [ref=e3715] [cursor=pointer]
+      - paragraph [ref=e3721]: Not your H-E-B? Select your preferred location.
