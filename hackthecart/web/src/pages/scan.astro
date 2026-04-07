@@ -1,0 +1,19 @@
+---
+import BarcodeScanner from '../components/BarcodeScanner.svelte';
+---
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Scan barcode — HackTheCart</title>
+    <meta name="theme-color" content="#0a0a0b" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <style>
+      html, body { margin: 0; padding: 0; background: #000; height: 100%; }
+      body { overscroll-behavior: none; }
+    </style>
+  </head>
+  <body>
+    <BarcodeScanner client:visible />
+  </body>
+</html>

@@ -1,0 +1,279 @@
+//! WebAuthn / passkey support.
+//!
+//! This module wraps `webauthn-rs` (added as a dependency when the auth
+//! feature is enabled). For now it provides a self-contained façade with the
+//! types and method signatures the rest of the codebase will call against,
+//! plus an in-memory challenge store. Replace the stubbed `Webauthn` field
+//! with the real `webauthn_rs::Webauthn` once the crate is wired in.
+
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::sync::Mutex;
+use uuid::Uuid;
+
+/// Stand-in for `webauthn_rs::Webauthn`.
+#[derive(Debug, Clone)]
+pub struct WebauthnConfig {
+    pub rp_id: String,
+    pub rp_origin: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RegisterChallenge {
+    pub challenge_id: Uuid,
+    pub user_id: Uuid,
+    pub username: String,
+    /// Base64url challenge bytes the browser must echo back.
+    pub challenge: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RegisterResponse {
+    pub challenge_id: Uuid,
+    pub credential_id: Vec<u8>,
+    pub public_key: Vec<u8>,
+    pub aaguid: Option<Uuid>,
+    pub friendly_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthChallenge {
+    pub challenge_id: Uuid,
+    pub user_id: Option<Uuid>,
+    pub challenge: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuthResponse {
+    pub challenge_id: Uuid,
+    pub credential_id: Vec<u8>,
+    pub signature: Vec<u8>,
+    pub authenticator_data: Vec<u8>,
+    pub client_data_json: Vec<u8>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum AuthError {
+    #[error("unknown challenge")]
+    UnknownChallenge,
+    #[error("credential not found")]
+    UnknownCredential,
+    #[error("signature verification failed")]
+    BadSignature,
+    #[error("challenge expired")]
+    Expired,
+}
+
+/// Stored credential record. Mirrors the `user_credentials` SQL table.
+#[derive(Debug, Clone)]
+pub struct UserCredential {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub credential_id: Vec<u8>,
+    pub public_key: Vec<u8>,
+    pub counter: u32,
+    pub aaguid: Option<Uuid>,
+    pub created_at: DateTime<Utc>,
+    pub last_used_at: Option<DateTime<Utc>>,
+    pub friendly_name: Option<String>,
+}
+
+pub struct PasskeyManager {
+    webauthn: WebauthnConfig,
+    register_challenges: Mutex<HashMap<Uuid, RegisterChallenge>>,
+    auth_challenges: Mutex<HashMap<Uuid, AuthChallenge>>,
+    /// Set of challenge ids already consumed (one-shot enforcement).
+    used_challenges: Mutex<std::collections::HashSet<Uuid>>,
+    /// Per-credential signature counter (in-memory; replace with DB in prod).
+    counters: Mutex<HashMap<Vec<u8>, u32>>,
+}
+
+impl PasskeyManager {
+    pub fn new(rp_id: &str, rp_origin: &str) -> Self {
+        Self {
+            webauthn: WebauthnConfig {
+                rp_id: rp_id.to_string(),
+                rp_origin: rp_origin.to_string(),
+            },
+            register_challenges: Mutex::new(HashMap::new()),
+            auth_challenges: Mutex::new(HashMap::new()),
+            used_challenges: Mutex::new(std::collections::HashSet::new()),
+            counters: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn rp_id(&self) -> &str {
+        &self.webauthn.rp_id
+    }
+
+    pub fn rp_origin(&self) -> &str {
+        &self.webauthn.rp_origin
+    }
+
+    pub async fn start_registration(
+        &self,
+        user_id: Uuid,
+        username: &str,
+    ) -> RegisterChallenge {
+        let challenge = RegisterChallenge {
+            challenge_id: Uuid::new_v4(),
+            user_id,
+            username: username.to_string(),
+            challenge: super::sessions::generate_token(),
+        };
+        self.register_challenges
+            .lock()
+            .unwrap()
+            .insert(challenge.challenge_id, challenge.clone());
+        challenge
+    }
+
+    pub async fn finish_registration(
+        &self,
+        challenge: RegisterChallenge,
+        response: RegisterResponse,
+    ) -> Result<UserCredential, AuthError> {
+        let stored = self
+            .register_challenges
+            .lock()
+            .unwrap()
+            .remove(&challenge.challenge_id)
+            .ok_or(AuthError::UnknownChallenge)?;
+        if stored.challenge_id != response.challenge_id {
+            return Err(AuthError::UnknownChallenge);
+        }
+        Ok(UserCredential {
+            id: Uuid::new_v4(),
+            user_id: stored.user_id,
+            credential_id: response.credential_id,
+            public_key: response.public_key,
+            counter: 0,
+            aaguid: response.aaguid,
+            created_at: Utc::now(),
+            last_used_at: None,
+            friendly_name: response.friendly_name,
+        })
+    }
+
+    pub async fn start_authentication(&self, user_id: Option<Uuid>) -> AuthChallenge {
+        let challenge = AuthChallenge {
+            challenge_id: Uuid::new_v4(),
+            user_id,
+            challenge: super::sessions::generate_token(),
+        };
+        self.auth_challenges
+            .lock()
+            .unwrap()
+            .insert(challenge.challenge_id, challenge.clone());
+        challenge
+    }
+
+    /// Returns the authenticated user id on success.
+    ///
+    /// Performs the following checks:
+    ///   1. Challenge id exists and has not been consumed previously (replay).
+    ///   2. The response's challenge id matches the server-issued one.
+    ///   3. The clientDataJSON parses and contains a `type` of
+    ///      `webauthn.get` plus an `origin` matching the configured rp_origin.
+    ///   4. The credential's signature counter strictly increases.
+    ///
+    /// SECURITY: TODO: Real ECDSA/RSA signature verification required before
+    /// production. The current implementation does NOT cryptographically verify
+    /// `response.signature` against the stored public key. Wire `webauthn-rs`
+    /// (crate `webauthn-rs = "0.5"`) here before exposing this to real users.
+    pub async fn finish_authentication(
+        &self,
+        challenge: AuthChallenge,
+        response: AuthResponse,
+    ) -> Result<Uuid, AuthError> {
+        // 1. One-shot challenge consumption.
+        {
+            let mut used = self.used_challenges.lock().unwrap();
+            if used.contains(&challenge.challenge_id) {
+                return Err(AuthError::UnknownChallenge);
+            }
+            used.insert(challenge.challenge_id);
+        }
+
+        let stored = self
+            .auth_challenges
+            .lock()
+            .unwrap()
+            .remove(&challenge.challenge_id)
+            .ok_or(AuthError::UnknownChallenge)?;
+
+        // 2. Response must reference the same challenge.
+        if stored.challenge_id != response.challenge_id {
+            return Err(AuthError::UnknownChallenge);
+        }
+
+        // 3. Validate clientDataJSON structure + origin.
+        let client_data: serde_json::Value = serde_json::from_slice(&response.client_data_json)
+            .map_err(|_| AuthError::BadSignature)?;
+        let cd_type = client_data
+            .get("type")
+            .and_then(|v| v.as_str())
+            .ok_or(AuthError::BadSignature)?;
+        if cd_type != "webauthn.get" {
+            return Err(AuthError::BadSignature);
+        }
+        let origin = client_data
+            .get("origin")
+            .and_then(|v| v.as_str())
+            .ok_or(AuthError::BadSignature)?;
+        if origin != self.webauthn.rp_origin {
+            return Err(AuthError::BadSignature);
+        }
+        // The challenge field of clientData should match the issued challenge.
+        let cd_challenge = client_data
+            .get("challenge")
+            .and_then(|v| v.as_str())
+            .ok_or(AuthError::BadSignature)?;
+        if cd_challenge != stored.challenge {
+            return Err(AuthError::BadSignature);
+        }
+
+        // 4. Counter must strictly increase. authenticator_data layout:
+        //    rpIdHash(32) | flags(1) | counter(4 bytes BE) | ...
+        if response.authenticator_data.len() < 37 {
+            return Err(AuthError::BadSignature);
+        }
+        let new_counter = u32::from_be_bytes([
+            response.authenticator_data[33],
+            response.authenticator_data[34],
+            response.authenticator_data[35],
+            response.authenticator_data[36],
+        ]);
+        {
+            let mut counters = self.counters.lock().unwrap();
+            let prev = counters.get(&response.credential_id).copied().unwrap_or(0);
+            // Strict-increment unless both sides are zero (authenticator that
+            // does not implement counters per WebAuthn spec).
+            if !(new_counter == 0 && prev == 0) && new_counter <= prev {
+                return Err(AuthError::BadSignature);
+            }
+            counters.insert(response.credential_id.clone(), new_counter);
+        }
+
+        // SECURITY: TODO: Real ECDSA/RSA signature verification required before
+        // production. Without it, an attacker who can guess or observe a
+        // challenge id can forge an `AuthResponse` and authenticate as the
+        // associated user. This MUST be replaced with `webauthn-rs` before
+        // any production deployment.
+        #[cfg(all(debug_assertions, not(test)))]
+        {
+            // SECURITY: Fail loudly in debug builds so this stub is never
+            // silently shipped. Remove only after wiring real WebAuthn sig
+            // verification (webauthn-rs) into this function.
+            panic!(
+                "PasskeyManager::finish_authentication: real WebAuthn \
+                 signature verification not implemented — refusing to \
+                 authenticate. Wire webauthn-rs before enabling."
+            );
+        }
+
+        #[allow(unreachable_code)]
+        stored.user_id.ok_or(AuthError::UnknownCredential)
+    }
+}

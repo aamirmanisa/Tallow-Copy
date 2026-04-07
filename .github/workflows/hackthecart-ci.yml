@@ -1,0 +1,86 @@
+name: HackTheCart CI
+on:
+  push:
+    paths:
+      - 'hackthecart/**'
+      - '.github/workflows/hackthecart-ci.yml'
+  pull_request:
+    paths:
+      - 'hackthecart/**'
+
+jobs:
+  rust-workspace:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            hackthecart/api
+            hackthecart/core
+            hackthecart/storage
+            hackthecart/jobs
+            hackthecart/mailer
+            hackthecart/importers
+            hackthecart/geo
+            hackthecart/ml
+            hackthecart/ocr
+            hackthecart/content
+
+      - name: Build all crates
+        run: |
+          for dir in hackthecart/api hackthecart/core hackthecart/storage hackthecart/jobs hackthecart/mailer hackthecart/importers hackthecart/geo hackthecart/ml hackthecart/ocr hackthecart/content; do
+            echo "=== Building $dir ==="
+            (cd "$dir" && cargo build --verbose) || exit 1
+          done
+
+      - name: Test all crates
+        run: |
+          for dir in hackthecart/core hackthecart/storage hackthecart/jobs hackthecart/mailer hackthecart/ml hackthecart/ocr hackthecart/content; do
+            echo "=== Testing $dir ==="
+            (cd "$dir" && cargo test --verbose) || exit 1
+          done
+
+      - name: Clippy all crates
+        run: |
+          for dir in hackthecart/api hackthecart/core hackthecart/storage hackthecart/jobs hackthecart/mailer; do
+            (cd "$dir" && cargo clippy -- -D warnings) || exit 1
+          done
+
+  migration-check:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: timescale/timescaledb-ha:pg17-ts2.17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: hackthecart_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply migrations
+        env:
+          PGPASSWORD: postgres
+        run: |
+          for f in hackthecart/schema/postgres/*.sql; do
+            echo "Applying $f"
+            psql -h localhost -U postgres -d hackthecart_test -f "$f" || exit 1
+          done
+
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: hackthecart/web/package.json
+      - run: cd hackthecart/web && (npm ci || npm install)
+      - run: cd hackthecart/web && npm run build

@@ -1,0 +1,40 @@
+[package]
+name = "hackthecart-importers"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "import_usda"
+path = "src/bin/import_usda.rs"
+
+[[bin]]
+name = "import_openfoodfacts"
+path = "src/bin/import_openfoodfacts.rs"
+
+[[bin]]
+name = "import_wikidata_brands"
+path = "src/bin/import_wikidata_brands.rs"
+
+[[bin]]
+name = "import_bls_cpi"
+path = "src/bin/import_bls_cpi.rs"
+
+[[bin]]
+name = "import_common_crawl_recipes"
+path = "src/bin/import_common_crawl_recipes.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["full"] }
+reqwest = { version = "0.12", features = ["json", "stream", "gzip"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.8", features = ["runtime-tokio", "postgres", "macros"] }
+sha2 = "0.10"
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+indicatif = "0.17"
+csv = "1"
+flate2 = "1"
+futures-util = "0.3"
+url = "2"
+regex = "1"

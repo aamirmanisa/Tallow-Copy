@@ -1,0 +1,399 @@
+//! Application state. Holds references to HackTheCart engine modules.
+//!
+//! NOTE: The HackTheCart modules (`ProductSearchIndex`, `PriceHistoryEngine`, etc.)
+//! live in `hackthecart/src/engine/` and are not yet exposed as a crate. We define
+//! trait-based stubs here so the API compiles standalone; once the engine is
+//! cargo-ified, swap these for the real types.
+
+use std::sync::Arc;
+
+use crate::auth::api_key_store::ApiKeyStore;
+use crate::auth::routes::AuthState;
+use crate::cache::CacheClient;
+use crate::auth::{MagicLinkManager, PasskeyManager, SessionManager};
+use crate::models::{
+    Alert, OptimizedBasket, Price, PriceHistoryPoint, Product, ProductSearchResult, Recipe, Store,
+    Watchlist,
+};
+use crate::routes::sse::PriceUpdateBroadcaster;
+
+#[async_trait::async_trait]
+pub trait ProductSearchIndex: Send + Sync {
+    async fn get(&self, id: &str) -> anyhow::Result<Option<Product>>;
+    async fn search(
+        &self,
+        query: &str,
+        zip: Option<&str>,
+        limit: usize,
+    ) -> anyhow::Result<Vec<ProductSearchResult>>;
+}
+
+#[async_trait::async_trait]
+pub trait PriceHistoryEngine: Send + Sync {
+    async fn current_prices(&self, product_id: &str, zip: &str) -> anyhow::Result<Vec<Price>>;
+    async fn history(&self, product_id: &str, days: u32) -> anyhow::Result<Vec<PriceHistoryPoint>>;
+}
+
+#[async_trait::async_trait]
+pub trait BasketOptimizer: Send + Sync {
+    async fn optimize(&self, recipe: &Recipe, zip: &str) -> anyhow::Result<OptimizedBasket>;
+}
+
+#[async_trait::async_trait]
+pub trait StoreLocator: Send + Sync {
+    async fn near(&self, zip: &str, radius_miles: f64) -> anyhow::Result<Vec<Store>>;
+}
+
+#[async_trait::async_trait]
+pub trait WatchlistStore: Send + Sync {
+    async fn list(&self, user: &str) -> anyhow::Result<Vec<Watchlist>>;
+}
+
+#[async_trait::async_trait]
+pub trait AlertStore: Send + Sync {
+    async fn list(&self, user: &str) -> anyhow::Result<Vec<Alert>>;
+}
+
+#[async_trait::async_trait]
+pub trait HealthCheck: Send + Sync {
+    async fn db_ready(&self) -> bool;
+}
+
+/// DSAR / consent / billing-customer persistence. Wired to an in-memory
+/// implementation by default; swap for a real Postgres-backed impl when
+/// `hackthecart-storage` lands.
+#[derive(Debug, Clone)]
+pub struct DsarRecord {
+    pub id: uuid::Uuid,
+    pub user_id: uuid::Uuid,
+    pub request_type: String,
+    pub status: String,
+    pub requested_at: i64,
+    pub payload: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ConsentRecord {
+    pub id: uuid::Uuid,
+    pub user_id: uuid::Uuid,
+    pub consent_type: String,
+    pub consent_version: String,
+    pub granted: bool,
+    pub granted_at: i64,
+    pub ip_address: Option<String>,
+    pub user_agent: Option<String>,
+}
+
+#[async_trait::async_trait]
+pub trait GdprStore: Send + Sync {
+    async fn insert_dsar(&self, rec: DsarRecord) -> anyhow::Result<()>;
+    async fn soft_delete_user(&self, user_id: uuid::Uuid, now: i64) -> anyhow::Result<()>;
+    async fn invalidate_sessions(&self, user_id: uuid::Uuid) -> anyhow::Result<()>;
+    async fn rectify_user_field(
+        &self,
+        user_id: uuid::Uuid,
+        field: &str,
+        new_value: &str,
+    ) -> anyhow::Result<()>;
+    async fn insert_consent(&self, rec: ConsentRecord) -> anyhow::Result<()>;
+    async fn get_stripe_customer_id(&self, user_id: uuid::Uuid) -> anyhow::Result<Option<String>>;
+    async fn set_stripe_customer_id(
+        &self,
+        user_id: uuid::Uuid,
+        customer_id: &str,
+    ) -> anyhow::Result<()>;
+}
+
+pub struct AppState {
+    /// Postgres connection pool. May be a lazy/disconnected pool in dev when
+    /// `DATABASE_URL` is unreachable; routes that require persistence should
+    /// surface a 503 in that case. Owned via `Arc<Database>` for stores that
+    /// borrow `&Database`.
+    pub db: Option<Arc<hackthecart_storage::Database>>,
+    pub pool: Option<sqlx::PgPool>,
+    pub products: Arc<dyn ProductSearchIndex>,
+    pub prices: Arc<dyn PriceHistoryEngine>,
+    pub basket: Arc<dyn BasketOptimizer>,
+    pub stores: Arc<dyn StoreLocator>,
+    pub watchlists: Arc<dyn WatchlistStore>,
+    pub alerts: Arc<dyn AlertStore>,
+    pub health: Arc<dyn HealthCheck>,
+    pub gdpr: Arc<dyn GdprStore>,
+    pub sessions: Arc<SessionManager>,
+    pub passkeys: Arc<PasskeyManager>,
+    pub magic_links: Arc<MagicLinkManager>,
+    pub broadcaster: Arc<PriceUpdateBroadcaster>,
+    pub mailer: Arc<dyn hackthecart_mailer::Mailer>,
+    pub cache: CacheClient,
+    /// Postgres-backed API key store. `None` when the database is unavailable
+    /// (dev mode without `DATABASE_URL`).
+    pub api_keys: Option<Arc<ApiKeyStore>>,
+}
+
+impl AppState {
+    pub async fn new() -> anyhow::Result<Self> {
+        // Default wiring uses in-memory stubs. Replace with real engine
+        // implementations when hackthecart-engine becomes a crate.
+        let stub = Arc::new(stubs::Stub::default());
+
+        // Try to connect to Postgres. In debug builds, fall back to a
+        // disconnected pool + stub health check so the API can boot without
+        // a database. In release builds, a working DATABASE_URL is required.
+        let database_url = std::env::var("DATABASE_URL")
+            .unwrap_or_else(|_| "postgres://hackthecart:dev@localhost:5432/hackthecart".to_string());
+        let (db_arc, pool_opt): (Option<Arc<hackthecart_storage::Database>>, Option<sqlx::PgPool>) =
+            match hackthecart_storage::create_pool(&database_url).await {
+                Ok(database) => {
+                    tracing::info!("connected to Postgres");
+                    let pool = database.pool.clone();
+                    (Some(Arc::new(database)), Some(pool))
+                }
+                Err(e) => {
+                    if !cfg!(debug_assertions) {
+                        anyhow::bail!("DATABASE_URL required in release builds: {}", e);
+                    }
+                    tracing::warn!(
+                        "failed to connect to Postgres ({}); using in-memory stubs",
+                        e
+                    );
+                    (None, None)
+                }
+            };
+
+        let health: Arc<dyn HealthCheck> = match pool_opt.clone() {
+            Some(pool) => Arc::new(stubs::PgHealthCheck { pool }),
+            None => stub.clone(),
+        };
+
+        let rp_id = std::env::var("HACKTHECART_RP_ID").unwrap_or_else(|_| "localhost".to_string());
+        let rp_origin = std::env::var("HACKTHECART_RP_ORIGIN")
+            .unwrap_or_else(|_| "http://localhost:4321".to_string());
+        let magic_secret = std::env::var("HACKTHECART_MAGIC_LINK_SECRET").unwrap_or_else(|_| {
+            if cfg!(debug_assertions) {
+                tracing::warn!("HACKTHECART_MAGIC_LINK_SECRET not set, using insecure dev default");
+                "dev-insecure-magic-link-secret-change-me".to_string()
+            } else {
+                panic!("HACKTHECART_MAGIC_LINK_SECRET must be set in release builds");
+            }
+        });
+        let magic_base = std::env::var("HACKTHECART_MAGIC_LINK_BASE_URL")
+            .unwrap_or_else(|_| "http://localhost:4321/auth/verify".to_string());
+        let mailer: Arc<dyn hackthecart_mailer::Mailer> = if std::env::var("RESEND_API_KEY").is_ok() {
+            Arc::new(hackthecart_mailer::ResendMailer::from_env()?)
+        } else {
+            tracing::warn!("RESEND_API_KEY not set, using LogMailer (dry-run)");
+            Arc::new(hackthecart_mailer::LogMailer)
+        };
+        let api_keys = pool_opt
+            .as_ref()
+            .map(|p| Arc::new(ApiKeyStore::new(p.clone())));
+        Ok(Self {
+            db: db_arc,
+            pool: pool_opt,
+            products: stub.clone(),
+            prices: stub.clone(),
+            basket: stub.clone(),
+            stores: stub.clone(),
+            watchlists: stub.clone(),
+            alerts: stub.clone(),
+            health,
+            gdpr: Arc::new(stubs::InMemoryGdprStore::default()),
+            sessions: Arc::new(SessionManager::new()),
+            passkeys: Arc::new(PasskeyManager::new(&rp_id, &rp_origin)),
+            magic_links: Arc::new(MagicLinkManager::new(magic_secret.into_bytes(), magic_base)),
+            broadcaster: Arc::new(PriceUpdateBroadcaster::new()),
+            mailer,
+            cache: CacheClient::from_env().await,
+            api_keys,
+        })
+    }
+
+    /// Build an `AuthState` view over this `AppState` for mounting auth routes.
+    pub fn auth_state(&self) -> AuthState {
+        AuthState {
+            sessions: self.sessions.clone(),
+            passkeys: self.passkeys.clone(),
+            magic_links: self.magic_links.clone(),
+        }
+    }
+}
+
+pub mod stubs {
+    use super::*;
+
+    #[derive(Default)]
+    pub struct Stub;
+
+    #[async_trait::async_trait]
+    impl ProductSearchIndex for Stub {
+        async fn get(&self, id: &str) -> anyhow::Result<Option<Product>> {
+            if id == "missing" {
+                return Ok(None);
+            }
+            Ok(Some(Product {
+                id: id.to_string(),
+                name: format!("Stub product {id}"),
+                brand: Some("ACME".into()),
+                category: Some("grocery".into()),
+                upc: None,
+            }))
+        }
+        async fn search(
+            &self,
+            query: &str,
+            _zip: Option<&str>,
+            limit: usize,
+        ) -> anyhow::Result<Vec<ProductSearchResult>> {
+            Ok((0..limit.min(3))
+                .map(|i| ProductSearchResult {
+                    id: format!("p-{i}"),
+                    name: format!("{query} #{i}"),
+                    score: 1.0 - (i as f32 * 0.1),
+                })
+                .collect())
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl PriceHistoryEngine for Stub {
+        async fn current_prices(&self, product_id: &str, _zip: &str) -> anyhow::Result<Vec<Price>> {
+            Ok(vec![Price {
+                product_id: product_id.to_string(),
+                store_id: "store-1".into(),
+                price_cents: 399,
+                currency: "USD".into(),
+                observed_at: chrono::Utc::now(),
+            }])
+        }
+        async fn history(
+            &self,
+            _product_id: &str,
+            days: u32,
+        ) -> anyhow::Result<Vec<PriceHistoryPoint>> {
+            Ok((0..days.min(7))
+                .map(|d| PriceHistoryPoint {
+                    date: chrono::Utc::now() - chrono::Duration::days(d as i64),
+                    price_cents: 399 + (d as i64 * 5),
+                })
+                .collect())
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl BasketOptimizer for Stub {
+        async fn optimize(&self, recipe: &Recipe, _zip: &str) -> anyhow::Result<OptimizedBasket> {
+            Ok(OptimizedBasket {
+                total_cents: recipe.ingredients.len() as i64 * 250,
+                currency: "USD".into(),
+                store_id: "store-1".into(),
+                items: vec![],
+            })
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl StoreLocator for Stub {
+        async fn near(&self, zip: &str, radius_miles: f64) -> anyhow::Result<Vec<Store>> {
+            Ok(vec![Store {
+                id: "store-1".into(),
+                name: "Stub Mart".into(),
+                zip: zip.to_string(),
+                distance_miles: (radius_miles / 2.0).max(0.5),
+            }])
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl WatchlistStore for Stub {
+        async fn list(&self, _user: &str) -> anyhow::Result<Vec<Watchlist>> {
+            Ok(vec![])
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl AlertStore for Stub {
+        async fn list(&self, _user: &str) -> anyhow::Result<Vec<Alert>> {
+            Ok(vec![])
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl HealthCheck for Stub {
+        async fn db_ready(&self) -> bool {
+            true
+        }
+    }
+
+    /// Postgres-backed health check that pings the pool with `SELECT 1`.
+    pub struct PgHealthCheck {
+        pub pool: sqlx::PgPool,
+    }
+
+    #[async_trait::async_trait]
+    impl HealthCheck for PgHealthCheck {
+        async fn db_ready(&self) -> bool {
+            sqlx::query("SELECT 1").execute(&self.pool).await.is_ok()
+        }
+    }
+
+    use std::sync::Mutex;
+
+    #[derive(Default)]
+    pub struct InMemoryGdprStore {
+        dsar: Mutex<Vec<DsarRecord>>,
+        consent: Mutex<Vec<ConsentRecord>>,
+        deleted_users: Mutex<Vec<(uuid::Uuid, i64)>>,
+        invalidated: Mutex<Vec<uuid::Uuid>>,
+        rectifications: Mutex<Vec<(uuid::Uuid, String, String)>>,
+        stripe_customers: Mutex<std::collections::HashMap<uuid::Uuid, String>>,
+    }
+
+    #[async_trait::async_trait]
+    impl GdprStore for InMemoryGdprStore {
+        async fn insert_dsar(&self, rec: DsarRecord) -> anyhow::Result<()> {
+            self.dsar.lock().unwrap().push(rec);
+            Ok(())
+        }
+        async fn soft_delete_user(&self, user_id: uuid::Uuid, now: i64) -> anyhow::Result<()> {
+            self.deleted_users.lock().unwrap().push((user_id, now));
+            Ok(())
+        }
+        async fn invalidate_sessions(&self, user_id: uuid::Uuid) -> anyhow::Result<()> {
+            self.invalidated.lock().unwrap().push(user_id);
+            Ok(())
+        }
+        async fn rectify_user_field(
+            &self,
+            user_id: uuid::Uuid,
+            field: &str,
+            new_value: &str,
+        ) -> anyhow::Result<()> {
+            self.rectifications
+                .lock()
+                .unwrap()
+                .push((user_id, field.to_string(), new_value.to_string()));
+            Ok(())
+        }
+        async fn insert_consent(&self, rec: ConsentRecord) -> anyhow::Result<()> {
+            self.consent.lock().unwrap().push(rec);
+            Ok(())
+        }
+        async fn get_stripe_customer_id(
+            &self,
+            user_id: uuid::Uuid,
+        ) -> anyhow::Result<Option<String>> {
+            Ok(self.stripe_customers.lock().unwrap().get(&user_id).cloned())
+        }
+        async fn set_stripe_customer_id(
+            &self,
+            user_id: uuid::Uuid,
+            customer_id: &str,
+        ) -> anyhow::Result<()> {
+            self.stripe_customers
+                .lock()
+                .unwrap()
+                .insert(user_id, customer_id.to_string());
+            Ok(())
+        }
+    }
+}

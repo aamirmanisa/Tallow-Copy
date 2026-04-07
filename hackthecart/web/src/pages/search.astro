@@ -1,0 +1,28 @@
+---
+import Layout from '../layouts/Layout.astro';
+import SearchShell from '../components/SearchShell.svelte';
+
+// SSR: parse query params for initial render
+const url = new URL(Astro.request.url);
+const q = url.searchParams.get('q') ?? '';
+const initialParams = url.searchParams.toString();
+
+export const prerender = false;
+---
+
+<Layout title={q ? `${q} — HackTheCart` : 'Search — HackTheCart'}>
+  <main>
+    <SearchShell
+      client:load
+      initialQuery={q}
+      initialParams={initialParams}
+    />
+  </main>
+</Layout>
+
+<style>
+  main {
+    min-height: calc(100vh - 80px);
+    padding-bottom: 80px; /* room for mobile sticky bar */
+  }
+</style>

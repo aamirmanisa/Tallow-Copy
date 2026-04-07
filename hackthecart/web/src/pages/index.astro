@@ -1,0 +1,84 @@
+---
+import Layout from "../layouts/Layout.astro";
+import SearchBox from "../components/SearchBox.svelte";
+import PriceCard from "../components/PriceCard.astro";
+
+const featured = [
+  { name: "Organic Eggs, dozen", store: "Trader Joe's", price: 3.49, unit: "dozen", badge: "Best price" },
+  { name: "Whole Milk, gallon", store: "Costco", price: 3.99, unit: "gal" },
+  { name: "Raspberries, 6oz", store: "Sprouts", price: 2.99, unit: "6oz", badge: "On sale" },
+  { name: "Chicken Breast", store: "Safeway", price: 4.99, unit: "lb" },
+  { name: "Avocado, Hass", store: "Whole Foods", price: 1.29, unit: "ea" },
+  { name: "Sourdough Loaf", store: "Acme", price: 5.49, unit: "loaf" },
+  { name: "Bananas, organic", store: "Trader Joe's", price: 0.29, unit: "ea" },
+  { name: "Greek Yogurt, 32oz", store: "Costco", price: 5.99, unit: "32oz", badge: "Bulk" },
+];
+
+const steps = [
+  { n: "01", title: "We track real prices", body: "HackTheCart observes public retailer pages every few hours. No paid placements, ever." },
+  { n: "02", title: "You search what matters", body: "Type any product. We show you who has it cheapest right now, near you." },
+  { n: "03", title: "You save without thinking", body: "Drop alerts, weekly digests, and basket optimizers do the math for you." },
+];
+---
+
+<Layout>
+  <section class="relative overflow-hidden">
+    <div class="absolute inset-0 -z-10 opacity-40">
+      <div class="absolute top-20 left-1/2 -translate-x-1/2 w-[800px] h-[400px] rounded-full blur-3xl bg-sky-500/10"></div>
+    </div>
+
+    <div class="mx-auto max-w-6xl px-6 pt-24 pb-20 text-center">
+      <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-[var(--border)] text-xs text-[var(--text-dim)] mb-6">
+        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+        Tracking 2,418 stores in real time
+      </div>
+      <h1 class="text-5xl md:text-6xl font-semibold tracking-tight leading-[1.05] max-w-3xl mx-auto">
+        Track grocery prices <br class="hidden md:block" />
+        <span class="text-[var(--text-dim)]">that actually matter.</span>
+      </h1>
+      <p class="mt-5 text-lg text-[var(--text-dim)] max-w-xl mx-auto">
+        Real prices from real stores near you. Updated every few hours. Zero paid placements.
+      </p>
+      <div class="mt-10 flex justify-center">
+        <SearchBox client:load />
+      </div>
+    </div>
+  </section>
+
+  <section class="mx-auto max-w-6xl px-6 py-12">
+    <div class="flex items-end justify-between mb-6">
+      <h2 class="text-2xl font-semibold tracking-tight">Today's best deals</h2>
+      <a href="/deals" class="text-sm text-[var(--text-dim)] hover:text-[var(--accent)]">See all →</a>
+    </div>
+    <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-4">
+      {featured.map((p) => (
+        <PriceCard name={p.name} store={p.store} price={p.price} unit={p.unit} badge={p.badge} href={`/product/${p.name.toLowerCase().replace(/[^a-z0-9]+/g,'-')}`} />
+      ))}
+    </div>
+  </section>
+
+  <section class="mx-auto max-w-6xl px-6 py-20">
+    <h2 class="text-3xl font-semibold tracking-tight mb-12 text-center">How HackTheCart works</h2>
+    <div class="grid md:grid-cols-3 gap-6">
+      {steps.map((s) => (
+        <div class="card p-6">
+          <div class="font-mono text-xs text-[var(--accent)] mb-3">{s.n}</div>
+          <h3 class="text-lg font-semibold mb-2">{s.title}</h3>
+          <p class="text-sm text-[var(--text-dim)] leading-relaxed">{s.body}</p>
+        </div>
+      ))}
+    </div>
+  </section>
+
+  <section class="mx-auto max-w-3xl px-6 py-20 text-center">
+    <div class="card p-10">
+      <h2 class="text-3xl font-semibold tracking-tight">Get the weekly drop alert</h2>
+      <p class="mt-3 text-[var(--text-dim)]">One email a week. The five biggest price drops near you. No spam, ever.</p>
+      <form class="mt-6 flex gap-2 max-w-md mx-auto">
+        <input type="email" required placeholder="you@example.com" class="flex-1 h-11 px-4 rounded-lg bg-[var(--surface-2)] border border-[var(--border)] focus:outline-none focus:border-[var(--accent)]" />
+        <button type="submit" class="btn">Subscribe</button>
+      </form>
+      <p class="mt-3 text-xs text-[var(--text-dim)]">We use ZIP only to localize prices. No tracking pixels.</p>
+    </div>
+  </section>
+</Layout>

@@ -1,0 +1,38 @@
+[workspace]
+resolver = "2"
+members = [
+    "api",
+    "core",
+    "storage",
+    "jobs",
+    "mailer",
+    "importers",
+    "geo",
+    "ml",
+    "ocr",
+    "content",
+    "migrate",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+authors = ["HackTheCart Team"]
+license = "Proprietary"
+
+[workspace.dependencies]
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sqlx = { version = "0.8", features = ["runtime-tokio", "postgres", "macros", "chrono", "uuid"] }
+uuid = { version = "1", features = ["v4", "v5", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+anyhow = "1"
+thiserror = "1"
+tracing = "0.1"
+reqwest = { version = "0.12", features = ["json", "rustls-tls"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

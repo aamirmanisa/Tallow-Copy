@@ -1,0 +1,32 @@
+[package]
+name = "hackthecart-geo"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "2", features = ["json"] }
+rusqlite = { version = "0.31", features = ["bundled"] }
+csv = "1"
+anyhow = "1"
+
+[[bin]]
+name = "import_foursquare_places"
+path = "src/bin/import_foursquare_places.rs"
+
+[[bin]]
+name = "import_osm_overpass"
+path = "src/bin/import_osm_overpass.rs"
+
+[[bin]]
+name = "import_snap_retailers"
+path = "src/bin/import_snap_retailers.rs"
+
+[[bin]]
+name = "import_census_zips"
+path = "src/bin/import_census_zips.rs"
+
+[[bin]]
+name = "import_usda_food_atlas"
+path = "src/bin/import_usda_food_atlas.rs"

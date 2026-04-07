@@ -1,0 +1,7 @@
+services:
+  imgproxy:
+    image: darthsim/imgproxy:latest
+    restart: unless-stopped
+    env_file: ./config.env
+    ports:
+      - "8080:8080"

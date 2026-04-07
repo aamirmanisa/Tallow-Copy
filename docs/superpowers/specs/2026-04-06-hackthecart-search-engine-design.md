@@ -1,9 +1,9 @@
-# Glint Search Engine — Design Spec
+# HackTheCart Search Engine — Design Spec
 
 **Date:** 2026-04-06
 **Status:** Design-locked (pre-plan)
 **Owner:** Aamir
-**Scope:** Internal search engine for Glint's Houston grocery launch — **full cross-store catalog (~80-200K canonical products)**, 12 stores
+**Scope:** Internal search engine for HackTheCart's Houston grocery launch — **full cross-store catalog (~80-200K canonical products)**, 12 stores
 
 ---
 
@@ -11,7 +11,7 @@
 
 Five parallel research streams converged on one opportunity: **trust is wide open**. In Dec 2025 Consumer Reports + Groundwork Collaborative showed Instacart's AI pricing inflated bills up to 23% (~$1,200/yr for a family of four); the FTC is investigating. Kroger's facial-recognition pricing is under state legislative review. Every major grocery search product personalizes price, hides unit math, and shows branded SKUs as flat grids.
 
-Glint's wedge is the opposite: **honest equivalence-group search with cross-store unit-economics, zero price personalization, and compile-time audit logs** — a story only Tallow's `@legal` system can credibly tell.
+HackTheCart's wedge is the opposite: **honest equivalence-group search with cross-store unit-economics, zero price personalization, and compile-time audit logs** — a story only Tallow's `@legal` system can credibly tell.
 
 ### Non-negotiables
 
@@ -129,7 +129,7 @@ Meilisearch index size (estimated):
 - "Live prices everything" — no, T3/T4 prices are displayed with an "as-of" timestamp; user can tap "prime this" to trigger an immediate fresh scrape
 - "Ground-truthable" — only T1 (500 SKUs) is verified in person at launch. T2-T4 rely on automated canary + schema drift detection
 
-This preserves the Glint thesis (honest, weekly-basket optimization) while expanding discoverability to match user expectations.
+This preserves the HackTheCart thesis (honest, weekly-basket optimization) while expanding discoverability to match user expectations.
 
 ---
 
@@ -212,7 +212,7 @@ This preserves the Glint thesis (honest, weekly-basket optimization) while expan
 
 ```sql
 canonical_product (
-  id              text primary key,    -- glint:canonical:large-white-eggs-12ct-a
+  id              text primary key,    -- hackthecart:canonical:large-white-eggs-12ct-a
   name            text not null,       -- "Large White Eggs, 12ct, Grade A"
   name_es         text,                -- Spanish label
   category_path   text[] not null,     -- ['food', 'dairy', 'eggs', 'large-white']
@@ -239,7 +239,7 @@ canonical_product (
 
 ```sql
 equivalence_group (
-  id              text primary key,         -- glint:eqv:large-white-eggs-12ct
+  id              text primary key,         -- hackthecart:eqv:large-white-eggs-12ct
   name            text not null,            -- "Large White Eggs, 12ct"
   name_es         text,
   category_path   text[] not null,
@@ -251,7 +251,7 @@ equivalence_group (
 );
 ```
 
-An equivalence group is the unit shown in the SERP. Each grouping rule is category-specific (commodity categories cluster; branded categories don't). Clustering rules live in `glint/core/src/clustering/` as declarative JSON per category.
+An equivalence group is the unit shown in the SERP. Each grouping rule is category-specific (commodity categories cluster; branded categories don't). Clustering rules live in `hackthecart/core/src/clustering/` as declarative JSON per category.
 
 ### 5.3 Store + price (already exists)
 
@@ -267,8 +267,8 @@ One doc per `(equivalence_group, geo_cluster)` pair. Geo cluster = ZIP + 5mi rad
 
 ```json
 {
-  "id": "glint:eqv:large-white-eggs-12ct@77406",
-  "equivalence_group_id": "glint:eqv:large-white-eggs-12ct",
+  "id": "hackthecart:eqv:large-white-eggs-12ct@77406",
+  "equivalence_group_id": "hackthecart:eqv:large-white-eggs-12ct",
   "name": "Large White Eggs, 12ct",
   "name_es": "Huevos Blancos Grandes, 12ct",
   "category_path": ["food", "dairy", "eggs"],
@@ -320,7 +320,7 @@ Bootstrap with the 30-term Tex-Mex gotcha list from research. Feed into Meilisea
 
 ## 6. Enrichment pipeline (Tallow .tl)
 
-All scripts live in `glint/import/tallow/`. Each is an independently schedulable Tallow program. Pipeline is split into three concerns: **catalog discovery** (find what each store sells), **enrichment** (nutrition/allergens/synonyms), and **price observation** (tiered freshness).
+All scripts live in `hackthecart/import/tallow/`. Each is an independently schedulable Tallow program. Pipeline is split into three concerns: **catalog discovery** (find what each store sells), **enrichment** (nutrition/allergens/synonyms), and **price observation** (tiered freshness).
 
 ### 6.1 `catalog_discovery.tl` (new — full catalog requires this)
 
@@ -366,7 +366,7 @@ Runs nightly in incremental mode, full re-match weekly. Already have `product_ma
 Collapses canonical products into equivalence groups using declarative per-category rules:
 
 ```jsonc
-// glint/core/data/clustering_rules/eggs.json
+// hackthecart/core/data/clustering_rules/eggs.json
 {
   "category": "food.dairy.eggs",
   "defining_attrs": ["size_class", "grade", "color", "count"],
@@ -505,7 +505,7 @@ Primary SERP endpoint.
   "total_groups": 6,
   "groups": [
     {
-      "id": "glint:eqv:large-white-eggs-12ct",
+      "id": "hackthecart:eqv:large-white-eggs-12ct",
       "name": "Large White Eggs, 12ct",
       "brand_count": 8,
       "price_range": {"min_cents": 249, "max_cents": 399, "median_cents": 299},
@@ -574,13 +574,13 @@ Public endpoint: rolling 7-day audit log proving no user saw a different price f
 
 ## 8. Frontend (SERP card spec)
 
-Rebuild `glint/web/src/components/SearchResults.svelte` around the equivalence-group card. Existing `SearchBox.svelte` stays mostly intact; `SearchShell.svelte` gets the layout.
+Rebuild `hackthecart/web/src/components/SearchResults.svelte` around the equivalence-group card. Existing `SearchBox.svelte` stays mostly intact; `SearchShell.svelte` gets the layout.
 
 ### 8.1 Desktop layout
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│  [Glint logo]  [Search all 12 Houston stores ⌨️ ⌘K]  [EN|ES]    │
+│  [HackTheCart logo]  [Search all 12 Houston stores ⌨️ ⌘K]  [EN|ES]    │
 ├─────────────────────────────────────────────────────────────────┤
 │ FILTERS                 │  6 groups · 14ms · honest prices     │
 │                         │  Sort: [Cheapest ▾]                  │
@@ -793,13 +793,13 @@ Research completed 2026-04-06. Always Free is permanent (no time limit, unlike t
 | Outbound bandwidth | 10 TB/month |
 | Object storage | 20 GB + 50K API req/month |
 | Load balancer | 1× Flexible @ 10 Mbps |
-| Autonomous DB | 2× 1 OCPU × 20 GB (bonus — not used by Glint) |
+| Autonomous DB | 2× 1 OCPU × 20 GB (bonus — not used by HackTheCart) |
 | Email delivery | 3K/month (port 25 blocked by default) |
 | Time limit | None — permanent |
 
 ### 16.2 Idle reclamation rule
 
-Oracle reclaims A1 VMs if **all three** of the following hold over a 7-day rolling window: p95 CPU < 20%, p95 network < 20%, p95 memory < 20%. Glint's hourly T1 scrape + Meilisearch + Postgres baseline clears this comfortably. No artificial load generator needed.
+Oracle reclaims A1 VMs if **all three** of the following hold over a 7-day rolling window: p95 CPU < 20%, p95 network < 20%, p95 memory < 20%. HackTheCart's hourly T1 scrape + Meilisearch + Postgres baseline clears this comfortably. No artificial load generator needed.
 
 ### 16.3 Region selection
 
@@ -832,7 +832,7 @@ If "Out of host capacity" at signup, run [hitrov/oci-arm-host-capacity](https://
 7. Bind all internal services to `localhost` only; Caddy terminates TLS on :443 → `127.0.0.1:8080`
 8. Nightly backups: `pg_dump | zstd` → OCI Object Storage via instance principals (no API keys needed)
 9. Monitor: log in to OCI Console at least once per 30 days to prevent account-abandonment flag
-10. Domain: point `glint.yourdomain.com` A record → reserved IP → Caddy auto-TLS via Let's Encrypt
+10. Domain: point `hackthecart.yourdomain.com` A record → reserved IP → Caddy auto-TLS via Let's Encrypt
 
 ### 16.5 RAM budget on 24 GB Ampere
 
@@ -850,7 +850,7 @@ If "Out of host capacity" at signup, run [hitrov/oci-arm-host-capacity](https://
 
 ### 16.6 AUP considerations
 
-Oracle's Acceptable Use Policy does not prohibit web scraping of public data. It does prohibit "sustained high-volume operations beyond the tier's intended use." At ~820K outbound HTTPS requests/day (~9.5/sec average) Glint is in visible-to-Oracle territory. Mitigations:
+Oracle's Acceptable Use Policy does not prohibit web scraping of public data. It does prohibit "sustained high-volume operations beyond the tier's intended use." At ~820K outbound HTTPS requests/day (~9.5/sec average) HackTheCart is in visible-to-Oracle territory. Mitigations:
 - Respect `robots.txt` (enforced by `@legal` at compile time)
 - Rate-limit per domain (≤2 req/sec per store)
 - Keep average CPU + bandwidth well under quotas

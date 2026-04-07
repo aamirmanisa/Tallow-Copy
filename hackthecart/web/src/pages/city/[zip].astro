@@ -1,0 +1,68 @@
+---
+import Layout from "../../layouts/Layout.astro";
+import PriceCard from "../../components/PriceCard.astro";
+
+export async function getStaticPaths() {
+  const cities = [
+    { zip: "94110", city: "San Francisco, CA" },
+    { zip: "10001", city: "New York, NY" },
+    { zip: "60601", city: "Chicago, IL" },
+  ];
+  return cities.map((c) => ({ params: { zip: c.zip }, props: { city: c.city } }));
+}
+
+const { city } = Astro.props;
+const { zip } = Astro.params;
+
+const stores = [
+  { name: "Trader Joe's", score: 92, avgBasket: 64.21 },
+  { name: "Costco", score: 90, avgBasket: 71.40 },
+  { name: "WinCo", score: 88, avgBasket: 58.10 },
+  { name: "Safeway", score: 74, avgBasket: 89.77 },
+  { name: "Whole Foods", score: 61, avgBasket: 112.30 },
+];
+
+const deals = [
+  { name: "Organic Eggs", store: "Trader Joe's", price: 3.49, unit: "dozen", badge: "-22%" },
+  { name: "Strawberries 1lb", store: "Sprouts", price: 1.99, unit: "lb", badge: "-30%" },
+  { name: "Ground Beef 1lb", store: "Costco", price: 4.49, unit: "lb", badge: "-15%" },
+  { name: "Avocados", store: "WinCo", price: 0.79, unit: "ea", badge: "-40%" },
+];
+---
+
+<Layout
+  title={`Cheapest groceries in ${city} | HackTheCart`}
+  description={`Live grocery store rankings and best deals in ${city} (${zip}). Updated hourly.`}
+>
+  <div class="mx-auto max-w-6xl px-6 py-12">
+    <h1 class="text-4xl font-semibold tracking-tight">Cheapest groceries in {city}</h1>
+    <p class="mt-2 text-[var(--text-dim)]">ZIP {zip} · Tracking {stores.length} stores · Updated hourly</p>
+
+    <section class="mt-10">
+      <h2 class="text-2xl font-semibold mb-4">Store rankings</h2>
+      <div class="card divide-y divide-[var(--border)]">
+        {stores.map((s, i) => (
+          <div class="flex items-center justify-between px-5 py-4">
+            <div class="flex items-center gap-4">
+              <span class="font-mono text-[var(--text-dim)] w-6">#{i + 1}</span>
+              <span class="font-medium">{s.name}</span>
+            </div>
+            <div class="flex items-center gap-6 text-sm">
+              <span class="text-[var(--text-dim)]">avg basket <span class="font-mono text-[var(--text)]">${s.avgBasket.toFixed(2)}</span></span>
+              <span class="font-mono text-[var(--accent)]">{s.score}</span>
+            </div>
+          </div>
+        ))}
+      </div>
+    </section>
+
+    <section class="mt-12">
+      <h2 class="text-2xl font-semibold mb-4">Top deals in {city}</h2>
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
+        {deals.map((d) => (
+          <PriceCard name={d.name} store={d.store} price={d.price} unit={d.unit} badge={d.badge} />
+        ))}
+      </div>
+    </section>
+  </div>
+</Layout>

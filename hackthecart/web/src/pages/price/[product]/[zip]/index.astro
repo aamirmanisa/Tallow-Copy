@@ -1,0 +1,58 @@
+---
+import { generateProductCityPage } from "../../../../lib/seo";
+
+const { product, zip } = Astro.params;
+
+// In production these come from the DB. Sample data keeps the route building.
+const productData = {
+  name: (product ?? "eggs").replace(/-/g, " "),
+  brand: "Vital Farms",
+  image: "/img/placeholder.jpg",
+};
+const cityData = { name: "Houston", zip: zip ?? "77002", state: "TX" };
+const prices = [
+  { store: "H-E-B", price_cents: 341, distance_mi: 1.2 },
+  { store: "Kroger", price_cents: 389, distance_mi: 2.1 },
+  { store: "Walmart", price_cents: 355, distance_mi: 3.4 },
+];
+
+const page = generateProductCityPage(productData, cityData, prices);
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>{page.title}</title>
+    <meta name="description" content={page.description} />
+    <link rel="canonical" href={page.canonical} />
+    {page.noindex && <meta name="robots" content="noindex,follow" />}
+    <script type="application/ld+json" set:html={JSON.stringify(page.schemaOrgJson)} />
+  </head>
+  <body>
+    <main>
+      <h1>{page.h1}</h1>
+      <article>
+        {page.body.split("\n\n").map((para) => <p>{para}</p>)}
+      </article>
+      <section>
+        <h2>Current prices</h2>
+        <table>
+          <thead>
+            <tr><th>Store</th><th>Price</th><th>Distance</th></tr>
+          </thead>
+          <tbody>
+            {prices.map((p) => (
+              <tr>
+                <td>{p.store}</td>
+                <td>${(p.price_cents / 100).toFixed(2)}</td>
+                <td>{p.distance_mi.toFixed(1)} mi</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+      <footer><small>Last updated {page.lastModified}</small></footer>
+    </main>
+  </body>
+</html>

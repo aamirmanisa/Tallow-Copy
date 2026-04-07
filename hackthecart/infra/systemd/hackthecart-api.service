@@ -1,0 +1,35 @@
+[Unit]
+Description=HackTheCart API Server
+Documentation=https://hackthecart.app/docs
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hackthecart
+Group=hackthecart
+WorkingDirectory=/opt/hackthecart
+ExecStart=/opt/hackthecart/bin/hackthecart-api
+Restart=always
+RestartSec=5
+Environment=RUST_LOG=info
+EnvironmentFile=/etc/hackthecart/api.env
+TimeoutStopSec=300
+LimitNOFILE=1048576
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/log/hackthecart /var/lib/hackthecart
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+
+[Install]
+WantedBy=multi-user.target

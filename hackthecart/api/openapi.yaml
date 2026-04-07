@@ -1,0 +1,70 @@
+openapi: 3.0.3
+info:
+  title: HackTheCart API
+  version: 0.1.0
+  description: |
+    HackTheCart HTTP API. The authoritative spec is generated at runtime by
+    `utoipa` and served at `/api-docs/openapi.json` (with Swagger UI at
+    `/swagger-ui`). This file is a hand-maintained summary.
+servers:
+  - url: http://localhost:8080
+paths:
+  /health:
+    get:
+      tags: [health]
+      responses: { '200': { description: ok } }
+  /ready:
+    get:
+      tags: [health]
+      responses:
+        '200': { description: ready }
+        '503': { description: not ready }
+  /api/v1/products/{id}:
+    get:
+      tags: [products]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: product }
+        '404': { description: not found }
+  /api/v1/products/search:
+    get:
+      tags: [products]
+      parameters:
+        - { name: q, in: query, required: true, schema: { type: string } }
+        - { name: zip, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: integer } }
+      responses: { '200': { description: results } }
+  /api/v1/products/{id}/prices:
+    get:
+      tags: [prices]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: zip, in: query, required: true, schema: { type: string } }
+      responses: { '200': { description: current prices } }
+  /api/v1/products/{id}/history:
+    get:
+      tags: [prices]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+        - { name: days, in: query, schema: { type: integer } }
+      responses: { '200': { description: history } }
+  /api/v1/basket/optimize:
+    post:
+      tags: [basket]
+      responses: { '200': { description: optimized basket } }
+  /api/v1/stores/near/{zip}:
+    get:
+      tags: [stores]
+      parameters:
+        - { name: zip, in: path, required: true, schema: { type: string } }
+        - { name: radius, in: query, schema: { type: number } }
+      responses: { '200': { description: stores } }
+  /api/v1/watchlists:
+    get:
+      tags: [watchlists]
+      responses: { '200': { description: watchlists } }
+  /api/v1/alerts:
+    get:
+      tags: [alerts]
+      responses: { '200': { description: alerts } }

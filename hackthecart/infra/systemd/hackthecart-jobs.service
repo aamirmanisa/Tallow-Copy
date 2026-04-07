@@ -1,0 +1,29 @@
+[Unit]
+Description=HackTheCart Background Jobs Scheduler
+After=network.target postgresql.service
+Requires=postgresql.service
+
+[Service]
+Type=simple
+User=hackthecart
+Group=hackthecart
+WorkingDirectory=/opt/hackthecart
+ExecStart=/opt/hackthecart/bin/hackthecart-jobs run
+Restart=always
+RestartSec=10
+TimeoutStopSec=300
+Environment=RUST_LOG=info
+EnvironmentFile=/etc/hackthecart/jobs.env
+
+# Security hardening
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+MemoryMax=2G
+CPUQuota=100%
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
