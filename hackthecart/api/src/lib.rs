@@ -87,6 +87,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             get(routes::products::search_products),
         )
         .route("/search", get(routes::search::search))
+        .route(
+            "/search/typeahead",
+            get(routes::typeahead::typeahead),
+        )
         .route("/products/{id}", get(routes::products::get_product))
         .route("/products/{id}/prices", get(routes::prices::current_prices))
         .route("/products/{id}/history", get(routes::prices::price_history))
