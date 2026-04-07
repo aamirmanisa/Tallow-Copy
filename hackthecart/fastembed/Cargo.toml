@@ -1,0 +1,22 @@
+[package]
+name = "hackthecart-fastembed"
+version = "0.1.0"
+edition = "2021"
+description = "fastembed-rs sidecar serving BAAI/bge-small-en-v1.5 over HTTP"
+license = "MIT"
+
+[dependencies]
+axum = { version = "0.7", features = ["json", "tokio"] }
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+fastembed = "4"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tower-http = { version = "0.5", features = ["trace", "limit"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

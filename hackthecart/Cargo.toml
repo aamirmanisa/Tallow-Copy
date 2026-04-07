@@ -12,6 +12,7 @@ members = [
     "ocr",
     "content",
     "migrate",
+    "fastembed",
 ]
 
 [workspace.package]
