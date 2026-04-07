@@ -11,6 +11,7 @@ pub mod images;
 pub mod novel_filters;
 pub mod nutrition;
 pub mod prices;
+pub mod prime;
 pub mod products;
 pub mod receipts;
 pub mod search;
