@@ -1,0 +1,42 @@
+#cloud-config
+package_update: true
+package_upgrade: true
+packages:
+  - curl
+  - ca-certificates
+  - gnupg
+  - lsb-release
+  - ufw
+  - iptables-persistent
+  - htop
+  - jq
+  - unzip
+  - build-essential
+  - pkg-config
+  - libssl-dev
+write_files:
+  - path: /etc/sysctl.d/99-hackthecart.conf
+    content: |
+      net.core.somaxconn = 65535
+      net.ipv4.tcp_max_syn_backlog = 65535
+      net.ipv4.ip_local_port_range = 1024 65535
+      net.ipv4.tcp_tw_reuse = 1
+      fs.file-max = 2097152
+      vm.swappiness = 10
+      vm.overcommit_memory = 1
+runcmd:
+  - sysctl --system
+  - mkfs.ext4 -F /dev/oracleoci/oraclevdb
+  - mkdir -p /var/lib/postgresql
+  - echo '/dev/oracleoci/oraclevdb /var/lib/postgresql ext4 defaults,noatime,_netdev 0 2' >> /etc/fstab
+  - mount /var/lib/postgresql
+  - chown -R 999:999 /var/lib/postgresql
+  - iptables -A INPUT -i lo -j ACCEPT
+  - iptables -A INPUT -m state --state ESTABLISHED,RELATED -j ACCEPT
+  - iptables -A INPUT -p tcp --dport 22 -j ACCEPT
+  - iptables -A INPUT -p tcp --dport 80 -j ACCEPT
+  - iptables -A INPUT -p tcp --dport 443 -j ACCEPT
+  - iptables -A INPUT -p icmp -j ACCEPT
+  - iptables -P INPUT DROP
+  - iptables -P FORWARD DROP
+  - netfilter-persistent save
