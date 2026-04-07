@@ -1,0 +1,5 @@
+{
+  "uid": "products",
+  "primaryKey": "equivalence_group_id",
+  "description": "HackTheCart canonical product equivalence groups, indexed for sub-50ms search."
+}

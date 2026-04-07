@@ -1,0 +1,88 @@
+{
+  "searchableAttributes": [
+    "name",
+    "name_es",
+    "category_path",
+    "brand_tags",
+    "dietary_tags",
+    "synonyms"
+  ],
+  "filterableAttributes": [
+    "snap_eligible",
+    "on_sale_stores",
+    "dietary_tags",
+    "allergens",
+    "min_price_cents",
+    "max_price_cents",
+    "price_per_unit_cents",
+    "freshness_tier",
+    "category_path",
+    "brand_tags",
+    "_geo"
+  ],
+  "sortableAttributes": [
+    "min_price_cents",
+    "price_per_unit_cents",
+    "price_per_g_protein_cents",
+    "trending_delta_7d",
+    "popularity_score",
+    "_geo"
+  ],
+  "displayedAttributes": [
+    "equivalence_group_id",
+    "name",
+    "name_es",
+    "category_path",
+    "min_price_cents",
+    "max_price_cents",
+    "price_per_unit_cents",
+    "store_breakdown",
+    "image_url",
+    "snap_eligible",
+    "dietary_tags",
+    "allergens",
+    "freshness_tier",
+    "trending_delta_7d",
+    "last_updated_unix"
+  ],
+  "synonyms": {
+    "queso fresco": ["fresh cheese", "mexican cheese"],
+    "crema": ["mexican sour cream", "table cream"],
+    "masa": ["corn dough", "masa harina"],
+    "chile": ["chili", "chilli", "pepper"],
+    "elote": ["corn", "corn on the cob"],
+    "tortilla": ["corn tortilla", "flour tortilla"],
+    "frijoles": ["beans", "pinto beans", "black beans"],
+    "cilantro": ["coriander", "fresh coriander"],
+    "tomatillo": ["green tomato", "husk tomato"],
+    "carnitas": ["pulled pork", "braised pork"],
+    "chorizo": ["mexican sausage", "spanish sausage"],
+    "horchata": ["rice milk drink"]
+  },
+  "typoTolerance": {
+    "enabled": true,
+    "minWordSizeForTypos": {
+      "oneTypo": 4,
+      "twoTypos": 8
+    },
+    "disableOnAttributes": ["category_path"]
+  },
+  "embedders": {
+    "default": {
+      "source": "rest",
+      "url": "http://127.0.0.1:8090/embed",
+      "dimensions": 384,
+      "documentTemplate": "A grocery product named {{doc.name}} in category {{doc.category_path}} with tags {{doc.dietary_tags}}"
+    }
+  },
+  "rankingRules": [
+    "words",
+    "typo",
+    "proximity",
+    "attribute",
+    "sort",
+    "exactness",
+    "popularity_score:desc"
+  ],
+  "stopWords": ["a", "an", "the", "of", "for"]
+}
