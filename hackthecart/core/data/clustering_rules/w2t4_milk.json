@@ -1,0 +1,1 @@
+{ "category": "milk", "defining_attrs": ["fat_percent", "volume_ml"], "tolerance": { "volume_pct": 5 } }

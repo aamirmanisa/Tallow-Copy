@@ -1,0 +1,1 @@
+{ "category": "bread", "defining_attrs": ["type", "weight_g"], "tolerance": { "weight_pct": 10 } }
