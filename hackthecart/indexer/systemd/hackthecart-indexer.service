@@ -1,0 +1,16 @@
+[Unit]
+Description=HackTheCart Postgres -> Meilisearch indexer
+After=network-online.target postgresql.service meilisearch.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hackthecart
+EnvironmentFile=/etc/hackthecart/indexer.env
+ExecStart=/usr/local/bin/hackthecart-indexer
+Restart=on-failure
+RestartSec=5s
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

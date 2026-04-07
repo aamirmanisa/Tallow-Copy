@@ -86,10 +86,16 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             "/products/search",
             get(routes::products::search_products),
         )
+        .route("/search", get(routes::search::search))
         .route("/products/{id}", get(routes::products::get_product))
         .route("/products/{id}/prices", get(routes::prices::current_prices))
         .route("/products/{id}/history", get(routes::prices::price_history))
         .route("/stores/near/{zip}", get(routes::stores::stores_near))
+        .route("/equivalents/{id}", get(routes::equivalents::equivalents))
+        .route(
+            "/honesty-audit.json",
+            get(routes::honesty_audit::honesty_audit),
+        )
         // SSE streams are unauthenticated reads of public price data.
         .route(
             "/sse/product/{id}",
@@ -113,6 +119,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/watchlists", get(routes::watchlist::list_watchlists))
         .route("/alerts", get(routes::alerts::list_alerts))
         .route("/basket/optimize", post(routes::basket::optimize_basket))
+        .route(
+            "/recipe-to-basket",
+            post(routes::recipe_to_basket::recipe_to_basket),
+        )
         .route("/billing/checkout", post(routes::billing::create_checkout))
         .route("/billing/portal", post(routes::billing::create_portal))
         .route("/account/export", post(routes::gdpr::export_data))

@@ -128,6 +128,14 @@ pub struct AppState {
     /// Postgres-backed API key store. `None` when the database is unavailable
     /// (dev mode without `DATABASE_URL`).
     pub api_keys: Option<Arc<ApiKeyStore>>,
+    /// Meilisearch client for product search index (W3-T10).
+    pub meilisearch_client: meilisearch_sdk::client::Client,
+    /// HTTP client for the local fastembed embedding service (W3-T10).
+    pub fastembed_client: reqwest::Client,
+    /// Base URL for the fastembed service. Default `http://127.0.0.1:8090`.
+    pub fastembed_base_url: String,
+    /// Postgres logical replication slot name used by the indexer (W3-T10).
+    pub pg_indexer_slot: String,
 }
 
 impl AppState {
@@ -187,6 +195,21 @@ impl AppState {
         let api_keys = pool_opt
             .as_ref()
             .map(|p| Arc::new(ApiKeyStore::new(p.clone())));
+
+        // W3-T10: Meilisearch + fastembed clients + indexer slot.
+        let meili_url = std::env::var("HACKTHECART_MEILI_URL")
+            .unwrap_or_else(|_| "http://127.0.0.1:7700".to_string());
+        let meili_key = std::env::var("HACKTHECART_MEILI_KEY").ok();
+        let meilisearch_client =
+            meilisearch_sdk::client::Client::new(&meili_url, meili_key.as_deref())?;
+        let fastembed_base_url = std::env::var("HACKTHECART_FASTEMBED_URL")
+            .unwrap_or_else(|_| "http://127.0.0.1:8090".to_string());
+        let fastembed_client = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(10))
+            .build()?;
+        let pg_indexer_slot = std::env::var("HACKTHECART_PG_INDEXER_SLOT")
+            .unwrap_or_else(|_| "hackthecart_indexer".to_string());
+
         Ok(Self {
             db: db_arc,
             pool: pool_opt,
@@ -205,7 +228,50 @@ impl AppState {
             mailer,
             cache: CacheClient::from_env().await,
             api_keys,
+            meilisearch_client,
+            fastembed_client,
+            fastembed_base_url,
+            pg_indexer_slot,
         })
+    }
+
+    /// Test-only constructor. Produces an `AppState` wired entirely from
+    /// in-memory stubs, with Meilisearch/fastembed clients pointing at their
+    /// default local dev ports. Does not perform network I/O.
+    #[cfg(any(test, feature = "test-utils"))]
+    pub async fn for_tests() -> Self {
+        let stub = Arc::new(stubs::Stub::default());
+        let mailer: Arc<dyn hackthecart_mailer::Mailer> = Arc::new(hackthecart_mailer::LogMailer);
+        Self {
+            db: None,
+            pool: None,
+            products: stub.clone(),
+            prices: stub.clone(),
+            basket: stub.clone(),
+            stores: stub.clone(),
+            watchlists: stub.clone(),
+            alerts: stub.clone(),
+            health: stub.clone(),
+            gdpr: Arc::new(stubs::InMemoryGdprStore::default()),
+            sessions: Arc::new(SessionManager::new()),
+            passkeys: Arc::new(PasskeyManager::new("localhost", "http://localhost:4321")),
+            magic_links: Arc::new(MagicLinkManager::new(
+                b"dev-insecure-magic-link-secret-change-me".to_vec(),
+                "http://localhost:4321/auth/verify".to_string(),
+            )),
+            broadcaster: Arc::new(PriceUpdateBroadcaster::new()),
+            mailer,
+            cache: CacheClient::from_env().await,
+            api_keys: None,
+            meilisearch_client: meilisearch_sdk::client::Client::new(
+                "http://127.0.0.1:7700",
+                None::<&str>,
+            )
+            .expect("meilisearch test client"),
+            fastembed_client: reqwest::Client::new(),
+            fastembed_base_url: "http://127.0.0.1:8090".to_string(),
+            pg_indexer_slot: "hackthecart_indexer".to_string(),
+        }
     }
 
     /// Build an `AuthState` view over this `AppState` for mounting auth routes.
