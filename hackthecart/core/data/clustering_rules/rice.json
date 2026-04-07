@@ -1,0 +1,11 @@
+{
+  "category": "rice",
+  "defining_attrs": ["weight_g", "variety", "type"],
+  "ignore_attrs": ["brand"],
+  "normalizations": {
+    "variety": {"long_grain": "LONG", "short_grain": "SHORT", "basmati": "BASMATI", "jasmine": "JASMINE", "arborio": "ARBORIO"},
+    "type": {"white": "WHITE", "brown": "BROWN", "parboiled": "PARBOILED"},
+    "weight_g": {"1lb": 454, "2lb": 907, "5lb": 2268, "10lb": 4536, "20lb": 9072}
+  },
+  "synonyms": ["rice", "arroz"]
+}

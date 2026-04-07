@@ -1,0 +1,11 @@
+{
+  "category": "pasta",
+  "defining_attrs": ["weight_g", "shape", "type"],
+  "ignore_attrs": ["brand"],
+  "normalizations": {
+    "shape": {"spaghetti": "SPAGHETTI", "penne": "PENNE", "rigatoni": "RIGATONI", "fusilli": "FUSILLI", "elbow": "ELBOW", "fettuccine": "FETTUCCINE", "linguine": "LINGUINE"},
+    "type": {"semolina": "SEMOLINA", "whole_wheat": "WW", "gluten_free": "GF"},
+    "weight_g": {"1lb": 454, "16oz": 454}
+  },
+  "synonyms": ["pasta", "noodles", "fideos"]
+}

@@ -1,0 +1,10 @@
+{
+  "category": "flour",
+  "defining_attrs": ["weight_g", "type"],
+  "ignore_attrs": ["brand"],
+  "normalizations": {
+    "type": {"all_purpose": "AP", "bread": "BREAD", "cake": "CAKE", "whole_wheat": "WHOLE_WHEAT", "self_rising": "SELF_RISING", "00": "TIPO_00"},
+    "weight_g": {"2lb": 907, "5lb": 2268, "10lb": 4536}
+  },
+  "synonyms": ["flour", "harina"]
+}

@@ -1,0 +1,10 @@
+{
+  "category": "bread",
+  "defining_attrs": ["type", "weight_g", "slice_count"],
+  "ignore_attrs": ["brand", "packaging_color"],
+  "normalizations": {
+    "type": {"white": "WHITE", "wheat": "WHEAT", "whole_wheat": "WHOLE_WHEAT", "sourdough": "SOURDOUGH", "rye": "RYE", "multigrain": "MULTIGRAIN"},
+    "weight_g": {"20oz": 567, "24oz": 680, "1lb": 454}
+  },
+  "synonyms": ["bread", "loaf", "pan", "sandwich bread"]
+}

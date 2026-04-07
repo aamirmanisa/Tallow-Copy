@@ -1,0 +1,10 @@
+{
+  "category": "cereal",
+  "defining_attrs": ["weight_g", "type"],
+  "ignore_attrs": ["brand", "box_color"],
+  "normalizations": {
+    "type": {"corn_flakes": "CORN_FLAKES", "oats": "OATS", "granola": "GRANOLA", "bran": "BRAN", "puffed_rice": "PUFFED_RICE"},
+    "weight_g": {"12oz": 340, "18oz": 510, "24oz": 680}
+  },
+  "synonyms": ["cereal", "breakfast cereal"]
+}

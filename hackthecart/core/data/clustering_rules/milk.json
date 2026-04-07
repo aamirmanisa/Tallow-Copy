@@ -1,0 +1,11 @@
+{
+  "category": "milk",
+  "defining_attrs": ["volume_ml", "fat_pct", "type"],
+  "ignore_attrs": ["brand", "packaging"],
+  "normalizations": {
+    "volume_ml": {"gallon": 3785, "half_gallon": 1893, "quart": 946, "pint": 473, "liter": 1000},
+    "fat_pct": {"whole": 3.25, "2%": 2.0, "reduced_fat": 2.0, "1%": 1.0, "lowfat": 1.0, "skim": 0.0, "fat_free": 0.0},
+    "type": {"dairy": "DAIRY", "lactose_free": "LACTOSE_FREE", "a2": "A2", "raw": "RAW"}
+  },
+  "synonyms": ["milk", "leche", "cow milk"]
+}

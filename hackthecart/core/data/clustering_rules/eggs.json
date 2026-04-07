@@ -1,0 +1,11 @@
+{
+  "category": "eggs",
+  "defining_attrs": ["count", "size_grade", "type"],
+  "ignore_attrs": ["brand", "carton_color", "marketing_claims"],
+  "normalizations": {
+    "count": {"dozen": 12, "half_dozen": 6, "18ct": 18, "two_dozen": 24},
+    "size_grade": {"jumbo": "JUMBO", "xl": "XL", "extra_large": "XL", "large": "L", "medium": "M"},
+    "type": {"cage_free": "CAGE_FREE", "free_range": "FREE_RANGE", "pasture_raised": "PASTURE", "organic": "ORGANIC", "conventional": "CONV"}
+  },
+  "synonyms": ["eggs", "huevos", "chicken eggs"]
+}

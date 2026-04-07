@@ -1,0 +1,11 @@
+{
+  "category": "apples",
+  "defining_attrs": ["variety", "sold_by", "weight_g"],
+  "ignore_attrs": ["brand"],
+  "normalizations": {
+    "variety": {"gala": "GALA", "fuji": "FUJI", "honeycrisp": "HONEYCRISP", "granny_smith": "GRANNY", "red_delicious": "RED_DEL", "golden_delicious": "GOLDEN"},
+    "sold_by": {"per_lb": "LB", "each": "EACH", "bag": "BAG"},
+    "weight_g": {"3lb_bag": 1361, "5lb_bag": 2268}
+  },
+  "synonyms": ["apple", "apples", "manzana"]
+}

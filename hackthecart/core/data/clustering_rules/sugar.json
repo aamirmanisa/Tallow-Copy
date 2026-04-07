@@ -1,0 +1,10 @@
+{
+  "category": "sugar",
+  "defining_attrs": ["weight_g", "type"],
+  "ignore_attrs": ["brand"],
+  "normalizations": {
+    "type": {"granulated": "GRAN", "brown": "BROWN", "powdered": "POWDERED", "raw": "RAW", "cane": "CANE"},
+    "weight_g": {"1lb": 454, "2lb": 907, "4lb": 1814, "10lb": 4536}
+  },
+  "synonyms": ["sugar", "azucar"]
+}

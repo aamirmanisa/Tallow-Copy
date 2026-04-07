@@ -1,0 +1,11 @@
+{
+  "category": "chicken_breast",
+  "defining_attrs": ["weight_g", "bone", "skin", "type"],
+  "ignore_attrs": ["brand", "marinade_color"],
+  "normalizations": {
+    "bone": {"boneless": "BNLS", "bone_in": "BONE_IN"},
+    "skin": {"skinless": "SKLS", "skin_on": "SKIN_ON"},
+    "type": {"organic": "ORGANIC", "conventional": "CONV", "air_chilled": "AIR_CHILLED", "free_range": "FREE_RANGE"}
+  },
+  "synonyms": ["chicken breast", "pechuga de pollo", "chicken breasts"]
+}

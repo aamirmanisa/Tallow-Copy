@@ -1,0 +1,11 @@
+{
+  "category": "ground_beef",
+  "defining_attrs": ["weight_g", "lean_pct", "type"],
+  "ignore_attrs": ["brand", "packaging"],
+  "normalizations": {
+    "lean_pct": {"73_27": 73, "80_20": 80, "85_15": 85, "90_10": 90, "93_7": 93, "96_4": 96},
+    "type": {"chuck": "CHUCK", "sirloin": "SIRLOIN", "round": "ROUND", "grass_fed": "GRASS_FED", "organic": "ORGANIC"},
+    "weight_g": {"1lb": 454, "2lb": 907, "3lb": 1361, "5lb": 2268}
+  },
+  "synonyms": ["ground beef", "hamburger meat", "carne molida", "mince"]
+}

@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "rules": [
+    "eggs.json", "milk.json", "bread.json", "chicken_breast.json",
+    "rice.json", "flour.json", "sugar.json", "pasta.json",
+    "cereal.json", "yogurt.json", "cheese.json", "butter.json",
+    "bananas.json", "apples.json", "ground_beef.json"
+  ]
+}

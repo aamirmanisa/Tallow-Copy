@@ -1,0 +1,11 @@
+{
+  "category": "cheese",
+  "defining_attrs": ["weight_g", "variety", "form"],
+  "ignore_attrs": ["brand"],
+  "normalizations": {
+    "variety": {"cheddar": "CHEDDAR", "mozzarella": "MOZZ", "monterey_jack": "JACK", "swiss": "SWISS", "parmesan": "PARM", "feta": "FETA", "queso_fresco": "QUESO_FRESCO"},
+    "form": {"block": "BLOCK", "shredded": "SHRED", "sliced": "SLICED", "string": "STRING"},
+    "weight_g": {"8oz": 227, "16oz": 454, "2lb": 907}
+  },
+  "synonyms": ["cheese", "queso"]
+}

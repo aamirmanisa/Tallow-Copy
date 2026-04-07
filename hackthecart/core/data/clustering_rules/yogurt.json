@@ -1,0 +1,11 @@
+{
+  "category": "yogurt",
+  "defining_attrs": ["volume_ml", "type", "fat_pct"],
+  "ignore_attrs": ["brand", "flavor"],
+  "normalizations": {
+    "type": {"greek": "GREEK", "regular": "REG", "icelandic": "SKYR", "kefir": "KEFIR"},
+    "fat_pct": {"whole": 3.25, "lowfat": 1.5, "nonfat": 0.0, "fat_free": 0.0},
+    "volume_ml": {"5.3oz": 150, "6oz": 170, "32oz": 907, "quart": 946}
+  },
+  "synonyms": ["yogurt", "yoghurt", "yogur"]
+}

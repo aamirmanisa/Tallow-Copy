@@ -1,0 +1,11 @@
+{
+  "category": "butter",
+  "defining_attrs": ["weight_g", "type", "salt"],
+  "ignore_attrs": ["brand"],
+  "normalizations": {
+    "type": {"sweet_cream": "SWEET", "european": "EURO", "grass_fed": "GRASS_FED"},
+    "salt": {"salted": "SALTED", "unsalted": "UNSALTED"},
+    "weight_g": {"1lb": 454, "8oz": 227, "4oz": 113}
+  },
+  "synonyms": ["butter", "mantequilla"]
+}

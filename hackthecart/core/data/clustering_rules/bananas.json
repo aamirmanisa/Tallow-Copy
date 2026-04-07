@@ -1,0 +1,10 @@
+{
+  "category": "bananas",
+  "defining_attrs": ["type", "sold_by"],
+  "ignore_attrs": ["brand", "ripeness"],
+  "normalizations": {
+    "type": {"cavendish": "CAVENDISH", "organic": "ORGANIC", "plantain": "PLANTAIN"},
+    "sold_by": {"per_lb": "LB", "each": "EACH", "bunch": "BUNCH"}
+  },
+  "synonyms": ["banana", "bananas", "platano"]
+}
