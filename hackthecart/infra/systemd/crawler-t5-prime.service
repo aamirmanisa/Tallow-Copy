@@ -1,0 +1,32 @@
+[Unit]
+Description=HackTheCart T5 Prime Crawler (always-running LISTEN/NOTIFY)
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hackthecart
+Group=hackthecart
+WorkingDirectory=/opt/hackthecart
+ExecStart=/opt/hackthecart/bin/crawler_t5_prime
+EnvironmentFile=/etc/hackthecart/crawler.env
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+TimeoutStopSec=30
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/log/hackthecart /var/lib/hackthecart
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+LimitNOFILE=262144
+
+[Install]
+WantedBy=multi-user.target

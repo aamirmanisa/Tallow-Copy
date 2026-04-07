@@ -1,0 +1,12 @@
+[Unit]
+Description=HackTheCart T3 Cool tier crawler - daily at 03:00
+Requires=crawler-t3.service
+
+[Timer]
+OnCalendar=*-*-* 03:00:00
+RandomizedDelaySec=600
+Persistent=true
+Unit=crawler-t3.service
+
+[Install]
+WantedBy=timers.target

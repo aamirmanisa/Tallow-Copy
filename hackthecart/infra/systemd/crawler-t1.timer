@@ -1,0 +1,12 @@
+[Unit]
+Description=HackTheCart T1 Hot tier crawler - hourly
+Requires=crawler-t1.service
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=60
+Persistent=true
+Unit=crawler-t1.service
+
+[Install]
+WantedBy=timers.target

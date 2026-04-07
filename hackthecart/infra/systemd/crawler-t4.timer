@@ -1,0 +1,12 @@
+[Unit]
+Description=HackTheCart T4 Cold tier crawler - weekly Sunday 01:00
+Requires=crawler-t4.service
+
+[Timer]
+OnCalendar=Sun *-*-* 01:00:00
+RandomizedDelaySec=1800
+Persistent=true
+Unit=crawler-t4.service
+
+[Install]
+WantedBy=timers.target
