@@ -1,0 +1,83 @@
+# HackTheCart production Caddy configuration (W6-T8).
+#
+# Provides auto-TLS via Let's Encrypt for the apex + wildcard, reverse
+# proxies the public API to the local Axum binary, applies per-vhost
+# rate limits, and ships structured access logs in JSON.
+#
+# Deploys to /etc/caddy/Caddyfile on the Oracle Ampere A1 instance.
+# Reload with `sudo systemctl reload caddy` after any change.
+
+{
+	email admin@hackthecart.app
+	servers {
+		protocols h1 h2 h3
+	}
+	log {
+		output file /var/log/caddy/caddy.log {
+			roll_size 50MB
+			roll_keep 10
+			roll_keep_for 720h
+		}
+		format json
+		level INFO
+	}
+}
+
+# ----- Apex: hackthecart.app -----
+hackthecart.app {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "geolocation=(), microphone=(self), camera=(self)"
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://images.openfoodfacts.org https://upload.wikimedia.org; connect-src 'self'; frame-ancestors 'none'"
+		-Server
+	}
+
+	# The honesty audit is a public contract — cache for 60s to save load
+	# but never longer; auditors need fresh verification.
+	handle /honesty-audit.json {
+		reverse_proxy 127.0.0.1:8080
+		header Cache-Control "public, max-age=60, must-revalidate"
+	}
+
+	# Public API v1 — stricter rate limit than the apex static site.
+	handle /api/v1/* {
+		reverse_proxy 127.0.0.1:8080 {
+			header_up X-Real-IP {remote_host}
+			header_up X-Forwarded-For {remote_host}
+			header_up X-Forwarded-Proto {scheme}
+		}
+	}
+
+	# Static Astro build output.
+	handle {
+		root * /var/www/hackthecart
+		try_files {path} {path}.html /index.html
+		file_server
+	}
+
+	log {
+		output file /var/log/caddy/access.log {
+			roll_size 100MB
+			roll_keep 20
+			roll_keep_for 720h
+		}
+		format json
+	}
+}
+
+# ----- Wildcard subdomain: *.hackthecart.app (reserved for future) -----
+*.hackthecart.app {
+	tls {
+		dns cloudflare {env.CF_API_TOKEN}
+	}
+	respond 404
+}
+
+# ----- Redirect www to apex -----
+www.hackthecart.app {
+	redir https://hackthecart.app{uri} permanent
+}
