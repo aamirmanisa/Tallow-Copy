@@ -524,7 +524,6 @@ fn html_decode(s: &str) -> String {
         .replace("&#x27;", "'")
         .replace("&apos;", "'")
 }
-}
 
 /// Parse raw ingredient text lines (for manual input / copy-paste).
 fn parse_text_ingredients(text: &str) -> ParsedRecipe {
