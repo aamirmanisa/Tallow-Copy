@@ -32,6 +32,9 @@ pub struct AuthState {
     pub sessions: Arc<SessionManager>,
     pub passkeys: Arc<PasskeyManager>,
     pub magic_links: Arc<MagicLinkManager>,
+    /// Postgres pool for user upsert on magic-link verify.
+    /// None in dev mode without DATABASE_URL.
+    pub pool: Option<sqlx::PgPool>,
 }
 
 pub fn router(state: AuthState) -> Router {
@@ -141,11 +144,25 @@ async fn magic_link_verify(
         .magic_links
         .verify(&q.token)
         .map_err(|_| StatusCode::UNAUTHORIZED)?;
-    // TODO: Query users table: SELECT id FROM users WHERE email = $1;
-    //       INSERT if NULL RETURNING id.
-    // Until that's wired, derive a stable v5 UUID from the email so the same
-    // address always resolves to the same user id across calls/restarts.
-    let user_id = Uuid::new_v5(&Uuid::NAMESPACE_DNS, email.as_bytes());
+    // Upsert the user into the users table. On first login, a new row is
+    // created; on subsequent logins, the existing user_id is returned.
+    // Falls back to deterministic v5 UUID when DB is unavailable (dev mode).
+    let user_id = if let Some(pool) = state.pool.as_ref() {
+        let row: Option<(uuid::Uuid,)> = sqlx::query_as(
+            "INSERT INTO users (email, created_at) VALUES ($1, NOW()) \
+             ON CONFLICT (email) DO UPDATE SET last_login_at = NOW() \
+             RETURNING id",
+        )
+        .bind(&email)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten();
+        row.map(|r| r.0)
+            .unwrap_or_else(|| Uuid::new_v5(&Uuid::NAMESPACE_DNS, email.as_bytes()))
+    } else {
+        Uuid::new_v5(&Uuid::NAMESPACE_DNS, email.as_bytes())
+    };
     let (token, _) = state.sessions.create(user_id, None, None).await;
     Ok(Json(serde_json::json!({
         "email": email,

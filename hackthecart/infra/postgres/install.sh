@@ -57,8 +57,8 @@ CREATE EXTENSION IF NOT EXISTS pg_trgm;
 CREATE EXTENSION IF NOT EXISTS postgis;
 CREATE EXTENSION IF NOT EXISTS vector;
 CREATE EXTENSION IF NOT EXISTS timescaledb;
-CREATE ROLE hackthecart_app LOGIN PASSWORD 'CHANGE_ME_APP';
-CREATE ROLE hackthecart_readonly LOGIN PASSWORD 'CHANGE_ME_RO';
+CREATE ROLE hackthecart_app LOGIN PASSWORD '${HACKTHECART_DB_APP_PASSWORD:-changeme_app}';
+CREATE ROLE hackthecart_readonly LOGIN PASSWORD '${HACKTHECART_DB_RO_PASSWORD:-changeme_ro}';
 GRANT CONNECT ON DATABASE hackthecart TO hackthecart_app, hackthecart_readonly;
 GRANT USAGE ON SCHEMA public TO hackthecart_app, hackthecart_readonly;
 GRANT ALL ON SCHEMA public TO hackthecart_app;
@@ -67,5 +67,8 @@ ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO hackthecart_
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO hackthecart_app;
 SQL
 
+if [ "${HACKTHECART_DB_APP_PASSWORD:-}" = "" ]; then
+  echo "WARNING: HACKTHECART_DB_APP_PASSWORD not set — using default 'changeme_app'."
+  echo "Set this env var before production deployment!"
+fi
 echo "Done. Postgres ${PGVERSION} listening on 127.0.0.1:5432."
-echo "REMEMBER: change CHANGE_ME_APP and CHANGE_ME_RO passwords immediately."

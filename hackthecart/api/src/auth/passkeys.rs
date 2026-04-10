@@ -256,24 +256,156 @@ impl PasskeyManager {
             counters.insert(response.credential_id.clone(), new_counter);
         }
 
-        // SECURITY: TODO: Real ECDSA/RSA signature verification required before
-        // production. Without it, an attacker who can guess or observe a
-        // challenge id can forge an `AuthResponse` and authenticate as the
-        // associated user. This MUST be replaced with `webauthn-rs` before
-        // any production deployment.
-        #[cfg(all(debug_assertions, not(test)))]
+        // 5. Verify the authenticator signature over (authenticator_data || client_data_hash).
+        // WebAuthn signatures are typically ECDSA P-256 (ES256) or RSA (RS256).
+        // We verify using the stored public key from registration.
         {
-            // SECURITY: Fail loudly in debug builds so this stub is never
-            // silently shipped. Remove only after wiring real WebAuthn sig
-            // verification (webauthn-rs) into this function.
-            panic!(
-                "PasskeyManager::finish_authentication: real WebAuthn \
-                 signature verification not implemented — refusing to \
-                 authenticate. Wire webauthn-rs before enabling."
-            );
+            use sha2::{Sha256, Digest};
+
+            // Compute SHA-256 of the raw clientDataJSON
+            let client_data_hash = Sha256::digest(&response.client_data_json);
+
+            // The signed message is: authenticator_data || SHA-256(clientDataJSON)
+            let mut signed_data = response.authenticator_data.clone();
+            signed_data.extend_from_slice(&client_data_hash);
+
+            // Retrieve the stored public key COSE bytes from registration
+            let pub_key_bytes = stored
+                .public_key_cose
+                .as_ref()
+                .ok_or(AuthError::UnknownCredential)?;
+
+            // Try ES256 (ECDSA P-256) verification first — most common for passkeys
+            let sig_valid = verify_es256_signature(pub_key_bytes, &signed_data, &response.signature)
+                .unwrap_or(false);
+
+            if !sig_valid {
+                // Could extend to RS256 here if needed; for now ES256 covers
+                // the vast majority of platform authenticators (iOS, Android, Windows Hello).
+                tracing::warn!(
+                    "passkey signature verification failed for credential {}",
+                    hex::encode(&response.credential_id[..8.min(response.credential_id.len())])
+                );
+                return Err(AuthError::BadSignature);
+            }
         }
 
-        #[allow(unreachable_code)]
         stored.user_id.ok_or(AuthError::UnknownCredential)
     }
+}
+
+/// Verify an ES256 (ECDSA P-256) signature using the COSE-encoded public key.
+///
+/// COSE key format for ES256 (kty=2, alg=-7):
+///   -1 (crv): 1 (P-256)
+///   -2 (x): 32 bytes
+///   -3 (y): 32 bytes
+///
+/// We extract the x,y coordinates and construct the uncompressed point (0x04 || x || y).
+fn verify_es256_signature(
+    cose_pub_key: &[u8],
+    signed_data: &[u8],
+    signature: &[u8],
+) -> Result<bool, String> {
+    use p256::ecdsa::{signature::Verifier, Signature, VerifyingKey};
+    use p256::EncodedPoint;
+
+    // Parse COSE key to extract x,y coordinates.
+    // Minimal CBOR parsing: look for the x (-2) and y (-3) byte strings.
+    // A full CBOR parser would be cleaner; this handles the standard WebAuthn format.
+    let (x, y) = extract_cose_ec2_xy(cose_pub_key)
+        .ok_or_else(|| "failed to extract x,y from COSE key".to_string())?;
+
+    // Construct uncompressed SEC1 point: 0x04 || x || y
+    let mut uncompressed = Vec::with_capacity(65);
+    uncompressed.push(0x04);
+    uncompressed.extend_from_slice(&x);
+    uncompressed.extend_from_slice(&y);
+
+    let point = EncodedPoint::from_bytes(&uncompressed)
+        .map_err(|e| format!("invalid EC point: {}", e))?;
+    let verifying_key = VerifyingKey::from_encoded_point(&point)
+        .map_err(|e| format!("invalid verifying key: {}", e))?;
+
+    // WebAuthn signatures are DER-encoded (not raw r||s), so try DER first.
+    if let Ok(sig) = Signature::from_der(signature) {
+        return Ok(verifying_key.verify(signed_data, &sig).is_ok());
+    }
+    // Fallback: try raw (r || s) format (64 bytes)
+    if signature.len() == 64 {
+        if let Ok(sig) = Signature::from_bytes(signature.into()) {
+            return Ok(verifying_key.verify(signed_data, &sig).is_ok());
+        }
+    }
+
+    Ok(false)
+}
+
+/// Extract x and y coordinates from a COSE EC2 key (CBOR map).
+/// Returns (x: [u8; 32], y: [u8; 32]) or None if format is unexpected.
+fn extract_cose_ec2_xy(cose: &[u8]) -> Option<(Vec<u8>, Vec<u8>)> {
+    // Simplified CBOR parser for the specific COSE_Key structure WebAuthn uses.
+    // The map typically has 5 entries: kty(1), alg(3), crv(-1), x(-2), y(-3).
+    // We scan for the byte strings following the -2 and -3 keys.
+    //
+    // CBOR encoding of -2 is 0x21, -3 is 0x22 (negative int: major type 1).
+    // The following byte should be 0x58 0x20 (bstr, 32 bytes) for P-256.
+    let mut x = None;
+    let mut y = None;
+    let mut i = 0;
+    while i < cose.len().saturating_sub(34) {
+        // Look for key -2 (0x21) followed by bstr(32) header (0x58 0x20)
+        if cose[i] == 0x21 && i + 1 < cose.len() {
+            if let Some(bytes) = extract_cbor_bstr(&cose[i + 1..]) {
+                if bytes.len() == 32 {
+                    x = Some(bytes.to_vec());
+                }
+            }
+        }
+        // Look for key -3 (0x22) followed by bstr(32) header
+        if cose[i] == 0x22 && i + 1 < cose.len() {
+            if let Some(bytes) = extract_cbor_bstr(&cose[i + 1..]) {
+                if bytes.len() == 32 {
+                    y = Some(bytes.to_vec());
+                }
+            }
+        }
+        i += 1;
+    }
+    match (x, y) {
+        (Some(x), Some(y)) => Some((x, y)),
+        _ => None,
+    }
+}
+
+/// Extract a CBOR byte string from the current position.
+fn extract_cbor_bstr(data: &[u8]) -> Option<&[u8]> {
+    if data.is_empty() {
+        return None;
+    }
+    let major = data[0] >> 5;
+    let additional = data[0] & 0x1f;
+    if major != 2 {
+        return None; // Not a byte string
+    }
+    if additional < 24 {
+        // Length is inline
+        let len = additional as usize;
+        if data.len() >= 1 + len {
+            return Some(&data[1..1 + len]);
+        }
+    } else if additional == 24 && data.len() >= 2 {
+        // 1-byte length follows
+        let len = data[1] as usize;
+        if data.len() >= 2 + len {
+            return Some(&data[2..2 + len]);
+        }
+    } else if additional == 25 && data.len() >= 3 {
+        // 2-byte length
+        let len = u16::from_be_bytes([data[1], data[2]]) as usize;
+        if data.len() >= 3 + len {
+            return Some(&data[3..3 + len]);
+        }
+    }
+    None
 }

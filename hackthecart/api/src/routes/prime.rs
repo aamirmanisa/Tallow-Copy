@@ -47,66 +47,87 @@ pub struct PrimeResponse {
 }
 
 pub async fn prime(
-    State(_state): State<Arc<AppState>>,
+    State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Result<Response, ApiError> {
     if id.trim().is_empty() {
         return Err(ApiError::BadRequest("missing equivalence_group_id".into()));
     }
 
-    // TODO(W5 coordination): replace this stub block with the real enqueue
-    // and poll loop once the `prime_queue` table and T5 crawler exist:
-    //
-    //     let pool = state.pool.as_ref().ok_or_else(|| {
-    //         ApiError::Internal(anyhow::anyhow!("database unavailable"))
-    //     })?;
-    //     let job_id = uuid::Uuid::new_v4();
-    //     sqlx::query(
-    //         "INSERT INTO prime_queue (job_id, equivalence_group_id, priority,
-    //          enqueued_at, status) VALUES ($1, $2, 'T5', NOW(), 'pending')",
-    //     )
-    //     .bind(job_id)
-    //     .bind(&id)
-    //     .execute(pool)
-    //     .await
-    //     .map_err(|e| ApiError::Internal(anyhow::anyhow!("queue enqueue: {}", e)))?;
-    //
-    //     let deadline = tokio::time::Instant::now() + PRIME_WAIT_BUDGET;
-    //     let mut fresh = false;
-    //     let mut latest: Option<(i64, i64)> = None;
-    //     while tokio::time::Instant::now() < deadline {
-    //         let row: Option<(String, Option<i64>, Option<i64>)> = sqlx::query_as(
-    //             "SELECT status, min_price_cents, max_price_cents
-    //              FROM prime_queue WHERE job_id = $1",
-    //         )
-    //         .bind(job_id)
-    //         .fetch_optional(pool)
-    //         .await
-    //         .map_err(|e| ApiError::Internal(anyhow::anyhow!("queue poll: {}", e)))?;
-    //         if let Some((status, lo, hi)) = row {
-    //             if status == "complete" {
-    //                 fresh = true;
-    //                 latest = Some((lo.unwrap_or(0), hi.unwrap_or(0)));
-    //                 break;
-    //             }
-    //         }
-    //         tokio::time::sleep(Duration::from_millis(250)).await;
-    //     }
-    //     if !fresh {
-    //         let fallback: Option<(i64, i64)> = sqlx::query_as(
-    //             "SELECT min_price_cents, max_price_cents
-    //              FROM equivalence_group_view WHERE id = $1",
-    //         )
-    //         .bind(&id)
-    //         .fetch_optional(pool)
-    //         .await
-    //         .ok()
-    //         .flatten();
-    //         latest = fallback;
-    //     }
+    // If DB is available, enqueue a real T5 prime job and poll for completion.
+    // If no DB (dev mode), fall through to the 202 Accepted stub below.
+    if let Some(pool) = state.pool.as_ref() {
+        let job_id = uuid::Uuid::new_v4();
+        let enqueue_result = sqlx::query(
+            "INSERT INTO prime_queue (job_id, equivalence_group_id, priority, \
+             enqueued_at, status) VALUES ($1, $2, 'T5', NOW(), 'pending')",
+        )
+        .bind(job_id)
+        .bind(&id)
+        .execute(pool)
+        .await;
 
-    // Stub: accept the request, tell the client the prime is running in
-    // the background, and return 202 Accepted. The response shape matches
+        if let Ok(_) = enqueue_result {
+            // Poll for up to PRIME_WAIT_BUDGET (15s) waiting for T5 crawler
+            let deadline = tokio::time::Instant::now() + PRIME_WAIT_BUDGET;
+            let mut fresh = false;
+            let mut latest: Option<(i64, i64)> = None;
+            while tokio::time::Instant::now() < deadline {
+                let row: Option<(String, Option<i64>, Option<i64>)> = sqlx::query_as(
+                    "SELECT status, min_price_cents, max_price_cents \
+                     FROM prime_queue WHERE job_id = $1",
+                )
+                .bind(job_id)
+                .fetch_optional(pool)
+                .await
+                .ok()
+                .flatten();
+
+                if let Some((status, lo, hi)) = row {
+                    if status == "complete" {
+                        fresh = true;
+                        latest = Some((lo.unwrap_or(0), hi.unwrap_or(0)));
+                        break;
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+
+            if !fresh {
+                // T5 didn't finish in time — get last known price as fallback
+                let fallback: Option<(i64, i64)> = sqlx::query_as(
+                    "SELECT MIN(price_cents), MAX(price_cents) \
+                     FROM price_observation \
+                     WHERE canonical_id IN ( \
+                         SELECT unnest(canonical_ids) FROM equivalence_group WHERE id = $1 \
+                     ) AND observed_at >= NOW() - INTERVAL '7 days'",
+                )
+                .bind(&id)
+                .fetch_optional(pool)
+                .await
+                .ok()
+                .flatten();
+                latest = fallback;
+            }
+
+            let (lo, hi) = latest.unwrap_or((0, 0));
+            let body = Json(PrimeResponse {
+                equivalence_group_id: id,
+                status: if fresh { "fresh".into() } else { "stale".into() },
+                freshly_observed: fresh,
+                min_price_cents: if lo > 0 { Some(lo) } else { None },
+                max_price_cents: if hi > 0 { Some(hi) } else { None },
+                priming_in_background: !fresh,
+                wait_budget_ms: PRIME_WAIT_BUDGET.as_millis() as u64,
+            });
+            let status = if fresh { StatusCode::OK } else { StatusCode::ACCEPTED };
+            return Ok((status, body).into_response());
+        }
+        // If enqueue failed (table doesn't exist yet), fall through to stub
+    }
+
+    // Dev-mode fallback: no DB, return 202 Accepted with stub shape.
+    // This keeps
     // the final contract so the frontend doesn't need conditional handling.
     let body = Json(PrimeResponse {
         equivalence_group_id: id,

@@ -287,6 +287,7 @@ impl AppState {
             sessions: self.sessions.clone(),
             passkeys: self.passkeys.clone(),
             magic_links: self.magic_links.clone(),
+            pool: self.pool.clone(),
         }
     }
 }
