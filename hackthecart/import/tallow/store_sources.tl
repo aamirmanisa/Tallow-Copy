@@ -220,27 +220,40 @@ fn load_all_store_configs() -> []StoreSourceConfig {
         },
 
         // ============================================================
-        // 8. Whole Foods
+        // 8. Whole Foods (prices live on Amazon, not wholefoodsmarket.com)
         // ============================================================
+        // wholefoodsmarket.com 301-redirects to Amazon's ALM storefront.
+        // Prices are location-gated (require Houston ZIP cookie).
+        // Anti-bot: Amazon-grade (JS challenges, fingerprinting, client hints).
+        // Whole Foods is NOT on Instacart — Amazon owns it exclusively.
+        // Delivery only via Amazon Fresh / Prime.
         StoreSourceConfig {
             store_id: "wholefoods",
             store_name: "Whole Foods",
             sources: [
                 ScraperSource {
                     source_type:     "direct",
-                    url_template:    "https://www.wholefoodsmarket.com/product/{product_id}",
-                    selector_chain:  "{\"price\": \".regular-price, .w-cm-price\", \"sale\": \".sale-price\", \"snap\": \".snap\"}",
+                    url_template:    "https://www.amazon.com/dp/{product_id}?almBrandId=VUZHIFdob2xlIEZvb2Rz&fpw=alm",
+                    selector_chain:  "{\"price\": \".a-price .a-offscreen, #priceblock_ourprice, .apexPriceToPay .a-offscreen\", \"sale\": \".a-text-price .a-offscreen\", \"snap\": \".snap-badge, [data-snap-eligible]\"}",
                     is_delivery:     false,
-                    timeout_seconds: 10,
-                    stealth_profile: "standard"
+                    timeout_seconds: 15,
+                    stealth_profile: "aggressive"
                 },
                 ScraperSource {
-                    source_type:     "instacart",
-                    url_template:    "https://www.instacart.com/store/whole-foods-market/product_page/{product_id}",
-                    selector_chain:  "{\"price\": \"[data-testid='item-price']\", \"sale\": \".sale-badge\", \"snap\": \".ebt-badge\"}",
-                    is_delivery:     true,
-                    timeout_seconds: 12,
-                    stealth_profile: "standard"
+                    source_type:     "api",
+                    url_template:    "https://www.amazon.com/s?i=wholefoods&k={product_id}&zipCode={zip}",
+                    selector_chain:  "{\"price\": \".a-price .a-offscreen, [data-a-color='price'] .a-offscreen\", \"sale\": \".a-text-price\", \"snap\": \".snap-badge\"}",
+                    is_delivery:     false,
+                    timeout_seconds: 15,
+                    stealth_profile: "aggressive"
+                },
+                ScraperSource {
+                    source_type:     "direct",
+                    url_template:    "https://www.amazon.com/alm/storefront?almBrandId=VUZHIFdob2xlIEZvb2Rz&searchQuery={product_id}",
+                    selector_chain:  "{\"price\": \".a-price .a-offscreen\", \"sale\": \".a-text-price\", \"snap\": \".snap-badge\"}",
+                    is_delivery:     false,
+                    timeout_seconds: 15,
+                    stealth_profile: "tor"
                 }
             ]
         },
