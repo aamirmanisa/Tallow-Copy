@@ -46,6 +46,8 @@
     unit_label?: string;
     price_per_g_protein_cents?: number | null;
     snap_eligible: boolean;
+    /** State codes where this product is SNAP-restricted (e.g., ['TX'] for SB 379 candy/drinks). */
+    snap_restricted_states?: string[];
     dietary_tags?: string[];
     image_url?: string | null;
     store_breakdown: StoreBreakdown[];
@@ -70,6 +72,7 @@
     unit_label = 'unit',
     price_per_g_protein_cents,
     snap_eligible,
+    snap_restricted_states = [],
     image_url,
     store_breakdown,
     cheapest_distance_mi,
@@ -167,7 +170,11 @@
   </div>
 
   <div class="eg-badge-row">
-    {#if snap_eligible}
+    {#if snap_eligible && snap_restricted_states.length === 0}
+      <span class="eg-badge eg-badge-snap">{t('card.snap', locale)}</span>
+    {:else if snap_eligible && snap_restricted_states.includes('TX')}
+      <span class="eg-badge eg-badge-snap-restricted" title="Texas SB 379: candy and sweetened drinks are not EBT-eligible in TX effective April 1, 2026">Not EBT in TX</span>
+    {:else if snap_eligible}
       <span class="eg-badge eg-badge-snap">{t('card.snap', locale)}</span>
     {/if}
     {#if trending_delta_7d != null}
@@ -312,6 +319,11 @@
   .eg-badge-snap {
     background: #dcfce7;
     color: #166534;
+  }
+  .eg-badge-snap-restricted {
+    background: #fef3c7;
+    color: #92400e;
+    cursor: help;
   }
   .eg-badge.trending-down {
     background: #dcfce7;

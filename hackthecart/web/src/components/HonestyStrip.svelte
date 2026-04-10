@@ -21,10 +21,12 @@
     en: {
       text: 'We never personalize prices. Every user sees the same results.',
       link: 'Verify the audit log →',
+      snap: 'SNAP/EBT: As of April 1, 2026, Texas restricts EBT purchases of candy and sweetened drinks (SB 379). Eligibility shown for informational purposes — verify at checkout.',
     },
     es: {
       text: 'Nunca personalizamos precios. Todos los usuarios ven los mismos resultados.',
       link: 'Verifica el registro de auditoría →',
+      snap: 'SNAP/EBT: A partir del 1 de abril de 2026, Texas restringe compras con EBT de dulces y bebidas azucaradas (SB 379). Elegibilidad mostrada solo como referencia — verifique al pagar.',
     },
   } as const;
 
@@ -40,6 +42,7 @@
   <a class="honesty-link" href={auditHref} rel="noopener">
     {msg.link}
   </a>
+  <span class="honesty-snap-note">{msg.snap}</span>
 </aside>
 
 <style>
@@ -69,6 +72,14 @@
   }
   .honesty-link:hover {
     color: #0c4a6e;
+  }
+  .honesty-snap-note {
+    display: block;
+    width: 100%;
+    text-align: center;
+    font-size: 0.75rem;
+    color: #64748b;
+    margin-top: 0.25rem;
   }
   @media (prefers-color-scheme: dark) {
     .honesty-strip {
