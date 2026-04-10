@@ -1,0 +1,137 @@
+---
+// /stores — Browse all Houston grocery stores
+// Each card links to /store/[chain] for a full product catalog view.
+import Layout from '../layouts/Layout.astro';
+
+const API_BASE = import.meta.env.PUBLIC_API_BASE || '';
+let stores = [];
+try {
+  const resp = await fetch(`${API_BASE}/api/v1/stores`);
+  if (resp.ok) {
+    const data = await resp.json();
+    stores = data.stores || [];
+  }
+} catch (e) {
+  // Fallback: static list for SSG
+  stores = [
+    { store_id: 'heb', name: 'H-E-B', location_count: 90, product_count: 0, has_snap: true, delivery_platforms: ['Favor', 'Shipt'] },
+    { store_id: 'kroger', name: 'Kroger', location_count: 100, product_count: 0, has_snap: true, delivery_platforms: ['Instacart', 'Shipt'] },
+    { store_id: 'walmart', name: 'Walmart', location_count: 80, product_count: 0, has_snap: true, delivery_platforms: ['Walmart+'] },
+    { store_id: 'target', name: 'Target', location_count: 30, product_count: 0, has_snap: true, delivery_platforms: ['Shipt'] },
+    { store_id: 'aldi', name: 'Aldi', location_count: 30, product_count: 0, has_snap: true, delivery_platforms: ['Instacart'] },
+    { store_id: 'sams', name: "Sam's Club", location_count: 10, product_count: 0, has_snap: true, delivery_platforms: ['Instacart'] },
+    { store_id: 'costco', name: 'Costco', location_count: 10, product_count: 0, has_snap: true, delivery_platforms: ['Instacart'] },
+    { store_id: 'wholefoods', name: 'Whole Foods', location_count: 10, product_count: 0, has_snap: true, delivery_platforms: ['Amazon Fresh'] },
+    { store_id: 'sprouts', name: 'Sprouts', location_count: 10, product_count: 0, has_snap: true, delivery_platforms: ['Instacart'] },
+    { store_id: 'traderjoes', name: "Trader Joe's", location_count: 5, product_count: 0, has_snap: false, delivery_platforms: [] },
+    { store_id: 'fiesta', name: 'Fiesta Mart', location_count: 40, product_count: 0, has_snap: true, delivery_platforms: ['Instacart'] },
+    { store_id: 'hmart', name: 'H Mart', location_count: 3, product_count: 0, has_snap: false, delivery_platforms: [] },
+  ];
+}
+---
+
+<Layout title="All Houston Stores — HackTheCart">
+  <main class="stores-page">
+    <header class="sp-header">
+      <h1>Houston Grocery Stores</h1>
+      <p>Browse products and prices at each store individually. Every price is the real shelf price.</p>
+    </header>
+
+    <div class="store-grid">
+      {stores.map((s: any) => (
+        <a href={`/store/${s.store_id}`} class="store-card">
+          <div class="sc-name">{s.name}</div>
+          <div class="sc-meta">
+            <span>{s.location_count} Houston locations</span>
+            {s.product_count > 0 && <span>{s.product_count.toLocaleString()} products</span>}
+          </div>
+          <div class="sc-badges">
+            {s.has_snap && <span class="sc-badge sc-snap">SNAP</span>}
+            {s.delivery_platforms.map((p: string) => (
+              <span class="sc-badge sc-delivery">{p}</span>
+            ))}
+          </div>
+          <div class="sc-cta">Browse products →</div>
+        </a>
+      ))}
+    </div>
+  </main>
+</Layout>
+
+<style>
+  .stores-page {
+    max-width: 1200px;
+    margin: 0 auto;
+    padding: 40px 32px;
+  }
+  .sp-header {
+    margin-bottom: 32px;
+  }
+  .sp-header h1 {
+    font-size: 28px;
+    font-weight: 700;
+    margin-bottom: 8px;
+  }
+  .sp-header p {
+    color: #64748b;
+    font-size: 15px;
+  }
+  .store-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 16px;
+  }
+  .store-card {
+    display: block;
+    background: #fff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 24px;
+    text-decoration: none;
+    color: inherit;
+    transition: border-color 150ms, box-shadow 150ms;
+  }
+  .store-card:hover {
+    border-color: #0d7377;
+    box-shadow: 0 4px 16px rgba(13, 115, 119, 0.08);
+  }
+  .sc-name {
+    font-size: 20px;
+    font-weight: 700;
+    margin-bottom: 8px;
+  }
+  .sc-meta {
+    display: flex;
+    gap: 12px;
+    font-size: 13px;
+    color: #64748b;
+    margin-bottom: 12px;
+  }
+  .sc-badges {
+    display: flex;
+    gap: 4px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+  .sc-badge {
+    padding: 2px 8px;
+    font-size: 10px;
+    font-weight: 700;
+    border-radius: 4px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .sc-snap {
+    background: #e8f5ec;
+    color: #1a8a42;
+  }
+  .sc-delivery {
+    background: #e6f5f5;
+    color: #0d7377;
+  }
+  .sc-cta {
+    font-size: 13px;
+    font-weight: 600;
+    color: #0d7377;
+  }
+</style>

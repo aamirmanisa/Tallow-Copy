@@ -18,5 +18,6 @@ pub mod search;
 pub mod sse;
 pub mod typeahead;
 pub mod stores;
+pub mod store_profile;
 pub mod recipe_to_basket;
 pub mod watchlist;
