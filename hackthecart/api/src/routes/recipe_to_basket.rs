@@ -89,17 +89,129 @@ struct ParsedIngredient {
     unit: String,
 }
 
-/// Fetch the recipe URL and extract structured data using the Rust
-/// RecipeParser (JSON-LD → Microdata → heuristic fallback).
-/// This replaces the empty stub that was here before.
+/// Fetch the recipe URL and extract structured data.
+///
+/// Strategy (ordered by reliability):
+/// 1. Pinterest URLs → follow redirect to source blog → JSON-LD
+/// 2. TikTok URLs → oEmbed API for caption text → parse ingredients
+/// 3. YouTube URLs → fetch description via page → parse ingredients
+/// 4. Recipe blogs (631+ sites) → schema.org JSON-LD extraction
+/// 5. Heuristic fallback → heading + list extraction from HTML
 async fn fetch_and_parse_recipe(url: &str) -> Result<ParsedRecipe, String> {
-    // Fetch the HTML
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
         .user_agent("HackTheCart/1.0 (recipe-parser)")
+        .redirect(reqwest::redirect::Policy::limited(5))
         .build()
         .map_err(|e| format!("http client: {}", e))?;
 
+    // ===== Pinterest: follow redirect to source blog, then JSON-LD =====
+    if url.contains("pinterest.com") || url.contains("pin.it") {
+        // Pinterest pins link to the original recipe blog. Follow the redirect
+        // chain to get the actual URL, then extract JSON-LD from the blog.
+        let resp = client.get(url).send().await
+            .map_err(|e| format!("pinterest redirect: {}", e))?;
+        let final_url = resp.url().as_str();
+        if final_url != url && !final_url.contains("pinterest.com") {
+            // Successfully redirected to source blog — recurse with the real URL
+            return Box::pin(fetch_and_parse_recipe(final_url)).await;
+        }
+        // If still on Pinterest, fall through to HTML extraction
+    }
+
+    // ===== TikTok: oEmbed API for caption text =====
+    if url.contains("tiktok.com") {
+        let oembed_url = format!(
+            "https://www.tiktok.com/oembed?url={}",
+            urlencoding::encode(url)
+        );
+        if let Ok(resp) = client.get(&oembed_url).send().await {
+            if resp.status().is_success() {
+                if let Ok(json) = resp.json::<serde_json::Value>().await {
+                    let title = json.get("title")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    if !title.is_empty() {
+                        // Parse the caption text as ingredient lines
+                        let ingredients: Vec<ParsedIngredient> = title
+                            .lines()
+                            .chain(title.split("•").skip(1))
+                            .chain(title.split("-").filter(|s| {
+                                s.trim().chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false)
+                            }))
+                            .map(|line| line.trim())
+                            .filter(|line| !line.is_empty() && line.len() > 2)
+                            .map(|line| parse_single_ingredient(line))
+                            .collect();
+
+                        if ingredients.len() >= 2 {
+                            return Ok(ParsedRecipe {
+                                title: title.lines().next().unwrap_or("TikTok Recipe").to_string(),
+                                ingredients,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        // If oEmbed failed or returned too few ingredients, fall through to HTML
+    }
+
+    // ===== YouTube: fetch page, extract description, parse ingredients =====
+    if url.contains("youtube.com") || url.contains("youtu.be") {
+        // Fetch the YouTube page HTML — the description is in a meta tag
+        // and also in the initial page data JSON
+        let resp = client.get(url).send().await
+            .map_err(|e| format!("youtube fetch: {}", e))?;
+        if resp.status().is_success() {
+            let html = resp.text().await
+                .map_err(|e| format!("youtube read: {}", e))?;
+
+            // Try to extract description from meta tag
+            let desc = extract_meta_content(&html, "description")
+                .or_else(|| extract_meta_content(&html, "og:description"))
+                .unwrap_or_default();
+
+            // Try to extract title
+            let title = extract_meta_content(&html, "og:title")
+                .or_else(|| extract_meta_content(&html, "title"))
+                .unwrap_or_else(|| "YouTube Recipe".to_string());
+
+            // Also try to find ytInitialData JSON with full description
+            let full_desc = extract_youtube_description(&html).unwrap_or(desc);
+
+            // Parse ingredient-like lines from the description
+            let ingredients: Vec<ParsedIngredient> = full_desc
+                .lines()
+                .map(|line| line.trim().trim_start_matches(['•', '-', '*', '–', '—']))
+                .map(|line| line.trim())
+                .filter(|line| !line.is_empty() && line.len() > 2)
+                .filter(|line| {
+                    // Keep lines that look like ingredients (start with number/fraction
+                    // or contain common unit words)
+                    let lower = line.to_lowercase();
+                    line.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false)
+                        || lower.contains("cup") || lower.contains("tbsp") || lower.contains("tsp")
+                        || lower.contains("oz") || lower.contains("lb") || lower.contains("can")
+                        || lower.contains("clove") || lower.contains("bunch")
+                })
+                .map(|line| parse_single_ingredient(line))
+                .collect();
+
+            if ingredients.len() >= 3 {
+                return Ok(ParsedRecipe { title, ingredients });
+            }
+            // If description didn't have enough ingredients, fall through
+            // to try JSON-LD (some YouTube pages embed schema.org)
+            if let Some(recipe) = extract_jsonld_recipe(&html) {
+                return Ok(recipe);
+            }
+        }
+        return Err("YouTube video description didn't contain enough ingredients. Try pasting the ingredients manually.".to_string());
+    }
+
+    // ===== Default: fetch HTML + schema.org JSON-LD (631+ recipe sites) =====
     let resp = client
         .get(url)
         .send()
@@ -115,14 +227,10 @@ async fn fetch_and_parse_recipe(url: &str) -> Result<ParsedRecipe, String> {
         .await
         .map_err(|e| format!("read body: {}", e))?;
 
-    // Extract schema.org Recipe JSON-LD from the HTML.
-    // This covers 82%+ of recipe sites (allrecipes, food network, serious eats,
-    // budget bytes, NYT Cooking, Bon Appetit, etc.)
     if let Some(recipe) = extract_jsonld_recipe(&html) {
         return Ok(recipe);
     }
 
-    // Heuristic fallback: look for an <ul> or <ol> near a heading with "ingredient"
     if let Some(recipe) = extract_heuristic_recipe(&html, url) {
         return Ok(recipe);
     }
@@ -343,6 +451,79 @@ fn strip_html_tags(html: &str) -> String {
         }
     }
     result
+}
+
+/// Extract content from a <meta> tag by name or property.
+fn extract_meta_content(html: &str, attr_value: &str) -> Option<String> {
+    // Match: <meta name="description" content="..."> or <meta property="og:title" content="...">
+    let lower = html.to_lowercase();
+    let needle = attr_value.to_lowercase();
+
+    let mut cursor = 0;
+    while let Some(pos) = lower[cursor..].find("<meta") {
+        let abs = cursor + pos;
+        let tag_end = html[abs..].find('>')? + abs;
+        let tag = &html[abs..=tag_end];
+        let tag_lower = tag.to_lowercase();
+
+        if tag_lower.contains(&needle) {
+            // Extract content="..." value
+            if let Some(content_start) = tag_lower.find("content=\"") {
+                let val_start = content_start + 9;
+                let val_end = tag[val_start..].find('"')? + val_start;
+                let content = &tag[val_start..val_end];
+                if !content.is_empty() {
+                    return Some(html_decode(content));
+                }
+            }
+        }
+        cursor = tag_end;
+    }
+    None
+}
+
+/// Try to extract full YouTube video description from ytInitialData JSON.
+fn extract_youtube_description(html: &str) -> Option<String> {
+    // YouTube embeds video data in a JSON blob: var ytInitialData = {...};
+    // The description lives deep in the structure but we can search for
+    // "attributedDescriptionBodyText" or "description":{"simpleText":"..."}
+    let marker = "\"description\":{\"simpleText\":\"";
+    if let Some(start) = html.find(marker) {
+        let val_start = start + marker.len();
+        let rest = &html[val_start..];
+        if let Some(end) = rest.find("\"}") {
+            let desc = &rest[..end];
+            // Unescape JSON string
+            let unescaped = desc.replace("\\n", "\n").replace("\\\"", "\"").replace("\\\\", "\\");
+            return Some(unescaped);
+        }
+    }
+
+    // Fallback: try "attributedDescriptionBodyText":{"content":"..."}
+    let marker2 = "\"attributedDescriptionBodyText\":{\"content\":\"";
+    if let Some(start) = html.find(marker2) {
+        let val_start = start + marker2.len();
+        let rest = &html[val_start..];
+        if let Some(end) = rest.find("\",\"") {
+            let desc = &rest[..end];
+            let unescaped = desc.replace("\\n", "\n").replace("\\\"", "\"").replace("\\\\", "\\");
+            return Some(unescaped);
+        }
+    }
+
+    None
+}
+
+/// Decode basic HTML entities.
+fn html_decode(s: &str) -> String {
+    s.replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&#x27;", "'")
+        .replace("&apos;", "'")
+}
 }
 
 /// Parse raw ingredient text lines (for manual input / copy-paste).
