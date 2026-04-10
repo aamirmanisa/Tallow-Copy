@@ -75,13 +75,30 @@ fn scrape_with_fallback(
                 obs.source_type = source.source_type
                 obs.is_delivery_price = source.is_delivery
 
+                // PRICING RULE: delivery-platform prices (Shipt/Instacart)
+                // are NEVER written to the main price_observation table as
+                // shelf prices. They go to delivery_markup for comparison
+                // only. If only a delivery source succeeded, we treat this
+                // as "price unavailable" for SERP display and use the last
+                // known shelf price instead.
+                if source.is_delivery {
+                    tallow.log.info(
+                        "delivery source {source_label} returned ${obs.price_cents/100} "
+                        "but NOT writing as shelf price — delivery prices are untrusted. "
+                        "Writing to delivery_markup only."
+                    )
+                    db_insert_delivery_observation(obs)?
+                    // Continue to next source — maybe a direct source exists
+                    last_error = "delivery source succeeded but price is marked up (not shelf price)"
+                    continue
+                }
+
                 if source_index > 1 {
-                    // A fallback succeeded — log which primary failed
+                    // A non-delivery fallback succeeded — log which primary failed
                     tallow.log.info(
                         "fallback succeeded: {source_label} for SKU {cell.sku_id} "
                         "(primary failed: {last_error})"
                     )
-                    // Record the primary failure for canary analysis
                     record_source_failure(config.store_id, config.sources[0].source_type, cell.sku_id, last_error)?
                 }
 
@@ -161,6 +178,31 @@ fn try_source(cell: SkuCell, source: ScraperSource) -> Result<PriceObservation> 
         source_type:       source.source_type,
         is_delivery_price: source.is_delivery
     })
+}
+
+// ---------- Delivery-only observation (markup tracking, NOT shelf price) ----------
+
+fn db_insert_delivery_observation(obs: PriceObservation) -> Result<()> {
+    // Write to delivery_markup table for the markup exposure feature.
+    // This is NOT the main price_observation table — delivery prices
+    // never appear as shelf prices on the SERP.
+    tallow.db.execute(
+        "INSERT INTO delivery_markup
+         (canonical_id, store_id, platform,
+          in_store_price_cents, delivery_price_cents,
+          in_store_observed_at, delivery_observed_at)
+         SELECT
+            $1, $2, $3,
+            COALESCE(
+                (SELECT price_cents FROM price_observation
+                 WHERE canonical_id = $1 AND store_id = $2
+                 ORDER BY observed_at DESC LIMIT 1),
+                0
+            ),
+            $4, NOW(), NOW()",
+        [obs.sku_id, obs.store_id, obs.source_type, obs.price_cents]
+    )?
+    Ok(())
 }
 
 // ---------- Failure tracking ----------

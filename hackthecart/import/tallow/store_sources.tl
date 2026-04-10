@@ -1,14 +1,25 @@
 // hackthecart/import/tallow/store_sources.tl
 //
-// Multi-source configuration for all 12 Houston stores.
+// Multi-source configuration for all 13 Houston stores.
 // Each store has 1-3 scraper sources in priority order.
 // The fallback_scraper.tl orchestrator tries them in sequence.
 //
+// PRICING RULE (absolute, no exceptions):
+//   Every displayed price on HackTheCart is the REAL IN-STORE SHELF PRICE.
+//   Instacart and Shipt are NEVER used as the displayed price — they
+//   inflate by 10-30%. These platforms are used ONLY for:
+//     1. Catalog discovery (what products a store carries)
+//     2. Markup exposure ("In-store: $2.09 · Shipt: $2.29 (+10%)")
+//   If the direct store scraper fails and only a delivery price exists,
+//   the SERP shows "Price unavailable" with the last known shelf price.
+//   Delivery observations are always tagged is_delivery=true and NEVER
+//   flow into the main price_observation table as shelf prices.
+//
 // Source types:
-//   "direct"    — the store's own website (most accurate, in-store price)
-//   "shipt"     — Shipt's catalog page (delivery-marked-up price)
-//   "instacart" — Instacart's listing (delivery-marked-up price)
-//   "api"       — structured API endpoint (most stable, least likely to break)
+//   "direct"    — the store's own website (in-store shelf price, TRUSTED)
+//   "shipt"     — Shipt's catalog page (delivery-marked-up, UNTRUSTED for pricing)
+//   "instacart" — Instacart's listing (delivery-marked-up, UNTRUSTED for pricing)
+//   "api"       — structured API endpoint (in-store price if from store's own API)
 //
 // Stealth profiles:
 //   "standard"    — regular StealthBrowser with fingerprint rotation
@@ -339,6 +350,26 @@ fn load_all_store_configs() -> []StoreSourceConfig {
                     source_type:     "direct",
                     url_template:    "https://www.hmart.com/product/{product_id}",
                     selector_chain:  "{\"price\": \".product-price, .price\", \"sale\": \".sale\", \"snap\": \".snap\"}",
+                    is_delivery:     false,
+                    timeout_seconds: 10,
+                    stealth_profile: "standard"
+                }
+            ]
+        },
+
+        // ============================================================
+        // 13. Central Market (H-E-B premium gourmet, 2 Houston locations)
+        // ============================================================
+        // H-E-B's upscale concept. Own website at centralmarket.com.
+        // Also available on Shipt for catalog discovery only (NOT pricing).
+        StoreSourceConfig {
+            store_id: "centralmarket",
+            store_name: "Central Market",
+            sources: [
+                ScraperSource {
+                    source_type:     "direct",
+                    url_template:    "https://centralmarket.com/product/{product_id}",
+                    selector_chain:  "{\"price\": \".product-price, [data-price], .price-value\", \"sale\": \".sale-price, .savings\", \"snap\": \".snap-eligible\"}",
                     is_delivery:     false,
                     timeout_seconds: 10,
                     stealth_profile: "standard"
