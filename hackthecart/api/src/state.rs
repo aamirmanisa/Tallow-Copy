@@ -210,12 +210,19 @@ impl AppState {
         let pg_indexer_slot = std::env::var("HACKTHECART_PG_INDEXER_SLOT")
             .unwrap_or_else(|_| "hackthecart_indexer".to_string());
 
+        // Wire the basket optimizer: use Postgres-backed impl when DB is
+        // available, fall back to stub in dev mode.
+        let basket_impl: Arc<dyn BasketOptimizer> = match pool_opt.clone() {
+            Some(pool) => Arc::new(stubs::PgBasketOptimizer { pool }),
+            None => stub.clone(),
+        };
+
         Ok(Self {
             db: db_arc,
             pool: pool_opt,
             products: stub.clone(),
             prices: stub.clone(),
-            basket: stub.clone(),
+            basket: basket_impl,
             stores: stub.clone(),
             watchlists: stub.clone(),
             alerts: stub.clone(),
@@ -351,8 +358,102 @@ pub mod stubs {
             Ok(OptimizedBasket {
                 total_cents: recipe.ingredients.len() as i64 * 250,
                 currency: "USD".into(),
-                store_id: "store-1".into(),
+                store_id: "stub-store".into(),
                 items: vec![],
+            })
+        }
+    }
+
+    /// Postgres-backed basket optimizer. Queries price_observation for each
+    /// ingredient at each store, computes cheapest basket per store, returns
+    /// the overall cheapest. Replaces the empty Stub when DB is available.
+    pub struct PgBasketOptimizer {
+        pub pool: sqlx::PgPool,
+    }
+
+    #[async_trait::async_trait]
+    impl BasketOptimizer for PgBasketOptimizer {
+        async fn optimize(&self, recipe: &Recipe, _zip: &str) -> anyhow::Result<OptimizedBasket> {
+            // Get distinct store IDs from recent price observations
+            let store_ids: Vec<(String,)> = sqlx::query_as(
+                "SELECT DISTINCT store_id FROM price_observation \
+                 WHERE observed_at >= NOW() - INTERVAL '7 days' \
+                 ORDER BY store_id",
+            )
+            .fetch_all(&self.pool)
+            .await
+            .unwrap_or_default();
+
+            let mut best_store = String::new();
+            let mut best_total: i64 = i64::MAX;
+            let mut best_items: Vec<crate::models::BasketItem> = vec![];
+
+            for (store_id,) in &store_ids {
+                let mut store_total: i64 = 0;
+                let mut store_items: Vec<crate::models::BasketItem> = vec![];
+                let mut all_found = true;
+
+                for ing in &recipe.ingredients {
+                    // Find the cheapest matching product at this store via
+                    // synonym table → canonical_product → price_observation
+                    let row: Option<(String, String, i64)> = sqlx::query_as(
+                        "SELECT cp.id, cp.name, po.price_cents \
+                         FROM synonym s \
+                         JOIN canonical_product cp ON cp.id = s.canonical_id \
+                         JOIN price_observation po ON po.canonical_id = cp.id \
+                         WHERE po.store_id = $1 \
+                           AND similarity(lower(s.surface_form), lower($2)) > 0.3 \
+                           AND po.observed_at >= NOW() - INTERVAL '7 days' \
+                         ORDER BY similarity(lower(s.surface_form), lower($2)) DESC, \
+                                  po.price_cents ASC \
+                         LIMIT 1",
+                    )
+                    .bind(store_id)
+                    .bind(&ing.name)
+                    .fetch_optional(&self.pool)
+                    .await
+                    .ok()
+                    .flatten();
+
+                    if let Some((product_id, product_name, price_cents)) = row {
+                        let scaled_price = (price_cents as f64 * ing.quantity).round() as i64;
+                        store_total += scaled_price;
+                        store_items.push(crate::models::BasketItem {
+                            product_id,
+                            name: product_name,
+                            price_cents: scaled_price,
+                            quantity: ing.quantity,
+                        });
+                    } else {
+                        all_found = false;
+                    }
+                }
+
+                // Prefer stores that have ALL items; among those, cheapest wins
+                if store_total > 0 && (all_found || store_total < best_total) {
+                    if store_total < best_total {
+                        best_total = store_total;
+                        best_store = store_id.clone();
+                        best_items = store_items;
+                    }
+                }
+            }
+
+            if best_store.is_empty() {
+                // No store had any matching products — fallback to stub response
+                return Ok(OptimizedBasket {
+                    total_cents: 0,
+                    currency: "USD".into(),
+                    store_id: "none".into(),
+                    items: vec![],
+                });
+            }
+
+            Ok(OptimizedBasket {
+                total_cents: best_total,
+                currency: "USD".into(),
+                store_id: best_store,
+                items: best_items,
             })
         }
     }

@@ -50,7 +50,7 @@ pub struct Card {
 }
 
 pub async fn typeahead(
-    State(_state): State<Arc<AppState>>,
+    State(state): State<Arc<AppState>>,
     Query(p): Query<TypeaheadParams>,
 ) -> Result<Json<TypeaheadResponse>, ApiError> {
     let started = std::time::Instant::now();
@@ -59,33 +59,43 @@ pub async fn typeahead(
         return Err(ApiError::BadRequest("missing required query `q`".into()));
     }
 
-    // TODO(W3-T5 follow-up): replace this stub block with the real Meilisearch
-    // call once the `typeahead` index exists. The contract:
-    //
-    //     let mut q = state.meilisearch_client.index("typeahead").search();
-    //     q.with_query(&p.q).with_limit(p.limit * 3);
-    //     let res: meilisearch_sdk::SearchResults<serde_json::Value> =
-    //         q.execute().await
-    //             .map_err(|e| ApiError::Internal(anyhow::anyhow!("meili: {}", e)))?;
-    //     for hit in res.hits {
-    //         let v = hit.result;
-    //         let kind = v.get("kind").and_then(|x| x.as_str()).unwrap_or("");
-    //         let card = Card {
-    //             id: v.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-    //             kind: kind.to_string(),
-    //             label: v.get("label").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-    //             thumb_url: v.get("thumb_url").and_then(|x| x.as_str()).map(String::from),
-    //         };
-    //         match kind {
-    //             "category" if categories.len() < p.limit => categories.push(card),
-    //             "recipe"   if recipes.len() < p.limit    => recipes.push(card),
-    //             "search"   if suggested.len() < p.limit  => suggested.push(card.label),
-    //             _ => {}
-    //         }
-    //     }
-    let categories: Vec<Card> = Vec::new();
-    let recipes: Vec<Card> = Vec::new();
-    let suggested_searches: Vec<String> = Vec::new();
+    // Query Meilisearch typeahead index for category/recipe/search cards.
+    let mut categories: Vec<Card> = Vec::new();
+    let mut recipes: Vec<Card> = Vec::new();
+    let mut suggested_searches: Vec<String> = Vec::new();
+
+    let index = state.meilisearch_client.index("typeahead");
+    let mut query = index.search();
+    query.with_query(&p.q);
+    query.with_limit(p.limit * 3); // fetch 3x to fill all 3 lanes
+
+    match query.execute::<serde_json::Value>().await {
+        Ok(res) => {
+            for hit in res.hits {
+                let v = hit.result;
+                let kind = v.get("kind").and_then(|x| x.as_str()).unwrap_or("");
+                let card = Card {
+                    id: v.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    kind: kind.to_string(),
+                    label: v.get("label").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    thumb_url: v.get("thumb_url").and_then(|x| x.as_str()).map(String::from),
+                };
+                match kind {
+                    "category" if categories.len() < p.limit => categories.push(card),
+                    "recipe" if recipes.len() < p.limit => recipes.push(card),
+                    "search" if suggested_searches.len() < p.limit => {
+                        suggested_searches.push(card.label)
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Err(e) => {
+            // If Meilisearch is down or typeahead index doesn't exist yet,
+            // return empty lanes gracefully rather than a 500 error.
+            tracing::warn!("typeahead meilisearch query failed: {}", e);
+        }
+    }
 
     Ok(Json(TypeaheadResponse {
         query: p.q,

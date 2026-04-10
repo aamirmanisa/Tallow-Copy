@@ -95,7 +95,7 @@ fn build_filter(p: &SearchParams) -> String {
 }
 
 pub async fn search(
-    State(_state): State<Arc<AppState>>,
+    State(state): State<Arc<AppState>>,
     Query(p): Query<SearchParams>,
 ) -> Result<Json<SearchResponse>, ApiError> {
     let started = std::time::Instant::now();
@@ -105,47 +105,73 @@ pub async fn search(
     }
 
     let locale = p.locale.clone().unwrap_or_else(|| "en-US".into());
+    let filter_string = build_filter(&p);
+    let sort_vec = resolve_sort(p.sort.as_deref());
 
-    // Precompute the filter + sort so the plumbing is exercised even in the
-    // stub path — this way T10's wiring is a minimal diff.
-    let _filter_string = build_filter(&p);
-    let _sort_vec = resolve_sort(p.sort.as_deref());
+    // Query Meilisearch products index via the SDK client on AppState.
+    let index = state.meilisearch_client.index("products");
+    let mut query = index.search();
+    query.with_query(&p.q);
+    query.with_limit(p.limit);
+    query.with_offset(p.offset);
+    if !filter_string.is_empty() {
+        query.with_filter(&filter_string);
+    }
+    let sort_refs: Vec<&str> = sort_vec.iter().map(|s| s.as_str()).collect();
+    if !sort_refs.is_empty() {
+        query.with_sort(&sort_refs);
+    }
 
-    // TODO(W3-T10): replace this stub block with a real Meilisearch call once
-    // `state.meilisearch_client` exists:
-    //
-    //     let mut q = state.meilisearch_client.index("products").search();
-    //     q.with_query(&p.q).with_limit(p.limit).with_offset(p.offset);
-    //     if !_filter_string.is_empty() { q.with_filter(&_filter_string); }
-    //     let sort_refs: Vec<&str> = _sort_vec.iter().map(|s| s.as_str()).collect();
-    //     q.with_sort(&sort_refs);
-    //     let results: meilisearch_sdk::SearchResults<serde_json::Value> =
-    //         q.execute().await
-    //             .map_err(|e| ApiError::Internal(anyhow::anyhow!("meili: {}", e)))?;
-    //     let groups = results.hits.into_iter().filter_map(|hit| {
-    //         let v = hit.result;
-    //         Some(GroupResult {
-    //             equivalence_group_id: v.get("equivalence_group_id")?.as_str()?.to_string(),
-    //             name: v.get("name")?.as_str()?.to_string(),
-    //             category_path: v.get("category_path").and_then(|x| x.as_str()).unwrap_or("").to_string(),
-    //             price_range: PriceRange {
-    //                 min_cents: v.get("min_price_cents").and_then(|x| x.as_i64()).unwrap_or(0),
-    //                 max_cents: v.get("max_price_cents").and_then(|x| x.as_i64()).unwrap_or(0),
-    //             },
-    //             price_per_unit_cents: v.get("price_per_unit_cents").and_then(|x| x.as_i64()),
-    //             snap_eligible: v.get("snap_eligible").and_then(|x| x.as_bool()).unwrap_or(false),
-    //             dietary_tags: v.get("dietary_tags").and_then(|x| x.as_array())
-    //                 .map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect())
-    //                 .unwrap_or_default(),
-    //             image_url: v.get("image_url").and_then(|x| x.as_str()).map(String::from),
-    //             store_breakdown: v.get("store_breakdown").and_then(|x| x.as_array())
-    //                 .map(|a| a.iter().filter_map(|s| serde_json::from_value::<StoreBreakdown>(s.clone()).ok()).collect())
-    //                 .unwrap_or_default(),
-    //         })
-    //     }).collect::<Vec<_>>();
-    //     let total_estimated = results.estimated_total_hits.unwrap_or(0);
-    let groups: Vec<GroupResult> = Vec::new();
-    let total_estimated: usize = 0;
+    let results: meilisearch_sdk::search::SearchResults<serde_json::Value> = query
+        .execute()
+        .await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("meilisearch: {}", e)))?;
+
+    let groups: Vec<GroupResult> = results
+        .hits
+        .into_iter()
+        .filter_map(|hit| {
+            let v = hit.result;
+            Some(GroupResult {
+                equivalence_group_id: v.get("equivalence_group_id")?.as_str()?.to_string(),
+                name: v.get("name")?.as_str()?.to_string(),
+                category_path: v
+                    .get("category_path")
+                    .and_then(|x| x.as_str())
+                    .unwrap_or("")
+                    .to_string(),
+                price_range: PriceRange {
+                    min_cents: v.get("min_price_cents").and_then(|x| x.as_i64()).unwrap_or(0),
+                    max_cents: v.get("max_price_cents").and_then(|x| x.as_i64()).unwrap_or(0),
+                },
+                price_per_unit_cents: v.get("price_per_unit_cents").and_then(|x| x.as_i64()),
+                snap_eligible: v.get("snap_eligible").and_then(|x| x.as_bool()).unwrap_or(false),
+                dietary_tags: v
+                    .get("dietary_tags")
+                    .and_then(|x| x.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|s| s.as_str().map(String::from))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+                image_url: v.get("image_url").and_then(|x| x.as_str()).map(String::from),
+                store_breakdown: v
+                    .get("store_breakdown")
+                    .and_then(|x| x.as_array())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(|s| {
+                                serde_json::from_value::<StoreBreakdown>(s.clone()).ok()
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            })
+        })
+        .collect();
+
+    let total_estimated = results.estimated_total_hits.unwrap_or(0);
 
     Ok(Json(SearchResponse {
         query: p.q,
