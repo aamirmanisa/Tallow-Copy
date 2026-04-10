@@ -1,0 +1,12 @@
+[Unit]
+Description=HackTheCart image harvester — daily at 06:00
+Requires=image-harvester.service
+
+[Timer]
+OnCalendar=*-*-* 06:00:00
+RandomizedDelaySec=600
+Persistent=true
+Unit=image-harvester.service
+
+[Install]
+WantedBy=timers.target

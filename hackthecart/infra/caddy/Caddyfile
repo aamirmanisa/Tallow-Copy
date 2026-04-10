@@ -77,6 +77,22 @@ hackthecart.app {
 	respond 404
 }
 
+# ----- Image CDN: img.hackthecart.app → imgproxy -----
+img.hackthecart.app {
+	tls {
+		dns cloudflare {env.CF_API_TOKEN}
+	}
+	encode zstd gzip
+	header {
+		Cache-Control "public, max-age=2592000, immutable"
+		X-Content-Type-Options "nosniff"
+		-Server
+	}
+	reverse_proxy 127.0.0.1:8080 {
+		header_up X-Real-IP {remote_host}
+	}
+}
+
 # ----- Redirect www to apex -----
 www.hackthecart.app {
 	redir https://hackthecart.app{uri} permanent
