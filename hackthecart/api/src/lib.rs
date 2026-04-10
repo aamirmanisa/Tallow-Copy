@@ -3,7 +3,7 @@
 pub mod auth;
 pub mod cache;
 pub mod config;
-pub mod db;
+// pub mod db; // REMOVED: dead module — AppState uses sqlx::PgPool directly
 pub mod error;
 pub mod middleware;
 pub mod models;

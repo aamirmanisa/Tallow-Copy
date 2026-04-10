@@ -1,8 +1,8 @@
 //! Stripe Checkout / Customer Portal / webhook routes.
 //!
-//! This is a stub: no Stripe SDK call is actually made. Wire it up by adding
-//! `async-stripe` (or hand-rolled HTTPS calls via `reqwest`) and reading
-//! `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET` from env.
+//! Uses hand-rolled reqwest calls against the Stripe API (no async-stripe dep).
+//! Reads `STRIPE_SECRET_KEY` and `STRIPE_WEBHOOK_SECRET` from env.
+//! Webhook signature verification is implemented with HMAC-SHA256 + replay protection.
 
 use std::sync::Arc;
 

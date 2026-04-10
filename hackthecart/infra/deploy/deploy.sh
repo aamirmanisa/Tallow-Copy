@@ -57,7 +57,10 @@ stage_2_postgres() {
     bash "$REPO_ROOT/hackthecart/infra/postgres/install.sh"
   fi
   log "applying SQL migrations in order"
-  export PGHOST=127.0.0.1 PGUSER=postgres PGDATABASE=hackthecart PGPASSWORD="${HACKTHECART_PG_PASSWORD:-changeme}"
+  if [[ -z "${HACKTHECART_PG_PASSWORD:-}" ]]; then
+    fail "HACKTHECART_PG_PASSWORD not set. Refusing to run migrations with default password."
+  fi
+  export PGHOST=127.0.0.1 PGUSER=postgres PGDATABASE=hackthecart PGPASSWORD="${HACKTHECART_PG_PASSWORD}"
   for f in "$REPO_ROOT/hackthecart/schema/postgres/"*.sql; do
     log "  -> $(basename "$f")"
     psql -v ON_ERROR_STOP=1 -f "$f" || fail "migration failed: $f"

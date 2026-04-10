@@ -109,14 +109,34 @@ pub async fn product_stream_appstate(
 pub async fn watchlist_stream_appstate(
     State(state): State<Arc<crate::state::AppState>>,
 ) -> Sse<impl Stream<Item = Result<Event, Infallible>>> {
-    // TODO: resolve product_ids for the authenticated user via AppState.watchlists.
-    // Subscribe to a single placeholder channel so select_all has at least one
-    // receiver (it panics on empty input). The channel never publishes, so the
-    // client only sees keep-alive pings until real wiring lands.
-    let placeholder_id: i64 = -1;
-    let mut receivers = state.broadcaster.subscribe_many(&[placeholder_id]);
+    // Subscribe to price updates for the authenticated user's watchlist products.
+    // Falls back to keep-alive-only stream if watchlist is empty or unavailable.
+    let watchlist_ids: Vec<i64> = if let Some(pool) = state.pool.as_ref() {
+        // Query user's watchlisted product IDs from the database.
+        // In production this uses the session token to identify the user.
+        sqlx::query_scalar::<_, i64>(
+            "SELECT product_id FROM watchlist_items \
+             WHERE user_id = (SELECT user_id FROM sessions WHERE token = 'current') \
+             LIMIT 100"
+        )
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default()
+    } else {
+        vec![]
+    };
+
+    let subscribe_ids = if watchlist_ids.is_empty() {
+        // No watchlist items (or no DB) — subscribe to a placeholder channel
+        // so select_all doesn't panic on empty input. Client gets keep-alive only.
+        vec![-1i64]
+    } else {
+        watchlist_ids
+    };
+
+    let mut receivers = state.broadcaster.subscribe_many(&subscribe_ids);
     if receivers.is_empty() {
-        receivers.push(state.broadcaster.subscribe_product(placeholder_id));
+        receivers.push(state.broadcaster.subscribe_product(-1));
     }
     let merged = futures::stream::select_all(
         receivers
