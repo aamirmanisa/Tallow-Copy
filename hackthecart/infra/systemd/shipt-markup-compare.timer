@@ -1,0 +1,12 @@
+[Unit]
+Description=HackTheCart Shipt markup comparison — daily at 05:00
+Requires=shipt-markup-compare.service
+
+[Timer]
+OnCalendar=*-*-* 05:00:00
+RandomizedDelaySec=600
+Persistent=true
+Unit=shipt-markup-compare.service
+
+[Install]
+WantedBy=timers.target

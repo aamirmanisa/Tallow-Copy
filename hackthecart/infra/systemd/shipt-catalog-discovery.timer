@@ -1,0 +1,12 @@
+[Unit]
+Description=HackTheCart Shipt catalog discovery — weekly Monday 02:00
+Requires=shipt-catalog-discovery.service
+
+[Timer]
+OnCalendar=Mon *-*-* 02:00:00
+RandomizedDelaySec=1800
+Persistent=true
+Unit=shipt-catalog-discovery.service
+
+[Install]
+WantedBy=timers.target
