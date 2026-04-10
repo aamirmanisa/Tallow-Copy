@@ -1,0 +1,892 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1440, initial-scale=1.0">
+<title>HackTheCart — Houston grocery prices, honest.</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* ==========================================================================
+   HACKTHECART — "THE GROCERY BROADSHEET"
+
+   Direction: Editorial authority meets warm Houston market energy.
+   Typography drives everything. Data is the visual. Zero decoration
+   that doesn't earn its place.
+
+   Anti-AI: No purple gradients. No symmetrical grids. No Inter.
+   No floating blobs. No uniform border-radius. Real asymmetry.
+   Hand-feel through ink-weight contrast and ruled lines.
+   ========================================================================== */
+
+:root {
+  --serif: 'DM Serif Display', Georgia, 'Times New Roman', serif;
+  --sans: 'Outfit', system-ui, sans-serif;
+  --mono: 'JetBrains Mono', 'Menlo', monospace;
+
+  /* Warm palette with strategic color — earned, not sprayed */
+  --paper: #faf8f4;
+  --paper-dark: #f0ece4;
+  --ink: #1a1714;
+  --ink-75: #3d3830;
+  --ink-50: #6b6358;
+  --ink-30: #9e9487;
+  --ink-15: #cec6b9;
+  --ink-08: #e8e2d8;
+  --ink-04: #f3efe8;
+
+  --teal: #0d7377;
+  --teal-dark: #065456;
+  --teal-light: #e6f5f5;
+  --teal-glow: #0a9ea3;
+  --red: #c4381a;
+  --red-light: #fdf0ec;
+  --green: #1a8a42;
+  --green-light: #e8f5ec;
+  --green-vivid: #22b455;
+  --gold: #c49008;
+  --gold-light: #fdf6e3;
+  --gold-vivid: #e6a817;
+  --navy: #1a2744;
+  --coral: #e86c50;
+  --coral-light: #fdf0eb;
+
+  /* Store brand colors */
+  --heb: #cc1c18;
+  --kroger: #1952a0;
+  --walmart: #0071dc;
+  --aldi: #00447c;
+  --target: #cc0000;
+  --costco: #e31837;
+}
+
+*,*::before,*::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  font-family: var(--sans);
+  background: var(--paper);
+  color: var(--ink);
+  font-size: 15px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Subtle grain — like newsprint under a loupe */
+body::before {
+  content: "";
+  position: fixed; inset: 0; z-index: 10000;
+  pointer-events: none;
+  opacity: 0.025;
+  background: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='g'%3E%3CfeTurbulence baseFrequency='0.7' numOctaves='4' type='fractalNoise' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E");
+  background-size: 256px;
+}
+
+/* ===== MASTHEAD (newspaper style) ===== */
+.masthead {
+  padding: 12px 48px;
+  display: flex; align-items: center; justify-content: space-between;
+  border-bottom: 1px solid var(--ink-08);
+  position: sticky; top: 0; z-index: 50;
+  background: var(--paper);
+}
+.masthead-logo {
+  font-family: var(--serif);
+  font-size: 22px; font-weight: 400;
+  letter-spacing: -0.02em; color: var(--ink);
+}
+.masthead-logo b { font-weight: 400; color: var(--teal); }
+.masthead-nav { display: flex; gap: 28px; }
+.masthead-nav a {
+  font-size: 13px; font-weight: 500; color: var(--ink-50);
+  text-decoration: none; text-transform: uppercase;
+  letter-spacing: 0.06em;
+  transition: color 120ms;
+}
+.masthead-nav a:hover { color: var(--ink); }
+.masthead-right { display: flex; align-items: center; gap: 12px; }
+.lang-toggle {
+  font-size: 12px; font-weight: 600; color: var(--ink-30);
+  border: 1px solid var(--ink-08); border-radius: 4px;
+  padding: 3px; display: flex;
+}
+.lang-toggle span {
+  padding: 2px 8px; cursor: pointer; border-radius: 3px;
+  transition: all 120ms;
+}
+.lang-toggle .on { background: var(--ink); color: var(--paper); }
+.m-btn {
+  font-family: var(--sans); font-size: 12px; font-weight: 600;
+  padding: 6px 16px; border-radius: 4px; cursor: pointer;
+  text-transform: uppercase; letter-spacing: 0.04em;
+  transition: all 120ms;
+}
+.m-btn-o { background: transparent; border: 1px solid var(--ink-15); color: var(--ink-50); }
+.m-btn-f { background: var(--teal); border: none; color: #fff; }
+.m-btn-f:hover { background: var(--teal-dark); }
+
+/* ===== EDITION LINE — teal accent strip ===== */
+.edition {
+  background: var(--teal);
+  padding: 7px 48px;
+  display: flex; justify-content: space-between;
+  font-size: 11px; color: rgba(255,255,255,0.75);
+  font-weight: 500; text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.edition-trust {
+  display: flex; gap: 20px;
+}
+.edition-trust span { color: #fff; }
+.edition-trust span::before {
+  content: ""; display: inline-block; width: 5px; height: 5px;
+  border-radius: 50%; background: var(--green-vivid);
+  margin-right: 5px; vertical-align: middle;
+}
+
+/* ===== HERO — BROADSHEET ABOVE THE FOLD ===== */
+.above-fold {
+  padding: 48px 48px 40px;
+  max-width: 1320px; margin: 0 auto;
+  display: grid;
+  grid-template-columns: 1fr 380px;
+  grid-template-rows: auto auto;
+  gap: 0 56px;
+}
+
+.headline {
+  grid-column: 1; grid-row: 1;
+}
+.headline h1 {
+  font-family: var(--serif);
+  font-size: 64px; line-height: 1.0;
+  font-weight: 400; letter-spacing: -0.03em;
+  margin-bottom: 16px;
+}
+.headline h1 em {
+  font-style: italic;
+  color: var(--teal);
+}
+.headline-deck {
+  font-size: 18px; color: var(--ink-50);
+  line-height: 1.55; max-width: 520px;
+  margin-bottom: 24px;
+  border-left: 4px solid var(--teal);
+  padding-left: 16px;
+}
+
+.kicker-stats {
+  display: flex; gap: 36px;
+  padding-top: 16px;
+  border-top: 1px solid var(--ink-08);
+}
+.kicker-stat { display: flex; flex-direction: column; }
+.ks-val {
+  font-family: var(--mono); font-weight: 700;
+  font-size: 28px; line-height: 1; color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+.ks-lbl {
+  font-size: 10px; text-transform: uppercase;
+  letter-spacing: 0.1em; color: var(--ink-30);
+  font-weight: 600; margin-top: 3px;
+}
+
+/* Search panel — right column, spanning both rows */
+.search-panel {
+  grid-column: 2; grid-row: 1 / 3;
+  background: var(--paper);
+  border: 1px solid var(--ink-15);
+  padding: 24px;
+  position: relative;
+  align-self: start;
+}
+/* Notch cut — editorial detail */
+.search-panel::before {
+  content: "SEARCH";
+  position: absolute; top: -9px; left: 20px;
+  background: var(--paper);
+  padding: 0 8px;
+  font-size: 9px; font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--ink-30); text-transform: uppercase;
+}
+.sp-input {
+  width: 100%; padding: 12px 14px;
+  background: var(--ink-04);
+  border: 1px solid var(--ink-08);
+  font-family: var(--sans); font-size: 15px;
+  color: var(--ink); outline: none;
+  border-radius: 0;
+  transition: border-color 150ms;
+}
+.sp-input:focus { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(13,115,119,0.1); }
+.sp-input::placeholder { color: var(--ink-30); }
+.sp-divider {
+  text-align: center; font-size: 10px; color: var(--ink-30);
+  text-transform: uppercase; letter-spacing: 0.1em;
+  margin: 10px 0; position: relative;
+}
+.sp-divider::before, .sp-divider::after {
+  content: ""; position: absolute; top: 50%;
+  width: calc(50% - 20px); height: 1px;
+  background: var(--ink-08);
+}
+.sp-divider::before { left: 0; }
+.sp-divider::after { right: 0; }
+.sp-recipe {
+  width: 100%; padding: 10px 14px;
+  background: transparent;
+  border: 1px dashed var(--ink-15);
+  font-family: var(--mono); font-size: 12px;
+  color: var(--ink-50); outline: none;
+  border-radius: 0;
+}
+.sp-recipe::placeholder { color: var(--ink-30); }
+.sp-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 12px; }
+.sp-chip {
+  padding: 4px 10px; font-size: 11px; font-weight: 500;
+  background: transparent; border: 1px solid var(--ink-15);
+  color: var(--ink-50); cursor: pointer;
+  transition: all 120ms;
+}
+.sp-chip:hover { background: var(--teal-light); border-color: var(--teal); color: var(--teal); }
+.sp-mic {
+  width: 32px; height: 32px; background: var(--ink-04);
+  border: 1px solid var(--ink-08); display: flex;
+  align-items: center; justify-content: center;
+  cursor: pointer; color: var(--ink-50);
+  position: absolute; top: 56px; right: 24px;
+  transition: all 120ms;
+}
+.sp-mic:hover { background: var(--ink-08); color: var(--ink); }
+.sp-mic svg { width: 14px; height: 14px; }
+
+/* Sub-headline row */
+.sub-head {
+  grid-column: 1; grid-row: 2;
+  padding-top: 20px;
+}
+
+/* ===== RULE LINE ===== */
+.rule { border: 0; border-top: 1px solid var(--ink-08); margin: 0 48px; }
+.rule-heavy { border-top: 2px solid var(--ink); }
+
+/* ===== MARKET REPORT (trending) ===== */
+.market {
+  max-width: 1320px; margin: 0 auto;
+  padding: 32px 48px;
+}
+.market-head {
+  display: flex; justify-content: space-between; align-items: baseline;
+  margin-bottom: 20px;
+}
+.market-title {
+  font-family: var(--serif); font-size: 28px; font-weight: 400;
+  letter-spacing: -0.01em;
+}
+.market-sub {
+  font-size: 12px; color: var(--ink-30); text-transform: uppercase;
+  letter-spacing: 0.06em; font-weight: 500;
+}
+.market-link {
+  font-size: 12px; color: var(--teal); font-weight: 600;
+  text-decoration: none; text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.market-link:hover { text-decoration: underline; }
+
+/* Broadsheet grid — 5 columns, asymmetric heights */
+.market-grid {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1fr 1fr 1fr;
+  grid-template-rows: auto auto;
+  gap: 0;
+  border: 1px solid var(--ink-15);
+  border-bottom: 2px solid var(--ink);
+}
+.mg-cell {
+  padding: 18px 16px;
+  border-right: 1px solid var(--ink-08);
+  border-bottom: 1px solid var(--ink-08);
+  transition: background 120ms;
+  cursor: pointer;
+}
+.mg-cell:hover { background: var(--ink-04); }
+.mg-cell:last-child { border-right: none; }
+.mg-hero {
+  grid-row: 1 / 3;
+  border-right: 2px solid var(--ink);
+  padding: 24px 22px;
+}
+.mg-cat {
+  font-size: 9px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 0.1em; color: var(--ink-30);
+  margin-bottom: 4px;
+}
+.mg-name {
+  font-family: var(--serif); font-size: 15px;
+  font-weight: 400; line-height: 1.2;
+  margin-bottom: 6px;
+}
+.mg-hero .mg-name { font-size: 22px; margin-bottom: 8px; }
+.mg-price-row { display: flex; align-items: baseline; gap: 8px; }
+.mg-price {
+  font-family: var(--mono); font-weight: 700;
+  font-size: 22px; font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.mg-hero .mg-price { font-size: 36px; }
+.mg-delta {
+  font-family: var(--mono); font-size: 11px; font-weight: 700;
+  padding: 1px 6px; display: inline-block;
+}
+.mg-delta.dn { background: var(--green-light); color: var(--green); border-left: 2px solid var(--green); }
+.mg-delta.up { background: var(--red-light); color: var(--red); border-left: 2px solid var(--red); }
+.mg-store {
+  font-size: 11px; color: var(--ink-50); margin-top: 4px; font-weight: 500;
+}
+.mg-badges { display: flex; gap: 3px; margin-top: 6px; flex-wrap: wrap; }
+.mg-b {
+  font-size: 8px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 0.06em; padding: 2px 5px;
+}
+.mg-b-snap { background: var(--green); color: #fff; }
+.mg-b-glp1 { background: var(--teal); color: #fff; }
+.mg-b-sale { background: var(--coral); color: #fff; }
+.mg-b-notx { background: var(--gold-vivid); color: #fff; }
+/* Store price line */
+.mg-stores { display: flex; gap: 0; margin-top: 10px; }
+.mg-st {
+  flex: 1; padding: 5px 8px;
+  border-right: 1px solid var(--ink-08);
+  font-size: 10px;
+}
+.mg-st:last-child { border-right: none; }
+.mg-st-n { color: var(--ink-30); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
+.mg-st-p { font-family: var(--mono); font-weight: 700; font-size: 13px; font-variant-numeric: tabular-nums; }
+.mg-st-best { background: var(--green); color: #fff; }
+.mg-st-best .mg-st-n { color: rgba(255,255,255,0.7); }
+.mg-st-best .mg-st-p { color: #fff; }
+/* Econ line */
+.mg-econ {
+  display: flex; gap: 14px; margin-top: 8px; padding-top: 8px;
+  border-top: 1px solid var(--ink-08); font-size: 11px;
+}
+.mg-econ-v { font-family: var(--mono); font-weight: 600; }
+.mg-econ-l { color: var(--ink-30); }
+/* Sparkline */
+.mg-spark {
+  margin-top: 10px; height: 28px;
+  background: repeating-linear-gradient(
+    90deg,
+    transparent 0px, transparent 9px,
+    var(--ink-08) 9px, var(--ink-08) 10px
+  );
+  position: relative; overflow: hidden;
+}
+.mg-spark-line {
+  position: absolute; bottom: 0; left: 0; right: 0; height: 100%;
+  background: linear-gradient(180deg, rgba(13,115,119,0.15) 0%, rgba(13,115,119,0.04) 100%);
+  clip-path: polygon(0% 80%, 10% 70%, 20% 75%, 30% 50%, 40% 55%, 50% 30%, 60% 35%, 70% 20%, 80% 25%, 90% 15%, 100% 10%, 100% 100%, 0% 100%);
+}
+.mg-spark::before {
+  content: ""; position: absolute; top: 0; left: 0; right: 0; height: 100%;
+  z-index: 1; pointer-events: none;
+  background: none;
+  border-bottom: 2px solid var(--teal);
+  clip-path: polygon(0% 80%, 10% 70%, 20% 75%, 30% 50%, 40% 55%, 50% 30%, 60% 35%, 70% 20%, 80% 25%, 90% 15%, 100% 10%, 100% 12%, 90% 17%, 80% 27%, 70% 22%, 60% 37%, 50% 32%, 40% 57%, 30% 52%, 20% 77%, 10% 72%, 0% 82%);
+  background: var(--teal);
+}
+.mg-meta {
+  font-size: 10px; color: var(--ink-30); margin-top: 8px;
+  display: flex; justify-content: space-between;
+}
+
+/* ===== HOW IT WORKS — horizontal steps ===== */
+.how {
+  max-width: 1320px; margin: 0 auto;
+  padding: 40px 48px;
+}
+.how-title {
+  font-family: var(--serif); font-size: 28px;
+  text-align: center; margin-bottom: 28px;
+}
+.how-steps {
+  display: grid; grid-template-columns: repeat(4, 1fr);
+  gap: 0;
+  border-top: 3px solid var(--teal);
+  border-bottom: 1px solid var(--ink-08);
+}
+.how-step {
+  padding: 24px 20px;
+  border-right: 1px solid var(--ink-08);
+}
+.how-step:last-child { border-right: none; }
+.how-n {
+  font-family: var(--mono); font-size: 32px; font-weight: 700;
+  color: var(--teal); opacity: 0.35;
+  line-height: 1; margin-bottom: 10px;
+}
+.how-step h3 {
+  font-family: var(--serif); font-size: 18px; font-weight: 400;
+  margin-bottom: 6px;
+}
+.how-step p { font-size: 13px; color: var(--ink-50); line-height: 1.5; }
+
+/* ===== RECIPE CTA — editorial spread ===== */
+.recipe-spread {
+  max-width: 1320px; margin: 0 auto;
+  padding: 40px 48px;
+  display: grid; grid-template-columns: 1fr 1fr;
+  gap: 48px; align-items: start;
+}
+.recipe-left {}
+.recipe-kicker {
+  font-size: 10px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 0.12em; color: var(--teal);
+  margin-bottom: 8px;
+  background: var(--teal-light);
+  display: inline-block;
+  padding: 3px 10px;
+}
+.recipe-left h2 {
+  font-family: var(--serif); font-size: 36px;
+  font-weight: 400; line-height: 1.1; letter-spacing: -0.02em;
+  margin-bottom: 12px;
+}
+.recipe-left h2 em { font-style: italic; color: var(--teal); }
+.recipe-left p {
+  font-size: 15px; color: var(--ink-50); line-height: 1.6;
+  margin-bottom: 20px; max-width: 420px;
+}
+.recipe-cta-btn {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 10px 24px; background: var(--teal);
+  color: #fff; font-size: 13px; font-weight: 600;
+  text-decoration: none; transition: background 120ms;
+  letter-spacing: 0.02em;
+}
+.recipe-cta-btn:hover { background: var(--teal-dark); }
+.recipe-cta-btn::after { content: "→"; font-size: 16px; }
+
+/* Recipe data card */
+.recipe-card {
+  border: 1px solid var(--ink-15);
+  background: var(--paper);
+  position: relative;
+}
+.recipe-card::before {
+  content: "RECIPE → BASKET";
+  position: absolute; top: -9px; left: 16px;
+  background: var(--paper); padding: 0 8px;
+  font-size: 9px; font-weight: 700;
+  letter-spacing: 0.12em; color: var(--ink-30);
+}
+.rc-url {
+  padding: 10px 16px; border-bottom: 1px solid var(--ink-08);
+  font-family: var(--mono); font-size: 11px; color: var(--ink-30);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.rc-arrow {
+  padding: 8px 16px; font-size: 11px; color: var(--green);
+  text-align: center; font-weight: 600;
+  border-bottom: 1px solid var(--ink-08);
+  letter-spacing: 0.04em;
+}
+.rc-row {
+  display: flex; justify-content: space-between; align-items: center;
+  padding: 10px 16px; border-bottom: 1px solid var(--ink-08);
+  font-size: 14px;
+  transition: background 80ms;
+}
+.rc-row:last-of-type { border-bottom: none; }
+.rc-row:hover { background: var(--ink-04); }
+.rc-store { font-weight: 600; }
+.rc-price { font-family: var(--mono); font-weight: 700; font-variant-numeric: tabular-nums; }
+.rc-best { color: var(--teal); font-weight: 700; }
+.rc-split {
+  padding: 12px 16px; background: var(--teal-light);
+  border-top: 2px solid var(--teal);
+  font-size: 12px; color: var(--teal-dark);
+}
+.rc-split strong {
+  font-family: var(--mono); font-size: 18px; font-weight: 700;
+}
+
+/* ===== SAVINGS CTA ===== */
+.savings-cta {
+  max-width: 1320px; margin: 0 auto;
+  padding: 0 48px 40px;
+}
+.savings-inner {
+  border: 2px solid var(--gold-vivid);
+  padding: 28px 32px;
+  display: flex; justify-content: space-between; align-items: center;
+  background: linear-gradient(135deg, var(--gold-light) 0%, #fef9ed 100%);
+}
+.savings-inner h3 {
+  font-family: var(--serif); font-size: 22px; font-weight: 400;
+  color: var(--ink);
+}
+.savings-inner p { font-size: 13px; color: var(--ink-50); margin-top: 2px; }
+.savings-btn {
+  padding: 10px 22px; background: var(--gold-vivid);
+  color: #fff; font-size: 12px; font-weight: 700;
+  text-transform: uppercase; letter-spacing: 0.06em;
+  border: none; cursor: pointer; font-family: var(--sans);
+  transition: all 120ms;
+}
+.savings-btn:hover { background: var(--gold); transform: translateY(-1px); box-shadow: 0 4px 12px rgba(198,144,8,0.25); }
+
+/* ===== STORES TICKER ===== */
+.stores-section {
+  border-top: 1px solid var(--ink-08); border-bottom: 1px solid var(--ink-08);
+  padding: 24px 48px; text-align: center;
+  max-width: 1320px; margin: 0 auto;
+}
+.stores-label {
+  font-size: 10px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 0.12em; color: var(--ink-30); margin-bottom: 12px;
+}
+.stores-row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+.store-tag {
+  padding: 6px 14px; font-size: 12px; font-weight: 600;
+  color: var(--ink-50); border: 1px solid var(--ink-08);
+  transition: all 120ms; cursor: default;
+}
+.store-tag:hover { background: var(--teal-light); color: var(--teal); border-color: var(--teal); }
+
+/* ===== HONESTY BLOCK ===== */
+.honesty-block {
+  max-width: 1320px; margin: 0 auto;
+  padding: 32px 48px;
+  display: grid; grid-template-columns: auto 1fr; gap: 16px;
+  align-items: start;
+}
+.honesty-mark {
+  font-family: var(--serif); font-size: 48px;
+  color: var(--teal); line-height: 1;
+}
+.honesty-text { font-size: 14px; color: var(--ink-50); line-height: 1.6; }
+.honesty-text strong { color: var(--ink); font-weight: 600; }
+.honesty-text a { color: var(--teal); font-weight: 600; }
+.honesty-snap { font-size: 11px; color: var(--ink-30); margin-top: 4px; display: block; }
+
+/* ===== FOOTER ===== */
+.footer {
+  background: var(--ink);
+  color: var(--ink-30);
+  padding: 40px 48px 24px;
+}
+.footer-inner {
+  max-width: 1320px; margin: 0 auto;
+  display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 40px;
+  font-size: 13px;
+}
+.footer-brand {
+  font-family: var(--serif); font-size: 20px;
+  color: var(--paper); font-weight: 400; margin-bottom: 8px;
+}
+.footer-brand b { color: var(--teal-glow); font-weight: 400; }
+.footer-tagline { line-height: 1.5; max-width: 260px; color: var(--ink-50); }
+.footer h4 {
+  font-size: 10px; font-weight: 700; text-transform: uppercase;
+  letter-spacing: 0.1em; color: var(--ink-30); margin-bottom: 10px;
+}
+.footer a {
+  color: var(--ink-50); text-decoration: none;
+  display: block; padding: 2px 0; transition: color 100ms;
+}
+.footer a:hover { color: var(--paper); }
+.footer-bottom {
+  max-width: 1320px; margin: 20px auto 0;
+  padding-top: 16px; border-top: 1px solid #2a261f;
+  display: flex; justify-content: space-between;
+  font-size: 11px; color: var(--ink-50);
+}
+
+/* ===== UTILITY ===== */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); }
+</style>
+</head>
+<body>
+
+<!-- MASTHEAD -->
+<header class="masthead">
+  <div class="masthead-logo">hack<b>the</b>cart</div>
+  <nav class="masthead-nav">
+    <a href="/">Home</a>
+    <a href="/search">Search</a>
+    <a href="/recipe">Recipes</a>
+    <a href="/calculator">Calculator</a>
+    <a href="/about">About</a>
+  </nav>
+  <div class="masthead-right">
+    <div class="lang-toggle"><span class="on">EN</span><span>ES</span></div>
+    <button class="m-btn m-btn-o">Sign in</button>
+    <button class="m-btn m-btn-f">Get started</button>
+  </div>
+</header>
+
+<!-- EDITION LINE -->
+<div class="edition">
+  <span>Houston Edition · April 10, 2026</span>
+  <div class="edition-trust">
+    <span>Prices never personalized</span>
+    <span>Real shelf prices only</span>
+    <span>Public audit log</span>
+  </div>
+</div>
+
+<!-- ABOVE THE FOLD -->
+<section class="above-fold">
+  <div class="headline">
+    <h1>Stop overpaying<br/>for <em>Houston</em><br/>groceries.</h1>
+    <p class="headline-deck">
+      Compare real shelf prices across 12 stores in one search.
+      No markups. No personalized pricing. Every query is auditable.
+    </p>
+    <div class="kicker-stats">
+      <div class="kicker-stat"><span class="ks-val">12</span><span class="ks-lbl">Houston stores</span></div>
+      <div class="kicker-stat"><span class="ks-val">80K+</span><span class="ks-lbl">Products</span></div>
+      <div class="kicker-stat"><span class="ks-val">$0</span><span class="ks-lbl">Always free</span></div>
+      <div class="kicker-stat"><span class="ks-val">14ms</span><span class="ks-lbl">Search</span></div>
+    </div>
+  </div>
+
+  <div class="search-panel">
+    <input class="sp-input" placeholder="eggs, chicken breast, masa harina..." />
+    <button class="sp-mic" aria-label="Voice search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0014 0"/><line x1="12" y1="17" x2="12" y2="22"/></svg>
+    </button>
+    <div class="sp-divider">or paste a recipe</div>
+    <input class="sp-recipe" placeholder="tiktok.com/chefjulia/bolognese-2026" />
+    <div class="sp-chips">
+      <span class="sp-chip">cheapest eggs</span>
+      <span class="sp-chip">high protein</span>
+      <span class="sp-chip">GLP-1 friendly</span>
+      <span class="sp-chip">halal chicken</span>
+      <span class="sp-chip">huevos</span>
+      <span class="sp-chip">organic milk</span>
+    </div>
+  </div>
+
+  <div class="sub-head"></div>
+</section>
+
+<hr class="rule rule-heavy">
+
+<!-- MARKET REPORT -->
+<section class="market">
+  <div class="market-head">
+    <div>
+      <div class="market-title">Houston Market Report</div>
+      <div class="market-sub">Biggest price moves this week · Updated hourly</div>
+    </div>
+    <a class="market-link" href="/search?sort=trending">All trends →</a>
+  </div>
+
+  <div class="market-grid">
+    <!-- HERO cell -->
+    <div class="mg-cell mg-hero">
+      <div class="mg-cat">Dairy · Eggs</div>
+      <div class="mg-name">Large White Eggs, 12ct, Grade A</div>
+      <div class="mg-price-row">
+        <span class="mg-price">$2.49</span>
+        <span class="mg-delta dn">↓ 16.7%</span>
+      </div>
+      <div class="mg-econ">
+        <span><span class="mg-econ-v">$0.21</span> <span class="mg-econ-l">/egg</span></span>
+        <span><span class="mg-econ-v">$0.042</span> <span class="mg-econ-l">/g protein</span></span>
+        <span><span class="mg-econ-v">72 cal</span> <span class="mg-econ-l">/egg</span></span>
+      </div>
+      <div class="mg-badges">
+        <span class="mg-b mg-b-snap">SNAP</span>
+        <span class="mg-b mg-b-glp1">GLP-1</span>
+      </div>
+      <div class="mg-stores">
+        <div class="mg-st mg-st-best"><div class="mg-st-n">Aldi</div><div class="mg-st-p">$2.49</div></div>
+        <div class="mg-st"><div class="mg-st-n">H-E-B</div><div class="mg-st-p">$2.99</div></div>
+        <div class="mg-st"><div class="mg-st-n">Kroger</div><div class="mg-st-p">$3.12</div></div>
+        <div class="mg-st"><div class="mg-st-n">Walmart</div><div class="mg-st-p">$3.22</div></div>
+      </div>
+      <div class="mg-spark"><div class="mg-spark-line"></div></div>
+      <div class="mg-meta">
+        <span>8 brands · Aldi 1.2mi</span>
+        <span>Updated 14 min ago</span>
+      </div>
+    </div>
+
+    <!-- Satellite cells -->
+    <div class="mg-cell">
+      <div class="mg-cat">Poultry</div>
+      <div class="mg-name">Chicken Breast, boneless, 1lb</div>
+      <div class="mg-price-row"><span class="mg-price">$2.99</span><span class="mg-delta dn">↓ 22%</span></div>
+      <div class="mg-store">H-E-B · 0.8mi</div>
+      <div class="mg-badges"><span class="mg-b mg-b-snap">SNAP</span><span class="mg-b mg-b-sale">SALE</span></div>
+    </div>
+    <div class="mg-cell">
+      <div class="mg-cat">Produce</div>
+      <div class="mg-name">Avocados, Hass, each</div>
+      <div class="mg-price-row"><span class="mg-price">$0.69</span><span class="mg-delta dn">↓ 31%</span></div>
+      <div class="mg-store">Kroger · 2.8mi</div>
+      <div class="mg-badges"><span class="mg-b mg-b-snap">SNAP</span></div>
+    </div>
+    <div class="mg-cell">
+      <div class="mg-cat">Dairy</div>
+      <div class="mg-name">Cottage Cheese, 16oz</div>
+      <div class="mg-price-row"><span class="mg-price">$3.29</span><span class="mg-delta dn">↓ 12%</span></div>
+      <div class="mg-store">Target · 1.5mi</div>
+      <div class="mg-badges"><span class="mg-b mg-b-snap">SNAP</span><span class="mg-b mg-b-glp1">GLP-1</span></div>
+    </div>
+    <div class="mg-cell">
+      <div class="mg-cat">Beverages</div>
+      <div class="mg-name">Coca-Cola, 12-pack</div>
+      <div class="mg-price-row"><span class="mg-price">$5.49</span><span class="mg-delta up">↑ 8.2%</span></div>
+      <div class="mg-store">Walmart · 3.1mi</div>
+      <div class="mg-badges"><span class="mg-b mg-b-notx">Not EBT in TX</span></div>
+    </div>
+    <div class="mg-cell">
+      <div class="mg-cat">Tortillas</div>
+      <div class="mg-name">Flour Tortillas, 20ct</div>
+      <div class="mg-price-row"><span class="mg-price">$2.79</span><span class="mg-delta dn">↓ 9%</span></div>
+      <div class="mg-store">Fiesta · 2.1mi</div>
+      <div class="mg-badges"><span class="mg-b mg-b-snap">SNAP</span></div>
+    </div>
+    <div class="mg-cell">
+      <div class="mg-cat">Produce</div>
+      <div class="mg-name">Cilantro, bunch</div>
+      <div class="mg-price-row"><span class="mg-price">$0.50</span><span class="mg-delta dn">↓ 37%</span></div>
+      <div class="mg-store">H Mart · 4.2mi</div>
+      <div class="mg-badges"><span class="mg-b mg-b-snap">SNAP</span></div>
+    </div>
+    <div class="mg-cell">
+      <div class="mg-cat">Snacks</div>
+      <div class="mg-name">Kind Protein Bar, 12ct</div>
+      <div class="mg-price-row"><span class="mg-price">$14.99</span><span class="mg-delta dn">↓ 18%</span></div>
+      <div class="mg-store">Costco · 5.0mi</div>
+      <div class="mg-badges"><span class="mg-b mg-b-glp1">GLP-1</span></div>
+    </div>
+  </div>
+</section>
+
+<hr class="rule">
+
+<!-- HOW IT WORKS -->
+<section class="how">
+  <div class="how-title">Four steps to cheaper groceries</div>
+  <div class="how-steps">
+    <div class="how-step">
+      <div class="how-n">01</div>
+      <h3>Search anything</h3>
+      <p>Type "eggs" or "huevos" — we search all 12 Houston stores simultaneously in under 40ms.</p>
+    </div>
+    <div class="how-step">
+      <div class="how-n">02</div>
+      <h3>Compare honestly</h3>
+      <p>See the cheapest store, price per unit, price per gram of protein. Every price is the real shelf price.</p>
+    </div>
+    <div class="how-step">
+      <div class="how-n">03</div>
+      <h3>Paste a recipe</h3>
+      <p>TikTok, blog, YouTube — paste the URL. We extract ingredients and find the cheapest basket across stores.</p>
+    </div>
+    <div class="how-step">
+      <div class="how-n">04</div>
+      <h3>Save every week</h3>
+      <p>Houston families overpay $47/month on average. We show you where to save — no coupons, no games.</p>
+    </div>
+  </div>
+</section>
+
+<hr class="rule">
+
+<!-- RECIPE SPREAD -->
+<section class="recipe-spread">
+  <div class="recipe-left">
+    <div class="recipe-kicker">The killer feature</div>
+    <h2>Recipe → <em>cheapest</em> basket</h2>
+    <p>
+      Paste any recipe URL from TikTok, Instagram, YouTube, or a food blog.
+      We extract ingredients, resolve them to real products at 12 Houston stores,
+      and compute the cheapest full basket — including a split-basket option
+      if two stops saves you money.
+    </p>
+    <a class="recipe-cta-btn" href="/recipe">Try it now</a>
+  </div>
+  <div class="recipe-card">
+    <div class="rc-url">tiktok.com/chefjuliacooks/spaghetti-bolognese-recipe-2026</div>
+    <div class="rc-arrow">↓ 9 ingredients extracted in 1.3s</div>
+    <div class="rc-row"><span class="rc-store rc-best">Aldi</span><span class="rc-price rc-best">$14.27</span></div>
+    <div class="rc-row"><span class="rc-store">H-E-B</span><span class="rc-price">$17.85</span></div>
+    <div class="rc-row"><span class="rc-store">Walmart</span><span class="rc-price">$18.42</span></div>
+    <div class="rc-row"><span class="rc-store">Kroger</span><span class="rc-price">$19.14</span></div>
+    <div class="rc-split">Split: Aldi + H-E-B = <strong>$17.41</strong> — saves $0.44</div>
+  </div>
+</section>
+
+<hr class="rule">
+
+<!-- SAVINGS CTA -->
+<section class="savings-cta">
+  <div class="savings-inner">
+    <div>
+      <h3>How much are you overpaying?</h3>
+      <p>Enter your weekly grocery list and we'll show you exactly how much you could save.</p>
+    </div>
+    <button class="savings-btn">Calculate savings →</button>
+  </div>
+</section>
+
+<!-- STORES -->
+<section class="stores-section">
+  <div class="stores-label">12 Houston stores, one search</div>
+  <div class="stores-row">
+    <span class="store-tag">H-E-B</span>
+    <span class="store-tag">Kroger</span>
+    <span class="store-tag">Walmart</span>
+    <span class="store-tag">Target</span>
+    <span class="store-tag">Aldi</span>
+    <span class="store-tag">Sam's Club</span>
+    <span class="store-tag">Costco</span>
+    <span class="store-tag">Whole Foods</span>
+    <span class="store-tag">Sprouts</span>
+    <span class="store-tag">Trader Joe's</span>
+    <span class="store-tag">Fiesta Mart</span>
+    <span class="store-tag">H Mart</span>
+  </div>
+</section>
+
+<!-- HONESTY -->
+<section class="honesty-block">
+  <div class="honesty-mark">"</div>
+  <div class="honesty-text">
+    <strong>We never personalize prices.</strong> Every user sees the exact same results.
+    Every scrape is annotated with <code style="background:var(--green-light);padding:1px 5px;font-family:var(--mono);font-size:12px;">@legal</code> at compile time.
+    <a href="/honesty-audit.json">Verify the public audit log →</a>
+    <span class="honesty-snap">SNAP/EBT: As of April 1, 2026, Texas restricts EBT for candy + sweetened drinks (SB 379). Verify at checkout.</span>
+  </div>
+</section>
+
+<hr class="rule rule-heavy" style="margin:0;">
+
+<!-- FOOTER -->
+<footer class="footer">
+  <div class="footer-inner">
+    <div>
+      <div class="footer-brand">hack<b>the</b>cart</div>
+      <p class="footer-tagline">The honest grocery comparison for Houston. Real shelf prices. No markups. Public audit log.</p>
+    </div>
+    <div><h4>Product</h4><a href="/search">Search</a><a href="/recipe">Recipe → Basket</a><a href="/calculator">Savings Calculator</a><a href="/download">Install PWA</a></div>
+    <div><h4>Company</h4><a href="/about">About</a><a href="/press">Press Kit</a><a href="/blog">Blog</a><a href="https://github.com/hackthecart">GitHub</a></div>
+    <div><h4>Legal</h4><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/honesty-audit.json">Audit Log</a><a href="/data/dump">Open Data</a></div>
+  </div>
+  <div class="footer-bottom">
+    <span>© 2026 HackTheCart · Houston, TX · Built with Tallow</span>
+    <span>Pre-tax prices · Hourly (top 500) · Daily (25K) · Weekly (full catalog)</span>
+  </div>
+</footer>
+
+</body>
+</html>
