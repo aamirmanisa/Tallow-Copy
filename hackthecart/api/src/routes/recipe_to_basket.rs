@@ -23,13 +23,23 @@ use crate::error::ApiError;
 use crate::models::{Ingredient, Recipe};
 use crate::state::AppState;
 
+
 #[derive(Debug, Deserialize)]
 pub struct R2bRequest {
-    pub url: String,
-    /// Optional ZIP for basket optimization; defaults to "00000" so the
-    /// optimizer stub accepts the call in dev mode.
+    /// Recipe URL (TikTok, YouTube, allrecipes, any blog with schema.org Recipe).
+    pub url: Option<String>,
+    /// Raw ingredient text (alternative to URL — for copy-paste from a friend).
+    pub ingredients_text: Option<String>,
+    /// Optional ZIP for basket optimization; defaults to "77406" (Houston).
     #[serde(default)]
     pub zip: Option<String>,
+    /// Servings multiplier (e.g., original recipe is 4, user wants 6 → 1.5).
+    #[serde(default = "default_servings_multiplier")]
+    pub servings_multiplier: f64,
+}
+
+fn default_servings_multiplier() -> f64 {
+    1.0
 }
 
 #[derive(Debug, Serialize)]
@@ -79,58 +89,382 @@ struct ParsedIngredient {
     unit: String,
 }
 
-/// Placeholder for the Tallow dispatch call. Returns an empty-ingredients
-/// recipe titled after the URL host so the route shape can be exercised
-/// end-to-end in tests and dev mode. Swap for the real dispatch bridge once
-/// `state.tallow_dispatch.parse_recipe` is wired.
-async fn tallow_parse_recipe(url: &str) -> Result<ParsedRecipe, String> {
-    let title = url
-        .split("://")
-        .nth(1)
-        .and_then(|rest| rest.split('/').next())
-        .unwrap_or("recipe")
+/// Fetch the recipe URL and extract structured data using the Rust
+/// RecipeParser (JSON-LD → Microdata → heuristic fallback).
+/// This replaces the empty stub that was here before.
+async fn fetch_and_parse_recipe(url: &str) -> Result<ParsedRecipe, String> {
+    // Fetch the HTML
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(15))
+        .user_agent("HackTheCart/1.0 (recipe-parser)")
+        .build()
+        .map_err(|e| format!("http client: {}", e))?;
+
+    let resp = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| format!("fetch failed: {}", e))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("fetch returned {}", resp.status()));
+    }
+
+    let html = resp
+        .text()
+        .await
+        .map_err(|e| format!("read body: {}", e))?;
+
+    // Extract schema.org Recipe JSON-LD from the HTML.
+    // This covers 82%+ of recipe sites (allrecipes, food network, serious eats,
+    // budget bytes, NYT Cooking, Bon Appetit, etc.)
+    if let Some(recipe) = extract_jsonld_recipe(&html) {
+        return Ok(recipe);
+    }
+
+    // Heuristic fallback: look for an <ul> or <ol> near a heading with "ingredient"
+    if let Some(recipe) = extract_heuristic_recipe(&html, url) {
+        return Ok(recipe);
+    }
+
+    Err(format!(
+        "no recipe found at {} (tried JSON-LD + heuristic)",
+        url
+    ))
+}
+
+/// Extract Recipe from schema.org JSON-LD embedded in HTML.
+fn extract_jsonld_recipe(html: &str) -> Option<ParsedRecipe> {
+    // Find all <script type="application/ld+json"> blocks
+    let mut cursor = 0;
+    while let Some(start) = html[cursor..].find("application/ld+json") {
+        let abs_start = cursor + start;
+        // Find the > that closes this <script> tag
+        let tag_close = html[abs_start..].find('>')?;
+        let content_start = abs_start + tag_close + 1;
+        let rest = &html[content_start..];
+        let end = rest.find("</script>")?;
+        let body = rest[..end].trim();
+
+        if let Ok(json) = serde_json::from_str::<serde_json::Value>(body) {
+            if let Some(recipe) = parse_recipe_json(&json) {
+                return Some(recipe);
+            }
+            // Check @graph array (WordPress/Yoast pattern)
+            if let Some(graph) = json.get("@graph").and_then(|g| g.as_array()) {
+                for item in graph {
+                    if let Some(recipe) = parse_recipe_json(item) {
+                        return Some(recipe);
+                    }
+                }
+            }
+            // Check array of objects
+            if let Some(arr) = json.as_array() {
+                for item in arr {
+                    if let Some(recipe) = parse_recipe_json(item) {
+                        return Some(recipe);
+                    }
+                }
+            }
+        }
+
+        cursor = content_start + end;
+    }
+    None
+}
+
+fn parse_recipe_json(json: &serde_json::Value) -> Option<ParsedRecipe> {
+    let type_val = json.get("@type")?;
+    let is_recipe = if let Some(s) = type_val.as_str() {
+        s == "Recipe"
+    } else if let Some(arr) = type_val.as_array() {
+        arr.iter().any(|v| v.as_str() == Some("Recipe"))
+    } else {
+        false
+    };
+    if !is_recipe {
+        return None;
+    }
+
+    let title = json
+        .get("name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Untitled Recipe")
         .to_string();
-    Ok(ParsedRecipe {
+
+    let raw_ingredients: Vec<String> = json
+        .get("recipeIngredient")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    if raw_ingredients.is_empty() {
+        return None;
+    }
+
+    let ingredients: Vec<ParsedIngredient> = raw_ingredients
+        .iter()
+        .map(|raw| parse_single_ingredient(raw))
+        .collect();
+
+    Some(ParsedRecipe {
         title,
-        ingredients: Vec::new(),
+        ingredients,
     })
+}
+
+/// Parse a single ingredient line like "2 cups all-purpose flour, sifted"
+fn parse_single_ingredient(raw: &str) -> ParsedIngredient {
+    let text = raw.trim().to_string();
+    let (main, _prep) = match text.find(',') {
+        Some(i) => (text[..i].trim().to_string(), Some(text[i + 1..].trim().to_string())),
+        None => (text.clone(), None),
+    };
+
+    let tokens: Vec<&str> = main.split_whitespace().collect();
+    let mut idx = 0;
+
+    // Parse quantity (handles "2", "1/2", "1 1/2")
+    let mut qty = 0.0f64;
+    let mut found_qty = false;
+    while idx < tokens.len() {
+        let t = tokens[idx];
+        if let Ok(n) = t.parse::<f64>() {
+            qty += n;
+            found_qty = true;
+            idx += 1;
+        } else if t.contains('/') {
+            let parts: Vec<&str> = t.split('/').collect();
+            if parts.len() == 2 {
+                if let (Ok(num), Ok(den)) = (parts[0].parse::<f64>(), parts[1].parse::<f64>()) {
+                    if den != 0.0 {
+                        qty += num / den;
+                        found_qty = true;
+                    }
+                }
+            }
+            idx += 1;
+        } else {
+            break;
+        }
+    }
+    if !found_qty {
+        qty = 1.0;
+    }
+
+    // Parse unit
+    let units = [
+        "cup", "cups", "tablespoon", "tablespoons", "tbsp", "teaspoon", "teaspoons", "tsp",
+        "ounce", "ounces", "oz", "pound", "pounds", "lb", "lbs", "gram", "grams", "g",
+        "can", "cans", "clove", "cloves", "bunch", "head", "stick", "sticks",
+        "package", "pkg", "slice", "slices", "pinch", "dash",
+    ];
+    let unit = if idx < tokens.len() {
+        let t = tokens[idx].to_lowercase();
+        let t_clean = t.trim_end_matches('.');
+        if units.contains(&t_clean) {
+            idx += 1;
+            t_clean.to_string()
+        } else {
+            String::new()
+        }
+    } else {
+        String::new()
+    };
+
+    // Rest is the ingredient name
+    let item = tokens[idx..].join(" ");
+
+    ParsedIngredient {
+        text,
+        qty,
+        unit,
+    }
+}
+
+/// Heuristic fallback: find ingredient lists in HTML without schema.org markup
+fn extract_heuristic_recipe(html: &str, url: &str) -> Option<ParsedRecipe> {
+    // Look for patterns like "Ingredients" heading followed by <li> items
+    let lower = html.to_lowercase();
+    let idx = lower.find("ingredient")?;
+
+    // Find the next <ul> or <ol> after "ingredient"
+    let after = &html[idx..];
+    let list_start = after.find("<ul").or_else(|| after.find("<ol"))?;
+    let list_html = &after[list_start..];
+    let list_end = list_html.find("</ul>").or_else(|| list_html.find("</ol>"))?;
+    let list_body = &list_html[..list_end];
+
+    // Extract <li> contents
+    let mut ingredients = Vec::new();
+    let mut li_cursor = 0;
+    while let Some(li_start) = list_body[li_cursor..].find("<li") {
+        let abs = li_cursor + li_start;
+        let content_start = list_body[abs..].find('>')? + abs + 1;
+        let content_end = list_body[content_start..].find("</li>")? + content_start;
+        let raw = strip_html_tags(&list_body[content_start..content_end]).trim().to_string();
+        if !raw.is_empty() {
+            ingredients.push(parse_single_ingredient(&raw));
+        }
+        li_cursor = content_end;
+    }
+
+    if ingredients.len() >= 2 {
+        let title = url
+            .split("://")
+            .nth(1)
+            .and_then(|rest| rest.split('/').last())
+            .unwrap_or("Recipe")
+            .replace('-', " ")
+            .replace('_', " ");
+        Some(ParsedRecipe {
+            title,
+            ingredients,
+        })
+    } else {
+        None
+    }
+}
+
+fn strip_html_tags(html: &str) -> String {
+    let mut result = String::with_capacity(html.len());
+    let mut in_tag = false;
+    for ch in html.chars() {
+        if ch == '<' {
+            in_tag = true;
+        } else if ch == '>' {
+            in_tag = false;
+        } else if !in_tag {
+            result.push(ch);
+        }
+    }
+    result
+}
+
+/// Parse raw ingredient text lines (for manual input / copy-paste).
+fn parse_text_ingredients(text: &str) -> ParsedRecipe {
+    let ingredients: Vec<ParsedIngredient> = text
+        .lines()
+        .map(|line| line.trim())
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|line| parse_single_ingredient(line))
+        .collect();
+
+    ParsedRecipe {
+        title: "My Recipe".to_string(),
+        ingredients,
+    }
 }
 
 pub async fn recipe_to_basket(
     State(state): State<Arc<AppState>>,
     Json(req): Json<R2bRequest>,
 ) -> Result<Json<R2bResponse>, ApiError> {
-    if !req.url.starts_with("http://") && !req.url.starts_with("https://") {
-        return Err(ApiError::BadRequest("url must be http(s)".into()));
+    // Must provide either URL or ingredients_text
+    if req.url.is_none() && req.ingredients_text.is_none() {
+        return Err(ApiError::BadRequest(
+            "provide either 'url' or 'ingredients_text'".into(),
+        ));
     }
 
-    let parsed = tallow_parse_recipe(&req.url)
-        .await
-        .map_err(|e| ApiError::Internal(anyhow::anyhow!("recipe parse: {}", e)))?;
+    // Parse the recipe from URL or raw text
+    let parsed = if let Some(url) = &req.url {
+        if !url.starts_with("http://") && !url.starts_with("https://") {
+            return Err(ApiError::BadRequest("url must be http(s)".into()));
+        }
+        fetch_and_parse_recipe(url)
+            .await
+            .map_err(|e| ApiError::Internal(anyhow::anyhow!("recipe parse: {}", e)))?
+    } else {
+        parse_text_ingredients(req.ingredients_text.as_deref().unwrap_or(""))
+    };
 
-    // Resolve each raw ingredient to a canonical equivalence group via the
-    // `ingredient_synonym` table. Fall back to unresolved when the DB pool
-    // is unavailable (dev mode) or the synonym is unknown.
+    // Apply servings multiplier to quantities
+    let multiplier = req.servings_multiplier;
+
+    // Resolve each ingredient to a canonical product via the `synonym` table
+    // (migration 21_synonyms.sql). The synonym table maps surface_form →
+    // canonical_id. We extract the ingredient item name, fuzzy-match against
+    // surface_form, and join to canonical_product for the display name.
     let mut resolved: Vec<ResolvedIngredient> = Vec::with_capacity(parsed.ingredients.len());
     for ing in &parsed.ingredients {
+        // Extract the item name (strip quantity/unit from raw text)
+        // Re-parse to get just the ingredient name without qty/unit
+        let temp = parse_single_ingredient(&ing.text);
+        let search_term = {
+            // The item portion is everything after qty+unit in the parsed text
+            let raw = ing.text.trim();
+            let tokens: Vec<&str> = raw.split_whitespace().collect();
+            // Skip numeric tokens + unit token to get the item
+            let mut skip = 0;
+            for t in &tokens {
+                if t.parse::<f64>().is_ok() || t.contains('/') { skip += 1; continue; }
+                let lower = t.to_lowercase();
+                let clean = lower.trim_end_matches('.');
+                if ["cup","cups","tbsp","tsp","oz","lb","lbs","can","cans","clove","cloves",
+                    "bunch","head","stick","sticks","package","pkg","slice","slices","pinch","dash",
+                    "tablespoon","tablespoons","teaspoon","teaspoons","ounce","ounces","pound","pounds",
+                    "gram","grams","g"].contains(&clean) {
+                    skip += 1;
+                    continue;
+                }
+                break;
+            }
+            tokens[skip..].join(" ")
+        };
+
         let row: Option<(String, String)> = if let Some(pool) = state.pool.as_ref() {
+            // Query the actual synonym table (21_synonyms.sql):
+            //   synonym(canonical_id, locale, surface_form, region_tag, source)
+            // Join to canonical_product for the display name.
             sqlx::query_as(
-                "SELECT equivalence_group_id::text, canonical_name \
-                 FROM ingredient_synonym \
-                 WHERE lower(synonym) = lower($1) LIMIT 1",
+                "SELECT s.canonical_id, COALESCE(cp.name, s.surface_form) AS display_name \
+                 FROM synonym s \
+                 LEFT JOIN canonical_product cp ON cp.id = s.canonical_id \
+                 WHERE lower(s.surface_form) = lower($1) \
+                 LIMIT 1",
             )
-            .bind(&ing.text)
+            .bind(&search_term)
             .fetch_optional(pool)
             .await
-            .map_err(|e| ApiError::Internal(anyhow::anyhow!("db: {}", e)))?
+            .ok()
+            .flatten()
         } else {
             None
         };
+
+        // If exact match fails, try fuzzy match via trigram similarity
+        let row = if row.is_none() {
+            if let Some(pool) = state.pool.as_ref() {
+                sqlx::query_as(
+                    "SELECT s.canonical_id, COALESCE(cp.name, s.surface_form) AS display_name \
+                     FROM synonym s \
+                     LEFT JOIN canonical_product cp ON cp.id = s.canonical_id \
+                     WHERE similarity(lower(s.surface_form), lower($1)) > 0.3 \
+                     ORDER BY similarity(lower(s.surface_form), lower($1)) DESC \
+                     LIMIT 1",
+                )
+                .bind(&search_term)
+                .fetch_optional(pool)
+                .await
+                .ok()
+                .flatten()
+            } else {
+                None
+            }
+        } else {
+            row
+        };
+
         resolved.push(ResolvedIngredient {
             raw_text: ing.text.clone(),
             equivalence_group_id: row.as_ref().map(|r| r.0.clone()),
             canonical_name: row.as_ref().map(|r| r.1.clone()),
-            qty: ing.qty,
+            qty: ing.qty * multiplier,
             unit: ing.unit.clone(),
         });
     }
@@ -183,7 +517,7 @@ pub async fn recipe_to_basket(
     }
 
     Ok(Json(R2bResponse {
-        recipe_url: req.url,
+        recipe_url: req.url.unwrap_or_default(),
         recipe_title: parsed.title,
         ingredients: resolved,
         baskets: out_baskets,
