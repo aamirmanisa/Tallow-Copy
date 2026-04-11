@@ -105,7 +105,7 @@ struct ParsedIngredient {
 async fn fetch_and_parse_recipe(url: &str) -> Result<ParsedRecipe, String> {
     let client = reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(15))
-        .user_agent("HackTheCart/1.0 (recipe-parser)")
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
         .redirect(reqwest::redirect::Policy::limited(5))
         .build()
         .map_err(|e| format!("http client: {}", e))?;
@@ -684,7 +684,7 @@ pub async fn recipe_to_basket(
     // from the resolved ingredients. This goes through the `BasketOptimizer`
     // trait on `AppState` which is backed by `src/browser/basket_optimizer.rs`
     // in production wiring.
-    let zip = req.zip.clone().unwrap_or_else(|| "00000".to_string());
+    let zip = req.zip.clone().unwrap_or_else(|| "77406".to_string());
     let recipe = Recipe {
         name: parsed.title.clone(),
         ingredients: resolved
@@ -699,7 +699,7 @@ pub async fn recipe_to_basket(
     };
 
     let out_baskets: Vec<Basket>;
-    let cheapest_total_cents: i64;
+    let mut cheapest_total_cents: i64;
     if recipe.ingredients.is_empty() {
         out_baskets = Vec::new();
         cheapest_total_cents = 0;
@@ -755,13 +755,19 @@ pub async fn recipe_to_basket(
             prettify_store_id(&optimized.store_id)
         };
 
-        out_baskets = vec![Basket {
-            store_id: optimized.store_id.clone(),
-            store_name,
-            total_cents: optimized.total_cents,
-            line_items,
-            items_available,
-        }];
+        // If optimizer found no matches, return empty basket with helpful message
+        if optimized.store_id == "none" || optimized.total_cents == 0 {
+            out_baskets = Vec::new();
+            cheapest_total_cents = 0;
+        } else {
+            out_baskets = vec![Basket {
+                store_id: optimized.store_id.clone(),
+                store_name,
+                total_cents: optimized.total_cents,
+                line_items,
+                items_available,
+            }];
+        }
     }
 
     let recipe_url = if let Some(raw) = &req.url {

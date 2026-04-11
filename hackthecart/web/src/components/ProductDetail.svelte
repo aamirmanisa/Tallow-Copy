@@ -33,18 +33,40 @@
       if (!product) {
         error = 'Product not found';
       } else {
-        // Fetch nutrition + ingredients for product ID
+        // Fetch nutrition + ingredients — try multiple ID strategies
         const pid = product.equivalence_group_id;
-        // Try numeric IDs
+        const upc = pid.replace(/^kr-/, ''); // kr-0001111040101 → 0001111040101
         const numId = pid.replace(/\D/g, '').substring(0, 6) || '1';
 
-        const [nutrRes, ingrRes] = await Promise.all([
-          fetch(`/api/v1/products/${numId}/nutrition`).catch(() => null),
-          fetch(`/api/v1/products/${numId}/ingredients`).catch(() => null),
-        ]);
+        // Strategy 1: Try UPC-based product lookup
+        let productId = numId;
+        try {
+          const prodRes = await fetch(`/api/v1/products/search?q=${encodeURIComponent(product.name)}&limit=1`);
+          if (prodRes.ok) {
+            const prodData = await prodRes.json();
+            if (prodData.length > 0) productId = prodData[0].id;
+          }
+        } catch(e) {}
 
-        if (nutrRes?.ok) nutrition = await nutrRes.json();
-        if (ingrRes?.ok) ingredients = await ingrRes.json();
+        // Strategy 2: Try multiple IDs for nutrition
+        const tryIds = [productId, numId, upc.substring(0, 6)].filter(Boolean);
+        for (const tryId of tryIds) {
+          if (nutrition) break;
+          const [nutrRes, ingrRes] = await Promise.all([
+            fetch(`/api/v1/products/${tryId}/nutrition`).catch(() => null),
+            fetch(`/api/v1/products/${tryId}/ingredients`).catch(() => null),
+          ]);
+          if (nutrRes?.ok) {
+            const n = await nutrRes.json();
+            if (n?.macros?.calories > 0) nutrition = n;
+          }
+          if (ingrRes?.ok) {
+            const ing = await ingrRes.json();
+            if (ing?.ingredients_text && ing.ingredients_text.length > 5 && ing.ingredients_text !== 'See product label.') {
+              ingredients = ing;
+            }
+          }
+        }
       }
     } catch (e: any) {
       error = e.message || 'Failed to load product';

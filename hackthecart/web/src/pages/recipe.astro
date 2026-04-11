@@ -86,6 +86,9 @@ import Layout from '../layouts/Layout.astro';
           html += '<span class="rp-ing-price">' + priceStr + '</span></div>';
         });
         html += '</div>';
+        if (baskets.length === 0) {
+          html += '<div class="rp-no-basket">We couldn\'t match these ingredients to products in our database yet. Try typing ingredients manually with specific brands.</div>';
+        }
         baskets.forEach(function(b, i) {
           html += '<div class="rp-basket' + (i === 0 ? ' rp-basket-best' : '') + '">';
           html += '<div><div class="rp-store">' + b.store_name + '</div>';

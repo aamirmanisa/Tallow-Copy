@@ -68,7 +68,7 @@ pub async fn list_stores(
                     Some(StoreSummary {
                         store_id: store_id.clone(),
                         name: meta.1.to_string(),
-                        logo_url: None,
+                        logo_url: store_logo(store_id),
                         location_count: meta.2,
                         product_count: *product_count,
                         avg_basket_cents: None,
@@ -109,11 +109,25 @@ fn static_store_list() -> Vec<StoreSummary> {
     STORE_METADATA.iter().map(|m| store_stub(m.0, m.1, m.2, m.3, m.4.iter().map(|s| *s).collect())).collect()
 }
 
+fn store_logo(id: &str) -> Option<String> {
+    match id {
+        "heb" => Some("https://upload.wikimedia.org/wikipedia/commons/thumb/6/6a/H-E-B_logo.svg/200px-H-E-B_logo.svg.png".into()),
+        "kroger" => Some("https://upload.wikimedia.org/wikipedia/commons/thumb/6/69/Kroger_logo_%281961-2019%29.svg/200px-Kroger_logo_%281961-2019%29.svg.png".into()),
+        "walmart" => Some("https://upload.wikimedia.org/wikipedia/commons/thumb/c/ca/Walmart_logo.svg/200px-Walmart_logo.svg.png".into()),
+        "target" => Some("https://upload.wikimedia.org/wikipedia/commons/thumb/9/9a/Target_logo.svg/200px-Target_logo.svg.png".into()),
+        "aldi" => Some("https://upload.wikimedia.org/wikipedia/commons/thumb/2/2f/ALDI_2024.svg/200px-ALDI_2024.svg.png".into()),
+        "costco" => Some("https://upload.wikimedia.org/wikipedia/commons/thumb/5/59/Costco_Wholesale_logo_2010-10-26.svg/200px-Costco_Wholesale_logo_2010-10-26.svg.png".into()),
+        "wholefoods" => Some("https://upload.wikimedia.org/wikipedia/commons/thumb/a/a2/Whole_Foods_Market_201x_logo.svg/200px-Whole_Foods_Market_201x_logo.svg.png".into()),
+        "traderjoes" => Some("https://upload.wikimedia.org/wikipedia/en/thumb/c/c7/Trader_Joe%27s_logo.svg/200px-Trader_Joe%27s_logo.svg.png".into()),
+        _ => None,
+    }
+}
+
 fn store_stub(id: &str, name: &str, locs: i64, snap: bool, delivery: Vec<&str>) -> StoreSummary {
     StoreSummary {
         store_id: id.to_string(),
         name: name.to_string(),
-        logo_url: None,
+        logo_url: store_logo(id),
         location_count: locs,
         product_count: 0,
         avg_basket_cents: None,

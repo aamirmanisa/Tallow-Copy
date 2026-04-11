@@ -543,7 +543,7 @@ pub mod stubs {
             // Try to find stores by ZIP match first, then by geo distance if
             // lat/lng are available.
             let rows: Vec<(String, String, String, f64)> = sqlx::query_as(
-                "SELECT id::text, name, zip, 0.0 AS distance_miles \
+                "SELECT id::text, name, zip, 0.0::float8 AS distance_miles \
                  FROM stores \
                  WHERE zip = $1 OR city ILIKE '%houston%' \
                  ORDER BY name \
@@ -556,7 +556,7 @@ pub mod stubs {
             if rows.is_empty() {
                 // Fallback: return all stores within radius (simplified)
                 let all: Vec<(String, String, String, f64)> = sqlx::query_as(
-                    "SELECT id::text, name, zip, 0.0 AS distance_miles \
+                    "SELECT id::text, name, zip, 0.0::float8 AS distance_miles \
                      FROM stores ORDER BY name LIMIT 50",
                 )
                 .fetch_all(&self.pool)

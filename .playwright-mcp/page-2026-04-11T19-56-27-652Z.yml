@@ -1,0 +1,188 @@
+- generic [active] [ref=e1]:
+  - banner [ref=e2]:
+    - link "hackthecart" [ref=e3] [cursor=pointer]:
+      - /url: /
+    - navigation [ref=e4]:
+      - link "Home" [ref=e5] [cursor=pointer]:
+        - /url: /
+      - link "Search" [ref=e6] [cursor=pointer]:
+        - /url: /search
+      - link "Recipes" [ref=e7] [cursor=pointer]:
+        - /url: /recipe
+      - link "Stores" [ref=e8] [cursor=pointer]:
+        - /url: /stores
+      - link "About" [ref=e9] [cursor=pointer]:
+        - /url: /about
+    - generic [ref=e10]:
+      - generic [ref=e11]:
+        - generic [ref=e12] [cursor=pointer]: EN
+        - generic [ref=e13] [cursor=pointer]: ES
+      - button "Sign in" [ref=e14] [cursor=pointer]
+      - button "Get started" [ref=e15] [cursor=pointer]
+  - generic [ref=e16]:
+    - generic [ref=e17]: Houston Edition · April 11, 2026
+    - generic [ref=e18]:
+      - generic [ref=e19]: Prices never personalized
+      - generic [ref=e20]: Real shelf prices only
+      - generic [ref=e21]: Public audit log
+  - main [ref=e22]:
+    - generic [ref=e23]:
+      - heading "Houston Grocery Stores" [level=1] [ref=e24]
+      - paragraph [ref=e25]: Browse products and prices at each store individually. Every price is the real shelf price.
+    - generic [ref=e26]:
+      - link "H-E-B 90 Houston locations SNAP Favor Shipt Browse products →" [ref=e27] [cursor=pointer]:
+        - /url: /store/heb
+        - generic [ref=e28]: H-E-B
+        - generic [ref=e30]: 90 Houston locations
+        - generic [ref=e31]:
+          - generic [ref=e32]: SNAP
+          - generic [ref=e33]: Favor
+          - generic [ref=e34]: Shipt
+        - generic [ref=e35]: Browse products →
+      - link "Kroger 100 Houston locations SNAP Instacart Shipt Browse products →" [ref=e36] [cursor=pointer]:
+        - /url: /store/kroger
+        - generic [ref=e37]: Kroger
+        - generic [ref=e39]: 100 Houston locations
+        - generic [ref=e40]:
+          - generic [ref=e41]: SNAP
+          - generic [ref=e42]: Instacart
+          - generic [ref=e43]: Shipt
+        - generic [ref=e44]: Browse products →
+      - link "Walmart 80 Houston locations SNAP Walmart+ Browse products →" [ref=e45] [cursor=pointer]:
+        - /url: /store/walmart
+        - generic [ref=e46]: Walmart
+        - generic [ref=e48]: 80 Houston locations
+        - generic [ref=e49]:
+          - generic [ref=e50]: SNAP
+          - generic [ref=e51]: Walmart+
+        - generic [ref=e52]: Browse products →
+      - link "Target 30 Houston locations SNAP Shipt Browse products →" [ref=e53] [cursor=pointer]:
+        - /url: /store/target
+        - generic [ref=e54]: Target
+        - generic [ref=e56]: 30 Houston locations
+        - generic [ref=e57]:
+          - generic [ref=e58]: SNAP
+          - generic [ref=e59]: Shipt
+        - generic [ref=e60]: Browse products →
+      - link "Aldi 30 Houston locations SNAP Instacart Browse products →" [ref=e61] [cursor=pointer]:
+        - /url: /store/aldi
+        - generic [ref=e62]: Aldi
+        - generic [ref=e64]: 30 Houston locations
+        - generic [ref=e65]:
+          - generic [ref=e66]: SNAP
+          - generic [ref=e67]: Instacart
+        - generic [ref=e68]: Browse products →
+      - link "Sam's Club 10 Houston locations SNAP Instacart Browse products →" [ref=e69] [cursor=pointer]:
+        - /url: /store/sams
+        - generic [ref=e70]: Sam's Club
+        - generic [ref=e72]: 10 Houston locations
+        - generic [ref=e73]:
+          - generic [ref=e74]: SNAP
+          - generic [ref=e75]: Instacart
+        - generic [ref=e76]: Browse products →
+      - link "Costco 10 Houston locations SNAP Instacart Browse products →" [ref=e77] [cursor=pointer]:
+        - /url: /store/costco
+        - generic [ref=e78]: Costco
+        - generic [ref=e80]: 10 Houston locations
+        - generic [ref=e81]:
+          - generic [ref=e82]: SNAP
+          - generic [ref=e83]: Instacart
+        - generic [ref=e84]: Browse products →
+      - link "Whole Foods 10 Houston locations SNAP Amazon Fresh Browse products →" [ref=e85] [cursor=pointer]:
+        - /url: /store/wholefoods
+        - generic [ref=e86]: Whole Foods
+        - generic [ref=e88]: 10 Houston locations
+        - generic [ref=e89]:
+          - generic [ref=e90]: SNAP
+          - generic [ref=e91]: Amazon Fresh
+        - generic [ref=e92]: Browse products →
+      - link "Sprouts 10 Houston locations SNAP Instacart Browse products →" [ref=e93] [cursor=pointer]:
+        - /url: /store/sprouts
+        - generic [ref=e94]: Sprouts
+        - generic [ref=e96]: 10 Houston locations
+        - generic [ref=e97]:
+          - generic [ref=e98]: SNAP
+          - generic [ref=e99]: Instacart
+        - generic [ref=e100]: Browse products →
+      - link "Trader Joe's 5 Houston locations Browse products →" [ref=e101] [cursor=pointer]:
+        - /url: /store/traderjoes
+        - generic [ref=e102]: Trader Joe's
+        - generic [ref=e104]: 5 Houston locations
+        - generic [ref=e105]: Browse products →
+      - link "Fiesta Mart 40 Houston locations SNAP Instacart Browse products →" [ref=e106] [cursor=pointer]:
+        - /url: /store/fiesta
+        - generic [ref=e107]: Fiesta Mart
+        - generic [ref=e109]: 40 Houston locations
+        - generic [ref=e110]:
+          - generic [ref=e111]: SNAP
+          - generic [ref=e112]: Instacart
+        - generic [ref=e113]: Browse products →
+      - link "H Mart 3 Houston locations Browse products →" [ref=e114] [cursor=pointer]:
+        - /url: /store/hmart
+        - generic [ref=e115]: H Mart
+        - generic [ref=e117]: 3 Houston locations
+        - generic [ref=e118]: Browse products →
+  - generic [ref=e119]:
+    - generic [ref=e120]: 12 Houston stores, one search
+    - generic [ref=e121]:
+      - generic [ref=e122]: H-E-B
+      - generic [ref=e123]: Kroger
+      - generic [ref=e124]: Walmart
+      - generic [ref=e125]: Target
+      - generic [ref=e126]: Aldi
+      - generic [ref=e127]: Sam's Club
+      - generic [ref=e128]: Costco
+      - generic [ref=e129]: Whole Foods
+      - generic [ref=e130]: Sprouts
+      - generic [ref=e131]: Trader Joe's
+      - generic [ref=e132]: Fiesta Mart
+      - generic [ref=e133]: H Mart
+  - contentinfo [ref=e134]:
+    - generic [ref=e135]:
+      - generic [ref=e136]:
+        - generic [ref=e137]: hackthecart
+        - paragraph [ref=e138]: The honest grocery comparison for Houston. Real shelf prices. No markups. Public audit log.
+      - generic [ref=e139]:
+        - heading "Product" [level=4] [ref=e140]
+        - link "Search" [ref=e141] [cursor=pointer]:
+          - /url: /search
+        - link "Recipe → Basket" [ref=e142] [cursor=pointer]:
+          - /url: /recipe
+        - link "Savings Calculator" [ref=e143] [cursor=pointer]:
+          - /url: /calculator
+        - link "Install PWA" [ref=e144] [cursor=pointer]:
+          - /url: /download
+      - generic [ref=e145]:
+        - heading "Company" [level=4] [ref=e146]
+        - link "About" [ref=e147] [cursor=pointer]:
+          - /url: /about
+        - link "Press Kit" [ref=e148] [cursor=pointer]:
+          - /url: /press
+        - link "Blog" [ref=e149] [cursor=pointer]:
+          - /url: /blog
+        - link "GitHub" [ref=e150] [cursor=pointer]:
+          - /url: https://github.com/hackthecart
+      - generic [ref=e151]:
+        - heading "Legal" [level=4] [ref=e152]
+        - link "Privacy" [ref=e153] [cursor=pointer]:
+          - /url: /privacy
+        - link "Terms" [ref=e154] [cursor=pointer]:
+          - /url: /terms
+        - link "Audit Log" [ref=e155] [cursor=pointer]:
+          - /url: /honesty-audit.json
+        - link "Open Data" [ref=e156] [cursor=pointer]:
+          - /url: /data/dump
+    - generic [ref=e157]:
+      - generic [ref=e158]: © 2026 HackTheCart · Houston, TX · Built with Tallow
+      - generic [ref=e159]: Pre-tax prices · Hourly (top 500) · Daily (25K) · Weekly (full catalog)
+  - button "77494" [ref=e161] [cursor=pointer]:
+    - img [ref=e162]
+    - text: "77494"
+  - generic [ref=e165]:
+    - strong [ref=e166]: We never personalize prices.
+    - text: Every user sees the exact same results. Every scrape is annotated with
+    - code [ref=e167]: "@legal"
+    - text: at compile time.
+    - link "Verify the public audit log →" [ref=e168] [cursor=pointer]:
+      - /url: /honesty-audit.json
+    - text: "· SNAP/EBT: As of April 1, 2026, Texas restricts EBT for candy + sweetened drinks (SB 379). Verify at checkout."
