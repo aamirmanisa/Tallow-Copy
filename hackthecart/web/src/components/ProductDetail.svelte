@@ -17,18 +17,37 @@
     slug = parts[parts.length - 1] || '';
 
     try {
-      // Fetch product from search
-      const res = await fetch(`/api/v1/search?q=${encodeURIComponent(slug.replace(/-/g, ' '))}&limit=50`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      const groups = data.groups || [];
+      // Strategy 1: Search by equivalence_group_id filter
+      let res = await fetch(`/api/v1/search?q=*&limit=200&filter=equivalence_group_id="${slug}"`);
+      if (res.ok) {
+        const data = await res.json();
+        product = (data.groups || []).find((g: any) => g.equivalence_group_id === slug) || null;
+      }
 
-      product = groups.find((g: any) => g.equivalence_group_id === slug)
-        || groups.find((g: any) => {
-          const s = g.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
-          return s.includes(slug) || slug.includes(s.substring(0, 20));
-        })
-        || groups[0] || null;
+      // Strategy 2: Search by name derived from slug
+      if (!product) {
+        let searchQuery = slug.replace(/-/g, ' ');
+        if (slug.startsWith('kr-')) searchQuery = slug.replace('kr-', '').replace(/^0+/, '');
+        res = await fetch(`/api/v1/search?q=${encodeURIComponent(searchQuery)}&limit=50`);
+        if (res.ok) {
+          const data = await res.json();
+          const groups = data.groups || [];
+          product = groups.find((g: any) => g.equivalence_group_id === slug)
+            || groups.find((g: any) => {
+              const s = g.name.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+              return s.includes(slug.substring(0, 15)) || slug.includes(s.substring(0, 15));
+            }) || null;
+        }
+      }
+
+      // Strategy 3: Wildcard search (last resort)
+      if (!product) {
+        res = await fetch(`/api/v1/search?q=*&limit=200`);
+        if (res.ok) {
+          const data = await res.json();
+          product = (data.groups || []).find((g: any) => g.equivalence_group_id === slug) || null;
+        }
+      }
 
       if (!product) {
         error = 'Product not found';

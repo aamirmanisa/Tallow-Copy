@@ -3,14 +3,30 @@ import Layout from "../../layouts/Layout.astro";
 import ProductDetail from "../../components/ProductDetail.svelte";
 
 export async function getStaticPaths() {
-  // Generate pages for known product IDs + legacy slugs
-  const ids = Array.from({ length: 20 }, (_, i) => String(i + 1));
+  // Generate product pages dynamically from the API
+  const API = import.meta.env.PUBLIC_API_BASE || 'http://localhost:8080';
+  let productIds: string[] = [];
+
+  try {
+    const res = await fetch(`${API}/api/v1/search?q=*&limit=200`);
+    if (res.ok) {
+      const data = await res.json();
+      productIds = (data.groups || []).map((g: any) => g.equivalence_group_id);
+    }
+  } catch(e) {
+    // Fallback if API unavailable during build
+  }
+
+  // Always include numeric IDs 1-100 + legacy slugs
+  const ids = Array.from({ length: 100 }, (_, i) => String(i + 1));
   const slugs = [
     "organic-eggs-dozen", "whole-milk-gallon", "raspberries-6oz",
     "chicken-breast", "avocado-hass", "sourdough-loaf",
     "bananas-organic", "greek-yogurt-32oz",
   ];
-  return [...ids, ...slugs].map((s) => ({ params: { slug: s } }));
+
+  const all = new Set([...ids, ...slugs, ...productIds]);
+  return Array.from(all).map((s) => ({ params: { slug: s } }));
 }
 
 const { slug } = Astro.params;

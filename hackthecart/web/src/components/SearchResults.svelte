@@ -339,26 +339,28 @@
         <p class="found">{found.toLocaleString()} products</p>
         <div class="grid">
           {#each hits as h (h.document.id)}
-            <article class="card">
-              {#if h.document.image_url}
-                <img src={thumbnail(h.document.image_url, 240)} alt={h.document.name} loading="lazy" />
-              {:else}
-                <div class="no-img"></div>
-              {/if}
-              <h4>{h.document.name}</h4>
-              <p class="brand">{h.document.brand} · {h.document.size}</p>
-              <p class="price">
-                {formatPrice(h.document.current_min_price_cents)}
-                {#if h.document.current_max_price_cents > h.document.current_min_price_cents}
-                  – {formatPrice(h.document.current_max_price_cents)}
+            <a href="/product/{h.document.id}" class="card-link">
+              <article class="card">
+                {#if h.document.image_url}
+                  <img src={thumbnail(h.document.image_url, 240)} alt={h.document.name} loading="lazy" />
+                {:else}
+                  <div class="no-img"></div>
                 {/if}
-              </p>
-              <p class="meta">
-                {h.document.store_count} stores
-                {#if h.document.is_on_sale}<span class="badge sale">SALE</span>{/if}
-                {#if h.document.snap_eligible}<span class="badge snap">SNAP</span>{/if}
-              </p>
-            </article>
+                <h4>{h.document.name}</h4>
+                <p class="brand">{h.document.brand} · {h.document.size}</p>
+                <p class="price">
+                  {formatPrice(h.document.current_min_price_cents)}
+                  {#if h.document.current_max_price_cents > h.document.current_min_price_cents}
+                    – {formatPrice(h.document.current_max_price_cents)}
+                  {/if}
+                </p>
+                <p class="meta">
+                  {h.document.store_count} stores
+                  {#if h.document.is_on_sale}<span class="badge sale">SALE</span>{/if}
+                  {#if h.document.snap_eligible}<span class="badge snap">SNAP</span>{/if}
+                </p>
+              </article>
+            </a>
           {/each}
         </div>
         {#if loadingMore}
@@ -385,7 +387,9 @@
   .price-range { display: flex; align-items: center; gap: 0.25rem; }
   .price-range input { width: 70px; padding: 0.25rem; font-family: var(--sans); color: var(--ink); background: var(--paper); border: 1px solid var(--ink-08); border-radius: 4px; }
   .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 1rem; }
-  .card { border: 1px solid var(--ink-08); border-radius: 8px; padding: 0.75rem; background: #fff; transition: border-color 0.15s ease; }
+  .card-link { text-decoration: none; color: inherit; display: block; }
+  .card-link:hover .card { border-color: var(--teal); box-shadow: 0 2px 8px rgba(13,115,119,0.1); }
+  .card { border: 1px solid var(--ink-08); border-radius: 8px; padding: 0.75rem; background: #fff; transition: border-color 0.15s ease, box-shadow 0.15s ease; cursor: pointer; }
   .card:hover { border-color: var(--teal); }
   .card img, .no-img { width: 100%; aspect-ratio: 1; object-fit: contain; background: var(--ink-04); border-radius: 4px; }
   .card h4 { margin: 0.5rem 0 0.25rem; font-size: 0.95rem; font-family: var(--serif); color: var(--ink); }
