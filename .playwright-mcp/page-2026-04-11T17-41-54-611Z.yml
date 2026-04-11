@@ -1,0 +1,184 @@
+- generic [ref=e4]:
+  - banner [ref=e5]:
+    - link "Skip to content" [ref=e6] [cursor=pointer]:
+      - /url: "#main-content"
+    - navigation "main" [ref=e9]:
+      - generic [ref=e10]:
+        - link "Kroger Developers" [ref=e11] [cursor=pointer]:
+          - /url: /
+          - img "Kroger Developers" [ref=e12]
+        - list [ref=e13]:
+          - listitem [ref=e14]:
+            - button "Developer Catalog" [ref=e15]:
+              - text: Developer Catalog
+              - img [ref=e16]
+          - listitem [ref=e18]:
+            - link "Documentation" [ref=e19] [cursor=pointer]:
+              - /url: /documentation
+          - listitem [ref=e20]:
+            - link "Support" [ref=e21] [cursor=pointer]:
+              - /url: /support
+      - link "Sign In" [ref=e23] [cursor=pointer]:
+        - /url: /sign-in/
+        - text: Sign In
+        - img [ref=e24]
+  - main [ref=e26]:
+    - generic [ref=e28]:
+      - generic [ref=e31]:
+        - heading "APIs for Everyone" [level=1] [ref=e32]
+        - paragraph [ref=e33]:
+          - text: Get started using our free
+          - text: Public APIs in just one click.
+        - link "Create an Account" [ref=e34] [cursor=pointer]:
+          - /url: /create-account
+          - text: Create an Account
+          - img [ref=e35]
+      - generic [ref=e37]:
+        - generic [ref=e38]:
+          - generic [ref=e39]:
+            - heading "1. Discover" [level=2] [ref=e40]
+            - paragraph [ref=e41]: Discover how integrating with Kroger can enhance your experience. View Developer Catalog to learn more about our APIs.
+          - link "Developer Catalog" [ref=e42] [cursor=pointer]:
+            - /url: /api-products
+            - text: Developer Catalog
+            - img [ref=e43]
+        - generic [ref=e45]:
+          - generic [ref=e46]:
+            - heading "2. Register" [level=2] [ref=e47]
+            - paragraph [ref=e48]: Joining our growing community is easy and free. Register your application to obtain a client id and secret and begin making API requests right away.
+          - link "Register App" [ref=e49] [cursor=pointer]:
+            - /url: /manage/apps/register
+            - text: Register App
+            - img [ref=e50]
+        - generic [ref=e52]:
+          - generic [ref=e53]:
+            - heading "3. Integrate" [level=2] [ref=e54]
+            - paragraph [ref=e55]: Integrating with Kroger is fast and simple. View our guides and tutorials to help get your app up and running.
+          - link "Read Docs" [ref=e56] [cursor=pointer]:
+            - /url: /documentation
+            - text: Read Docs
+            - img [ref=e57]
+      - generic [ref=e59]:
+        - generic [ref=e60]:
+          - heading "Public APIs" [level=2] [ref=e61]
+          - link "View All Public APIs" [ref=e63] [cursor=pointer]:
+            - /url: /api-products
+            - text: View All
+            - img [ref=e64]
+        - generic [ref=e66]:
+          - generic [ref=e67]:
+            - img [ref=e69]
+            - generic [ref=e70]:
+              - heading "Cart API" [level=3] [ref=e71]
+              - paragraph [ref=e72]: The Cart API provides access to add an item to a customer's cart.
+              - link "Read More on the Cart API" [ref=e73] [cursor=pointer]:
+                - /url: /api-products/api/cart-api-public
+                - text: Read More
+                - img [ref=e74]
+          - generic [ref=e76]:
+            - img [ref=e78]
+            - generic [ref=e79]:
+              - heading "Identity API" [level=3] [ref=e80]
+              - paragraph [ref=e81]: The Identity API provides access to the profile ID of a customer.
+              - link "Read More on the Identity API" [ref=e82] [cursor=pointer]:
+                - /url: /api-products/api/identity-api-public
+                - text: Read More
+                - img [ref=e83]
+          - generic [ref=e85]:
+            - img [ref=e87]
+            - generic [ref=e88]:
+              - heading "Locations API" [level=3] [ref=e89]
+              - paragraph [ref=e90]: The Locations API provides access to all locations, chains, and departments.
+              - link "Read More on the Locations API" [ref=e91] [cursor=pointer]:
+                - /url: /api-products/api/location-api-public
+                - text: Read More
+                - img [ref=e92]
+          - generic [ref=e94]:
+            - img [ref=e96]
+            - generic [ref=e97]:
+              - heading "Products API" [level=3] [ref=e98]
+              - paragraph [ref=e99]: The Products API provides access to our entire Kroger product catalog.
+              - link "Read More on the Products API" [ref=e100] [cursor=pointer]:
+                - /url: /api-products/api/product-api-public
+                - text: Read More
+                - img [ref=e101]
+      - generic [ref=e104]:
+        - heading "Our Clients" [level=2] [ref=e105]
+        - generic [ref=e106]:
+          - img "instacart logo" [ref=e108]
+          - img "nuro logo" [ref=e110]
+          - img "mealime logo" [ref=e112]
+          - img "home chef logo" [ref=e114]
+          - img "basketful logo" [ref=e116]
+          - img "chicory logo" [ref=e118]
+      - generic [ref=e120]:
+        - heading "Client Success Stories" [level=2] [ref=e121]
+        - paragraph [ref=e122]: Learn how customers are using our API product's unique features to meet their use cases and expand their application's capabilities.
+        - link "View All Client Success Stories" [ref=e123] [cursor=pointer]:
+          - /url: /clients
+          - text: View All
+          - img [ref=e124]
+  - contentinfo [ref=e127]:
+    - generic [ref=e128]:
+      - link "Kroger Developers" [ref=e129] [cursor=pointer]:
+        - /url: /
+        - img "Kroger Developers" [ref=e130]
+      - generic [ref=e131]:
+        - generic [ref=e132]:
+          - heading "Get to Know Us" [level=2] [ref=e133]
+          - list [ref=e134]:
+            - listitem [ref=e135]:
+              - link "Contact Us" [ref=e136] [cursor=pointer]:
+                - /url: /support/contact-us
+            - listitem [ref=e137]:
+              - button "Submit Feedback" [ref=e138]
+        - generic [ref=e139]:
+          - heading "Products" [level=2] [ref=e140]
+          - list [ref=e141]:
+            - listitem [ref=e142]:
+              - link "Developer Catalog" [ref=e143] [cursor=pointer]:
+                - /url: /api-products
+        - generic [ref=e144]:
+          - heading "Support" [level=2] [ref=e145]
+          - list [ref=e146]:
+            - listitem [ref=e147]:
+              - link "FAQ" [ref=e148] [cursor=pointer]:
+                - /url: /support/faq
+            - listitem [ref=e149]:
+              - link "Technical Support" [ref=e150] [cursor=pointer]:
+                - /url: /support/contact-us
+            - listitem [ref=e151]:
+              - link "Website Help" [ref=e152] [cursor=pointer]:
+                - /url: /documentation/support/website-help
+        - generic [ref=e153]:
+          - heading "The Kroger Co." [level=2] [ref=e154]
+          - list [ref=e155]:
+            - listitem [ref=e156]:
+              - link "Kroger.comOpens in a new tab" [ref=e157] [cursor=pointer]:
+                - /url: https://www.kroger.com/
+                - text: Kroger.com
+                - img "Opens in a new tab" [ref=e158]
+            - listitem [ref=e161]:
+              - link "About KrogerOpens in a new tab" [ref=e162] [cursor=pointer]:
+                - /url: https://www.thekrogerco.com/
+                - text: About Kroger
+                - img "Opens in a new tab" [ref=e163]
+            - listitem [ref=e166]:
+              - link "CareersOpens in a new tab" [ref=e167] [cursor=pointer]:
+                - /url: https://www.thekrogerco.com/careers/
+                - text: Careers
+                - img "Opens in a new tab" [ref=e168]
+    - generic [ref=e172]:
+      - paragraph [ref=e173]: All Contents © Copyright 2026 The Kroger Co. All Rights Reserved
+      - list [ref=e174]:
+        - listitem [ref=e175]:
+          - link "Terms and Conditions" [ref=e176] [cursor=pointer]:
+            - /url: /terms
+        - listitem [ref=e177]:
+          - link "Privacy Policy Opens in a new tab" [ref=e178] [cursor=pointer]:
+            - /url: https://www.kroger.com/topic/privacy-policy-7
+            - text: Privacy Policy
+            - img "Opens in a new tab" [ref=e179]
+        - listitem [ref=e182]:
+          - link "License" [ref=e183] [cursor=pointer]:
+            - /url: /license

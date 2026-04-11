@@ -1,0 +1,229 @@
+- generic [ref=e2]:
+  - generic [ref=e188]:
+    - banner [ref=e189]:
+      - link "Skip to content" [ref=e190] [cursor=pointer]:
+        - /url: "#main-content"
+      - navigation "main" [ref=e193]:
+        - generic [ref=e194]:
+          - link "Kroger Developers" [ref=e195] [cursor=pointer]:
+            - /url: /
+            - img "Kroger Developers" [ref=e196]
+          - list [ref=e197]:
+            - listitem [ref=e198]:
+              - button "Developer Catalog" [ref=e199]:
+                - text: Developer Catalog
+                - img [ref=e200]
+            - listitem [ref=e202]:
+              - link "Documentation" [ref=e203] [cursor=pointer]:
+                - /url: /documentation
+            - listitem [ref=e204]:
+              - link "Support" [ref=e205] [cursor=pointer]:
+                - /url: /support
+        - generic [ref=e206]:
+          - list [ref=e207]:
+            - listitem [ref=e208]:
+              - button "Manage" [ref=e209]:
+                - text: Manage
+                - img [ref=e210]
+          - button "Account Options" [ref=e212]:
+            - img "Account Options" [ref=e213]
+            - img [ref=e214]
+    - main [ref=e216]:
+      - generic [ref=e217]:
+        - generic [ref=e219]:
+          - list [ref=e221]:
+            - listitem [ref=e222]:
+              - button "Open" [ref=e223]:
+                - img [ref=e224]
+                - generic [ref=e226]: Open
+            - listitem [ref=e227]:
+              - link "Manage Dashboard" [ref=e228] [cursor=pointer]:
+                - /url: /manage
+                - img [ref=e229]
+                - generic [ref=e232]: All
+            - listitem [ref=e233]:
+              - button "Apps" [ref=e234]:
+                - img [ref=e235]
+                - generic [ref=e242]: Apps
+            - listitem [ref=e243]:
+              - button "Orgs" [ref=e244]:
+                - img [ref=e245]
+                - generic [ref=e247]: Orgs
+            - listitem [ref=e248]:
+              - button "Teams" [ref=e249]:
+                - img [ref=e250]
+                - generic [ref=e252]: Teams
+          - generic [ref=e253]:
+            - paragraph:
+              - text: There are no
+              - strong [ref=e254]: items
+              - text: to show here yet.
+            - paragraph: Choose a category on the left to view your items.
+        - generic [ref=e257]:
+          - generic [ref=e258]:
+            - generic [ref=e259]: "1"
+            - separator [ref=e260]
+            - generic [ref=e261]: "2"
+            - separator [ref=e262]
+            - generic [ref=e263]: "3"
+          - generic [ref=e264]:
+            - paragraph [ref=e265]: App Information
+            - paragraph [ref=e266]: Additional Info
+            - paragraph [ref=e267]: Review & Register
+          - generic [ref=e268]:
+            - heading "Register Application" [level=1] [ref=e269]
+            - link "App Registration DetailsOpens in a new tab" [ref=e270] [cursor=pointer]:
+              - /url: /documentation/support/website-help/applications
+              - text: App Registration Details
+              - img "Opens in a new tab" [ref=e271]
+          - paragraph [ref=e274]: Register for client credentials and access API endpoints.
+          - generic [ref=e275]:
+            - heading "About You (Required *)" [level=2] [ref=e276]
+            - generic [ref=e277]:
+              - generic [ref=e278]: Who will be using these client credentials? *
+              - radiogroup "Who will be using these client credentials? *" [ref=e279]:
+                - generic [ref=e280]:
+                  - radio "Company" [ref=e281]
+                  - text: Company
+                - generic [ref=e282]:
+                  - radio "Student Project" [ref=e283]
+                  - text: Student Project
+                - generic [ref=e284]:
+                  - radio "Personal App" [checked] [active] [ref=e285]
+                  - text: Personal App
+            - heading "App Information (Required *)" [level=2] [ref=e346]
+            - generic [ref=e347]:
+              - generic [ref=e348]:
+                - generic [ref=e349]:
+                  - generic [ref=e350]:
+                    - generic [ref=e351]: Application Name *
+                    - 'button "Show Instructions, Your Application Name is displayed during customer authorization, so it must meet the following requirements: Cannot have Kroger anywhere in the name. Shouldn''t sound similar to Kroger. Shouldn''t imply endorsement by Kroger." [ref=e352] [cursor=pointer]':
+                      - text: Show Instructions
+                      - img [ref=e353]
+                    - generic [ref=e357]:
+                      - text: Show Instructions,
+                      - paragraph [ref=e358]: "Your Application Name is displayed during customer authorization, so it must meet the following requirements:"
+                      - list [ref=e359]:
+                        - listitem [ref=e360]:
+                          - img [ref=e361]
+                          - text: Cannot have Kroger anywhere in the name.
+                        - listitem [ref=e363]:
+                          - img [ref=e364]
+                          - text: Shouldn't sound similar to Kroger.
+                        - listitem [ref=e366]:
+                          - img [ref=e367]
+                          - text: Shouldn't imply endorsement by Kroger.
+                  - textbox "Application Name *" [ref=e370]
+                - generic [ref=e371]:
+                  - generic [ref=e373]: App Description *
+                  - paragraph [ref=e374]: A brief description of your application.
+                  - generic [ref=e376]:
+                    - textbox "App Description *" [ref=e377]
+                    - generic [ref=e378]:
+                      - text: "Character Limit : 0"
+                      - generic [ref=e379]: of
+                      - text: / 1000
+                - generic [ref=e380]:
+                  - generic [ref=e381]: Support Email Address *
+                  - paragraph [ref=e382]: A primary contact for support issues related to your application.
+                  - generic [ref=e383]:
+                    - radio "hackthecart@proton.me" [checked] [ref=e384]
+                    - text: hackthecart@proton.me
+                  - generic [ref=e385]:
+                    - radio "Other" [ref=e386]
+                    - text: Other
+                    - textbox "Support Email Other" [ref=e389]
+              - generic [ref=e391]:
+                - generic [ref=e392]:
+                  - generic [ref=e393]:
+                    - generic [ref=e394]: Environment *
+                    - 'button "Show Instructions, Select an environment for your application. Once you register your application, your credentials will only work in the selected environment. Environments: Production (https://api.kroger.com/v1/) - A live environment for production traffic. Certification (https://api-ce.kroger.com/v1/) - A certified environment for testing. Note: Kroger user accounts are currently unavailable in certification; therefore, testing the Identity or Cart API must be done in production." [ref=e395] [cursor=pointer]':
+                      - text: Show Instructions
+                      - img [ref=e396]
+                    - generic [ref=e400]:
+                      - text: Show Instructions,
+                      - paragraph [ref=e401]: Select an environment for your application. Once you register your application, your credentials will only work in the selected environment.
+                      - paragraph [ref=e402]: "Environments:"
+                      - list [ref=e403]:
+                        - listitem: Production (https://api.kroger.com/v1/) - A live environment for production traffic.
+                        - listitem: Certification (https://api-ce.kroger.com/v1/) - A certified environment for testing.
+                      - paragraph [ref=e404]: "Note: Kroger user accounts are currently unavailable in certification; therefore, testing the Identity or Cart API must be done in production."
+                  - radiogroup [ref=e406]:
+                    - generic [ref=e407]:
+                      - radio "Certification" [ref=e408]
+                      - text: Certification
+                    - generic [ref=e409]:
+                      - radio "Production" [ref=e410]
+                      - text: Production
+                - generic [ref=e411]: API Products *
+                - paragraph [ref=e412]: OAuth2 scopes are assigned based on your API selection.
+                - textbox [disabled] [ref=e418]:
+                  - /placeholder: Select item(s)
+          - generic [ref=e286]:
+            - button "Cancel" [ref=e287]
+            - button "Continue" [disabled] [ref=e288]
+    - contentinfo [ref=e289]:
+      - generic [ref=e290]:
+        - link "Kroger Developers" [ref=e291] [cursor=pointer]:
+          - /url: /
+          - img "Kroger Developers" [ref=e292]
+        - generic [ref=e293]:
+          - generic [ref=e294]:
+            - heading "Get to Know Us" [level=2] [ref=e295]
+            - list [ref=e296]:
+              - listitem [ref=e297]:
+                - link "Contact Us" [ref=e298] [cursor=pointer]:
+                  - /url: /support/contact-us
+              - listitem [ref=e299]:
+                - button "Submit Feedback" [ref=e300]
+          - generic [ref=e301]:
+            - heading "Products" [level=2] [ref=e302]
+            - list [ref=e303]:
+              - listitem [ref=e304]:
+                - link "Developer Catalog" [ref=e305] [cursor=pointer]:
+                  - /url: /api-products
+          - generic [ref=e306]:
+            - heading "Support" [level=2] [ref=e307]
+            - list [ref=e308]:
+              - listitem [ref=e309]:
+                - link "FAQ" [ref=e310] [cursor=pointer]:
+                  - /url: /support/faq
+              - listitem [ref=e311]:
+                - link "Technical Support" [ref=e312] [cursor=pointer]:
+                  - /url: /support/contact-us
+              - listitem [ref=e313]:
+                - link "Website Help" [ref=e314] [cursor=pointer]:
+                  - /url: /documentation/support/website-help
+          - generic [ref=e315]:
+            - heading "The Kroger Co." [level=2] [ref=e316]
+            - list [ref=e317]:
+              - listitem [ref=e318]:
+                - link "Kroger.comOpens in a new tab" [ref=e319] [cursor=pointer]:
+                  - /url: https://www.kroger.com/
+                  - text: Kroger.com
+                  - img "Opens in a new tab" [ref=e320]
+              - listitem [ref=e323]:
+                - link "About KrogerOpens in a new tab" [ref=e324] [cursor=pointer]:
+                  - /url: https://www.thekrogerco.com/
+                  - text: About Kroger
+                  - img "Opens in a new tab" [ref=e325]
+              - listitem [ref=e328]:
+                - link "CareersOpens in a new tab" [ref=e329] [cursor=pointer]:
+                  - /url: https://www.thekrogerco.com/careers/
+                  - text: Careers
+                  - img "Opens in a new tab" [ref=e330]
+      - generic [ref=e334]:
+        - paragraph [ref=e335]: All Contents © Copyright 2026 The Kroger Co. All Rights Reserved
+        - list [ref=e336]:
+          - listitem [ref=e337]:
+            - link "Terms and Conditions" [ref=e338] [cursor=pointer]:
+              - /url: /terms
+          - listitem [ref=e339]:
+            - link "Privacy Policy Opens in a new tab" [ref=e340] [cursor=pointer]:
+              - /url: https://www.kroger.com/topic/privacy-policy-7
+              - text: Privacy Policy
+              - img "Opens in a new tab" [ref=e341]
+          - listitem [ref=e344]:
+            - link "License" [ref=e345] [cursor=pointer]:
+              - /url: /license
+  - generic [ref=e187]: Navigated to Register Application
