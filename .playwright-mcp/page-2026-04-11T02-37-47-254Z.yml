@@ -1,0 +1,2174 @@
+- generic [ref=e1]:
+  - generic [ref=e2]:
+    - link "Skip To Content" [ref=e3] [cursor=pointer]:
+      - /url: "#r_body"
+    - banner [ref=e4]:
+      - generic [ref=e6]:
+        - button "Open the navigation menu" [ref=e7] [cursor=pointer]:
+          - img [ref=e10]
+        - link "H-E-B Home page" [ref=e12] [cursor=pointer]:
+          - /url: /
+          - img [ref=e13]
+        - generic [ref=e22]:
+          - generic [ref=e23]: Search H E B.com
+          - combobox "Search H E B.com" [ref=e24]: milk
+          - button "Reset" [ref=e25] [cursor=pointer]:
+            - img [ref=e28]
+          - button "Submit search" [ref=e30] [cursor=pointer]:
+            - img [ref=e33]
+        - button "My account" [ref=e35] [cursor=pointer]:
+          - img [ref=e37]
+        - link "Go to Cart page." [ref=e39] [cursor=pointer]:
+          - /url: /cart
+          - img [ref=e42]
+      - generic [ref=e46]:
+        - button "In-store at" [ref=e48] [cursor=pointer]:
+          - generic [ref=e49]:
+            - img [ref=e50]
+            - generic [ref=e56]: In-store at
+        - button "Shopping at Sienna Market H‑E‑B. Click to change store." [ref=e57] [cursor=pointer]:
+          - generic [ref=e58]:
+            - img [ref=e59]
+            - generic [ref=e63]: Sienna Market H‑E‑B
+    - main [ref=e64]:
+      - generic [ref=e65]:
+        - heading "“milk”" [level=1] [ref=e66]:
+          - generic [ref=e67]: “milk”
+        - generic [ref=e68]:
+          - generic [ref=e72]:
+            - link "Whole" [ref=e73] [cursor=pointer]:
+              - /url: https://heb.com/search?q=whole%20milk&int=instore-search-shortcuts-whole.whole&qtb=visnav
+              - generic [ref=e75]: Whole
+            - link "Organic" [ref=e76] [cursor=pointer]:
+              - /url: https://heb.com/search?q=organic%20milk&int=instore-search-shortcuts-organic.organic&qtb=visnav
+              - generic [ref=e78]: Organic
+            - link "Half gallon" [ref=e79] [cursor=pointer]:
+              - /url: https://heb.com/search?q=half%20gallon%20milk&int=instore-search-shortcuts-half%20gallon.half-gallon&qtb=visnav
+              - generic [ref=e81]: Half gallon
+          - generic [ref=e85]:
+            - generic:
+              - generic [ref=e86] [cursor=pointer]: Show all
+              - generic [ref=e87] [cursor=pointer]: Show all
+            - generic [ref=e88]:
+              - generic [ref=e89]:
+                - generic [ref=e90]: 288 results
+                - button "Filter" [ref=e91] [cursor=pointer]:
+                  - generic [ref=e92]:
+                    - img [ref=e93]
+                    - text: Filter
+              - generic [ref=e95]:
+                - generic [ref=e96]:
+                  - generic [ref=e98]:
+                    - button "Add H-E-B Reduced Fat 2% Milk, 1 gal to list" [ref=e100] [cursor=pointer]:
+                      - img [ref=e103]
+                    - generic [ref=e105]:
+                      - generic [ref=e108]:
+                        - link [ref=e109] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-reduced-fat-2-milk-1-gal/314125
+                          - list [ref=e115]:
+                            - listitem [ref=e116]:
+                              - img [ref=e119]
+                            - listitem [ref=e120]:
+                              - img [ref=e123]
+                        - list [ref=e124]:
+                          - listitem [ref=e125]
+                          - listitem [ref=e126]
+                      - generic [ref=e127]:
+                        - link "H-E-B Reduced Fat 2% Milk, 1 gal, $3.66 each. $0.03 per oz." [ref=e128] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-reduced-fat-2-milk-1-gal/314125
+                          - generic [ref=e133]:
+                            - generic [ref=e134]:
+                              - generic [ref=e135]:
+                                - generic [ref=e136]: $3.66
+                                - generic [ref=e137]: each
+                              - generic [ref=e138]: ($0.03 / oz)
+                            - generic "H-E-B Reduced Fat 2% Milk, 1 gal" [ref=e140]
+                            - paragraph [ref=e141]: SNAP EBT
+                            - paragraph [ref=e142]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e145] [cursor=pointer]:
+                          - generic [ref=e146]: Add to cart
+                  - generic [ref=e149]:
+                    - button "Add Central Market Organics Whole Milk, 1/2 gal to list" [ref=e151] [cursor=pointer]:
+                      - img [ref=e154]
+                    - generic [ref=e156]:
+                      - link [ref=e160] [cursor=pointer]:
+                        - /url: /product-detail/central-market-organics-whole-milk-1-2-gal/690986
+                        - list [ref=e166]:
+                          - listitem [ref=e167]:
+                            - img [ref=e170]
+                      - generic [ref=e171]:
+                        - link "Central Market Organics Whole Milk, 1/2 gal, $4.04 each. $0.06 per oz." [ref=e172] [cursor=pointer]:
+                          - /url: /product-detail/central-market-organics-whole-milk-1-2-gal/690986
+                          - generic [ref=e177]:
+                            - generic [ref=e178]:
+                              - generic [ref=e179]:
+                                - generic [ref=e180]: $4.04
+                                - generic [ref=e181]: each
+                              - generic [ref=e182]: ($0.06 / oz)
+                            - generic "Central Market Organics Whole Milk, 1/2 gal" [ref=e184]
+                            - paragraph [ref=e185]: SNAP EBT
+                            - paragraph [ref=e186]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e189] [cursor=pointer]:
+                          - generic [ref=e190]: Add to cart
+                  - generic [ref=e193]:
+                    - button "Add Fairlife Lactose Free 2% Reduced Fat Ultra-Filtered Milk, 52 oz to list" [ref=e195] [cursor=pointer]:
+                      - img [ref=e198]
+                    - generic [ref=e200]:
+                      - generic [ref=e203]:
+                        - link [ref=e204] [cursor=pointer]:
+                          - /url: /product-detail/fairlife-lactose-free-2-reduced-fat-ultra-filtered-milk-52-oz/1838031
+                          - list [ref=e210]:
+                            - listitem [ref=e211]:
+                              - img [ref=e214]
+                            - listitem [ref=e215]:
+                              - img [ref=e218]
+                            - listitem [ref=e219]:
+                              - img [ref=e222]
+                            - listitem [ref=e223]:
+                              - img [ref=e226]
+                            - listitem [ref=e227]:
+                              - img [ref=e230]
+                        - list [ref=e231]:
+                          - listitem [ref=e232]
+                          - listitem [ref=e233]
+                          - listitem [ref=e234]
+                          - listitem [ref=e235]
+                          - listitem [ref=e236]
+                      - generic [ref=e237]:
+                        - link "Fairlife Lactose Free 2% Reduced Fat Ultra-Filtered Milk, 52 oz, $5.32 each. $0.10 per oz." [ref=e238] [cursor=pointer]:
+                          - /url: /product-detail/fairlife-lactose-free-2-reduced-fat-ultra-filtered-milk-52-oz/1838031
+                          - generic [ref=e243]:
+                            - generic [ref=e244]:
+                              - generic [ref=e245]:
+                                - generic [ref=e246]: $5.32
+                                - generic [ref=e247]: each
+                              - generic [ref=e248]: ($0.10 / oz)
+                            - generic "Fairlife Lactose Free 2% Reduced Fat Ultra-Filtered Milk, 52 oz" [ref=e250]
+                            - paragraph [ref=e251]: SNAP EBT
+                            - paragraph [ref=e252]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e255] [cursor=pointer]:
+                          - generic [ref=e256]: Add to cart
+                  - generic [ref=e259]:
+                    - button "Add H-E-B Whole Milk, 1 gal to list" [ref=e261] [cursor=pointer]:
+                      - img [ref=e264]
+                    - generic [ref=e266]:
+                      - generic [ref=e269]:
+                        - link [ref=e270] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-whole-milk-1-gal/314130
+                          - list [ref=e276]:
+                            - listitem [ref=e277]:
+                              - img [ref=e280]
+                            - listitem [ref=e281]:
+                              - img [ref=e284]
+                        - list [ref=e285]:
+                          - listitem [ref=e286]
+                          - listitem [ref=e287]
+                      - generic [ref=e288]:
+                        - link "H-E-B Whole Milk, 1 gal, $3.66 each. $0.03 per oz." [ref=e289] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-whole-milk-1-gal/314130
+                          - generic [ref=e294]:
+                            - generic [ref=e295]:
+                              - generic [ref=e296]:
+                                - generic [ref=e297]: $3.66
+                                - generic [ref=e298]: each
+                              - generic [ref=e299]: ($0.03 / oz)
+                            - generic "H-E-B Whole Milk, 1 gal" [ref=e301]
+                            - paragraph [ref=e302]: SNAP EBT
+                            - paragraph [ref=e303]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e306] [cursor=pointer]:
+                          - generic [ref=e307]: Add to cart
+                  - generic [ref=e310]:
+                    - button "Add Central Market Organics Whole Milk, 1 gal to list" [ref=e312] [cursor=pointer]:
+                      - img [ref=e315]
+                    - generic [ref=e317]:
+                      - link [ref=e321] [cursor=pointer]:
+                        - /url: /product-detail/central-market-organics-whole-milk-1-gal/931316
+                        - list [ref=e327]:
+                          - listitem [ref=e328]:
+                            - img [ref=e331]
+                      - generic [ref=e332]:
+                        - link "Central Market Organics Whole Milk, 1 gal, $7.78 each. $0.06 per oz." [ref=e333] [cursor=pointer]:
+                          - /url: /product-detail/central-market-organics-whole-milk-1-gal/931316
+                          - generic [ref=e338]:
+                            - generic [ref=e339]:
+                              - generic [ref=e340]:
+                                - generic [ref=e341]: $7.78
+                                - generic [ref=e342]: each
+                              - generic [ref=e343]: ($0.06 / oz)
+                            - generic "Central Market Organics Whole Milk, 1 gal" [ref=e345]
+                            - paragraph [ref=e346]: SNAP EBT
+                            - paragraph [ref=e347]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e350] [cursor=pointer]:
+                          - generic [ref=e351]: Add to cart
+                  - generic [ref=e354]:
+                    - button "Add H-E-B Reduced Fat 2% Milk, 1/2 gal to list" [ref=e356] [cursor=pointer]:
+                      - img [ref=e359]
+                    - generic [ref=e361]:
+                      - link [ref=e365] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-reduced-fat-2-milk-1-2-gal/481244
+                        - list [ref=e371]:
+                          - listitem [ref=e372]:
+                            - img [ref=e375]
+                      - generic [ref=e376]:
+                        - link "H-E-B Reduced Fat 2% Milk, 1/2 gal, $2.06 each. $0.03 per oz." [ref=e377] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-reduced-fat-2-milk-1-2-gal/481244
+                          - generic [ref=e382]:
+                            - generic [ref=e383]:
+                              - generic [ref=e384]:
+                                - generic [ref=e385]: $2.06
+                                - generic [ref=e386]: each
+                              - generic [ref=e387]: ($0.03 / oz)
+                            - generic "H-E-B Reduced Fat 2% Milk, 1/2 gal" [ref=e389]
+                            - paragraph [ref=e390]: SNAP EBT
+                            - paragraph [ref=e391]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e394] [cursor=pointer]:
+                          - generic [ref=e395]: Add to cart
+                  - generic [ref=e398]:
+                    - button "Add H-E-B Mootopia Lactose Free 2% Reduced Fat Milk, 1/2 gal to list" [ref=e400] [cursor=pointer]:
+                      - img [ref=e403]
+                    - generic [ref=e405]:
+                      - link [ref=e409] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-mootopia-lactose-free-2-reduced-fat-milk-1-2-gal/671076
+                        - list [ref=e415]:
+                          - listitem [ref=e416]:
+                            - img [ref=e419]
+                      - generic [ref=e420]:
+                        - link "H-E-B Mootopia Lactose Free 2% Reduced Fat Milk, 1/2 gal, $5.18 each. $0.08 per oz." [ref=e421] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-mootopia-lactose-free-2-reduced-fat-milk-1-2-gal/671076
+                          - generic [ref=e426]:
+                            - generic [ref=e427]:
+                              - generic [ref=e428]:
+                                - generic [ref=e429]: $5.18
+                                - generic [ref=e430]: each
+                              - generic [ref=e431]: ($0.08 / oz)
+                            - generic "H-E-B Mootopia Lactose Free 2% Reduced Fat Milk, 1/2 gal" [ref=e433]
+                            - paragraph [ref=e434]: SNAP EBT
+                            - paragraph [ref=e435]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e438] [cursor=pointer]:
+                          - generic [ref=e439]: Add to cart
+                  - generic [ref=e442]:
+                    - button "Add Central Market Organics 2% Reduced Fat Milk, 1/2 gal to list" [ref=e444] [cursor=pointer]:
+                      - img [ref=e447]
+                    - generic [ref=e449]:
+                      - link [ref=e453] [cursor=pointer]:
+                        - /url: /product-detail/central-market-organics-2-reduced-fat-milk-1-2-gal/690987
+                        - list [ref=e459]:
+                          - listitem [ref=e460]:
+                            - img [ref=e463]
+                      - generic [ref=e464]:
+                        - link "Central Market Organics 2% Reduced Fat Milk, 1/2 gal, $4.04 each. $0.06 per oz." [ref=e465] [cursor=pointer]:
+                          - /url: /product-detail/central-market-organics-2-reduced-fat-milk-1-2-gal/690987
+                          - generic [ref=e470]:
+                            - generic [ref=e471]:
+                              - generic [ref=e472]:
+                                - generic [ref=e473]: $4.04
+                                - generic [ref=e474]: each
+                              - generic [ref=e475]: ($0.06 / oz)
+                            - generic "Central Market Organics 2% Reduced Fat Milk, 1/2 gal" [ref=e477]
+                            - paragraph [ref=e478]: SNAP EBT
+                            - paragraph [ref=e479]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e482] [cursor=pointer]:
+                          - generic [ref=e483]: Add to cart
+                  - generic [ref=e486]:
+                    - button "Add H-E-B Whole Milk, 1/2 gal to list" [ref=e488] [cursor=pointer]:
+                      - img [ref=e491]
+                    - generic [ref=e493]:
+                      - link [ref=e497] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-whole-milk-1-2-gal/314135
+                        - list [ref=e503]:
+                          - listitem [ref=e504]:
+                            - img [ref=e507]
+                      - generic [ref=e508]:
+                        - link "H-E-B Whole Milk, 1/2 gal, $2.06 each. $0.03 per oz." [ref=e509] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-whole-milk-1-2-gal/314135
+                          - generic [ref=e514]:
+                            - generic [ref=e515]:
+                              - generic [ref=e516]:
+                                - generic [ref=e517]: $2.06
+                                - generic [ref=e518]: each
+                              - generic [ref=e519]: ($0.03 / oz)
+                            - generic "H-E-B Whole Milk, 1/2 gal" [ref=e521]
+                            - paragraph [ref=e522]: SNAP EBT
+                            - paragraph [ref=e523]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e526] [cursor=pointer]:
+                          - generic [ref=e527]: Add to cart
+                  - generic [ref=e530]:
+                    - button "Add Hill Country Fare Whole Milk, 1 gal to list" [ref=e532] [cursor=pointer]:
+                      - img [ref=e535]
+                    - generic [ref=e537]:
+                      - link [ref=e541] [cursor=pointer]:
+                        - /url: /product-detail/hill-country-fare-whole-milk-1-gal/314124
+                        - list [ref=e547]:
+                          - listitem [ref=e548]:
+                            - img [ref=e551]
+                      - generic [ref=e552]:
+                        - link "Hill Country Fare Whole Milk, 1 gal, $3.26 each. $0.03 per oz." [ref=e553] [cursor=pointer]:
+                          - /url: /product-detail/hill-country-fare-whole-milk-1-gal/314124
+                          - generic [ref=e558]:
+                            - generic [ref=e559]:
+                              - generic [ref=e560]:
+                                - generic [ref=e561]: $3.26
+                                - generic [ref=e562]: each
+                              - generic [ref=e563]: ($0.03 / oz)
+                            - generic "Hill Country Fare Whole Milk, 1 gal" [ref=e565]
+                            - paragraph [ref=e566]: SNAP EBT
+                            - paragraph [ref=e567]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e570] [cursor=pointer]:
+                          - generic [ref=e571]: Add to cart
+                  - generic [ref=e574]:
+                    - button "Add Hill Country Fare 2% Reduced Fat Milk, 1 gal to list" [ref=e576] [cursor=pointer]:
+                      - img [ref=e579]
+                    - generic [ref=e581]:
+                      - link [ref=e585] [cursor=pointer]:
+                        - /url: /product-detail/hill-country-fare-2-reduced-fat-milk-1-gal/314131
+                        - list [ref=e591]:
+                          - listitem [ref=e592]:
+                            - img [ref=e595]
+                      - generic [ref=e596]:
+                        - link "Hill Country Fare 2% Reduced Fat Milk, 1 gal, $3.26 each. $0.03 per oz." [ref=e597] [cursor=pointer]:
+                          - /url: /product-detail/hill-country-fare-2-reduced-fat-milk-1-gal/314131
+                          - generic [ref=e602]:
+                            - generic [ref=e603]:
+                              - generic [ref=e604]:
+                                - generic [ref=e605]: $3.26
+                                - generic [ref=e606]: each
+                              - generic [ref=e607]: ($0.03 / oz)
+                            - generic "Hill Country Fare 2% Reduced Fat Milk, 1 gal" [ref=e609]
+                            - paragraph [ref=e610]: SNAP EBT
+                            - paragraph [ref=e611]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e614] [cursor=pointer]:
+                          - generic [ref=e615]: Add to cart
+                  - generic [ref=e618]:
+                    - button "Add H-E-B Whole Milk, 1 qt to list" [ref=e620] [cursor=pointer]:
+                      - img [ref=e623]
+                    - generic [ref=e625]:
+                      - link [ref=e629] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-whole-milk-1-qt/519750
+                        - list [ref=e635]:
+                          - listitem [ref=e636]:
+                            - img [ref=e639]
+                      - generic [ref=e640]:
+                        - link "H-E-B Whole Milk, 1 qt, $1.38 each. $0.04 per oz." [ref=e641] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-whole-milk-1-qt/519750
+                          - generic [ref=e646]:
+                            - generic [ref=e647]:
+                              - generic [ref=e648]:
+                                - generic [ref=e649]: $1.38
+                                - generic [ref=e650]: each
+                              - generic [ref=e651]: ($0.04 / oz)
+                            - generic "H-E-B Whole Milk, 1 qt" [ref=e653]
+                            - paragraph [ref=e654]: SNAP EBT
+                            - paragraph [ref=e655]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e658] [cursor=pointer]:
+                          - generic [ref=e659]: Add to cart
+                  - generic [ref=e662]:
+                    - button "Add Hill Country Fare Whole Milk, 1/2 gal to list" [ref=e664] [cursor=pointer]:
+                      - img [ref=e667]
+                    - generic [ref=e669]:
+                      - link [ref=e673] [cursor=pointer]:
+                        - /url: /product-detail/hill-country-fare-whole-milk-1-2-gal/3316023
+                        - list [ref=e679]:
+                          - listitem [ref=e680]:
+                            - img [ref=e683]
+                      - generic [ref=e684]:
+                        - link "Hill Country Fare Whole Milk, 1/2 gal, $1.66 each. $0.03 per oz." [ref=e685] [cursor=pointer]:
+                          - /url: /product-detail/hill-country-fare-whole-milk-1-2-gal/3316023
+                          - generic [ref=e690]:
+                            - generic [ref=e691]:
+                              - generic [ref=e692]:
+                                - generic [ref=e693]: $1.66
+                                - generic [ref=e694]: each
+                              - generic [ref=e695]: ($0.03 / oz)
+                            - generic "Hill Country Fare Whole Milk, 1/2 gal" [ref=e697]
+                            - paragraph [ref=e698]: SNAP EBT
+                            - paragraph [ref=e699]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e702] [cursor=pointer]:
+                          - generic [ref=e703]: Add to cart
+                  - generic [ref=e706]:
+                    - button "Add Hill Country Fare 1% Low Fat Milk, 1 gal to list" [ref=e708] [cursor=pointer]:
+                      - img [ref=e711]
+                    - generic [ref=e713]:
+                      - link [ref=e717] [cursor=pointer]:
+                        - /url: /product-detail/hill-country-fare-1-low-fat-milk-1-gal/314127
+                        - list [ref=e723]:
+                          - listitem [ref=e724]:
+                            - img [ref=e727]
+                      - generic [ref=e728]:
+                        - link "Hill Country Fare 1% Low Fat Milk, 1 gal, $3.26 each. $0.03 per oz." [ref=e729] [cursor=pointer]:
+                          - /url: /product-detail/hill-country-fare-1-low-fat-milk-1-gal/314127
+                          - generic [ref=e734]:
+                            - generic [ref=e735]:
+                              - generic [ref=e736]:
+                                - generic [ref=e737]: $3.26
+                                - generic [ref=e738]: each
+                              - generic [ref=e739]: ($0.03 / oz)
+                            - generic "Hill Country Fare 1% Low Fat Milk, 1 gal" [ref=e741]
+                            - paragraph [ref=e742]: SNAP EBT
+                            - paragraph [ref=e743]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e746] [cursor=pointer]:
+                          - generic [ref=e747]: Add to cart
+                  - generic [ref=e750]:
+                    - button "Add Fairlife Lactose Free Whole Ultra-Filtered Milk, 52 oz to list" [ref=e752] [cursor=pointer]:
+                      - img [ref=e755]
+                    - generic [ref=e757]:
+                      - generic [ref=e760]:
+                        - link [ref=e761] [cursor=pointer]:
+                          - /url: /product-detail/fairlife-lactose-free-whole-ultra-filtered-milk-52-oz/1838036
+                          - list [ref=e767]:
+                            - listitem [ref=e768]:
+                              - img [ref=e771]
+                            - listitem [ref=e772]:
+                              - img [ref=e775]
+                            - listitem [ref=e776]:
+                              - img [ref=e779]
+                            - listitem [ref=e780]:
+                              - img [ref=e783]
+                            - listitem [ref=e784]:
+                              - img [ref=e787]
+                        - list [ref=e788]:
+                          - listitem [ref=e789]
+                          - listitem [ref=e790]
+                          - listitem [ref=e791]
+                          - listitem [ref=e792]
+                          - listitem [ref=e793]
+                      - generic [ref=e794]:
+                        - link "Fairlife Lactose Free Whole Ultra-Filtered Milk, 52 oz, $5.32 each. $0.10 per oz." [ref=e795] [cursor=pointer]:
+                          - /url: /product-detail/fairlife-lactose-free-whole-ultra-filtered-milk-52-oz/1838036
+                          - generic [ref=e800]:
+                            - generic [ref=e801]:
+                              - generic [ref=e802]:
+                                - generic [ref=e803]: $5.32
+                                - generic [ref=e804]: each
+                              - generic [ref=e805]: ($0.10 / oz)
+                            - generic "Fairlife Lactose Free Whole Ultra-Filtered Milk, 52 oz" [ref=e807]
+                            - paragraph [ref=e808]: SNAP EBT
+                            - paragraph [ref=e809]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e812] [cursor=pointer]:
+                          - generic [ref=e813]: Add to cart
+                  - generic [ref=e816]:
+                    - button "Add H-E-B Reduced Fat 2% Milk, 1 qt to list" [ref=e818] [cursor=pointer]:
+                      - img [ref=e821]
+                    - generic [ref=e823]:
+                      - generic [ref=e826]:
+                        - link [ref=e827] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-reduced-fat-2-milk-1-qt/658770
+                          - list [ref=e833]:
+                            - listitem [ref=e834]:
+                              - img [ref=e837]
+                            - listitem [ref=e838]:
+                              - img [ref=e841]
+                        - list [ref=e842]:
+                          - listitem [ref=e843]
+                          - listitem [ref=e844]
+                      - generic [ref=e845]:
+                        - link "H-E-B Reduced Fat 2% Milk, 1 qt, $1.38 each. $0.04 per oz." [ref=e846] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-reduced-fat-2-milk-1-qt/658770
+                          - generic [ref=e851]:
+                            - generic [ref=e852]:
+                              - generic [ref=e853]:
+                                - generic [ref=e854]: $1.38
+                                - generic [ref=e855]: each
+                              - generic [ref=e856]: ($0.04 / oz)
+                            - generic "H-E-B Reduced Fat 2% Milk, 1 qt" [ref=e858]
+                            - paragraph [ref=e859]: SNAP EBT
+                            - paragraph [ref=e860]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e863] [cursor=pointer]:
+                          - generic [ref=e864]: Add to cart
+                  - generic [ref=e867]:
+                    - button "Add H-E-B Low Fat 1% Milk, 1 gal to list" [ref=e869] [cursor=pointer]:
+                      - img [ref=e872]
+                    - generic [ref=e874]:
+                      - generic [ref=e877]:
+                        - link [ref=e878] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-low-fat-1-milk-1-gal/314129
+                          - list [ref=e884]:
+                            - listitem [ref=e885]:
+                              - img [ref=e888]
+                            - listitem [ref=e889]:
+                              - img [ref=e892]
+                        - list [ref=e893]:
+                          - listitem [ref=e894]
+                          - listitem [ref=e895]
+                      - generic [ref=e896]:
+                        - link "H-E-B Low Fat 1% Milk, 1 gal, $3.66 each. $0.03 per oz." [ref=e897] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-low-fat-1-milk-1-gal/314129
+                          - generic [ref=e902]:
+                            - generic [ref=e903]:
+                              - generic [ref=e904]:
+                                - generic [ref=e905]: $3.66
+                                - generic [ref=e906]: each
+                              - generic [ref=e907]: ($0.03 / oz)
+                            - generic "H-E-B Low Fat 1% Milk, 1 gal" [ref=e909]
+                            - paragraph [ref=e910]: SNAP EBT
+                            - paragraph [ref=e911]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e914] [cursor=pointer]:
+                          - generic [ref=e915]: Add to cart
+                  - generic [ref=e918]:
+                    - button "Add H-E-B Mootopia Lactose Free Whole Milk, 1/2 gal to list" [ref=e920] [cursor=pointer]:
+                      - img [ref=e923]
+                    - generic [ref=e925]:
+                      - link [ref=e929] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-mootopia-lactose-free-whole-milk-1-2-gal/3135005
+                        - list [ref=e935]:
+                          - listitem [ref=e936]:
+                            - img [ref=e939]
+                      - generic [ref=e940]:
+                        - link "H-E-B Mootopia Lactose Free Whole Milk, 1/2 gal, $5.18 each. $0.08 per oz." [ref=e941] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-mootopia-lactose-free-whole-milk-1-2-gal/3135005
+                          - generic [ref=e946]:
+                            - generic [ref=e947]:
+                              - generic [ref=e948]:
+                                - generic [ref=e949]: $5.18
+                                - generic [ref=e950]: each
+                              - generic [ref=e951]: ($0.08 / oz)
+                            - generic "H-E-B Mootopia Lactose Free Whole Milk, 1/2 gal" [ref=e953]
+                            - paragraph [ref=e954]: SNAP EBT
+                            - paragraph [ref=e955]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e958] [cursor=pointer]:
+                          - generic [ref=e959]: Add to cart
+                  - generic [ref=e962]:
+                    - button "Add Lactaid 100% Lactose Free 2% Reduced Fat Milk, 96 oz to list" [ref=e964] [cursor=pointer]:
+                      - img [ref=e967]
+                    - generic [ref=e969]:
+                      - link [ref=e973] [cursor=pointer]:
+                        - /url: /product-detail/lactaid-100-lactose-free-2-reduced-fat-milk-96-oz/1135298
+                        - list [ref=e979]:
+                          - listitem [ref=e980]:
+                            - img [ref=e983]
+                      - generic [ref=e984]:
+                        - link "Lactaid 100% Lactose Free 2% Reduced Fat Milk, 96 oz, $6.38 each. $0.07 per oz." [ref=e985] [cursor=pointer]:
+                          - /url: /product-detail/lactaid-100-lactose-free-2-reduced-fat-milk-96-oz/1135298
+                          - generic [ref=e990]:
+                            - generic [ref=e991]:
+                              - generic [ref=e992]:
+                                - generic [ref=e993]: $6.38
+                                - generic [ref=e994]: each
+                              - generic [ref=e995]: ($0.07 / oz)
+                            - generic "Lactaid 100% Lactose Free 2% Reduced Fat Milk, 96 oz" [ref=e997]
+                            - paragraph [ref=e998]: SNAP EBT
+                            - paragraph [ref=e999]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e1002] [cursor=pointer]:
+                          - generic [ref=e1003]: Add to cart
+                  - generic [ref=e1006]:
+                    - button "Add H-E-B Low Fat 1% Milk, 1/2 gal to list" [ref=e1008] [cursor=pointer]:
+                      - img [ref=e1011]
+                    - generic [ref=e1013]:
+                      - link [ref=e1017] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-low-fat-1-milk-1-2-gal/314134
+                        - list [ref=e1023]:
+                          - listitem [ref=e1024]:
+                            - img [ref=e1027]
+                      - generic [ref=e1028]:
+                        - link "H-E-B Low Fat 1% Milk, 1/2 gal, $2.06 each. $0.03 per oz." [ref=e1029] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-low-fat-1-milk-1-2-gal/314134
+                          - generic [ref=e1034]:
+                            - generic [ref=e1035]:
+                              - generic [ref=e1036]:
+                                - generic [ref=e1037]: $2.06
+                                - generic [ref=e1038]: each
+                              - generic [ref=e1039]: ($0.03 / oz)
+                            - generic "H-E-B Low Fat 1% Milk, 1/2 gal" [ref=e1041]
+                            - paragraph [ref=e1042]: SNAP EBT
+                            - paragraph [ref=e1043]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e1046] [cursor=pointer]:
+                          - generic [ref=e1047]: Add to cart
+                  - generic [ref=e1050]:
+                    - button "Add H-E-B Lactose Free Whole Milk, 1/2 gal to list" [ref=e1052] [cursor=pointer]:
+                      - img [ref=e1055]
+                    - generic [ref=e1057]:
+                      - link [ref=e1061] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-lactose-free-whole-milk-1-2-gal/629468
+                        - list [ref=e1067]:
+                          - listitem [ref=e1068]:
+                            - img [ref=e1071]
+                      - generic [ref=e1072]:
+                        - link "H-E-B Lactose Free Whole Milk, 1/2 gal, $3.16 each. $0.05 per oz." [ref=e1073] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-lactose-free-whole-milk-1-2-gal/629468
+                          - generic [ref=e1078]:
+                            - generic [ref=e1079]:
+                              - generic [ref=e1080]:
+                                - generic [ref=e1081]: $3.16
+                                - generic [ref=e1082]: each
+                              - generic [ref=e1083]: ($0.05 / oz)
+                            - generic "H-E-B Lactose Free Whole Milk, 1/2 gal" [ref=e1085]
+                            - paragraph [ref=e1086]: SNAP EBT
+                            - paragraph [ref=e1087]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e1090] [cursor=pointer]:
+                          - generic [ref=e1091]: Add to cart
+                  - generic [ref=e1094]:
+                    - button "Add H-E-B Whole Milk, 1 pt to list" [ref=e1096] [cursor=pointer]:
+                      - img [ref=e1099]
+                    - generic [ref=e1101]:
+                      - generic [ref=e1104]:
+                        - link [ref=e1105] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-whole-milk-1-pt/500453
+                          - list [ref=e1111]:
+                            - listitem [ref=e1112]:
+                              - img [ref=e1115]
+                            - listitem [ref=e1116]:
+                              - img [ref=e1119]
+                        - list [ref=e1120]:
+                          - listitem [ref=e1121]
+                          - listitem [ref=e1122]
+                      - generic [ref=e1123]:
+                        - link "H-E-B Whole Milk, 1 pt, $1.00 each. $0.06 per oz." [ref=e1124] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-whole-milk-1-pt/500453
+                          - generic [ref=e1129]:
+                            - generic [ref=e1130]:
+                              - generic [ref=e1131]:
+                                - generic [ref=e1132]: $1.00
+                                - generic [ref=e1133]: each
+                              - generic [ref=e1134]: ($0.06 / oz)
+                            - generic "H-E-B Whole Milk, 1 pt" [ref=e1136]
+                            - paragraph [ref=e1137]: SNAP EBT
+                            - paragraph [ref=e1138]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e1141] [cursor=pointer]:
+                          - generic [ref=e1142]: Add to cart
+                  - generic [ref=e1145]:
+                    - button "Add Horizon Organic Grassfed Whole Milk, 59 oz to list" [ref=e1147] [cursor=pointer]:
+                      - img [ref=e1150]
+                    - generic [ref=e1152]:
+                      - generic [ref=e1155]:
+                        - link [ref=e1156] [cursor=pointer]:
+                          - /url: /product-detail/horizon-organic-grassfed-whole-milk-59-oz/2218776
+                          - list [ref=e1162]:
+                            - listitem [ref=e1163]:
+                              - img [ref=e1166]
+                            - listitem [ref=e1167]:
+                              - img [ref=e1170]
+                            - listitem [ref=e1171]:
+                              - img [ref=e1174]
+                            - listitem [ref=e1175]:
+                              - img [ref=e1178]
+                            - listitem [ref=e1179]:
+                              - img [ref=e1182]
+                        - list [ref=e1183]:
+                          - listitem [ref=e1184]
+                          - listitem [ref=e1185]
+                          - listitem [ref=e1186]
+                          - listitem [ref=e1187]
+                          - listitem [ref=e1188]
+                      - generic [ref=e1189]:
+                        - link "Horizon Organic Grassfed Whole Milk, 59 oz, $6.96 each. $0.12 per oz." [ref=e1190] [cursor=pointer]:
+                          - /url: /product-detail/horizon-organic-grassfed-whole-milk-59-oz/2218776
+                          - generic [ref=e1195]:
+                            - generic [ref=e1196]:
+                              - generic [ref=e1197]:
+                                - generic [ref=e1198]: $6.96
+                                - generic [ref=e1199]: each
+                              - generic [ref=e1200]: ($0.12 / oz)
+                            - generic "Horizon Organic Grassfed Whole Milk, 59 oz" [ref=e1202]
+                            - paragraph [ref=e1203]: SNAP EBT
+                            - paragraph [ref=e1204]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e1207] [cursor=pointer]:
+                          - generic [ref=e1208]: Add to cart
+                  - generic [ref=e1211]:
+                    - button "Add Horizon Organic Whole Milk, 1/2 gal to list" [ref=e1213] [cursor=pointer]:
+                      - img [ref=e1216]
+                    - generic [ref=e1218]:
+                      - generic [ref=e1221]:
+                        - link [ref=e1222] [cursor=pointer]:
+                          - /url: /product-detail/horizon-organic-whole-milk-1-2-gal/946515
+                          - list [ref=e1228]:
+                            - listitem [ref=e1229]:
+                              - img [ref=e1232]
+                            - listitem [ref=e1233]:
+                              - img [ref=e1236]
+                            - listitem [ref=e1237]:
+                              - img [ref=e1240]
+                            - listitem [ref=e1241]:
+                              - img [ref=e1244]
+                            - listitem [ref=e1245]:
+                              - img [ref=e1248]
+                        - list [ref=e1249]:
+                          - listitem [ref=e1250]
+                          - listitem [ref=e1251]
+                          - listitem [ref=e1252]
+                          - listitem [ref=e1253]
+                          - listitem [ref=e1254]
+                      - generic [ref=e1255]:
+                        - link "Horizon Organic Whole Milk, 1/2 gal, $5.96 each. $0.09 per oz." [ref=e1256] [cursor=pointer]:
+                          - /url: /product-detail/horizon-organic-whole-milk-1-2-gal/946515
+                          - generic [ref=e1261]:
+                            - generic [ref=e1262]:
+                              - generic [ref=e1263]:
+                                - generic [ref=e1264]: $5.96
+                                - generic [ref=e1265]: each
+                              - generic [ref=e1266]: ($0.09 / oz)
+                            - generic "Horizon Organic Whole Milk, 1/2 gal" [ref=e1268]
+                            - paragraph [ref=e1269]: SNAP EBT
+                            - paragraph [ref=e1270]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e1273] [cursor=pointer]:
+                          - generic [ref=e1274]: Add to cart
+                  - generic [ref=e1277]:
+                    - button "Add Park Manor Whole Milk, 1 gal to list" [ref=e1279] [cursor=pointer]:
+                      - img [ref=e1282]
+                    - generic [ref=e1284]:
+                      - link [ref=e1288] [cursor=pointer]:
+                        - /url: /product-detail/park-manor-whole-milk-1-gal/1073487
+                        - list [ref=e1294]:
+                          - listitem [ref=e1295]:
+                            - img [ref=e1298]
+                      - generic [ref=e1299]:
+                        - link "Park Manor Whole Milk, 1 gal, $2.76 each. $0.02 per oz." [ref=e1300] [cursor=pointer]:
+                          - /url: /product-detail/park-manor-whole-milk-1-gal/1073487
+                          - generic [ref=e1305]:
+                            - generic [ref=e1306]:
+                              - generic [ref=e1307]:
+                                - generic [ref=e1308]: $2.76
+                                - generic [ref=e1309]: each
+                              - generic [ref=e1310]: ($0.02 / oz)
+                            - generic "Park Manor Whole Milk, 1 gal" [ref=e1312]
+                            - paragraph [ref=e1313]: SNAP EBT
+                            - paragraph [ref=e1314]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e1317] [cursor=pointer]:
+                          - generic [ref=e1318]: Add to cart
+                  - generic [ref=e1321]:
+                    - button "Add H-E-B Lactose Free 2% Reduced Fat Milk, 1/2 gal to list" [ref=e1323] [cursor=pointer]:
+                      - img [ref=e1326]
+                    - generic [ref=e1328]:
+                      - generic [ref=e1331]:
+                        - link [ref=e1332] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-lactose-free-2-reduced-fat-milk-1-2-gal/629469
+                          - list [ref=e1338]:
+                            - listitem [ref=e1339]:
+                              - img [ref=e1342]
+                            - listitem [ref=e1343]:
+                              - img [ref=e1346]
+                        - list [ref=e1347]:
+                          - listitem [ref=e1348]
+                          - listitem [ref=e1349]
+                      - generic [ref=e1350]:
+                        - link "H-E-B Lactose Free 2% Reduced Fat Milk, 1/2 gal, $3.16 each. $0.05 per oz." [ref=e1351] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-lactose-free-2-reduced-fat-milk-1-2-gal/629469
+                          - generic [ref=e1356]:
+                            - generic [ref=e1357]:
+                              - generic [ref=e1358]:
+                                - generic [ref=e1359]: $3.16
+                                - generic [ref=e1360]: each
+                              - generic [ref=e1361]: ($0.05 / oz)
+                            - generic "H-E-B Lactose Free 2% Reduced Fat Milk, 1/2 gal" [ref=e1363]
+                            - paragraph [ref=e1364]: SNAP EBT
+                            - paragraph [ref=e1365]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e1368] [cursor=pointer]:
+                          - generic [ref=e1369]: Add to cart
+                  - generic [ref=e1372]:
+                    - button "Add Horizon Organic Whole Milk, 1 gal to list" [ref=e1374] [cursor=pointer]:
+                      - img [ref=e1377]
+                    - generic [ref=e1379]:
+                      - generic [ref=e1382]:
+                        - link [ref=e1383] [cursor=pointer]:
+                          - /url: /product-detail/horizon-organic-whole-milk-1-gal/540143
+                          - list [ref=e1389]:
+                            - listitem [ref=e1390]:
+                              - img [ref=e1393]
+                            - listitem [ref=e1394]:
+                              - img [ref=e1397]
+                        - list [ref=e1398]:
+                          - listitem [ref=e1399]
+                          - listitem [ref=e1400]
+                      - generic [ref=e1401]:
+                        - link "Horizon Organic Whole Milk, 1 gal, $8.48 each. $0.07 per oz." [ref=e1402] [cursor=pointer]:
+                          - /url: /product-detail/horizon-organic-whole-milk-1-gal/540143
+                          - generic [ref=e1407]:
+                            - generic [ref=e1408]:
+                              - generic [ref=e1409]:
+                                - generic [ref=e1410]: $8.48
+                                - generic [ref=e1411]: each
+                              - generic [ref=e1412]: ($0.07 / oz)
+                            - generic "Horizon Organic Whole Milk, 1 gal" [ref=e1414]
+                            - paragraph [ref=e1415]: SNAP EBT
+                            - paragraph [ref=e1416]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e1419] [cursor=pointer]:
+                          - generic [ref=e1420]: Add to cart
+                  - generic [ref=e1423]:
+                    - button "Add H-E-B Reduced Fat 2% Milk, 1 pt to list" [ref=e1425] [cursor=pointer]:
+                      - img [ref=e1428]
+                    - generic [ref=e1430]:
+                      - generic [ref=e1433]:
+                        - link [ref=e1434] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-reduced-fat-2-milk-1-pt/658771
+                          - list [ref=e1440]:
+                            - listitem [ref=e1441]:
+                              - img [ref=e1444]
+                            - listitem [ref=e1445]:
+                              - img [ref=e1448]
+                        - list [ref=e1449]:
+                          - listitem [ref=e1450]
+                          - listitem [ref=e1451]
+                      - generic [ref=e1452]:
+                        - link "H-E-B Reduced Fat 2% Milk, 1 pt, $1.00 each. $0.06 per oz." [ref=e1453] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-reduced-fat-2-milk-1-pt/658771
+                          - generic [ref=e1458]:
+                            - generic [ref=e1459]:
+                              - generic [ref=e1460]:
+                                - generic [ref=e1461]: $1.00
+                                - generic [ref=e1462]: each
+                              - generic [ref=e1463]: ($0.06 / oz)
+                            - generic "H-E-B Reduced Fat 2% Milk, 1 pt" [ref=e1465]
+                            - paragraph [ref=e1466]: SNAP EBT
+                            - paragraph [ref=e1467]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e1470] [cursor=pointer]:
+                          - generic [ref=e1471]: Add to cart
+                  - generic [ref=e1474]:
+                    - button "Add Lactaid Lactose Free Whole Milk, 96 oz to list" [ref=e1476] [cursor=pointer]:
+                      - img [ref=e1479]
+                    - generic [ref=e1481]:
+                      - link [ref=e1485] [cursor=pointer]:
+                        - /url: /product-detail/lactaid-lactose-free-whole-milk-96-oz/1352535
+                        - list [ref=e1491]:
+                          - listitem [ref=e1492]:
+                            - img [ref=e1495]
+                      - generic [ref=e1496]:
+                        - link "Lactaid Lactose Free Whole Milk, 96 oz, $6.38 each. $0.07 per oz." [ref=e1497] [cursor=pointer]:
+                          - /url: /product-detail/lactaid-lactose-free-whole-milk-96-oz/1352535
+                          - generic [ref=e1502]:
+                            - generic [ref=e1503]:
+                              - generic [ref=e1504]:
+                                - generic [ref=e1505]: $6.38
+                                - generic [ref=e1506]: each
+                              - generic [ref=e1507]: ($0.07 / oz)
+                            - generic "Lactaid Lactose Free Whole Milk, 96 oz" [ref=e1509]
+                            - paragraph [ref=e1510]: SNAP EBT
+                            - paragraph [ref=e1511]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Out of stock" [disabled] [ref=e1514]:
+                          - generic [ref=e1515]: Out of stock
+                    - button "Find similar items" [ref=e1519] [cursor=pointer]:
+                      - generic [ref=e1520]: Find similar items
+                  - generic [ref=e1522]:
+                    - button "Add H-E-B Mootopia Lactose Free Fat Free Milk, 1/2 gal to list" [ref=e1524] [cursor=pointer]:
+                      - img [ref=e1527]
+                    - generic [ref=e1529]:
+                      - link [ref=e1533] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-mootopia-lactose-free-fat-free-milk-1-2-gal/671075
+                        - list [ref=e1539]:
+                          - listitem [ref=e1540]:
+                            - img [ref=e1543]
+                      - generic [ref=e1544]:
+                        - link "H-E-B Mootopia Lactose Free Fat Free Milk, 1/2 gal, $5.18 each. $0.08 per oz." [ref=e1545] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-mootopia-lactose-free-fat-free-milk-1-2-gal/671075
+                          - generic [ref=e1550]:
+                            - generic [ref=e1551]:
+                              - generic [ref=e1552]:
+                                - generic [ref=e1553]: $5.18
+                                - generic [ref=e1554]: each
+                              - generic [ref=e1555]: ($0.08 / oz)
+                            - generic "H-E-B Mootopia Lactose Free Fat Free Milk, 1/2 gal" [ref=e1557]
+                            - paragraph [ref=e1558]: SNAP EBT
+                            - paragraph [ref=e1559]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e1562] [cursor=pointer]:
+                          - generic [ref=e1563]: Add to cart
+                  - generic [ref=e1566]:
+                    - button "Add Fairlife Lactose Free Fat Free Ultra-Filtered Milk, 52 oz to list" [ref=e1568] [cursor=pointer]:
+                      - img [ref=e1571]
+                    - generic [ref=e1573]:
+                      - generic [ref=e1576]:
+                        - link [ref=e1577] [cursor=pointer]:
+                          - /url: /product-detail/fairlife-lactose-free-fat-free-ultra-filtered-milk-52-oz/1838033
+                          - list [ref=e1583]:
+                            - listitem [ref=e1584]:
+                              - img [ref=e1587]
+                            - listitem [ref=e1588]:
+                              - img [ref=e1591]
+                            - listitem [ref=e1592]:
+                              - img [ref=e1595]
+                            - listitem [ref=e1596]:
+                              - img [ref=e1599]
+                            - listitem [ref=e1600]:
+                              - img [ref=e1603]
+                        - list [ref=e1604]:
+                          - listitem [ref=e1605]
+                          - listitem [ref=e1606]
+                          - listitem [ref=e1607]
+                          - listitem [ref=e1608]
+                          - listitem [ref=e1609]
+                      - generic [ref=e1610]:
+                        - link "Fairlife Lactose Free Fat Free Ultra-Filtered Milk, 52 oz, $5.32 each. $0.10 per oz." [ref=e1611] [cursor=pointer]:
+                          - /url: /product-detail/fairlife-lactose-free-fat-free-ultra-filtered-milk-52-oz/1838033
+                          - generic [ref=e1616]:
+                            - generic [ref=e1617]:
+                              - generic [ref=e1618]:
+                                - generic [ref=e1619]: $5.32
+                                - generic [ref=e1620]: each
+                              - generic [ref=e1621]: ($0.10 / oz)
+                            - generic "Fairlife Lactose Free Fat Free Ultra-Filtered Milk, 52 oz" [ref=e1623]
+                            - paragraph [ref=e1624]: SNAP EBT
+                            - paragraph [ref=e1625]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e1628] [cursor=pointer]:
+                          - generic [ref=e1629]: Add to cart
+                  - generic [ref=e1632]:
+                    - button "Add Park Manor 2% Reduced Fat Milk, 1 gal to list" [ref=e1634] [cursor=pointer]:
+                      - img [ref=e1637]
+                    - generic [ref=e1639]:
+                      - link [ref=e1643] [cursor=pointer]:
+                        - /url: /product-detail/park-manor-2-reduced-fat-milk-1-gal/1073488
+                        - list [ref=e1649]:
+                          - listitem [ref=e1650]:
+                            - img [ref=e1653]
+                      - generic [ref=e1654]:
+                        - link "Park Manor 2% Reduced Fat Milk, 1 gal, $2.76 each. $0.02 per oz." [ref=e1655] [cursor=pointer]:
+                          - /url: /product-detail/park-manor-2-reduced-fat-milk-1-gal/1073488
+                          - generic [ref=e1660]:
+                            - generic [ref=e1661]:
+                              - generic [ref=e1662]:
+                                - generic [ref=e1663]: $2.76
+                                - generic [ref=e1664]: each
+                              - generic [ref=e1665]: ($0.02 / oz)
+                            - generic "Park Manor 2% Reduced Fat Milk, 1 gal" [ref=e1667]
+                            - paragraph [ref=e1668]: SNAP EBT
+                            - paragraph [ref=e1669]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e1672] [cursor=pointer]:
+                          - generic [ref=e1673]: Add to cart
+                  - generic [ref=e1676]:
+                    - button "Add Park Manor 1% Lowfat Milk, 1 gal to list" [ref=e1678] [cursor=pointer]:
+                      - img [ref=e1681]
+                    - generic [ref=e1683]:
+                      - link [ref=e1687] [cursor=pointer]:
+                        - /url: /product-detail/park-manor-1-lowfat-milk-1-gal/1784749
+                        - list [ref=e1693]:
+                          - listitem [ref=e1694]:
+                            - img [ref=e1697]
+                      - generic [ref=e1698]:
+                        - link "Park Manor 1% Lowfat Milk, 1 gal, $2.76 each. $0.02 per oz." [ref=e1699] [cursor=pointer]:
+                          - /url: /product-detail/park-manor-1-lowfat-milk-1-gal/1784749
+                          - generic [ref=e1704]:
+                            - generic [ref=e1705]:
+                              - generic [ref=e1706]:
+                                - generic [ref=e1707]: $2.76
+                                - generic [ref=e1708]: each
+                              - generic [ref=e1709]: ($0.02 / oz)
+                            - generic "Park Manor 1% Lowfat Milk, 1 gal" [ref=e1711]
+                            - paragraph [ref=e1712]: SNAP EBT
+                            - paragraph [ref=e1713]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e1716] [cursor=pointer]:
+                          - generic [ref=e1717]: Add to cart
+                  - generic [ref=e1720]:
+                    - button "Add a2 Milk Whole Milk, 59 oz to list" [ref=e1722] [cursor=pointer]:
+                      - img [ref=e1725]
+                    - generic [ref=e1727]:
+                      - generic [ref=e1730]:
+                        - link [ref=e1731] [cursor=pointer]:
+                          - /url: /product-detail/a2-milk-whole-milk-59-oz/1953832
+                          - list [ref=e1737]:
+                            - listitem [ref=e1738]:
+                              - img [ref=e1741]
+                            - listitem [ref=e1742]:
+                              - img [ref=e1745]
+                            - listitem [ref=e1746]:
+                              - img [ref=e1749]
+                            - listitem [ref=e1750]:
+                              - img [ref=e1753]
+                        - list [ref=e1754]:
+                          - listitem [ref=e1755]
+                          - listitem [ref=e1756]
+                          - listitem [ref=e1757]
+                          - listitem [ref=e1758]
+                      - generic [ref=e1759]:
+                        - link "a2 Milk Whole Milk, 59 oz, $4.37 each. $0.07 per oz. Coupon available." [ref=e1760] [cursor=pointer]:
+                          - /url: /product-detail/a2-milk-whole-milk-59-oz/1953832
+                          - generic [ref=e1763]:
+                            - paragraph [ref=e1765]: Coupon
+                            - generic [ref=e1766]:
+                              - generic [ref=e1767]:
+                                - generic [ref=e1768]:
+                                  - generic [ref=e1769]: $4.37
+                                  - generic [ref=e1770]: each
+                                - generic [ref=e1771]: ($0.07 / oz)
+                              - generic "a2 Milk Whole Milk, 59 oz" [ref=e1773]
+                              - paragraph [ref=e1774]: SNAP EBT
+                              - paragraph [ref=e1775]:
+                                - button "In Dairy on the Back Wall":
+                                  - generic:
+                                    - generic:
+                                      - generic:
+                                        - generic: In Dairy on the Back Wall
+                        - button "Out of stock" [disabled] [ref=e1778]:
+                          - generic [ref=e1779]: Out of stock
+                    - button "Find similar items" [ref=e1783] [cursor=pointer]:
+                      - generic [ref=e1784]: Find similar items
+                  - generic [ref=e1786]:
+                    - button "Add Hill Country Fare Fat Free Milk, 1 gal to list" [ref=e1788] [cursor=pointer]:
+                      - img [ref=e1791]
+                    - generic [ref=e1793]:
+                      - link [ref=e1797] [cursor=pointer]:
+                        - /url: /product-detail/hill-country-fare-fat-free-milk-1-gal/314128
+                        - list [ref=e1803]:
+                          - listitem [ref=e1804]:
+                            - img [ref=e1807]
+                      - generic [ref=e1808]:
+                        - link "Hill Country Fare Fat Free Milk, 1 gal, $3.26 each. $0.03 per oz." [ref=e1809] [cursor=pointer]:
+                          - /url: /product-detail/hill-country-fare-fat-free-milk-1-gal/314128
+                          - generic [ref=e1814]:
+                            - generic [ref=e1815]:
+                              - generic [ref=e1816]:
+                                - generic [ref=e1817]: $3.26
+                                - generic [ref=e1818]: each
+                              - generic [ref=e1819]: ($0.03 / oz)
+                            - generic "Hill Country Fare Fat Free Milk, 1 gal" [ref=e1821]
+                            - paragraph [ref=e1822]: SNAP EBT
+                            - paragraph [ref=e1823]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e1826] [cursor=pointer]:
+                          - generic [ref=e1827]: Add to cart
+                  - generic [ref=e1830]:
+                    - button "Add H-E-B Fat-Free Milk, 1 gal to list" [ref=e1832] [cursor=pointer]:
+                      - img [ref=e1835]
+                    - generic [ref=e1837]:
+                      - generic [ref=e1840]:
+                        - link [ref=e1841] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-fat-free-milk-1-gal/314132
+                          - list [ref=e1847]:
+                            - listitem [ref=e1848]:
+                              - img [ref=e1851]
+                            - listitem [ref=e1852]:
+                              - img [ref=e1855]
+                        - list [ref=e1856]:
+                          - listitem [ref=e1857]
+                          - listitem [ref=e1858]
+                      - generic [ref=e1859]:
+                        - link "H-E-B Fat-Free Milk, 1 gal, $3.66 each. $0.03 per oz." [ref=e1860] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-fat-free-milk-1-gal/314132
+                          - generic [ref=e1865]:
+                            - generic [ref=e1866]:
+                              - generic [ref=e1867]:
+                                - generic [ref=e1868]: $3.66
+                                - generic [ref=e1869]: each
+                              - generic [ref=e1870]: ($0.03 / oz)
+                            - generic "H-E-B Fat-Free Milk, 1 gal" [ref=e1872]
+                            - paragraph [ref=e1873]: SNAP EBT
+                            - paragraph [ref=e1874]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e1877] [cursor=pointer]:
+                          - generic [ref=e1878]: Add to cart
+                  - generic [ref=e1881]:
+                    - button "Add Meyenberg Goat Milk, 1/2 gal to list" [ref=e1883] [cursor=pointer]:
+                      - img [ref=e1886]
+                    - generic [ref=e1888]:
+                      - generic [ref=e1891]:
+                        - link [ref=e1892] [cursor=pointer]:
+                          - /url: /product-detail/meyenberg-goat-milk-1-2-gal/1414619
+                          - list [ref=e1898]:
+                            - listitem [ref=e1899]:
+                              - img [ref=e1902]
+                            - listitem [ref=e1903]:
+                              - img [ref=e1906]
+                            - listitem [ref=e1907]:
+                              - img [ref=e1910]
+                            - listitem [ref=e1911]:
+                              - img [ref=e1914]
+                            - listitem [ref=e1915]:
+                              - img [ref=e1918]
+                        - list [ref=e1919]:
+                          - listitem [ref=e1920]
+                          - listitem [ref=e1921]
+                          - listitem [ref=e1922]
+                          - listitem [ref=e1923]
+                          - listitem [ref=e1924]
+                      - generic [ref=e1925]:
+                        - link "Meyenberg Goat Milk, 1/2 gal, $12.24 each. $0.19 per oz." [ref=e1926] [cursor=pointer]:
+                          - /url: /product-detail/meyenberg-goat-milk-1-2-gal/1414619
+                          - generic [ref=e1931]:
+                            - generic [ref=e1932]:
+                              - generic [ref=e1933]:
+                                - generic [ref=e1934]: $12.24
+                                - generic [ref=e1935]: each
+                              - generic [ref=e1936]: ($0.19 / oz)
+                            - generic "Meyenberg Goat Milk, 1/2 gal" [ref=e1938]
+                            - paragraph [ref=e1939]: SNAP EBT
+                            - paragraph [ref=e1940]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e1943] [cursor=pointer]:
+                          - generic [ref=e1944]: Add to cart
+                  - generic [ref=e1947]:
+                    - button "Add Lactaid 100% Lactose Free Calcium Enriched 2% Reduced Fat Milk, 1/2 gal to list" [ref=e1949] [cursor=pointer]:
+                      - img [ref=e1952]
+                    - generic [ref=e1954]:
+                      - link [ref=e1958] [cursor=pointer]:
+                        - /url: /product-detail/lactaid-100-lactose-free-calcium-enriched-2-reduced-fat-milk-1-2-gal/477005
+                        - list [ref=e1964]:
+                          - listitem [ref=e1965]:
+                            - img [ref=e1968]
+                      - generic [ref=e1969]:
+                        - link "Lactaid 100% Lactose Free Calcium Enriched 2% Reduced Fat Milk, 1/2 gal, $4.48 each. $0.07 per oz." [ref=e1970] [cursor=pointer]:
+                          - /url: /product-detail/lactaid-100-lactose-free-calcium-enriched-2-reduced-fat-milk-1-2-gal/477005
+                          - generic [ref=e1975]:
+                            - generic [ref=e1976]:
+                              - generic [ref=e1977]:
+                                - generic [ref=e1978]: $4.48
+                                - generic [ref=e1979]: each
+                              - generic [ref=e1980]: ($0.07 / oz)
+                            - generic "Lactaid 100% Lactose Free Calcium Enriched 2% Reduced Fat Milk, 1/2 gal" [ref=e1982]
+                            - paragraph [ref=e1983]: SNAP EBT
+                            - paragraph [ref=e1984]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e1987] [cursor=pointer]:
+                          - generic [ref=e1988]: Add to cart
+                  - generic [ref=e1991]:
+                    - button "Add H-E-B Chocolate Milk, 1 gal to list" [ref=e1993] [cursor=pointer]:
+                      - img [ref=e1996]
+                    - generic [ref=e1998]:
+                      - link [ref=e2002] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-chocolate-milk-1-gal/658779
+                        - list [ref=e2008]:
+                          - listitem [ref=e2009]:
+                            - img [ref=e2012]
+                      - generic [ref=e2013]:
+                        - link "H-E-B Chocolate Milk, 1 gal, $4.78 each. $0.04 per oz." [ref=e2014] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-chocolate-milk-1-gal/658779
+                          - generic [ref=e2019]:
+                            - generic [ref=e2020]:
+                              - generic [ref=e2021]:
+                                - generic [ref=e2022]: $4.78
+                                - generic [ref=e2023]: each
+                              - generic [ref=e2024]: ($0.04 / oz)
+                            - generic "H-E-B Chocolate Milk, 1 gal" [ref=e2026]
+                            - paragraph [ref=e2027]: SNAP EBT
+                            - paragraph [ref=e2028]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e2031] [cursor=pointer]:
+                          - generic [ref=e2032]: Add to cart
+                  - generic [ref=e2035]:
+                    - button "Add H-E-B Chocolate Milk, 1/2 gal to list" [ref=e2037] [cursor=pointer]:
+                      - img [ref=e2040]
+                    - generic [ref=e2042]:
+                      - link [ref=e2046] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-chocolate-milk-1-2-gal/314160
+                        - list [ref=e2052]:
+                          - listitem [ref=e2053]:
+                            - img [ref=e2056]
+                      - generic [ref=e2057]:
+                        - link "H-E-B Chocolate Milk, 1/2 gal, $2.98 each. $0.05 per oz." [ref=e2058] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-chocolate-milk-1-2-gal/314160
+                          - generic [ref=e2063]:
+                            - generic [ref=e2064]:
+                              - generic [ref=e2065]:
+                                - generic [ref=e2066]: $2.98
+                                - generic [ref=e2067]: each
+                              - generic [ref=e2068]: ($0.05 / oz)
+                            - generic "H-E-B Chocolate Milk, 1/2 gal" [ref=e2070]
+                            - paragraph [ref=e2071]: SNAP EBT
+                            - paragraph [ref=e2072]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e2075] [cursor=pointer]:
+                          - generic [ref=e2076]: Add to cart
+                  - generic [ref=e2079]:
+                    - button "Add a2 Milk 2% Reduced Fat Milk, 59 oz to list" [ref=e2081] [cursor=pointer]:
+                      - img [ref=e2084]
+                    - generic [ref=e2086]:
+                      - generic [ref=e2089]:
+                        - link [ref=e2090] [cursor=pointer]:
+                          - /url: /product-detail/a2-milk-2-reduced-fat-milk-59-oz/2297541
+                          - list [ref=e2096]:
+                            - listitem [ref=e2097]:
+                              - img [ref=e2100]
+                            - listitem [ref=e2101]:
+                              - img [ref=e2104]
+                            - listitem [ref=e2105]:
+                              - img [ref=e2108]
+                            - listitem [ref=e2109]:
+                              - img [ref=e2112]
+                        - list [ref=e2113]:
+                          - listitem [ref=e2114]
+                          - listitem [ref=e2115]
+                          - listitem [ref=e2116]
+                          - listitem [ref=e2117]
+                      - generic [ref=e2118]:
+                        - link "a2 Milk 2% Reduced Fat Milk, 59 oz, $4.37 each. $0.07 per oz. Coupon available." [ref=e2119] [cursor=pointer]:
+                          - /url: /product-detail/a2-milk-2-reduced-fat-milk-59-oz/2297541
+                          - generic [ref=e2122]:
+                            - paragraph [ref=e2124]: Coupon
+                            - generic [ref=e2125]:
+                              - generic [ref=e2126]:
+                                - generic [ref=e2127]:
+                                  - generic [ref=e2128]: $4.37
+                                  - generic [ref=e2129]: each
+                                - generic [ref=e2130]: ($0.07 / oz)
+                              - generic "a2 Milk 2% Reduced Fat Milk, 59 oz" [ref=e2132]
+                              - paragraph [ref=e2133]: SNAP EBT
+                              - paragraph [ref=e2134]:
+                                - button "In Dairy on the Back Wall":
+                                  - generic:
+                                    - generic:
+                                      - generic:
+                                        - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e2137] [cursor=pointer]:
+                          - generic [ref=e2138]: Add to cart
+                  - generic [ref=e2141]:
+                    - button "Add H-E-B Lactose Free Fat Free Milk, 1/2 gal to list" [ref=e2143] [cursor=pointer]:
+                      - img [ref=e2146]
+                    - generic [ref=e2148]:
+                      - generic [ref=e2151]:
+                        - link [ref=e2152] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-lactose-free-fat-free-milk-1-2-gal/629652
+                          - list [ref=e2158]:
+                            - listitem [ref=e2159]:
+                              - img [ref=e2162]
+                            - listitem [ref=e2163]:
+                              - img [ref=e2166]
+                        - list [ref=e2167]:
+                          - listitem [ref=e2168]
+                          - listitem [ref=e2169]
+                      - generic [ref=e2170]:
+                        - link "H-E-B Lactose Free Fat Free Milk, 1/2 gal, $3.16 each. $0.05 per oz." [ref=e2171] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-lactose-free-fat-free-milk-1-2-gal/629652
+                          - generic [ref=e2176]:
+                            - generic [ref=e2177]:
+                              - generic [ref=e2178]:
+                                - generic [ref=e2179]: $3.16
+                                - generic [ref=e2180]: each
+                              - generic [ref=e2181]: ($0.05 / oz)
+                            - generic "H-E-B Lactose Free Fat Free Milk, 1/2 gal" [ref=e2183]
+                            - paragraph [ref=e2184]: SNAP EBT
+                            - paragraph [ref=e2185]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e2188] [cursor=pointer]:
+                          - generic [ref=e2189]: Add to cart
+                  - generic [ref=e2192]:
+                    - button "Add Yoo-hoo Chocolate Drink 10 pk Boxes, 6.5 oz to list" [ref=e2194] [cursor=pointer]:
+                      - img [ref=e2197]
+                    - generic [ref=e2199]:
+                      - generic [ref=e2202]:
+                        - link [ref=e2203] [cursor=pointer]:
+                          - /url: /product-detail/yoo-hoo-chocolate-drink-10-pk-boxes-6-5-oz/173911
+                          - list [ref=e2209]:
+                            - listitem [ref=e2210]:
+                              - img [ref=e2213]
+                            - listitem [ref=e2214]:
+                              - img [ref=e2217]
+                        - list [ref=e2218]:
+                          - listitem [ref=e2219]
+                          - listitem [ref=e2220]
+                      - generic [ref=e2221]:
+                        - link "Yoo-hoo Chocolate Drink 10 pk Boxes, 6.5 oz, $3.98 each. $0.06 per oz." [ref=e2222] [cursor=pointer]:
+                          - /url: /product-detail/yoo-hoo-chocolate-drink-10-pk-boxes-6-5-oz/173911
+                          - generic [ref=e2227]:
+                            - generic [ref=e2228]:
+                              - generic [ref=e2229]:
+                                - generic [ref=e2230]: $3.98
+                                - generic [ref=e2231]: each
+                              - generic [ref=e2232]: ($0.06 / oz)
+                            - generic "Yoo-hoo Chocolate Drink 10 pk Boxes, 6.5 oz" [ref=e2234]
+                            - paragraph [ref=e2235]: SNAP EBT
+                            - paragraph [ref=e2236]:
+                              - button "Aisle 13":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: Aisle 13
+                        - button "Add to cart" [ref=e2239] [cursor=pointer]:
+                          - generic [ref=e2240]: Add to cart
+                  - generic [ref=e2243]:
+                    - button "Add H-E-B Mootopia Lactose Free 2% Reduced Fat Chocolate Milk, 1/2 gal to list" [ref=e2245] [cursor=pointer]:
+                      - img [ref=e2248]
+                    - generic [ref=e2250]:
+                      - link [ref=e2254] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-mootopia-lactose-free-2-reduced-fat-chocolate-milk-1-2-gal/730555
+                        - list [ref=e2260]:
+                          - listitem [ref=e2261]:
+                            - img [ref=e2264]
+                      - generic [ref=e2265]:
+                        - link "H-E-B Mootopia Lactose Free 2% Reduced Fat Chocolate Milk, 1/2 gal, $5.18 each. $0.08 per oz." [ref=e2266] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-mootopia-lactose-free-2-reduced-fat-chocolate-milk-1-2-gal/730555
+                          - generic [ref=e2271]:
+                            - generic [ref=e2272]:
+                              - generic [ref=e2273]:
+                                - generic [ref=e2274]: $5.18
+                                - generic [ref=e2275]: each
+                              - generic [ref=e2276]: ($0.08 / oz)
+                            - generic "H-E-B Mootopia Lactose Free 2% Reduced Fat Chocolate Milk, 1/2 gal" [ref=e2278]
+                            - paragraph [ref=e2279]: SNAP EBT
+                            - paragraph [ref=e2280]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e2283] [cursor=pointer]:
+                          - generic [ref=e2284]: Add to cart
+                  - generic [ref=e2287]:
+                    - button "Add H-E-B Mootopia Lactose Free 2% Reduced Fat Vanilla Milk, 1/2 gal to list" [ref=e2289] [cursor=pointer]:
+                      - img [ref=e2292]
+                    - generic [ref=e2294]:
+                      - link [ref=e2298] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-mootopia-lactose-free-2-reduced-fat-vanilla-milk-1-2-gal/1640462
+                        - list [ref=e2304]:
+                          - listitem [ref=e2305]:
+                            - img [ref=e2308]
+                      - generic [ref=e2309]:
+                        - link "H-E-B Mootopia Lactose Free 2% Reduced Fat Vanilla Milk, 1/2 gal, $5.18 each. $0.08 per oz." [ref=e2310] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-mootopia-lactose-free-2-reduced-fat-vanilla-milk-1-2-gal/1640462
+                          - generic [ref=e2315]:
+                            - generic [ref=e2316]:
+                              - generic [ref=e2317]:
+                                - generic [ref=e2318]: $5.18
+                                - generic [ref=e2319]: each
+                              - generic [ref=e2320]: ($0.08 / oz)
+                            - generic "H-E-B Mootopia Lactose Free 2% Reduced Fat Vanilla Milk, 1/2 gal" [ref=e2322]
+                            - paragraph [ref=e2323]: SNAP EBT
+                            - paragraph [ref=e2324]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e2327] [cursor=pointer]:
+                          - generic [ref=e2328]: Add to cart
+                  - generic [ref=e2331]:
+                    - button "Add Central Market Organics 2% Reduced Fat Milk, 1 gal to list" [ref=e2333] [cursor=pointer]:
+                      - img [ref=e2336]
+                    - generic [ref=e2338]:
+                      - link [ref=e2342] [cursor=pointer]:
+                        - /url: /product-detail/central-market-organics-2-reduced-fat-milk-1-gal/931317
+                        - list [ref=e2348]:
+                          - listitem [ref=e2349]:
+                            - img [ref=e2352]
+                      - generic [ref=e2353]:
+                        - link "Central Market Organics 2% Reduced Fat Milk, 1 gal, $7.78 each. $0.06 per oz." [ref=e2354] [cursor=pointer]:
+                          - /url: /product-detail/central-market-organics-2-reduced-fat-milk-1-gal/931317
+                          - generic [ref=e2359]:
+                            - generic [ref=e2360]:
+                              - generic [ref=e2361]:
+                                - generic [ref=e2362]: $7.78
+                                - generic [ref=e2363]: each
+                              - generic [ref=e2364]: ($0.06 / oz)
+                            - generic "Central Market Organics 2% Reduced Fat Milk, 1 gal" [ref=e2366]
+                            - paragraph [ref=e2367]: SNAP EBT
+                            - paragraph [ref=e2368]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Out of stock" [disabled] [ref=e2371]:
+                          - generic [ref=e2372]: Out of stock
+                    - button "Find similar items" [ref=e2376] [cursor=pointer]:
+                      - generic [ref=e2377]: Find similar items
+                  - generic [ref=e2379]:
+                    - button "Add Promised Land Midnight Chocolate Whole Milk, 48 oz to list" [ref=e2381] [cursor=pointer]:
+                      - img [ref=e2384]
+                    - generic [ref=e2386]:
+                      - generic [ref=e2389]:
+                        - link [ref=e2390] [cursor=pointer]:
+                          - /url: /product-detail/promised-land-midnight-chocolate-whole-milk-48-oz/908699
+                          - list [ref=e2396]:
+                            - listitem [ref=e2397]:
+                              - img [ref=e2400]
+                            - listitem [ref=e2401]:
+                              - img [ref=e2404]
+                            - listitem [ref=e2405]:
+                              - img [ref=e2408]
+                            - listitem [ref=e2409]:
+                              - img [ref=e2412]
+                        - list [ref=e2413]:
+                          - listitem [ref=e2414]
+                          - listitem [ref=e2415]
+                          - listitem [ref=e2416]
+                          - listitem [ref=e2417]
+                      - generic [ref=e2418]:
+                        - link "Promised Land Midnight Chocolate Whole Milk, 48 oz, $5.38 each. $0.11 per fl oz." [ref=e2419] [cursor=pointer]:
+                          - /url: /product-detail/promised-land-midnight-chocolate-whole-milk-48-oz/908699
+                          - generic [ref=e2424]:
+                            - generic [ref=e2425]:
+                              - generic [ref=e2426]:
+                                - generic [ref=e2427]: $5.38
+                                - generic [ref=e2428]: each
+                              - generic [ref=e2429]: ($0.11 / fl oz)
+                            - generic "Promised Land Midnight Chocolate Whole Milk, 48 oz" [ref=e2431]
+                            - paragraph [ref=e2432]: SNAP EBT
+                            - paragraph [ref=e2433]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e2436] [cursor=pointer]:
+                          - generic [ref=e2437]: Add to cart
+                  - generic [ref=e2440]:
+                    - button "Add Polar Premium Coconut Milk, 13.5 oz to list" [ref=e2442] [cursor=pointer]:
+                      - img [ref=e2445]
+                    - generic [ref=e2447]:
+                      - generic [ref=e2450]:
+                        - link [ref=e2451] [cursor=pointer]:
+                          - /url: /product-detail/polar-premium-coconut-milk-13-5-oz/1187205
+                          - list [ref=e2457]:
+                            - listitem [ref=e2458]:
+                              - img [ref=e2461]
+                            - listitem [ref=e2462]:
+                              - img [ref=e2465]
+                            - listitem [ref=e2466]:
+                              - img [ref=e2469]
+                            - listitem [ref=e2470]:
+                              - img [ref=e2473]
+                            - listitem [ref=e2474]:
+                              - img [ref=e2477]
+                        - list [ref=e2478]:
+                          - listitem [ref=e2479]
+                          - listitem [ref=e2480]
+                          - listitem [ref=e2481]
+                          - listitem [ref=e2482]
+                          - listitem [ref=e2483]
+                      - generic [ref=e2484]:
+                        - link "Polar Premium Coconut Milk, 13.5 oz, $2.58 each. $0.19 per oz." [ref=e2485] [cursor=pointer]:
+                          - /url: /product-detail/polar-premium-coconut-milk-13-5-oz/1187205
+                          - generic [ref=e2490]:
+                            - generic [ref=e2491]:
+                              - generic [ref=e2492]:
+                                - generic [ref=e2493]: $2.58
+                                - generic [ref=e2494]: each
+                              - generic [ref=e2495]: ($0.19 / oz)
+                            - generic "Polar Premium Coconut Milk, 13.5 oz" [ref=e2497]
+                            - paragraph [ref=e2498]: SNAP EBT
+                            - paragraph [ref=e2499]:
+                              - button "Aisle 4":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: Aisle 4
+                        - button "Add to cart" [ref=e2502] [cursor=pointer]:
+                          - generic [ref=e2503]: Add to cart
+                  - generic [ref=e2506]:
+                    - button "Add So Delicious Dairy Free Unsweetened Vanilla Coconut Milk, 1/2 gal to list" [ref=e2508] [cursor=pointer]:
+                      - img [ref=e2511]
+                    - generic [ref=e2513]:
+                      - generic [ref=e2516]:
+                        - link [ref=e2517] [cursor=pointer]:
+                          - /url: /product-detail/so-delicious-dairy-free-unsweetened-vanilla-coconut-milk-1-2-gal/1636349
+                          - list [ref=e2523]:
+                            - listitem [ref=e2524]:
+                              - img [ref=e2527]
+                            - listitem [ref=e2528]:
+                              - img [ref=e2531]
+                            - listitem [ref=e2532]:
+                              - img [ref=e2535]
+                        - list [ref=e2536]:
+                          - listitem [ref=e2537]
+                          - listitem [ref=e2538]
+                          - listitem [ref=e2539]
+                      - generic [ref=e2540]:
+                        - link "So Delicious Dairy Free Unsweetened Vanilla Coconut Milk, 1/2 gal, $3.97 each. $0.06 per oz." [ref=e2541] [cursor=pointer]:
+                          - /url: /product-detail/so-delicious-dairy-free-unsweetened-vanilla-coconut-milk-1-2-gal/1636349
+                          - generic [ref=e2546]:
+                            - generic [ref=e2547]:
+                              - generic [ref=e2548]:
+                                - generic [ref=e2549]: $3.97
+                                - generic [ref=e2550]: each
+                              - generic [ref=e2551]: ($0.06 / oz)
+                            - generic "So Delicious Dairy Free Unsweetened Vanilla Coconut Milk, 1/2 gal" [ref=e2553]
+                            - paragraph [ref=e2554]: SNAP EBT
+                            - paragraph [ref=e2555]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e2558] [cursor=pointer]:
+                          - generic [ref=e2559]: Add to cart
+                  - generic [ref=e2562]:
+                    - button "Add H-E-B Lactose Free 1% Low Fat Milk, 1/2 gal to list" [ref=e2564] [cursor=pointer]:
+                      - img [ref=e2567]
+                    - generic [ref=e2569]:
+                      - generic [ref=e2572]:
+                        - link [ref=e2573] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-lactose-free-1-low-fat-milk-1-2-gal/1280424
+                          - list [ref=e2579]:
+                            - listitem [ref=e2580]:
+                              - img [ref=e2583]
+                            - listitem [ref=e2584]:
+                              - img [ref=e2587]
+                        - list [ref=e2588]:
+                          - listitem [ref=e2589]
+                          - listitem [ref=e2590]
+                      - generic [ref=e2591]:
+                        - link "H-E-B Lactose Free 1% Low Fat Milk, 1/2 gal, $3.16 each. $0.05 per oz." [ref=e2592] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-lactose-free-1-low-fat-milk-1-2-gal/1280424
+                          - generic [ref=e2597]:
+                            - generic [ref=e2598]:
+                              - generic [ref=e2599]:
+                                - generic [ref=e2600]: $3.16
+                                - generic [ref=e2601]: each
+                              - generic [ref=e2602]: ($0.05 / oz)
+                            - generic "H-E-B Lactose Free 1% Low Fat Milk, 1/2 gal" [ref=e2604]
+                            - paragraph [ref=e2605]: SNAP EBT
+                            - paragraph [ref=e2606]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e2609] [cursor=pointer]:
+                          - generic [ref=e2610]: Add to cart
+                  - generic [ref=e2613]:
+                    - button "Add H-E-B Chocolate Milk, 1 pt to list" [ref=e2615] [cursor=pointer]:
+                      - img [ref=e2618]
+                    - generic [ref=e2620]:
+                      - link [ref=e2624] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-chocolate-milk-1-pt/325152
+                        - list [ref=e2630]:
+                          - listitem [ref=e2631]:
+                            - img [ref=e2634]
+                      - generic [ref=e2635]:
+                        - link "H-E-B Chocolate Milk, 1 pt, $1.28 each. $0.08 per oz." [ref=e2636] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-chocolate-milk-1-pt/325152
+                          - generic [ref=e2641]:
+                            - generic [ref=e2642]:
+                              - generic [ref=e2643]:
+                                - generic [ref=e2644]: $1.28
+                                - generic [ref=e2645]: each
+                              - generic [ref=e2646]: ($0.08 / oz)
+                            - generic "H-E-B Chocolate Milk, 1 pt" [ref=e2648]
+                            - paragraph [ref=e2649]: SNAP EBT
+                            - paragraph [ref=e2650]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e2653] [cursor=pointer]:
+                          - generic [ref=e2654]: Add to cart
+                  - generic [ref=e2657]:
+                    - button "Add Borden Dutch Chocolate Milk, 1/2 gal to list" [ref=e2659] [cursor=pointer]:
+                      - img [ref=e2662]
+                    - generic [ref=e2664]:
+                      - link [ref=e2668] [cursor=pointer]:
+                        - /url: /product-detail/borden-dutch-chocolate-milk-1-2-gal/1720550
+                        - list [ref=e2674]:
+                          - listitem [ref=e2675]:
+                            - img [ref=e2678]
+                      - generic [ref=e2679]:
+                        - link "Borden Dutch Chocolate Milk, 1/2 gal, $3.28 each. $0.05 per oz." [ref=e2680] [cursor=pointer]:
+                          - /url: /product-detail/borden-dutch-chocolate-milk-1-2-gal/1720550
+                          - generic [ref=e2685]:
+                            - generic [ref=e2686]:
+                              - generic [ref=e2687]:
+                                - generic [ref=e2688]: $3.28
+                                - generic [ref=e2689]: each
+                              - generic [ref=e2690]: ($0.05 / oz)
+                            - generic "Borden Dutch Chocolate Milk, 1/2 gal" [ref=e2692]
+                            - paragraph [ref=e2693]: SNAP EBT
+                            - paragraph [ref=e2694]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e2697] [cursor=pointer]:
+                          - generic [ref=e2698]: Add to cart
+                  - generic [ref=e2701]:
+                    - button "Add Borden Whole Milk, 1/2 gal to list" [ref=e2703] [cursor=pointer]:
+                      - img [ref=e2706]
+                    - generic [ref=e2708]:
+                      - link [ref=e2712] [cursor=pointer]:
+                        - /url: /product-detail/borden-whole-milk-1-2-gal/1720526
+                        - list [ref=e2718]:
+                          - listitem [ref=e2719]:
+                            - img [ref=e2722]
+                      - generic [ref=e2723]:
+                        - link "Borden Whole Milk, 1/2 gal, $3.68 each. $0.06 per oz." [ref=e2724] [cursor=pointer]:
+                          - /url: /product-detail/borden-whole-milk-1-2-gal/1720526
+                          - generic [ref=e2729]:
+                            - generic [ref=e2730]:
+                              - generic [ref=e2731]:
+                                - generic [ref=e2732]: $3.68
+                                - generic [ref=e2733]: each
+                              - generic [ref=e2734]: ($0.06 / oz)
+                            - generic "Borden Whole Milk, 1/2 gal" [ref=e2736]
+                            - paragraph [ref=e2737]: SNAP EBT
+                            - paragraph [ref=e2738]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e2741] [cursor=pointer]:
+                          - generic [ref=e2742]: Add to cart
+                  - generic [ref=e2745]:
+                    - button "Add H-E-B Chocolate Milk, 1 qt to list" [ref=e2747] [cursor=pointer]:
+                      - img [ref=e2750]
+                    - generic [ref=e2752]:
+                      - link [ref=e2756] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-chocolate-milk-1-qt/325151
+                        - list [ref=e2762]:
+                          - listitem [ref=e2763]:
+                            - img [ref=e2766]
+                      - generic [ref=e2767]:
+                        - link "H-E-B Chocolate Milk, 1 qt, $1.98 each. $0.06 per oz." [ref=e2768] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-chocolate-milk-1-qt/325151
+                          - generic [ref=e2773]:
+                            - generic [ref=e2774]:
+                              - generic [ref=e2775]:
+                                - generic [ref=e2776]: $1.98
+                                - generic [ref=e2777]: each
+                              - generic [ref=e2778]: ($0.06 / oz)
+                            - generic "H-E-B Chocolate Milk, 1 qt" [ref=e2780]
+                            - paragraph [ref=e2781]: SNAP EBT
+                            - paragraph [ref=e2782]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e2785] [cursor=pointer]:
+                          - generic [ref=e2786]: Add to cart
+                  - generic [ref=e2789]:
+                    - button "Add H-E-B Organics Lactose Free Whole Milk, 1/2 gal to list" [ref=e2791] [cursor=pointer]:
+                      - img [ref=e2794]
+                    - generic [ref=e2796]:
+                      - link [ref=e2800] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-organics-lactose-free-whole-milk-1-2-gal/2297034
+                        - list [ref=e2806]:
+                          - listitem [ref=e2807]:
+                            - img [ref=e2810]
+                      - generic [ref=e2811]:
+                        - link "H-E-B Organics Lactose Free Whole Milk, 1/2 gal, $4.88 each. $0.08 per oz. Coupon available." [ref=e2812] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-organics-lactose-free-whole-milk-1-2-gal/2297034
+                          - generic [ref=e2815]:
+                            - paragraph [ref=e2817]: Coupon
+                            - generic [ref=e2818]:
+                              - generic [ref=e2819]:
+                                - generic [ref=e2820]:
+                                  - generic [ref=e2821]: $4.88
+                                  - generic [ref=e2822]: each
+                                - generic [ref=e2823]: ($0.08 / oz)
+                              - generic "H-E-B Organics Lactose Free Whole Milk, 1/2 gal" [ref=e2825]
+                              - paragraph [ref=e2826]: SNAP EBT
+                              - paragraph [ref=e2827]:
+                                - button "In Dairy on the Back Wall":
+                                  - generic:
+                                    - generic:
+                                      - generic:
+                                        - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e2830] [cursor=pointer]:
+                          - generic [ref=e2831]: Add to cart
+                  - generic [ref=e2834]:
+                    - button "Add Central Market Organics 1% Low Fat Milk, 1/2 gal to list" [ref=e2836] [cursor=pointer]:
+                      - img [ref=e2839]
+                    - generic [ref=e2841]:
+                      - link [ref=e2845] [cursor=pointer]:
+                        - /url: /product-detail/central-market-organics-1-low-fat-milk-1-2-gal/690988
+                        - list [ref=e2851]:
+                          - listitem [ref=e2852]:
+                            - img [ref=e2855]
+                      - generic [ref=e2856]:
+                        - link "Central Market Organics 1% Low Fat Milk, 1/2 gal, $4.04 each. $0.06 per oz." [ref=e2857] [cursor=pointer]:
+                          - /url: /product-detail/central-market-organics-1-low-fat-milk-1-2-gal/690988
+                          - generic [ref=e2862]:
+                            - generic [ref=e2863]:
+                              - generic [ref=e2864]:
+                                - generic [ref=e2865]: $4.04
+                                - generic [ref=e2866]: each
+                              - generic [ref=e2867]: ($0.06 / oz)
+                            - generic "Central Market Organics 1% Low Fat Milk, 1/2 gal" [ref=e2869]
+                            - paragraph [ref=e2870]: SNAP EBT
+                            - paragraph [ref=e2871]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e2874] [cursor=pointer]:
+                          - generic [ref=e2875]: Add to cart
+                  - generic [ref=e2878]:
+                    - button "Add H-E-B Instant Non-Fat Dry Milk, 25.6 oz to list" [ref=e2880] [cursor=pointer]:
+                      - img [ref=e2883]
+                    - generic [ref=e2885]:
+                      - link [ref=e2889] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-instant-non-fat-dry-milk-25-6-oz/1935540
+                        - list [ref=e2895]:
+                          - listitem [ref=e2896]:
+                            - img [ref=e2899]
+                      - generic [ref=e2900]:
+                        - link "H-E-B Instant Non-Fat Dry Milk, 25.6 oz, $7.98 each. $0.03 per fl oz." [ref=e2901] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-instant-non-fat-dry-milk-25-6-oz/1935540
+                          - generic [ref=e2906]:
+                            - generic [ref=e2907]:
+                              - generic [ref=e2908]:
+                                - generic [ref=e2909]: $7.98
+                                - generic [ref=e2910]: each
+                              - generic [ref=e2911]: ($0.03 / fl oz)
+                            - generic "H-E-B Instant Non-Fat Dry Milk, 25.6 oz" [ref=e2913]
+                            - paragraph [ref=e2914]: SNAP EBT
+                            - paragraph [ref=e2915]:
+                              - button "Aisle 7":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: Aisle 7
+                        - button "Add to cart" [ref=e2918] [cursor=pointer]:
+                          - generic [ref=e2919]: Add to cart
+                  - generic [ref=e2922]:
+                    - button "Add H-E-B Organics Lactose Free 2% Reduced Fat Milk, 1/2 gal to list" [ref=e2924] [cursor=pointer]:
+                      - img [ref=e2927]
+                    - generic [ref=e2929]:
+                      - link [ref=e2933] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-organics-lactose-free-2-reduced-fat-milk-1-2-gal/2297036
+                        - list [ref=e2939]:
+                          - listitem [ref=e2940]:
+                            - img [ref=e2943]
+                      - generic [ref=e2944]:
+                        - link "H-E-B Organics Lactose Free 2% Reduced Fat Milk, 1/2 gal, $4.88 each. $0.08 per oz. Coupon available." [ref=e2945] [cursor=pointer]:
+                          - /url: /product-detail/h-e-b-organics-lactose-free-2-reduced-fat-milk-1-2-gal/2297036
+                          - generic [ref=e2948]:
+                            - paragraph [ref=e2950]: Coupon
+                            - generic [ref=e2951]:
+                              - generic [ref=e2952]:
+                                - generic [ref=e2953]:
+                                  - generic [ref=e2954]: $4.88
+                                  - generic [ref=e2955]: each
+                                - generic [ref=e2956]: ($0.08 / oz)
+                              - generic "H-E-B Organics Lactose Free 2% Reduced Fat Milk, 1/2 gal" [ref=e2958]
+                              - paragraph [ref=e2959]: SNAP EBT
+                              - paragraph [ref=e2960]:
+                                - button "In Dairy on the Back Wall":
+                                  - generic:
+                                    - generic:
+                                      - generic:
+                                        - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e2963] [cursor=pointer]:
+                          - generic [ref=e2964]: Add to cart
+                  - generic [ref=e2967]:
+                    - button "Add Central Market Organics Fat Free Milk, 1/2 gal to list" [ref=e2969] [cursor=pointer]:
+                      - img [ref=e2972]
+                    - generic [ref=e2974]:
+                      - link [ref=e2978] [cursor=pointer]:
+                        - /url: /product-detail/central-market-organics-fat-free-milk-1-2-gal/690989
+                        - list [ref=e2984]:
+                          - listitem [ref=e2985]:
+                            - img [ref=e2988]
+                      - generic [ref=e2989]:
+                        - link "Central Market Organics Fat Free Milk, 1/2 gal, $4.04 each. $0.06 per oz." [ref=e2990] [cursor=pointer]:
+                          - /url: /product-detail/central-market-organics-fat-free-milk-1-2-gal/690989
+                          - generic [ref=e2995]:
+                            - generic [ref=e2996]:
+                              - generic [ref=e2997]:
+                                - generic [ref=e2998]: $4.04
+                                - generic [ref=e2999]: each
+                              - generic [ref=e3000]: ($0.06 / oz)
+                            - generic "Central Market Organics Fat Free Milk, 1/2 gal" [ref=e3002]
+                            - paragraph [ref=e3003]: SNAP EBT
+                            - paragraph [ref=e3004]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                        - button "Add to cart" [ref=e3007] [cursor=pointer]:
+                          - generic [ref=e3008]: Add to cart
+                  - generic [ref=e3011]:
+                    - button "Add Horizon Organic 1% Lowfat Uht Chocolate Milk 12 pk Boxes, 8 oz to list" [ref=e3013] [cursor=pointer]:
+                      - img [ref=e3016]
+                    - generic [ref=e3018]:
+                      - generic [ref=e3021]:
+                        - link [ref=e3022] [cursor=pointer]:
+                          - /url: /product-detail/horizon-organic-1-lowfat-uht-chocolate-milk-12-pk-boxes-8-oz/1130032
+                          - list [ref=e3028]:
+                            - listitem [ref=e3029]:
+                              - img [ref=e3032]
+                            - listitem [ref=e3033]:
+                              - img [ref=e3036]
+                            - listitem [ref=e3037]:
+                              - img [ref=e3040]
+                            - listitem [ref=e3041]:
+                              - img [ref=e3044]
+                            - listitem [ref=e3045]:
+                              - img [ref=e3048]
+                        - list [ref=e3049]:
+                          - listitem [ref=e3050]
+                          - listitem [ref=e3051]
+                          - listitem [ref=e3052]
+                          - listitem [ref=e3053]
+                          - listitem [ref=e3054]
+                      - generic [ref=e3055]:
+                        - link "Horizon Organic 1% Lowfat Uht Chocolate Milk 12 pk Boxes, 8 oz, $14.47 each. $0.15 per oz." [ref=e3056] [cursor=pointer]:
+                          - /url: /product-detail/horizon-organic-1-lowfat-uht-chocolate-milk-12-pk-boxes-8-oz/1130032
+                          - generic [ref=e3061]:
+                            - generic [ref=e3062]:
+                              - generic [ref=e3063]:
+                                - generic [ref=e3064]: $14.47
+                                - generic [ref=e3065]: each
+                              - generic [ref=e3066]: ($0.15 / oz)
+                            - generic "Horizon Organic 1% Lowfat Uht Chocolate Milk 12 pk Boxes, 8 oz" [ref=e3068]
+                            - paragraph [ref=e3069]: SNAP EBT
+                            - paragraph [ref=e3070]:
+                              - button "Aisle 13":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: Aisle 13
+                        - button "Add to cart" [ref=e3073] [cursor=pointer]:
+                          - generic [ref=e3074]: Add to cart
+                - navigation "Category Page Pagination" [ref=e3076]:
+                  - list "Category Page Pagination" [ref=e3077]:
+                    - listitem [ref=e3078]:
+                      - link "Go to page 1" [ref=e3079] [cursor=pointer]:
+                        - /url: /search?q=milk&sct=H4sIAAAAAAAA%2FxWNywrCMBRE%2FyXrFtLGJKY7KV0IiqW6UERKTaItahLzAEX8d6%2B7GeZxPshbGzv9TDrEpUIVoiXnlOkiJ0KyXNAzz8WF6FxJNsOUKMrJgDIUovX6PxAlmNE6N5lrbU3Urwgvzb5dbbqmXx%2F67Q4ELADh3xA9pvsN7BRC0moB5QKAc04xYyUmGXJDiG3ychyCrm0y0MCAcNYEQKrWW5VkDKg6nr4%2FCJcCOL8AAAA%3D
+                        - text: "1"
+                    - listitem [ref=e3080]:
+                      - link "Go to page 2" [ref=e3081] [cursor=pointer]:
+                        - /url: /search?page=2&q=milk&sct=H4sIAAAAAAAA%2FxWNywrCMBRE%2FyXrFtLGJKY7KV0IiqW6UERKTaItahLzAEX8d6%2B7GeZxPshbGzv9TDrEpUIVoiXnlOkiJ0KyXNAzz8WF6FxJNsOUKMrJgDIUovX6PxAlmNE6N5lrbU3Urwgvzb5dbbqmXx%2F67Q4ELADh3xA9pvsN7BRC0moB5QKAc04xYyUmGXJDiG3ychyCrm0y0MCAcNYEQKrWW5VkDKg6nr4%2FCJcCOL8AAAA%3D
+                        - text: "2"
+                    - text: ...
+                    - listitem [ref=e3082]:
+                      - link "Go to page 5" [ref=e3083] [cursor=pointer]:
+                        - /url: /search?page=5&q=milk&sct=H4sIAAAAAAAA%2FxWNywrCMBRE%2FyXrFtLGJKY7KV0IiqW6UERKTaItahLzAEX8d6%2B7GeZxPshbGzv9TDrEpUIVoiXnlOkiJ0KyXNAzz8WF6FxJNsOUKMrJgDIUovX6PxAlmNE6N5lrbU3Urwgvzb5dbbqmXx%2F67Q4ELADh3xA9pvsN7BRC0moB5QKAc04xYyUmGXJDiG3ychyCrm0y0MCAcNYEQKrWW5VkDKg6nr4%2FCJcCOL8AAAA%3D
+                        - text: "5"
+                  - link "Go to next page" [ref=e3085] [cursor=pointer]:
+                    - /url: /search?page=2&q=milk&sct=H4sIAAAAAAAA%2FxWNywrCMBRE%2FyXrFtLGJKY7KV0IiqW6UERKTaItahLzAEX8d6%2B7GeZxPshbGzv9TDrEpUIVoiXnlOkiJ0KyXNAzz8WF6FxJNsOUKMrJgDIUovX6PxAlmNE6N5lrbU3Urwgvzb5dbbqmXx%2F67Q4ELADh3xA9pvsN7BRC0moB5QKAc04xYyUmGXJDiG3ychyCrm0y0MCAcNYEQKrWW5VkDKg6nr4%2FCJcCOL8AAAA%3D
+                    - generic [ref=e3086]: Next
+                    - img [ref=e3087]
+              - generic [ref=e3089]:
+                - generic [ref=e3090]: Not what you expected?
+                - button "Give feedback" [ref=e3091] [cursor=pointer]:
+                  - generic [ref=e3092]: Give feedback
+    - contentinfo [ref=e3093]:
+      - generic [ref=e3094]:
+        - generic [ref=e3095]:
+          - generic [ref=e3096]:
+            - heading "Company" [level=2] [ref=e3097]
+            - list [ref=e3098]:
+              - listitem [ref=e3099]:
+                - link "Find a store" [ref=e3100] [cursor=pointer]:
+                  - /url: /store-locations
+              - listitem [ref=e3101]:
+                - link "About us" [ref=e3102] [cursor=pointer]:
+                  - /url: https://careers.heb.com/about-us
+              - listitem [ref=e3103]:
+                - link "Careers" [ref=e3104] [cursor=pointer]:
+                  - /url: https://careers.heb.com/careers-home
+              - listitem [ref=e3105]:
+                - link "Community" [ref=e3106] [cursor=pointer]:
+                  - /url: /static-page/Community-Involvement
+              - listitem [ref=e3107]:
+                - link "Newsroom" [ref=e3108] [cursor=pointer]:
+                  - /url: https://newsroom.heb.com/
+              - listitem [ref=e3109]:
+                - link "Sustainability" [ref=e3110] [cursor=pointer]:
+                  - /url: https://ourtexasourfuture.com/
+              - listitem [ref=e3111]:
+                - link "Our brands" [ref=e3112] [cursor=pointer]:
+                  - /url: /static-page/Our-Family-of-Brands
+              - listitem [ref=e3113]:
+                - link "Store openings" [ref=e3114] [cursor=pointer]:
+                  - /url: /static-page/Our-Stores
+              - listitem [ref=e3115]:
+                - link "Suppliers" [ref=e3116] [cursor=pointer]:
+                  - /url: https://supplier.heb.com/
+          - generic [ref=e3117]:
+            - heading "Our services" [level=2] [ref=e3118]
+            - list [ref=e3119]:
+              - listitem [ref=e3120]:
+                - link "H-E-B credit card" [ref=e3121] [cursor=pointer]:
+                  - /url: /discover/credit?int=curbside-discover-footer
+              - listitem [ref=e3122]:
+                - link "Pharmacy" [ref=e3123] [cursor=pointer]:
+                  - /url: /pharmacy/common/landing
+              - listitem [ref=e3124]:
+                - link "Restaurants" [ref=e3125] [cursor=pointer]:
+                  - /url: /static-page/restaurants-and-food-to-go-at-heb
+              - listitem [ref=e3126]:
+                - link "H-E-B services" [ref=e3127] [cursor=pointer]:
+                  - /url: /discover/services-business-center
+              - listitem [ref=e3128]:
+                - link "Gift cards" [ref=e3129] [cursor=pointer]:
+                  - /url: /giftcards/
+              - listitem [ref=e3130]:
+                - link "H-E-B commercial real estate" [ref=e3131] [cursor=pointer]:
+                  - /url: https://www.hebdevelopment.com/
+              - listitem [ref=e3132]:
+                - link "Nutrition services" [ref=e3133] [cursor=pointer]:
+                  - /url: https://www.heb.com/static-page/Nutrition-Services
+              - listitem [ref=e3134]:
+                - link "Custom cakes & catering" [ref=e3135] [cursor=pointer]:
+                  - /url: /discover/catering-and-party-planning
+          - generic [ref=e3137]:
+            - generic [ref=e3138]:
+              - heading "Customer service" [level=2] [ref=e3139]
+              - list [ref=e3140]:
+                - listitem [ref=e3141]:
+                  - link "Accessibility statement" [ref=e3142] [cursor=pointer]:
+                    - /url: /accessibility-statement
+                - listitem [ref=e3143]:
+                  - link "Help & FAQs" [ref=e3144] [cursor=pointer]:
+                    - /url: /help
+                - listitem [ref=e3145]:
+                  - button "Review our website" [ref=e3146] [cursor=pointer]
+                - listitem [ref=e3147]:
+                  - link "Coupon policy" [ref=e3148] [cursor=pointer]:
+                    - /url: /static-page/article-template/H-E-B-Coupon-Policy
+                - listitem [ref=e3149]:
+                  - link "Refund policy" [ref=e3150] [cursor=pointer]:
+                    - /url: /static-page/article-template/H-E-B-Refund-Policy
+                - listitem [ref=e3151]:
+                  - link "Product recalls" [ref=e3152] [cursor=pointer]:
+                    - /url: /static-page/article-template/Recalls
+            - generic [ref=e3153]:
+              - heading "More from H-E-B" [level=2] [ref=e3154]
+              - list [ref=e3155]:
+                - listitem [ref=e3156]:
+                  - link "All recipes & cooking" [ref=e3157] [cursor=pointer]:
+                    - /url: /recipe
+                - listitem [ref=e3158]:
+                  - link "Meal Simple" [ref=e3159] [cursor=pointer]:
+                    - /url: /discover/meal-simple
+                - listitem [ref=e3160]:
+                  - link "Sushiya Sushi" [ref=e3161] [cursor=pointer]:
+                    - /url: /static-page/sushi
+          - generic [ref=e3162]:
+            - list [ref=e3163]:
+              - listitem [ref=e3164]:
+                - link "Facebook" [ref=e3165] [cursor=pointer]:
+                  - /url: https://facebook.com/heb
+                  - img [ref=e3168]
+              - listitem [ref=e3170]:
+                - link "Instagram" [ref=e3171] [cursor=pointer]:
+                  - /url: https://www.instagram.com/heb/
+                  - img [ref=e3174]
+              - listitem [ref=e3176]:
+                - link "YouTube" [ref=e3177] [cursor=pointer]:
+                  - /url: https://www.youtube.com/user/HEB
+                  - img [ref=e3180]
+              - listitem [ref=e3182]:
+                - link "Pinterest" [ref=e3183] [cursor=pointer]:
+                  - /url: https://www.pinterest.com/mytexaslife/
+                  - img [ref=e3186]
+              - listitem [ref=e3188]:
+                - link "Twitter" [ref=e3189] [cursor=pointer]:
+                  - /url: https://twitter.com/heb
+                  - img [ref=e3192]
+            - link "Get it on Google Play" [ref=e3194] [cursor=pointer]:
+              - /url: https://play.google.com/store/apps/details?id=com.heb.myheb
+              - img "Get it on Google Play" [ref=e3195]
+            - link "Download on the App Store" [ref=e3196] [cursor=pointer]:
+              - /url: https://apps.apple.com/app/id1477891300
+              - img "Download on the App Store" [ref=e3197]
+        - generic [ref=e3198]:
+          - paragraph [ref=e3199]: Copyright © 2026 H‑E‑B, LP
+          - paragraph [ref=e3200]:
+            - button "Your Privacy Choices" [ref=e3201] [cursor=pointer]
+            - text: "|"
+            - link "Privacy Policy" [ref=e3202] [cursor=pointer]:
+              - /url: /privacy
+            - text: "|"
+            - link "Terms & Conditions" [ref=e3203] [cursor=pointer]:
+              - /url: /terms
+            - text: "|"
+            - link "Site map" [ref=e3204] [cursor=pointer]:
+              - /url: /static-page/Sitemap
+          - paragraph [ref=e3205]:
+            - link "Partners" [ref=e3206] [cursor=pointer]:
+              - /url: /static-page/H-E-B-partner-services
+          - paragraph [ref=e3207]:
+            - link "H-E-B, LP Mexico |" [ref=e3208] [cursor=pointer]:
+              - /url: https://www.heb.com.mx/
+            - link "Central Market |" [ref=e3209] [cursor=pointer]:
+              - /url: https://www.centralmarket.com/
+            - link "Mi Tienda |" [ref=e3210] [cursor=pointer]:
+              - /url: https://mitiendatx.com/
+            - link "Joe V's Smart Shop |" [ref=e3211] [cursor=pointer]:
+              - /url: https://www.joevsmartshop.com/
+            - link "Favor Delivery" [ref=e3212] [cursor=pointer]:
+              - /url: https://www.favordelivery.com/
+          - paragraph [ref=e3213]: "H‑E‑B Corporate Office: 646 S. Flores St., San Antonio, TX 78204"
+  - generic [ref=e3215]:
+    - log [ref=e3216]: 288 results
+    - log
+  - alert [ref=e3217]
+  - dialog "Current shopping store dialog" [ref=e3218]:
+    - generic [ref=e3219]:
+      - generic [ref=e3220]:
+        - paragraph [ref=e3221]: You're shopping Sienna Market H‑E‑B
+        - button "Close current shopping store dialog" [active] [ref=e3222] [cursor=pointer]:
+          - img [ref=e3225]
+      - paragraph [ref=e3228]: Not your H-E-B? Select your preferred location.

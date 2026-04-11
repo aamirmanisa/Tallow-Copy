@@ -1,0 +1,123 @@
+- generic [active] [ref=e1]:
+  - banner [ref=e2]:
+    - link "hackthecart" [ref=e3] [cursor=pointer]:
+      - /url: /
+    - navigation [ref=e4]:
+      - link "Home" [ref=e5] [cursor=pointer]:
+        - /url: /
+      - link "Search" [ref=e6] [cursor=pointer]:
+        - /url: /search
+      - link "Recipes" [ref=e7] [cursor=pointer]:
+        - /url: /recipe
+      - link "Stores" [ref=e8] [cursor=pointer]:
+        - /url: /stores
+      - link "About" [ref=e9] [cursor=pointer]:
+        - /url: /about
+    - generic [ref=e10]:
+      - generic [ref=e11]:
+        - generic [ref=e12] [cursor=pointer]: EN
+        - generic [ref=e13] [cursor=pointer]: ES
+      - button "Sign in" [ref=e14] [cursor=pointer]
+      - button "Get started" [ref=e15] [cursor=pointer]
+  - generic [ref=e16]:
+    - generic [ref=e17]: Houston Edition · April 10, 2026
+    - generic [ref=e18]:
+      - generic [ref=e19]: Prices never personalized
+      - generic [ref=e20]: Real shelf prices only
+      - generic [ref=e21]: Public audit log
+  - main [ref=e22]:
+    - link "←All stores" [ref=e23] [cursor=pointer]:
+      - /url: /stores
+    - generic [ref=e24]:
+      - heading "H-E-B" [level=1] [ref=e25]
+      - paragraph [ref=e26]: Browse products and compare prices at H-E-B in Houston.
+    - generic [ref=e28]:
+      - generic [ref=e29]:
+        - searchbox "Search products" [ref=e30]
+        - combobox [ref=e31]:
+          - option "Relevance" [selected]
+          - 'option "Price: Low to High"'
+          - 'option "Price: High to Low"'
+          - option "Popularity"
+      - generic [ref=e32]:
+        - complementary [ref=e33]:
+          - heading "Filters" [level=3] [ref=e34]
+          - generic [ref=e35]:
+            - checkbox "On sale only" [ref=e36]
+            - text: On sale only
+          - generic [ref=e37]:
+            - checkbox "SNAP eligible" [ref=e38]
+            - text: SNAP eligible
+          - group "Brand" [ref=e39]:
+            - generic [ref=e40]: Brand
+          - group "Category" [ref=e41]:
+            - generic [ref=e42]: Category
+          - group "Price range" [ref=e43]:
+            - generic [ref=e44]: Price range
+            - generic [ref=e45]:
+              - spinbutton [ref=e46]: "0"
+              - generic [ref=e47]: —
+              - spinbutton [ref=e48]: "100000"
+              - generic [ref=e49]: (cents)
+        - main [ref=e50]
+  - generic [ref=e84]:
+    - generic [ref=e85]: 12 Houston stores, one search
+    - generic [ref=e86]:
+      - generic [ref=e87]: H-E-B
+      - generic [ref=e88]: Kroger
+      - generic [ref=e89]: Walmart
+      - generic [ref=e90]: Target
+      - generic [ref=e91]: Aldi
+      - generic [ref=e92]: Sam's Club
+      - generic [ref=e93]: Costco
+      - generic [ref=e94]: Whole Foods
+      - generic [ref=e95]: Sprouts
+      - generic [ref=e96]: Trader Joe's
+      - generic [ref=e97]: Fiesta Mart
+      - generic [ref=e98]: H Mart
+  - contentinfo [ref=e99]:
+    - generic [ref=e100]:
+      - generic [ref=e101]:
+        - generic [ref=e102]: hackthecart
+        - paragraph [ref=e103]: The honest grocery comparison for Houston. Real shelf prices. No markups. Public audit log.
+      - generic [ref=e104]:
+        - heading "Product" [level=4] [ref=e105]
+        - link "Search" [ref=e106] [cursor=pointer]:
+          - /url: /search
+        - link "Recipe → Basket" [ref=e107] [cursor=pointer]:
+          - /url: /recipe
+        - link "Savings Calculator" [ref=e108] [cursor=pointer]:
+          - /url: /calculator
+        - link "Install PWA" [ref=e109] [cursor=pointer]:
+          - /url: /download
+      - generic [ref=e110]:
+        - heading "Company" [level=4] [ref=e111]
+        - link "About" [ref=e112] [cursor=pointer]:
+          - /url: /about
+        - link "Press Kit" [ref=e113] [cursor=pointer]:
+          - /url: /press
+        - link "Blog" [ref=e114] [cursor=pointer]:
+          - /url: /blog
+        - link "GitHub" [ref=e115] [cursor=pointer]:
+          - /url: https://github.com/hackthecart
+      - generic [ref=e116]:
+        - heading "Legal" [level=4] [ref=e117]
+        - link "Privacy" [ref=e118] [cursor=pointer]:
+          - /url: /privacy
+        - link "Terms" [ref=e119] [cursor=pointer]:
+          - /url: /terms
+        - link "Audit Log" [ref=e120] [cursor=pointer]:
+          - /url: /honesty-audit.json
+        - link "Open Data" [ref=e121] [cursor=pointer]:
+          - /url: /data/dump
+    - generic [ref=e122]:
+      - generic [ref=e123]: © 2026 HackTheCart · Houston, TX · Built with Tallow
+      - generic [ref=e124]: Pre-tax prices · Hourly (top 500) · Daily (25K) · Weekly (full catalog)
+  - generic [ref=e125]:
+    - strong [ref=e126]: We never personalize prices.
+    - text: Every user sees the exact same results. Every scrape is annotated with
+    - code [ref=e127]: "@legal"
+    - text: at compile time.
+    - link "Verify the public audit log →" [ref=e128] [cursor=pointer]:
+      - /url: /honesty-audit.json
+    - text: "· SNAP/EBT: As of April 1, 2026, Texas restricts EBT for candy + sweetened drinks (SB 379). Verify at checkout."

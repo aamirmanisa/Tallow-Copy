@@ -87,7 +87,7 @@ fn stage1_upc(raw: []RawSKU) -> ([]MatchResult, []RawSKU) {
 fn stage2_attributes(raw: []RawSKU) -> ([]MatchResult, []RawSKU) {
     var by_key: Map<String, []RawSKU> = Map.new()
     for s in raw {
-        let key = "{s.raw_brand.unwrap_or(\"\")}|{normalize_name(s.raw_name)}|{s.raw_size.unwrap_or(\"\")}|{s.raw_category.unwrap_or(\"\")}"
+        let key = "{s.raw_brand.unwrap_or("")}|{normalize_name(s.raw_name)}|{s.raw_size.unwrap_or("")}|{s.raw_category.unwrap_or("")}"
         by_key.entry(key).or_insert([]).push(s)
     }
     var matched: []MatchResult = []
@@ -121,7 +121,7 @@ fn stage3_embeddings(raw: []RawSKU) -> Result<[]MatchResult> {
     let embedded = pool.map(raw) { sku ->
         let resp = fetch("http://127.0.0.1:8090/embed",
             method: .POST,
-            body:   "{\"text\":\"{normalize_name(sku.raw_name)}\"}",
+            body:   "\{\"text\":\"{normalize_name(sku.raw_name)}\"\}",
             headers: {"Content-Type": "application/json"}
         )?
         let parsed = resp.json::<EmbedResponse>()?

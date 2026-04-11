@@ -485,7 +485,7 @@ pub mod stubs {
             _zip: &str,
         ) -> anyhow::Result<Vec<Price>> {
             let rows: Vec<(String, String, i64, String)> = sqlx::query_as(
-                "SELECT po.canonical_id, po.store_id, po.price_cents, 'USD' \
+                "SELECT po.canonical_id, po.store_id, po.price_cents::BIGINT, 'USD' \
                  FROM price_observation po \
                  WHERE po.canonical_id = $1 \
                    AND po.observed_at >= NOW() - INTERVAL '7 days' \
@@ -513,7 +513,7 @@ pub mod stubs {
         ) -> anyhow::Result<Vec<PriceHistoryPoint>> {
             let rows: Vec<(chrono::DateTime<chrono::Utc>, i64)> = sqlx::query_as(
                 "SELECT DATE_TRUNC('day', observed_at) AS date, \
-                        MIN(price_cents) AS price_cents \
+                        MIN(price_cents)::BIGINT AS price_cents \
                  FROM price_observation \
                  WHERE canonical_id = $1 \
                    AND observed_at >= NOW() - ($2::int || ' days')::INTERVAL \

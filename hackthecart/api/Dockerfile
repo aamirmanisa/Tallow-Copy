@@ -1,13 +1,20 @@
-# Build stage
+# Build stage — full HackTheCart workspace
 FROM rust:1.82-slim AS builder
 
 RUN apt-get update && apt-get install -y pkg-config libssl-dev && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
+# Copy workspace manifests
 COPY Cargo.toml Cargo.lock ./
-COPY src/ ./src/
+COPY api/ ./api/
+COPY storage/ ./storage/
+COPY mailer/ ./mailer/
+COPY ocr/ ./ocr/
+COPY core/ ./core/
+COPY jobs/ ./jobs/
+COPY fastembed/ ./fastembed/
 
-RUN cargo build --release
+RUN cd api && cargo build --release
 
 # Runtime stage
 FROM debian:bookworm-slim

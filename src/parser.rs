@@ -311,14 +311,19 @@ impl Parser {
             return self.parse_array_expr();
         }
 
-        // .dot_ident (enum shorthand)
+        // .dot_ident (enum shorthand) — also handles .method(args)
         if self.check(TokenKind::Dot) {
             self.advance();
             let name = self.expect_ident()?;
-            return Ok(Expr::new(
+            let mut expr = Expr::new(
                 ExprKind::DotIdent(name),
                 Span::new(start.start, self.prev_span().end),
-            ));
+            );
+            // Allow method call: .per_second(1)
+            if self.check(TokenKind::LParen) {
+                expr = self.parse_postfix(expr)?;
+            }
+            return Ok(expr);
         }
 
         // String literal
@@ -770,11 +775,43 @@ impl Parser {
 
         let mut path = vec![self.expect_ident()?];
         while self.eat(TokenKind::Dot) {
-            path.push(self.expect_ident()?);
+            // Check for destructured import: `import foo.bar.{Baz, Qux}`
+            if self.check(TokenKind::LBrace) {
+                break;
+            }
+            // Allow keywords as path segments (e.g., `import x.import.y`)
+            if let TokenKind::Ident(name) = self.peek_kind().clone() {
+                self.advance();
+                path.push(name);
+            } else {
+                // Try to consume keyword as ident for path purposes
+                let name = format!("{}", self.peek_kind());
+                if matches!(self.peek_kind(),
+                    TokenKind::Import | TokenKind::Type | TokenKind::Match
+                    | TokenKind::Return | TokenKind::For | TokenKind::If
+                ) {
+                    self.advance();
+                    path.push(name);
+                } else {
+                    path.push(self.expect_ident()?);
+                }
+            }
+        }
+
+        let mut items = Vec::new();
+        if self.eat(TokenKind::LBrace) {
+            while !self.check(TokenKind::RBrace) && !self.at_eof() {
+                items.push(self.expect_ident()?);
+                if !self.eat(TokenKind::Comma) {
+                    break;
+                }
+            }
+            self.expect(TokenKind::RBrace)?;
         }
 
         Ok(ImportDecl {
             path,
+            items,
             span: Span::new(start.start, self.prev_span().end),
         })
     }
@@ -829,7 +866,20 @@ impl Parser {
             TokenKind::Loop => self.parse_loop_stmt(),
             TokenKind::Defer => {
                 self.advance();
-                let body = self.parse_block()?;
+                let body = if self.check(TokenKind::LBrace) {
+                    self.parse_block()?
+                } else {
+                    // Allow `defer expr` as shorthand for `defer { expr }`
+                    let expr = self.parse_expr()?;
+                    self.eat(TokenKind::Semi);
+                    Block {
+                        stmts: vec![Stmt {
+                            kind: StmtKind::Expr { expr },
+                            span: Span::new(start.start, self.prev_span().end),
+                        }],
+                        span: Span::new(start.start, self.prev_span().end),
+                    }
+                };
                 Ok(Stmt {
                     kind: StmtKind::Defer { body },
                     span: Span::new(start.start, self.prev_span().end),
@@ -850,6 +900,9 @@ impl Parser {
     fn parse_let_stmt(&mut self) -> Result<Stmt, ParseError> {
         let start = self.span();
         self.expect(TokenKind::Let)?;
+
+        // Skip optional `mut` keyword: let mut x = ...
+        self.eat(TokenKind::Mut);
 
         // Check for tuple destructuring: let (a, b) = expr
         if self.check(TokenKind::LParen) {
@@ -1165,6 +1218,23 @@ impl Parser {
                 };
 
                 self.advance(); // consume operator
+
+                // For range operator `..`, the right side is optional (half-open range: `start..`)
+                if op == BinOp::Range && (self.check(TokenKind::RBracket) || self.check(TokenKind::RParen) || self.check(TokenKind::RBrace) || self.check(TokenKind::Comma) || self.at_eof()) {
+                    let span = Span::new(lhs.span.start, self.prev_span().end);
+                    // Use a sentinel "None" value for the missing end
+                    let none_expr = Expr::new(ExprKind::Ident("__range_open".into()), self.prev_span());
+                    lhs = Expr::new(
+                        ExprKind::Binary {
+                            op,
+                            left: Box::new(lhs),
+                            right: Box::new(none_expr),
+                        },
+                        span,
+                    );
+                    continue;
+                }
+
                 let rhs = self.parse_expr_bp(r_bp)?;
                 let span = Span::new(lhs.span.start, rhs.span.end);
                 lhs = Expr::new(
@@ -1306,8 +1376,30 @@ impl Parser {
             // String literal (no interpolation)
             TokenKind::StringLit(s) => {
                 self.advance();
+                // Adjacent string concatenation: "foo" "bar" → "foobar"
+                // Don't concat if the next string is followed by -> (match arm pattern)
+                let mut combined = s;
+                loop {
+                    match self.peek_kind().clone() {
+                        TokenKind::StringLit(s2) => {
+                            // Check: if the string AFTER this one is `->`, it's a match arm,
+                            // not concatenation. Don't consume.
+                            if self.peek_ahead(1).map(|t| &t.kind) == Some(&TokenKind::Arrow) {
+                                break;
+                            }
+                            self.advance();
+                            combined.push_str(&s2);
+                        }
+                        TokenKind::StringStart(s2) => {
+                            self.advance();
+                            let prefix = format!("{}{}", combined, s2);
+                            return self.parse_interpolated_string(prefix, start);
+                        }
+                        _ => break,
+                    }
+                }
                 Ok(Expr::new(
-                    ExprKind::StringLit(s),
+                    ExprKind::StringLit(combined),
                     Span::new(start.start, self.prev_span().end),
                 ))
             }
@@ -1339,6 +1431,21 @@ impl Parser {
                 self.advance();
                 Ok(Expr::new(
                     ExprKind::Nil,
+                    Span::new(start.start, self.prev_span().end),
+                ))
+            }
+
+            // Prefix range: ..end (half-open from start)
+            TokenKind::DotDot => {
+                self.advance();
+                let end = self.parse_expr_bp(18)?; // higher than range bp
+                let open_start = Expr::new(ExprKind::Ident("__range_open".into()), start);
+                Ok(Expr::new(
+                    ExprKind::Binary {
+                        op: BinOp::Range,
+                        left: Box::new(open_start),
+                        right: Box::new(end),
+                    },
                     Span::new(start.start, self.prev_span().end),
                 ))
             }
@@ -1478,15 +1585,32 @@ impl Parser {
 
                     let mut field = self.expect_ident()?;
 
-                    // Optional turbofish: `.parse::<T>(...)`
+                    // Optional turbofish: `.parse::<T>(...)` or `.parse::<Map<String, Any>>()`
                     if self.check(TokenKind::ColonColon)
                         && self.peek_ahead(1).map(|t| &t.kind) == Some(&TokenKind::Lt)
                     {
                         self.advance(); // ::
                         self.advance(); // <
-                        let tname = self.expect_ident()?;
-                        self.expect(TokenKind::Gt)?;
-                        field = format!("{}::<{}>", field, tname);
+                        // Parse type with nested generics by tracking < > depth
+                        // Handle >> (Shr token) as two closing >
+                        let mut depth = 1;
+                        let mut type_str = String::new();
+                        while depth > 0 && !self.at_eof() {
+                            match self.peek_kind().clone() {
+                                TokenKind::Lt => { depth += 1; type_str.push('<'); self.advance(); }
+                                TokenKind::Gt => { depth -= 1; if depth > 0 { type_str.push('>'); } self.advance(); }
+                                TokenKind::Shr => {
+                                    // >> = two closing >
+                                    depth -= 2;
+                                    if depth >= 0 { type_str.push('>'); }
+                                    self.advance();
+                                }
+                                TokenKind::Comma => { type_str.push_str(", "); self.advance(); }
+                                TokenKind::Ident(n) => { type_str.push_str(&n); self.advance(); }
+                                _ => { type_str.push_str(&format!("{}", self.peek_kind())); self.advance(); }
+                            }
+                        }
+                        field = format!("{}::<{}>", field, type_str);
                     }
 
                     if self.check(TokenKind::LParen) {
@@ -1515,9 +1639,16 @@ impl Parser {
                             },
                             span,
                         );
-                    } else if self.check(TokenKind::LBrace) && self.looks_like_closure() {
-                        // Trailing closure as sole argument: expr.name { x -> body }
-                        let closure = self.parse_closure()?;
+                    } else if self.check(TokenKind::LBrace) && (self.looks_like_closure() || self.looks_like_trailing_block()) {
+                        // Trailing closure/block as sole argument: expr.name { x -> body } or expr.name { expr }
+                        let closure = if self.looks_like_closure() {
+                            self.parse_closure()?
+                        } else {
+                            // Block argument: .or_else { expr }
+                            let block = self.parse_block()?;
+                            let span = block.span;
+                            Expr::new(ExprKind::Block(block), span)
+                        };
                         let span = Span::new(expr.span.start, self.prev_span().end);
                         expr = Expr::new(
                             ExprKind::MethodCall {
@@ -1544,7 +1675,7 @@ impl Parser {
                     }
                 }
 
-                // Index: expr[index]
+                // Index: expr[index] or expr[start..end] or expr[start..] or expr[..end]
                 TokenKind::LBracket => {
                     // Don't treat `[]` as index — it's a new empty array expression
                     if let Some(next) = self.peek_ahead(1) {
@@ -1554,6 +1685,12 @@ impl Parser {
                     }
                     self.advance();
                     let index = self.parse_expr()?;
+                    // Handle half-open range: expr[start..] (no end before ])
+                    if self.check(TokenKind::RBracket) {
+                        // Normal index or the range expr already consumed everything
+                    } else if self.check(TokenKind::DotDot) {
+                        // Shouldn't happen — parse_expr should have consumed ..
+                    }
                     self.expect(TokenKind::RBracket)?;
                     let span = Span::new(expr.span.start, self.prev_span().end);
                     expr = Expr::new(
@@ -1749,7 +1886,20 @@ impl Parser {
             let start = self.span();
             let pattern = self.parse_pattern()?;
             self.expect(TokenKind::Arrow)?;
-            let body = self.parse_expr()?;
+            // Match arm body: expression, block, or return statement
+            let body = if self.check(TokenKind::Return) {
+                // Allow `return expr` as match arm body — wrap in a block expr
+                let ret_stmt = self.parse_stmt()?;
+                Expr::new(
+                    ExprKind::Block(Block {
+                        stmts: vec![ret_stmt],
+                        span: Span::new(start.start, self.prev_span().end),
+                    }),
+                    Span::new(start.start, self.prev_span().end),
+                )
+            } else {
+                self.parse_expr()?
+            };
             // Optional comma between arms
             self.eat(TokenKind::Comma);
             arms.push(MatchArm {
@@ -1840,6 +1990,16 @@ impl Parser {
             let expr = self.parse_expr()?;
             parts.push(StringPart::Expr(Box::new(expr)));
 
+            // Skip format specifier if present: {expr:.2f}, {expr:>10}, etc.
+            // Format spec starts with `:` followed by non-`}` tokens until StringMid/StringEnd
+            if self.check(TokenKind::Colon) {
+                self.advance(); // consume :
+                // Consume format tokens until we hit StringMid or StringEnd
+                while !matches!(self.peek_kind(), TokenKind::StringMid(_) | TokenKind::StringEnd(_)) && !self.at_eof() {
+                    self.advance();
+                }
+            }
+
             // Next token must be StringMid or StringEnd
             match self.peek_kind().clone() {
                 TokenKind::StringMid(text) => {
@@ -1865,6 +2025,50 @@ impl Parser {
             }
         }
 
+        // Adjacent string concatenation after interpolation end
+        // e.g., "hello {name}" "more text" → join the text parts
+        while matches!(self.peek_kind(), TokenKind::StringLit(_) | TokenKind::StringStart(_)) {
+            match self.peek_kind().clone() {
+                TokenKind::StringLit(s2) => {
+                    self.advance();
+                    if !s2.is_empty() {
+                        parts.push(StringPart::Lit(s2));
+                    }
+                }
+                TokenKind::StringStart(s2) => {
+                    self.advance();
+                    if !s2.is_empty() {
+                        parts.push(StringPart::Lit(s2));
+                    }
+                    // Continue parsing interpolated parts
+                    loop {
+                        let expr = self.parse_expr()?;
+                        parts.push(StringPart::Expr(Box::new(expr)));
+                        // Skip format specifier: {expr:.1}, {expr:>10}
+                        if self.check(TokenKind::Colon) {
+                            self.advance();
+                            while !matches!(self.peek_kind(), TokenKind::StringMid(_) | TokenKind::StringEnd(_)) && !self.at_eof() {
+                                self.advance();
+                            }
+                        }
+                        match self.peek_kind().clone() {
+                            TokenKind::StringMid(text) => {
+                                self.advance();
+                                if !text.is_empty() { parts.push(StringPart::Lit(text)); }
+                            }
+                            TokenKind::StringEnd(text) => {
+                                self.advance();
+                                if !text.is_empty() { parts.push(StringPart::Lit(text)); }
+                                break;
+                            }
+                            _ => break,
+                        }
+                    }
+                }
+                _ => break,
+            }
+        }
+
         Ok(Expr::new(
             ExprKind::Interpolation(parts),
             Span::new(start.start, self.prev_span().end),
@@ -1884,6 +2088,26 @@ impl Parser {
             // { -> ... } — parameterless closure
             if t1.kind == TokenKind::Arrow {
                 return true;
+            }
+            // { (a, b) -> ... } — tuple param closure
+            if t1.kind == TokenKind::LParen {
+                // Scan forward past the parens to find ->
+                let mut depth = 0;
+                let mut i = 1;
+                loop {
+                    if let Some(t) = self.peek_ahead(i) {
+                        match &t.kind {
+                            TokenKind::LParen => depth += 1,
+                            TokenKind::RParen => { depth -= 1; if depth == 0 { i += 1; break; } }
+                            _ => {}
+                        }
+                        i += 1;
+                        if i > 20 { break; }
+                    } else { break; }
+                }
+                if let Some(t) = self.peek_ahead(i) {
+                    if t.kind == TokenKind::Arrow { return true; }
+                }
             }
             // { ident -> ... } or { ident: type -> ... }
             if let TokenKind::Ident(_) = &t1.kind {
@@ -1924,6 +2148,40 @@ impl Parser {
 
     /// Check if `{` starts a map literal: `{ "key": val }` or `{ ident: val, ... }`
     /// Distinguishes from closures (which have `->`) and blocks.
+    /// Heuristic: does `{` after `.method_name` look like a trailing block argument?
+    /// Returns true if `{ ... }` is followed by `.` (method chain) or `,` or `)` (end of args).
+    fn looks_like_trailing_block(&self) -> bool {
+        // Scan ahead to find matching }, then check what follows
+        if !self.check(TokenKind::LBrace) { return false; }
+        let mut depth = 0;
+        let mut i = 0;
+        loop {
+            if let Some(t) = self.peek_ahead(i) {
+                match &t.kind {
+                    TokenKind::LBrace => depth += 1,
+                    TokenKind::RBrace => {
+                        depth -= 1;
+                        if depth == 0 {
+                            // Check what follows the closing }
+                            if let Some(after) = self.peek_ahead(i + 1) {
+                                return matches!(after.kind,
+                                    TokenKind::Dot | TokenKind::Comma | TokenKind::RParen
+                                    | TokenKind::Question | TokenKind::Semi
+                                );
+                            }
+                            return false;
+                        }
+                    }
+                    _ => {}
+                }
+                i += 1;
+                if i > 50 { return false; } // safety limit
+            } else {
+                return false;
+            }
+        }
+    }
+
     fn looks_like_map_lit(&self) -> bool {
         // Empty map: `{}`
         if let Some(t1) = self.peek_ahead(1) {
@@ -1937,6 +2195,26 @@ impl Parser {
                 if let Some(t2) = self.peek_ahead(2) {
                     if t2.kind == TokenKind::Colon {
                         return true;
+                    }
+                }
+            }
+        }
+        // { ident : expr , ... } — map literal (not closure, because closures use ->)
+        // Heuristic: { ident : ident , } or { ident : ident . } is a map
+        if let Some(t1) = self.peek_ahead(1) {
+            if let TokenKind::Ident(_) = &t1.kind {
+                if let Some(t2) = self.peek_ahead(2) {
+                    if t2.kind == TokenKind::Colon {
+                        // Check t3: if it's followed by an ident then comma, it's a map
+                        if let Some(t3) = self.peek_ahead(3) {
+                            if let TokenKind::Ident(_) = &t3.kind {
+                                if let Some(t4) = self.peek_ahead(4) {
+                                    if t4.kind == TokenKind::Comma || t4.kind == TokenKind::RBrace || t4.kind == TokenKind::Dot {
+                                        return true;
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -1981,16 +2259,34 @@ impl Parser {
 
         // Parse params until ->
         if !self.check(TokenKind::Arrow) {
-            loop {
-                let name = self.expect_ident()?;
-                let ty = if self.eat(TokenKind::Colon) {
-                    Some(self.parse_type()?)
-                } else {
-                    None
-                };
-                params.push(ClosureParam { name, ty });
-                if !self.eat(TokenKind::Comma) {
-                    break;
+            // Handle tuple destructuring: { (a, b) -> ... }
+            if self.check(TokenKind::LParen) {
+                self.advance(); // consume (
+                while !self.check(TokenKind::RParen) && !self.at_eof() {
+                    let name = self.expect_ident()?;
+                    let ty = if self.eat(TokenKind::Colon) {
+                        Some(self.parse_type()?)
+                    } else {
+                        None
+                    };
+                    params.push(ClosureParam { name, ty });
+                    if !self.eat(TokenKind::Comma) {
+                        break;
+                    }
+                }
+                self.expect(TokenKind::RParen)?;
+            } else {
+                loop {
+                    let name = self.expect_ident()?;
+                    let ty = if self.eat(TokenKind::Colon) {
+                        Some(self.parse_type()?)
+                    } else {
+                        None
+                    };
+                    params.push(ClosureParam { name, ty });
+                    if !self.eat(TokenKind::Comma) {
+                        break;
+                    }
                 }
             }
         }
@@ -2082,6 +2378,32 @@ impl Parser {
                     ExprKind::BoolLit(false),
                     Span::new(start.start, self.prev_span().end),
                 )))
+            }
+            // `mut` modifier on binding pattern: `mut x` or `Ok(mut val)`
+            TokenKind::Mut => {
+                self.advance();
+                let name = self.expect_ident()?;
+                // Treat `mut name` as a mutable binding (same as Ident for AST purposes)
+                Ok(Pattern::Ident(name))
+            }
+            // Tuple pattern: (Some(x), Some(y))
+            TokenKind::LParen => {
+                self.advance();
+                let mut fields = Vec::new();
+                while !self.check(TokenKind::RParen) && !self.at_eof() {
+                    fields.push(PatternField {
+                        name: None,
+                        pattern: self.parse_pattern()?,
+                    });
+                    if !self.eat(TokenKind::Comma) {
+                        break;
+                    }
+                }
+                self.expect(TokenKind::RParen)?;
+                Ok(Pattern::Variant {
+                    name: String::new(), // anonymous tuple pattern
+                    fields,
+                })
             }
             // Ident — could be binding or variant
             TokenKind::Ident(name) => {

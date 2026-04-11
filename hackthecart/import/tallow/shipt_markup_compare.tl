@@ -221,11 +221,11 @@ fn main() -> Result<()> {
     )?
 
     for row in avg_rows {
-        tallow.log.info("  {row.get::<String>(\"store_id\")}: "
-            "avg {row.get::<f64>(\"avg_markup_pct\")}% "
-            "median {row.get::<f64>(\"median_markup_pct\")}% "
-            "max {row.get::<f64>(\"max_markup_pct\")}% "
-            "({row.get::<i64>(\"sample_count\")} samples)")
+        tallow.log.info("  {row.get::<String>("store_id")}: "
+            "avg {row.get::<f64>("avg_markup_pct")}% "
+            "median {row.get::<f64>("median_markup_pct")}% "
+            "max {row.get::<f64>("max_markup_pct")}% "
+            "({row.get::<i64>("sample_count")} samples)")
     }
 
     tallow.log.info("")

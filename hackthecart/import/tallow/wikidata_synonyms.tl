@@ -5,17 +5,17 @@
 const WIKIDATA_SPARQL = "https://query.wikidata.org/sparql"
 
 const SPARQL_QUERY = "
-SELECT ?item ?itemLabel ?itemLabel_es WHERE {
+SELECT ?item ?itemLabel ?itemLabel_es WHERE \{
   ?item wdt:P31/wdt:P279* wd:Q2095 .
-  SERVICE wikibase:label {
+  SERVICE wikibase:label \{
     bd:serviceParam wikibase:language \"en\" .
     ?item rdfs:label ?itemLabel .
-  }
-  OPTIONAL {
+  \}
+  OPTIONAL \{
     ?item rdfs:label ?itemLabel_es .
     FILTER(LANG(?itemLabel_es) = \"es\")
-  }
-}
+  \}
+\}
 LIMIT 5000
 "
 

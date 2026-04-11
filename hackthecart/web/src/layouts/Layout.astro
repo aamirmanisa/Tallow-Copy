@@ -1,4 +1,6 @@
 ---
+import ZipPrompt from '../components/ZipPrompt.svelte';
+
 interface Props {
   title?: string;
   description?: string;
@@ -46,6 +48,10 @@ const today = new Date().toLocaleDateString("en-US", {
   <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet" />
 
   <slot name="head" />
+  <script is:inline>
+    // Global ZIP code helper — available to all components
+    window.htcGetZip = function() { return localStorage.getItem('htc_zip') || ''; };
+  </script>
 
   <style is:global>
   /* ==========================================================================
@@ -763,6 +769,9 @@ const today = new Date().toLocaleDateString("en-US", {
       <span>Pre-tax prices &middot; Hourly (top 500) &middot; Daily (25K) &middot; Weekly (full catalog)</span>
     </div>
   </footer>
+
+  <!-- ZIP CODE PROMPT -->
+  <ZipPrompt client:only="svelte" />
 
   <!-- HONESTY STRIP -->
   <div class="honesty-strip">

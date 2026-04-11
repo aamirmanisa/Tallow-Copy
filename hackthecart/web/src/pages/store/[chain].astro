@@ -37,7 +37,7 @@ const storeName = STORES[chain as string] || chain;
       <h1>{storeName}</h1>
       <p class="subtitle">Browse products and compare prices at {storeName} in Houston.</p>
     </header>
-    <SearchResults client:only="svelte" />
+    <SearchResults client:only="svelte" storeFilter={chain} />
   </main>
 </Layout>
 

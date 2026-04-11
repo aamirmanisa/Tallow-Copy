@@ -1678,6 +1678,7 @@ impl Interpreter {
                         } else {
                             // Fallback: lowercase module namespaces (only if not a user var)
                             match name.as_str() {
+                                "tallow" => Ok(Value::String("__namespace_tallow__".to_string())),
                                 "log" => Ok(Value::String("__module_log__".to_string())),
                                 "http" => Ok(Value::String("__module_http__".to_string())),
                                 "json" => Ok(Value::String("__module_json__".to_string())),
@@ -1937,6 +1938,24 @@ impl Interpreter {
 
                 // Sub-module namespace: __module_X__.field → resolve constants or __module_X.field__
                 if let Value::String(ref s) = obj {
+                    // Namespace proxy: tallow.html → __module_html__
+                    if s == "__namespace_tallow__" {
+                        match field.as_str() {
+                            "log" => return Ok(Value::String("__module_log__".into())),
+                            "http" => return Ok(Value::String("__module_http__".into())),
+                            "json" => return Ok(Value::String("__module_json__".into())),
+                            "html" => return Ok(Value::String("__module_html__".into())),
+                            "time" => return Ok(Value::String("__module_time__".into())),
+                            "env" => return Ok(Value::String("__module_env__".into())),
+                            "fs" => return Ok(Value::String("__module_fs__".into())),
+                            "db" => return Ok(Value::String("__module_db__".into())),
+                            "crypto" => return Ok(Value::String("__module_crypto__".into())),
+                            "net" => return Ok(Value::String("__module_net__".into())),
+                            "math" => return Ok(Value::String("__module_math__".into())),
+                            "regex" => return Ok(Value::String("__module_regex__".into())),
+                            _ => return Ok(Value::String(format!("__module_{}__", field))),
+                        }
+                    }
                     if s.starts_with("__module_") && s.ends_with("__") {
                         let module = &s[9..s.len()-2];
                         // Resolve math constants directly (parity with codegen)

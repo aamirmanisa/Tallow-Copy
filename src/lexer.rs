@@ -540,6 +540,13 @@ impl<'src> Lexer<'src> {
         let start = self.pos;
         self.advance(); // consume opening "
 
+        // Check for triple-quoted string: """..."""
+        if self.peek() == Some(b'"') && self.pos + 1 < self.bytes.len() && self.bytes[self.pos + 1] == b'"' {
+            self.advance(); // second "
+            self.advance(); // third "
+            return self.scan_triple_quoted_string(start);
+        }
+
         let mut value = String::new();
 
         loop {
@@ -566,6 +573,58 @@ impl<'src> Lexer<'src> {
             if ch == b'{' {
                 self.advance(); // consume '{'
                 self.interp_stack.push(0); // track brace depth in the expression
+                return Ok(Token::new(
+                    TokenKind::StringStart(value),
+                    Span::new(start, self.pos),
+                ));
+            }
+
+            value.push(ch as char);
+            self.advance();
+        }
+
+        Ok(Token::new(
+            TokenKind::StringLit(value),
+            Span::new(start, self.pos),
+        ))
+    }
+
+    /// Scan a triple-quoted string: """..."""
+    /// Supports interpolation and escape sequences, but also allows unescaped
+    /// newlines and double quotes inside.
+    fn scan_triple_quoted_string(&mut self, start: usize) -> Result<Token, LexError> {
+        let mut value = String::new();
+
+        loop {
+            if self.is_at_end() {
+                return Err(LexError::new(
+                    "unterminated triple-quoted string",
+                    Span::new(start, self.pos),
+                ));
+            }
+
+            let ch = self.peek().unwrap();
+
+            // Check for closing """
+            if ch == b'"' && self.pos + 2 < self.bytes.len()
+                && self.bytes[self.pos + 1] == b'"'
+                && self.bytes[self.pos + 2] == b'"'
+            {
+                self.advance(); // first "
+                self.advance(); // second "
+                self.advance(); // third "
+                break;
+            }
+
+            if ch == b'\\' {
+                self.scan_escape(&mut value, start)?;
+                continue;
+            }
+
+            // Interpolation inside triple-quoted strings
+            if ch == b'{' {
+                self.advance();
+                self.interp_stack.push(0);
                 return Ok(Token::new(
                     TokenKind::StringStart(value),
                     Span::new(start, self.pos),

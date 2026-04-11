@@ -7,6 +7,12 @@
   const API_BASE = (import.meta as any).env?.PUBLIC_API_BASE || '';
   const PER_PAGE = 24;
 
+  /** Optional: filter results to a specific store chain (e.g., "heb", "kroger"). */
+  export let storeFilter: string | undefined = undefined;
+
+  /** User's ZIP code for location-based pricing. */
+  let userZip = '';
+
   type Hit = {
     document: {
       id: string;
@@ -112,31 +118,54 @@
         q: q || '*',
         limit: String(PER_PAGE),
       });
+      if (userZip) params.set('zip', userZip);
 
       const url = `${API_BASE}/api/v1/search?${params}`;
       const resp = await fetch(url, { headers: { Accept: 'application/json' } });
       if (!resp.ok) throw new Error(`search failed: ${resp.status}`);
       const data = await resp.json();
-      const groups: any[] = data.groups ?? [];
-      const newHits: Hit[] = groups.map((g) => ({
-        document: {
-          id: g.equivalence_group_id,
-          name: g.name,
-          brand: '',
-          category: g.category_path ?? '',
-          size: '',
-          image_url: g.image_url || undefined,
-          current_min_price_cents: g.price_range?.min_cents ?? 0,
-          current_max_price_cents: g.price_range?.max_cents ?? 0,
-          store_count: g.store_breakdown?.length ?? 0,
-          is_on_sale: false,
-          snap_eligible: g.snap_eligible ?? false,
-          nutri_score: undefined,
-          tags: g.dietary_tags ?? [],
-        },
-        highlights: [],
-        text_match: 0,
-      }));
+      let groups: any[] = data.groups ?? [];
+
+      // If filtering by store, narrow to products at that store and show store-specific price
+      if (storeFilter) {
+        groups = groups.filter((g) => {
+          const bd = g.store_breakdown ?? [];
+          return bd.some((s: any) => s.store_id === storeFilter);
+        });
+      }
+
+      const newHits: Hit[] = groups.map((g) => {
+        let minPrice = g.price_range?.min_cents ?? 0;
+        let maxPrice = g.price_range?.max_cents ?? 0;
+        let onSale = false;
+        if (storeFilter) {
+          const storeEntry = (g.store_breakdown ?? []).find((s: any) => s.store_id === storeFilter);
+          if (storeEntry) {
+            minPrice = storeEntry.price_cents;
+            maxPrice = storeEntry.price_cents;
+            onSale = storeEntry.on_sale ?? false;
+          }
+        }
+        return {
+          document: {
+            id: g.equivalence_group_id,
+            name: g.name,
+            brand: '',
+            category: g.category_path ?? '',
+            size: '',
+            image_url: g.image_url || undefined,
+            current_min_price_cents: minPrice,
+            current_max_price_cents: maxPrice,
+            store_count: storeFilter ? 1 : (g.store_breakdown?.length ?? 0),
+            is_on_sale: onSale,
+            snap_eligible: g.snap_eligible ?? false,
+            nutri_score: undefined,
+            tags: g.dietary_tags ?? [],
+          },
+          highlights: [],
+          text_match: 0,
+        };
+      });
       found = data.total_estimated ?? newHits.length;
       facets = data.facet_counts ?? [];
       hits = reset ? newHits : [...hits, ...newHits];
@@ -192,8 +221,14 @@
 
   onMount(() => {
     readUrl();
+    userZip = localStorage.getItem('htc_zip') || '';
     runSearch(true);
     window.addEventListener('scroll', onScroll, { passive: true });
+    // Re-search when user changes ZIP
+    window.addEventListener('htc:zip-changed', ((e: CustomEvent) => {
+      userZip = e.detail?.zip || '';
+      runSearch(true);
+    }) as EventListener);
   });
 
   onDestroy(() => {

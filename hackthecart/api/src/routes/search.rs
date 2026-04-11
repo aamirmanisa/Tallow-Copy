@@ -325,7 +325,7 @@ async fn search_postgres(
         let price_rows: Vec<(String, String, i64, bool)> = sqlx::query_as(
             "SELECT po.store_id, \
                     COALESCE(s.name, po.store_id) AS store_name, \
-                    MIN(po.price_cents) AS price_cents, \
+                    MIN(po.price_cents)::BIGINT AS price_cents, \
                     bool_or(po.on_sale) AS on_sale \
              FROM price_observation po \
              LEFT JOIN stores s ON s.chain = po.store_id OR s.id::text = po.store_id \

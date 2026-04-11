@@ -1,0 +1,181 @@
+- generic [ref=e3]:
+  - link "Skip to main content" [ref=e4] [cursor=pointer]:
+    - /url: "#main-content"
+  - banner "Page Header" [ref=e6]:
+    - generic "Official United States Government Website Disclaimer" [ref=e9]:
+      - generic [ref=e10]:
+        - paragraph [ref=e11]: An official website of the United States government
+        - button "Here's how you know" [ref=e12] [cursor=pointer]
+    - generic [ref=e14]:
+      - generic [ref=e17]:
+        - link "The U.S. Department of Agriculture Home Page" [ref=e18] [cursor=pointer]:
+          - /url: https://www.usda.gov/
+          - text: U.S. Department of Agriculture
+        - link "The Agricultural Research Service Home Page" [ref=e19] [cursor=pointer]:
+          - /url: https://www.ars.usda.gov/
+          - text: Agricultural Research Service
+      - button "Menu" [ref=e20] [cursor=pointer]
+  - main [ref=e23]:
+    - heading "FoodData Central Get an API Key" [level=1] [ref=e24]
+    - navigation "Breadcrumb" [ref=e28]:
+      - list [ref=e29]:
+        - listitem [ref=e30]:
+          - link "ARS Home" [ref=e31] [cursor=pointer]:
+            - /url: https://www.ars.usda.gov/
+          - text: ›
+        - listitem [ref=e32]:
+          - link "FoodData Central" [ref=e33] [cursor=pointer]:
+            - /url: /
+          - text: ›
+        - listitem [ref=e34]: Get an API Key
+    - generic [ref=e36]:
+      - complementary [ref=e37]:
+        - search [ref=e40]:
+          - generic [ref=e41]: Food Search
+          - searchbox "Food Search" [ref=e42]
+          - button "Search" [ref=e43] [cursor=pointer]:
+            - generic [ref=e44]: Search
+        - navigation "Subnavigation" [ref=e45]:
+          - list [ref=e46]:
+            - listitem [ref=e47]:
+              - generic [ref=e48]:
+                - link [ref=e49] [cursor=pointer]:
+                  - /url: /api-guide
+                  - text: API Guide
+                - list [ref=e50]:
+                  - listitem [ref=e51]:
+                    - link [ref=e52] [cursor=pointer]:
+                      - /url: /api-guide#bkmk-1
+                      - text: Overview
+                  - listitem [ref=e53]:
+                    - link [ref=e54] [cursor=pointer]:
+                      - /url: /api-guide#bkmk-2
+                      - text: What's Available
+                  - listitem [ref=e55]:
+                    - link [ref=e56] [cursor=pointer]:
+                      - /url: /api-guide#bkmk-3
+                      - text: Gaining Access
+                  - listitem [ref=e57]:
+                    - link [ref=e58] [cursor=pointer]:
+                      - /url: /api-guide#bkmk-4
+                      - text: Rate Limits
+                  - listitem [ref=e59]:
+                    - link [ref=e60] [cursor=pointer]:
+                      - /url: /api-guide#bkmk-5
+                      - text: Licensing
+                  - listitem [ref=e61]:
+                    - link [ref=e62] [cursor=pointer]:
+                      - /url: /api-guide#bkmk-6
+                      - text: Examples and Further Details
+                - link [ref=e63] [cursor=pointer]:
+                  - /url: /api-key-signup
+                  - text: Get an API Key
+      - article [ref=e65]:
+        - generic [ref=e68]:
+          - paragraph [ref=e69]: Required fields are marked with an asterisk (*).
+          - generic [ref=e70]:
+            - generic [ref=e71]:
+              - generic [ref=e72]: First Name *
+              - textbox "First Name *" [ref=e73]
+            - generic [ref=e74]:
+              - generic [ref=e75]: Last Name *
+              - textbox "Last Name *" [ref=e76]
+            - generic [ref=e77]:
+              - generic [ref=e78]: Email *
+              - textbox "Email *" [ref=e79]
+            - generic [ref=e80]:
+              - generic [ref=e81]: How will you use the APIs? (optional)
+              - textbox "How will you use the APIs? (optional)" [ref=e82]
+            - button "Sign up" [ref=e84] [cursor=pointer]
+  - contentinfo [ref=e86]:
+    - link "Return to Top" [ref=e88] [cursor=pointer]:
+      - /url: /api-key-signup#top
+    - generic [ref=e89]:
+      - navigation "Main" [ref=e92]:
+        - list [ref=e93]:
+          - listitem [ref=e94]:
+            - link "Home" [ref=e95] [cursor=pointer]:
+              - /url: /
+          - listitem [ref=e96]:
+            - link "Food Search" [ref=e97] [cursor=pointer]:
+              - /url: /food-search
+          - listitem [ref=e98]:
+            - link "Component Search" [ref=e99] [cursor=pointer]:
+              - /url: /food-search?component=0
+          - listitem [ref=e100]:
+            - link "Data Type Documentation" [ref=e101] [cursor=pointer]:
+              - /url: /data-documentation
+          - listitem [ref=e102]:
+            - link "Download Data" [ref=e103] [cursor=pointer]:
+              - /url: /download-datasets
+          - listitem [ref=e104]:
+            - link "API Guide" [ref=e105] [cursor=pointer]:
+              - /url: /api-guide
+          - listitem [ref=e106]:
+            - link "Help" [ref=e107] [cursor=pointer]:
+              - /url: /help
+          - listitem [ref=e108]:
+            - link "FAQ" [ref=e109] [cursor=pointer]:
+              - /url: /faq
+          - listitem [ref=e110]:
+            - link "About Us" [ref=e111] [cursor=pointer]:
+              - /url: /about-us
+          - listitem [ref=e112]:
+            - link "Contact FoodData Central" [ref=e113] [cursor=pointer]:
+              - /url: /contact
+      - navigation "Government" [ref=e116]:
+        - list [ref=e117]:
+          - listitem [ref=e118]:
+            - link "AskUSDA" [ref=e119] [cursor=pointer]:
+              - /url: https://ask.usda.gov/s/
+          - listitem [ref=e120]:
+            - link "USDA.gov" [ref=e121] [cursor=pointer]:
+              - /url: https://www.usda.gov/
+          - listitem [ref=e122]:
+            - link "Agricultural Research Service" [ref=e123] [cursor=pointer]:
+              - /url: https://www.ars.usda.gov/
+          - listitem [ref=e124]:
+            - link "Plain Writing" [ref=e125] [cursor=pointer]:
+              - /url: https://www.usda.gov/plain-writing
+          - listitem [ref=e126]:
+            - link "FOIA" [ref=e127] [cursor=pointer]:
+              - /url: https://www.dm.usda.gov/foia/
+          - listitem [ref=e128]:
+            - link "Accessibility Statement" [ref=e129] [cursor=pointer]:
+              - /url: https://www.usda.gov/accessibility-statement
+          - listitem [ref=e130]:
+            - link "Information Quality" [ref=e131] [cursor=pointer]:
+              - /url: https://www.ocio.usda.gov/policy-directives-records-forms/information-quality-activities
+          - listitem [ref=e132]:
+            - link "Privacy Policy" [ref=e133] [cursor=pointer]:
+              - /url: https://www.usda.gov/privacy-policy
+          - listitem [ref=e134]:
+            - link "Non-Discrimination Statement" [ref=e135] [cursor=pointer]:
+              - /url: https://www.usda.gov/non-discrimination-statement
+          - listitem [ref=e136]:
+            - link "USA.gov" [ref=e137] [cursor=pointer]:
+              - /url: https://www.usa.gov/
+          - listitem [ref=e138]:
+            - link "WhiteHouse.gov" [ref=e139] [cursor=pointer]:
+              - /url: https://www.whitehouse.gov/
+    - generic [ref=e140]:
+      - generic [ref=e144]:
+        - link "The U.S. Department of Agriculture Home Page" [ref=e145] [cursor=pointer]:
+          - /url: https://www.usda.gov/
+          - text: U.S. Department of Agriculture
+        - link "The Agricultural Research Service Home Page" [ref=e146] [cursor=pointer]:
+          - /url: https://www.ars.usda.gov/
+          - text: Agricultural Research Service
+      - generic [ref=e148]:
+        - link "ARS on Twitter" [ref=e149] [cursor=pointer]:
+          - /url: http://twitter.com/usda_ars
+          - generic [ref=e150]: ARS on Twitter
+        - link "Email Lists" [ref=e151] [cursor=pointer]:
+          - /url: https://public.govdelivery.com/accounts/USDAARS/subscriber/new
+          - generic [ref=e152]: Email Lists
+        - link "AgResearch Magazine" [ref=e153] [cursor=pointer]:
+          - /url: https://agresearchmag.ars.usda.gov/
+          - generic [ref=e154]: AgResearch Magazine
+        - link "ARS Podcasts" [ref=e155] [cursor=pointer]:
+          - /url: https://www.ars.usda.gov/oc/podcasts/index/
+          - generic [ref=e156]: ARS Podcasts

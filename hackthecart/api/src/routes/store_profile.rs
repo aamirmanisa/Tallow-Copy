@@ -245,8 +245,8 @@ pub async fn store_profile(
         // Products at this store
         let product_rows: Vec<(String, String, Option<String>, Option<String>, i64, Option<i64>, bool, Option<bool>, Option<String>, Option<String>)> = sqlx::query_as(
             "SELECT cp.id::text, cp.name, cp.brand, cp.size_value::text, \
-                    po.price_cents, \
-                    LAG(po.price_cents) OVER (PARTITION BY po.canonical_id ORDER BY po.observed_at) AS was_price, \
+                    po.price_cents::BIGINT, \
+                    (LAG(po.price_cents) OVER (PARTITION BY po.canonical_id ORDER BY po.observed_at))::BIGINT AS was_price, \
                     po.on_sale, \
                     se.snap_eligible, \
                     cp.image_url, \
@@ -313,7 +313,7 @@ pub async fn store_profile(
 
         // Top deals (lowest priced on-sale items)
         let deal_rows: Vec<(String, String, Option<String>, i64, bool, Option<String>)> = sqlx::query_as(
-            "SELECT cp.id::text, cp.name, cp.brand, po.price_cents, po.on_sale, cp.image_url \
+            "SELECT cp.id::text, cp.name, cp.brand, po.price_cents::BIGINT, po.on_sale, cp.image_url \
              FROM price_observation po \
              JOIN canonical_products cp ON cp.id::text = po.canonical_id \
              WHERE po.store_id = $1 AND po.on_sale = true \

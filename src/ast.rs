@@ -192,6 +192,8 @@ impl AgentLevel {
 #[derive(Debug, Clone)]
 pub struct ImportDecl {
     pub path: Vec<String>,
+    /// Destructured imports: `import foo.bar.{Baz, Qux}` → items = ["Baz", "Qux"]
+    pub items: Vec<String>,
     pub span: Span,
 }
 

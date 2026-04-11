@@ -24,19 +24,7 @@ struct CrawlerMetrics {
 }
 
 fn emit_crawl_metrics(metrics: CrawlerMetrics) -> Result<()> {
-    let exposition = """
-# HELP crawler_tier_observations_total Total price observations collected
-# TYPE crawler_tier_observations_total counter
-crawler_tier_observations_total{tier="{metrics.tier}",store="{metrics.store}"} {metrics.observations_total}
-
-# HELP crawler_tier_duration_seconds Crawl run duration in seconds
-# TYPE crawler_tier_duration_seconds gauge
-crawler_tier_duration_seconds{tier="{metrics.tier}",store="{metrics.store}"} {metrics.duration_seconds}
-
-# HELP crawler_tier_errors_total Total errors encountered
-# TYPE crawler_tier_errors_total counter
-crawler_tier_errors_total{tier="{metrics.tier}",store="{metrics.store}"} {metrics.errors_total}
-"""
+    let exposition = build_prometheus_exposition(metrics)
 
     let url = "{PUSHGATEWAY_URL}/metrics/job/crawler_{metrics.tier}/instance/{metrics.store}"
     let resp = tallow.http.put(url, body: exposition, headers: {

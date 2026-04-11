@@ -1,6 +1,12 @@
 ---
 import { generateProductCityPage } from "../../../../lib/seo";
 
+export function getStaticPaths() {
+  const products = ["eggs", "milk", "bread", "chicken-breast", "ground-beef", "butter", "rice", "pasta"];
+  const zips = ["77001", "77002", "77003", "77004", "77005", "77006", "77007", "77008", "77009", "77010", "77406"];
+  return products.flatMap(p => zips.map(z => ({ params: { product: p, zip: z } })));
+}
+
 const { product, zip } = Astro.params;
 
 // In production these come from the DB. Sample data keeps the route building.
