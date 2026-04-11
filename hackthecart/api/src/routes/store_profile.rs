@@ -119,6 +119,11 @@ fn store_logo(id: &str) -> Option<String> {
         "costco" => Some("https://upload.wikimedia.org/wikipedia/commons/thumb/5/59/Costco_Wholesale_logo_2010-10-26.svg/200px-Costco_Wholesale_logo_2010-10-26.svg.png".into()),
         "wholefoods" => Some("https://upload.wikimedia.org/wikipedia/commons/thumb/a/a2/Whole_Foods_Market_201x_logo.svg/200px-Whole_Foods_Market_201x_logo.svg.png".into()),
         "traderjoes" => Some("https://upload.wikimedia.org/wikipedia/en/thumb/c/c7/Trader_Joe%27s_logo.svg/200px-Trader_Joe%27s_logo.svg.png".into()),
+        "sams" => Some("https://upload.wikimedia.org/wikipedia/commons/thumb/a/ae/Sam%27s_Club.svg/200px-Sam%27s_Club.svg.png".into()),
+        "sprouts" => Some("https://upload.wikimedia.org/wikipedia/en/thumb/d/d6/Sprouts_Farmers_Market_logo.svg/200px-Sprouts_Farmers_Market_logo.svg.png".into()),
+        "fiesta" => Some("https://upload.wikimedia.org/wikipedia/en/thumb/3/3d/Fiesta_Mart_logo.svg/200px-Fiesta_Mart_logo.svg.png".into()),
+        "hmart" => Some("https://upload.wikimedia.org/wikipedia/en/thumb/7/74/H_Mart_logo.svg/200px-H_Mart_logo.svg.png".into()),
+        "centralmarket" => Some("https://upload.wikimedia.org/wikipedia/en/thumb/0/09/Central_Market_logo.svg/200px-Central_Market_logo.svg.png".into()),
         _ => None,
     }
 }

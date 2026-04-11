@@ -47,7 +47,9 @@ pub async fn equivalents(
     let row: Option<(String, Vec<String>, Vec<String>)> = sqlx::query_as(
         "SELECT name, category_path, canonical_ids
          FROM equivalence_group WHERE id = $1"
-    ).bind(&id).fetch_optional(state.pool.as_ref().unwrap()).await
+    ).bind(&id).fetch_optional(
+        state.pool.as_ref().ok_or_else(|| ApiError::Internal(anyhow::anyhow!("database unavailable")))?
+    ).await
         .map_err(|e| ApiError::Internal(anyhow::anyhow!("db: {}", e)))?;
 
     let (name, category_path, canonical_ids) =
@@ -60,7 +62,7 @@ pub async fn equivalents(
         sqlx::query_as::<_, (String, Option<String>, String, Option<String>)>(
             "SELECT id::text, brand, name, upc FROM canonical_products
              WHERE id::text = ANY($1)"
-        ).bind(&canonical_ids).fetch_all(state.pool.as_ref().unwrap()).await.unwrap_or_default()
+        ).bind(&canonical_ids).fetch_all(state.pool.as_ref().ok_or_else(|| ApiError::Internal(anyhow::anyhow!("db unavailable")))?).await.unwrap_or_default()
             .into_iter().map(|(canonical_product_id, brand, name, upc)| CanonicalEntry {
                 canonical_product_id,
                 brand: brand.unwrap_or_default(),
@@ -85,7 +87,7 @@ pub async fn equivalents(
                      AND p2.store_id = p.store_id
                )
              ORDER BY p.store_id"
-        ).bind(&canonical_ids).fetch_all(state.pool.as_ref().unwrap()).await.unwrap_or_default()
+        ).bind(&canonical_ids).fetch_all(state.pool.as_ref().ok_or_else(|| ApiError::Internal(anyhow::anyhow!("db unavailable")))?).await.unwrap_or_default()
             .into_iter().map(|(store_id, store_name, price_cents, on_sale, last_seen_unix)| StoreEntry {
                 store_id,
                 store_name: store_name.unwrap_or_default(),
@@ -105,7 +107,7 @@ pub async fn equivalents(
              WHERE canonical_id = ANY($1)
                AND day >= CURRENT_DATE - INTERVAL '30 days'
              ORDER BY day"
-        ).bind(&canonical_ids).fetch_all(state.pool.as_ref().unwrap()).await.unwrap_or_default()
+        ).bind(&canonical_ids).fetch_all(state.pool.as_ref().ok_or_else(|| ApiError::Internal(anyhow::anyhow!("db unavailable")))?).await.unwrap_or_default()
             .into_iter().map(|(day, min_cents, max_cents, avg_cents)| PricePoint {
                 day: day.to_string(),
                 min_cents: min_cents as i64,

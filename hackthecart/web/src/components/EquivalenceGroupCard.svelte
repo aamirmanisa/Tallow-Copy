@@ -2,7 +2,7 @@
   EquivalenceGroupCard — the central SERP primitive (W4-T1).
 
   Represents ONE equivalence group (e.g. "Large White Eggs, 12ct")
-  across all 12 Houston stores. Shows:
+  across all 13 Houston stores. Shows:
   - Name + brand count
   - Cheapest store + distance
   - Price-per-unit + price-per-g-protein

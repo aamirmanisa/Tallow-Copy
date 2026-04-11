@@ -21,7 +21,7 @@ type Translations = Record<string, string>;
 
 const en: Translations = {
   // header
-  'search.placeholder': 'Search 12 Houston stores…',
+  'search.placeholder': 'Search 13 Houston stores…',
   'search.placeholder.voice': 'Try "cheapest chicken breast"',
   'search.placeholder.paste_recipe': 'Or paste a recipe URL',
   'locale.toggle': 'Language',

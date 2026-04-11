@@ -588,7 +588,13 @@ pub async fn recipe_to_basket(
         };
         fetch_and_parse_recipe(&url)
             .await
-            .map_err(|e| ApiError::Internal(anyhow::anyhow!("recipe parse: {}", e)))?
+            .map_err(|e| {
+                if e.contains("403") || e.contains("401") || e.contains("blocked") {
+                    ApiError::BadRequest(format!("Could not access recipe at this URL. Try pasting the ingredients manually instead. ({})", e))
+                } else {
+                    ApiError::Internal(anyhow::anyhow!("recipe parse: {}", e))
+                }
+            })?
     } else {
         parse_text_ingredients(req.ingredients_text.as_deref().unwrap_or(""))
     };

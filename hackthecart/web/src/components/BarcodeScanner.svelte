@@ -88,7 +88,7 @@
     scanning = false;
     const evt = new CustomEvent('barcode', { detail: { code }, bubbles: true });
     window.dispatchEvent(evt);
-    window.location.href = `/product/search?upc=${encodeURIComponent(code)}`;
+    window.location.href = `/search?q=${encodeURIComponent(code)}`;
   }
 
   function cleanup() {
