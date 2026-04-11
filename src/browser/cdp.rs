@@ -324,10 +324,8 @@ impl CdpClient {
                                 method: "Page.screencastFrameAck".to_string(),
                                 params: Some(serde_json::json!({
                                     "sessionId": params
-                                        .get("metadata")
-                                        .and_then(|m| m.get("timestamp"))
-                                        .and_then(|v| v.as_f64())
-                                        .map(|ts| ts as u64)
+                                        .get("sessionId")
+                                        .and_then(|v| v.as_i64())
                                         .unwrap_or(0)
                                 })),
                                 session_id,
@@ -728,6 +726,45 @@ impl CdpClient {
     /// port is not opened when this flag is present, so the two transports are mutually
     /// exclusive.  Until the platform-specific glue is wired up, callers should use
     /// `connect_ws` (the default code path in `src/browser/process.rs`).
+    #[cfg(unix)]
+    pub async fn connect_pipe(
+        _process: &mut std::process::Child,
+    ) -> Result<Self, BrowserError> {
+        // Unix: real implementation requires extracting fds 3/4 from the
+        // child via CommandExt::pre_exec / fd inheritance, then wrapping
+        // them with tokio::io::unix::AsyncFd. This is not yet wired up.
+        eprintln!(
+            "[tallow] warning: CDP pipe transport not yet implemented on unix; \
+             use WebSocket transport (BrowserConfig::use_pipe = false)"
+        );
+        Err(BrowserError::ConnectionFailed(
+            "CDP pipe transport (unix) not implemented: fd 3/4 inheritance \
+             and tokio AsyncFd wiring is TODO. Use BrowserConfig::use_pipe = false \
+             (the default) to use WebSocket transport instead."
+                .into(),
+        ))
+    }
+
+    #[cfg(windows)]
+    pub async fn connect_pipe(
+        _process: &mut std::process::Child,
+    ) -> Result<Self, BrowserError> {
+        // Windows: would use tokio::net::windows::named_pipe to connect to
+        // the \\.\pipe\chrome.<pid>.devtools named pipe created when Chrome
+        // is launched with --remote-debugging-pipe.
+        eprintln!(
+            "[tallow] warning: CDP pipe transport not yet implemented on windows; \
+             use WebSocket transport (BrowserConfig::use_pipe = false)"
+        );
+        Err(BrowserError::ConnectionFailed(
+            "CDP pipe transport (windows) not implemented: named-pipe client \
+             setup is TODO. Use BrowserConfig::use_pipe = false (the default) \
+             to use WebSocket transport instead."
+                .into(),
+        ))
+    }
+
+    #[cfg(not(any(unix, windows)))]
     pub async fn connect_pipe(
         _process: &mut std::process::Child,
     ) -> Result<Self, BrowserError> {

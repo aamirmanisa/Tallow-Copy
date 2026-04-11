@@ -139,6 +139,7 @@ impl<'a> OpsecPass<'a> {
                 self.walk_block(body, caller_name, caller_profile, profile_map);
             }
             StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Defer { .. } => {}
         }
     }
 

@@ -1,68 +1,64 @@
 ---
 import Layout from "../../layouts/Layout.astro";
-import PriceCard from "../../components/PriceCard.astro";
+import SearchResults from "../../components/SearchResults.svelte";
 
 export async function getStaticPaths() {
-  const cities = [
-    { zip: "94110", city: "San Francisco, CA" },
-    { zip: "10001", city: "New York, NY" },
-    { zip: "60601", city: "Chicago, IL" },
-  ];
-  return cities.map((c) => ({ params: { zip: c.zip }, props: { city: c.city } }));
+  // Houston core ZIPs: 77001–77099
+  const coreZips = Array.from({ length: 99 }, (_, i) => {
+    const z = String(77001 + i);
+    return { params: { zip: z } };
+  });
+
+  // Greater Houston area ZIPs
+  const outerZips = [
+    "77301", "77339", "77354", "77381", "77384", "77386", "77388",
+    "77429", "77433", "77449", "77450", "77459", "77469", "77478",
+    "77479", "77494", "77498"
+  ].map((z) => ({ params: { zip: z } }));
+
+  return [...coreZips, ...outerZips];
 }
 
-const { city } = Astro.props;
 const { zip } = Astro.params;
-
-const stores = [
-  { name: "Trader Joe's", score: 92, avgBasket: 64.21 },
-  { name: "Costco", score: 90, avgBasket: 71.40 },
-  { name: "WinCo", score: 88, avgBasket: 58.10 },
-  { name: "Safeway", score: 74, avgBasket: 89.77 },
-  { name: "Whole Foods", score: 61, avgBasket: 112.30 },
-];
-
-const deals = [
-  { name: "Organic Eggs", store: "Trader Joe's", price: 3.49, unit: "dozen", badge: "-22%" },
-  { name: "Strawberries 1lb", store: "Sprouts", price: 1.99, unit: "lb", badge: "-30%" },
-  { name: "Ground Beef 1lb", store: "Costco", price: 4.49, unit: "lb", badge: "-15%" },
-  { name: "Avocados", store: "WinCo", price: 0.79, unit: "ea", badge: "-40%" },
-];
 ---
 
-<Layout
-  title={`Cheapest groceries in ${city} | HackTheCart`}
-  description={`Live grocery store rankings and best deals in ${city} (${zip}). Updated hourly.`}
->
-  <div class="mx-auto max-w-6xl px-6 py-12">
-    <h1 class="text-4xl font-semibold tracking-tight">Cheapest groceries in {city}</h1>
-    <p class="mt-2 text-[var(--text-dim)]">ZIP {zip} · Tracking {stores.length} stores · Updated hourly</p>
-
-    <section class="mt-10">
-      <h2 class="text-2xl font-semibold mb-4">Store rankings</h2>
-      <div class="card divide-y divide-[var(--border)]">
-        {stores.map((s, i) => (
-          <div class="flex items-center justify-between px-5 py-4">
-            <div class="flex items-center gap-4">
-              <span class="font-mono text-[var(--text-dim)] w-6">#{i + 1}</span>
-              <span class="font-medium">{s.name}</span>
-            </div>
-            <div class="flex items-center gap-6 text-sm">
-              <span class="text-[var(--text-dim)]">avg basket <span class="font-mono text-[var(--text)]">${s.avgBasket.toFixed(2)}</span></span>
-              <span class="font-mono text-[var(--accent)]">{s.score}</span>
-            </div>
-          </div>
-        ))}
-      </div>
-    </section>
-
-    <section class="mt-12">
-      <h2 class="text-2xl font-semibold mb-4">Top deals in {city}</h2>
-      <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
-        {deals.map((d) => (
-          <PriceCard name={d.name} store={d.store} price={d.price} unit={d.unit} badge={d.badge} />
-        ))}
-      </div>
-    </section>
-  </div>
+<Layout title={`Grocery Prices Near ${zip} — HackTheCart`}>
+  <main class="zip-page">
+    <header class="zip-header">
+      <h1>Grocery prices near {zip}</h1>
+      <p>Compare real shelf prices from stores in the {zip} area. Updated every few hours.</p>
+    </header>
+    <SearchResults client:only="svelte" />
+  </main>
 </Layout>
+
+<style>
+  .zip-page {
+    min-height: calc(100vh - 80px);
+    padding-bottom: 80px;
+    background: var(--paper);
+  }
+  .zip-header {
+    max-width: 1280px;
+    margin: 0 auto;
+    padding: 32px 32px 0;
+    border-bottom: 1px solid var(--ink-08);
+    padding-bottom: 24px;
+    margin-bottom: 8px;
+  }
+  .zip-header h1 {
+    font-family: var(--serif);
+    font-size: 36px;
+    font-weight: 400;
+    color: var(--ink);
+    letter-spacing: -0.01em;
+    margin: 0;
+  }
+  .zip-header p {
+    font-family: var(--sans);
+    color: var(--ink-50);
+    font-size: 15px;
+    margin-top: 8px;
+    line-height: 1.5;
+  }
+</style>

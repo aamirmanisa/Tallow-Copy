@@ -1,0 +1,186 @@
+- generic [ref=e1]:
+  - banner [ref=e2]:
+    - generic [ref=e3]:
+      - link "HackTheCart" [ref=e4] [cursor=pointer]:
+        - /url: /
+        - generic [ref=e6]: HackTheCart
+      - navigation [ref=e7]:
+        - link "Deals" [ref=e8] [cursor=pointer]:
+          - /url: /
+        - link "Search" [ref=e9] [cursor=pointer]:
+          - /url: /search
+        - link "Near me" [ref=e10] [cursor=pointer]:
+          - /url: /city/94110
+        - link "About" [ref=e11] [cursor=pointer]:
+          - /url: /about
+  - main [ref=e12]:
+    - generic [ref=e16]:
+      - generic [ref=e17]: Tracking 2,418 stores in real time
+      - heading "Track grocery prices that actually matter." [level=1] [ref=e19]:
+        - text: Track grocery prices
+        - text: that actually matter.
+      - paragraph [ref=e20]: Real prices from real stores near you. Updated every few hours. Zero paid placements.
+      - generic [ref=e169]:
+        - generic [ref=e170]:
+          - searchbox "Search eggs, milk, raspberries..." [active] [ref=e171]: eggs
+          - button "Search" [ref=e172]
+        - generic [ref=e173]:
+          - link "Large White Eggs 12ct Grade A dairy › eggs $2.49" [ref=e174] [cursor=pointer]:
+            - /url: /product/1
+            - generic [ref=e175]:
+              - generic [ref=e176]: Large White Eggs 12ct Grade A
+              - generic [ref=e177]: dairy › eggs
+            - generic [ref=e178]: $2.49
+          - link "Large Brown Eggs 12ct dairy › eggs $3.49" [ref=e179] [cursor=pointer]:
+            - /url: /product/2
+            - generic [ref=e180]:
+              - generic [ref=e181]: Large Brown Eggs 12ct
+              - generic [ref=e182]: dairy › eggs
+            - generic [ref=e183]: $3.49
+    - generic [ref=e21]:
+      - generic [ref=e22]:
+        - heading "Today's best deals" [level=2] [ref=e23]
+        - link "See all →" [ref=e24] [cursor=pointer]:
+          - /url: /deals
+      - generic [ref=e25]:
+        - link "No image Organic Eggs, dozen Trader Joe's Best price $3.49 / dozen" [ref=e26] [cursor=pointer]:
+          - /url: /product/organic-eggs-dozen
+          - generic [ref=e28]: No image
+          - generic [ref=e29]:
+            - generic [ref=e30]:
+              - heading "Organic Eggs, dozen" [level=3] [ref=e31]
+              - paragraph [ref=e32]: Trader Joe's
+            - generic [ref=e33]: Best price
+          - generic [ref=e34]:
+            - generic [ref=e35]: $3.49
+            - generic [ref=e36]: / dozen
+        - link "No image Whole Milk, gallon Costco $3.99 / gal" [ref=e37] [cursor=pointer]:
+          - /url: /product/whole-milk-gallon
+          - generic [ref=e39]: No image
+          - generic [ref=e41]:
+            - heading "Whole Milk, gallon" [level=3] [ref=e42]
+            - paragraph [ref=e43]: Costco
+          - generic [ref=e44]:
+            - generic [ref=e45]: $3.99
+            - generic [ref=e46]: / gal
+        - link "No image Raspberries, 6oz Sprouts On sale $2.99 / 6oz" [ref=e47] [cursor=pointer]:
+          - /url: /product/raspberries-6oz
+          - generic [ref=e49]: No image
+          - generic [ref=e50]:
+            - generic [ref=e51]:
+              - heading "Raspberries, 6oz" [level=3] [ref=e52]
+              - paragraph [ref=e53]: Sprouts
+            - generic [ref=e54]: On sale
+          - generic [ref=e55]:
+            - generic [ref=e56]: $2.99
+            - generic [ref=e57]: / 6oz
+        - link "No image Chicken Breast Safeway $4.99 / lb" [ref=e58] [cursor=pointer]:
+          - /url: /product/chicken-breast
+          - generic [ref=e60]: No image
+          - generic [ref=e62]:
+            - heading "Chicken Breast" [level=3] [ref=e63]
+            - paragraph [ref=e64]: Safeway
+          - generic [ref=e65]:
+            - generic [ref=e66]: $4.99
+            - generic [ref=e67]: / lb
+        - link "No image Avocado, Hass Whole Foods $1.29 / ea" [ref=e68] [cursor=pointer]:
+          - /url: /product/avocado-hass
+          - generic [ref=e70]: No image
+          - generic [ref=e72]:
+            - heading "Avocado, Hass" [level=3] [ref=e73]
+            - paragraph [ref=e74]: Whole Foods
+          - generic [ref=e75]:
+            - generic [ref=e76]: $1.29
+            - generic [ref=e77]: / ea
+        - link "No image Sourdough Loaf Acme $5.49 / loaf" [ref=e78] [cursor=pointer]:
+          - /url: /product/sourdough-loaf
+          - generic [ref=e80]: No image
+          - generic [ref=e82]:
+            - heading "Sourdough Loaf" [level=3] [ref=e83]
+            - paragraph [ref=e84]: Acme
+          - generic [ref=e85]:
+            - generic [ref=e86]: $5.49
+            - generic [ref=e87]: / loaf
+        - link "No image Bananas, organic Trader Joe's $0.29 / ea" [ref=e88] [cursor=pointer]:
+          - /url: /product/bananas-organic
+          - generic [ref=e90]: No image
+          - generic [ref=e92]:
+            - heading "Bananas, organic" [level=3] [ref=e93]
+            - paragraph [ref=e94]: Trader Joe's
+          - generic [ref=e95]:
+            - generic [ref=e96]: $0.29
+            - generic [ref=e97]: / ea
+        - link "No image Greek Yogurt, 32oz Costco Bulk $5.99 / 32oz" [ref=e98] [cursor=pointer]:
+          - /url: /product/greek-yogurt-32oz
+          - generic [ref=e100]: No image
+          - generic [ref=e101]:
+            - generic [ref=e102]:
+              - heading "Greek Yogurt, 32oz" [level=3] [ref=e103]
+              - paragraph [ref=e104]: Costco
+            - generic [ref=e105]: Bulk
+          - generic [ref=e106]:
+            - generic [ref=e107]: $5.99
+            - generic [ref=e108]: / 32oz
+    - generic [ref=e109]:
+      - heading "How HackTheCart works" [level=2] [ref=e110]
+      - generic [ref=e111]:
+        - generic [ref=e112]:
+          - generic [ref=e113]: "01"
+          - heading "We track real prices" [level=3] [ref=e114]
+          - paragraph [ref=e115]: HackTheCart observes public retailer pages every few hours. No paid placements, ever.
+        - generic [ref=e116]:
+          - generic [ref=e117]: "02"
+          - heading "You search what matters" [level=3] [ref=e118]
+          - paragraph [ref=e119]: Type any product. We show you who has it cheapest right now, near you.
+        - generic [ref=e120]:
+          - generic [ref=e121]: "03"
+          - heading "You save without thinking" [level=3] [ref=e122]
+          - paragraph [ref=e123]: Drop alerts, weekly digests, and basket optimizers do the math for you.
+    - generic [ref=e125]:
+      - heading "Get the weekly drop alert" [level=2] [ref=e126]
+      - paragraph [ref=e127]: One email a week. The five biggest price drops near you. No spam, ever.
+      - generic [ref=e128]:
+        - textbox "you@example.com" [ref=e129]
+        - button "Subscribe" [ref=e130]
+      - paragraph [ref=e131]: We use ZIP only to localize prices. No tracking pixels.
+  - contentinfo [ref=e132]:
+    - generic [ref=e133]:
+      - generic [ref=e134]:
+        - generic [ref=e135]: HackTheCart
+        - paragraph [ref=e137]: Real grocery prices. No paid placements.
+      - generic [ref=e138]:
+        - heading "Product" [level=4] [ref=e139]
+        - list [ref=e140]:
+          - listitem [ref=e141]:
+            - link "Search" [ref=e142] [cursor=pointer]:
+              - /url: /search
+          - listitem [ref=e143]:
+            - link "Deals" [ref=e144] [cursor=pointer]:
+              - /url: /deals
+          - listitem [ref=e145]:
+            - link "Stores" [ref=e146] [cursor=pointer]:
+              - /url: /stores
+      - generic [ref=e147]:
+        - heading "Company" [level=4] [ref=e148]
+        - list [ref=e149]:
+          - listitem [ref=e150]:
+            - link "About" [ref=e151] [cursor=pointer]:
+              - /url: /about
+          - listitem [ref=e152]:
+            - link "Methodology" [ref=e153] [cursor=pointer]:
+              - /url: /methodology
+          - listitem [ref=e154]:
+            - link "Contact" [ref=e155] [cursor=pointer]:
+              - /url: /contact
+      - generic [ref=e156]:
+        - heading "Legal" [level=4] [ref=e157]
+        - list [ref=e158]:
+          - listitem [ref=e159]:
+            - link "Privacy" [ref=e160] [cursor=pointer]:
+              - /url: /privacy
+          - listitem [ref=e161]:
+            - link "Terms" [ref=e162] [cursor=pointer]:
+              - /url: /terms
+    - generic [ref=e164]:
+      - paragraph [ref=e165]: © 2026 HackTheCart. All prices observed from public retailer pages.
+      - paragraph [ref=e166]: "FTC disclosure: HackTheCart does not accept payment for placement. Some outbound links may be affiliate links; affiliate status never affects ranking."

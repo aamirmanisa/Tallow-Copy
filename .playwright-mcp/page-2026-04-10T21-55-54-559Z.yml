@@ -1,0 +1,87 @@
+- generic [active] [ref=e1]:
+  - banner [ref=e2]:
+    - generic [ref=e3]:
+      - link "HackTheCart" [ref=e4] [cursor=pointer]:
+        - /url: /
+        - generic [ref=e6]: HackTheCart
+      - navigation [ref=e7]:
+        - link "Deals" [ref=e8] [cursor=pointer]:
+          - /url: /
+        - link "Search" [ref=e9] [cursor=pointer]:
+          - /url: /search
+        - link "Near me" [ref=e10] [cursor=pointer]:
+          - /url: /city/94110
+        - link "About" [ref=e11] [cursor=pointer]:
+          - /url: /about
+  - main [ref=e12]:
+    - generic [ref=e49]:
+      - navigation [ref=e50]:
+        - link "Home" [ref=e51] [cursor=pointer]:
+          - /url: /
+        - text: /
+        - link "Products" [ref=e52] [cursor=pointer]:
+          - /url: /search
+        - text: / Whole Milk 1 Gallon
+      - generic [ref=e54]:
+        - img "Whole Milk 1 Gallon" [ref=e55]
+        - generic [ref=e56]:
+          - generic [ref=e57]: dairy › milk
+          - heading "Whole Milk 1 Gallon" [level=1] [ref=e58]
+          - generic [ref=e59]: $2.99 – $3.99
+          - generic [ref=e61]: SNAP Eligible
+      - generic [ref=e62]:
+        - heading "Price Comparison" [level=2] [ref=e63]
+        - paragraph [ref=e64]:
+          - text: "Cheapest price:"
+          - strong [ref=e65]: $2.99
+          - text: "· Most expensive:"
+          - strong [ref=e66]: $3.99
+          - text: · You save
+          - strong [ref=e67]: $1.00
+          - text: by shopping smart
+      - generic [ref=e68]:
+        - link "Find similar products" [ref=e69] [cursor=pointer]:
+          - /url: /search?q=Whole%20Milk%201%20Gallon
+        - link "Browse all stores" [ref=e70] [cursor=pointer]:
+          - /url: /stores
+  - contentinfo [ref=e13]:
+    - generic [ref=e14]:
+      - generic [ref=e15]:
+        - generic [ref=e16]: HackTheCart
+        - paragraph [ref=e18]: Real grocery prices. No paid placements.
+      - generic [ref=e19]:
+        - heading "Product" [level=4] [ref=e20]
+        - list [ref=e21]:
+          - listitem [ref=e22]:
+            - link "Search" [ref=e23] [cursor=pointer]:
+              - /url: /search
+          - listitem [ref=e24]:
+            - link "Deals" [ref=e25] [cursor=pointer]:
+              - /url: /deals
+          - listitem [ref=e26]:
+            - link "Stores" [ref=e27] [cursor=pointer]:
+              - /url: /stores
+      - generic [ref=e28]:
+        - heading "Company" [level=4] [ref=e29]
+        - list [ref=e30]:
+          - listitem [ref=e31]:
+            - link "About" [ref=e32] [cursor=pointer]:
+              - /url: /about
+          - listitem [ref=e33]:
+            - link "Methodology" [ref=e34] [cursor=pointer]:
+              - /url: /methodology
+          - listitem [ref=e35]:
+            - link "Contact" [ref=e36] [cursor=pointer]:
+              - /url: /contact
+      - generic [ref=e37]:
+        - heading "Legal" [level=4] [ref=e38]
+        - list [ref=e39]:
+          - listitem [ref=e40]:
+            - link "Privacy" [ref=e41] [cursor=pointer]:
+              - /url: /privacy
+          - listitem [ref=e42]:
+            - link "Terms" [ref=e43] [cursor=pointer]:
+              - /url: /terms
+    - generic [ref=e45]:
+      - paragraph [ref=e46]: © 2026 HackTheCart. All prices observed from public retailer pages.
+      - paragraph [ref=e47]: "FTC disclosure: HackTheCart does not accept payment for placement. Some outbound links may be affiliate links; affiliate status never affects ranking."

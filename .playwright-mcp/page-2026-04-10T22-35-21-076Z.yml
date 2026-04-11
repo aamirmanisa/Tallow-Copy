@@ -1,0 +1,280 @@
+- generic [active] [ref=e1]:
+  - banner [ref=e2]:
+    - generic [ref=e3]: hackthecart
+    - navigation [ref=e4]:
+      - link "Home" [ref=e5] [cursor=pointer]:
+        - /url: /
+      - link "Search" [ref=e6] [cursor=pointer]:
+        - /url: /search
+      - link "Recipes" [ref=e7] [cursor=pointer]:
+        - /url: /recipe
+      - link "Calculator" [ref=e8] [cursor=pointer]:
+        - /url: /calculator
+      - link "About" [ref=e9] [cursor=pointer]:
+        - /url: /about
+    - generic [ref=e10]:
+      - generic [ref=e11]:
+        - generic [ref=e12] [cursor=pointer]: EN
+        - generic [ref=e13] [cursor=pointer]: ES
+      - button "Sign in" [ref=e14] [cursor=pointer]
+      - button "Get started" [ref=e15] [cursor=pointer]
+  - generic [ref=e16]:
+    - generic [ref=e17]: Houston Edition · April 10, 2026
+    - generic [ref=e18]:
+      - generic [ref=e19]: Prices never personalized
+      - generic [ref=e20]: Real shelf prices only
+      - generic [ref=e21]: Public audit log
+  - generic [ref=e22]:
+    - generic [ref=e23]:
+      - heading "Stop overpaying for Houston groceries." [level=1] [ref=e24]:
+        - text: Stop overpaying
+        - text: for
+        - emphasis [ref=e25]: Houston
+        - text: groceries.
+      - paragraph [ref=e26]: Compare real shelf prices across 12 stores in one search. No markups. No personalized pricing. Every query is auditable.
+      - generic [ref=e27]:
+        - generic [ref=e28]:
+          - generic [ref=e29]: "12"
+          - generic [ref=e30]: Houston stores
+        - generic [ref=e31]:
+          - generic [ref=e32]: 80K+
+          - generic [ref=e33]: Products
+        - generic [ref=e34]:
+          - generic [ref=e35]: $0
+          - generic [ref=e36]: Always free
+        - generic [ref=e37]:
+          - generic [ref=e38]: 14ms
+          - generic [ref=e39]: Search
+    - generic [ref=e40]:
+      - text: SEARCH
+      - textbox "eggs, chicken breast, masa harina..." [ref=e41]
+      - button "Voice search" [ref=e42] [cursor=pointer]:
+        - img [ref=e43]
+      - generic [ref=e46]: or paste a recipe
+      - textbox "tiktok.com/chefjulia/bolognese-2026" [ref=e47]
+      - generic [ref=e48]:
+        - generic [ref=e49] [cursor=pointer]: cheapest eggs
+        - generic [ref=e50] [cursor=pointer]: high protein
+        - generic [ref=e51] [cursor=pointer]: GLP-1 friendly
+        - generic [ref=e52] [cursor=pointer]: halal chicken
+        - generic [ref=e53] [cursor=pointer]: huevos
+        - generic [ref=e54] [cursor=pointer]: organic milk
+  - separator [ref=e56]
+  - generic [ref=e57]:
+    - generic [ref=e58]:
+      - generic [ref=e59]:
+        - generic [ref=e60]: Houston Market Report
+        - generic [ref=e61]: Biggest price moves this week · Updated hourly
+      - link "All trends →" [ref=e62] [cursor=pointer]:
+        - /url: /search?sort=trending
+    - generic [ref=e63]:
+      - generic [ref=e64] [cursor=pointer]:
+        - generic [ref=e65]: Dairy · Eggs
+        - generic [ref=e66]: Large White Eggs, 12ct, Grade A
+        - generic [ref=e67]:
+          - generic [ref=e68]: $2.49
+          - generic [ref=e69]: ↓ 16.7%
+        - generic [ref=e70]:
+          - generic [ref=e71]: $0.21 /egg
+          - generic [ref=e72]: $0.042 /g protein
+          - generic [ref=e73]: 72 cal /egg
+        - generic [ref=e74]:
+          - generic [ref=e75]: SNAP
+          - generic [ref=e76]: GLP-1
+        - generic [ref=e77]:
+          - generic [ref=e78]:
+            - generic [ref=e79]: Aldi
+            - generic [ref=e80]: $2.49
+          - generic [ref=e81]:
+            - generic [ref=e82]: H-E-B
+            - generic [ref=e83]: $2.99
+          - generic [ref=e84]:
+            - generic [ref=e85]: Kroger
+            - generic [ref=e86]: $3.12
+          - generic [ref=e87]:
+            - generic [ref=e88]: Walmart
+            - generic [ref=e89]: $3.22
+        - generic [ref=e92]:
+          - generic [ref=e93]: 8 brands · Aldi 1.2mi
+          - generic [ref=e94]: Updated 14 min ago
+      - generic [ref=e95] [cursor=pointer]:
+        - generic [ref=e96]: Poultry
+        - generic [ref=e97]: Chicken Breast, boneless, 1lb
+        - generic [ref=e98]:
+          - generic [ref=e99]: $2.99
+          - generic [ref=e100]: ↓ 22%
+        - generic [ref=e101]: H-E-B · 0.8mi
+        - generic [ref=e102]:
+          - generic [ref=e103]: SNAP
+          - generic [ref=e104]: SALE
+      - generic [ref=e105] [cursor=pointer]:
+        - generic [ref=e106]: Produce
+        - generic [ref=e107]: Avocados, Hass, each
+        - generic [ref=e108]:
+          - generic [ref=e109]: $0.69
+          - generic [ref=e110]: ↓ 31%
+        - generic [ref=e111]: Kroger · 2.8mi
+        - generic [ref=e113]: SNAP
+      - generic [ref=e114] [cursor=pointer]:
+        - generic [ref=e115]: Dairy
+        - generic [ref=e116]: Cottage Cheese, 16oz
+        - generic [ref=e117]:
+          - generic [ref=e118]: $3.29
+          - generic [ref=e119]: ↓ 12%
+        - generic [ref=e120]: Target · 1.5mi
+        - generic [ref=e121]:
+          - generic [ref=e122]: SNAP
+          - generic [ref=e123]: GLP-1
+      - generic [ref=e124] [cursor=pointer]:
+        - generic [ref=e125]: Beverages
+        - generic [ref=e126]: Coca-Cola, 12-pack
+        - generic [ref=e127]:
+          - generic [ref=e128]: $5.49
+          - generic [ref=e129]: ↑ 8.2%
+        - generic [ref=e130]: Walmart · 3.1mi
+        - generic [ref=e132]: Not EBT in TX
+      - generic [ref=e133] [cursor=pointer]:
+        - generic [ref=e134]: Tortillas
+        - generic [ref=e135]: Flour Tortillas, 20ct
+        - generic [ref=e136]:
+          - generic [ref=e137]: $2.79
+          - generic [ref=e138]: ↓ 9%
+        - generic [ref=e139]: Fiesta · 2.1mi
+        - generic [ref=e141]: SNAP
+      - generic [ref=e142] [cursor=pointer]:
+        - generic [ref=e143]: Produce
+        - generic [ref=e144]: Cilantro, bunch
+        - generic [ref=e145]:
+          - generic [ref=e146]: $0.50
+          - generic [ref=e147]: ↓ 37%
+        - generic [ref=e148]: H Mart · 4.2mi
+        - generic [ref=e150]: SNAP
+      - generic [ref=e151] [cursor=pointer]:
+        - generic [ref=e152]: Snacks
+        - generic [ref=e153]: Kind Protein Bar, 12ct
+        - generic [ref=e154]:
+          - generic [ref=e155]: $14.99
+          - generic [ref=e156]: ↓ 18%
+        - generic [ref=e157]: Costco · 5.0mi
+        - generic [ref=e159]: GLP-1
+  - separator [ref=e160]
+  - generic [ref=e161]:
+    - generic [ref=e162]: Four steps to cheaper groceries
+    - generic [ref=e163]:
+      - generic [ref=e164]:
+        - generic [ref=e165]: "01"
+        - heading "Search anything" [level=3] [ref=e166]
+        - paragraph [ref=e167]: Type "eggs" or "huevos" — we search all 12 Houston stores simultaneously in under 40ms.
+      - generic [ref=e168]:
+        - generic [ref=e169]: "02"
+        - heading "Compare honestly" [level=3] [ref=e170]
+        - paragraph [ref=e171]: See the cheapest store, price per unit, price per gram of protein. Every price is the real shelf price.
+      - generic [ref=e172]:
+        - generic [ref=e173]: "03"
+        - heading "Paste a recipe" [level=3] [ref=e174]
+        - paragraph [ref=e175]: TikTok, blog, YouTube — paste the URL. We extract ingredients and find the cheapest basket across stores.
+      - generic [ref=e176]:
+        - generic [ref=e177]: "04"
+        - heading "Save every week" [level=3] [ref=e178]
+        - paragraph [ref=e179]: Houston families overpay $47/month on average. We show you where to save — no coupons, no games.
+  - separator [ref=e180]
+  - generic [ref=e181]:
+    - generic [ref=e182]:
+      - generic [ref=e183]: The killer feature
+      - heading "Recipe → cheapest basket" [level=2] [ref=e184]:
+        - text: Recipe →
+        - emphasis [ref=e185]: cheapest
+        - text: basket
+      - paragraph [ref=e186]: Paste any recipe URL from TikTok, Instagram, YouTube, or a food blog. We extract ingredients, resolve them to real products at 12 Houston stores, and compute the cheapest full basket — including a split-basket option if two stops saves you money.
+      - link "Try it now →" [ref=e187] [cursor=pointer]:
+        - /url: /recipe
+    - generic [ref=e188]:
+      - text: RECIPE → BASKET
+      - generic [ref=e189]: tiktok.com/chefjuliacooks/spaghetti-bolognese-recipe-2026
+      - generic [ref=e190]: ↓ 9 ingredients extracted in 1.3s
+      - generic [ref=e191]:
+        - generic [ref=e192]: Aldi
+        - generic [ref=e193]: $14.27
+      - generic [ref=e194]:
+        - generic [ref=e195]: H-E-B
+        - generic [ref=e196]: $17.85
+      - generic [ref=e197]:
+        - generic [ref=e198]: Walmart
+        - generic [ref=e199]: $18.42
+      - generic [ref=e200]:
+        - generic [ref=e201]: Kroger
+        - generic [ref=e202]: $19.14
+      - generic [ref=e203]:
+        - text: "Split: Aldi + H-E-B ="
+        - strong [ref=e204]: $17.41
+        - text: — saves $0.44
+  - separator [ref=e205]
+  - generic [ref=e207]:
+    - generic [ref=e208]:
+      - heading "How much are you overpaying?" [level=3] [ref=e209]
+      - paragraph [ref=e210]: Enter your weekly grocery list and we'll show you exactly how much you could save.
+    - button "Calculate savings →" [ref=e211] [cursor=pointer]
+  - generic [ref=e212]:
+    - generic [ref=e213]: 12 Houston stores, one search
+    - generic [ref=e214]:
+      - generic [ref=e215]: H-E-B
+      - generic [ref=e216]: Kroger
+      - generic [ref=e217]: Walmart
+      - generic [ref=e218]: Target
+      - generic [ref=e219]: Aldi
+      - generic [ref=e220]: Sam's Club
+      - generic [ref=e221]: Costco
+      - generic [ref=e222]: Whole Foods
+      - generic [ref=e223]: Sprouts
+      - generic [ref=e224]: Trader Joe's
+      - generic [ref=e225]: Fiesta Mart
+      - generic [ref=e226]: H Mart
+  - generic [ref=e227]:
+    - generic [ref=e228]: "\""
+    - generic [ref=e229]:
+      - strong [ref=e230]: We never personalize prices.
+      - text: Every user sees the exact same results. Every scrape is annotated with
+      - code [ref=e231]: "@legal"
+      - text: at compile time.
+      - link "Verify the public audit log →" [ref=e232] [cursor=pointer]:
+        - /url: /honesty-audit.json
+      - generic [ref=e233]: "SNAP/EBT: As of April 1, 2026, Texas restricts EBT for candy + sweetened drinks (SB 379). Verify at checkout."
+  - separator [ref=e234]
+  - contentinfo [ref=e235]:
+    - generic [ref=e236]:
+      - generic [ref=e237]:
+        - generic [ref=e238]: hackthecart
+        - paragraph [ref=e239]: The honest grocery comparison for Houston. Real shelf prices. No markups. Public audit log.
+      - generic [ref=e240]:
+        - heading "Product" [level=4] [ref=e241]
+        - link "Search" [ref=e242] [cursor=pointer]:
+          - /url: /search
+        - link "Recipe → Basket" [ref=e243] [cursor=pointer]:
+          - /url: /recipe
+        - link "Savings Calculator" [ref=e244] [cursor=pointer]:
+          - /url: /calculator
+        - link "Install PWA" [ref=e245] [cursor=pointer]:
+          - /url: /download
+      - generic [ref=e246]:
+        - heading "Company" [level=4] [ref=e247]
+        - link "About" [ref=e248] [cursor=pointer]:
+          - /url: /about
+        - link "Press Kit" [ref=e249] [cursor=pointer]:
+          - /url: /press
+        - link "Blog" [ref=e250] [cursor=pointer]:
+          - /url: /blog
+        - link "GitHub" [ref=e251] [cursor=pointer]:
+          - /url: https://github.com/hackthecart
+      - generic [ref=e252]:
+        - heading "Legal" [level=4] [ref=e253]
+        - link "Privacy" [ref=e254] [cursor=pointer]:
+          - /url: /privacy
+        - link "Terms" [ref=e255] [cursor=pointer]:
+          - /url: /terms
+        - link "Audit Log" [ref=e256] [cursor=pointer]:
+          - /url: /honesty-audit.json
+        - link "Open Data" [ref=e257] [cursor=pointer]:
+          - /url: /data/dump
+    - generic [ref=e258]:
+      - generic [ref=e259]: © 2026 HackTheCart · Houston, TX · Built with Tallow
+      - generic [ref=e260]: Pre-tax prices · Hourly (top 500) · Daily (25K) · Weekly (full catalog)

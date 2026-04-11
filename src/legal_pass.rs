@@ -521,6 +521,8 @@ impl<'a> LegalPass<'a> {
                 params.iter().any(|p| self.type_expr_is_private(p))
                     || self.type_expr_is_private(return_type)
             }
+            TypeExprKind::Boxed(inner) => self.type_expr_is_private(inner),
+            TypeExprKind::ImplTrait(_) | TypeExprKind::DynTrait(_) => false,
         }
     }
 }

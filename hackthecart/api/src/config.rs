@@ -20,9 +20,14 @@ impl Config {
     pub fn from_env() -> Result<Self, String> {
         let is_release = !cfg!(debug_assertions);
 
-        // Required in all modes
-        let database_url = env::var("DATABASE_URL")
-            .map_err(|_| "DATABASE_URL is required".to_string())?;
+        // Required in release; falls back to local dev default in debug
+        let database_url = env::var("DATABASE_URL").or_else(|_| {
+            if is_release {
+                Err("DATABASE_URL is required in release builds".to_string())
+            } else {
+                Ok("postgres://hackthecart:dev@localhost:5432/hackthecart".to_string())
+            }
+        })?;
 
         // Required in release only
         let session_signing_key = env::var("SESSION_SIGNING_KEY").or_else(|_| {

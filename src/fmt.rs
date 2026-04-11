@@ -412,6 +412,14 @@ impl Formatter {
                 self.indent -= 1;
                 self.writeln("}");
             }
+            StmtKind::Defer { body } => {
+                self.write_indent();
+                self.write("defer {\n");
+                self.indent += 1;
+                self.format_block_body(body);
+                self.indent -= 1;
+                self.writeln("}");
+            }
         }
     }
 
@@ -747,6 +755,19 @@ impl Formatter {
                 self.write(") -> ");
                 self.format_type_expr(return_type);
             }
+            TypeExprKind::Boxed(inner) => {
+                self.write("Box<");
+                self.format_type_expr(inner);
+                self.write(">");
+            }
+            TypeExprKind::ImplTrait(name) => {
+                self.write("impl ");
+                self.write(name);
+            }
+            TypeExprKind::DynTrait(name) => {
+                self.write("dyn ");
+                self.write(name);
+            }
         }
     }
 }
@@ -781,6 +802,7 @@ fn unop_str(op: &UnOp) -> &'static str {
         UnOp::Neg => "-",
         UnOp::Not => "!",
         UnOp::BitNot => "~",
+        UnOp::Deref => "*",
     }
 }
 

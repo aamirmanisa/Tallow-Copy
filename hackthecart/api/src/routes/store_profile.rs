@@ -63,7 +63,7 @@ pub async fn list_stores(
             static_store_list()
         } else {
             rows.iter()
-                .filter_map(|(store_id, product_count, on_sale, _avg)| {
+                .filter_map(|(store_id, product_count, _on_sale, _avg)| {
                     let meta = STORE_METADATA.iter().find(|m| m.0 == store_id)?;
                     Some(StoreSummary {
                         store_id: store_id.clone(),
@@ -192,30 +192,183 @@ pub struct StoreProduct {
 }
 
 pub async fn store_profile(
-    State(_state): State<Arc<AppState>>,
+    State(state): State<Arc<AppState>>,
     Path(chain): Path<String>,
     Query(params): Query<StoreProductsQuery>,
 ) -> Result<Json<StoreProfileResponse>, ApiError> {
-    // Validate chain exists
-    let store = match chain.as_str() {
-        "heb" => store_stub("heb", "H-E-B", 90, true, vec!["Favor", "Shipt"]),
-        "kroger" => store_stub("kroger", "Kroger", 100, true, vec!["Instacart", "Shipt"]),
-        "walmart" => store_stub("walmart", "Walmart", 80, true, vec!["Walmart+"]),
-        "target" => store_stub("target", "Target", 30, true, vec!["Shipt"]),
-        "aldi" => store_stub("aldi", "Aldi", 30, true, vec!["Instacart"]),
-        "sams" => store_stub("sams", "Sam's Club", 10, true, vec!["Instacart"]),
-        "costco" => store_stub("costco", "Costco", 10, true, vec!["Instacart"]),
-        "wholefoods" => store_stub("wholefoods", "Whole Foods", 10, true, vec!["Amazon Fresh"]),
-        "sprouts" => store_stub("sprouts", "Sprouts", 10, true, vec!["Instacart"]),
-        "traderjoes" => store_stub("traderjoes", "Trader Joe's", 5, false, vec![]),
-        "fiesta" => store_stub("fiesta", "Fiesta Mart", 40, true, vec!["Instacart"]),
-        "hmart" => store_stub("hmart", "H Mart", 3, false, vec![]),
-        _ => return Err(ApiError::NotFound(format!("store '{}' not found", chain))),
-    };
+    // Validate chain exists in metadata
+    let meta = STORE_METADATA
+        .iter()
+        .find(|m| m.0 == chain.as_str())
+        .ok_or_else(|| ApiError::NotFound(format!("store '{}' not found", chain)))?;
 
-    // Stub response — in production this queries price_observation +
-    // canonical_product + equivalence_group filtered by store_id,
-    // applies search/category/sort/sale/snap filters, and paginates.
+    let store = store_stub(meta.0, meta.1, meta.2, meta.3, meta.4.iter().copied().collect());
+
+    // Try to load real data from Postgres
+    if let Some(pool) = state.pool.as_ref() {
+        let limit = params.limit.min(100) as i64;
+        let offset = params.offset as i64;
+
+        // Stats for this store
+        let stats_row: Option<(i64, i64, i64, i64, Option<String>)> = sqlx::query_as(
+            "SELECT COUNT(DISTINCT po.canonical_id) AS total, \
+                    COUNT(DISTINCT po.canonical_id) FILTER (WHERE po.on_sale) AS on_sale, \
+                    COALESCE(AVG(po.price_cents), 0)::BIGINT AS avg_price, \
+                    COALESCE(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY po.price_cents), 0)::BIGINT AS median_price, \
+                    MAX(po.observed_at)::text AS last_crawled \
+             FROM price_observation po \
+             WHERE po.store_id = $1 \
+               AND po.observed_at >= NOW() - INTERVAL '7 days'",
+        )
+        .bind(&chain)
+        .fetch_optional(pool)
+        .await
+        .ok()
+        .flatten();
+
+        let (total_products, on_sale_count, avg_price_cents, median_price_cents, last_crawled_at) =
+            stats_row.unwrap_or((0, 0, 0, 0, None));
+
+        // SNAP eligible count
+        let snap_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(DISTINCT po.canonical_id) \
+             FROM price_observation po \
+             JOIN snap_eligibility se ON se.canonical_product_id::text = po.canonical_id \
+             WHERE po.store_id = $1 AND se.snap_eligible = true \
+               AND po.observed_at >= NOW() - INTERVAL '7 days'",
+        )
+        .bind(&chain)
+        .fetch_one(pool)
+        .await
+        .unwrap_or(0);
+
+        // Products at this store
+        let product_rows: Vec<(String, String, Option<String>, Option<String>, i64, Option<i64>, bool, Option<bool>, Option<String>, Option<String>)> = sqlx::query_as(
+            "SELECT cp.id::text, cp.name, cp.brand, cp.size_value::text, \
+                    po.price_cents, \
+                    LAG(po.price_cents) OVER (PARTITION BY po.canonical_id ORDER BY po.observed_at) AS was_price, \
+                    po.on_sale, \
+                    se.snap_eligible, \
+                    cp.image_url, \
+                    cp.category \
+             FROM price_observation po \
+             JOIN canonical_products cp ON cp.id::text = po.canonical_id \
+             LEFT JOIN snap_eligibility se ON se.canonical_product_id = cp.id \
+             WHERE po.store_id = $1 \
+               AND po.observed_at >= NOW() - INTERVAL '7 days' \
+             ORDER BY po.price_cents ASC \
+             LIMIT $2 OFFSET $3",
+        )
+        .bind(&chain)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default();
+
+        let products: Vec<StoreProduct> = product_rows
+            .into_iter()
+            .map(|(id, name, brand, size, price, was_price, on_sale, snap, image, cat)| {
+                StoreProduct {
+                    canonical_id: id,
+                    name,
+                    brand,
+                    size,
+                    price_cents: price,
+                    was_price_cents: was_price,
+                    price_per_unit_cents: None,
+                    unit_label: None,
+                    on_sale,
+                    snap_eligible: snap.unwrap_or(false),
+                    snap_restricted_tx: false,
+                    image_url: image,
+                    category: cat,
+                    equivalence_group_id: None,
+                }
+            })
+            .collect();
+
+        // Categories breakdown
+        let cat_rows: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT COALESCE(cp.category, 'uncategorized'), COUNT(DISTINCT po.canonical_id) \
+             FROM price_observation po \
+             JOIN canonical_products cp ON cp.id::text = po.canonical_id \
+             WHERE po.store_id = $1 AND po.observed_at >= NOW() - INTERVAL '7 days' \
+             GROUP BY cp.category \
+             ORDER BY COUNT(DISTINCT po.canonical_id) DESC \
+             LIMIT 20",
+        )
+        .bind(&chain)
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default();
+
+        let categories_list: Vec<CategoryCount> = cat_rows
+            .into_iter()
+            .map(|(cat, count)| CategoryCount {
+                category: cat,
+                count,
+            })
+            .collect();
+
+        // Top deals (lowest priced on-sale items)
+        let deal_rows: Vec<(String, String, Option<String>, i64, bool, Option<String>)> = sqlx::query_as(
+            "SELECT cp.id::text, cp.name, cp.brand, po.price_cents, po.on_sale, cp.image_url \
+             FROM price_observation po \
+             JOIN canonical_products cp ON cp.id::text = po.canonical_id \
+             WHERE po.store_id = $1 AND po.on_sale = true \
+               AND po.observed_at >= NOW() - INTERVAL '7 days' \
+             ORDER BY po.price_cents ASC \
+             LIMIT 6",
+        )
+        .bind(&chain)
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default();
+
+        let top_deals: Vec<StoreProduct> = deal_rows
+            .into_iter()
+            .map(|(id, name, brand, price, on_sale, image)| StoreProduct {
+                canonical_id: id,
+                name,
+                brand,
+                size: None,
+                price_cents: price,
+                was_price_cents: None,
+                price_per_unit_cents: None,
+                unit_label: None,
+                on_sale,
+                snap_eligible: false,
+                snap_restricted_tx: false,
+                image_url: image,
+                category: None,
+                equivalence_group_id: None,
+            })
+            .collect();
+
+        let total_products_usize = total_products as usize;
+
+        return Ok(Json(StoreProfileResponse {
+            store,
+            zip: None,
+            stats: StoreStats {
+                total_products,
+                on_sale_count,
+                snap_eligible_count: snap_count,
+                snap_restricted_tx_count: 0,
+                avg_price_cents,
+                median_price_cents,
+                price_index: 1.0,
+                last_crawled_at,
+            },
+            top_deals,
+            categories: categories_list,
+            products,
+            total_products: total_products_usize,
+        }));
+    }
+
+    // Fallback: stub response when DB is unavailable
     Ok(Json(StoreProfileResponse {
         store,
         zip: None,

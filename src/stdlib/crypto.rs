@@ -1688,7 +1688,8 @@ fn crypto_key_exchange_hybrid(_args: &[Value]) -> StdlibResult {
 
     // 1. ML-KEM-768: generate keypair, encapsulate
     let (dk, ek) = MlKem768::generate(&mut rand_core_06::OsRng);
-    let (ct_ml, ss_ml) = ek.encapsulate(&mut rand_core_06::OsRng).unwrap();
+    let (ct_ml, ss_ml) = ek.encapsulate(&mut rand_core_06::OsRng)
+        .map_err(|e| format!("crypto.key_exchange_hybrid: ML-KEM encapsulation failed: {e:?}"))?;
     let ss_ml_bytes: Vec<u8> = ss_ml.into_iter().collect();
 
     // 2. X25519: ephemeral DH
@@ -1760,7 +1761,7 @@ fn crypto_key_exchange_hybrid_decapsulate(args: &[Value]) -> StdlibResult {
     let ct_encoded = Array::try_from(ct_bytes.as_slice())
         .map_err(|_| format!("crypto.key_exchange_hybrid_decapsulate: invalid ML-KEM ciphertext size (got {})", ct_bytes.len()))?;
     let ss_ml = dk.decapsulate(&ct_encoded)
-        .expect("crypto.key_exchange_hybrid_decapsulate: ML-KEM decapsulation failed");
+        .map_err(|e| format!("crypto.key_exchange_hybrid_decapsulate: ML-KEM decapsulation failed: {e:?}"))?;
     let ss_ml_bytes: &[u8] = ss_ml.as_ref();
 
     // X25519 DH
@@ -2145,17 +2146,23 @@ fn crypto_key_wrap(args: &[Value]) -> StdlibResult {
 
     match kek_bytes.len() {
         16 => {
-            let kek = aes_kw::KekAes128::from(<[u8; 16]>::try_from(&kek_bytes[..]).unwrap());
+            let arr: [u8; 16] = kek_bytes[..].try_into()
+                .map_err(|_| "crypto.key_wrap: invalid 128-bit KEK".to_string())?;
+            let kek = aes_kw::KekAes128::from(arr);
             let wrapped = kek.wrap_vec(&key_bytes).map_err(|e| format!("crypto.key_wrap: {e}"))?;
             Ok(Value::String(hex_encode(&wrapped)))
         }
         24 => {
-            let kek = aes_kw::KekAes192::from(<[u8; 24]>::try_from(&kek_bytes[..]).unwrap());
+            let arr: [u8; 24] = kek_bytes[..].try_into()
+                .map_err(|_| "crypto.key_wrap: invalid 192-bit KEK".to_string())?;
+            let kek = aes_kw::KekAes192::from(arr);
             let wrapped = kek.wrap_vec(&key_bytes).map_err(|e| format!("crypto.key_wrap: {e}"))?;
             Ok(Value::String(hex_encode(&wrapped)))
         }
         32 => {
-            let kek = aes_kw::KekAes256::from(<[u8; 32]>::try_from(&kek_bytes[..]).unwrap());
+            let arr: [u8; 32] = kek_bytes[..].try_into()
+                .map_err(|_| "crypto.key_wrap: invalid 256-bit KEK".to_string())?;
+            let kek = aes_kw::KekAes256::from(arr);
             let wrapped = kek.wrap_vec(&key_bytes).map_err(|e| format!("crypto.key_wrap: {e}"))?;
             Ok(Value::String(hex_encode(&wrapped)))
         }
@@ -2180,17 +2187,23 @@ fn crypto_key_unwrap(args: &[Value]) -> StdlibResult {
 
     match kek_bytes.len() {
         16 => {
-            let kek = aes_kw::KekAes128::from(<[u8; 16]>::try_from(&kek_bytes[..]).unwrap());
+            let arr: [u8; 16] = kek_bytes[..].try_into()
+                .map_err(|_| "crypto.key_unwrap: invalid 128-bit KEK".to_string())?;
+            let kek = aes_kw::KekAes128::from(arr);
             let unwrapped = kek.unwrap_vec(&wrapped_bytes).map_err(|e| format!("crypto.key_unwrap: {e}"))?;
             Ok(Value::String(hex_encode(&unwrapped)))
         }
         24 => {
-            let kek = aes_kw::KekAes192::from(<[u8; 24]>::try_from(&kek_bytes[..]).unwrap());
+            let arr: [u8; 24] = kek_bytes[..].try_into()
+                .map_err(|_| "crypto.key_unwrap: invalid 192-bit KEK".to_string())?;
+            let kek = aes_kw::KekAes192::from(arr);
             let unwrapped = kek.unwrap_vec(&wrapped_bytes).map_err(|e| format!("crypto.key_unwrap: {e}"))?;
             Ok(Value::String(hex_encode(&unwrapped)))
         }
         32 => {
-            let kek = aes_kw::KekAes256::from(<[u8; 32]>::try_from(&kek_bytes[..]).unwrap());
+            let arr: [u8; 32] = kek_bytes[..].try_into()
+                .map_err(|_| "crypto.key_unwrap: invalid 256-bit KEK".to_string())?;
+            let kek = aes_kw::KekAes256::from(arr);
             let unwrapped = kek.unwrap_vec(&wrapped_bytes).map_err(|e| format!("crypto.key_unwrap: {e}"))?;
             Ok(Value::String(hex_encode(&unwrapped)))
         }
@@ -2522,7 +2535,7 @@ fn crypto_paseto_v4_public(args: &[Value]) -> StdlibResult {
             sk_bytes.len()
         ));
     }
-    let sk_arr: [u8; 32] = sk_bytes[..32].try_into().unwrap();
+    let sk_arr: [u8; 32] = sk_bytes[..32].try_into().map_err(|_| "crypto: byte slice length mismatch (invalid input)".to_string())?;
     let signing_key = SigningKey::from_bytes(&sk_arr);
     let verifying_key = signing_key.verifying_key();
     let pk_hex = hex_encode(verifying_key.as_bytes());
@@ -2623,7 +2636,7 @@ fn crypto_paseto_v4_verify(args: &[Value]) -> StdlibResult {
                 pk_bytes.len()
             ));
         }
-        let pk_arr: [u8; 32] = pk_bytes[..32].try_into().unwrap();
+        let pk_arr: [u8; 32] = pk_bytes[..32].try_into().map_err(|_| "crypto: byte slice length mismatch (invalid input)".to_string())?;
         let verifying_key = VerifyingKey::from_bytes(&pk_arr)
             .map_err(|e| format!("crypto.paseto_v4_verify: invalid public key: {e}"))?;
 
@@ -2638,7 +2651,7 @@ fn crypto_paseto_v4_verify(args: &[Value]) -> StdlibResult {
         }
 
         let payload_bytes = &token_data[..token_data.len() - 64];
-        let sig_bytes: [u8; 64] = token_data[token_data.len() - 64..].try_into().unwrap();
+        let sig_bytes: [u8; 64] = token_data[token_data.len() - 64..].try_into().map_err(|_| "crypto: byte slice length mismatch (invalid input)".to_string())?;
         let signature = Signature::from_bytes(&sig_bytes);
 
         match verifying_key.verify(payload_bytes, &signature) {
@@ -3028,7 +3041,7 @@ fn crypto_bbs_verify(args: &[Value]) -> StdlibResult {
             return Ok(Value::Bool(false));
         }
 
-        let prover_pk_arr: [u8; 32] = prover_pk_bytes[..32].try_into().unwrap();
+        let prover_pk_arr: [u8; 32] = prover_pk_bytes[..32].try_into().map_err(|_| "crypto: byte slice length mismatch (invalid input)".to_string())?;
         let prover_vk = match VerifyingKey::from_bytes(&prover_pk_arr) {
             Ok(k) => k,
             Err(_) => return Ok(Value::Bool(false)),
@@ -3063,7 +3076,7 @@ fn crypto_bbs_verify(args: &[Value]) -> StdlibResult {
         }
 
         let proof_message = format!("{}{}", disclosed_commitments, credential_sig_hex);
-        let proof_sig_arr: [u8; 64] = proof_bytes[..64].try_into().unwrap();
+        let proof_sig_arr: [u8; 64] = proof_bytes[..64].try_into().map_err(|_| "crypto: byte slice length mismatch (invalid input)".to_string())?;
         let proof_sig = Signature::from_bytes(&proof_sig_arr);
 
         return Ok(Value::Bool(prover_vk.verify(proof_message.as_bytes(), &proof_sig).is_ok()));
@@ -3206,8 +3219,8 @@ fn crypto_frost_verify(args: &[Value]) -> StdlibResult {
         return Ok(Value::Bool(false));
     }
 
-    let pk_arr: [u8; 32] = pk_bytes[..32].try_into().unwrap();
-    let sig_arr: [u8; 64] = sig_bytes[..64].try_into().unwrap();
+    let pk_arr: [u8; 32] = pk_bytes[..32].try_into().map_err(|_| "crypto: byte slice length mismatch (invalid input)".to_string())?;
+    let sig_arr: [u8; 64] = sig_bytes[..64].try_into().map_err(|_| "crypto: byte slice length mismatch (invalid input)".to_string())?;
 
     let vk = match VerifyingKey::from_bytes(&pk_arr) { Ok(k) => k, Err(_) => return Ok(Value::Bool(false)) };
     let sig = Signature::from_bytes(&sig_arr);
@@ -3280,7 +3293,7 @@ fn crypto_blind_unblind(args: &[Value]) -> StdlibResult {
     }
 
     // BLAKE3 keyed hash: key = blinding_factor, data = blind_signature
-    let key: [u8; 32] = factor_bytes[..32].try_into().unwrap();
+    let key: [u8; 32] = factor_bytes[..32].try_into().map_err(|_| "crypto: byte slice length mismatch (invalid input)".to_string())?;
     let unblinded = blake3::keyed_hash(&key, &sig_bytes);
 
     Ok(Value::Struct {
@@ -3324,7 +3337,7 @@ fn crypto_blind_verify(args: &[Value]) -> StdlibResult {
         return Ok(Value::Bool(false));
     }
 
-    let pk_arr: [u8; 32] = pk_bytes[..32].try_into().unwrap();
+    let pk_arr: [u8; 32] = pk_bytes[..32].try_into().map_err(|_| "crypto: byte slice length mismatch (invalid input)".to_string())?;
     let vk = match VerifyingKey::from_bytes(&pk_arr) {
         Ok(k) => k,
         Err(_) => return Ok(Value::Bool(false)),
@@ -3343,14 +3356,14 @@ fn crypto_blind_verify(args: &[Value]) -> StdlibResult {
             blinded_msg[i] = msg_hash.as_bytes()[i] ^ factor_bytes[i];
         }
 
-        let sig_arr: [u8; 64] = sig_bytes[..64].try_into().unwrap();
+        let sig_arr: [u8; 64] = sig_bytes[..64].try_into().map_err(|_| "crypto: byte slice length mismatch (invalid input)".to_string())?;
         let sig = Signature::from_bytes(&sig_arr);
         return Ok(Value::Bool(vk.verify(&blinded_msg, &sig).is_ok()));
     }
 
     // Without blinding factor, verify the signature directly over the message hash
     let msg_hash = blake3::hash(message.as_bytes());
-    let sig_arr: [u8; 64] = sig_bytes[..64].try_into().unwrap();
+    let sig_arr: [u8; 64] = sig_bytes[..64].try_into().map_err(|_| "crypto: byte slice length mismatch (invalid input)".to_string())?;
     let sig = Signature::from_bytes(&sig_arr);
     Ok(Value::Bool(vk.verify(msg_hash.as_bytes(), &sig).is_ok()))
 }
@@ -3759,7 +3772,7 @@ fn crypto_vrf_prove(args: &[Value]) -> StdlibResult {
     if sk_bytes.len() != 32 {
         return Err("vrf_prove: secret key must be 32 bytes".into());
     }
-    let sk_arr: [u8; 32] = sk_bytes[..32].try_into().unwrap();
+    let sk_arr: [u8; 32] = sk_bytes[..32].try_into().map_err(|_| "crypto: byte slice length mismatch (invalid input)".to_string())?;
     let sk = SigningKey::from_bytes(&sk_arr);
     let pk = sk.verifying_key();
 
@@ -3820,8 +3833,8 @@ fn crypto_vrf_verify(args: &[Value]) -> StdlibResult {
         return Ok(Value::Bool(false));
     }
 
-    let pk_arr: [u8; 32] = pk_bytes[..32].try_into().unwrap();
-    let sig_arr: [u8; 64] = proof_bytes[..64].try_into().unwrap();
+    let pk_arr: [u8; 32] = pk_bytes[..32].try_into().map_err(|_| "crypto: byte slice length mismatch (invalid input)".to_string())?;
+    let sig_arr: [u8; 64] = proof_bytes[..64].try_into().map_err(|_| "crypto: byte slice length mismatch (invalid input)".to_string())?;
 
     let vk = match VerifyingKey::from_bytes(&pk_arr) { Ok(k) => k, Err(_) => return Ok(Value::Bool(false)) };
     let sig = Signature::from_bytes(&sig_arr);
@@ -5292,7 +5305,7 @@ fn crypto_fido2_register(args: &[Value]) -> StdlibResult {
     // Generate ed25519 keypair deterministically from credential_id
     use ed25519_dalek::SigningKey;
     let seed_hash = blake3::hash(format!("fido2-seed:{}", hex_encode(credential_id.as_bytes())).as_bytes());
-    let seed_bytes: [u8; 32] = seed_hash.as_bytes()[..32].try_into().unwrap();
+    let seed_bytes: [u8; 32] = seed_hash.as_bytes()[..32].try_into().map_err(|_| "crypto: byte slice length mismatch (invalid input)".to_string())?;
     let signing_key = SigningKey::from_bytes(&seed_bytes);
     let verifying_key = signing_key.verifying_key();
 
@@ -5323,7 +5336,7 @@ fn crypto_fido2_authenticate(args: &[Value]) -> StdlibResult {
     // Re-derive the signing key from credential_id
     use ed25519_dalek::{SigningKey, Signer};
     let seed_hash = blake3::hash(format!("fido2-seed:{credential_id_hex}").as_bytes());
-    let seed_bytes: [u8; 32] = seed_hash.as_bytes()[..32].try_into().unwrap();
+    let seed_bytes: [u8; 32] = seed_hash.as_bytes()[..32].try_into().map_err(|_| "crypto: byte slice length mismatch (invalid input)".to_string())?;
     let signing_key = SigningKey::from_bytes(&seed_bytes);
 
     // Sign the challenge
@@ -5371,7 +5384,7 @@ fn crypto_fido2_verify(args: &[Value]) -> StdlibResult {
     if pk_bytes.len() != 32 {
         return Ok(Value::Bool(false));
     }
-    let pk_array: [u8; 32] = pk_bytes[..32].try_into().unwrap();
+    let pk_array: [u8; 32] = pk_bytes[..32].try_into().map_err(|_| "crypto: byte slice length mismatch (invalid input)".to_string())?;
     let verifying_key = match VerifyingKey::from_bytes(&pk_array) {
         Ok(vk) => vk,
         Err(_) => return Ok(Value::Bool(false)),
@@ -5385,7 +5398,7 @@ fn crypto_fido2_verify(args: &[Value]) -> StdlibResult {
     if sig_bytes.len() != 64 {
         return Ok(Value::Bool(false));
     }
-    let sig_array: [u8; 64] = sig_bytes[..64].try_into().unwrap();
+    let sig_array: [u8; 64] = sig_bytes[..64].try_into().map_err(|_| "crypto: byte slice length mismatch (invalid input)".to_string())?;
     let signature = Signature::from_bytes(&sig_array);
 
     let valid = verifying_key.verify(challenge.as_bytes(), &signature).is_ok();
@@ -6206,7 +6219,8 @@ fn ml_kem_1024_encap(_args: &[Value]) -> StdlibResult {
     use ml_kem::kem::Encapsulate;
 
     let (dk, ek) = MlKem1024::generate(&mut rand_core_06::OsRng);
-    let (ct, ss) = ek.encapsulate(&mut rand_core_06::OsRng).expect("ML-KEM-1024 encapsulate");
+    let (ct, ss) = ek.encapsulate(&mut rand_core_06::OsRng)
+        .map_err(|e| format!("ML-KEM-1024 encapsulate failed: {e:?}"))?;
 
     let dk_bytes: Vec<u8> = EncodedSizeUser::as_bytes(&dk).to_vec();
     let ek_bytes: Vec<u8> = EncodedSizeUser::as_bytes(&ek).to_vec();
@@ -6327,7 +6341,8 @@ fn hybrid_kem(args: &[Value]) -> StdlibResult {
     use ml_kem::{KemCore, MlKem768};
     use ml_kem::kem::Encapsulate;
     let (_dk, ek) = MlKem768::generate(&mut rand_core_06::OsRng);
-    let (ct, pqc_shared) = ek.encapsulate(&mut rand_core_06::OsRng).expect("ML-KEM-768 encapsulate");
+    let (ct, pqc_shared) = ek.encapsulate(&mut rand_core_06::OsRng)
+        .map_err(|e| format!("ML-KEM-768 encapsulate failed: {e:?}"))?;
 
     // Combine via HKDF: shared = HKDF-SHA256(x25519_shared || ml_kem_shared)
     let mut combined_input = Vec::new();
@@ -6514,7 +6529,7 @@ fn gost_decrypt(args: &[Value]) -> StdlibResult {
         k
     };
 
-    let iv_arr: [u8; 16] = iv_bytes[..16].try_into().unwrap();
+    let iv_arr: [u8; 16] = iv_bytes[..16].try_into().map_err(|_| "crypto: byte slice length mismatch (invalid input)".to_string())?;
     let decryptor = KuzCbcDec::new(&key_bytes.into(), &iv_arr.into());
     let mut buf = ciphertext.clone();
     let plaintext = decryptor
@@ -6652,7 +6667,7 @@ fn sm4_decrypt(args: &[Value]) -> StdlibResult {
         k
     };
 
-    let iv_arr: [u8; 16] = iv_bytes[..16].try_into().unwrap();
+    let iv_arr: [u8; 16] = iv_bytes[..16].try_into().map_err(|_| "crypto: byte slice length mismatch (invalid input)".to_string())?;
     let decryptor = Sm4CbcDec::new(&key_bytes.into(), &iv_arr.into());
     let mut buf = ciphertext.clone();
     let plaintext = decryptor
@@ -6720,8 +6735,8 @@ fn sm2_verify(args: &[Value]) -> StdlibResult {
     let sig_bytes = hex_decode(&sig_hex).unwrap_or_default();
 
     let valid = if pk_bytes.len() == 32 && sig_bytes.len() == 64 {
-        let pk_arr: [u8; 32] = pk_bytes[..32].try_into().unwrap();
-        let sig_arr: [u8; 64] = sig_bytes[..64].try_into().unwrap();
+        let pk_arr: [u8; 32] = pk_bytes[..32].try_into().map_err(|_| "crypto: byte slice length mismatch (invalid input)".to_string())?;
+        let sig_arr: [u8; 64] = sig_bytes[..64].try_into().map_err(|_| "crypto: byte slice length mismatch (invalid input)".to_string())?;
         VerifyingKey::from_bytes(&pk_arr)
             .ok()
             .and_then(|vk| {

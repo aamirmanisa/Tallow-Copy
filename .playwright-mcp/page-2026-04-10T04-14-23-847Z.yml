@@ -1,0 +1,1313 @@
+- generic [ref=e1]:
+  - generic [ref=e4]:
+    - generic [ref=e6]:
+      - paragraph [ref=e7]: Looking for local alcohol delivery in Houston?
+      - link "Get started" [ref=e8] [cursor=pointer]:
+        - /url: https://www.shipt.com/delivery/alcohol-delivery/cities/houston-tx-alcohol-delivery
+        - generic [ref=e9]: Get started
+      - button "Close Button" [ref=e11] [cursor=pointer]:
+        - img [ref=e12]
+    - banner [ref=e14]:
+      - navigation [ref=e16]:
+        - generic [ref=e17]:
+          - link "Shipt logo" [ref=e18] [cursor=pointer]:
+            - /url: /
+            - img "Shipt logo" [ref=e20]
+          - generic [ref=e27]:
+            - link "Same-day delivery" [ref=e29] [cursor=pointer]:
+              - /url: /delivery
+              - paragraph [ref=e30]:
+                - generic [ref=e31]:
+                  - text: Same-day delivery
+                  - img [ref=e32]
+            - link "Shop" [ref=e35] [cursor=pointer]:
+              - /url: /shop
+              - paragraph [ref=e36]:
+                - generic [ref=e37]:
+                  - text: Shop
+                  - img [ref=e38]
+            - link "Categories" [ref=e41] [cursor=pointer]:
+              - /url: /categories
+              - paragraph [ref=e42]:
+                - generic [ref=e43]:
+                  - text: Categories
+                  - img [ref=e44]
+            - button "Memberships" [ref=e47] [cursor=pointer]:
+              - paragraph [ref=e48]:
+                - generic [ref=e49]:
+                  - text: Memberships
+                  - img [ref=e50]
+            - link "About us" [ref=e53] [cursor=pointer]:
+              - /url: /about
+              - paragraph [ref=e54]:
+                - generic [ref=e55]:
+                  - text: About us
+                  - img [ref=e56]
+        - generic [ref=e58]:
+          - link "Sign in" [ref=e59] [cursor=pointer]:
+            - /url: /login
+            - generic [ref=e60]: Sign in
+          - link "Sign up" [ref=e61] [cursor=pointer]:
+            - /url: /signup?from=CITIES&referrerUrl=https%3A%2F%2Fwww.shipt.com%2Fcities%2Fhouston-grocery-delivery
+            - generic [ref=e62]: Sign up
+    - generic [ref=e63]:
+      - generic [ref=e65]:
+        - generic [ref=e67]:
+          - heading "Get same-day delivery in Houston!" [level=1] [ref=e68]
+          - paragraph [ref=e70]: Start a 14-day free trial today, and get fresh groceries, home essentials, and more to your door.*
+          - generic [ref=e71]:
+            - generic [ref=e72]:
+              - combobox [expanded] [ref=e73]:
+                - generic [ref=e75]:
+                  - img [ref=e76]
+                  - textbox "Enter delivery address" [ref=e79]
+              - button "Find stores near you - address input" [ref=e80] [cursor=pointer]:
+                - generic [ref=e81]: Find stores near you
+            - paragraph [ref=e82]:
+              - text: Don't see your address?
+              - link "Add address manually" [ref=e83] [cursor=pointer]:
+                - /url: /shop/guest-welcome
+                - text: Add
+                - generic [ref=e84]: address
+                - text: manually
+        - img "A grocery bag on the mat at a red front door" [ref=e87]
+      - generic [ref=e90]:
+        - heading "Shop for groceries online and on the go in Houston with Shipt" [level=2] [ref=e91]
+        - paragraph [ref=e92]: Houston means space centers and pro sports, cowboy culture and big Texas welcomes. You’ll get to know the Big Heart through taste and flavor combinations like Viet Cajun and Tex-Mex. While you explore, Shipt can get your Houston grocery shopping done. Use the Shipt app or website to shop online at Houston stores like CVS, H-E-B, Kroger, Lowe’s, and Target. Shop for everything from fresh produce, snacks, candy, beer, and wine to electronics, household essentials, and pet supplies. Fill your online shopping cart, place an order, and choose a convenient delivery time. A shopper with Shipt will fill your order, then deliver to your door on your schedule. When you want grocery delivery, Houston, choose Shipt. Convenient and reliable same-day delivery across the city.
+      - generic [ref=e93]:
+        - heading "Shop your favorite local stores in Click to change delivery area" [level=2] [ref=e95]:
+          - text: Shop your favorite local stores in
+          - button "Click to change delivery area" [ref=e96] [cursor=pointer]: Houston
+        - generic [ref=e97]:
+          - button "Get same-day delivery from Randalls with Shipt" [ref=e98] [cursor=pointer]:
+            - img "Get same-day delivery from Randalls with Shipt" [ref=e99]
+          - button "Get same-day delivery from CVS with Shipt" [ref=e100] [cursor=pointer]:
+            - img "Get same-day delivery from CVS with Shipt" [ref=e101]
+          - button "Get same-day delivery from Walgreens with Shipt" [ref=e102] [cursor=pointer]:
+            - img "Get same-day delivery from Walgreens with Shipt" [ref=e103]
+          - button "Get same-day delivery from Spec's with Shipt" [ref=e104] [cursor=pointer]:
+            - img "Get same-day delivery from Spec's with Shipt" [ref=e105]
+          - button "Get same-day delivery from PetSmart with Shipt" [ref=e106] [cursor=pointer]:
+            - img "Get same-day delivery from PetSmart with Shipt" [ref=e107]
+          - button "Get same-day delivery from Kroger with Shipt" [ref=e108] [cursor=pointer]:
+            - img "Get same-day delivery from Kroger with Shipt" [ref=e109]
+          - button "Get same-day delivery from Target with Shipt" [ref=e110] [cursor=pointer]:
+            - img "Get same-day delivery from Target with Shipt" [ref=e111]
+          - button "Get same-day delivery from Ulta Beauty at Target with Shipt" [ref=e112] [cursor=pointer]:
+            - img "Get same-day delivery from Ulta Beauty at Target with Shipt" [ref=e113]
+          - button "Get same-day delivery from Office Depot OfficeMax with Shipt" [ref=e114] [cursor=pointer]:
+            - img "Get same-day delivery from Office Depot OfficeMax with Shipt" [ref=e115]
+          - button "Get same-day delivery from H-E-B with Shipt" [ref=e116] [cursor=pointer]:
+            - img "Get same-day delivery from H-E-B with Shipt" [ref=e117]
+          - button "Get same-day delivery from Total Wine & More with Shipt" [ref=e118] [cursor=pointer]:
+            - img "Get same-day delivery from Total Wine & More with Shipt" [ref=e119]
+          - button "Get same-day delivery from Petco with Shipt" [ref=e120] [cursor=pointer]:
+            - img "Get same-day delivery from Petco with Shipt" [ref=e121]
+          - button "Get same-day delivery from Lowe's with Shipt" [ref=e122] [cursor=pointer]:
+            - img "Get same-day delivery from Lowe's with Shipt" [ref=e123]
+          - button "Get same-day delivery from Carter's with Shipt" [ref=e124] [cursor=pointer]:
+            - img "Get same-day delivery from Carter's with Shipt" [ref=e125]
+          - button "Get same-day delivery from Michaels with Shipt" [ref=e126] [cursor=pointer]:
+            - img "Get same-day delivery from Michaels with Shipt" [ref=e127]
+          - button "Get same-day delivery from Central Market with Shipt" [ref=e128] [cursor=pointer]:
+            - img "Get same-day delivery from Central Market with Shipt" [ref=e129]
+          - button "Get same-day delivery from Joe V's with Shipt" [ref=e130] [cursor=pointer]:
+            - img "Get same-day delivery from Joe V's with Shipt" [ref=e131]
+      - generic [ref=e133]:
+        - heading "Browse local grocery delivery categories" [level=2] [ref=e136]
+        - generic [ref=e143]:
+          - generic [ref=e145]:
+            - heading "Fire up the grill for meat and seafood delivery" [level=2] [ref=e148]
+            - button "View all Fire up the grill for meat and seafood delivery" [ref=e149] [cursor=pointer]: View all
+          - generic [ref=e151]:
+            - generic [ref=e153]:
+              - group "1 / 10" [ref=e154]:
+                - link "Fresh All Natural 93/7 Ground Beef - 1lb - Good & Gather™, 1 lb, $7.69" [ref=e157] [cursor=pointer]:
+                  - /url: /shop/products/0e76decb-38ec-cfa6-7ef1-10832e41f15b/1429570
+                  - generic [ref=e158]:
+                    - img "Fresh All Natural 93/7 Ground Beef - 1lb - Good & Gather™" [ref=e160]
+                    - generic [ref=e161]:
+                      - paragraph [ref=e163]: $7.69+
+                      - generic [ref=e164]:
+                        - paragraph [ref=e166]: Fresh All Natural 93/7 Ground Beef - 1lb - Good & Gather™
+                        - paragraph [ref=e167]: 1 lb
+                        - generic [ref=e168]:
+                          - 'img "Rating: 3.4 out of 5 stars" [ref=e169]':
+                            - generic [ref=e170]:
+                              - img [ref=e171]
+                              - img [ref=e173]
+                            - generic [ref=e175]:
+                              - img [ref=e176]
+                              - img [ref=e178]
+                            - generic [ref=e180]:
+                              - img [ref=e181]
+                              - img [ref=e183]
+                            - generic [ref=e185]:
+                              - img [ref=e186]
+                              - img [ref=e188]
+                            - generic [ref=e190]:
+                              - img [ref=e191]
+                              - img [ref=e193]
+                          - paragraph [ref=e195]: (195)
+              - group "2 / 10" [ref=e197]:
+                - link "Fresh All Natural 85/15 Ground Beef - 1lb - Good & Gather™, 1 lb, $7.19" [ref=e200] [cursor=pointer]:
+                  - /url: /shop/products/293f8db5-5c38-c5ed-fbec-7cbbeb4fd103/1429568
+                  - generic [ref=e201]:
+                    - img "Fresh All Natural 85/15 Ground Beef - 1lb - Good & Gather™" [ref=e203]
+                    - generic [ref=e204]:
+                      - paragraph [ref=e206]: $7.19+
+                      - generic [ref=e207]:
+                        - paragraph [ref=e209]: Fresh All Natural 85/15 Ground Beef - 1lb - Good & Gather™
+                        - paragraph [ref=e210]: 1 lb
+                        - generic [ref=e211]:
+                          - 'img "Rating: 3.0 out of 5 stars" [ref=e212]':
+                            - generic [ref=e213]:
+                              - img [ref=e214]
+                              - img [ref=e216]
+                            - generic [ref=e218]:
+                              - img [ref=e219]
+                              - img [ref=e221]
+                            - generic [ref=e223]:
+                              - img [ref=e224]
+                              - img [ref=e226]
+                            - generic [ref=e228]:
+                              - img [ref=e229]
+                              - img [ref=e231]
+                            - generic [ref=e233]:
+                              - img [ref=e234]
+                              - img [ref=e236]
+                          - paragraph [ref=e238]: (121)
+              - group "3 / 10" [ref=e240]:
+                - link "H-E-B Natural Boneless Chicken Breasts, per package (approx.), $16.94" [ref=e243] [cursor=pointer]:
+                  - /url: /shop/products/a31145ca-299c-11f1-ab84-eb8fa704122e/2489840
+                  - generic [ref=e244]:
+                    - img "H-E-B Natural Boneless Chicken Breasts" [ref=e246]
+                    - generic [ref=e247]:
+                      - paragraph [ref=e249]: $16.94+
+                      - generic [ref=e250]:
+                        - paragraph [ref=e252]: H-E-B Natural Boneless Chicken Breasts
+                        - paragraph [ref=e253]: per package (approx.)
+              - group "4 / 10" [ref=e255]:
+                - link "Oscar Mayer Deli Fresh Oven Roasted Turkey Breast Sliced Lunch Meat - 9oz, 9 oz, $3.99" [ref=e258] [cursor=pointer]:
+                  - /url: /shop/products/414b3ca6-c9d9-43d1-ec68-51f8427462bc/1397016
+                  - generic [ref=e259]:
+                    - img "Oscar Mayer Deli Fresh Oven Roasted Turkey Breast Sliced Lunch Meat - 9oz" [ref=e261]
+                    - generic [ref=e262]:
+                      - paragraph [ref=e264]: $3.99+
+                      - generic [ref=e265]:
+                        - paragraph [ref=e267]: Oscar Mayer Deli Fresh Oven Roasted Turkey Breast Sliced Lunch Meat - 9oz
+                        - paragraph [ref=e268]: 9 oz
+                        - generic [ref=e269]:
+                          - 'img "Rating: 4.6 out of 5 stars" [ref=e270]':
+                            - generic [ref=e271]:
+                              - img [ref=e272]
+                              - img [ref=e274]
+                            - generic [ref=e276]:
+                              - img [ref=e277]
+                              - img [ref=e279]
+                            - generic [ref=e281]:
+                              - img [ref=e282]
+                              - img [ref=e284]
+                            - generic [ref=e286]:
+                              - img [ref=e287]
+                              - img [ref=e289]
+                            - generic [ref=e291]:
+                              - img [ref=e292]
+                              - img [ref=e294]
+                          - paragraph [ref=e296]: (570)
+              - group "5 / 10" [ref=e298]:
+                - link "Fresh Organic 100% Grassfed 85/15 Ground Beef - 1lb - Good & Gather™, 1 lb, $7.99" [ref=e301] [cursor=pointer]:
+                  - /url: /shop/products/6b6954ee-6ae3-885e-2467-298989204a40/3504778
+                  - generic [ref=e302]:
+                    - img "Fresh Organic 100% Grassfed 85/15 Ground Beef - 1lb - Good & Gather™" [ref=e304]
+                    - generic [ref=e305]:
+                      - paragraph [ref=e307]: $7.99+
+                      - generic [ref=e308]:
+                        - paragraph [ref=e310]: Fresh Organic 100% Grassfed 85/15 Ground Beef - 1lb - Good & Gather™
+                        - paragraph [ref=e311]: 1 lb
+                        - generic [ref=e312]:
+                          - 'img "Rating: 3.2 out of 5 stars" [ref=e313]':
+                            - generic [ref=e314]:
+                              - img [ref=e315]
+                              - img [ref=e317]
+                            - generic [ref=e319]:
+                              - img [ref=e320]
+                              - img [ref=e322]
+                            - generic [ref=e324]:
+                              - img [ref=e325]
+                              - img [ref=e327]
+                            - generic [ref=e329]:
+                              - img [ref=e330]
+                              - img [ref=e332]
+                            - generic [ref=e334]:
+                              - img [ref=e335]
+                              - img [ref=e337]
+                          - paragraph [ref=e339]: (64)
+              - group "6 / 10" [ref=e341]:
+                - link "H-E-B 100% Pure Extra Lean Ground Beef, 96% Lean, per package (approx.), $11.47" [ref=e344] [cursor=pointer]:
+                  - /url: /shop/products/d6c12450-f4cf-11f0-8795-f336ba1c5493/2475792
+                  - generic [ref=e345]:
+                    - img "H-E-B 100% Pure Extra Lean Ground Beef, 96% Lean" [ref=e347]
+                    - generic [ref=e348]:
+                      - paragraph [ref=e350]: $11.47+
+                      - generic [ref=e351]:
+                        - paragraph [ref=e353]: H-E-B 100% Pure Extra Lean Ground Beef, 96% Lean
+                        - paragraph [ref=e354]: per package (approx.)
+              - group "7 / 10" [ref=e356]:
+                - link "H-E-B Original Thick Cut Bacon, 12 oz, $5.89" [ref=e359] [cursor=pointer]:
+                  - /url: /shop/products/526d826a-2204-4edb-f33b-aa556befa046/2494290
+                  - generic [ref=e360]:
+                    - img "H-E-B Original Thick Cut Bacon" [ref=e362]
+                    - generic [ref=e363]:
+                      - paragraph [ref=e365]: $5.89+
+                      - generic [ref=e366]:
+                        - paragraph [ref=e368]: H-E-B Original Thick Cut Bacon
+                        - paragraph [ref=e369]: 12 oz
+              - group "8 / 10" [ref=e371]:
+                - link "Jimmy Dean Regular Pork Sausage Roll - 16oz, 16 oz, $4.99" [ref=e374] [cursor=pointer]:
+                  - /url: /shop/products/91dacbad-ac3c-970a-e562-610bbc70ddb6/1422587
+                  - generic [ref=e375]:
+                    - img "Jimmy Dean Regular Pork Sausage Roll - 16oz" [ref=e377]
+                    - generic [ref=e378]:
+                      - paragraph [ref=e380]: $4.99+
+                      - generic [ref=e381]:
+                        - paragraph [ref=e383]: Jimmy Dean Regular Pork Sausage Roll - 16oz
+                        - paragraph [ref=e384]: 16 oz
+                        - generic [ref=e385]:
+                          - 'img "Rating: 4.5 out of 5 stars" [ref=e386]':
+                            - generic [ref=e387]:
+                              - img [ref=e388]
+                              - img [ref=e390]
+                            - generic [ref=e392]:
+                              - img [ref=e393]
+                              - img [ref=e395]
+                            - generic [ref=e397]:
+                              - img [ref=e398]
+                              - img [ref=e400]
+                            - generic [ref=e402]:
+                              - img [ref=e403]
+                              - img [ref=e405]
+                            - generic [ref=e407]:
+                              - img [ref=e408]
+                              - img [ref=e410]
+                          - paragraph [ref=e412]: (886)
+              - group "9 / 10" [ref=e414]:
+                - link "Lunchables Extra Cheesy Pizza - 4.2oz, 4.2 oz, $1.99" [ref=e417] [cursor=pointer]:
+                  - /url: /shop/products/65a4a298-298e-e774-c0c4-6c06bea89738/1397009
+                  - generic [ref=e418]:
+                    - img "Lunchables Extra Cheesy Pizza - 4.2oz" [ref=e420]
+                    - generic [ref=e421]:
+                      - paragraph [ref=e423]: $1.99+
+                      - generic [ref=e424]:
+                        - paragraph [ref=e426]: Lunchables Extra Cheesy Pizza - 4.2oz
+                        - paragraph [ref=e427]: 4.2 oz
+                        - generic [ref=e428]:
+                          - 'img "Rating: 4.6 out of 5 stars" [ref=e429]':
+                            - generic [ref=e430]:
+                              - img [ref=e431]
+                              - img [ref=e433]
+                            - generic [ref=e435]:
+                              - img [ref=e436]
+                              - img [ref=e438]
+                            - generic [ref=e440]:
+                              - img [ref=e441]
+                              - img [ref=e443]
+                            - generic [ref=e445]:
+                              - img [ref=e446]
+                              - img [ref=e448]
+                            - generic [ref=e450]:
+                              - img [ref=e451]
+                              - img [ref=e453]
+                          - paragraph [ref=e455]: (279)
+              - group "10 / 10" [ref=e457]:
+                - button "View All Fire up the grill for meat and seafood delivery Products" [ref=e459] [cursor=pointer]:
+                  - img [ref=e461]
+                  - generic [ref=e463]: View all
+            - button "Next items" [ref=e465] [cursor=pointer]:
+              - img [ref=e466]
+        - generic [ref=e470]:
+          - generic [ref=e472]:
+            - heading "Satisfy your sweet and salty cravings in Houston" [level=2] [ref=e475]
+            - button "View all Satisfy your sweet and salty cravings in Houston" [ref=e476] [cursor=pointer]: View all
+          - generic [ref=e478]:
+            - generic [ref=e480]:
+              - group "1 / 10" [ref=e481]:
+                - link "Tostitos Scoops! Tortilla Chips - 10oz, 10 oz, $4.59" [ref=e484] [cursor=pointer]:
+                  - /url: /shop/products/160ebd10-339e-2b50-e79b-323ae6197148/1375714
+                  - generic [ref=e485]:
+                    - img "Tostitos Scoops! Tortilla Chips - 10oz" [ref=e487]
+                    - generic [ref=e488]:
+                      - paragraph [ref=e490]: $4.59+
+                      - generic [ref=e491]:
+                        - paragraph [ref=e493]: Tostitos Scoops! Tortilla Chips - 10oz
+                        - paragraph [ref=e494]: 10 oz
+                        - generic [ref=e495]:
+                          - 'img "Rating: 4.4 out of 5 stars" [ref=e496]':
+                            - generic [ref=e497]:
+                              - img [ref=e498]
+                              - img [ref=e500]
+                            - generic [ref=e502]:
+                              - img [ref=e503]
+                              - img [ref=e505]
+                            - generic [ref=e507]:
+                              - img [ref=e508]
+                              - img [ref=e510]
+                            - generic [ref=e512]:
+                              - img [ref=e513]
+                              - img [ref=e515]
+                            - generic [ref=e517]:
+                              - img [ref=e518]
+                              - img [ref=e520]
+                          - paragraph [ref=e522]: (47)
+              - group "2 / 10" [ref=e524]:
+                - link "Doritos Nacho Cheese Tortilla Chips - 9.25oz, 9.25 oz, $4.59" [ref=e527] [cursor=pointer]:
+                  - /url: /shop/products/f8cdc405-5eb5-5b78-7f45-4fc13fb46ea1/1375933
+                  - generic [ref=e528]:
+                    - img "Doritos Nacho Cheese Tortilla Chips - 9.25oz" [ref=e530]
+                    - generic [ref=e531]:
+                      - paragraph [ref=e533]: $4.59+
+                      - generic [ref=e534]:
+                        - paragraph [ref=e536]: Doritos Nacho Cheese Tortilla Chips - 9.25oz
+                        - paragraph [ref=e537]: 9.25 oz
+                        - generic [ref=e538]:
+                          - 'img "Rating: 4.8 out of 5 stars" [ref=e539]':
+                            - generic [ref=e540]:
+                              - img [ref=e541]
+                              - img [ref=e543]
+                            - generic [ref=e545]:
+                              - img [ref=e546]
+                              - img [ref=e548]
+                            - generic [ref=e550]:
+                              - img [ref=e551]
+                              - img [ref=e553]
+                            - generic [ref=e555]:
+                              - img [ref=e556]
+                              - img [ref=e558]
+                            - generic [ref=e560]:
+                              - img [ref=e561]
+                              - img [ref=e563]
+                          - paragraph [ref=e565]: (6.6K)
+              - group "3 / 10" [ref=e567]:
+                - link "Smartfood White Cheddar Popcorn - 6oz, 6 oz, $4.19" [ref=e570] [cursor=pointer]:
+                  - /url: /shop/products/0a25f653-cd63-2d83-adda-35918789184d/1375922
+                  - generic [ref=e571]:
+                    - img "Smartfood White Cheddar Popcorn - 6oz" [ref=e573]
+                    - generic [ref=e574]:
+                      - paragraph [ref=e576]: $4.19+
+                      - generic [ref=e577]:
+                        - paragraph [ref=e579]: Smartfood White Cheddar Popcorn - 6oz
+                        - paragraph [ref=e580]: 6 oz
+                        - generic [ref=e581]:
+                          - 'img "Rating: 4.4 out of 5 stars" [ref=e582]':
+                            - generic [ref=e583]:
+                              - img [ref=e584]
+                              - img [ref=e586]
+                            - generic [ref=e588]:
+                              - img [ref=e589]
+                              - img [ref=e591]
+                            - generic [ref=e593]:
+                              - img [ref=e594]
+                              - img [ref=e596]
+                            - generic [ref=e598]:
+                              - img [ref=e599]
+                              - img [ref=e601]
+                            - generic [ref=e603]:
+                              - img [ref=e604]
+                              - img [ref=e606]
+                          - paragraph [ref=e608]: (272)
+              - group "4 / 10" [ref=e610]:
+                - link "Cheez-It Original Baked Snack Crackers - 12.4oz, 12.4 oz, $3.99" [ref=e613] [cursor=pointer]:
+                  - /url: /shop/products/dea94ee9-8c45-c860-9755-dc347ed52f40/1371659
+                  - generic [ref=e614]:
+                    - img "Cheez-It Original Baked Snack Crackers - 12.4oz" [ref=e616]
+                    - generic [ref=e617]:
+                      - paragraph [ref=e619]: $3.99+
+                      - generic [ref=e620]:
+                        - paragraph [ref=e622]: Cheez-It Original Baked Snack Crackers - 12.4oz
+                        - paragraph [ref=e623]: 12.4 oz
+                        - generic [ref=e624]:
+                          - 'img "Rating: 4.4 out of 5 stars" [ref=e625]':
+                            - generic [ref=e626]:
+                              - img [ref=e627]
+                              - img [ref=e629]
+                            - generic [ref=e631]:
+                              - img [ref=e632]
+                              - img [ref=e634]
+                            - generic [ref=e636]:
+                              - img [ref=e637]
+                              - img [ref=e639]
+                            - generic [ref=e641]:
+                              - img [ref=e642]
+                              - img [ref=e644]
+                            - generic [ref=e646]:
+                              - img [ref=e647]
+                              - img [ref=e649]
+                          - paragraph [ref=e651]: (1.1K)
+              - group "5 / 10" [ref=e653]:
+                - link "Doritos Nacho Cheese Flavored Party Size Tortilla Chips - 14.5oz, 14.5 oz, $6.69" [ref=e656] [cursor=pointer]:
+                  - /url: /shop/products/cc7bf1bc-6bef-873a-b7c0-b1f774de2b5f/1375939
+                  - generic [ref=e657]:
+                    - img "Doritos Nacho Cheese Flavored Party Size Tortilla Chips - 14.5oz" [ref=e659]
+                    - generic [ref=e660]:
+                      - paragraph [ref=e662]: $6.69+
+                      - generic [ref=e663]:
+                        - paragraph [ref=e665]: Doritos Nacho Cheese Flavored Party Size Tortilla Chips - 14.5oz
+                        - paragraph [ref=e666]: 14.5 oz
+                        - generic [ref=e667]:
+                          - 'img "Rating: 4.8 out of 5 stars" [ref=e668]':
+                            - generic [ref=e669]:
+                              - img [ref=e670]
+                              - img [ref=e672]
+                            - generic [ref=e674]:
+                              - img [ref=e675]
+                              - img [ref=e677]
+                            - generic [ref=e679]:
+                              - img [ref=e680]
+                              - img [ref=e682]
+                            - generic [ref=e684]:
+                              - img [ref=e685]
+                              - img [ref=e687]
+                            - generic [ref=e689]:
+                              - img [ref=e690]
+                              - img [ref=e692]
+                          - paragraph [ref=e694]: (6.5K)
+              - group "6 / 10" [ref=e696]:
+                - link "Quaker Chewy Chocolate Chip Granola Bars - 6.7oz/8ct, 6.7 oz, 8 ct, $3.19" [ref=e699] [cursor=pointer]:
+                  - /url: /shop/products/9601000d-1be1-a4b9-4983-e1e27eb68ef5/1376902
+                  - generic [ref=e700]:
+                    - img "Quaker Chewy Chocolate Chip Granola Bars - 6.7oz/8ct" [ref=e702]
+                    - generic [ref=e703]:
+                      - paragraph [ref=e705]: $3.19+
+                      - generic [ref=e706]:
+                        - paragraph [ref=e708]: Quaker Chewy Chocolate Chip Granola Bars - 6.7oz/8ct
+                        - paragraph [ref=e709]: 6.7 oz, 8 ct
+                        - generic [ref=e710]:
+                          - 'img "Rating: 4.1 out of 5 stars" [ref=e711]':
+                            - generic [ref=e712]:
+                              - img [ref=e713]
+                              - img [ref=e715]
+                            - generic [ref=e717]:
+                              - img [ref=e718]
+                              - img [ref=e720]
+                            - generic [ref=e722]:
+                              - img [ref=e723]
+                              - img [ref=e725]
+                            - generic [ref=e727]:
+                              - img [ref=e728]
+                              - img [ref=e730]
+                            - generic [ref=e732]:
+                              - img [ref=e733]
+                              - img [ref=e735]
+                          - paragraph [ref=e737]: (79)
+              - group "7 / 10" [ref=e739]:
+                - link "RITZ Fresh Stacks Original Crackers Travel Snacks - 11.8oz, 11.8 oz, $3.99" [ref=e742] [cursor=pointer]:
+                  - /url: /shop/products/e0e2b1e7-c6d5-418a-2c94-4c43bdf8eebb/1396001
+                  - generic [ref=e743]:
+                    - img "RITZ Fresh Stacks Original Crackers Travel Snacks - 11.8oz" [ref=e745]
+                    - generic [ref=e746]:
+                      - paragraph [ref=e748]: $3.99+
+                      - generic [ref=e749]:
+                        - paragraph [ref=e751]: RITZ Fresh Stacks Original Crackers Travel Snacks - 11.8oz
+                        - paragraph [ref=e752]: 11.8 oz
+                        - generic [ref=e753]:
+                          - 'img "Rating: 4.8 out of 5 stars" [ref=e754]':
+                            - generic [ref=e755]:
+                              - img [ref=e756]
+                              - img [ref=e758]
+                            - generic [ref=e760]:
+                              - img [ref=e761]
+                              - img [ref=e763]
+                            - generic [ref=e765]:
+                              - img [ref=e766]
+                              - img [ref=e768]
+                            - generic [ref=e770]:
+                              - img [ref=e771]
+                              - img [ref=e773]
+                            - generic [ref=e775]:
+                              - img [ref=e776]
+                              - img [ref=e778]
+                          - paragraph [ref=e780]: (236)
+              - group "8 / 10" [ref=e782]:
+                - link "Cheetos Simply White Cheddar Puffs Snacks - 6oz, 6 oz, $3.49" [ref=e785] [cursor=pointer]:
+                  - /url: /shop/products/44f14940-f300-11f0-8350-57ed261d34b0/1375723
+                  - generic [ref=e786]:
+                    - img "Cheetos Simply White Cheddar Puffs Snacks - 6oz" [ref=e788]
+                    - generic [ref=e789]:
+                      - paragraph [ref=e791]: $3.49+
+                      - generic [ref=e792]:
+                        - paragraph [ref=e794]: Cheetos Simply White Cheddar Puffs Snacks - 6oz
+                        - paragraph [ref=e795]: 6 oz
+                        - generic [ref=e796]:
+                          - 'img "Rating: 4.5 out of 5 stars" [ref=e797]':
+                            - generic [ref=e798]:
+                              - img [ref=e799]
+                              - img [ref=e801]
+                            - generic [ref=e803]:
+                              - img [ref=e804]
+                              - img [ref=e806]
+                            - generic [ref=e808]:
+                              - img [ref=e809]
+                              - img [ref=e811]
+                            - generic [ref=e813]:
+                              - img [ref=e814]
+                              - img [ref=e816]
+                            - generic [ref=e818]:
+                              - img [ref=e819]
+                              - img [ref=e821]
+                          - paragraph [ref=e823]: (137)
+              - group "9 / 10" [ref=e825]:
+                - link "Tostitos Hint Of Lime Tortilla Chips - 11oz, 11 oz, $4.59" [ref=e828] [cursor=pointer]:
+                  - /url: /shop/products/151266be-efd2-11ef-9a0b-ab8c3f543016/1375711
+                  - generic [ref=e829]:
+                    - img "Tostitos Hint Of Lime Tortilla Chips - 11oz" [ref=e831]
+                    - generic [ref=e832]:
+                      - paragraph [ref=e834]: $4.59+
+                      - generic [ref=e835]:
+                        - paragraph [ref=e837]: Tostitos Hint Of Lime Tortilla Chips - 11oz
+                        - paragraph [ref=e838]: 11 oz
+                        - generic [ref=e839]:
+                          - 'img "Rating: 4.2 out of 5 stars" [ref=e840]':
+                            - generic [ref=e841]:
+                              - img [ref=e842]
+                              - img [ref=e844]
+                            - generic [ref=e846]:
+                              - img [ref=e847]
+                              - img [ref=e849]
+                            - generic [ref=e851]:
+                              - img [ref=e852]
+                              - img [ref=e854]
+                            - generic [ref=e856]:
+                              - img [ref=e857]
+                              - img [ref=e859]
+                            - generic [ref=e861]:
+                              - img [ref=e862]
+                              - img [ref=e864]
+                          - paragraph [ref=e866]: (100)
+              - group "10 / 10" [ref=e868]:
+                - button "View All Satisfy your sweet and salty cravings in Houston Products" [ref=e870] [cursor=pointer]:
+                  - img [ref=e872]
+                  - generic [ref=e874]: View all
+            - button "Next items" [ref=e876] [cursor=pointer]:
+              - img [ref=e877]
+        - generic [ref=e881]:
+          - generic [ref=e883]:
+            - heading "Discover frozen foods delivery in Houston" [level=2] [ref=e886]
+            - button "View all Discover frozen foods delivery in Houston" [ref=e887] [cursor=pointer]: View all
+          - generic [ref=e889]:
+            - generic [ref=e891]:
+              - group "1 / 10" [ref=e892]:
+                - link "Tyson All Natural All Natural Chicken Nuggets - Frozen - 29oz, 29 oz, $7.49" [ref=e895] [cursor=pointer]:
+                  - /url: /shop/products/45d2e6e0-6b14-11ef-a993-c3ca7b1727cc/1371035
+                  - generic [ref=e896]:
+                    - img "Tyson All Natural All Natural Chicken Nuggets - Frozen - 29oz" [ref=e898]
+                    - generic [ref=e899]:
+                      - paragraph [ref=e901]: $7.49+
+                      - generic [ref=e902]:
+                        - paragraph [ref=e904]: Tyson All Natural All Natural Chicken Nuggets - Frozen - 29oz
+                        - paragraph [ref=e905]: 29 oz
+                        - generic [ref=e906]:
+                          - 'img "Rating: 2.3 out of 5 stars" [ref=e907]':
+                            - generic [ref=e908]:
+                              - img [ref=e909]
+                              - img [ref=e911]
+                            - generic [ref=e913]:
+                              - img [ref=e914]
+                              - img [ref=e916]
+                            - generic [ref=e918]:
+                              - img [ref=e919]
+                              - img [ref=e921]
+                            - generic [ref=e923]:
+                              - img [ref=e924]
+                              - img [ref=e926]
+                            - generic [ref=e928]:
+                              - img [ref=e929]
+                              - img [ref=e931]
+                          - paragraph [ref=e933]: (110)
+              - group "2 / 10" [ref=e935]:
+                - link "Birds Eye Steamfresh Frozen Broccoli Florets - 10.8oz, 10.8 oz, $1.99" [ref=e938] [cursor=pointer]:
+                  - /url: /shop/products/e623e87a-5535-2397-eeb1-74d15622055e/1362758
+                  - generic [ref=e939]:
+                    - img "Birds Eye Steamfresh Frozen Broccoli Florets - 10.8oz" [ref=e941]
+                    - generic [ref=e942]:
+                      - paragraph [ref=e944]: $1.99+
+                      - generic [ref=e945]:
+                        - paragraph [ref=e947]: Birds Eye Steamfresh Frozen Broccoli Florets - 10.8oz
+                        - paragraph [ref=e948]: 10.8 oz
+                        - generic [ref=e949]:
+                          - 'img "Rating: 3.9 out of 5 stars" [ref=e950]':
+                            - generic [ref=e951]:
+                              - img [ref=e952]
+                              - img [ref=e954]
+                            - generic [ref=e956]:
+                              - img [ref=e957]
+                              - img [ref=e959]
+                            - generic [ref=e961]:
+                              - img [ref=e962]
+                              - img [ref=e964]
+                            - generic [ref=e966]:
+                              - img [ref=e967]
+                              - img [ref=e969]
+                            - generic [ref=e971]:
+                              - img [ref=e972]
+                              - img [ref=e974]
+                          - paragraph [ref=e976]: (308)
+              - group "3 / 10" [ref=e978]:
+                - link "Birds Eye Steamfresh Frozen Super Sweet Corn - 10oz, 10 oz, $1.39" [ref=e981] [cursor=pointer]:
+                  - /url: /shop/products/5f8b7c29-f8e4-32d9-bfce-35848cb32262/1362749
+                  - generic [ref=e982]:
+                    - img "Birds Eye Steamfresh Frozen Super Sweet Corn - 10oz" [ref=e984]
+                    - generic [ref=e985]:
+                      - paragraph [ref=e987]: $1.39+
+                      - generic [ref=e988]:
+                        - paragraph [ref=e990]: Birds Eye Steamfresh Frozen Super Sweet Corn - 10oz
+                        - paragraph [ref=e991]: 10 oz
+                        - generic [ref=e992]:
+                          - 'img "Rating: 4.3 out of 5 stars" [ref=e993]':
+                            - generic [ref=e994]:
+                              - img [ref=e995]
+                              - img [ref=e997]
+                            - generic [ref=e999]:
+                              - img [ref=e1000]
+                              - img [ref=e1002]
+                            - generic [ref=e1004]:
+                              - img [ref=e1005]
+                              - img [ref=e1007]
+                            - generic [ref=e1009]:
+                              - img [ref=e1010]
+                              - img [ref=e1012]
+                            - generic [ref=e1014]:
+                              - img [ref=e1015]
+                              - img [ref=e1017]
+                          - paragraph [ref=e1019]: (335)
+              - group "4 / 10" [ref=e1021]:
+                - link "Eggo Minis Frozen Pancake Bites Buttermilk - 14.1oz/40ct, 14.1 oz, 40 ct, $3.59" [ref=e1024] [cursor=pointer]:
+                  - /url: /shop/products/8fac94c6-55f5-a1dd-275c-275c7194defe/1383915
+                  - generic [ref=e1025]:
+                    - img "Eggo Minis Frozen Pancake Bites Buttermilk - 14.1oz/40ct" [ref=e1027]
+                    - generic [ref=e1028]:
+                      - paragraph [ref=e1030]: $3.59+
+                      - generic [ref=e1031]:
+                        - paragraph [ref=e1033]: Eggo Minis Frozen Pancake Bites Buttermilk - 14.1oz/40ct
+                        - paragraph [ref=e1034]: 14.1 oz, 40 ct
+                        - generic [ref=e1035]:
+                          - 'img "Rating: 4.7 out of 5 stars" [ref=e1036]':
+                            - generic [ref=e1037]:
+                              - img [ref=e1038]
+                              - img [ref=e1040]
+                            - generic [ref=e1042]:
+                              - img [ref=e1043]
+                              - img [ref=e1045]
+                            - generic [ref=e1047]:
+                              - img [ref=e1048]
+                              - img [ref=e1050]
+                            - generic [ref=e1052]:
+                              - img [ref=e1053]
+                              - img [ref=e1055]
+                            - generic [ref=e1057]:
+                              - img [ref=e1058]
+                              - img [ref=e1060]
+                          - paragraph [ref=e1062]: (72)
+              - group "5 / 10" [ref=e1064]:
+                - link "Eggo Frozen Waffles Homestyle - 12.3oz/10ct, 10 ct; 12.3 oz, $2.99" [ref=e1067] [cursor=pointer]:
+                  - /url: /shop/products/021944f7-e11b-7e87-4bdc-3cb3d5815f32/1383953
+                  - generic [ref=e1068]:
+                    - img "Eggo Frozen Waffles Homestyle - 12.3oz/10ct" [ref=e1070]
+                    - generic [ref=e1071]:
+                      - paragraph [ref=e1073]: $2.99+
+                      - generic [ref=e1074]:
+                        - paragraph [ref=e1076]: Eggo Frozen Waffles Homestyle - 12.3oz/10ct
+                        - paragraph [ref=e1077]: 10 ct; 12.3 oz
+                        - generic [ref=e1078]:
+                          - 'img "Rating: 4.1 out of 5 stars" [ref=e1079]':
+                            - generic [ref=e1080]:
+                              - img [ref=e1081]
+                              - img [ref=e1083]
+                            - generic [ref=e1085]:
+                              - img [ref=e1086]
+                              - img [ref=e1088]
+                            - generic [ref=e1090]:
+                              - img [ref=e1091]
+                              - img [ref=e1093]
+                            - generic [ref=e1095]:
+                              - img [ref=e1096]
+                              - img [ref=e1098]
+                            - generic [ref=e1100]:
+                              - img [ref=e1101]
+                              - img [ref=e1103]
+                          - paragraph [ref=e1105]: (761)
+              - group "6 / 10" [ref=e1107]:
+                - link "Red Baron Pepperoni Classic Crust Frozen Pizza - 20.6oz, 20.6 oz, $4.99" [ref=e1110] [cursor=pointer]:
+                  - /url: /shop/products/685a2930-51e9-cd6f-0157-3686ed101148/1414672
+                  - generic [ref=e1111]:
+                    - img "Red Baron Pepperoni Classic Crust Frozen Pizza - 20.6oz" [ref=e1113]
+                    - generic [ref=e1114]:
+                      - paragraph [ref=e1116]: $4.99+
+                      - generic [ref=e1117]:
+                        - paragraph [ref=e1119]: Red Baron Pepperoni Classic Crust Frozen Pizza - 20.6oz
+                        - paragraph [ref=e1120]: 20.6 oz
+                        - generic [ref=e1121]:
+                          - 'img "Rating: 4.6 out of 5 stars" [ref=e1122]':
+                            - generic [ref=e1123]:
+                              - img [ref=e1124]
+                              - img [ref=e1126]
+                            - generic [ref=e1128]:
+                              - img [ref=e1129]
+                              - img [ref=e1131]
+                            - generic [ref=e1133]:
+                              - img [ref=e1134]
+                              - img [ref=e1136]
+                            - generic [ref=e1138]:
+                              - img [ref=e1139]
+                              - img [ref=e1141]
+                            - generic [ref=e1143]:
+                              - img [ref=e1144]
+                              - img [ref=e1146]
+                          - paragraph [ref=e1148]: (374)
+              - group "7 / 10" [ref=e1150]:
+                - link "Red Baron Four Cheese Classic Crust Frozen Pizza - 21.06oz, 21.06 oz, $4.99" [ref=e1153] [cursor=pointer]:
+                  - /url: /shop/products/98f769d7-cf8f-bf66-7a56-bc57c29c063d/1414668
+                  - generic [ref=e1154]:
+                    - img "Red Baron Four Cheese Classic Crust Frozen Pizza - 21.06oz" [ref=e1156]
+                    - generic [ref=e1157]:
+                      - paragraph [ref=e1159]: $4.99+
+                      - generic [ref=e1160]:
+                        - paragraph [ref=e1162]: Red Baron Four Cheese Classic Crust Frozen Pizza - 21.06oz
+                        - paragraph [ref=e1163]: 21.06 oz
+                        - generic [ref=e1164]:
+                          - 'img "Rating: 4.6 out of 5 stars" [ref=e1165]':
+                            - generic [ref=e1166]:
+                              - img [ref=e1167]
+                              - img [ref=e1169]
+                            - generic [ref=e1171]:
+                              - img [ref=e1172]
+                              - img [ref=e1174]
+                            - generic [ref=e1176]:
+                              - img [ref=e1177]
+                              - img [ref=e1179]
+                            - generic [ref=e1181]:
+                              - img [ref=e1182]
+                              - img [ref=e1184]
+                            - generic [ref=e1186]:
+                              - img [ref=e1187]
+                              - img [ref=e1189]
+                          - paragraph [ref=e1191]: (371)
+              - group "8 / 10" [ref=e1193]:
+                - link "Ore-Ida Gluten Free Frozen Extra Crispy Fast Food Fries - 26oz, 26 oz, $3.99" [ref=e1196] [cursor=pointer]:
+                  - /url: /shop/products/09906a9d-264d-fac2-ee0e-d7a61b3736ca/1361372
+                  - generic [ref=e1197]:
+                    - img "Ore-Ida Gluten Free Frozen Extra Crispy Fast Food Fries - 26oz" [ref=e1199]
+                    - generic [ref=e1200]:
+                      - paragraph [ref=e1202]: $3.99+
+                      - generic [ref=e1203]:
+                        - paragraph [ref=e1205]: Ore-Ida Gluten Free Frozen Extra Crispy Fast Food Fries - 26oz
+                        - paragraph [ref=e1206]: 26 oz
+                        - generic [ref=e1207]:
+                          - 'img "Rating: 4.7 out of 5 stars" [ref=e1208]':
+                            - generic [ref=e1209]:
+                              - img [ref=e1210]
+                              - img [ref=e1212]
+                            - generic [ref=e1214]:
+                              - img [ref=e1215]
+                              - img [ref=e1217]
+                            - generic [ref=e1219]:
+                              - img [ref=e1220]
+                              - img [ref=e1222]
+                            - generic [ref=e1224]:
+                              - img [ref=e1225]
+                              - img [ref=e1227]
+                            - generic [ref=e1229]:
+                              - img [ref=e1230]
+                              - img [ref=e1232]
+                          - paragraph [ref=e1234]: (389)
+              - group "9 / 10" [ref=e1236]:
+                - link "Tyson All Natural White Meat Fun Nuggets - Frozen - 29oz, 29 oz, $7.49" [ref=e1239] [cursor=pointer]:
+                  - /url: /shop/products/653f1d22-d94e-9dd5-bd54-79e6d834d7ca/1371026
+                  - generic [ref=e1240]:
+                    - img "Tyson All Natural White Meat Fun Nuggets - Frozen - 29oz" [ref=e1242]
+                    - generic [ref=e1243]:
+                      - paragraph [ref=e1245]: $7.49+
+                      - generic [ref=e1246]:
+                        - paragraph [ref=e1248]: Tyson All Natural White Meat Fun Nuggets - Frozen - 29oz
+                        - paragraph [ref=e1249]: 29 oz
+                        - generic [ref=e1250]:
+                          - 'img "Rating: 4.7 out of 5 stars" [ref=e1251]':
+                            - generic [ref=e1252]:
+                              - img [ref=e1253]
+                              - img [ref=e1255]
+                            - generic [ref=e1257]:
+                              - img [ref=e1258]
+                              - img [ref=e1260]
+                            - generic [ref=e1262]:
+                              - img [ref=e1263]
+                              - img [ref=e1265]
+                            - generic [ref=e1267]:
+                              - img [ref=e1268]
+                              - img [ref=e1270]
+                            - generic [ref=e1272]:
+                              - img [ref=e1273]
+                              - img [ref=e1275]
+                          - paragraph [ref=e1277]: (3.3K)
+              - group "10 / 10" [ref=e1279]:
+                - button "View All Discover frozen foods delivery in Houston Products" [ref=e1281] [cursor=pointer]:
+                  - img [ref=e1283]
+                  - generic [ref=e1285]: View all
+            - button "Next items" [ref=e1287] [cursor=pointer]:
+              - img [ref=e1288]
+        - generic [ref=e1292]:
+          - heading "Popular drinks in Houston" [level=2] [ref=e1297]
+          - generic [ref=e1299]:
+            - generic [ref=e1301]:
+              - group "1 / 10" [ref=e1302]:
+                - link "La Marca Prosecco Sparkling Wine - 750ml Bottle, 750 ml, $13.99, On sale for $12.99" [ref=e1305] [cursor=pointer]:
+                  - /url: /shop/products/729419ee-51d9-11ec-9b9b-e7f203c48d8f/4270315
+                  - generic [ref=e1306]:
+                    - img "La Marca Prosecco Sparkling Wine - 750ml Bottle" [ref=e1308]
+                    - generic [ref=e1309]:
+                      - paragraph [ref=e1311]: $12.99+
+                      - generic [ref=e1312]:
+                        - paragraph [ref=e1314]: La Marca Prosecco Sparkling Wine - 750ml Bottle
+                        - paragraph [ref=e1315]: 750 ml
+                        - generic [ref=e1316]:
+                          - 'img "Rating: 4.8 out of 5 stars" [ref=e1317]':
+                            - generic [ref=e1318]:
+                              - img [ref=e1319]
+                              - img [ref=e1321]
+                            - generic [ref=e1323]:
+                              - img [ref=e1324]
+                              - img [ref=e1326]
+                            - generic [ref=e1328]:
+                              - img [ref=e1329]
+                              - img [ref=e1331]
+                            - generic [ref=e1333]:
+                              - img [ref=e1334]
+                              - img [ref=e1336]
+                            - generic [ref=e1338]:
+                              - img [ref=e1339]
+                              - img [ref=e1341]
+                          - paragraph [ref=e1343]: (306)
+              - group "2 / 10" [ref=e1345]:
+                - link "White Claw Hard Seltzer Variety Pack - 12pk/12 fl oz Slim Cans, 12 ct; 12 fl oz, $16.99, On sale for $15.99" [ref=e1348] [cursor=pointer]:
+                  - /url: /shop/products/5d5c0245-09af-9a6e-7ee7-41ed1ae06c07/1600056
+                  - generic [ref=e1349]:
+                    - img "White Claw Hard Seltzer Variety Pack - 12pk/12 fl oz Slim Cans" [ref=e1351]
+                    - generic [ref=e1352]:
+                      - paragraph [ref=e1354]: $15.99+
+                      - generic [ref=e1355]:
+                        - paragraph [ref=e1357]: White Claw Hard Seltzer Variety Pack - 12pk/12 fl oz Slim Cans
+                        - paragraph [ref=e1358]: 12 ct; 12 fl oz
+                        - generic [ref=e1359]:
+                          - 'img "Rating: 3.4 out of 5 stars" [ref=e1360]':
+                            - generic [ref=e1361]:
+                              - img [ref=e1362]
+                              - img [ref=e1364]
+                            - generic [ref=e1366]:
+                              - img [ref=e1367]
+                              - img [ref=e1369]
+                            - generic [ref=e1371]:
+                              - img [ref=e1372]
+                              - img [ref=e1374]
+                            - generic [ref=e1376]:
+                              - img [ref=e1377]
+                              - img [ref=e1379]
+                            - generic [ref=e1381]:
+                              - img [ref=e1382]
+                              - img [ref=e1384]
+                          - paragraph [ref=e1386]: (24)
+              - group "3 / 10" [ref=e1388]:
+                - link "Cabernet Sauvignon Red Wine - 750ml Bottle - California Roots™, 750 ml, $5.00" [ref=e1391] [cursor=pointer]:
+                  - /url: /shop/products/214cd826-ee70-ea66-f638-950ce3978832/1637800
+                  - generic [ref=e1392]:
+                    - img "Cabernet Sauvignon Red Wine - 750ml Bottle - California Roots™" [ref=e1394]
+                    - generic [ref=e1395]:
+                      - paragraph [ref=e1397]: $5.00+
+                      - generic [ref=e1398]:
+                        - paragraph [ref=e1400]: Cabernet Sauvignon Red Wine - 750ml Bottle - California Roots™
+                        - paragraph [ref=e1401]: 750 ml
+                        - generic [ref=e1402]:
+                          - 'img "Rating: 4.0 out of 5 stars" [ref=e1403]':
+                            - generic [ref=e1404]:
+                              - img [ref=e1405]
+                              - img [ref=e1407]
+                            - generic [ref=e1409]:
+                              - img [ref=e1410]
+                              - img [ref=e1412]
+                            - generic [ref=e1414]:
+                              - img [ref=e1415]
+                              - img [ref=e1417]
+                            - generic [ref=e1419]:
+                              - img [ref=e1420]
+                              - img [ref=e1422]
+                            - generic [ref=e1424]:
+                              - img [ref=e1425]
+                              - img [ref=e1427]
+                          - paragraph [ref=e1429]: (47)
+              - group "4 / 10" [ref=e1431]:
+                - link "Josh Cellars Cabernet Sauvignon Red Wine - 750ml Bottle, 750 ml, $11.99, On sale for $10.19" [ref=e1434] [cursor=pointer]:
+                  - /url: /shop/products/36e8679b-e92a-dcf2-6b86-88538c1b85a1/1605211
+                  - generic [ref=e1435]:
+                    - img "Josh Cellars Cabernet Sauvignon Red Wine - 750ml Bottle" [ref=e1437]
+                    - generic [ref=e1438]:
+                      - paragraph [ref=e1440]: $10.19+
+                      - generic [ref=e1441]:
+                        - paragraph [ref=e1443]: Josh Cellars Cabernet Sauvignon Red Wine - 750ml Bottle
+                        - paragraph [ref=e1444]: 750 ml
+                        - generic [ref=e1445]:
+                          - 'img "Rating: 4.7 out of 5 stars" [ref=e1446]':
+                            - generic [ref=e1447]:
+                              - img [ref=e1448]
+                              - img [ref=e1450]
+                            - generic [ref=e1452]:
+                              - img [ref=e1453]
+                              - img [ref=e1455]
+                            - generic [ref=e1457]:
+                              - img [ref=e1458]
+                              - img [ref=e1460]
+                            - generic [ref=e1462]:
+                              - img [ref=e1463]
+                              - img [ref=e1465]
+                            - generic [ref=e1467]:
+                              - img [ref=e1468]
+                              - img [ref=e1470]
+                          - paragraph [ref=e1472]: (149)
+              - group "5 / 10" [ref=e1474]:
+                - link "Pinot Grigio White Wine - 750ml Bottle - California Roots™, 750 ml, $5.00" [ref=e1477] [cursor=pointer]:
+                  - /url: /shop/products/4fcce5eb-003e-cbf9-c2e8-b661a4874f89/1596345
+                  - generic [ref=e1478]:
+                    - img "Pinot Grigio White Wine - 750ml Bottle - California Roots™" [ref=e1480]
+                    - generic [ref=e1481]:
+                      - paragraph [ref=e1483]: $5.00+
+                      - generic [ref=e1484]:
+                        - paragraph [ref=e1486]: Pinot Grigio White Wine - 750ml Bottle - California Roots™
+                        - paragraph [ref=e1487]: 750 ml
+                        - generic [ref=e1488]:
+                          - 'img "Rating: 3.9 out of 5 stars" [ref=e1489]':
+                            - generic [ref=e1490]:
+                              - img [ref=e1491]
+                              - img [ref=e1493]
+                            - generic [ref=e1495]:
+                              - img [ref=e1496]
+                              - img [ref=e1498]
+                            - generic [ref=e1500]:
+                              - img [ref=e1501]
+                              - img [ref=e1503]
+                            - generic [ref=e1505]:
+                              - img [ref=e1506]
+                              - img [ref=e1508]
+                            - generic [ref=e1510]:
+                              - img [ref=e1511]
+                              - img [ref=e1513]
+                          - paragraph [ref=e1515]: (46)
+              - group "6 / 10" [ref=e1517]:
+                - link "Sauvignon Blanc White Wine - 750ml Bottle - California Roots™, 750 ml, $5.00" [ref=e1520] [cursor=pointer]:
+                  - /url: /shop/products/bd573983-7fae-e7bc-05ed-d35d1d25b0c0/6259392
+                  - generic [ref=e1521]:
+                    - img "Sauvignon Blanc White Wine - 750ml Bottle - California Roots™" [ref=e1523]
+                    - generic [ref=e1524]:
+                      - paragraph [ref=e1526]: $5.00+
+                      - generic [ref=e1527]:
+                        - paragraph [ref=e1529]: Sauvignon Blanc White Wine - 750ml Bottle - California Roots™
+                        - paragraph [ref=e1530]: 750 ml
+                        - generic [ref=e1531]:
+                          - 'img "Rating: 3.2 out of 5 stars" [ref=e1532]':
+                            - generic [ref=e1533]:
+                              - img [ref=e1534]
+                              - img [ref=e1536]
+                            - generic [ref=e1538]:
+                              - img [ref=e1539]
+                              - img [ref=e1541]
+                            - generic [ref=e1543]:
+                              - img [ref=e1544]
+                              - img [ref=e1546]
+                            - generic [ref=e1548]:
+                              - img [ref=e1549]
+                              - img [ref=e1551]
+                            - generic [ref=e1553]:
+                              - img [ref=e1554]
+                              - img [ref=e1556]
+                          - paragraph [ref=e1558]: (39)
+              - group "7 / 10" [ref=e1560]:
+                - link "Red Blend Wine - 750ml Bottle - California Roots™, 750 ml, $5.00" [ref=e1563] [cursor=pointer]:
+                  - /url: /shop/products/90c1b47c-03b6-3715-e4f6-66a07d7b7454/1634930
+                  - generic [ref=e1564]:
+                    - img "Red Blend Wine - 750ml Bottle - California Roots™" [ref=e1566]
+                    - generic [ref=e1567]:
+                      - paragraph [ref=e1569]: $5.00+
+                      - generic [ref=e1570]:
+                        - paragraph [ref=e1572]: Red Blend Wine - 750ml Bottle - California Roots™
+                        - paragraph [ref=e1573]: 750 ml
+                        - generic [ref=e1574]:
+                          - 'img "Rating: 4.0 out of 5 stars" [ref=e1575]':
+                            - generic [ref=e1576]:
+                              - img [ref=e1577]
+                              - img [ref=e1579]
+                            - generic [ref=e1581]:
+                              - img [ref=e1582]
+                              - img [ref=e1584]
+                            - generic [ref=e1586]:
+                              - img [ref=e1587]
+                              - img [ref=e1589]
+                            - generic [ref=e1591]:
+                              - img [ref=e1592]
+                              - img [ref=e1594]
+                            - generic [ref=e1596]:
+                              - img [ref=e1597]
+                              - img [ref=e1599]
+                          - paragraph [ref=e1601]: (67)
+              - group "8 / 10" [ref=e1603]:
+                - link "Kim Crawford Sauvignon Blanc White Wine - 750ml Bottle, 750 ml, $14.99, On sale for $12.99" [ref=e1606] [cursor=pointer]:
+                  - /url: /shop/products/09cdfaf7-74b2-215b-46da-70214d88b793/1614377
+                  - generic [ref=e1607]:
+                    - img "Kim Crawford Sauvignon Blanc White Wine - 750ml Bottle" [ref=e1609]
+                    - generic [ref=e1610]:
+                      - paragraph [ref=e1612]: $12.99+
+                      - generic [ref=e1613]:
+                        - paragraph [ref=e1615]: Kim Crawford Sauvignon Blanc White Wine - 750ml Bottle
+                        - paragraph [ref=e1616]: 750 ml
+                        - generic [ref=e1617]:
+                          - 'img "Rating: 4.7 out of 5 stars" [ref=e1618]':
+                            - generic [ref=e1619]:
+                              - img [ref=e1620]
+                              - img [ref=e1622]
+                            - generic [ref=e1624]:
+                              - img [ref=e1625]
+                              - img [ref=e1627]
+                            - generic [ref=e1629]:
+                              - img [ref=e1630]
+                              - img [ref=e1632]
+                            - generic [ref=e1634]:
+                              - img [ref=e1635]
+                              - img [ref=e1637]
+                            - generic [ref=e1639]:
+                              - img [ref=e1640]
+                              - img [ref=e1642]
+                          - paragraph [ref=e1644]: (802)
+              - group "9 / 10" [ref=e1646]:
+                - link "Michelob ULTRA Superior Light American Lager Beer - 24pk/12 fl oz Cans, 24 ct; 12 fl oz, $24.99" [ref=e1649] [cursor=pointer]:
+                  - /url: /shop/products/ca8b5d2b-a511-8ba2-f561-800186f5efe0/1616562
+                  - generic [ref=e1650]:
+                    - img "Michelob ULTRA Superior Light American Lager Beer - 24pk/12 fl oz Cans" [ref=e1652]
+                    - generic [ref=e1653]:
+                      - paragraph [ref=e1655]: $24.99+
+                      - generic [ref=e1656]:
+                        - paragraph [ref=e1658]: Michelob ULTRA Superior Light American Lager Beer - 24pk/12 fl oz Cans
+                        - paragraph [ref=e1659]: 24 ct; 12 fl oz
+                        - generic [ref=e1660]:
+                          - 'img "Rating: 4.8 out of 5 stars" [ref=e1661]':
+                            - generic [ref=e1662]:
+                              - img [ref=e1663]
+                              - img [ref=e1665]
+                            - generic [ref=e1667]:
+                              - img [ref=e1668]
+                              - img [ref=e1670]
+                            - generic [ref=e1672]:
+                              - img [ref=e1673]
+                              - img [ref=e1675]
+                            - generic [ref=e1677]:
+                              - img [ref=e1678]
+                              - img [ref=e1680]
+                            - generic [ref=e1682]:
+                              - img [ref=e1683]
+                              - img [ref=e1685]
+                          - paragraph [ref=e1687]: (122)
+              - group "10 / 10" [ref=e1689]:
+                - link "Apothic Red Blend Red Wine - 750ml Bottle, 750 ml, $11.99, On sale for $10.99" [ref=e1692] [cursor=pointer]:
+                  - /url: /shop/products/4bed931b-c97e-ab7f-2c8b-8868ba50565a/5788234
+                  - generic [ref=e1693]:
+                    - img "Apothic Red Blend Red Wine - 750ml Bottle" [ref=e1695]
+                    - generic [ref=e1696]:
+                      - paragraph [ref=e1698]: $10.99+
+                      - generic [ref=e1699]:
+                        - paragraph [ref=e1701]: Apothic Red Blend Red Wine - 750ml Bottle
+                        - paragraph [ref=e1702]: 750 ml
+                        - generic [ref=e1703]:
+                          - 'img "Rating: 4.4 out of 5 stars" [ref=e1704]':
+                            - generic [ref=e1705]:
+                              - img [ref=e1706]
+                              - img [ref=e1708]
+                            - generic [ref=e1710]:
+                              - img [ref=e1711]
+                              - img [ref=e1713]
+                            - generic [ref=e1715]:
+                              - img [ref=e1716]
+                              - img [ref=e1718]
+                            - generic [ref=e1720]:
+                              - img [ref=e1721]
+                              - img [ref=e1723]
+                            - generic [ref=e1725]:
+                              - img [ref=e1726]
+                              - img [ref=e1728]
+                          - paragraph [ref=e1730]: (1.8K)
+            - button "Next items" [ref=e1733] [cursor=pointer]:
+              - img [ref=e1734]
+      - generic [ref=e1737]:
+        - generic [ref=e1739]:
+          - generic [ref=e1741]:
+            - generic [ref=e1742]: FAQ
+            - heading "How do I..." [level=2] [ref=e1743]
+          - link "Learn more" [ref=e1744] [cursor=pointer]:
+            - /url: https://help.shipt.com/target-circle-360
+            - generic [ref=e1745]: Learn more
+        - generic [ref=e1748]:
+          - heading "Order from local Houston stores for same-day delivery with Shipt?" [level=3] [ref=e1750]:
+            - button "Order from local Houston stores for same-day delivery with Shipt?" [ref=e1751] [cursor=pointer]:
+              - generic [ref=e1753]: Order from local Houston stores for same-day delivery with Shipt?
+              - img [ref=e1754]
+          - heading "Use coupons or get store sale prices?" [level=3] [ref=e1757]:
+            - button "Use coupons or get store sale prices?" [ref=e1758] [cursor=pointer]:
+              - generic [ref=e1760]: Use coupons or get store sale prices?
+              - img [ref=e1761]
+          - heading "Know delivery fees for Houston deliveries?" [level=3] [ref=e1764]:
+            - button "Know delivery fees for Houston deliveries?" [ref=e1765] [cursor=pointer]:
+              - generic [ref=e1767]: Know delivery fees for Houston deliveries?
+              - img [ref=e1768]
+          - heading "Know how long my Houston grocery delivery order will take?" [level=3] [ref=e1771]:
+            - button "Know how long my Houston grocery delivery order will take?" [ref=e1772] [cursor=pointer]:
+              - generic [ref=e1774]: Know how long my Houston grocery delivery order will take?
+              - img [ref=e1775]
+          - heading "Get alcohol delivered in Houston?" [level=3] [ref=e1778]:
+            - button "Get alcohol delivered in Houston?" [ref=e1779] [cursor=pointer]:
+              - generic [ref=e1781]: Get alcohol delivered in Houston?
+              - img [ref=e1782]
+      - generic [ref=e1785]:
+        - img "Full reusable green grocery bag on front porch" [ref=e1787]
+        - generic [ref=e1788]:
+          - heading "Delivery done right in Houston" [level=2] [ref=e1789]
+          - paragraph [ref=e1790]: Shipt offers exceptional service, dependable shoppers, and more, whether you need fresh produce or home essentials.
+      - generic [ref=e1792]:
+        - img "Man and daughter in kitchen unpacking delivered groceries" [ref=e1794]
+        - generic [ref=e1795]:
+          - heading "Houston local stores, delivered quickly" [level=2] [ref=e1796]
+          - paragraph [ref=e1797]: Looking for convenience? Shipt is here for you. Whether it’s Alabama BBQ sauce, local produce, pantry items, or laundry detergents, your shopper will deliver it all to your door, same-day. With Shipt, save time with every order and enjoy same-day delivery from a wide range of stores for groceries, home essentials, personal care products, and more.
+      - generic [ref=e1800]:
+        - generic [ref=e1801]:
+          - heading "Here's why people love shopping with Shipt" [level=2] [ref=e1802]
+          - paragraph
+        - generic [ref=e1803]:
+          - group [ref=e1804]:
+            - list [ref=e1805]:
+              - listitem "5 / 6" [ref=e1806]:
+                - generic [ref=e1807]:
+                  - paragraph [ref=e1808]: I have used Shipt in several locations, but our local shoppers with Shipt are the best. They are so conscientious on choosing fresh fruit, vegetables and meat that are perfect.
+                  - paragraph [ref=e1810]: Sheila B.
+              - listitem "6 / 6" [ref=e1811]:
+                - generic [ref=e1812]:
+                  - paragraph [ref=e1813]: Shipt had made my life vastly easier than it was before. I’m saving money and eating healthier.
+                  - paragraph [ref=e1815]: Debra V.
+              - listitem "1 / 6" [ref=e1816]:
+                - generic [ref=e1817]:
+                  - paragraph [ref=e1818]: Taking two kids to the grocery store to shop for ice cream is like taking an octopus to a fish market. With Shipt, we order whatever we need to make ice cream sundaes.
+                  - paragraph [ref=e1820]: Brian J.
+              - listitem "2 / 6" [ref=e1821]:
+                - generic [ref=e1822]:
+                  - paragraph [ref=e1823]: I absolutely love using the service! It is so very convenient and I can do all of my shopping online, which makes my life that much easier.
+                  - paragraph [ref=e1825]: Carmen H.
+              - listitem "3 / 6" [ref=e1826]:
+                - generic [ref=e1827]:
+                  - paragraph [ref=e1828]: Grocery shopping is taxing; a 2-hour process. Shipt’s been a game-changer – like the heavens opened up!
+                  - paragraph [ref=e1830]: Connie D.
+              - listitem "4 / 6" [ref=e1831]:
+                - generic [ref=e1832]:
+                  - paragraph [ref=e1833]: Excellent shoppers, good selection of local stores, lots of available times, reliable.
+                  - paragraph [ref=e1835]: Clare G.
+            - generic [ref=e1836]:
+              - generic [ref=e1837]:
+                - button [ref=e1838] [cursor=pointer]
+                - button [ref=e1839] [cursor=pointer]
+                - button [ref=e1840] [cursor=pointer]
+                - button [ref=e1841] [cursor=pointer]
+                - button [ref=e1842] [cursor=pointer]
+                - button [ref=e1843] [cursor=pointer]
+              - button "pause carousel autoplay" [ref=e1845] [cursor=pointer]:
+                - img [ref=e1846]
+          - generic:
+            - button "Go to previous set" [ref=e1848] [cursor=pointer]:
+              - img [ref=e1849]
+            - button "Go to next set" [ref=e1851] [cursor=pointer]:
+              - img [ref=e1852]
+      - generic [ref=e1856]:
+        - heading "Shop with Shipt today" [level=2] [ref=e1857]
+        - generic [ref=e1858]:
+          - generic [ref=e1859]:
+            - img "Woman in Shipt branded shirt selecting fresh fruit at the grocery store" [ref=e1860]
+            - generic [ref=e1861]:
+              - heading "Shoppers who get details right" [level=3] [ref=e1862]
+              - paragraph [ref=e1863]: Connect with your shopper and get live updates from beginning to end
+          - generic [ref=e1864]:
+            - img "A selection of groceries and kitchen accessories against a white background" [ref=e1865]
+            - generic [ref=e1866]:
+              - heading "Scroll through the aisles" [level=3] [ref=e1867]
+              - paragraph [ref=e1868]: Create an order from your local store in our app or on our website
+          - generic [ref=e1869]:
+            - img "A shopper with Shipt selecting and scanning items for delivery" [ref=e1870]
+            - generic [ref=e1871]:
+              - heading "Delivery on your schedule" [level=3] [ref=e1872]
+              - paragraph [ref=e1873]: Schedule a delivery for same-day, tomorrow, or later this week
+        - link "Get started" [ref=e1874] [cursor=pointer]:
+          - /url: http://www.shipt.com/stores
+          - generic [ref=e1875]: Get started
+      - generic [ref=e1878]:
+        - heading "Same-day grocery delivery near me in Houston" [level=2] [ref=e1879]
+        - generic [ref=e1881]:
+          - link "Alvin-Santa Fe" [ref=e1883] [cursor=pointer]:
+            - /url: /cities/alvin-santa-fe-tx-grocery-delivery
+          - link "Angleton" [ref=e1885] [cursor=pointer]:
+            - /url: /cities/angleton-tx-grocery-delivery
+          - link "Bellaire" [ref=e1887] [cursor=pointer]:
+            - /url: /cities/bellaire-tx-grocery-delivery
+          - link "Cinco Ranch" [ref=e1889] [cursor=pointer]:
+            - /url: /cities/cinco-ranch-tx-grocery-delivery
+          - link "Conroe" [ref=e1891] [cursor=pointer]:
+            - /url: /cities/conroe-tx-grocery-delivery
+          - link "Friendswood" [ref=e1893] [cursor=pointer]:
+            - /url: /cities/friendswood-tx-grocery-delivery
+          - link "Greater Heights" [ref=e1895] [cursor=pointer]:
+            - /url: /cities/greater-heights-tx-grocery-delivery
+          - link "Katy" [ref=e1897] [cursor=pointer]:
+            - /url: /cities/katy-tx-grocery-delivery
+          - link "League City" [ref=e1899] [cursor=pointer]:
+            - /url: /cities/league-city-tx-grocery-delivery
+          - link "Memorial" [ref=e1901] [cursor=pointer]:
+            - /url: /cities/memorial-tx-grocery-delivery
+          - link "Neartown-Montrose" [ref=e1903] [cursor=pointer]:
+            - /url: /cities/neartown-montrose-tx-grocery-delivery
+          - link "Pearland" [ref=e1905] [cursor=pointer]:
+            - /url: /cities/pearland-tx-grocery-delivery
+          - link "Sugar Land" [ref=e1907] [cursor=pointer]:
+            - /url: /cities/sugar-land-tx-grocery-delivery
+          - link "The Woodlands" [ref=e1909] [cursor=pointer]:
+            - /url: /cities/the-woodlands-tx-grocery-delivery
+          - link "Baytown" [ref=e1911] [cursor=pointer]:
+            - /url: /cities/baytown-tx-grocery-delivery
+          - link "Missouri City" [ref=e1913] [cursor=pointer]:
+            - /url: /cities/missouri-city-tx-grocery-delivery
+      - generic [ref=e1916]:
+        - heading "Same-day alcohol delivery near me in Houston" [level=2] [ref=e1917]
+        - generic [ref=e1919]:
+          - link "Baytown" [ref=e1921] [cursor=pointer]:
+            - /url: /delivery/alcohol-delivery/cities/baytown-tx-alcohol-delivery
+          - link "Missouri City" [ref=e1923] [cursor=pointer]:
+            - /url: /delivery/alcohol-delivery/cities/missouri-city-tx-alcohol-delivery
+          - link "Angleton" [ref=e1925] [cursor=pointer]:
+            - /url: /delivery/alcohol-delivery/cities/angleton-tx-alcohol-delivery
+          - link "Bellaire" [ref=e1927] [cursor=pointer]:
+            - /url: /delivery/alcohol-delivery/cities/bellaire-tx-alcohol-delivery
+          - link "Conroe" [ref=e1929] [cursor=pointer]:
+            - /url: /delivery/alcohol-delivery/cities/conroe-tx-alcohol-delivery
+          - link "Friendswood" [ref=e1931] [cursor=pointer]:
+            - /url: /delivery/alcohol-delivery/cities/friendswood-tx-alcohol-delivery
+          - link "Greater Heights" [ref=e1933] [cursor=pointer]:
+            - /url: /delivery/alcohol-delivery/cities/greater-heights-tx-alcohol-delivery
+          - link "Katy" [ref=e1935] [cursor=pointer]:
+            - /url: /delivery/alcohol-delivery/cities/katy-tx-alcohol-delivery
+          - link "Memorial" [ref=e1937] [cursor=pointer]:
+            - /url: /delivery/alcohol-delivery/cities/memorial-tx-alcohol-delivery
+          - link "Neartown-Montrose" [ref=e1939] [cursor=pointer]:
+            - /url: /delivery/alcohol-delivery/cities/neartown-montrose-tx-alcohol-delivery
+          - link "Pearland" [ref=e1941] [cursor=pointer]:
+            - /url: /delivery/alcohol-delivery/cities/pearland-tx-alcohol-delivery
+          - link "Sugar Land" [ref=e1943] [cursor=pointer]:
+            - /url: /delivery/alcohol-delivery/cities/sugar-land-tx-alcohol-delivery
+          - link "The Woodlands" [ref=e1945] [cursor=pointer]:
+            - /url: /delivery/alcohol-delivery/cities/the-woodlands-tx-alcohol-delivery
+  - alert [ref=e1946]
+  - img [ref=e1947]

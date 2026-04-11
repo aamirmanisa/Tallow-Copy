@@ -1,0 +1,180 @@
+- generic [active] [ref=e1]:
+  - banner [ref=e2]:
+    - generic [ref=e3]:
+      - generic [ref=e4]:
+        - button "Main menu" [ref=e5] [cursor=pointer]:
+          - img [ref=e6]
+        - link "Trends" [ref=e10] [cursor=pointer]:
+          - /url: /home
+          - generic [ref=e12]: Trends
+      - generic [ref=e15]:
+        - button "Google apps" [ref=e19] [cursor=pointer]:
+          - img [ref=e20]
+        - link "Sign in" [ref=e23] [cursor=pointer]:
+          - /url: https://accounts.google.com/ServiceLogin?passive=1209600&continue=https://trends.google.com/trending?geo%3DUS-TX%26hours%3D720%26category%3D18&followup=https://trends.google.com/trending?geo%3DUS-TX%26hours%3D720%26category%3D18&ec=GAZAgAU
+  - generic [ref=e25]:
+    - generic:
+      - navigation
+    - generic [ref=e28]:
+      - main [ref=e29]:
+        - heading "Trending Now - Google Trends" [level=1] [ref=e30]
+        - generic [ref=e32]:
+          - heading "Trending Now" [level=1]
+          - generic [ref=e33]:
+            - generic [ref=e35]:
+              - button "Texas, select location" [ref=e42] [cursor=pointer]:
+                - generic [ref=e45]: location_on
+                - generic [ref=e46]: Texas
+                - img [ref=e48]
+              - button "Past 24 hours, select period" [ref=e55] [cursor=pointer]:
+                - generic [ref=e58]: calendar_month
+                - generic [ref=e59]: Past 24 hours
+                - img [ref=e61]
+              - button "Technology, select category" [ref=e68] [cursor=pointer]:
+                - generic [ref=e71]: category
+                - generic [ref=e72]: Technology
+                - img [ref=e74]
+              - button "All trends, select trend status" [ref=e81] [cursor=pointer]:
+                - generic [ref=e84]: grid_3x3
+                - generic [ref=e85]: All trends
+                - img [ref=e87]
+              - button "Relevance, select sort criteria" [ref=e94] [cursor=pointer]:
+                - generic [ref=e97]: sort
+                - generic [ref=e98]: By relevance
+                - img [ref=e100]
+            - generic [ref=e103]:
+              - button "next" [ref=e104] [cursor=pointer]:
+                - generic [ref=e106]: arrow_forward_ios
+              - button "Export" [ref=e111] [cursor=pointer]:
+                - generic [ref=e114]: ios_share
+                - generic [ref=e115]: Export
+                - img [ref=e117]
+          - generic [ref=e122]:
+            - grid [ref=e124]:
+              - rowgroup [ref=e125]:
+                - row "Search trends Trends (Updated Apr 4, 6:58 PM) Search volume Started More info" [ref=e126]:
+                  - gridcell [ref=e127]
+                  - columnheader "Search trends Trends (Updated Apr 4, 6:58 PM)" [ref=e129]:
+                    - generic [ref=e130]:
+                      - generic [ref=e132]:
+                        - button "Search trends" [ref=e133] [cursor=pointer]:
+                          - generic [ref=e135]: search
+                        - tooltip [ref=e137]: Search trends
+                      - generic [ref=e139]:
+                        - button "Trends" [ref=e141] [cursor=pointer]:
+                          - generic [ref=e143]: Trends
+                        - tooltip [ref=e144]: Sort by title
+                      - generic [ref=e145]: (Updated Apr 4, 6:58 PM)
+                  - columnheader "Search volume" [ref=e146]:
+                    - generic [ref=e148]:
+                      - button "Search volume" [ref=e150] [cursor=pointer]:
+                        - generic [ref=e152]: Search volume
+                      - tooltip [ref=e153]: Sort by search volume
+                  - columnheader "Started More info" [ref=e154]:
+                    - generic [ref=e155]:
+                      - generic [ref=e157]:
+                        - button "Started" [ref=e159] [cursor=pointer]:
+                          - generic [ref=e161]: Started
+                        - tooltip [ref=e162]: Sort by recency
+                      - button "More info" [ref=e165] [cursor=pointer]:
+                        - generic [ref=e167]: info
+              - rowgroup [ref=e169]:
+                - row "Select row apple iphone 18 pro max 500+ 200% 3 hours ago Lasted 2 hr" [ref=e170] [cursor=pointer]:
+                  - gridcell "Select row" [ref=e171]:
+                    - generic [ref=e173]:
+                      - checkbox "Select row" [ref=e174]
+                      - generic:
+                        - img
+                  - gridcell "apple iphone 18 pro max" [ref=e175]:
+                    - generic [ref=e176]: apple iphone 18 pro max
+                  - gridcell "500+ 200%" [ref=e177]:
+                    - generic [ref=e178]:
+                      - generic [ref=e179]: 500+
+                      - generic [ref=e180]:
+                        - generic [ref=e181]: arrow_upward
+                        - generic [ref=e182]: 200%
+                  - gridcell "3 hours ago Lasted 2 hr" [ref=e183]:
+                    - button "3 hours ago" [ref=e184]
+                    - generic [ref=e186]:
+                      - generic [ref=e187]: timelapse
+                      - generic [ref=e188]: Lasted 2 hr
+                - row "Select row the weather channel 500+ 75% 13 hours ago Lasted 4 hr" [ref=e189] [cursor=pointer]:
+                  - gridcell "Select row" [ref=e190]:
+                    - generic [ref=e192]:
+                      - checkbox "Select row" [ref=e193]
+                      - generic:
+                        - img
+                  - gridcell "the weather channel" [ref=e194]:
+                    - generic [ref=e195]: the weather channel
+                  - gridcell "500+ 75%" [ref=e196]:
+                    - generic [ref=e197]:
+                      - generic [ref=e198]: 500+
+                      - generic [ref=e199]:
+                        - generic [ref=e200]: arrow_upward
+                        - generic [ref=e201]: 75%
+                  - gridcell "13 hours ago Lasted 4 hr" [ref=e202]:
+                    - button "13 hours ago" [ref=e203]
+                    - generic [ref=e205]:
+                      - generic [ref=e206]: timelapse
+                      - generic [ref=e207]: Lasted 4 hr
+            - generic [ref=e209]:
+              - generic [ref=e210]:
+                - generic [ref=e211]: Rows per page
+                - combobox "Rows per page" [ref=e214] [cursor=pointer]:
+                  - generic:
+                    - generic: "25"
+                  - generic:
+                    - img
+              - generic [ref=e216]:
+                - status "Showing 1 to 2 of 2 rows" [ref=e217]:
+                  - generic [ref=e218]: 1–2 of 2
+                - generic [ref=e219]:
+                  - button "Go to first page" [disabled] [ref=e220]:
+                    - img [ref=e223]
+                  - tooltip [ref=e226]: Go to first page
+                - generic [ref=e227]:
+                  - button "Go to previous page" [disabled] [ref=e228]:
+                    - img [ref=e231]
+                  - tooltip [ref=e234]: Go to previous page
+                - generic [ref=e235]:
+                  - button "Go to next page" [disabled] [ref=e236]:
+                    - img [ref=e239]
+                  - tooltip [ref=e242]: Go to next page
+                - generic [ref=e243]:
+                  - button "Go to last page" [disabled] [ref=e244]:
+                    - img [ref=e247]
+                  - tooltip [ref=e250]: Go to last page
+      - contentinfo [ref=e252]:
+        - generic [ref=e253]:
+          - img "Google" [ref=e254]
+          - generic [ref=e255]:
+            - link "Privacy Opens a new tab" [ref=e256] [cursor=pointer]:
+              - /url: https://policies.google.com/privacy?hl=en-US
+              - text: Privacy
+            - link "Terms Opens a new tab" [ref=e257] [cursor=pointer]:
+              - /url: https://policies.google.com/terms?hl=en-US
+              - text: Terms
+            - button "Send feedback" [ref=e258] [cursor=pointer]
+            - link "About Opens a new tab" [ref=e259] [cursor=pointer]:
+              - /url: https://about.google?hl=en-US
+              - text: About
+        - generic [ref=e260]:
+          - link "Help Opens a new tab" [ref=e261] [cursor=pointer]:
+            - /url: https://support.google.com/trends?hl=en-US
+            - generic [ref=e262]: help
+            - generic [ref=e263]: Help
+          - combobox "Select language" [ref=e267] [cursor=pointer]:
+            - generic [ref=e268]: language
+            - generic:
+              - generic: English (United States)‎
+            - generic:
+              - img
+      - generic [ref=e270]:
+        - generic [ref=e271]: This site uses cookies from Google to deliver and enhance the quality of its services and to analyze traffic
+        - generic [ref=e272]:
+          - generic [ref=e274] [cursor=pointer]:
+            - generic [ref=e275]: Learn more
+            - link "Learn more" [ref=e276]:
+              - /url: https://policies.google.com/technologies/cookies
+          - button "Got it" [ref=e278] [cursor=pointer]:
+            - generic [ref=e280]: Got it

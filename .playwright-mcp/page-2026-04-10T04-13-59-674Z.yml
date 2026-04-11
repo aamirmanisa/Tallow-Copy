@@ -1,0 +1,562 @@
+- generic [ref=e1]:
+  - generic [ref=e3]:
+    - generic [ref=e5]:
+      - paragraph [ref=e6]: 30% off Annual Membership – now $69 (reg. $99)¹
+      - button "Close Button" [ref=e8] [cursor=pointer]:
+        - img [ref=e9]
+    - banner [ref=e11]:
+      - navigation [ref=e13]:
+        - generic [ref=e14]:
+          - link "Shipt logo" [ref=e15] [cursor=pointer]:
+            - /url: /
+            - img "Shipt logo" [ref=e17]
+          - generic [ref=e24]:
+            - link "Same-day delivery" [ref=e26] [cursor=pointer]:
+              - /url: /delivery
+              - paragraph [ref=e27]:
+                - generic [ref=e28]:
+                  - text: Same-day delivery
+                  - img [ref=e29]
+            - link "Shop" [ref=e32] [cursor=pointer]:
+              - /url: /shop
+              - paragraph [ref=e33]:
+                - generic [ref=e34]:
+                  - text: Shop
+                  - img [ref=e35]
+            - link "Categories" [ref=e38] [cursor=pointer]:
+              - /url: /categories
+              - paragraph [ref=e39]:
+                - generic [ref=e40]:
+                  - text: Categories
+                  - img [ref=e41]
+            - button "Memberships" [ref=e44] [cursor=pointer]:
+              - paragraph [ref=e45]:
+                - generic [ref=e46]:
+                  - text: Memberships
+                  - img [ref=e47]
+            - link "About us" [ref=e50] [cursor=pointer]:
+              - /url: /about
+              - paragraph [ref=e51]:
+                - generic [ref=e52]:
+                  - text: About us
+                  - img [ref=e53]
+        - generic [ref=e55]:
+          - link "Sign in" [ref=e56] [cursor=pointer]:
+            - /url: /login
+            - generic [ref=e57]: Sign in
+          - link "Sign up" [ref=e58] [cursor=pointer]:
+            - /url: /signup?from=UNGATED_HOMEPAGE&referrerUrl=https%3A%2F%2Fwww.shipt.com%2F
+            - generic [ref=e59]: Sign up
+    - generic [ref=e60]:
+      - generic [ref=e63]:
+        - generic [ref=e64]:
+          - heading "Same-day delivery" [level=1] [ref=e66]
+          - generic [ref=e67]:
+            - paragraph [ref=e68]: Groceries and more, delivered from stores you love
+            - paragraph [ref=e70]: With Shipt, it's never just an order. Get excellent same-day service – shopped in the same way you would.
+            - link "Start shopping" [ref=e71] [cursor=pointer]:
+              - /url: /shop
+              - generic [ref=e72]: Start shopping
+        - generic [ref=e73]:
+          - img [ref=e75]
+          - img [ref=e77]
+          - img [ref=e79]
+      - generic [ref=e81]:
+        - generic [ref=e83]:
+          - heading "Shop your favorite stores" [level=2] [ref=e87]
+          - generic [ref=e88]:
+            - group "Shop your favorite stores" [ref=e89]:
+              - list [ref=e90]:
+                - listitem "1 / 17" [ref=e91]:
+                  - link "Find stores like Target with Target Circle 360, Click to sign in" [ref=e92] [cursor=pointer]:
+                    - /url: /shop/target
+                    - img "Target store image" [ref=e94]
+                    - paragraph [ref=e96]: Target
+                - listitem "2 / 17" [ref=e97]:
+                  - link "Find stores like Kroger with Target Circle 360, Click to sign in" [ref=e98] [cursor=pointer]:
+                    - /url: /shop/kroger
+                    - img "Kroger store image" [ref=e100]
+                    - paragraph [ref=e102]: Kroger
+                - listitem "3 / 17" [ref=e103]:
+                  - link "Find stores like Central Market with Target Circle 360, Click to sign in" [ref=e104] [cursor=pointer]:
+                    - /url: /shop/central-market
+                    - img "Central Market store image" [ref=e106]
+                    - paragraph [ref=e108]: Central Market
+                - listitem "4 / 17" [ref=e109]:
+                  - link "Find stores like H-E-B with Target Circle 360, Click to sign in" [ref=e110] [cursor=pointer]:
+                    - /url: /shop/h-e-b
+                    - img "H-E-B store image" [ref=e112]
+                    - paragraph [ref=e114]: H-E-B
+                - listitem "5 / 17" [ref=e115]:
+                  - link "Find stores like Joe V's with Target Circle 360, Click to sign in" [ref=e116] [cursor=pointer]:
+                    - /url: /shop/joe-vs
+                    - img "Joe V's store image" [ref=e118]
+                    - paragraph [ref=e120]: Joe V's
+                - listitem "6 / 17" [ref=e121]:
+                  - link "Find stores like Petco with Target Circle 360, Click to sign in" [ref=e122] [cursor=pointer]:
+                    - /url: /shop/petco
+                    - img "Petco store image" [ref=e124]
+                    - paragraph [ref=e126]: Petco
+                - listitem "7 / 17" [ref=e127]:
+                  - link "Find stores like CVS with Target Circle 360, Click to sign in" [ref=e128] [cursor=pointer]:
+                    - /url: /shop/cvs
+                    - img "CVS store image" [ref=e130]
+                    - paragraph [ref=e132]: CVS
+                - listitem "8 / 17" [ref=e133]:
+                  - link "Find stores like Lowe's with Target Circle 360, Click to sign in" [ref=e134] [cursor=pointer]:
+                    - /url: /shop/lowes
+                    - img "Lowe's store image" [ref=e136]
+                    - paragraph [ref=e138]: Lowe's
+                - listitem "9 / 17" [ref=e139]:
+                  - link "Find stores like Michaels with Target Circle 360, Click to sign in" [ref=e140] [cursor=pointer]:
+                    - /url: /shop/michaels
+                    - img "Michaels store image" [ref=e142]
+                    - paragraph [ref=e144]: Michaels
+                - listitem "10 / 17" [ref=e145]:
+                  - link "Find stores like Walgreens with Target Circle 360, Click to sign in" [ref=e146] [cursor=pointer]:
+                    - /url: /shop/walgreens
+                    - img "Walgreens store image" [ref=e148]
+                    - paragraph [ref=e150]: Walgreens
+                - listitem "11 / 17" [ref=e151]:
+                  - link "Find stores like Office Depot OfficeMax with Target Circle 360, Click to sign in" [ref=e152] [cursor=pointer]:
+                    - /url: /shop/office-depot-officemax
+                    - img "Office Depot OfficeMax store image" [ref=e154]
+                    - paragraph [ref=e156]: Office Depot OfficeMax
+                - listitem "12 / 17" [ref=e157]:
+                  - link "Find stores like Ulta Beauty at Target with Target Circle 360, Click to sign in" [ref=e158] [cursor=pointer]:
+                    - /url: /shop/ulta-beauty-at-target
+                    - img "Ulta Beauty at Target store image" [ref=e160]
+                    - paragraph [ref=e162]: Ulta Beauty at Target
+                - listitem "13 / 17" [ref=e163]:
+                  - link "Find stores like Carter's with Target Circle 360, Click to sign in" [ref=e164] [cursor=pointer]:
+                    - /url: /shop/carters
+                    - img "Carter's store image" [ref=e166]
+                    - paragraph [ref=e168]: Carter's
+                - listitem "14 / 17" [ref=e169]:
+                  - link "Find stores like Total Wine & More with Target Circle 360, Click to sign in" [ref=e170] [cursor=pointer]:
+                    - /url: /shop/total-wine-more
+                    - img "Total Wine & More store image" [ref=e172]
+                    - paragraph [ref=e174]: Total Wine & More
+                - listitem "15 / 17" [ref=e175]:
+                  - link "Find stores like Spec's with Target Circle 360, Click to sign in" [ref=e176] [cursor=pointer]:
+                    - /url: /shop/specs
+                    - img "Spec's store image" [ref=e178]
+                    - paragraph [ref=e180]: Spec's
+                - listitem "16 / 17" [ref=e181]:
+                  - link "Find stores like Randalls with Target Circle 360, Click to sign in" [ref=e182] [cursor=pointer]:
+                    - /url: /shop/randalls
+                    - img "Randalls store image" [ref=e184]
+                    - paragraph [ref=e186]: Randalls
+                - listitem "17 / 17" [ref=e187]:
+                  - link "Find stores like PetSmart with Target Circle 360, Click to sign in" [ref=e188] [cursor=pointer]:
+                    - /url: /shop/petsmart
+                    - img "PetSmart store image" [ref=e190]
+                    - paragraph [ref=e192]: PetSmart
+            - button "Go to next set" [ref=e193] [cursor=pointer]:
+              - img [ref=e194]
+        - link "Explore all stores" [ref=e198] [cursor=pointer]:
+          - /url: /shop
+          - generic [ref=e199]: Explore all stores
+      - generic [ref=e201]:
+        - generic [ref=e203]:
+          - generic [ref=e207]:
+            - heading "Why choose Shipt?" [level=2] [ref=e208]
+            - generic [ref=e209]: It’s convenience you can depend on any day of the week, thanks to shoppers who care and membership perks that deliver.
+          - img "more perks in your pocket" [ref=e211]
+        - generic [ref=e214]:
+          - generic [ref=e215]:
+            - img [ref=e217]
+            - generic [ref=e219]:
+              - paragraph [ref=e220]: Shop from 120+ stores
+              - paragraph [ref=e221]: Order groceries and more from the local and national stores you already love.
+          - generic [ref=e222]:
+            - img [ref=e224]
+            - generic [ref=e226]:
+              - paragraph [ref=e227]: Save more as a member
+              - paragraph [ref=e228]: Sign up to unlock exclusive deals, $0 delivery fees on $35+ orders¹, and more.
+          - generic [ref=e229]:
+            - img [ref=e231]
+            - generic [ref=e234]:
+              - paragraph [ref=e235]: Text with your shopper
+              - paragraph [ref=e236]: Get real-time updates from your shopper and make special requests.
+      - generic [ref=e238]:
+        - generic [ref=e240]:
+          - generic [ref=e241]:
+            - heading "So much more than same-day delivery" [level=2] [ref=e242]
+            - paragraph [ref=e244]: Unlimited $0 delivery fee on all plans.² Terms apply.
+          - generic [ref=e246]:
+            - generic [ref=e247]:
+              - paragraph [ref=e249]: Best value
+              - generic [ref=e250]:
+                - generic [ref=e251]:
+                  - paragraph [ref=e252]: Annual plan
+                  - heading "$99 $69/first year" [level=3] [ref=e253]:
+                    - generic [ref=e254]: $99
+                    - generic [ref=e255]: $69
+                    - text: /first year
+                  - paragraph [ref=e256]: Billed annually at $99 reg. price ($8.25/month) after the first year.
+                - link "Annual membership, sale price is $69, regular price is $99, Billed annually at $99 reg. price ($8.25/month) after the first year. Start free trial." [ref=e257] [cursor=pointer]:
+                  - /url: https://www.shipt.com/signup?planId=f9a349a0-e84f-4a9d-9e50-0fc66fe28755
+                  - generic [ref=e258]: Start free trial
+            - generic [ref=e260]:
+              - generic [ref=e261]:
+                - paragraph [ref=e262]: Monthly plan
+                - heading "$10.99/month" [level=3] [ref=e263]
+                - paragraph [ref=e264]: Pays for itself in less than 2 orders. Billed monthly after 14-day trial.
+              - link "Monthly membership, $10.99, Pays for itself in less than 2 orders. Billed monthly after 14-day trial. Start free trial." [ref=e265] [cursor=pointer]:
+                - /url: https://www.shipt.com/signup?planId=ea0d38d0-f43d-4ff1-8d65-4c2f230c5c9f
+                - generic [ref=e266]: Start free trial
+          - paragraph [ref=e268]: ¹Offer valid 4/3/26 through 4/25/26 and expires at 11:59 p.m. HT. Annual membership will renew at the standard membership rate at the end of first year. Cancellation available free of charge anytime. Offer will automatically apply at checkout. Offer is subject to Shipt Promotion Terms and Conditions. ²Deliveries under $35 with a membership will incur a $7 fee. All orders with alcohol (where available) may incur a $7 alcohol fee. Service fees may apply and will vary by retailer and location. Terms of Service.
+        - generic [ref=e271]:
+          - generic [ref=e273]:
+            - img "Shoppers with Shipt deliver quality" [ref=e274]
+            - generic [ref=e275]:
+              - heading "Shoppers with Shipt deliver quality" [level=2] [ref=e276]
+              - paragraph [ref=e277]: Dependable and detail-oriented, your orders are in the best hands.
+          - img "Order again with Shipt" [ref=e279]
+          - generic [ref=e281]:
+            - generic [ref=e282]:
+              - paragraph [ref=e283]: “My usual shopper is so fantastic with efficiency & communication — he sets my mind at ease so much, because I know that he will always pick the best choices.”
+              - paragraph [ref=e285]: Julie S.
+            - img "Fantastic shopper communication" [ref=e287]
+      - generic [ref=e289]:
+        - img "bento box style door arch with shopper, grocery bag, and soccer players" [ref=e291]
+        - generic [ref=e293]:
+          - generic [ref=e295]:
+            - heading "Download the Shipt app" [level=2] [ref=e296]
+            - generic [ref=e297]: Browse your favorite nearby stores, discover new deals, and check your order status – all in one place.
+          - generic [ref=e298]:
+            - link "Shipt App in Apple App Store" [ref=e299] [cursor=pointer]:
+              - /url: https://xhmm.app.link/gSclncQPyNb
+              - img [ref=e300]
+            - link "Shipt App in Google Play" [ref=e327] [cursor=pointer]:
+              - /url: https://xhmm.app.link/gSclncQPyNb
+              - img [ref=e328]
+      - generic [ref=e350]:
+        - generic [ref=e351]:
+          - heading "What Shipt members are saying" [level=2] [ref=e352]
+          - paragraph
+        - generic [ref=e353]:
+          - group [ref=e354]:
+            - list [ref=e355]:
+              - listitem "10 / 11" [ref=e356]:
+                - generic [ref=e357]:
+                  - paragraph [ref=e358]: Time saving, great shoppers getting the job done, helpful when returning late from work or vacation.
+                  - paragraph [ref=e360]: Ann R.
+              - listitem "11 / 11" [ref=e361]:
+                - generic [ref=e362]:
+                  - paragraph [ref=e363]: Convenience, as I’m 82 and have some mobility issues. Great experience and terrific shoppers.
+                  - paragraph [ref=e365]: Sandra L.
+              - listitem "1 / 11" [ref=e366]:
+                - generic [ref=e367]:
+                  - paragraph [ref=e368]: My shoppers were attentive and contacted me if an item wasn't available and asked if there was anything else I needed when the list was complete.
+                  - paragraph [ref=e370]: Bernie M.
+              - listitem "2 / 11" [ref=e371]:
+                - generic [ref=e372]:
+                  - paragraph [ref=e373]: Most of my delivery cases have been for someone in need. [Shoppers] are very considerate to the individual no matter their disability.
+                  - paragraph [ref=e375]: Anna B.
+              - listitem "3 / 11" [ref=e376]:
+                - generic [ref=e377]:
+                  - paragraph [ref=e378]: The app is user friendly and very easy to navigate. Shipt allows me to spend more time with my family – not at the grocery store.
+                  - paragraph [ref=e380]: Jessica D.
+              - listitem "4 / 11" [ref=e381]:
+                - generic [ref=e382]:
+                  - paragraph [ref=e383]: My shoppers shop like they’re shopping for themselves, carefully looking at expiration dates, quality, and freshness!
+                  - paragraph [ref=e385]: Jeff S.
+              - listitem "5 / 11" [ref=e386]:
+                - generic [ref=e387]:
+                  - paragraph [ref=e388]: For a full time working mom, this comes in very handy and I love it!!
+                  - paragraph [ref=e390]: Kitzya L.
+              - listitem "6 / 11" [ref=e391]:
+                - generic [ref=e392]:
+                  - paragraph [ref=e393]: Get your shopping done without the hassle of driving to the store. The groceries are delivered – all you worry about is putting them away!
+                  - paragraph [ref=e395]: Kristina P.
+              - listitem "7 / 11" [ref=e396]:
+                - generic [ref=e397]:
+                  - paragraph [ref=e398]: My shopper, Amelia, is a rock star. She knows what I buy and suggests great substitutions. Using this service saves so much time (and money)
+                  - paragraph [ref=e400]: Tracey J.
+              - listitem "8 / 11" [ref=e401]:
+                - generic [ref=e402]:
+                  - paragraph [ref=e403]: Love the service, always quick and dependable! Done with a smile!
+                  - paragraph [ref=e405]: Gary H.
+              - listitem "9 / 11" [ref=e406]:
+                - generic [ref=e407]:
+                  - paragraph [ref=e408]: Our shopper Tamarick was fabulous. He found everything in our order, and communicated by text throughout the shopping process and delivery.
+                  - paragraph [ref=e410]: Stacie B.
+            - generic [ref=e411]:
+              - generic [ref=e412]:
+                - button [ref=e413] [cursor=pointer]
+                - button [ref=e414] [cursor=pointer]
+                - button [ref=e415] [cursor=pointer]
+                - button [ref=e416] [cursor=pointer]
+                - button [ref=e417] [cursor=pointer]
+                - button [ref=e418] [cursor=pointer]
+                - button [ref=e419] [cursor=pointer]
+                - button [ref=e420] [cursor=pointer]
+                - button [ref=e421] [cursor=pointer]
+                - button [ref=e422] [cursor=pointer]
+                - button [ref=e423] [cursor=pointer]
+              - button "pause carousel autoplay" [ref=e425] [cursor=pointer]:
+                - img [ref=e426]
+          - generic:
+            - button "Go to previous set" [ref=e428] [cursor=pointer]:
+              - img [ref=e429]
+            - button "Go to next set" [ref=e431] [cursor=pointer]:
+              - img [ref=e432]
+      - generic [ref=e438]:
+        - heading "Popular delivery areas" [level=2] [ref=e439]
+        - generic [ref=e441]:
+          - link "New York" [ref=e443] [cursor=pointer]:
+            - /url: /cities/new-york-grocery-delivery
+          - link "San Francisco" [ref=e445] [cursor=pointer]:
+            - /url: /cities/san-francisco-grocery-delivery
+          - link "Los Angeles" [ref=e447] [cursor=pointer]:
+            - /url: /cities/los-angeles-grocery-delivery
+          - link "Chicago" [ref=e449] [cursor=pointer]:
+            - /url: /cities/chicago-grocery-delivery
+          - link "Houston" [ref=e451] [cursor=pointer]:
+            - /url: /cities/houston-grocery-delivery
+          - link "Miami" [ref=e453] [cursor=pointer]:
+            - /url: /cities/miami-grocery-delivery
+          - link "Dallas" [ref=e455] [cursor=pointer]:
+            - /url: /cities/dallas-grocery-delivery
+          - link "Philadelphia" [ref=e457] [cursor=pointer]:
+            - /url: /cities/philadelphia-grocery-delivery
+          - link "Atlanta" [ref=e459] [cursor=pointer]:
+            - /url: /cities/atlanta-grocery-delivery
+          - link "Boston" [ref=e461] [cursor=pointer]:
+            - /url: /cities/boston-grocery-delivery
+          - link "Nashville" [ref=e463] [cursor=pointer]:
+            - /url: /cities/nashville-grocery-delivery
+          - link "Washington D.C." [ref=e465] [cursor=pointer]:
+            - /url: /cities/washington-dc-grocery-delivery
+          - link "Denver" [ref=e467] [cursor=pointer]:
+            - /url: /cities/denver-grocery-delivery
+          - link "Phoenix" [ref=e469] [cursor=pointer]:
+            - /url: /cities/phoenix-grocery-delivery
+          - link "Las Vegas" [ref=e471] [cursor=pointer]:
+            - /url: /cities/las-vegas-grocery-delivery
+          - link "Portland" [ref=e473] [cursor=pointer]:
+            - /url: /cities/portland-grocery-delivery
+          - link "Minneapolis" [ref=e475] [cursor=pointer]:
+            - /url: /cities/minneapolis-grocery-delivery
+          - link "San Diego" [ref=e477] [cursor=pointer]:
+            - /url: /cities/san-diego-grocery-delivery
+          - link "Baltimore" [ref=e479] [cursor=pointer]:
+            - /url: /cities/baltimore-grocery-delivery
+          - link "Tampa" [ref=e481] [cursor=pointer]:
+            - /url: /cities/tampa-grocery-delivery
+          - link "Orlando" [ref=e483] [cursor=pointer]:
+            - /url: /cities/orlando-grocery-delivery
+          - link "Sacramento" [ref=e485] [cursor=pointer]:
+            - /url: /cities/sacramento-grocery-delivery
+          - link "Cincinnati" [ref=e487] [cursor=pointer]:
+            - /url: /cities/cincinnati-grocery-delivery
+          - link "St. Louis" [ref=e489] [cursor=pointer]:
+            - /url: /cities/saint-louis-grocery-delivery
+          - link "Pittsburgh" [ref=e491] [cursor=pointer]:
+            - /url: /cities/pittsburgh-grocery-delivery
+          - link "Kansas City" [ref=e493] [cursor=pointer]:
+            - /url: /cities/kansas-city-grocery-delivery
+          - link "Cleveland" [ref=e495] [cursor=pointer]:
+            - /url: /cities/cleveland-grocery-delivery
+          - link "Milwaukee" [ref=e497] [cursor=pointer]:
+            - /url: /cities/milwaukee-grocery-delivery
+          - link "Columbus" [ref=e499] [cursor=pointer]:
+            - /url: /cities/columbus-grocery-delivery
+          - link "Indianapolis" [ref=e501] [cursor=pointer]:
+            - /url: /cities/indianapolis-grocery-delivery
+          - link "Virginia Beach" [ref=e503] [cursor=pointer]:
+            - /url: /virginia-beach-grocery-delivery
+          - link "Raleigh" [ref=e505] [cursor=pointer]:
+            - /url: /cities/raleigh-grocery-delivery
+          - link "Omaha" [ref=e507] [cursor=pointer]:
+            - /url: /omaha-grocery-delivery
+          - link "Tulsa" [ref=e509] [cursor=pointer]:
+            - /url: /tulsa-grocery-delivery
+          - link "New Orleans" [ref=e511] [cursor=pointer]:
+            - /url: /new-orleans-grocery-delivery
+          - link "Salt Lake City" [ref=e513] [cursor=pointer]:
+            - /url: /cities/salt-lake-city-grocery-delivery
+      - generic [ref=e515]:
+        - generic [ref=e517]:
+          - generic [ref=e519]:
+            - generic [ref=e520]: FAQ
+            - heading "How can we help?" [level=2] [ref=e521]
+          - link "Explore FAQs" [ref=e522] [cursor=pointer]:
+            - /url: https://help.shipt.com/
+            - generic [ref=e523]: Explore FAQs
+        - generic [ref=e526]:
+          - heading "What is Shipt?" [level=3] [ref=e528]:
+            - button "What is Shipt?" [ref=e529] [cursor=pointer]:
+              - generic [ref=e531]: What is Shipt?
+              - img [ref=e532]
+          - heading "How do I sign up?" [level=3] [ref=e535]:
+            - button "How do I sign up?" [ref=e536] [cursor=pointer]:
+              - generic [ref=e538]: How do I sign up?
+              - img [ref=e539]
+          - heading "How do I place a Shipt order, and when will I receive it?" [level=3] [ref=e542]:
+            - button "How do I place a Shipt order, and when will I receive it?" [ref=e543] [cursor=pointer]:
+              - generic [ref=e545]: How do I place a Shipt order, and when will I receive it?
+              - img [ref=e546]
+          - generic [ref=e548]:
+            - heading "Are there extra markups?" [level=3] [ref=e549]:
+              - button "Are there extra markups?" [expanded] [active] [ref=e550] [cursor=pointer]:
+                - generic [ref=e552]: Are there extra markups?
+                - img [ref=e739]
+            - region "Are there extra markups?" [ref=e741]:
+              - paragraph [ref=e742]: Target Circle 360™ members won’t pay markups (excluding select alcohol retailers and items) or additional fees from Shipt on their Shipt orders.
+              - paragraph [ref=e743]: You’ll be prompted with the option to tip your shopper for their excellent service after your order has been delivered.
+    - contentinfo [ref=e555]:
+      - generic [ref=e557]:
+        - generic [ref=e558]:
+          - link "Shipt logo" [ref=e559] [cursor=pointer]:
+            - /url: /
+            - img "Shipt logo" [ref=e560]
+          - generic [ref=e567]:
+            - generic [ref=e568]:
+              - generic "Company" [ref=e569]:
+                - paragraph [ref=e570]: Company
+              - generic [ref=e571]:
+                - link "About us" [ref=e572] [cursor=pointer]:
+                  - /url: https://www.shipt.com/about/
+                  - paragraph [ref=e573]: About us
+                - link "Careers" [ref=e574] [cursor=pointer]:
+                  - /url: /corporate/careers
+                  - paragraph [ref=e575]: Careers
+                - link "Newsroom" [ref=e576] [cursor=pointer]:
+                  - /url: https://corporate.shipt.com/news
+                  - paragraph [ref=e577]: Newsroom
+                - link "Partners" [ref=e578] [cursor=pointer]:
+                  - /url: https://partner.shipt.com/join
+                  - paragraph [ref=e579]: Partners
+                - link "Cities" [ref=e580] [cursor=pointer]:
+                  - /url: /cities
+                  - paragraph [ref=e581]: Cities
+                - link "Stores" [ref=e582] [cursor=pointer]:
+                  - /url: /stores
+                  - paragraph [ref=e583]: Stores
+                - link "Blog" [ref=e584] [cursor=pointer]:
+                  - /url: /blog
+                  - paragraph [ref=e585]: Blog
+                - link "Grocery delivery" [ref=e586] [cursor=pointer]:
+                  - /url: /delivery/grocery-delivery
+                  - paragraph [ref=e587]: Grocery delivery
+                - link "Sitemap" [ref=e588] [cursor=pointer]:
+                  - /url: /sitemap-index
+                  - paragraph [ref=e589]: Sitemap
+            - generic [ref=e590]:
+              - generic "Members" [ref=e591]:
+                - paragraph [ref=e592]: Members
+              - generic [ref=e593]:
+                - link "Delivery" [ref=e594] [cursor=pointer]:
+                  - /url: /delivery
+                  - paragraph [ref=e595]: Delivery
+                - link "Shipt vs Instacart" [ref=e596] [cursor=pointer]:
+                  - /url: /lp/shipt-vs-instacart
+                  - paragraph [ref=e597]: Shipt vs Instacart
+                - link "How Shipt works" [ref=e598] [cursor=pointer]:
+                  - /url: https://help.shipt.com/how-shipt-works
+                  - paragraph [ref=e599]: How Shipt works
+                - link "Membership" [ref=e600] [cursor=pointer]:
+                  - /url: /pricing
+                  - paragraph [ref=e601]: Membership
+                - link "Gift Cards" [ref=e602] [cursor=pointer]:
+                  - /url: /gift
+                  - paragraph [ref=e603]: Gift Cards
+                - link "Password reset" [ref=e604] [cursor=pointer]:
+                  - /url: /password-reset
+                  - paragraph [ref=e605]: Password reset
+            - generic [ref=e606]:
+              - generic "Make money with us" [ref=e607]:
+                - paragraph [ref=e608]: Make money with us
+              - generic [ref=e609]:
+                - link "Be a shopper" [ref=e610] [cursor=pointer]:
+                  - /url: /shopper/be-a-shopper
+                  - paragraph [ref=e611]: Be a shopper
+                - link "Be a driver" [ref=e612] [cursor=pointer]:
+                  - /url: /driver/be-a-driver
+                  - paragraph [ref=e613]: Be a driver
+                - link "Be an affiliate" [ref=e614] [cursor=pointer]:
+                  - /url: /partner/affiliate
+                  - paragraph [ref=e615]: Be an affiliate
+                - link "FAQs" [ref=e616] [cursor=pointer]:
+                  - /url: /shopper/shopper-faq
+                  - paragraph [ref=e617]: FAQs
+                - link "Safety" [ref=e618] [cursor=pointer]:
+                  - /url: /shopper/shopper-safety
+                  - paragraph [ref=e619]: Safety
+                - link "Perks" [ref=e620] [cursor=pointer]:
+                  - /url: /shopper/shopper-perks
+                  - paragraph [ref=e621]: Perks
+            - generic [ref=e622]:
+              - generic "Support" [ref=e623]:
+                - paragraph [ref=e624]: Support
+              - generic [ref=e625]:
+                - link "Help" [ref=e626] [cursor=pointer]:
+                  - /url: https://help.shipt.com
+                  - paragraph [ref=e627]: Help
+                - link "FAQs" [ref=e628] [cursor=pointer]:
+                  - /url: https://help.shipt.com
+                  - paragraph [ref=e629]: FAQs
+                - link "Contact us" [ref=e630] [cursor=pointer]:
+                  - /url: /contact
+                  - paragraph [ref=e631]: Contact us
+              - generic "HealthPlan Transparency" [ref=e632]:
+                - paragraph [ref=e633]: HealthPlan Transparency
+              - generic [ref=e634]:
+                - link "Kaiser Permanente" [ref=e635] [cursor=pointer]:
+                  - /url: https://healthy.kaiserpermanente.org/front-door/machine-readable
+                  - paragraph [ref=e636]: Kaiser Permanente
+                - link "BCBS of Alabama" [ref=e637] [cursor=pointer]:
+                  - /url: https://www.bcbsal.org/web/tcr
+                  - paragraph [ref=e638]: BCBS of Alabama
+        - generic [ref=e639]:
+          - generic [ref=e640]:
+            - link "Follow Shipt on facebook" [ref=e641] [cursor=pointer]:
+              - /url: https://www.facebook.com/Shipt
+              - img [ref=e642]
+            - link "Follow Shipt on instagram" [ref=e644] [cursor=pointer]:
+              - /url: https://www.instagram.com/shipt/
+              - img [ref=e645]
+            - link "Follow Shipt on pinterest" [ref=e649] [cursor=pointer]:
+              - /url: https://www.pinterest.com/shipt/
+              - img [ref=e650]
+            - link "Follow Shipt on twitter" [ref=e652] [cursor=pointer]:
+              - /url: https://twitter.com/Shipt
+              - img [ref=e653]
+          - generic [ref=e656]:
+            - link "Shipt App in Apple App Store" [ref=e657] [cursor=pointer]:
+              - /url: https://xhmm.app.link/gSclncQPyNb
+              - img [ref=e658]
+            - link "Shipt App in Google Play" [ref=e685] [cursor=pointer]:
+              - /url: https://xhmm.app.link/gSclncQPyNb
+              - img [ref=e686]
+        - paragraph [ref=e706]: © 2026 Shipt, Inc. and its services are not necessarily affiliated or endorsed by the retailers on this site. Shipt does not operate in Alaska, Wyoming, and West Virginia.
+        - paragraph [ref=e708]: ¹Offer valid 04/03/26 through 04/25/26 and expires at 11:59 p.m. HT. Annual membership will renew at the standard membership rate at the end of first year. Cancellation available free of charge anytime. Offer will automatically apply at checkout. Offer is subject to Shipt Promotion Terms and Conditions.
+        - generic [ref=e709]:
+          - link "Terms of service" [ref=e711] [cursor=pointer]:
+            - /url: https://www.shipt.com/legal/terms-of-service
+          - link "Privacy" [ref=e714] [cursor=pointer]:
+            - /url: https://www.shipt.com/legal/privacy-policy
+          - link "CA privacy rights" [ref=e717] [cursor=pointer]:
+            - /url: https://www.shipt.com/legal/privacy-policy#california
+          - generic [ref=e718]:
+            - img [ref=e720]
+            - link "Your privacy choices" [ref=e725] [cursor=pointer]:
+              - /url: https://www.shipt.com/privacy/intake-form
+          - link "Health Data Privacy" [ref=e728] [cursor=pointer]:
+            - /url: https://www.shipt.com/legal/health-data-privacy-policy
+          - link "Interest-based ads" [ref=e731] [cursor=pointer]:
+            - /url: https://www.shipt.com/legal/privacy-policy#online-ad-choices
+  - alert [ref=e732]
+  - img [ref=e733]
+  - generic [ref=e736] [cursor=pointer]:
+    - button "Open chat" [ref=e737]
+    - iframe [ref=e738]:
+      - generic [ref=f8e5] [cursor=pointer]:
+        - generic:
+          - img
+        - generic [ref=f8e6]:
+          - img [ref=f8e7]
+          - heading "Chat" [level=2] [ref=f8e9]

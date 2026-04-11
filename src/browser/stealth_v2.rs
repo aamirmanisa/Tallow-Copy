@@ -417,42 +417,378 @@ pub fn timezone_consistency_script(profile: &StealthProfile) -> String {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Combined V2 injection — all 13 evasions as one script
+// 14. AudioContext fingerprint spoofing
+// Detection: create OfflineAudioContext, run oscillator through compressor,
+// read back float samples — the output uniquely identifies hardware/driver.
+// Used by 10K+ sites (FingerprintJS, CreepJS, etc.)
+// ─────────────────────────────────────────────────────────────────────────────
+
+pub fn audio_context_evasion_script(profile: &StealthProfile) -> String {
+    let seed = profile.canvas_noise_seed;
+    format!(
+        r#"
+(() => {{
+    // Deterministic PRNG (mulberry32) seeded per-session so the fingerprint
+    // is stable within a page load but unique across sessions.
+    const __tallowAudioSeed = {seed};
+    function __tallowMulberry32(a) {{
+        return function() {{
+            a |= 0; a = a + 0x6D2B79F5 | 0;
+            let t = Math.imul(a ^ a >>> 15, 1 | a);
+            t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+            return ((t ^ t >>> 14) >>> 0) / 4294967296;
+        }};
+    }}
+    const __tallowRng = __tallowMulberry32(__tallowAudioSeed);
+
+    // Helper: add tiny noise to a value. Magnitude ~1e-7 so it alters the
+    // fingerprint hash but is inaudible and invisible to normal use.
+    function __tallowNoise(value) {{
+        return value + (__tallowRng() - 0.5) * 1e-7;
+    }}
+
+    // --- 14a. OfflineAudioContext.startRendering ---
+    // Intercept the rendered AudioBuffer and perturb its samples.
+    const origStartRendering = OfflineAudioContext.prototype.startRendering;
+    OfflineAudioContext.prototype.startRendering = function() {{
+        return origStartRendering.call(this).then(function(buffer) {{
+            for (let ch = 0; ch < buffer.numberOfChannels; ch++) {{
+                const data = buffer.getChannelData(ch);
+                for (let i = 0; i < data.length; i++) {{
+                    data[i] = __tallowNoise(data[i]);
+                }}
+            }}
+            return buffer;
+        }});
+    }};
+
+    // --- 14b. AudioContext.createOscillator frequency jitter ---
+    const origCreateOscillator = BaseAudioContext.prototype.createOscillator;
+    BaseAudioContext.prototype.createOscillator = function() {{
+        const osc = origCreateOscillator.call(this);
+        const origFreqValue = Object.getOwnPropertyDescriptor(
+            AudioParam.prototype, 'value'
+        );
+        if (origFreqValue && origFreqValue.set) {{
+            const origSet = origFreqValue.set;
+            // Patch only this oscillator's frequency param
+            Object.defineProperty(osc.frequency, 'value', {{
+                get: origFreqValue.get,
+                set: function(v) {{
+                    // Add deterministic jitter: ~0.001% of the frequency
+                    origSet.call(this, v + (__tallowRng() - 0.5) * v * 1e-5);
+                }},
+                configurable: true
+            }});
+        }}
+        return osc;
+    }};
+
+    // --- 14c. AnalyserNode data noise ---
+    const origGetFloat = AnalyserNode.prototype.getFloatFrequencyData;
+    AnalyserNode.prototype.getFloatFrequencyData = function(array) {{
+        origGetFloat.call(this, array);
+        for (let i = 0; i < array.length; i++) {{
+            array[i] = __tallowNoise(array[i]);
+        }}
+    }};
+
+    const origGetByte = AnalyserNode.prototype.getByteFrequencyData;
+    AnalyserNode.prototype.getByteFrequencyData = function(array) {{
+        origGetByte.call(this, array);
+        for (let i = 0; i < array.length; i++) {{
+            // Byte data is 0-255; jitter by +/-1 occasionally
+            const jitter = (__tallowRng() < 0.15) ? ((__tallowRng() < 0.5) ? -1 : 1) : 0;
+            array[i] = Math.max(0, Math.min(255, array[i] + jitter));
+        }}
+    }};
+}})();
+"#
+    )
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 15. WebGPU fingerprint spoofing
+// Detection: WebGPU adapter info leaks real GPU; inconsistency with WebGL = bot
+// ─────────────────────────────────────────────────────────────────────────────
+
+pub fn webgpu_evasion_script(profile: &StealthProfile) -> String {
+    // Derive WebGPU vendor/architecture from the WebGL renderer for consistency.
+    // WebGL renderer examples:
+    //   "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11 vs_5_0 ps_5_0, D3D11)"
+    //   "ANGLE (Apple, Apple M2, OpenGL 4.1)"
+    //   "ANGLE (Intel, Mesa Intel(R) UHD Graphics 630, OpenGL 4.6)"
+    //   "Apple GPU"
+    //   "Adreno (TM) 740"
+    let renderer = &profile.webgl_renderer;
+
+    let (gpu_vendor, gpu_arch, gpu_device, gpu_desc) =
+        if renderer.contains("NVIDIA") {
+            ("nvidia", "ampere", "NVIDIA GeForce RTX 3060", renderer.as_str())
+        } else if renderer.contains("Apple") {
+            ("apple", "common-3", "Apple M2 GPU", renderer.as_str())
+        } else if renderer.contains("Intel") {
+            ("intel", "gen-12lp", "Intel UHD Graphics 630", renderer.as_str())
+        } else if renderer.contains("Adreno") {
+            ("qualcomm", "adreno-7xx", "Adreno (TM) 740", renderer.as_str())
+        } else {
+            ("unknown", "unknown", "Generic GPU", renderer.as_str())
+        };
+
+    format!(
+        r#"
+(() => {{
+    // If WebGPU is not natively available, leave navigator.gpu undefined
+    // to avoid leaking a half-spoofed API surface.
+    if (typeof navigator.gpu === 'undefined') return;
+
+    const realRequestAdapter = navigator.gpu.requestAdapter.bind(navigator.gpu);
+
+    navigator.gpu.requestAdapter = function(options) {{
+        return realRequestAdapter(options).then(adapter => {{
+            if (!adapter) return adapter;
+
+            // Spoof requestAdapterInfo to match WebGL renderer
+            const origRequestAdapterInfo = adapter.requestAdapterInfo
+                ? adapter.requestAdapterInfo.bind(adapter)
+                : null;
+
+            const spoofedInfo = {{
+                vendor: '{gpu_vendor}',
+                architecture: '{gpu_arch}',
+                device: '{gpu_device}',
+                description: '{gpu_desc}'
+            }};
+
+            // Override requestAdapterInfo()
+            if (origRequestAdapterInfo) {{
+                adapter.requestAdapterInfo = function() {{
+                    return Promise.resolve(spoofedInfo);
+                }};
+            }}
+
+            // Also spoof the info property (newer Chrome exposes GPUAdapterInfo directly)
+            try {{
+                Object.defineProperty(adapter, 'info', {{
+                    get: () => spoofedInfo,
+                    configurable: true
+                }});
+            }} catch(e) {{}}
+
+            return adapter;
+        }});
+    }};
+}})();
+"#,
+        gpu_vendor = gpu_vendor.replace('\'', "\\'"),
+        gpu_arch = gpu_arch.replace('\'', "\\'"),
+        gpu_device = gpu_device.replace('\'', "\\'"),
+        gpu_desc = gpu_desc.replace('\'', "\\'"),
+    )
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// 16. Font enumeration fingerprint spoofing
+// Detection: measure many fonts via offsetWidth/getBoundingClientRect to
+//            identify installed fonts — unique set = unique fingerprint
+// ─────────────────────────────────────────────────────────────────────────────
+
+pub fn font_enumeration_evasion_script(profile: &StealthProfile) -> String {
+    // OS-appropriate font list. Fingerprinters check for the presence/absence
+    // of OS-specific fonts. We return a consistent, plausible set.
+    let font_list = if profile.platform.contains("Win") {
+        r#"[
+            'Arial', 'Arial Black', 'Calibri', 'Cambria', 'Cambria Math',
+            'Candara', 'Comic Sans MS', 'Consolas', 'Constantia', 'Corbel',
+            'Courier New', 'Georgia', 'Impact', 'Lucida Console',
+            'Lucida Sans Unicode', 'Microsoft Sans Serif', 'Palatino Linotype',
+            'Segoe Print', 'Segoe Script', 'Segoe UI', 'Segoe UI Symbol',
+            'Tahoma', 'Times New Roman', 'Trebuchet MS', 'Verdana', 'Wingdings',
+            'Webdings', 'Symbol', 'MS Gothic', 'MS PGothic', 'MS UI Gothic',
+            'Malgun Gothic', 'Yu Gothic', 'Meiryo'
+        ]"#
+    } else if profile.platform.contains("Mac") || profile.platform.contains("iPhone") {
+        r#"[
+            'Arial', 'Arial Black', 'Avenir', 'Avenir Next', 'Baskerville',
+            'Cochin', 'Courier New', 'Didot', 'Futura', 'Geneva',
+            'Georgia', 'Gill Sans', 'Helvetica', 'Helvetica Neue',
+            'Hoefler Text', 'Impact', 'Lucida Grande', 'Menlo', 'Monaco',
+            'Optima', 'Palatino', 'SF Pro Display', 'SF Pro Text',
+            'San Francisco', 'Times New Roman', 'Trebuchet MS', 'Verdana',
+            'Apple Color Emoji', 'Apple SD Gothic Neo', 'Hiragino Sans',
+            'Hiragino Kaku Gothic ProN'
+        ]"#
+    } else {
+        // Linux / Android
+        r#"[
+            'Arial', 'Courier New', 'DejaVu Sans', 'DejaVu Sans Mono',
+            'DejaVu Serif', 'Droid Sans', 'Droid Sans Mono', 'FreeMono',
+            'FreeSans', 'FreeSerif', 'Georgia', 'Liberation Mono',
+            'Liberation Sans', 'Liberation Serif', 'Noto Sans',
+            'Noto Serif', 'Roboto', 'Times New Roman', 'Ubuntu',
+            'Ubuntu Mono', 'Verdana', 'Noto Color Emoji',
+            'Noto Sans CJK JP', 'Noto Sans CJK SC'
+        ]"#
+    };
+
+    format!(
+        r#"
+(() => {{
+    const ALLOWED_FONTS = new Set({font_list});
+
+    // --- 16a. Intercept document.fonts.check() ---
+    // Fingerprinters call check('12px FontName') for hundreds of fonts.
+    // We return true only for our allowed set.
+    if (document.fonts && document.fonts.check) {{
+        const origCheck = document.fonts.check.bind(document.fonts);
+        document.fonts.check = function(font, text) {{
+            // Extract font family from CSS font shorthand like "12px Arial"
+            // or "bold 16px 'Comic Sans MS'"
+            const match = font.match(/(?:^|\s)['"]?([^'",]+)['"]?\s*$/);
+            if (match) {{
+                const family = match[1].trim();
+                if (!ALLOWED_FONTS.has(family)) {{
+                    return false;
+                }}
+            }}
+            return origCheck(font, text);
+        }};
+    }}
+
+    // --- 16b. Noise on text measurement APIs for font detection patterns ---
+    // Fingerprinters rapidly measure many fonts. We detect this pattern
+    // (high call frequency) and add sub-pixel noise to defeat comparison.
+    let measureCallCount = 0;
+    let measureWindowStart = performance.now();
+    const RAPID_THRESHOLD = 20; // calls within 100ms = fingerprinting
+    const NOISE_WINDOW_MS = 100;
+
+    function isRapidMeasurement() {{
+        const now = performance.now();
+        if (now - measureWindowStart > NOISE_WINDOW_MS) {{
+            measureCallCount = 0;
+            measureWindowStart = now;
+        }}
+        measureCallCount++;
+        return measureCallCount > RAPID_THRESHOLD;
+    }}
+
+    // Deterministic noise from a seed so measurements are stable within a page
+    // load but differ across sessions. Uses a simple xorshift.
+    let noiseSeed = (Date.now() ^ 0x5DEECE66D) & 0xFFFFFFFF;
+    function nextNoise() {{
+        noiseSeed ^= noiseSeed << 13;
+        noiseSeed ^= noiseSeed >> 17;
+        noiseSeed ^= noiseSeed << 5;
+        noiseSeed = noiseSeed & 0xFFFFFFFF;
+        // Return noise in range [-0.25, +0.25] pixels — sub-pixel, unnoticeable
+        return ((noiseSeed & 0xFFFF) / 0xFFFF - 0.5) * 0.5;
+    }}
+
+    // --- offsetWidth / offsetHeight ---
+    const origOffsetWidthDesc = Object.getOwnPropertyDescriptor(
+        HTMLElement.prototype, 'offsetWidth'
+    );
+    const origOffsetHeightDesc = Object.getOwnPropertyDescriptor(
+        HTMLElement.prototype, 'offsetHeight'
+    );
+
+    if (origOffsetWidthDesc && origOffsetWidthDesc.get) {{
+        Object.defineProperty(HTMLElement.prototype, 'offsetWidth', {{
+            get: function() {{
+                const val = origOffsetWidthDesc.get.call(this);
+                if (isRapidMeasurement()) {{
+                    return val + Math.round(nextNoise());
+                }}
+                return val;
+            }},
+            configurable: true
+        }});
+    }}
+
+    if (origOffsetHeightDesc && origOffsetHeightDesc.get) {{
+        Object.defineProperty(HTMLElement.prototype, 'offsetHeight', {{
+            get: function() {{
+                const val = origOffsetHeightDesc.get.call(this);
+                if (isRapidMeasurement()) {{
+                    return val + Math.round(nextNoise());
+                }}
+                return val;
+            }},
+            configurable: true
+        }});
+    }}
+
+    // --- getBoundingClientRect ---
+    const origGetBCR = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function() {{
+        const rect = origGetBCR.call(this);
+        if (isRapidMeasurement()) {{
+            const n = nextNoise();
+            return new DOMRect(rect.x, rect.y, rect.width + n, rect.height + n);
+        }}
+        return rect;
+    }};
+}})();
+"#,
+        font_list = font_list,
+    )
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Combined V2 injection — all 16 evasions as one script
 // ─────────────────────────────────────────────────────────────────────────────
 
 /// Generate the combined V2 stealth script for a given profile.
 /// Should be injected AFTER V1 stealth scripts.
 pub fn stealth_v2_script(profile: &StealthProfile) -> String {
+    let is_ff = profile.is_firefox_profile;
     let mut script = String::with_capacity(16384);
     script.push_str("// ═══ Tallow Stealth V2 — Anti-Detection Engine ═══\n");
     script.push_str("(function() { 'use strict';\n");
 
-    // 1. navigator.connection
-    script.push_str(CONNECTION_EVASION);
-    // 2. Screen dimensions + outerWidth/Height
+    // 1. navigator.connection — Chrome-only API (Firefox does not expose it)
+    if !is_ff {
+        script.push_str(CONNECTION_EVASION);
+    }
+    // 2. Screen dimensions + outerWidth/Height (shared)
     script.push_str(&screen_dimensions_script(profile));
-    // 3. performance.memory
-    script.push_str(PERFORMANCE_MEMORY_EVASION);
-    // 4. performance.now() timing noise
+    // 3. performance.memory — Chrome-only API (Firefox never has it)
+    if !is_ff {
+        script.push_str(PERFORMANCE_MEMORY_EVASION);
+    }
+    // 4. performance.now() timing noise (shared)
     script.push_str(PERFORMANCE_TIMING_EVASION);
-    // 5. chrome.app + chrome.webstore
-    script.push_str(CHROME_EXTENDED_EVASION);
-    // 6. Permissions API full coverage
+    // 5. chrome.app + chrome.webstore — Chrome only (window.chrome absent in Firefox)
+    if !is_ff {
+        script.push_str(CHROME_EXTENDED_EVASION);
+    }
+    // 6. Permissions API full coverage (shared)
     script.push_str(PERMISSIONS_FULL_EVASION);
-    // 7. speechSynthesis voices
+    // 7. speechSynthesis voices (shared)
     script.push_str(SPEECH_SYNTHESIS_EVASION);
-    // 8. MediaDevices
+    // 8. MediaDevices (shared)
     script.push_str(MEDIA_DEVICES_EVASION);
-    // 9. WebRTC leak prevention
+    // 9. WebRTC leak prevention (shared — critical for Tor)
     script.push_str(WEBRTC_LEAK_PREVENTION);
-    // 10. Battery API spoof
+    // 10. Battery API spoof (shared)
     script.push_str(BATTERY_SPOOF_EVASION);
-    // 11. Iframe contentWindow
-    script.push_str(IFRAME_EVASION);
-    // 12. Client Hints (Sec-CH-UA)
-    script.push_str(&client_hints_script(profile));
-    // 13. Timezone consistency
+    // 11. Iframe contentWindow — Chrome only (injects window.chrome into iframes)
+    if !is_ff {
+        script.push_str(IFRAME_EVASION);
+    }
+    // 12. Client Hints (Sec-CH-UA) — Chrome only (Firefox does not support CH)
+    if !is_ff {
+        script.push_str(&client_hints_script(profile));
+    }
+    // 13. Timezone consistency (shared)
     script.push_str(&timezone_consistency_script(profile));
+    // 14. AudioContext fingerprint spoofing (shared)
+    script.push_str(&audio_context_evasion_script(profile));
+    // 15. WebGPU fingerprint spoofing (shared — guards on navigator.gpu existence)
+    script.push_str(&webgpu_evasion_script(profile));
+    // 16. Font enumeration fingerprint spoofing (shared)
+    script.push_str(&font_enumeration_evasion_script(profile));
 
     script.push_str("})();\n");
     script
@@ -484,6 +820,15 @@ mod tests {
         assert!(script.contains("getBattery"));
         assert!(script.contains("userAgentData"));
         assert!(script.contains("getTimezoneOffset"));
+        assert!(script.contains("OfflineAudioContext"));
+        assert!(script.contains("getFloatFrequencyData"));
+        assert!(script.contains("navigator.gpu"));
+        assert!(script.contains("requestAdapter"));
+        assert!(script.contains("requestAdapterInfo"));
+        assert!(script.contains("document.fonts"));
+        assert!(script.contains("ALLOWED_FONTS"));
+        assert!(script.contains("offsetWidth"));
+        assert!(script.contains("getBoundingClientRect"));
     }
 
     #[test]
@@ -526,9 +871,148 @@ mod tests {
     }
 
     #[test]
+    fn audio_context_evasion_has_all_overrides() {
+        let p = StealthProfile::chrome_windows();
+        let script = audio_context_evasion_script(&p);
+        // Uses canvas_noise_seed as the deterministic seed
+        assert!(script.contains(&p.canvas_noise_seed.to_string()));
+        // Overrides OfflineAudioContext.startRendering
+        assert!(script.contains("OfflineAudioContext.prototype.startRendering"));
+        // Overrides createOscillator with frequency jitter
+        assert!(script.contains("createOscillator"));
+        assert!(script.contains("osc.frequency"));
+        // Overrides AnalyserNode data methods
+        assert!(script.contains("getFloatFrequencyData"));
+        assert!(script.contains("getByteFrequencyData"));
+        // Uses deterministic PRNG
+        assert!(script.contains("__tallowMulberry32"));
+    }
+
+    #[test]
+    fn audio_context_seed_differs_per_profile() {
+        let p1 = StealthProfile::chrome_windows();
+        let mut p2 = StealthProfile::chrome_windows();
+        p2.canvas_noise_seed = 999_999;
+        let s1 = audio_context_evasion_script(&p1);
+        let s2 = audio_context_evasion_script(&p2);
+        assert_ne!(s1, s2);
+        assert!(s2.contains("999999"));
+    }
+
+    #[test]
+    fn webgpu_evasion_matches_webgl_renderer() {
+        // Windows/NVIDIA profile
+        let p = StealthProfile::chrome_windows();
+        let script = webgpu_evasion_script(&p);
+        assert!(script.contains("navigator.gpu"), "should guard on navigator.gpu existence");
+        assert!(script.contains("requestAdapter"));
+        assert!(script.contains("requestAdapterInfo"));
+        assert!(script.contains("nvidia"), "vendor should match NVIDIA WebGL renderer");
+        assert!(script.contains("ampere"), "architecture should match NVIDIA Ampere");
+        assert!(script.contains("NVIDIA GeForce RTX 3060"));
+        // Adapter info property spoof
+        assert!(script.contains("adapter, 'info'"));
+
+        // macOS/Apple profile
+        let p_mac = StealthProfile::chrome_macos();
+        let script_mac = webgpu_evasion_script(&p_mac);
+        assert!(script_mac.contains("apple"), "vendor should match Apple WebGL renderer");
+        assert!(script_mac.contains("common-3"), "architecture should match Apple GPU family");
+        assert!(script_mac.contains("Apple M2 GPU"));
+
+        // Linux/Intel profile
+        let p_linux = StealthProfile::chrome_linux();
+        let script_linux = webgpu_evasion_script(&p_linux);
+        assert!(script_linux.contains("intel"));
+        assert!(script_linux.contains("gen-12lp"));
+    }
+
+    #[test]
+    fn webgpu_evasion_skips_when_gpu_undefined() {
+        let p = StealthProfile::chrome_windows();
+        let script = webgpu_evasion_script(&p);
+        // Must bail early if navigator.gpu is undefined — never inject a half-spoofed API
+        assert!(script.contains("typeof navigator.gpu === 'undefined'"));
+        assert!(script.contains("return"));
+    }
+
+    #[test]
+    fn font_evasion_windows_fonts() {
+        let p = StealthProfile::chrome_windows();
+        let script = font_enumeration_evasion_script(&p);
+        assert!(script.contains("Segoe UI"), "Windows profile should have Segoe UI");
+        assert!(script.contains("Calibri"), "Windows profile should have Calibri");
+        assert!(script.contains("Consolas"), "Windows profile should have Consolas");
+        assert!(!script.contains("Helvetica Neue"), "Windows profile should NOT have macOS fonts");
+        assert!(!script.contains("DejaVu Sans"), "Windows profile should NOT have Linux fonts");
+    }
+
+    #[test]
+    fn font_evasion_macos_fonts() {
+        let p = StealthProfile::chrome_macos();
+        let script = font_enumeration_evasion_script(&p);
+        assert!(script.contains("Helvetica Neue"), "macOS profile should have Helvetica Neue");
+        assert!(script.contains("SF Pro Display"), "macOS profile should have SF Pro");
+        assert!(script.contains("Menlo"), "macOS profile should have Menlo");
+        assert!(!script.contains("Segoe UI"), "macOS profile should NOT have Windows fonts");
+    }
+
+    #[test]
+    fn font_evasion_linux_fonts() {
+        let p = StealthProfile::chrome_linux();
+        let script = font_enumeration_evasion_script(&p);
+        assert!(script.contains("DejaVu Sans"), "Linux profile should have DejaVu Sans");
+        assert!(script.contains("Liberation Sans"), "Linux profile should have Liberation Sans");
+        assert!(script.contains("Noto Sans"), "Linux profile should have Noto Sans");
+        assert!(!script.contains("Segoe UI"), "Linux profile should NOT have Windows fonts");
+    }
+
+    #[test]
+    fn font_evasion_has_measurement_noise() {
+        let p = StealthProfile::chrome_windows();
+        let script = font_enumeration_evasion_script(&p);
+        assert!(script.contains("document.fonts.check"), "should intercept fonts.check");
+        assert!(script.contains("ALLOWED_FONTS"), "should use allowlist");
+        assert!(script.contains("isRapidMeasurement"), "should detect rapid measurement pattern");
+        assert!(script.contains("offsetWidth"), "should add noise to offsetWidth");
+        assert!(script.contains("offsetHeight"), "should add noise to offsetHeight");
+        assert!(script.contains("getBoundingClientRect"), "should add noise to getBCR");
+        assert!(script.contains("DOMRect"), "should return noised DOMRect");
+    }
+
+    #[test]
+    fn font_evasion_ios_uses_mac_fonts() {
+        let p = StealthProfile::mobile_ios();
+        let script = font_enumeration_evasion_script(&p);
+        // iPhone platform should use macOS font list (Apple ecosystem)
+        assert!(script.contains("Helvetica Neue"), "iOS should use macOS font list");
+        assert!(script.contains("SF Pro Display"));
+    }
+
+    #[test]
     fn connection_has_4g() {
         assert!(CONNECTION_EVASION.contains("effectiveType"));
         assert!(CONNECTION_EVASION.contains("4g"));
         assert!(CONNECTION_EVASION.contains("downlink"));
+    }
+
+    #[test]
+    fn firefox_profile_skips_chrome_evasions() {
+        let p = crate::browser::tor_stealth::tor_browser_profile();
+        assert!(p.is_firefox_profile);
+        let script = stealth_v2_script(&p);
+        // Chrome-only evasions should be absent
+        assert!(!script.contains("chrome.app"), "Firefox profile must not inject chrome.app");
+        assert!(!script.contains("chrome.webstore"), "Firefox profile must not inject chrome.webstore");
+        assert!(!script.contains("navigator.connection"), "Firefox profile must not inject navigator.connection");
+        assert!(!script.contains("performance.memory"), "Firefox profile must not inject performance.memory");
+        assert!(!script.contains("userAgentData"), "Firefox profile must not inject Client Hints");
+        assert!(!script.contains("contentWindow.chrome"), "Firefox profile must not inject chrome into iframes");
+        // Shared evasions should still be present
+        assert!(script.contains("outerWidth"), "Firefox profile should have screen dimensions");
+        assert!(script.contains("RTCPeerConnection"), "Firefox profile should have WebRTC prevention");
+        assert!(script.contains("getBattery"), "Firefox profile should have battery spoof");
+        assert!(script.contains("getTimezoneOffset"), "Firefox profile should have timezone consistency");
+        assert!(script.contains("OfflineAudioContext"), "Firefox profile should have audio evasion");
     }
 }

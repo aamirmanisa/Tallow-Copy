@@ -1,0 +1,623 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1440, initial-scale=1.0">
+<title>HackTheCart — Houston Grocery Price Comparison</title>
+<style>
+  :root {
+    --bg: #f8fafc; --card: #fff; --ink: #0f172a; --ink2: #334155;
+    --ink3: #64748b; --ink4: #94a3b8; --line: #e2e8f0;
+    --accent: #0284c7; --accent2: #0369a1; --accent-bg: #e0f2fe;
+    --green: #16a34a; --green-bg: #dcfce7; --amber: #f59e0b;
+    --amber-bg: #fef3c7; --sale-bg: #fee2e2;
+    --shadow: 0 1px 3px rgba(15,23,42,0.06), 0 4px 12px rgba(15,23,42,0.04);
+    --shadow-lg: 0 4px 24px rgba(15,23,42,0.08);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, system-ui, sans-serif;
+    background: var(--bg); color: var(--ink); font-size: 14px;
+    line-height: 1.5; -webkit-font-smoothing: antialiased;
+  }
+
+  /* ========== NAV ========== */
+  .nav {
+    background: var(--card); border-bottom: 1px solid var(--line);
+    padding: 10px 48px; display: flex; align-items: center;
+    justify-content: space-between; position: sticky; top: 0; z-index: 40;
+  }
+  .nav-left { display: flex; align-items: center; gap: 32px; }
+  .logo { font-weight: 800; font-size: 20px; letter-spacing: -0.02em; }
+  .logo-accent { color: var(--accent); }
+  .nav-links { display: flex; gap: 20px; }
+  .nav-links a {
+    color: var(--ink2); text-decoration: none; font-weight: 500;
+    font-size: 14px; padding: 4px 0;
+    border-bottom: 2px solid transparent;
+  }
+  .nav-links a.active { color: var(--ink); border-bottom-color: var(--accent); }
+  .nav-links a:hover { color: var(--ink); }
+  .nav-right { display: flex; align-items: center; gap: 12px; }
+  .nav-locale {
+    display: flex; background: var(--bg); border: 1px solid var(--line);
+    border-radius: 6px; padding: 2px; font-size: 12px; font-weight: 600;
+  }
+  .nav-locale button {
+    padding: 3px 8px; border: none; background: transparent;
+    color: var(--ink3); cursor: pointer; border-radius: 5px;
+  }
+  .nav-locale .active { background: var(--card); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,0.06); }
+  .nav-btn {
+    padding: 7px 16px; border-radius: 8px; font-weight: 600;
+    font-size: 13px; cursor: pointer; border: none;
+  }
+  .nav-btn-ghost { background: transparent; color: var(--ink2); }
+  .nav-btn-primary { background: var(--ink); color: #fff; }
+
+  /* ========== HERO ========== */
+  .hero {
+    background: linear-gradient(135deg, #0f172a 0%, #1e3a5f 50%, #0f172a 100%);
+    padding: 80px 48px 60px; color: #fff; position: relative; overflow: hidden;
+  }
+  .hero::before {
+    content: ""; position: absolute; top: -200px; right: -100px;
+    width: 600px; height: 600px; border-radius: 50%;
+    background: radial-gradient(circle, rgba(2,132,199,0.15) 0%, transparent 70%);
+    pointer-events: none;
+  }
+  .hero-inner {
+    max-width: 1200px; margin: 0 auto; position: relative; z-index: 1;
+    display: grid; grid-template-columns: 1fr 420px; gap: 48px; align-items: center;
+  }
+  .hero-text h1 {
+    font-size: 48px; font-weight: 800; line-height: 1.1;
+    letter-spacing: -0.03em; margin-bottom: 16px;
+  }
+  .hero-text h1 .highlight { color: #38bdf8; }
+  .hero-sub {
+    font-size: 18px; color: #94a3b8; line-height: 1.6; margin-bottom: 28px;
+    max-width: 540px;
+  }
+  .hero-stats {
+    display: flex; gap: 32px; margin-bottom: 32px;
+  }
+  .hero-stat {
+    display: flex; flex-direction: column;
+  }
+  .hero-stat-value { font-size: 28px; font-weight: 800; color: #38bdf8; }
+  .hero-stat-label { font-size: 12px; color: #64748b; text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600; }
+
+  /* Search box in hero */
+  .hero-search {
+    background: rgba(255,255,255,0.08); backdrop-filter: blur(12px);
+    border: 1px solid rgba(255,255,255,0.15); border-radius: 16px;
+    padding: 28px; box-shadow: 0 8px 32px rgba(0,0,0,0.2);
+  }
+  .hero-search-label {
+    font-size: 11px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: 0.08em; color: #64748b; margin-bottom: 10px;
+  }
+  .hero-search-input {
+    width: 100%; padding: 14px 48px 14px 16px;
+    background: rgba(255,255,255,0.1); border: 1px solid rgba(255,255,255,0.2);
+    border-radius: 10px; font-size: 15px; color: #fff; outline: none;
+    margin-bottom: 12px;
+  }
+  .hero-search-input::placeholder { color: #64748b; }
+  .hero-search-or {
+    text-align: center; font-size: 12px; color: #475569; margin: 8px 0;
+  }
+  .hero-recipe-input {
+    width: 100%; padding: 12px 16px;
+    background: rgba(56,189,248,0.08); border: 1px dashed rgba(56,189,248,0.3);
+    border-radius: 10px; font-size: 13px; color: #94a3b8; outline: none;
+    font-family: monospace;
+  }
+  .hero-recipe-input::placeholder { color: #475569; }
+  .hero-search-chips {
+    display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px;
+  }
+  .hero-chip {
+    padding: 4px 10px; background: rgba(255,255,255,0.06);
+    border: 1px solid rgba(255,255,255,0.12); border-radius: 9999px;
+    font-size: 11px; color: #94a3b8; cursor: pointer;
+  }
+  .hero-chip:hover { background: rgba(56,189,248,0.12); color: #38bdf8; border-color: rgba(56,189,248,0.3); }
+
+  /* ========== TRUST BAR ========== */
+  .trust-bar {
+    background: var(--card); border-bottom: 1px solid var(--line);
+    padding: 12px 48px; display: flex; justify-content: center;
+    align-items: center; gap: 32px; font-size: 12px; color: var(--ink3);
+  }
+  .trust-item {
+    display: flex; align-items: center; gap: 6px; font-weight: 500;
+  }
+  .trust-dot {
+    width: 6px; height: 6px; border-radius: 50%; background: var(--green);
+  }
+  .trust-link { color: var(--accent); text-decoration: underline; }
+
+  /* ========== SECTIONS ========== */
+  .section {
+    max-width: 1200px; margin: 0 auto; padding: 40px 48px;
+  }
+  .section-header {
+    display: flex; justify-content: space-between; align-items: baseline;
+    margin-bottom: 20px;
+  }
+  .section-title {
+    font-size: 20px; font-weight: 700; color: var(--ink);
+  }
+  .section-subtitle {
+    font-size: 13px; color: var(--ink3);
+  }
+  .section-link {
+    font-size: 13px; color: var(--accent); font-weight: 600;
+    text-decoration: none;
+  }
+
+  /* ========== TRENDING RAIL ========== */
+  .trending-grid {
+    display: grid; grid-template-columns: repeat(6, 1fr); gap: 14px;
+  }
+  .trending-card {
+    background: var(--card); border: 1px solid var(--line);
+    border-radius: 12px; padding: 14px; box-shadow: var(--shadow);
+    transition: border-color 0.15s, box-shadow 0.15s; cursor: pointer;
+  }
+  .trending-card:hover { border-color: var(--accent); box-shadow: var(--shadow-lg); }
+  .trending-thumb {
+    width: 100%; aspect-ratio: 1; border-radius: 8px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 42px; margin-bottom: 10px;
+  }
+  .trending-name { font-size: 13px; font-weight: 600; color: var(--ink); margin-bottom: 2px; line-height: 1.2; }
+  .trending-price { font-size: 18px; font-weight: 800; color: var(--ink); }
+  .trending-meta {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-top: 6px; font-size: 11px;
+  }
+  .trending-store { color: var(--ink3); }
+  .trending-delta { font-weight: 700; }
+  .trending-delta.down { color: var(--green); }
+  .trending-delta.up { color: #dc2626; }
+  .trending-badges { display: flex; gap: 4px; margin-top: 6px; }
+  .tb {
+    padding: 2px 6px; font-size: 9px; font-weight: 700;
+    border-radius: 9999px; text-transform: uppercase; letter-spacing: 0.03em;
+  }
+  .tb-snap { background: var(--green-bg); color: #166534; }
+  .tb-sale { background: var(--sale-bg); color: #991b1b; }
+  .tb-glp1 { background: #e0e7ff; color: #4338ca; }
+  .tb-notx { background: var(--amber-bg); color: #92400e; }
+
+  /* ========== HOW IT WORKS ========== */
+  .how-grid {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px;
+  }
+  .how-card {
+    background: var(--card); border: 1px solid var(--line);
+    border-radius: 12px; padding: 24px; text-align: center;
+    box-shadow: var(--shadow);
+  }
+  .how-icon {
+    width: 56px; height: 56px; border-radius: 12px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 28px; margin: 0 auto 14px;
+  }
+  .how-card h3 { font-size: 15px; font-weight: 700; margin-bottom: 6px; }
+  .how-card p { font-size: 12px; color: var(--ink3); line-height: 1.5; }
+
+  /* ========== RECIPE CTA ========== */
+  .recipe-cta {
+    background: linear-gradient(135deg, #0f172a, #1e3a5f);
+    border-radius: 16px; padding: 40px 48px; margin: 40px auto;
+    max-width: 1200px; display: grid;
+    grid-template-columns: 1fr 1fr; gap: 40px; align-items: center;
+    color: #fff;
+  }
+  .recipe-cta h2 { font-size: 28px; font-weight: 800; margin-bottom: 8px; }
+  .recipe-cta p { color: #94a3b8; font-size: 15px; line-height: 1.5; margin-bottom: 20px; }
+  .recipe-example {
+    background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 12px; padding: 20px;
+  }
+  .recipe-url-bar {
+    padding: 10px 14px; background: rgba(0,0,0,0.3);
+    border-radius: 8px; font-family: monospace; font-size: 12px;
+    color: #64748b; margin-bottom: 14px; overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap;
+  }
+  .recipe-url-bar .domain { color: #94a3b8; }
+  .recipe-arrow { text-align: center; color: #38bdf8; font-size: 18px; margin: 8px 0; }
+  .recipe-result-row {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,0.06);
+    font-size: 13px;
+  }
+  .recipe-result-row:last-child { border-bottom: none; }
+  .recipe-store { font-weight: 600; }
+  .recipe-total { font-weight: 800; font-size: 16px; }
+  .recipe-cheapest { color: #4ade80; }
+  .recipe-btn {
+    display: inline-block; padding: 12px 28px; background: #38bdf8;
+    color: #0f172a; font-weight: 700; font-size: 14px; border-radius: 10px;
+    text-decoration: none; border: none; cursor: pointer;
+  }
+
+  /* ========== STORES ========== */
+  .stores-grid {
+    display: flex; gap: 16px; flex-wrap: wrap; justify-content: center;
+  }
+  .store-logo {
+    width: 100px; height: 60px; background: var(--card);
+    border: 1px solid var(--line); border-radius: 8px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 12px; font-weight: 700; color: var(--ink2);
+    box-shadow: var(--shadow);
+  }
+
+  /* ========== SAVINGS CALCULATOR CTA ========== */
+  .calc-cta {
+    background: var(--green-bg); border: 2px solid #86efac;
+    border-radius: 16px; padding: 32px 40px;
+    display: flex; justify-content: space-between; align-items: center;
+    margin: 20px 0;
+  }
+  .calc-cta h3 { font-size: 20px; font-weight: 800; color: #166534; }
+  .calc-cta p { font-size: 14px; color: #15803d; margin-top: 4px; }
+  .calc-btn {
+    padding: 12px 24px; background: var(--green); color: #fff;
+    font-weight: 700; font-size: 14px; border-radius: 10px;
+    border: none; cursor: pointer;
+  }
+
+  /* ========== HONESTY FOOTER ========== */
+  .honesty-section {
+    background: #f0f9ff; border-top: 1px solid #bae6fd;
+    padding: 24px 48px; text-align: center;
+  }
+  .honesty-section strong { color: #0c4a6e; }
+  .honesty-section { font-size: 13px; color: #0c4a6e; }
+  .honesty-section a { color: var(--accent2); text-decoration: underline; }
+  .honesty-snap { display: block; font-size: 11px; color: #64748b; margin-top: 6px; }
+
+  /* ========== FOOTER ========== */
+  .footer {
+    background: var(--ink); color: #94a3b8; padding: 40px 48px;
+    font-size: 12px;
+  }
+  .footer-inner {
+    max-width: 1200px; margin: 0 auto;
+    display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 40px;
+  }
+  .footer h4 { color: #e2e8f0; font-size: 13px; font-weight: 700; margin-bottom: 12px; }
+  .footer a { color: #94a3b8; text-decoration: none; display: block; padding: 3px 0; }
+  .footer a:hover { color: #e2e8f0; }
+  .footer-brand { font-size: 18px; font-weight: 800; color: #e2e8f0; margin-bottom: 8px; }
+  .footer-brand .fa { color: #38bdf8; }
+  .footer-tagline { color: #64748b; font-size: 13px; line-height: 1.5; max-width: 280px; }
+  .footer-bottom {
+    max-width: 1200px; margin: 24px auto 0; padding-top: 16px;
+    border-top: 1px solid #1e293b;
+    display: flex; justify-content: space-between; font-size: 11px; color: #475569;
+  }
+</style>
+</head>
+<body>
+
+<!-- ========== NAV ========== -->
+<nav class="nav">
+  <div class="nav-left">
+    <div class="logo">hack<span class="logo-accent">the</span>cart</div>
+    <div class="nav-links">
+      <a href="/" class="active">Home</a>
+      <a href="/search">Search</a>
+      <a href="/recipe">Recipes</a>
+      <a href="/calculator">Calculator</a>
+      <a href="/about">About</a>
+    </div>
+  </div>
+  <div class="nav-right">
+    <div class="nav-locale">
+      <button class="active">EN</button>
+      <button>ES</button>
+    </div>
+    <button class="nav-btn nav-btn-ghost">Sign in</button>
+    <button class="nav-btn nav-btn-primary">Get started</button>
+  </div>
+</nav>
+
+<!-- ========== HERO ========== -->
+<section class="hero">
+  <div class="hero-inner">
+    <div class="hero-text">
+      <h1>Stop overpaying<br/>for <span class="highlight">Houston</span><br/>groceries.</h1>
+      <p class="hero-sub">
+        Compare real shelf prices across 12 Houston stores. No markups, no personalized pricing,
+        no games. Just the cheapest groceries near you — every search is auditable.
+      </p>
+      <div class="hero-stats">
+        <div class="hero-stat">
+          <span class="hero-stat-value">12</span>
+          <span class="hero-stat-label">Houston stores</span>
+        </div>
+        <div class="hero-stat">
+          <span class="hero-stat-value">80K+</span>
+          <span class="hero-stat-label">Products tracked</span>
+        </div>
+        <div class="hero-stat">
+          <span class="hero-stat-value">$0</span>
+          <span class="hero-stat-label">Always free</span>
+        </div>
+        <div class="hero-stat">
+          <span class="hero-stat-value">14ms</span>
+          <span class="hero-stat-label">Search speed</span>
+        </div>
+      </div>
+    </div>
+    <div class="hero-search">
+      <div class="hero-search-label">Search 12 Houston stores at once</div>
+      <input class="hero-search-input" placeholder="eggs, chicken breast, masa harina..." />
+      <div class="hero-search-or">or paste a recipe URL</div>
+      <input class="hero-recipe-input" placeholder="tiktok.com/chefjulia/spaghetti-bolognese-2026" />
+      <div class="hero-search-chips">
+        <span class="hero-chip">cheapest eggs</span>
+        <span class="hero-chip">high protein yogurt</span>
+        <span class="hero-chip">GLP-1 friendly</span>
+        <span class="hero-chip">halal chicken</span>
+        <span class="hero-chip">huevos</span>
+        <span class="hero-chip">organic milk</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ========== TRUST BAR ========== -->
+<div class="trust-bar">
+  <div class="trust-item">
+    <span class="trust-dot"></span>
+    We never personalize prices
+  </div>
+  <div class="trust-item">
+    <span class="trust-dot"></span>
+    Every price is the real shelf price
+  </div>
+  <div class="trust-item">
+    <span class="trust-dot"></span>
+    <a class="trust-link" href="/honesty-audit.json">Public audit log — verify anytime</a>
+  </div>
+  <div class="trust-item">
+    <span class="trust-dot"></span>
+    Updated hourly (top 500 items)
+  </div>
+</div>
+
+<!-- ========== TRENDING IN HOUSTON ========== -->
+<section class="section">
+  <div class="section-header">
+    <div>
+      <div class="section-title">Trending in Houston this week</div>
+      <div class="section-subtitle">Biggest price moves across 12 stores — updated hourly</div>
+    </div>
+    <a class="section-link" href="/search?sort=trending">View all trends →</a>
+  </div>
+  <div class="trending-grid">
+    <div class="trending-card">
+      <div class="trending-thumb" style="background:linear-gradient(135deg,#fef9c3,#fde68a);">🥚</div>
+      <div class="trending-name">Large White Eggs, 12ct</div>
+      <div class="trending-price">$2.49</div>
+      <div class="trending-meta">
+        <span class="trending-store">Aldi · 1.2mi</span>
+        <span class="trending-delta down">↓ 16.7%</span>
+      </div>
+      <div class="trending-badges"><span class="tb tb-snap">SNAP</span> <span class="tb tb-glp1">GLP-1</span></div>
+    </div>
+    <div class="trending-card">
+      <div class="trending-thumb" style="background:linear-gradient(135deg,#fed7aa,#fdba74);">🍗</div>
+      <div class="trending-name">Chicken Breast, boneless, 1lb</div>
+      <div class="trending-price">$2.99</div>
+      <div class="trending-meta">
+        <span class="trending-store">HEB · 0.8mi</span>
+        <span class="trending-delta down">↓ 22.3%</span>
+      </div>
+      <div class="trending-badges"><span class="tb tb-snap">SNAP</span> <span class="tb tb-sale">SALE</span></div>
+    </div>
+    <div class="trending-card">
+      <div class="trending-thumb" style="background:linear-gradient(135deg,#bbf7d0,#86efac);">🥑</div>
+      <div class="trending-name">Avocados, Hass, each</div>
+      <div class="trending-price">$0.69</div>
+      <div class="trending-meta">
+        <span class="trending-store">Kroger · 2.8mi</span>
+        <span class="trending-delta down">↓ 31%</span>
+      </div>
+      <div class="trending-badges"><span class="tb tb-snap">SNAP</span></div>
+    </div>
+    <div class="trending-card">
+      <div class="trending-thumb" style="background:linear-gradient(135deg,#fecaca,#fca5a5);">🥤</div>
+      <div class="trending-name">Coca-Cola, 12-pack cans</div>
+      <div class="trending-price">$5.49</div>
+      <div class="trending-meta">
+        <span class="trending-store">Walmart · 3.1mi</span>
+        <span class="trending-delta up">↑ 8.2%</span>
+      </div>
+      <div class="trending-badges"><span class="tb tb-notx">Not EBT in TX</span></div>
+    </div>
+    <div class="trending-card">
+      <div class="trending-thumb" style="background:linear-gradient(135deg,#e9d5ff,#d8b4fe);">🧀</div>
+      <div class="trending-name">Cottage Cheese, 16oz</div>
+      <div class="trending-price">$3.29</div>
+      <div class="trending-meta">
+        <span class="trending-store">Target · 1.5mi</span>
+        <span class="trending-delta down">↓ 12%</span>
+      </div>
+      <div class="trending-badges"><span class="tb tb-snap">SNAP</span> <span class="tb tb-glp1">GLP-1</span></div>
+    </div>
+    <div class="trending-card">
+      <div class="trending-thumb" style="background:linear-gradient(135deg,#fef3c7,#fde68a);">🫓</div>
+      <div class="trending-name">Tortillas, flour, 20ct</div>
+      <div class="trending-price">$2.79</div>
+      <div class="trending-meta">
+        <span class="trending-store">Fiesta · 2.1mi</span>
+        <span class="trending-delta down">↓ 9%</span>
+      </div>
+      <div class="trending-badges"><span class="tb tb-snap">SNAP</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ========== HOW IT WORKS ========== -->
+<section class="section" style="background:#fff;padding-top:48px;padding-bottom:48px;">
+  <div style="max-width:1200px;margin:0 auto;">
+    <div class="section-header" style="justify-content:center;text-align:center;flex-direction:column;align-items:center;">
+      <div class="section-title">How HackTheCart works</div>
+      <div class="section-subtitle" style="margin-top:4px;">Four steps from search to savings. No signup required.</div>
+    </div>
+    <div class="how-grid" style="margin-top:24px;">
+      <div class="how-card">
+        <div class="how-icon" style="background:#e0f2fe;">🔍</div>
+        <h3>Search anything</h3>
+        <p>Type "eggs" or "huevos" — we search all 12 Houston stores simultaneously in under 40ms.</p>
+      </div>
+      <div class="how-card">
+        <div class="how-icon" style="background:#dcfce7;">📊</div>
+        <h3>Compare real prices</h3>
+        <p>See the cheapest store, price per unit, price per gram of protein, and which stores have it on sale.</p>
+      </div>
+      <div class="how-card">
+        <div class="how-icon" style="background:#fef3c7;">🍝</div>
+        <h3>Paste a recipe</h3>
+        <p>Drop a TikTok or blog recipe URL — we extract ingredients and find the cheapest basket across stores.</p>
+      </div>
+      <div class="how-card">
+        <div class="how-icon" style="background:#e0e7ff;">💰</div>
+        <h3>Save every week</h3>
+        <p>The average Houston family overpays $47/month. We show you where to save — no coupons needed.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ========== RECIPE CTA ========== -->
+<div style="padding: 0 48px;">
+  <section class="recipe-cta">
+    <div>
+      <h2>The killer feature: recipe → cheapest basket</h2>
+      <p>
+        Paste any recipe URL from TikTok, Instagram, YouTube, or a food blog.
+        We extract the ingredients, resolve them to real products at 12 Houston stores,
+        and compute the cheapest full basket — including a split-basket option if two stops saves you money.
+      </p>
+      <a class="recipe-btn" href="/recipe">Try it now →</a>
+    </div>
+    <div class="recipe-example">
+      <div class="recipe-url-bar">
+        <span class="domain">tiktok.com</span>/chefjuliacooks/spaghetti-bolognese-recipe-2026
+      </div>
+      <div class="recipe-arrow">↓ 9 ingredients extracted in 1.3s ↓</div>
+      <div class="recipe-result-row">
+        <span class="recipe-store recipe-cheapest">Aldi</span>
+        <span class="recipe-total recipe-cheapest">$14.27</span>
+      </div>
+      <div class="recipe-result-row">
+        <span class="recipe-store">H-E-B</span>
+        <span class="recipe-total">$17.85</span>
+      </div>
+      <div class="recipe-result-row">
+        <span class="recipe-store">Walmart</span>
+        <span class="recipe-total">$18.42</span>
+      </div>
+      <div class="recipe-result-row">
+        <span class="recipe-store">Kroger</span>
+        <span class="recipe-total">$19.14</span>
+      </div>
+      <div style="margin-top:12px;padding:10px;background:rgba(56,189,248,0.1);border-radius:8px;font-size:12px;color:#7dd3fc;">
+        Split-basket: Aldi + H-E-B = <strong>$17.41</strong> (saves $0.44)
+      </div>
+    </div>
+  </section>
+</div>
+
+<!-- ========== SAVINGS CALCULATOR CTA ========== -->
+<section class="section">
+  <div class="calc-cta">
+    <div>
+      <h3>How much are you overpaying?</h3>
+      <p>Enter your weekly grocery list and we'll show you exactly how much you could save by switching stores.</p>
+    </div>
+    <button class="calc-btn">Calculate my savings →</button>
+  </div>
+</section>
+
+<!-- ========== STORES WE TRACK ========== -->
+<section class="section" style="padding-top:20px;">
+  <div class="section-header" style="justify-content:center;text-align:center;flex-direction:column;align-items:center;">
+    <div class="section-title">12 Houston stores, one search</div>
+    <div class="section-subtitle" style="margin-top:4px;">Real shelf prices updated hourly. No delivery markups.</div>
+  </div>
+  <div class="stores-grid" style="margin-top:20px;">
+    <div class="store-logo">H-E-B</div>
+    <div class="store-logo">Kroger</div>
+    <div class="store-logo">Walmart</div>
+    <div class="store-logo">Target</div>
+    <div class="store-logo">Aldi</div>
+    <div class="store-logo">Sam's Club</div>
+    <div class="store-logo">Costco</div>
+    <div class="store-logo">Whole Foods</div>
+    <div class="store-logo">Sprouts</div>
+    <div class="store-logo">Trader Joe's</div>
+    <div class="store-logo">Fiesta Mart</div>
+    <div class="store-logo">H Mart</div>
+  </div>
+</section>
+
+<!-- ========== HONESTY FOOTER ========== -->
+<div class="honesty-section">
+  <strong>We never personalize prices.</strong> Every user sees the exact same results.
+  Every scrape is annotated with <code style="background:#e0f2fe;padding:1px 5px;border-radius:4px;font-size:11px;">@legal</code> at compile time.
+  <a href="/honesty-audit.json">Verify the public audit log →</a>
+  <span class="honesty-snap">SNAP/EBT: As of April 1, 2026, Texas restricts EBT purchases of candy and sweetened drinks (SB 379). Eligibility shown for informational purposes — verify at checkout.</span>
+</div>
+
+<!-- ========== FOOTER ========== -->
+<footer class="footer">
+  <div class="footer-inner">
+    <div>
+      <div class="footer-brand">hack<span class="fa">the</span>cart</div>
+      <p class="footer-tagline">
+        The honest grocery price comparison for Houston. Real shelf prices.
+        No markups. No personalized pricing. Public audit log.
+      </p>
+    </div>
+    <div>
+      <h4>Product</h4>
+      <a href="/search">Search</a>
+      <a href="/recipe">Recipe → Basket</a>
+      <a href="/calculator">Savings Calculator</a>
+      <a href="/download">Install PWA</a>
+    </div>
+    <div>
+      <h4>Company</h4>
+      <a href="/about">About</a>
+      <a href="/press">Press Kit</a>
+      <a href="/blog">Blog</a>
+      <a href="https://github.com/hackthecart">GitHub</a>
+    </div>
+    <div>
+      <h4>Legal</h4>
+      <a href="/privacy">Privacy Policy</a>
+      <a href="/terms">Terms of Service</a>
+      <a href="/honesty-audit.json">Honesty Audit</a>
+      <a href="/data/dump">Open Data (ODbL)</a>
+    </div>
+  </div>
+  <div class="footer-bottom">
+    <span>2026 HackTheCart. Houston, TX. Built with Tallow.</span>
+    <span>Prices shown are pre-tax. Updated hourly for top 500 items, daily for 25K, weekly for full catalog.</span>
+  </div>
+</footer>
+
+</body>
+</html>

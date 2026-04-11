@@ -1,0 +1,794 @@
+- generic [ref=e1]:
+  - navigation [ref=e2]:
+    - generic [ref=e3]:
+      - generic [ref=e4]:
+        - link "Porkbun Logo porkbun" [ref=e5] [cursor=pointer]:
+          - /url: /account/domains
+          - img "Porkbun Logo" [ref=e6]
+          - text: porkbun
+        - text: 
+      - generic [ref=e7]:
+        - list [ref=e8]:
+          - listitem [ref=e9]:
+            - button "products" [ref=e10] [cursor=pointer]:
+              - text: products
+              - generic [ref=e11]: 
+          - listitem [ref=e12]:
+            - link "transfer" [ref=e13] [cursor=pointer]:
+              - /url: /account/transfers
+          - listitem [ref=e14]:
+            - link "SALE!" [ref=e15] [cursor=pointer]:
+              - /url: /event/holidaysales
+          - listitem [ref=e16]:
+            - button "About" [ref=e17] [cursor=pointer]:
+              - text: About
+              - generic [ref=e18]: 
+          - listitem [ref=e19]:
+            - button "Resources" [ref=e20] [cursor=pointer]:
+              - text: Resources
+              - generic [ref=e21]: 
+        - link "$0.00 (0)" [ref=e23] [cursor=pointer]:
+          - /url: /checkout/cart
+          - img [ref=e24]: 
+          - text: $0.00 (0)
+        - list [ref=e26]:
+          - listitem [ref=e27]:
+            - button "ACCOUNT " [ref=e28] [cursor=pointer]:
+              - text: ACCOUNT
+              - img [ref=e29]: 
+              - generic [ref=e31]: 
+  - generic [ref=e32]:
+    - text: 
+    - dialog "DNS Records" [ref=e33]:
+      - generic [ref=e34]:
+        - generic [ref=e35]:
+          - generic [ref=e708]: hackthecart.com
+          - generic [ref=e36]: DNS Powered by Cloudflare
+        - generic [ref=e37]:
+          - link "Switch to classic view" [active] [ref=e38] [cursor=pointer]:
+            - /url: "#"
+          - button "Close drawer" [ref=e39] [cursor=pointer]: ×
+      - generic [ref=e40]:
+        - generic [ref=e41]: Filter records
+        - textbox "Filter records" [ref=e42]:
+          - /placeholder: Filter records…
+        - button "+ Add record" [ref=e43] [cursor=pointer]
+      - table [ref=e940]:
+        - rowgroup [ref=e941]:
+          - row "Type Host Answer / Value TTL Actions" [ref=e942]:
+            - columnheader "Type" [ref=e943]
+            - columnheader "Host" [ref=e944]
+            - columnheader "Answer / Value" [ref=e945]
+            - columnheader "TTL" [ref=e946]
+            - columnheader "Actions" [ref=e947]:
+              - generic [ref=e948]: Actions
+        - rowgroup [ref=e949]:
+          - row "A hackthecart.com 204.168.219.219 600 Edit record Delete record" [ref=e950]:
+            - cell "A" [ref=e951]:
+              - generic [ref=e952]: A
+            - cell "hackthecart.com" [ref=e953]
+            - cell "204.168.219.219" [ref=e954]
+            - cell "600" [ref=e955]
+            - cell "Edit record Delete record" [ref=e956]:
+              - button "Edit record" [ref=e957] [cursor=pointer]:
+                - generic [ref=e958]: ✏
+              - button "Delete record" [ref=e959] [cursor=pointer]:
+                - generic [ref=e960]: 
+          - 'row "MX hackthecart.com fwd1.porkbun.com prio: 10 600 Edit record Delete record" [ref=e961]':
+            - cell "MX" [ref=e962]:
+              - generic [ref=e963]: MX
+            - cell "hackthecart.com" [ref=e964]
+            - 'cell "fwd1.porkbun.com prio: 10" [ref=e965]':
+              - text: fwd1.porkbun.com
+              - text: "prio: 10"
+            - cell "600" [ref=e966]
+            - cell "Edit record Delete record" [ref=e967]:
+              - button "Edit record" [ref=e968] [cursor=pointer]:
+                - generic [ref=e969]: ✏
+              - button "Delete record" [ref=e970] [cursor=pointer]:
+                - generic [ref=e971]: 
+          - 'row "MX hackthecart.com fwd2.porkbun.com prio: 20 600 Edit record Delete record" [ref=e972]':
+            - cell "MX" [ref=e973]:
+              - generic [ref=e974]: MX
+            - cell "hackthecart.com" [ref=e975]
+            - 'cell "fwd2.porkbun.com prio: 20" [ref=e976]':
+              - text: fwd2.porkbun.com
+              - text: "prio: 20"
+            - cell "600" [ref=e977]
+            - cell "Edit record Delete record" [ref=e978]:
+              - button "Edit record" [ref=e979] [cursor=pointer]:
+                - generic [ref=e980]: ✏
+              - button "Delete record" [ref=e981] [cursor=pointer]:
+                - generic [ref=e982]: 
+          - row "TXT hackthecart.com v=spf1 include:_spf.porkbun.com ~all 600 Edit record Delete record" [ref=e983]:
+            - cell "TXT" [ref=e984]:
+              - generic [ref=e985]: TXT
+            - cell "hackthecart.com" [ref=e986]
+            - cell "v=spf1 include:_spf.porkbun.com ~all" [ref=e987]
+            - cell "600" [ref=e988]
+            - cell "Edit record Delete record" [ref=e989]:
+              - button "Edit record" [ref=e990] [cursor=pointer]:
+                - generic [ref=e991]: ✏
+              - button "Delete record" [ref=e992] [cursor=pointer]:
+                - generic [ref=e993]: 
+          - row "TXT _acme-challenge.hackthecart.com kV9brXwgZKWTRYliXeKNzntSq1dO7_vmQyG9ZGPDBP8 600 Edit record Delete record" [ref=e994]:
+            - cell "TXT" [ref=e995]:
+              - generic [ref=e996]: TXT
+            - cell "_acme-challenge.hackthecart.com" [ref=e997]
+            - cell "kV9brXwgZKWTRYliXeKNzntSq1dO7_vmQyG9ZGPDBP8" [ref=e998]
+            - cell "600" [ref=e999]
+            - cell "Edit record Delete record" [ref=e1000]:
+              - button "Edit record" [ref=e1001] [cursor=pointer]:
+                - generic [ref=e1002]: ✏
+              - button "Delete record" [ref=e1003] [cursor=pointer]:
+                - generic [ref=e1004]: 
+          - row "TXT _acme-challenge.hackthecart.com Ze27mTski7odjz6cjOmJ1kUFkVVUDLt_Kt6FnMqFKWw 600 Edit record Delete record" [ref=e1005]:
+            - cell "TXT" [ref=e1006]:
+              - generic [ref=e1007]: TXT
+            - cell "_acme-challenge.hackthecart.com" [ref=e1008]
+            - cell "Ze27mTski7odjz6cjOmJ1kUFkVVUDLt_Kt6FnMqFKWw" [ref=e1009]
+            - cell "600" [ref=e1010]
+            - cell "Edit record Delete record" [ref=e1011]:
+              - button "Edit record" [ref=e1012] [cursor=pointer]:
+                - generic [ref=e1013]: ✏
+              - button "Delete record" [ref=e1014] [cursor=pointer]:
+                - generic [ref=e1015]: 
+      - generic [ref=e45]:
+        - generic [ref=e797]: 6 records
+        - link "Delete all records" [ref=e46] [cursor=pointer]:
+          - /url: "#"
+    - dialog "Add Record" [ref=e47]:
+      - generic [ref=e49]:
+        - button "← Back" [ref=e50] [cursor=pointer]
+        - generic [ref=e51]: Add Record
+      - generic [ref=e52]:
+        - button "Manual" [ref=e53] [cursor=pointer]
+        - button "Quick Setup" [ref=e54] [cursor=pointer]
+      - generic [ref=e56]:
+        - generic [ref=e57]:
+          - generic [ref=e58]: Type
+          - combobox "Type" [ref=e59]:
+            - option "A – Address record" [selected]
+            - option "AAAA – IPv6 address record"
+            - option "ALIAS – CNAME flattening record"
+            - option "CAA – Certification Authority Authorization"
+            - option "CNAME – Canonical name record"
+            - option "HTTPS – HTTPS Service Record"
+            - option "MX – Mail exchange record"
+            - option "NS – Name server record"
+            - option "SRV – Service record"
+            - option "SSHFP – Secure Shell fingerprint record"
+            - option "SVCB – Service Binding Record"
+            - option "TLSA – TLS Authentication Record"
+            - option "TXT – Text record"
+        - generic [ref=e60]:
+          - generic [ref=e61]: Host
+          - paragraph [ref=e62]: Leave blank for root domain. Use * for wildcard.
+          - generic [ref=e63]:
+            - textbox "Host" [ref=e64]:
+              - /placeholder: ""
+            - generic [ref=e65]: .hackthecart.com
+        - generic [ref=e66]:
+          - generic [ref=e67]: IPv4 Address
+          - textbox "IPv4 Address" [ref=e939]:
+            - /placeholder: ""
+        - generic [ref=e71]:
+          - generic [ref=e72]: TTL
+          - spinbutton "TTL" [ref=e73]: "600"
+        - generic [ref=e74]:
+          - generic [ref=e75]: Notes (private, optional — does not affect DNS)
+          - textbox "Notes (private, optional — does not affect DNS)" [ref=e76]:
+            - /placeholder: For your reference only
+        - generic [ref=e78]:
+          - button "Add" [ref=e79] [cursor=pointer]
+          - button "Cancel" [ref=e80] [cursor=pointer]
+    - text:  
+    - dialog "Edit Authoritative Nameservers" [ref=e81]:
+      - generic [ref=e82]:
+        - generic [ref=e83]:
+          - heading "Edit Authoritative Nameservers" [level=4] [ref=e84]
+          - generic [ref=e85]:
+            - text: ·
+            - link "Switch to classic view" [ref=e86] [cursor=pointer]:
+              - /url: "#"
+        - button "Close" [ref=e87] [cursor=pointer]: ×
+      - generic [ref=e88]:
+        - generic [ref=e89]:
+          - paragraph [ref=e90]: Enter the nameservers you would like to use for your domain in the text area below. Put one nameserver per line, please.
+          - paragraph [ref=e91]:
+            - strong [ref=e92]: "Please note:"
+            - text: Although we update your nameservers immediately, this change can take up to 48 hours to propagate due to DNS caching.
+          - paragraph [ref=e93]:
+            - link "More Information" [ref=e94] [cursor=pointer]:
+              - /url: https://kb.porkbun.com/article/35-how-long-will-it-take-to-switch-nameservers
+        - generic [ref=e95]:
+          - generic [ref=e96]: Nameservers (one per line)
+          - textbox "Nameservers (one per line)" [ref=e97]
+      - generic [ref=e99]:
+        - button "Cancel" [ref=e100] [cursor=pointer]
+        - button "Save Nameservers" [ref=e101] [cursor=pointer]
+    - text:    
+    - generic [ref=e104]:
+      - heading "Domain Management" [level=1] [ref=e105]
+      - generic [ref=e107]:
+        - text: "Logged in as:"
+        - strong [ref=e108]: tallowteam
+    - generic [ref=e111]:
+      - generic [ref=e112]: Register a New Domain
+      - generic [ref=e113]:
+        - generic [ref=e116]:
+          - textbox "Domain Search" [ref=e117]:
+            - /placeholder: Find your domain...
+          - generic [ref=e118]:
+            - button "open bulk search" [ref=e119] [cursor=pointer]:
+              - generic [ref=e120]: bulk search
+              - generic [ref=e121]: 
+            - button "submit search" [ref=e122] [cursor=pointer]:
+              - img [ref=e123]: 
+        - text:  
+      - generic [ref=e125]:
+        - link "AI Search" [ref=e126] [cursor=pointer]:
+          - /url: /checkout/ai
+        - text: "|"
+        - link "Auction Search" [ref=e127] [cursor=pointer]:
+          - /url: /auctions
+        - text: "|"
+        - link "Marketplace Search" [ref=e128] [cursor=pointer]:
+          - /url: /marketplace
+    - generic [ref=e129]:
+      - generic [ref=e131]:
+        - generic [ref=e132]:
+          - generic [ref=e133]:
+            - generic:
+              - img: 
+            - textbox "Search your domains" [ref=e134]:
+              - /placeholder: Search domains…
+          - generic [ref=e135]:
+            - button "Filter domains by label" [ref=e137] [cursor=pointer]:
+              - img [ref=e138]: 
+            - button "Add external domain" [ref=e140] [cursor=pointer]:
+              - img [ref=e141]: +
+            - button "Domain management settings" [ref=e143] [cursor=pointer]:
+              - img [ref=e144]: 
+            - link "Get AI domain suggestions based on your inventory (opens in new tab)" [ref=e146] [cursor=pointer]:
+              - /url: /checkout/ai?useAccountDomains=on
+              - img [ref=e147]: 
+          - button "Bulk Actions" [ref=e151] [cursor=pointer]:
+            - text: Bulk Actions
+            - img [ref=e152]: 
+        - generic [ref=e154]:
+          - generic [ref=e155]: Displaying 2 out of 2 domains in your account
+          - generic:
+            - list
+        - text:    
+      - generic [ref=e156]:
+        - generic [ref=e157]:
+          - checkbox "Select all domains." [ref=e158]
+          - text: name  
+        - generic [ref=e159]: website  
+        - generic [ref=e160]: email  
+        - generic [ref=e161]: renew  
+        - generic [ref=e162]: lock  
+        - generic [ref=e163]: whois  
+        - generic [ref=e164]: market  
+        - generic [ref=e165]:
+          - text: expires
+          - img [ref=e166]: 
+          - text: 
+      - generic [ref=e169]:
+        - generic [ref=e172]:
+          - generic [ref=e173]:
+            - checkbox "select sendtallow.com" [ref=e175]
+            - generic [ref=e176]:
+              - text:  
+              - generic [ref=e177]:
+                - text: sendtallow.com
+                - link "external link for sendtallow.com" [ref=e178] [cursor=pointer]:
+                  - /url: http://sendtallow.com
+                  - img "external link for sendtallow.com" [ref=e179]: 
+              - button "view SSL for sendtallow.com" [ref=e182] [cursor=pointer]:
+                - img [ref=e183]: 
+              - button "add labels for sendtallow.com" [ref=e186] [cursor=pointer]:
+                - img [ref=e187]: 
+              - generic [ref=e189]:
+                - button "edit dns records for sendtallow.com" [ref=e190] [cursor=pointer]: DNS
+                - generic [ref=e191]: "|"
+                - button "edit name servers for sendtallow.com" [ref=e192] [cursor=pointer]: NS
+          - generic:
+            - text: 
+            - generic:
+              - button "manage Link In Bio webhosting for sendtallow.com" [ref=e194] [cursor=pointer]:
+                - img [ref=e195]: 
+              - button "manage email hosting and forwarding for sendtallow.com" [ref=e198] [cursor=pointer]:
+                - img [ref=e199]: 
+            - generic:
+              - button "renew domain and configure auto renew for sendtallow.com" [ref=e203] [cursor=pointer]:
+                - img [ref=e204]: 
+              - button "unlock domain for sendtallow.com" [ref=e207] [cursor=pointer]:
+                - img [ref=e208]: 
+              - button "manage whois privacy for sendtallow.com" [ref=e212] [cursor=pointer]:
+                - img [ref=e213]: 
+              - button "manage marketplace settings for sendtallow.com" [ref=e216] [cursor=pointer]:
+                - img [ref=e217]: $
+              - generic [ref=e221]:
+                - text: 2027-03-17
+                - generic [ref=e222]: 340 d
+            - button "additional management and details for sendtallow.com" [ref=e225] [cursor=pointer]: Details ▼
+        - generic [ref=e227]:
+          - generic [ref=e228]:
+            - generic [ref=e229]:
+              - checkbox "select hackthecart.com" [ref=e231]
+              - generic [ref=e232]:
+                - text:  
+                - generic [ref=e233]:
+                  - text: hackthecart.com
+                  - link "external link for hackthecart.com" [ref=e234] [cursor=pointer]:
+                    - /url: http://hackthecart.com
+                    - img "external link for hackthecart.com" [ref=e235]: 
+                - button "view SSL for hackthecart.com" [ref=e238] [cursor=pointer]:
+                  - img [ref=e239]: 
+                - button "add labels for hackthecart.com" [ref=e242] [cursor=pointer]:
+                  - img [ref=e243]: 
+                - generic [ref=e245]:
+                  - button "edit dns records for hackthecart.com" [ref=e246] [cursor=pointer]: DNS
+                  - generic [ref=e247]: "|"
+                  - button "edit name servers for hackthecart.com" [ref=e248] [cursor=pointer]: NS
+            - generic:
+              - text: 
+              - generic:
+                - button "manage Link In Bio webhosting for hackthecart.com" [ref=e250] [cursor=pointer]:
+                  - img [ref=e251]: 
+                - button "manage email hosting and forwarding for hackthecart.com" [ref=e254] [cursor=pointer]:
+                  - img [ref=e255]: 
+                  - img [ref=e258]: 
+              - generic:
+                - button "renew domain and configure auto renew for hackthecart.com" [ref=e264] [cursor=pointer]:
+                  - img [ref=e265]: 
+                - button "unlock domain for hackthecart.com" [ref=e268] [cursor=pointer]:
+                  - img [ref=e269]: 
+                - button "manage whois privacy for hackthecart.com" [ref=e273] [cursor=pointer]:
+                  - img [ref=e274]: 
+                - button "manage marketplace settings for hackthecart.com" [ref=e277] [cursor=pointer]:
+                  - img [ref=e278]: $
+                - generic [ref=e282]:
+                  - text: 2027-04-10
+                  - generic [ref=e283]: 364 d
+              - button "additional management and details for hackthecart.com" [ref=e286] [cursor=pointer]: Details ▼
+          - generic [ref=e289]:
+            - generic [ref=e290]:
+              - generic [ref=e291]:
+                - generic [ref=e293]:
+                  - generic [ref=e294]:
+                    - strong [ref=e295]: Registry Create Date
+                    - button [ref=e296] [cursor=pointer]:
+                      - img [ref=e297]: 
+                  - generic [ref=e300]: 2026-04-10T20:20:55Z
+                - generic [ref=e302]:
+                  - generic [ref=e303]:
+                    - strong [ref=e304]: Registry Expire Date
+                    - button [ref=e305] [cursor=pointer]:
+                      - img [ref=e306]: 
+                  - generic [ref=e309]: 2027-04-10T20:20:55Z
+                - generic [ref=e311]:
+                  - generic [ref=e312]:
+                    - strong [ref=e313]: statuses
+                    - button [ref=e314] [cursor=pointer]:
+                      - link [ref=e315]:
+                        - /url: https://kb.porkbun.com/article/175-how-to-use-the-domain-details-area#:~:text=in%20this%20area.-,STATUSES,-%3A%C2%A0EPP%20status
+                        - img [ref=e316]: 
+                  - generic [ref=e319]:
+                    - link "clientDeleteProhibited" [ref=e320] [cursor=pointer]:
+                      - /url: http://icann.org/epp#clientDeleteProhibited
+                      - text: clientDeleteProhibited
+                      - img [ref=e321]: 
+                    - link "clientTransferProhibited" [ref=e323] [cursor=pointer]:
+                      - /url: http://icann.org/epp#clientTransferProhibited
+                      - text: clientTransferProhibited
+                      - img [ref=e324]: 
+                - generic [ref=e327]:
+                  - generic [ref=e328]:
+                    - strong [ref=e329]: renewal
+                    - button [ref=e330] [cursor=pointer]:
+                      - link [ref=e331]:
+                        - /url: https://kb.porkbun.com/article/45-how-to-renew-domain-name
+                        - img [ref=e332]: 
+                  - generic [ref=e334]:
+                    - text: estimated
+                    - text: $11.08 USD
+              - generic [ref=e335]:
+                - generic [ref=e337]:
+                  - generic [ref=e338]:
+                    - strong [ref=e339]: contacts
+                    - button "edit domain contacts for hackthecart.com" [ref=e340] [cursor=pointer]:
+                      - img [ref=e341]: 
+                  - generic [ref=e344]:
+                    - generic [ref=e345]: Registrant Contact
+                    - generic [ref=e346]:
+                      - text: Aamir Manisa
+                      - text: 21503 Iron Oak Ln
+                      - text: Richmond, Texas 77406, US
+                    - generic [ref=e347]: "+1.8325135932"
+                    - generic [ref=e348]: tallowteam@proton.me
+                - generic [ref=e350]:
+                  - generic [ref=e351]:
+                    - strong [ref=e352]: nameservers
+                    - button "edit authoritative nameservers for hackthecart.com" [ref=e353] [cursor=pointer]:
+                      - img [ref=e354]: 
+                  - generic [ref=e357]:
+                    - text: curitiba.ns.porkbun.com
+                    - text: fortaleza.ns.porkbun.com
+                    - text: maceio.ns.porkbun.com
+                    - text: salvador.ns.porkbun.com
+                - generic [ref=e359]:
+                  - generic [ref=e360]:
+                    - strong [ref=e361]: glue records
+                    - button [ref=e362] [cursor=pointer]:
+                      - link [ref=e363]:
+                        - /url: https://kb.porkbun.com/article/112-how-to-host-your-own-nameservers-with-glue-records
+                        - img [ref=e364]: 
+                  - button "manage glue records for hackthecart.com" [ref=e367] [cursor=pointer]: Manage
+                - generic [ref=e369]:
+                  - generic [ref=e370]:
+                    - strong [ref=e371]: dns records
+                    - button "edit dns records for hackthecart.com" [ref=e372] [cursor=pointer]:
+                      - img [ref=e373]: 
+                  - generic [ref=e376]: 7 records set
+              - generic [ref=e377]:
+                - generic [ref=e379]:
+                  - generic [ref=e380]:
+                    - strong [ref=e381]: ssl
+                    - link "manage ssl for hackthecart.com" [ref=e382] [cursor=pointer]:
+                      - /url: /account/ssl/hackthecart.com
+                      - img [ref=e383]: 
+                  - generic [ref=e386]: Have Certificate
+                - generic [ref=e388]:
+                  - generic [ref=e389]:
+                    - strong [ref=e390]: park domain
+                    - button [ref=e391] [cursor=pointer]:
+                      - link [ref=e392]:
+                        - /url: https://kb.porkbun.com/article/183-how-to-reset-dns-and-park-your-domain
+                        - img [ref=e393]: 
+                  - button "park domain for hackthecart.com" [ref=e396] [cursor=pointer]: Park Now
+                - generic [ref=e398]:
+                  - generic [ref=e399]:
+                    - strong [ref=e400]: url forwarding
+                    - button "manage url forwarding for hackthecart.com" [ref=e401] [cursor=pointer]:
+                      - img [ref=e402]: 
+                  - generic [ref=e405]: Configured
+                - generic [ref=e407]:
+                  - strong [ref=e409]: api access
+                  - generic [ref=e411]:
+                    - generic [ref=e412]: toggle auto renew for hackthecart.com
+                    - checkbox "toggle auto renew for hackthecart.com"
+              - generic [ref=e414]:
+                - generic [ref=e416]:
+                  - generic [ref=e417]:
+                    - strong [ref=e418]: registrar transfer
+                    - button [ref=e419] [cursor=pointer]:
+                      - link [ref=e420]:
+                        - /url: https://kb.porkbun.com/article/27-how-to-transfer-a-domain-from-porkbun-to-another-registrar
+                        - img [ref=e421]: 
+                  - button "Get Authorization Code for hackthecart.com" [ref=e424] [cursor=pointer]: Get Authorization Code
+                - generic [ref=e426]:
+                  - generic [ref=e427]:
+                    - strong [ref=e428]: account transfer
+                    - button [ref=e429] [cursor=pointer]:
+                      - link [ref=e430]:
+                        - /url: https://kb.porkbun.com/article/72-how-to-push-a-domain-into-another-account
+                        - img [ref=e431]: 
+                  - button "push domain to another account for hackthecart.com" [ref=e434] [cursor=pointer]: Push Domain
+                - generic [ref=e436]:
+                  - generic [ref=e437]:
+                    - strong [ref=e438]: registry dnssec
+                    - button "manage dnssec for hackthecart.com" [ref=e439] [cursor=pointer]:
+                      - img [ref=e440]: 
+                  - generic [ref=e443]: 0 records
+                - generic [ref=e445]:
+                  - generic [ref=e446]:
+                    - strong [ref=e447]: porkbun dnssec
+                    - button [ref=e448] [cursor=pointer]:
+                      - link [ref=e449]:
+                        - /url: https://kb.porkbun.com/article/216-how-to-enable-porkbuns-cloudflare-dnssec
+                        - img [ref=e450]: 
+                  - generic [ref=e453]:
+                    - generic [ref=e454]: toggle domain dnssec for hackthecart.com
+                    - checkbox "toggle domain dnssec for hackthecart.com"
+              - generic [ref=e456]:
+                - generic [ref=e458]:
+                  - strong [ref=e460]: email hosting
+                  - link "email hosting for hackthecart.com" [ref=e462] [cursor=pointer]:
+                    - /url: /account/emailhosting/hackthecart.com
+                    - text: Manage
+                - generic [ref=e464]:
+                  - strong [ref=e466]: web hosting
+                  - link "web hosting for hackthecart.com" [ref=e468] [cursor=pointer]:
+                    - /url: /account/webhosting/hackthecart.com
+                    - text: Manage
+                - generic [ref=e470]:
+                  - generic [ref=e471]:
+                    - strong [ref=e472]: delete domain
+                    - button [ref=e473] [cursor=pointer]:
+                      - link [ref=e474]:
+                        - /url: https://kb.porkbun.com/article/73-how-to-delete-a-domain
+                        - img [ref=e475]: 
+                  - button "delete domain request for hackthecart.com" [ref=e478] [cursor=pointer]: Submit Request
+                - text: 
+                - generic [ref=e480]:
+                  - generic [ref=e481]:
+                    - strong [ref=e482]: dejigamaflipper
+                    - button [ref=e483] [cursor=pointer]:
+                      - link [ref=e484]:
+                        - /url: https://porkbun.shop/products/dejigamaflipper-mascot-mug
+                        - img [ref=e485]: 
+                  - button "dejigamaflip hackthecart.com" [ref=e488] [cursor=pointer]: Dejigamaflip
+                - generic [ref=e490]:
+                  - strong [ref=e492]: market
+                  - generic [ref=e494]:
+                    - text: none
+                    - button "manage user auction for hackthecart.com" [ref=e495] [cursor=pointer]:
+                      - img [ref=e496]: 
+                - generic [ref=e499]:
+                  - strong [ref=e501]: Auto Renew
+                  - generic [ref=e503]:
+                    - generic [ref=e504]: toggle auto renew for hackthecart.com
+                    - checkbox "toggle auto renew for hackthecart.com" [checked]
+                  - link "Add Renewal to Cart" [ref=e507] [cursor=pointer]:
+                    - /url: "#"
+                - generic [ref=e509]:
+                  - strong [ref=e511]: Domain Lock
+                  - generic [ref=e513]:
+                    - generic [ref=e514]: toggle domain lock for hackthecart.com
+                    - checkbox "toggle domain lock for hackthecart.com" [checked]
+                - generic [ref=e517]:
+                  - strong [ref=e519]: Contact Privacy
+                  - generic [ref=e520]: Using Privacy
+                  - button "manage whois privacy for hackthecart.com" [ref=e523] [cursor=pointer]: Change ▼
+            - generic [ref=e527]:
+              - generic "open domainer afternic settings hackthecart.com" [ref=e528] [cursor=pointer]:
+                - strong [ref=e530]: Afternic Settings
+                - generic [ref=e531]: ▼
+              - paragraph [ref=e532]: These settings affect the data we put into the Afternic formated CSV file you can download from the "Bulk Actions" menu.
+      - generic [ref=e533]: Displaying 2 out of 2 domains in your account.
+  - contentinfo [ref=e535]:
+    - generic [ref=e542]:
+      - generic [ref=e543]:
+        - generic [ref=e544]:
+          - generic [ref=e545]:
+            - img "Porkbun Footer Logo" [ref=e546]
+            - text: porkbun
+          - generic [ref=e547]:
+            - paragraph [ref=e548]: Porkbun is an amazingly awesome ICANN accredited domain name registrar based out of the Pacific Northwest. We're different, we're easy, and we're affordable. Use us, you won't be sorry. If you don't use us we'll be sad, but we'll still love you.
+            - generic [ref=e552]:
+              - heading "Get Pork-Puns In Your Inbox" [level=4] [ref=e553]
+              - paragraph [ref=e554]: Stay in the loop on all things Porkbun by signing up for our newsletter!
+              - generic [ref=e555]:
+                - textbox [ref=e556]:
+                  - /placeholder: sign@up.now
+                - button "OINK" [ref=e557] [cursor=pointer]
+              - textbox [ref=e559]
+            - generic [ref=e560]:
+              - img [ref=e562]: 
+              - generic [ref=e564]:
+                - text: 21370 SW Langer Farms Parkway, Suite 142-429
+                - text: Sherwood, OR 97140, US
+            - generic [ref=e565]:
+              - img [ref=e567]: "?"
+              - paragraph [ref=e570]:
+                - text: If you're looking for support, you might be able to answer your own question using our
+                - link "Knowledge Base" [ref=e571] [cursor=pointer]:
+                  - /url: https://kb.porkbun.com/
+                - text: .
+            - generic [ref=e572]:
+              - img [ref=e574]: 
+              - generic [ref=e576]:
+                - text: "Reach our USA-Based phone support team:"
+                - text: 1.855.PORKBUN (1.855.767.5286)
+                - generic [ref=e577]:
+                  - text: 9AM - 5PM Pacific Time
+                  - text: "Other Hours: Your mileage may vary, but give it a whirl"
+                  - button "Show extended support information." [ref=e578] [cursor=pointer]: 
+            - generic [ref=e579]:
+              - img [ref=e581]: 
+              - generic [ref=e583]:
+                - text: support@porkbun.com
+                - text: 24 / 7 Email Support
+            - generic [ref=e584]:
+              - img [ref=e586]: 
+              - generic [ref=e588]:
+                - link "Chat Support" [ref=e589] [cursor=pointer]:
+                  - /url: javascript:void(0);
+                - text: Hours Vary
+            - button "Play the Porkbun jingle." [ref=e592] [cursor=pointer]: 
+        - generic [ref=e595]:
+          - generic [ref=e596]:
+            - paragraph [ref=e597]: Products
+            - link "Domain Names" [ref=e598] [cursor=pointer]:
+              - /url: /products/domains
+            - link "Greatest Deals" [ref=e599] [cursor=pointer]:
+              - /url: /products/deals
+            - link "Local Marketplace" [ref=e600] [cursor=pointer]:
+              - /url: /marketplace
+            - link "Local Auctions" [ref=e601] [cursor=pointer]:
+              - /url: /auctions
+            - link "3rd Party Aftermarket" [ref=e602] [cursor=pointer]:
+              - /url: /aftermarket
+            - link "Web Hosting" [ref=e603] [cursor=pointer]:
+              - /url: /products/web_hosting
+            - link "Link In Bio" [ref=e604] [cursor=pointer]:
+              - /url: /products/webhosting/managedLinks
+            - link "Articulation Sitebuilder" [ref=e605] [cursor=pointer]:
+              - /url: /products/webhosting/articulation
+            - link "Cloud WordPress" [ref=e606] [cursor=pointer]:
+              - /url: /products/webhosting/cloudWordPress
+            - link "cPanel Hosting" [ref=e607] [cursor=pointer]:
+              - /url: /products/webhosting/cPanelHosting
+            - link "Static Hosting" [ref=e608] [cursor=pointer]:
+              - /url: /products/webhosting/secureStaticHosting
+            - link "Easy PHP" [ref=e609] [cursor=pointer]:
+              - /url: /products/webhosting/managedPHP
+            - link "Email Hosting" [ref=e610] [cursor=pointer]:
+              - /url: /products/email
+            - link "WHOIS Privacy" [ref=e611] [cursor=pointer]:
+              - /url: /products/whois_privacy
+            - link "DNS Management" [ref=e612] [cursor=pointer]:
+              - /url: /products/dns_management
+            - link "SSL Certificates" [ref=e613] [cursor=pointer]:
+              - /url: /products/ssl
+            - link "Email Forwarding" [ref=e614] [cursor=pointer]:
+              - /url: /products/email_forwarding
+            - link "URL Forwarding" [ref=e615] [cursor=pointer]:
+              - /url: /products/url_forwarding
+            - link "Domain Transfer" [ref=e616] [cursor=pointer]:
+              - /url: /transfer
+            - link "Handshake Names" [ref=e617] [cursor=pointer]:
+              - /url: /handshake
+            - link "API Access" [ref=e618] [cursor=pointer]:
+              - /url: /api/json/v3/documentation
+          - generic [ref=e619]:
+            - paragraph [ref=e620]: Support
+            - link "Contact Us" [ref=e621] [cursor=pointer]:
+              - /url: javascript:void(0);
+            - link "Knowledge Base" [ref=e622] [cursor=pointer]:
+              - /url: https://kb.porkbun.com
+            - link "Payment Options" [ref=e623] [cursor=pointer]:
+              - /url: /support/payment_options
+            - link "Report Abuse" [ref=e624] [cursor=pointer]:
+              - /url: /abuse
+            - paragraph [ref=e625]: Tools
+            - link "Domain Search" [ref=e626] [cursor=pointer]:
+              - /url: /checkout/search
+            - link "RDAP (WHOIS)" [ref=e627] [cursor=pointer]:
+              - /url: /whois
+            - link "Password Generator" [ref=e628] [cursor=pointer]:
+              - /url: /tools/password
+            - link "What's My IP Address?" [ref=e629] [cursor=pointer]:
+              - /url: /tools/whats_my_ip_address
+            - link "Service Status" [ref=e630] [cursor=pointer]:
+              - /url: https://status.porkbun.com
+            - link "Don't like our name?" [ref=e631] [cursor=pointer]:
+              - /url: /single-tear.html
+            - link [ref=e632] [cursor=pointer]:
+              - /url: /buniverse.html
+              - text: The Buniverse
+          - generic [ref=e633]:
+            - paragraph [ref=e634]: Our Company
+            - link "About Us" [ref=e635] [cursor=pointer]:
+              - /url: /about
+            - link "Our Official Blog" [ref=e636] [cursor=pointer]:
+              - /url: https://blog.porkbun.com
+            - link "Careers" [ref=e637] [cursor=pointer]:
+              - /url: /careers
+            - link "Branding Guidelines" [ref=e638] [cursor=pointer]:
+              - /url: https://porkbun.design/
+            - link "Policies and Legal" [ref=e639] [cursor=pointer]:
+              - /url: /legal
+            - link "Privacy Policy" [ref=e640] [cursor=pointer]:
+              - /url: /legal/agreement/privacy_policy
+            - link "Data Disclosure Policy" [ref=e641] [cursor=pointer]:
+              - /url: /legal/agreement/data_disclosure_policy
+            - link "Bug Bounty Program" [ref=e642] [cursor=pointer]:
+              - /url: /products/bug_bounty
+            - link "Awesomeness" [ref=e643] [cursor=pointer]:
+              - /url: /awesome
+            - paragraph [ref=e644]: Account
+            - link "Settings / Billing" [ref=e645] [cursor=pointer]:
+              - /url: /account
+            - link "View Orders" [ref=e646] [cursor=pointer]:
+              - /url: /account/orders
+            - link "API Access" [ref=e647] [cursor=pointer]:
+              - /url: /account/api
+            - link "Simple Domain List" [ref=e648] [cursor=pointer]:
+              - /url: /account/domainList
+            - link "Logout" [ref=e649] [cursor=pointer]:
+              - /url: "#"
+      - generic [ref=e650]:
+        - generic [ref=e651]:
+          - link "facebook" [ref=e652] [cursor=pointer]:
+            - /url: https://www.facebook.com/PorkbunLLC/
+            - img [ref=e653]: 
+          - link "x formerly twitter" [ref=e655] [cursor=pointer]:
+            - /url: https://x.com/Porkbun
+            - img [ref=e656]: 
+          - link "youtube" [ref=e658] [cursor=pointer]:
+            - /url: https://www.youtube.com/channel/UCXe05A3Wp-qFsszt-CHCxyQ
+            - img [ref=e659]: 
+          - link "instagram" [ref=e661] [cursor=pointer]:
+            - /url: https://www.instagram.com/porkbundomains/
+            - img [ref=e662]: 
+          - link "github" [ref=e664] [cursor=pointer]:
+            - /url: https://github.com/porkbundomains/
+            - img [ref=e665]: 
+        - link "payment methods" [ref=e668] [cursor=pointer]:
+          - /url: /support/payment_options
+          - img [ref=e669]: 
+          - img [ref=e671]: 
+          - img [ref=e673]: 
+          - img [ref=e675]: 
+          - img [ref=e677]: 
+          - img [ref=e679]: 
+          - img [ref=e681]: 
+          - img [ref=e683]: 
+  - generic [ref=e689]:
+    - generic [ref=e690]:
+      - link "ICANN" [ref=e692] [cursor=pointer]:
+        - /url: https://www.icann.org
+        - img "ICANN Logo" [ref=e693]
+      - generic [ref=e694]:
+        - text: Copyright © Porkbun LLC. All rights reserved.
+        - generic [ref=e695]:
+          - text: Porkbun is a
+          - link "Top Level Design" [ref=e696] [cursor=pointer]:
+            - /url: https://toplevel.design
+          - text: Company
+        - text: Made in the USA 🇺🇸
+    - generic [ref=e698]:
+      - strong [ref=e699]: "WARNING:"
+      - text: This site has been known to cause a mind blowing experience. We recommend you prepare yourself mentally and if possible be sitting down. Side effects may include saving money, letting out a chuckle, and sporadic oinking.
+  - button "Open support chat" [ref=e700] [cursor=pointer]:
+    - img [ref=e701]
+  - dialog:
+    - generic:
+      - generic:
+        - generic:
+          - img
+        - generic:
+          - generic: Support Assistant
+          - generic:
+            - generic: Online
+      - generic:
+        - button:
+          - img
+          - text: Clear chat history
+        - button:
+          - img
+          - text: Minimize
+        - button:
+          - img
+          - text: Close
+    - log:
+      - generic:
+        - generic:
+          - img
+        - heading [level=3]: Hi there! 👋
+        - paragraph: I'm your hopefully not annoying AI support assistant. Ask me anything!
+        - paragraph: If I can't help, you can connect with our human support team.
+        - generic:
+          - button: Transfer domain
+          - button: Email forwarding
+          - button: Turn of Auto-Renew
+          - button: Enable 2FA
+    - generic:
+      - generic:
+        - generic: Type your question
+        - textbox:
+          - /placeholder: Type your question...
+        - button [disabled]:
+          - img
+      - generic:
+        - button:
+          - img
+          - generic: Talk to a real human
+      - generic:
+        - text: Powered by
+        - strong: Claude AI
+        - text: + Helpscout

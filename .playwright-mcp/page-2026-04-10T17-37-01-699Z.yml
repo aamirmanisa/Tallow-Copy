@@ -1,0 +1,47 @@
+- generic [ref=e1]:
+  - navigation [ref=e2]:
+    - generic [ref=e7]:
+      - heading "Accounts" [level=3] [ref=e10] [cursor=pointer]
+      - link " English " [ref=e15] [cursor=pointer]:
+        - /url: "#"
+        - generic [ref=e16]: 
+        - generic [ref=e17]: English
+        - generic [ref=e18]: 
+  - main [ref=e19]:
+    - generic [ref=e24]:
+      - heading "Log in to your account" [level=1] [ref=e25]
+      - generic [ref=e26]:
+        - generic [ref=e27]:
+          - generic [ref=e28]:
+            - textbox "Client number or login*" [active] [ref=e29]:
+              - /placeholder: ""
+              - text: TA
+            - generic: Client number or login*
+          - generic [ref=e30]:
+            - textbox "Password*" [ref=e31]:
+              - /placeholder: ""
+            - generic: Password*
+            - button "eye-visibility" [ref=e32] [cursor=pointer]:
+              - img "eye-visibility" [ref=e33]
+        - generic [ref=e34]:
+          - button "Log in chevron-right" [ref=e36] [cursor=pointer]:
+            - text: Log in
+            - img "chevron-right" [ref=e37]
+          - link "Forgot your password?" [ref=e38] [cursor=pointer]:
+            - /url: /password/lost
+      - generic [ref=e39]:
+        - paragraph [ref=e40]: Don’t have an account yet?
+        - link "Register now" [ref=e41] [cursor=pointer]:
+          - /url: /signUp
+  - generic [ref=e42]:
+    - link "Legal notice" [ref=e43] [cursor=pointer]:
+      - /url: https://www.hetzner.com/rechtliches/impressum
+    - text: ·
+    - link "Data privacy" [ref=e44] [cursor=pointer]:
+      - /url: https://www.hetzner.com/rechtliches/datenschutz
+    - text: ·
+    - link "System policies" [ref=e45] [cursor=pointer]:
+      - /url: https://www.hetzner.com/rechtliches/system-policies
+    - text: ·
+    - link "Terms and conditions" [ref=e46] [cursor=pointer]:
+      - /url: https://www.hetzner.com/rechtliches/agb

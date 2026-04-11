@@ -88,8 +88,7 @@ pub async fn sign_image(
 }
 
 fn base64url_encode(input: &[u8]) -> String {
-    use base64_url::base64;
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(input)
+    base64_url::encode(input)
 }
 
 fn hex_decode(hex: &str) -> Result<Vec<u8>, String> {

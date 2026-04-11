@@ -1,0 +1,268 @@
+- generic [active] [ref=e1]:
+  - navigation [ref=e2]:
+    - generic [ref=e3]:
+      - generic [ref=e4]:
+        - link "Porkbun Logo porkbun" [ref=e5] [cursor=pointer]:
+          - /url: /
+          - img "Porkbun Logo" [ref=e6]
+          - text: porkbun
+        - text: 
+      - generic [ref=e7]:
+        - list [ref=e8]:
+          - listitem [ref=e9]:
+            - button "products" [ref=e10] [cursor=pointer]:
+              - text: products
+              - generic [ref=e11]: 
+          - listitem [ref=e12]:
+            - link "transfer" [ref=e13] [cursor=pointer]:
+              - /url: /transfer
+          - listitem [ref=e14]:
+            - link "SALE!" [ref=e15] [cursor=pointer]:
+              - /url: /event/holidaysales
+          - listitem [ref=e16]:
+            - button "About" [ref=e17] [cursor=pointer]:
+              - text: About
+              - generic [ref=e18]: 
+          - listitem [ref=e19]:
+            - button "Resources" [ref=e20] [cursor=pointer]:
+              - text: Resources
+              - generic [ref=e21]: 
+        - link " $0.00 (0)" [ref=e23] [cursor=pointer]:
+          - /url: /checkout/cart
+          - generic [ref=e24]: 
+          - text: $0.00 (0)
+        - list [ref=e25]:
+          - listitem [ref=e26]:
+            - link "sign in" [ref=e27] [cursor=pointer]:
+              - /url: /account
+  - generic [ref=e30]:
+    - link "Create a New Account" [ref=e31] [cursor=pointer]:
+      - /url: /account/create?createNew=1&redir=#createNewAccount
+    - generic [ref=e32]:
+      - heading "Log in to an Existing Account" [level=2] [ref=e33]
+      - img "Login Form Loading" [ref=e35]
+      - text: 
+  - contentinfo [ref=e37]:
+    - generic [ref=e44]:
+      - generic [ref=e45]:
+        - generic [ref=e46]:
+          - generic [ref=e47]:
+            - img "Porkbun Footer Logo" [ref=e48]
+            - text: porkbun
+          - generic [ref=e49]:
+            - paragraph [ref=e50]: Porkbun is an amazingly awesome ICANN accredited domain name registrar based out of the Pacific Northwest. We're different, we're easy, and we're affordable. Use us, you won't be sorry. If you don't use us we'll be sad, but we'll still love you.
+            - generic [ref=e51]:
+              - generic [ref=e53]: 
+              - generic [ref=e54]:
+                - text: 21370 SW Langer Farms Parkway, Suite 142-429
+                - text: Sherwood, OR 97140, US
+            - generic [ref=e55]:
+              - generic [ref=e57]: "?"
+              - paragraph [ref=e59]:
+                - text: If you're looking for support, you might be able to answer your own question using our
+                - link "Knowledge Base" [ref=e60] [cursor=pointer]:
+                  - /url: https://kb.porkbun.com/
+                - text: .
+            - generic [ref=e61]:
+              - generic [ref=e63]: 
+              - generic [ref=e64]:
+                - text: "Reach our USA-Based phone support team:"
+                - text: 1.855.PORKBUN (1.855.767.5286)
+                - generic [ref=e65]:
+                  - text: 9AM - 5PM Pacific Time
+                  - text: "Other Hours: Your mileage may vary, but give it a whirl"
+                  - button "Show extended support information." [ref=e66] [cursor=pointer]: 
+            - generic [ref=e67]:
+              - generic [ref=e69]: 
+              - generic [ref=e70]:
+                - text: support@porkbun.com
+                - text: 24 / 7 Email Support
+            - generic [ref=e71]:
+              - generic [ref=e73]: 
+              - generic [ref=e74]:
+                - link "Chat Support" [ref=e75] [cursor=pointer]:
+                  - /url: javascript:void(0);
+                - text: Hours Vary
+            - button "Play the Porkbun jingle." [ref=e78] [cursor=pointer]: 
+        - generic [ref=e81]:
+          - generic [ref=e82]:
+            - paragraph [ref=e83]: Products
+            - link "Domain Names" [ref=e84] [cursor=pointer]:
+              - /url: /products/domains
+            - link "Greatest Deals" [ref=e85] [cursor=pointer]:
+              - /url: /products/deals
+            - link "Local Marketplace" [ref=e86] [cursor=pointer]:
+              - /url: /marketplace
+            - link "Local Auctions" [ref=e87] [cursor=pointer]:
+              - /url: /auctions
+            - link "3rd Party Aftermarket" [ref=e88] [cursor=pointer]:
+              - /url: /aftermarket
+            - link "Web Hosting" [ref=e89] [cursor=pointer]:
+              - /url: /products/web_hosting
+            - link "Link In Bio" [ref=e90] [cursor=pointer]:
+              - /url: /products/webhosting/managedLinks
+            - link "Articulation Sitebuilder" [ref=e91] [cursor=pointer]:
+              - /url: /products/webhosting/articulation
+            - link "Cloud WordPress" [ref=e92] [cursor=pointer]:
+              - /url: /products/webhosting/cloudWordPress
+            - link "cPanel Hosting" [ref=e93] [cursor=pointer]:
+              - /url: /products/webhosting/cPanelHosting
+            - link "Static Hosting" [ref=e94] [cursor=pointer]:
+              - /url: /products/webhosting/secureStaticHosting
+            - link "Easy PHP" [ref=e95] [cursor=pointer]:
+              - /url: /products/webhosting/managedPHP
+            - link "Email Hosting" [ref=e96] [cursor=pointer]:
+              - /url: /products/email
+            - link "WHOIS Privacy" [ref=e97] [cursor=pointer]:
+              - /url: /products/whois_privacy
+            - link "DNS Management" [ref=e98] [cursor=pointer]:
+              - /url: /products/dns_management
+            - link "SSL Certificates" [ref=e99] [cursor=pointer]:
+              - /url: /products/ssl
+            - link "Email Forwarding" [ref=e100] [cursor=pointer]:
+              - /url: /products/email_forwarding
+            - link "URL Forwarding" [ref=e101] [cursor=pointer]:
+              - /url: /products/url_forwarding
+            - link "Domain Transfer" [ref=e102] [cursor=pointer]:
+              - /url: /transfer
+            - link "Handshake Names" [ref=e103] [cursor=pointer]:
+              - /url: /handshake
+            - link "API Access" [ref=e104] [cursor=pointer]:
+              - /url: /api/json/v3/documentation
+          - generic [ref=e105]:
+            - paragraph [ref=e106]: Support
+            - link "Contact Us" [ref=e107] [cursor=pointer]:
+              - /url: javascript:void(0);
+            - link "Knowledge Base" [ref=e108] [cursor=pointer]:
+              - /url: https://kb.porkbun.com
+            - link "Payment Options" [ref=e109] [cursor=pointer]:
+              - /url: /support/payment_options
+            - link "Report Abuse" [ref=e110] [cursor=pointer]:
+              - /url: /abuse
+            - paragraph [ref=e111]: Tools
+            - link "Domain Search" [ref=e112] [cursor=pointer]:
+              - /url: /checkout/search
+            - link "RDAP (WHOIS)" [ref=e113] [cursor=pointer]:
+              - /url: /whois
+            - link "Password Generator" [ref=e114] [cursor=pointer]:
+              - /url: /tools/password
+            - link "What's My IP Address?" [ref=e115] [cursor=pointer]:
+              - /url: /tools/whats_my_ip_address
+            - link "Service Status" [ref=e116] [cursor=pointer]:
+              - /url: https://status.porkbun.com
+            - link "Don't like our name?" [ref=e117] [cursor=pointer]:
+              - /url: /single-tear.html
+            - link [ref=e118] [cursor=pointer]:
+              - /url: /buniverse.html
+              - text: The Buniverse
+          - generic [ref=e119]:
+            - paragraph [ref=e120]: Our Company
+            - link "About Us" [ref=e121] [cursor=pointer]:
+              - /url: /about
+            - link "Our Official Blog" [ref=e122] [cursor=pointer]:
+              - /url: https://blog.porkbun.com
+            - link "Careers" [ref=e123] [cursor=pointer]:
+              - /url: /careers
+            - link "Branding Guidelines" [ref=e124] [cursor=pointer]:
+              - /url: https://porkbun.design/
+            - link "Policies and Legal" [ref=e125] [cursor=pointer]:
+              - /url: /legal
+            - link "Privacy Policy" [ref=e126] [cursor=pointer]:
+              - /url: /legal/agreement/privacy_policy
+            - link "Data Disclosure Policy" [ref=e127] [cursor=pointer]:
+              - /url: /legal/agreement/data_disclosure_policy
+            - link "Bug Bounty Program" [ref=e128] [cursor=pointer]:
+              - /url: /products/bug_bounty
+            - link "Awesomeness" [ref=e129] [cursor=pointer]:
+              - /url: /awesome
+      - generic [ref=e130]:
+        - generic [ref=e131]:
+          - link "facebook" [ref=e132] [cursor=pointer]:
+            - /url: https://www.facebook.com/PorkbunLLC/
+            - generic [ref=e133]: 
+          - link "x formerly twitter" [ref=e134] [cursor=pointer]:
+            - /url: https://x.com/Porkbun
+            - generic [ref=e135]: 
+          - link "youtube" [ref=e136] [cursor=pointer]:
+            - /url: https://www.youtube.com/channel/UCXe05A3Wp-qFsszt-CHCxyQ
+            - generic [ref=e137]: 
+          - link "instagram" [ref=e138] [cursor=pointer]:
+            - /url: https://www.instagram.com/porkbundomains/
+            - generic [ref=e139]: 
+          - link "github" [ref=e140] [cursor=pointer]:
+            - /url: https://github.com/porkbundomains/
+            - generic [ref=e141]: 
+        - link "payment methods" [ref=e143] [cursor=pointer]:
+          - /url: /support/payment_options
+          - generic [ref=e144]: 
+          - generic [ref=e145]: 
+          - generic [ref=e146]: 
+          - generic [ref=e147]: 
+          - generic [ref=e148]: 
+          - generic [ref=e149]: 
+          - generic [ref=e150]: 
+          - generic [ref=e151]: 
+  - generic [ref=e156]:
+    - generic [ref=e157]:
+      - link "ICANN" [ref=e159] [cursor=pointer]:
+        - /url: https://www.icann.org
+        - img "ICANN Logo" [ref=e160]
+      - generic [ref=e161]:
+        - text: Copyright © Porkbun LLC. All rights reserved.
+        - generic [ref=e162]:
+          - text: Porkbun is a
+          - link "Top Level Design" [ref=e163] [cursor=pointer]:
+            - /url: https://toplevel.design
+          - text: Company
+        - text: Made in the USA 🇺🇸
+    - generic [ref=e165]:
+      - strong [ref=e166]: "WARNING:"
+      - text: This site has been known to cause a mind blowing experience. We recommend you prepare yourself mentally and if possible be sitting down. Side effects may include saving money, letting out a chuckle, and sporadic oinking.
+  - button "Open support chat" [ref=e167] [cursor=pointer]:
+    - img [ref=e168]
+  - dialog:
+    - generic:
+      - generic:
+        - generic:
+          - img
+        - generic:
+          - generic: Support Assistant
+          - generic:
+            - generic: Online
+      - generic:
+        - button:
+          - img
+          - text: Clear chat history
+        - button:
+          - img
+          - text: Minimize
+        - button:
+          - img
+          - text: Close
+    - log:
+      - generic:
+        - generic:
+          - img
+        - heading [level=3]: Hi there! 👋
+        - paragraph: I'm your hopefully not annoying AI support assistant. Ask me anything!
+        - paragraph: If I can't help, you can connect with our human support team.
+        - generic:
+          - button: Transfer domain
+          - button: Email forwarding
+          - button: Turn of Auto-Renew
+          - button: Enable 2FA
+    - generic:
+      - generic:
+        - generic: Type your question
+        - textbox:
+          - /placeholder: Type your question...
+        - button [disabled]:
+          - img
+      - generic:
+        - button:
+          - img
+          - generic: Talk to a real human
+      - generic:
+        - text: Powered by
+        - strong: Claude AI
+        - text: + Helpscout

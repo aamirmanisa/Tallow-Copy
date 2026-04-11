@@ -1,0 +1,98 @@
+---
+import Layout from "../layouts/Layout.astro";
+---
+
+<Layout title="Terms of Service — HackTheCart">
+  <main class="legal-page">
+    <h1>Terms of Service</h1>
+    <p class="legal-updated">Last updated: April 2026</p>
+
+    <section>
+      <h2>Use of service</h2>
+      <p>HackTheCart provides grocery price comparison information for personal, non-commercial use. You may use the service to compare prices and make informed shopping decisions.</p>
+    </section>
+
+    <section>
+      <h2>Price accuracy</h2>
+      <p>All prices displayed are informational only. While we update prices every few hours, we do not guarantee that any price shown is current or accurate at the time you visit a store. Always verify the final price at checkout.</p>
+    </section>
+
+    <section>
+      <h2>No retailer affiliation</h2>
+      <p>HackTheCart is not affiliated with, endorsed by, or sponsored by any retailer listed on the site. Store names and logos are trademarks of their respective owners and are used here for identification purposes only.</p>
+    </section>
+
+    <section>
+      <h2>No warranty</h2>
+      <p>The service is provided "as is" without warranties of any kind, express or implied. We do not warrant that the service will be uninterrupted, error-free, or that the information provided will be complete or accurate.</p>
+    </section>
+
+    <section>
+      <h2>Limitation of liability</h2>
+      <p>HackTheCart shall not be liable for any damages arising from your use of or inability to use the service, including but not limited to incorrect pricing information, missed deals, or purchasing decisions made based on our data.</p>
+    </section>
+
+    <section>
+      <h2>Changes to terms</h2>
+      <p>We may update these terms from time to time. Continued use of the service after changes constitutes acceptance of the revised terms.</p>
+    </section>
+
+    <section>
+      <h2>Contact</h2>
+      <p>Questions about these terms can be directed to <a href="mailto:hello@hackthecart.com">hello@hackthecart.com</a>.</p>
+    </section>
+  </main>
+</Layout>
+
+<style>
+  .legal-page {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 48px 32px 80px;
+  }
+  .legal-page h1 {
+    font-family: var(--serif);
+    font-size: 36px;
+    font-weight: 400;
+    color: var(--ink);
+    letter-spacing: -0.01em;
+    padding-bottom: 4px;
+  }
+  .legal-updated {
+    font-family: var(--sans);
+    font-size: 13px;
+    color: var(--ink-30);
+    margin-top: 4px;
+    margin-bottom: 36px;
+    padding-bottom: 16px;
+    border-bottom: 2px solid var(--ink);
+  }
+  .legal-page section {
+    margin-bottom: 28px;
+    padding-bottom: 24px;
+    border-bottom: 1px solid var(--ink-08);
+  }
+  .legal-page section:last-child {
+    border-bottom: none;
+  }
+  .legal-page section h2 {
+    font-family: var(--serif);
+    font-size: 20px;
+    font-weight: 400;
+    color: var(--ink);
+    margin-bottom: 8px;
+  }
+  .legal-page section p {
+    font-family: var(--sans);
+    font-size: 15px;
+    line-height: 1.8;
+    color: var(--ink-50);
+  }
+  .legal-page a {
+    color: var(--teal);
+    text-decoration: none;
+  }
+  .legal-page a:hover {
+    text-decoration: underline;
+  }
+</style>

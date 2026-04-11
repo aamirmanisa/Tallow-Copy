@@ -1,0 +1,105 @@
+- generic [active] [ref=e1]:
+  - banner [ref=e2]:
+    - generic [ref=e3]:
+      - link "HackTheCart" [ref=e4] [cursor=pointer]:
+        - /url: /
+        - generic [ref=e6]: HackTheCart
+      - navigation [ref=e7]:
+        - link "Deals" [ref=e8] [cursor=pointer]:
+          - /url: /
+        - link "Search" [ref=e9] [cursor=pointer]:
+          - /url: /search
+        - link "Near me" [ref=e10] [cursor=pointer]:
+          - /url: /city/94110
+        - link "About" [ref=e11] [cursor=pointer]:
+          - /url: /about
+  - main [ref=e12]:
+    - main [ref=e13]:
+      - generic [ref=e50]:
+        - generic [ref=e51]:
+          - searchbox "Search products" [ref=e52]: eggs
+          - combobox [ref=e53]:
+            - option "Relevance" [selected]
+            - 'option "Price: Low to High"'
+            - 'option "Price: High to Low"'
+            - option "Popularity"
+        - generic [ref=e54]:
+          - complementary [ref=e55]:
+            - heading "Filters" [level=3] [ref=e56]
+            - generic [ref=e57]:
+              - checkbox "On sale only" [ref=e58]
+              - text: On sale only
+            - generic [ref=e59]:
+              - checkbox "SNAP eligible" [ref=e60]
+              - text: SNAP eligible
+            - group "Brand" [ref=e61]:
+              - generic [ref=e62]: Brand
+            - group "Category" [ref=e63]:
+              - generic [ref=e64]: Category
+            - group "Price range" [ref=e65]:
+              - generic [ref=e66]: Price range
+              - generic [ref=e67]:
+                - spinbutton [ref=e68]: "0"
+                - generic [ref=e69]: —
+                - spinbutton [ref=e70]: "100000"
+                - generic [ref=e71]: (cents)
+          - main [ref=e72]:
+            - paragraph [ref=e73]: 2 products
+            - generic [ref=e74]:
+              - article [ref=e75]:
+                - img "Large White Eggs 12ct Grade A" [ref=e76]
+                - heading "Large White Eggs 12ct Grade A" [level=4] [ref=e77]
+                - paragraph [ref=e78]: ·
+                - paragraph [ref=e79]: $2.49 – $4.49
+                - paragraph [ref=e80]:
+                  - text: 0 stores
+                  - generic [ref=e81]: SNAP
+              - article [ref=e82]:
+                - img "Large Brown Eggs 12ct" [ref=e83]
+                - heading "Large Brown Eggs 12ct" [level=4] [ref=e84]
+                - paragraph [ref=e85]: ·
+                - paragraph [ref=e86]: $3.49 – $4.19
+                - paragraph [ref=e87]:
+                  - text: 0 stores
+                  - generic [ref=e88]: SNAP
+  - contentinfo [ref=e14]:
+    - generic [ref=e15]:
+      - generic [ref=e16]:
+        - generic [ref=e17]: HackTheCart
+        - paragraph [ref=e19]: Real grocery prices. No paid placements.
+      - generic [ref=e20]:
+        - heading "Product" [level=4] [ref=e21]
+        - list [ref=e22]:
+          - listitem [ref=e23]:
+            - link "Search" [ref=e24] [cursor=pointer]:
+              - /url: /search
+          - listitem [ref=e25]:
+            - link "Deals" [ref=e26] [cursor=pointer]:
+              - /url: /deals
+          - listitem [ref=e27]:
+            - link "Stores" [ref=e28] [cursor=pointer]:
+              - /url: /stores
+      - generic [ref=e29]:
+        - heading "Company" [level=4] [ref=e30]
+        - list [ref=e31]:
+          - listitem [ref=e32]:
+            - link "About" [ref=e33] [cursor=pointer]:
+              - /url: /about
+          - listitem [ref=e34]:
+            - link "Methodology" [ref=e35] [cursor=pointer]:
+              - /url: /methodology
+          - listitem [ref=e36]:
+            - link "Contact" [ref=e37] [cursor=pointer]:
+              - /url: /contact
+      - generic [ref=e38]:
+        - heading "Legal" [level=4] [ref=e39]
+        - list [ref=e40]:
+          - listitem [ref=e41]:
+            - link "Privacy" [ref=e42] [cursor=pointer]:
+              - /url: /privacy
+          - listitem [ref=e43]:
+            - link "Terms" [ref=e44] [cursor=pointer]:
+              - /url: /terms
+    - generic [ref=e46]:
+      - paragraph [ref=e47]: © 2026 HackTheCart. All prices observed from public retailer pages.
+      - paragraph [ref=e48]: "FTC disclosure: HackTheCart does not accept payment for placement. Some outbound links may be affiliate links; affiliate status never affects ranking."

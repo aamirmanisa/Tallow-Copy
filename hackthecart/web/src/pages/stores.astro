@@ -51,7 +51,7 @@ try {
               <span class="sc-badge sc-delivery">{p}</span>
             ))}
           </div>
-          <div class="sc-cta">Browse products →</div>
+          <div class="sc-cta">Browse products &rarr;</div>
         </a>
       ))}
     </div>
@@ -66,14 +66,20 @@ try {
   }
   .sp-header {
     margin-bottom: 32px;
+    padding-bottom: 24px;
+    border-bottom: 1px solid var(--ink-08);
   }
   .sp-header h1 {
-    font-size: 28px;
-    font-weight: 700;
+    font-family: var(--serif);
+    font-size: 32px;
+    font-weight: 400;
+    color: var(--ink);
+    letter-spacing: -0.01em;
     margin-bottom: 8px;
   }
   .sp-header p {
-    color: #64748b;
+    font-family: var(--sans);
+    color: var(--ink-50);
     font-size: 15px;
   }
   .store-grid {
@@ -84,27 +90,29 @@ try {
   .store-card {
     display: block;
     background: #fff;
-    border: 1px solid #e2e8f0;
-    border-radius: 12px;
+    border: 1px solid var(--ink-08);
+    border-radius: 4px;
     padding: 24px;
     text-decoration: none;
     color: inherit;
-    transition: border-color 150ms, box-shadow 150ms;
+    transition: border-color 150ms;
   }
   .store-card:hover {
-    border-color: #0d7377;
-    box-shadow: 0 4px 16px rgba(13, 115, 119, 0.08);
+    border-color: var(--teal);
   }
   .sc-name {
+    font-family: var(--serif);
     font-size: 20px;
-    font-weight: 700;
+    font-weight: 400;
+    color: var(--ink);
     margin-bottom: 8px;
   }
   .sc-meta {
     display: flex;
     gap: 12px;
+    font-family: var(--sans);
     font-size: 13px;
-    color: #64748b;
+    color: var(--ink-50);
     margin-bottom: 12px;
   }
   .sc-badges {
@@ -115,23 +123,36 @@ try {
   }
   .sc-badge {
     padding: 2px 8px;
+    font-family: var(--mono);
     font-size: 10px;
     font-weight: 700;
-    border-radius: 4px;
+    border-radius: 2px;
     text-transform: uppercase;
     letter-spacing: 0.04em;
   }
   .sc-snap {
-    background: #e8f5ec;
-    color: #1a8a42;
+    background: var(--green-light);
+    color: var(--green);
   }
   .sc-delivery {
-    background: #e6f5f5;
-    color: #0d7377;
+    background: var(--teal-light);
+    color: var(--teal);
   }
   .sc-cta {
+    font-family: var(--sans);
     font-size: 13px;
     font-weight: 600;
-    color: #0d7377;
+    color: var(--teal);
+  }
+
+  @media (max-width: 768px) {
+    .store-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+  @media (min-width: 769px) and (max-width: 1024px) {
+    .store-grid {
+      grid-template-columns: repeat(2, 1fr);
+    }
   }
 </style>

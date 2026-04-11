@@ -1,0 +1,153 @@
+- generic [active] [ref=e1]:
+  - generic [ref=e2]:
+    - banner [ref=e3]:
+      - navigation [ref=e5]:
+        - generic [ref=e6]:
+          - generic [ref=e7]:
+            - button "main menu" [ref=e9] [cursor=pointer]:
+              - img [ref=e10]
+            - link "Global home page link" [ref=e13] [cursor=pointer]:
+              - /url: /shop
+              - img "Shipt logo" [ref=e14]
+          - search [ref=e24]:
+            - combobox [ref=e25]:
+              - 'textbox "Product Search: suggestions appear below" [ref=e28]':
+                - /placeholder: Search
+                - text: large eggs
+            - button "reset" [ref=e29] [cursor=pointer]:
+              - img [ref=e30]
+            - button "Submit Search" [ref=e33] [cursor=pointer]:
+              - img [ref=e34]
+          - generic [ref=e36]:
+            - generic [ref=e38]:
+              - paragraph [ref=e39]: Deliver to
+              - button "Store selection button for H-E-B. Click to change store." [ref=e40] [cursor=pointer]:
+                - generic [ref=e41]:
+                  - paragraph [ref=e42]: 21503 Iron Oak Ln
+                  - img [ref=e43]
+            - link "0 items in cart. Click to view cart." [ref=e47] [cursor=pointer]:
+              - /url: /shop/cart
+              - img [ref=e48]
+            - generic [ref=e52]:
+              - link "Sign in" [ref=e53] [cursor=pointer]:
+                - /url: /login?next=%2Fshop%2Fh-e-b%2Fsearch%3Fquery%3Dlarge%2Beggs
+                - generic [ref=e54]: Sign in
+              - link "Sign up" [ref=e55] [cursor=pointer]:
+                - /url: /signup?next=%2Fshop%2Fh-e-b%2Fsearch%3Fquery%3Dlarge%2Beggs
+                - generic [ref=e56]: Sign up
+      - generic [ref=e59]:
+        - generic [ref=e61]:
+          - link "H-E-B home page. Click to navigate to store home page." [ref=e62] [cursor=pointer]:
+            - /url: /shop/h-e-b?skipSsr=true
+          - generic:
+            - generic:
+              - paragraph
+        - generic:
+          - generic:
+            - menu
+    - contentinfo [ref=e73]:
+      - generic [ref=e75]:
+        - generic [ref=e76]:
+          - link "Shipt logo" [ref=e77] [cursor=pointer]:
+            - /url: /
+            - img "Shipt logo" [ref=e78]
+          - generic [ref=e85]:
+            - generic [ref=e86]:
+              - paragraph [ref=e87]: Using Shipt
+              - list "Using Shipt" [ref=e88]:
+                - listitem [ref=e89]:
+                  - link "Gift Cards" [ref=e90] [cursor=pointer]:
+                    - /url: /gift
+                    - paragraph [ref=e91]: Gift Cards
+                - listitem [ref=e92]:
+                  - link "Help" [ref=e93] [cursor=pointer]:
+                    - /url: https://help.shipt.com
+                    - paragraph [ref=e94]: Help
+                - listitem [ref=e95]:
+                  - link "Sign up" [ref=e96] [cursor=pointer]:
+                    - /url: /signup?referrerUrl=https%3A%2F%2Fwww.shipt.com
+                    - paragraph [ref=e97]: Sign up
+            - generic [ref=e98]:
+              - paragraph [ref=e99]: Resources
+              - list "Resources" [ref=e100]:
+                - listitem [ref=e101]:
+                  - link "About us" [ref=e102] [cursor=pointer]:
+                    - /url: https://www.shipt.com/about/
+                    - paragraph [ref=e103]: About us
+                - listitem [ref=e104]:
+                  - link "Partner with us" [ref=e105] [cursor=pointer]:
+                    - /url: https://partner.shipt.com/join
+                    - paragraph [ref=e106]: Partner with us
+                - listitem [ref=e107]:
+                  - link "Careers" [ref=e108] [cursor=pointer]:
+                    - /url: /corporate/careers
+                    - paragraph [ref=e109]: Careers
+                - listitem [ref=e110]:
+                  - link "Press" [ref=e111] [cursor=pointer]:
+                    - /url: https://corporate.shipt.com/news
+                    - paragraph [ref=e112]: Press
+                - listitem [ref=e113]:
+                  - link "Grocery delivery" [ref=e114] [cursor=pointer]:
+                    - /url: /delivery/grocery-delivery
+                    - paragraph [ref=e115]: Grocery delivery
+                - listitem [ref=e116]:
+                  - link "Sitemap" [ref=e117] [cursor=pointer]:
+                    - /url: /sitemap-index
+                    - paragraph [ref=e118]: Sitemap
+            - generic [ref=e119]:
+              - paragraph [ref=e120]: Community
+              - list "Community" [ref=e121]:
+                - listitem [ref=e122]:
+                  - link "Get paid to shop" [ref=e123] [cursor=pointer]:
+                    - /url: /shopper/be-a-shopper
+                    - paragraph [ref=e124]: Get paid to shop
+                - listitem [ref=e125]:
+                  - link "Blog" [ref=e126] [cursor=pointer]:
+                    - /url: /blog
+                    - paragraph [ref=e127]: Blog
+                - listitem [ref=e128]:
+                  - link "Contact us" [ref=e129] [cursor=pointer]:
+                    - /url: /contact
+                    - paragraph [ref=e130]: Contact us
+                - listitem [ref=e131]:
+                  - link "Trust and safety" [ref=e132] [cursor=pointer]:
+                    - /url: https://www.shipt.com/legal/trustandsafety
+                    - paragraph [ref=e133]: Trust and safety
+        - generic [ref=e134]:
+          - generic [ref=e135]:
+            - link "Follow Shipt on facebook" [ref=e136] [cursor=pointer]:
+              - /url: https://www.facebook.com/Shipt
+              - img [ref=e137]
+            - link "Follow Shipt on instagram" [ref=e139] [cursor=pointer]:
+              - /url: https://www.instagram.com/shipt/
+              - img [ref=e140]
+            - link "Follow Shipt on pinterest" [ref=e144] [cursor=pointer]:
+              - /url: https://www.pinterest.com/shipt/
+              - img [ref=e145]
+            - link "Follow Shipt on twitter" [ref=e147] [cursor=pointer]:
+              - /url: https://twitter.com/Shipt
+              - img [ref=e148]
+          - generic [ref=e151]:
+            - link "Shipt App in Apple App Store" [ref=e152] [cursor=pointer]:
+              - /url: https://xhmm.app.link/gSclncQPyNb
+              - img [ref=e153]
+            - link "Shipt App in Google Play" [ref=e180] [cursor=pointer]:
+              - /url: https://xhmm.app.link/gSclncQPyNb
+              - img [ref=e181]
+        - paragraph [ref=e201]: © 2026 Shipt, Inc. and its services are not necessarily affiliated or endorsed by the retailers on this site. Shipt does not operate in Alaska, Wyoming, and West Virginia.
+        - generic [ref=e202]:
+          - link "Terms of service" [ref=e204] [cursor=pointer]:
+            - /url: https://www.shipt.com/legal/terms-of-service
+          - link "Privacy" [ref=e207] [cursor=pointer]:
+            - /url: https://www.shipt.com/legal/privacy-policy
+          - link "CA privacy rights" [ref=e210] [cursor=pointer]:
+            - /url: https://www.shipt.com/legal/privacy-policy#california
+          - generic [ref=e211]:
+            - img [ref=e213]
+            - link "Your privacy choices" [ref=e218] [cursor=pointer]:
+              - /url: https://www.shipt.com/privacy/intake-form
+          - link "Health Data Privacy" [ref=e221] [cursor=pointer]:
+            - /url: https://www.shipt.com/legal/health-data-privacy-policy
+          - link "Interest-based ads" [ref=e224] [cursor=pointer]:
+            - /url: https://www.shipt.com/legal/privacy-policy#online-ad-choices
+  - alert [ref=e225]

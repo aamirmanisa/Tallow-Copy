@@ -10,6 +10,7 @@ pub mod models;
 pub mod observability;
 pub mod openapi;
 pub mod routes;
+pub mod seed;
 pub mod state;
 
 use axum::extract::Request;
@@ -99,10 +100,16 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/stores", get(routes::store_profile::list_stores))
         .route("/stores/{chain}", get(routes::store_profile::store_profile))
         .route(
+            "/recipe-to-basket",
+            post(routes::recipe_to_basket::recipe_to_basket),
+        )
+        .route(
             "/stores/{chain}/{zip}",
             get(routes::store_profile::store_profile_zip),
         )
         .route("/equivalents/{id}", get(routes::equivalents::equivalents))
+        .route("/typeahead", get(routes::typeahead::typeahead))
+        .route("/health", get(routes::health::health))
         .route(
             "/honesty-audit.json",
             get(routes::honesty_audit::honesty_audit),
@@ -130,10 +137,6 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/watchlists", get(routes::watchlist::list_watchlists))
         .route("/alerts", get(routes::alerts::list_alerts))
         .route("/basket/optimize", post(routes::basket::optimize_basket))
-        .route(
-            "/recipe-to-basket",
-            post(routes::recipe_to_basket::recipe_to_basket),
-        )
         .route("/billing/checkout", post(routes::billing::create_checkout))
         .route("/billing/portal", post(routes::billing::create_portal))
         .route("/account/export", post(routes::gdpr::export_data))
@@ -187,7 +190,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
 
     // ---- CORS --------------------------------------------------------------
     let allowed_origins = std::env::var("CORS_ALLOWED_ORIGINS")
-        .unwrap_or_else(|_| "http://localhost:4321,https://hackthecart.app".to_string())
+        .unwrap_or_else(|_| "http://localhost:4321,https://hackthecart.com,https://www.hackthecart.com".to_string())
         .split(',')
         .filter_map(|s| HeaderValue::from_str(s.trim()).ok())
         .collect::<Vec<_>>();

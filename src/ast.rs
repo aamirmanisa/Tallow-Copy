@@ -267,6 +267,9 @@ pub enum StmtKind {
     Loop {
         body: Block,
     },
+    Defer {
+        body: Block,
+    },
 }
 
 // ── Expressions ──────────────────────────────────────────────────────────────
@@ -478,6 +481,7 @@ pub enum UnOp {
     Neg,
     Not,
     BitNot,
+    Deref, // *expr — unbox a Box<T>
 }
 
 // ── Type Expressions ─────────────────────────────────────────────────────────
@@ -514,4 +518,10 @@ pub enum TypeExprKind {
         params: Vec<TypeExpr>,
         return_type: Box<TypeExpr>,
     },
+    /// Heap-indirected type: `Box<T>` — enables recursive data types
+    Boxed(Box<TypeExpr>),
+    /// `impl TraitName` — static dispatch trait constraint
+    ImplTrait(String),
+    /// `dyn TraitName` — dynamic dispatch trait object
+    DynTrait(String),
 }

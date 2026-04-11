@@ -1,0 +1,354 @@
+- generic [active] [ref=e1]:
+  - banner [ref=e2]:
+    - generic [ref=e3]: hackthecart
+    - navigation [ref=e4]:
+      - link "Home" [ref=e5] [cursor=pointer]:
+        - /url: /
+      - link "Search" [ref=e6] [cursor=pointer]:
+        - /url: /search
+      - link "Stores" [ref=e7] [cursor=pointer]:
+        - /url: /stores
+      - link "Recipes" [ref=e8] [cursor=pointer]:
+        - /url: /recipe
+      - link "Calculator" [ref=e9] [cursor=pointer]:
+        - /url: /calculator
+  - generic [ref=e10]:
+    - generic [ref=e11]: Houston Edition · April 10, 2026
+    - generic [ref=e12]: Browse every product at every store
+  - generic [ref=e13]:
+    - generic [ref=e14]:
+      - heading "Houston Grocery Stores" [level=1] [ref=e15]
+      - paragraph [ref=e16]: Browse products and compare prices at each store. Every price is the real shelf price — no delivery markups.
+    - generic [ref=e17]:
+      - link "H-E-B 90 Houston locations · Updated 14 min ago 12,847 Products 342 On sale 0.97x Price index SNAP Favor Shipt Browse all products →" [ref=e18] [cursor=pointer]:
+        - /url: "#heb-profile"
+        - generic [ref=e19]: H-E-B
+        - generic [ref=e20]: 90 Houston locations · Updated 14 min ago
+        - generic [ref=e21]:
+          - generic [ref=e22]:
+            - generic [ref=e23]: 12,847
+            - generic [ref=e24]: Products
+          - generic [ref=e25]:
+            - generic [ref=e26]: "342"
+            - generic [ref=e27]: On sale
+          - generic [ref=e28]:
+            - generic [ref=e29]: 0.97x
+            - generic [ref=e30]: Price index
+        - generic [ref=e31]:
+          - generic [ref=e32]: SNAP
+          - generic [ref=e33]: Favor
+          - generic [ref=e34]: Shipt
+        - generic [ref=e35]: Browse all products →
+      - link "Kroger 100 Houston locations · Updated 22 min ago 14,203 Products 518 On sale 1.02x Price index SNAP Instacart Shipt Browse all products →" [ref=e36] [cursor=pointer]:
+        - /url: "#"
+        - generic [ref=e37]: Kroger
+        - generic [ref=e38]: 100 Houston locations · Updated 22 min ago
+        - generic [ref=e39]:
+          - generic [ref=e40]:
+            - generic [ref=e41]: 14,203
+            - generic [ref=e42]: Products
+          - generic [ref=e43]:
+            - generic [ref=e44]: "518"
+            - generic [ref=e45]: On sale
+          - generic [ref=e46]:
+            - generic [ref=e47]: 1.02x
+            - generic [ref=e48]: Price index
+        - generic [ref=e49]:
+          - generic [ref=e50]: SNAP
+          - generic [ref=e51]: Instacart
+          - generic [ref=e52]: Shipt
+        - generic [ref=e53]: Browse all products →
+      - link "Walmart 80 Houston locations · Updated 8 min ago 18,412 Products 287 On sale 0.94x Price index SNAP Walmart+ Browse all products →" [ref=e54] [cursor=pointer]:
+        - /url: "#"
+        - generic [ref=e55]: Walmart
+        - generic [ref=e56]: 80 Houston locations · Updated 8 min ago
+        - generic [ref=e57]:
+          - generic [ref=e58]:
+            - generic [ref=e59]: 18,412
+            - generic [ref=e60]: Products
+          - generic [ref=e61]:
+            - generic [ref=e62]: "287"
+            - generic [ref=e63]: On sale
+          - generic [ref=e64]:
+            - generic [ref=e65]: 0.94x
+            - generic [ref=e66]: Price index
+        - generic [ref=e67]:
+          - generic [ref=e68]: SNAP
+          - generic [ref=e69]: Walmart+
+        - generic [ref=e70]: Browse all products →
+      - link "Aldi 30 Houston locations · Updated 1 hr ago 1,423 Products 64 On sale 0.88x Price index SNAP Instacart Browse all products →" [ref=e71] [cursor=pointer]:
+        - /url: "#"
+        - generic [ref=e72]: Aldi
+        - generic [ref=e73]: 30 Houston locations · Updated 1 hr ago
+        - generic [ref=e74]:
+          - generic [ref=e75]:
+            - generic [ref=e76]: 1,423
+            - generic [ref=e77]: Products
+          - generic [ref=e78]:
+            - generic [ref=e79]: "64"
+            - generic [ref=e80]: On sale
+          - generic [ref=e81]:
+            - generic [ref=e82]: 0.88x
+            - generic [ref=e83]: Price index
+        - generic [ref=e84]:
+          - generic [ref=e85]: SNAP
+          - generic [ref=e86]: Instacart
+        - generic [ref=e87]: Browse all products →
+      - link "Target 30 Houston locations · Updated 45 min ago 5,892 Products 193 On sale 1.06x Price index SNAP Shipt Browse all products →" [ref=e88] [cursor=pointer]:
+        - /url: "#"
+        - generic [ref=e89]: Target
+        - generic [ref=e90]: 30 Houston locations · Updated 45 min ago
+        - generic [ref=e91]:
+          - generic [ref=e92]:
+            - generic [ref=e93]: 5,892
+            - generic [ref=e94]: Products
+          - generic [ref=e95]:
+            - generic [ref=e96]: "193"
+            - generic [ref=e97]: On sale
+          - generic [ref=e98]:
+            - generic [ref=e99]: 1.06x
+            - generic [ref=e100]: Price index
+        - generic [ref=e101]:
+          - generic [ref=e102]: SNAP
+          - generic [ref=e103]: Shipt
+        - generic [ref=e104]: Browse all products →
+      - link "Fiesta Mart 40 Houston locations · Updated 3 hr ago 8,234 Products 156 On sale 0.91x Price index SNAP Instacart Browse all products →" [ref=e105] [cursor=pointer]:
+        - /url: "#"
+        - generic [ref=e106]: Fiesta Mart
+        - generic [ref=e107]: 40 Houston locations · Updated 3 hr ago
+        - generic [ref=e108]:
+          - generic [ref=e109]:
+            - generic [ref=e110]: 8,234
+            - generic [ref=e111]: Products
+          - generic [ref=e112]:
+            - generic [ref=e113]: "156"
+            - generic [ref=e114]: On sale
+          - generic [ref=e115]:
+            - generic [ref=e116]: 0.91x
+            - generic [ref=e117]: Price index
+        - generic [ref=e118]:
+          - generic [ref=e119]: SNAP
+          - generic [ref=e120]: Instacart
+        - generic [ref=e121]: Browse all products →
+  - separator [ref=e122]
+  - generic [ref=e123]:
+    - generic [ref=e124]:
+      - generic [ref=e125]:
+        - link "← All stores" [ref=e126] [cursor=pointer]:
+          - /url: /stores
+        - generic [ref=e127]: H-E-B
+        - generic [ref=e128]: 90 Houston locations · 12,847 products tracked · Updated 14 min ago
+      - generic [ref=e129]:
+        - generic [ref=e130]:
+          - generic [ref=e131]: "342"
+          - text: On sale
+        - generic [ref=e132]:
+          - generic [ref=e133]: 11,204
+          - text: SNAP items
+        - generic [ref=e134]:
+          - generic [ref=e135]: "847"
+          - text: Not EBT (SB 379)
+        - generic [ref=e136]:
+          - generic [ref=e137]: 0.97x
+          - text: Price index
+    - generic [ref=e138]:
+      - generic [ref=e139]: Accepts SNAP EBT
+      - generic [ref=e140]: Delivers via Favor
+      - generic [ref=e141]: Delivers via Shipt
+      - generic [ref=e142]: "Last crawled: 14 min ago"
+    - generic [ref=e143]:
+      - complementary [ref=e144]:
+        - heading "Categories" [level=3] [ref=e145]
+        - list [ref=e146]:
+          - listitem [ref=e147]:
+            - link "Dairy & Eggs 1,842" [ref=e148] [cursor=pointer]:
+              - /url: "#"
+              - text: Dairy & Eggs
+              - generic [ref=e149]: 1,842
+          - listitem [ref=e150]:
+            - link "Produce 1,623" [ref=e151] [cursor=pointer]:
+              - /url: "#"
+              - text: Produce
+              - generic [ref=e152]: 1,623
+          - listitem [ref=e153]:
+            - link "Meat & Seafood 1,418" [ref=e154] [cursor=pointer]:
+              - /url: "#"
+              - text: Meat & Seafood
+              - generic [ref=e155]: 1,418
+          - listitem [ref=e156]:
+            - link "Pantry 2,104" [ref=e157] [cursor=pointer]:
+              - /url: "#"
+              - text: Pantry
+              - generic [ref=e158]: 2,104
+          - listitem [ref=e159]:
+            - link "Beverages 1,356" [ref=e160] [cursor=pointer]:
+              - /url: "#"
+              - text: Beverages
+              - generic [ref=e161]: 1,356
+          - listitem [ref=e162]:
+            - link "Frozen 987" [ref=e163] [cursor=pointer]:
+              - /url: "#"
+              - text: Frozen
+              - generic [ref=e164]: "987"
+          - listitem [ref=e165]:
+            - link "Snacks 1,245" [ref=e166] [cursor=pointer]:
+              - /url: "#"
+              - text: Snacks
+              - generic [ref=e167]: 1,245
+          - listitem [ref=e168]:
+            - link "Bakery 423" [ref=e169] [cursor=pointer]:
+              - /url: "#"
+              - text: Bakery
+              - generic [ref=e170]: "423"
+          - listitem [ref=e171]:
+            - link "Baby & Kids 312" [ref=e172] [cursor=pointer]:
+              - /url: "#"
+              - text: Baby & Kids
+              - generic [ref=e173]: "312"
+          - listitem [ref=e174]:
+            - link "Household 891" [ref=e175] [cursor=pointer]:
+              - /url: "#"
+              - text: Household
+              - generic [ref=e176]: "891"
+          - listitem [ref=e177]:
+            - link "Health 646" [ref=e178] [cursor=pointer]:
+              - /url: "#"
+              - text: Health
+              - generic [ref=e179]: "646"
+        - heading "Filters" [level=3] [ref=e180]
+        - generic [ref=e181] [cursor=pointer]:
+          - checkbox "On sale only" [ref=e182]
+          - text: On sale only
+        - generic [ref=e183] [cursor=pointer]:
+          - checkbox "SNAP eligible" [ref=e184]
+          - text: SNAP eligible
+        - generic [ref=e185] [cursor=pointer]:
+          - checkbox "High protein ≥10g" [ref=e186]
+          - text: High protein ≥10g
+        - generic [ref=e187] [cursor=pointer]:
+          - checkbox "GLP-1 friendly" [ref=e188]
+          - text: GLP-1 friendly
+        - generic [ref=e189] [cursor=pointer]:
+          - checkbox "Halal certified" [ref=e190]
+          - text: Halal certified
+        - generic [ref=e191] [cursor=pointer]:
+          - checkbox "Organic" [ref=e192]
+          - text: Organic
+        - generic [ref=e193] [cursor=pointer]:
+          - checkbox "Kosher" [ref=e194]
+          - text: Kosher
+      - generic [ref=e195]:
+        - generic [ref=e196]:
+          - textbox "Search H-E-B products..." [ref=e197]
+          - combobox [ref=e198]:
+            - 'option "Sort: Relevance" [selected]'
+            - 'option "Price: Low → High"'
+            - 'option "Price: High → Low"'
+            - option "On Sale"
+            - option "$/unit"
+            - option "$/g protein"
+        - generic [ref=e199]: Top deals at H-E-B this week
+        - generic [ref=e200]:
+          - generic [ref=e201]:
+            - generic [ref=e202]: H-E-B Cut Green Beans, 14.5 oz
+            - generic [ref=e203]:
+              - generic [ref=e204]: $0.95
+              - generic [ref=e205]: $1.09
+          - generic [ref=e206]:
+            - generic [ref=e207]: Hellmann's Mayo, 30 oz
+            - generic [ref=e208]:
+              - generic [ref=e209]: $6.05
+              - generic [ref=e210]: $7.25
+          - generic [ref=e211]:
+            - generic [ref=e212]: Swanson Chicken Broth, 32 oz
+            - generic [ref=e213]:
+              - generic [ref=e214]: $2.39
+              - generic [ref=e215]: $3.05
+          - generic [ref=e216]:
+            - generic [ref=e217]: HCF Powdered Sugar, 2 lb
+            - generic [ref=e218]:
+              - generic [ref=e219]: $2.30
+              - generic [ref=e220]: $2.90
+          - generic [ref=e221]:
+            - generic [ref=e222]: Velveeta Shells, 12 oz
+            - generic [ref=e223]:
+              - generic [ref=e224]: $2.89
+              - generic [ref=e225]: $3.45
+        - generic [ref=e226]:
+          - generic [ref=e227] [cursor=pointer]:
+            - generic [ref=e228]: 🥚
+            - generic [ref=e229]: Hill Country Fare Grade A Large White Eggs
+            - generic [ref=e230]: H-E-B · 12 ct
+            - generic [ref=e231]:
+              - generic [ref=e232]: $2.29
+              - generic [ref=e233]: $0.19/egg
+            - generic [ref=e234]:
+              - generic [ref=e235]: SNAP
+              - generic [ref=e236]: GLP-1
+          - generic [ref=e237] [cursor=pointer]:
+            - generic [ref=e238]: 🥛
+            - generic [ref=e239]: H-E-B Whole Milk
+            - generic [ref=e240]: H-E-B · 1 gallon
+            - generic [ref=e241]:
+              - generic [ref=e242]: $3.62
+              - generic [ref=e243]: $0.028/oz
+            - generic [ref=e245]: SNAP
+          - generic [ref=e246] [cursor=pointer]:
+            - generic [ref=e247]: 🍗
+            - generic [ref=e248]: H-E-B Natural Chicken Breast, Boneless Skinless
+            - generic [ref=e249]: H-E-B · per lb
+            - generic [ref=e250]:
+              - generic [ref=e251]: $2.99
+              - generic [ref=e252]: $0.048/g protein
+            - generic [ref=e253]:
+              - generic [ref=e254]: SNAP
+              - generic [ref=e255]: SALE
+              - generic [ref=e256]: GLP-1
+          - generic [ref=e257] [cursor=pointer]:
+            - generic [ref=e258]: 🍞
+            - generic [ref=e259]: Mrs Baird's White Bread
+            - generic [ref=e260]: Mrs Baird's · 20 oz
+            - generic [ref=e261]:
+              - generic [ref=e262]: $3.48
+              - generic [ref=e263]: $0.17/oz
+            - generic [ref=e265]: SNAP
+          - generic [ref=e266] [cursor=pointer]:
+            - generic [ref=e267]: 🥤
+            - generic [ref=e268]: Coca-Cola Classic, 12-pack cans
+            - generic [ref=e269]: Coca-Cola · 12 × 12 oz
+            - generic [ref=e270]:
+              - generic [ref=e271]: $6.98
+              - generic [ref=e272]: $0.048/oz
+            - generic [ref=e274]: Not EBT in TX
+          - generic [ref=e275] [cursor=pointer]:
+            - generic [ref=e276]: 🫓
+            - generic [ref=e277]: H-E-B Flour Tortillas, Burrito Size
+            - generic [ref=e278]: H-E-B · 10 ct
+            - generic [ref=e279]:
+              - generic [ref=e280]: $2.48
+              - generic [ref=e281]: $0.25/ea
+            - generic [ref=e283]: SNAP
+          - generic [ref=e284] [cursor=pointer]:
+            - generic [ref=e285]: 🥑
+            - generic [ref=e286]: Hass Avocados, Large
+            - generic [ref=e287]: Produce · each
+            - generic [ref=e288]:
+              - generic [ref=e289]: $0.88
+              - generic [ref=e290]: $0.88/ea
+            - generic [ref=e292]: SNAP
+          - generic [ref=e293] [cursor=pointer]:
+            - generic [ref=e294]: 🧀
+            - generic [ref=e295]: H-E-B Cottage Cheese, Small Curd
+            - generic [ref=e296]: H-E-B · 16 oz
+            - generic [ref=e297]:
+              - generic [ref=e298]: $2.98
+              - generic [ref=e299]: $0.019/g protein
+            - generic [ref=e300]:
+              - generic [ref=e301]: SNAP
+              - generic [ref=e302]: GLP-1
+  - contentinfo [ref=e303]:
+    - strong [ref=e304]: We never personalize prices.
+    - text: Every user sees the same results.
+    - link "Verify the audit log →" [ref=e305] [cursor=pointer]:
+      - /url: /honesty-audit.json
+    - text: "SNAP/EBT: Texas restricts EBT for candy + sweetened drinks (SB 379) eff. April 1, 2026."

@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1440, initial-scale=1.0">
+<title>HackTheCart — Houston Grocery Stores</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --serif: 'DM Serif Display', Georgia, serif;
+  --sans: 'Outfit', system-ui, sans-serif;
+  --mono: 'JetBrains Mono', monospace;
+  --paper: #faf8f4; --ink: #1a1714; --ink-50: #6b6358; --ink-30: #9e9487;
+  --ink-15: #cec6b9; --ink-08: #e8e2d8; --ink-04: #f3efe8;
+  --teal: #0d7377; --teal-dark: #065456; --teal-light: #e6f5f5;
+  --green: #1a8a42; --green-light: #e8f5ec;
+  --gold: #c49008; --gold-light: #fdf6e3;
+  --red: #c4381a; --red-light: #fdf0ec;
+  --coral: #e86c50;
+}
+*,*::before,*::after { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: var(--sans); background: var(--paper); color: var(--ink); font-size: 15px; line-height: 1.55; -webkit-font-smoothing: antialiased; }
+body::before { content: ""; position: fixed; inset: 0; z-index: 10000; pointer-events: none; opacity: 0.025; background: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='g'%3E%3CfeTurbulence baseFrequency='0.7' numOctaves='4' type='fractalNoise' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E"); background-size: 256px; }
+
+/* Masthead */
+.masthead { padding: 12px 48px; display: flex; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--ink-08); position: sticky; top: 0; z-index: 50; background: var(--paper); }
+.masthead-logo { font-family: var(--serif); font-size: 22px; }
+.masthead-logo b { color: var(--teal); }
+.masthead-nav { display: flex; gap: 28px; }
+.masthead-nav a { font-size: 13px; font-weight: 500; color: var(--ink-50); text-decoration: none; text-transform: uppercase; letter-spacing: 0.06em; }
+.masthead-nav a.active { color: var(--ink); border-bottom: 2px solid var(--teal); padding-bottom: 2px; }
+.edition { background: var(--teal); padding: 7px 48px; font-size: 11px; color: rgba(255,255,255,0.75); font-weight: 500; text-transform: uppercase; letter-spacing: 0.08em; display: flex; justify-content: space-between; }
+.edition span.w { color: #fff; }
+
+/* Page header */
+.page { max-width: 1280px; margin: 0 auto; padding: 40px 48px; }
+.page-head { margin-bottom: 32px; border-bottom: 3px double var(--ink); padding-bottom: 20px; }
+.page-head h1 { font-family: var(--serif); font-size: 36px; font-weight: 400; margin-bottom: 4px; }
+.page-head p { font-size: 15px; color: var(--ink-50); }
+
+/* Store grid — 3 column, cards */
+.store-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.store-card { background: var(--paper); border: 1px solid var(--ink-15); padding: 24px; cursor: pointer; transition: border-color 120ms, background 120ms; text-decoration: none; color: inherit; display: block; position: relative; }
+.store-card:hover { border-color: var(--teal); background: var(--teal-light); }
+.store-card::before { content: ""; position: absolute; top: 0; left: 0; width: 4px; height: 100%; background: var(--ink-15); transition: background 120ms; }
+.store-card:hover::before { background: var(--teal); }
+/* Per-store accent colors */
+.store-card[data-store="heb"]::before { background: #cc1c18; }
+.store-card[data-store="kroger"]::before { background: #1952a0; }
+.store-card[data-store="walmart"]::before { background: #0071dc; }
+.store-card[data-store="target"]::before { background: #cc0000; }
+.store-card[data-store="aldi"]::before { background: #00447c; }
+.store-card[data-store="sams"]::before { background: #006747; }
+.store-card[data-store="costco"]::before { background: #e31837; }
+.store-card[data-store="wholefoods"]::before { background: #004e2a; }
+.store-card[data-store="sprouts"]::before { background: #4c8c2b; }
+.store-card[data-store="traderjoes"]::before { background: #b8292f; }
+.store-card[data-store="fiesta"]::before { background: #e6332a; }
+.store-card[data-store="hmart"]::before { background: #e4002b; }
+.sc-name { font-family: var(--serif); font-size: 22px; font-weight: 400; margin-bottom: 4px; }
+.sc-locs { font-size: 12px; color: var(--ink-30); margin-bottom: 10px; }
+.sc-stats { display: flex; gap: 16px; margin-bottom: 10px; }
+.sc-stat { display: flex; flex-direction: column; }
+.sc-stat-val { font-family: var(--mono); font-weight: 700; font-size: 18px; font-variant-numeric: tabular-nums; }
+.sc-stat-lbl { font-size: 9px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-30); font-weight: 600; }
+.sc-badges { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 10px; }
+.scb { padding: 2px 7px; font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+.scb-snap { background: var(--green); color: #fff; }
+.scb-delivery { background: var(--teal); color: #fff; }
+.scb-notx { background: var(--gold); color: #fff; }
+.sc-cta { font-size: 12px; font-weight: 600; color: var(--teal); text-transform: uppercase; letter-spacing: 0.04em; }
+
+/* ===== STORE PROFILE (below the grid) ===== */
+.profile { max-width: 1280px; margin: 0 auto; padding: 0 48px 48px; }
+.prof-header { border-top: 3px solid #cc1c18; padding-top: 24px; margin-bottom: 24px; display: flex; justify-content: space-between; align-items: flex-start; }
+.prof-back { font-size: 12px; color: var(--ink-30); text-decoration: none; display: block; margin-bottom: 8px; }
+.prof-name { font-family: var(--serif); font-size: 40px; font-weight: 400; }
+.prof-sub { font-size: 14px; color: var(--ink-50); margin-top: 4px; }
+.prof-quick { display: flex; gap: 16px; }
+.pq { padding: 14px 18px; border: 1px solid var(--ink-08); text-align: center; }
+.pq-val { font-family: var(--mono); font-weight: 700; font-size: 22px; font-variant-numeric: tabular-nums; display: block; }
+.pq-lbl { font-size: 9px; text-transform: uppercase; letter-spacing: 0.08em; color: var(--ink-30); font-weight: 600; }
+.pq-warn { background: var(--gold-light); border-color: var(--gold); }
+.prof-badges { display: flex; gap: 5px; margin: 16px 0; }
+.pb { padding: 3px 10px; font-size: 10px; font-weight: 600; }
+.pb-snap { background: var(--green-light); color: var(--green); }
+.pb-del { background: var(--teal-light); color: var(--teal); }
+.pb-fresh { background: var(--ink-04); color: var(--ink-50); border: 1px solid var(--ink-08); }
+
+/* Layout: sidebar + products */
+.prof-layout { display: grid; grid-template-columns: 220px 1fr; gap: 24px; }
+.sidebar h3 { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; color: var(--ink-30); margin-bottom: 8px; margin-top: 16px; }
+.sidebar h3:first-child { margin-top: 0; }
+.cat-list { list-style: none; }
+.cat-list li a { display: flex; justify-content: space-between; padding: 4px 0; font-size: 13px; color: var(--ink-50); text-decoration: none; border-bottom: 1px solid var(--ink-04); }
+.cat-list li a:hover { color: var(--teal); }
+.cat-count { font-family: var(--mono); font-size: 11px; color: var(--ink-30); }
+.filter-opt { display: flex; align-items: center; gap: 7px; padding: 4px 0; font-size: 12px; color: var(--ink-50); cursor: pointer; }
+.filter-opt input { accent-color: var(--teal); }
+
+/* Products header */
+.prod-head { display: flex; gap: 12px; margin-bottom: 16px; align-items: center; }
+.prod-search { flex: 1; padding: 10px 14px; border: 1px solid var(--ink-08); font-size: 14px; font-family: var(--sans); outline: none; background: var(--paper); }
+.prod-search:focus { border-color: var(--teal); }
+.prod-sort { padding: 10px 12px; border: 1px solid var(--ink-08); font-size: 12px; font-family: var(--sans); background: var(--paper); }
+
+/* Deals rail */
+.deals-label { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.1em; color: var(--coral); margin-bottom: 8px; }
+.deals-row { display: flex; gap: 10px; margin-bottom: 20px; overflow-x: auto; }
+.deal-card { min-width: 160px; border: 1px solid var(--ink-08); padding: 14px; background: var(--gold-light); flex-shrink: 0; }
+.deal-name { font-size: 12px; font-weight: 600; margin-bottom: 4px; line-height: 1.2; }
+.deal-prices { display: flex; align-items: baseline; gap: 6px; }
+.deal-price { font-family: var(--mono); font-weight: 700; font-size: 18px; color: var(--red); }
+.deal-was { font-size: 12px; color: var(--ink-30); text-decoration: line-through; }
+
+/* Product grid */
+.prod-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.prod-card { border: 1px solid var(--ink-08); padding: 14px; background: var(--paper); transition: border-color 120ms; cursor: pointer; }
+.prod-card:hover { border-color: var(--teal); }
+.pc-img { width: 100%; aspect-ratio: 1; background: var(--ink-04); margin-bottom: 8px; display: flex; align-items: center; justify-content: center; font-size: 36px; }
+.pc-name { font-size: 13px; font-weight: 600; line-height: 1.2; margin-bottom: 2px; }
+.pc-brand { font-size: 11px; color: var(--ink-30); margin-bottom: 6px; }
+.pc-price-row { display: flex; align-items: baseline; gap: 6px; }
+.pc-price { font-family: var(--mono); font-weight: 700; font-size: 18px; font-variant-numeric: tabular-nums; }
+.pc-ppu { font-size: 11px; color: var(--ink-30); }
+.pc-badges { display: flex; gap: 3px; margin-top: 5px; }
+.pcb { font-size: 8px; font-weight: 700; padding: 2px 5px; text-transform: uppercase; letter-spacing: 0.04em; }
+.pcb-snap { background: var(--green); color: #fff; }
+.pcb-sale { background: var(--coral); color: #fff; }
+.pcb-glp1 { background: var(--teal); color: #fff; }
+.pcb-notx { background: var(--gold); color: #fff; }
+
+/* Footer */
+.footer { background: var(--ink); color: var(--ink-30); padding: 32px 48px; font-size: 12px; text-align: center; }
+.footer a { color: var(--teal-light); text-decoration: none; }
+</style>
+</head>
+<body>
+
+<!-- MASTHEAD -->
+<header class="masthead">
+  <div class="masthead-logo">hack<b>the</b>cart</div>
+  <nav class="masthead-nav">
+    <a href="/">Home</a>
+    <a href="/search">Search</a>
+    <a href="/stores" class="active">Stores</a>
+    <a href="/recipe">Recipes</a>
+    <a href="/calculator">Calculator</a>
+  </nav>
+</header>
+<div class="edition">
+  <span>Houston Edition · April 10, 2026</span>
+  <span class="w">Browse every product at every store</span>
+</div>
+
+<!-- STORES LISTING -->
+<section class="page">
+  <div class="page-head">
+    <h1>Houston Grocery Stores</h1>
+    <p>Browse products and compare prices at each store. Every price is the real shelf price — no delivery markups.</p>
+  </div>
+
+  <div class="store-grid">
+    <a class="store-card" data-store="heb" href="#heb-profile">
+      <div class="sc-name">H-E-B</div>
+      <div class="sc-locs">90 Houston locations · Updated 14 min ago</div>
+      <div class="sc-stats">
+        <div class="sc-stat"><span class="sc-stat-val">12,847</span><span class="sc-stat-lbl">Products</span></div>
+        <div class="sc-stat"><span class="sc-stat-val">342</span><span class="sc-stat-lbl">On sale</span></div>
+        <div class="sc-stat"><span class="sc-stat-val">0.97x</span><span class="sc-stat-lbl">Price index</span></div>
+      </div>
+      <div class="sc-badges"><span class="scb scb-snap">SNAP</span><span class="scb scb-delivery">Favor</span><span class="scb scb-delivery">Shipt</span></div>
+      <div class="sc-cta">Browse all products →</div>
+    </a>
+
+    <a class="store-card" data-store="kroger" href="#">
+      <div class="sc-name">Kroger</div>
+      <div class="sc-locs">100 Houston locations · Updated 22 min ago</div>
+      <div class="sc-stats">
+        <div class="sc-stat"><span class="sc-stat-val">14,203</span><span class="sc-stat-lbl">Products</span></div>
+        <div class="sc-stat"><span class="sc-stat-val">518</span><span class="sc-stat-lbl">On sale</span></div>
+        <div class="sc-stat"><span class="sc-stat-val">1.02x</span><span class="sc-stat-lbl">Price index</span></div>
+      </div>
+      <div class="sc-badges"><span class="scb scb-snap">SNAP</span><span class="scb scb-delivery">Instacart</span><span class="scb scb-delivery">Shipt</span></div>
+      <div class="sc-cta">Browse all products →</div>
+    </a>
+
+    <a class="store-card" data-store="walmart" href="#">
+      <div class="sc-name">Walmart</div>
+      <div class="sc-locs">80 Houston locations · Updated 8 min ago</div>
+      <div class="sc-stats">
+        <div class="sc-stat"><span class="sc-stat-val">18,412</span><span class="sc-stat-lbl">Products</span></div>
+        <div class="sc-stat"><span class="sc-stat-val">287</span><span class="sc-stat-lbl">On sale</span></div>
+        <div class="sc-stat"><span class="sc-stat-val">0.94x</span><span class="sc-stat-lbl">Price index</span></div>
+      </div>
+      <div class="sc-badges"><span class="scb scb-snap">SNAP</span><span class="scb scb-delivery">Walmart+</span></div>
+      <div class="sc-cta">Browse all products →</div>
+    </a>
+
+    <a class="store-card" data-store="aldi" href="#">
+      <div class="sc-name">Aldi</div>
+      <div class="sc-locs">30 Houston locations · Updated 1 hr ago</div>
+      <div class="sc-stats">
+        <div class="sc-stat"><span class="sc-stat-val">1,423</span><span class="sc-stat-lbl">Products</span></div>
+        <div class="sc-stat"><span class="sc-stat-val">64</span><span class="sc-stat-lbl">On sale</span></div>
+        <div class="sc-stat"><span class="sc-stat-val">0.88x</span><span class="sc-stat-lbl">Price index</span></div>
+      </div>
+      <div class="sc-badges"><span class="scb scb-snap">SNAP</span><span class="scb scb-delivery">Instacart</span></div>
+      <div class="sc-cta">Browse all products →</div>
+    </a>
+
+    <a class="store-card" data-store="target" href="#">
+      <div class="sc-name">Target</div>
+      <div class="sc-locs">30 Houston locations · Updated 45 min ago</div>
+      <div class="sc-stats">
+        <div class="sc-stat"><span class="sc-stat-val">5,892</span><span class="sc-stat-lbl">Products</span></div>
+        <div class="sc-stat"><span class="sc-stat-val">193</span><span class="sc-stat-lbl">On sale</span></div>
+        <div class="sc-stat"><span class="sc-stat-val">1.06x</span><span class="sc-stat-lbl">Price index</span></div>
+      </div>
+      <div class="sc-badges"><span class="scb scb-snap">SNAP</span><span class="scb scb-delivery">Shipt</span></div>
+      <div class="sc-cta">Browse all products →</div>
+    </a>
+
+    <a class="store-card" data-store="fiesta" href="#">
+      <div class="sc-name">Fiesta Mart</div>
+      <div class="sc-locs">40 Houston locations · Updated 3 hr ago</div>
+      <div class="sc-stats">
+        <div class="sc-stat"><span class="sc-stat-val">8,234</span><span class="sc-stat-lbl">Products</span></div>
+        <div class="sc-stat"><span class="sc-stat-val">156</span><span class="sc-stat-lbl">On sale</span></div>
+        <div class="sc-stat"><span class="sc-stat-val">0.91x</span><span class="sc-stat-lbl">Price index</span></div>
+      </div>
+      <div class="sc-badges"><span class="scb scb-snap">SNAP</span><span class="scb scb-delivery">Instacart</span></div>
+      <div class="sc-cta">Browse all products →</div>
+    </a>
+  </div>
+</section>
+
+<hr style="border:0;border-top:3px double var(--ink);margin:0 48px;">
+
+<!-- H-E-B PROFILE (example of what clicking a store shows) -->
+<section class="profile" id="heb-profile">
+  <div class="prof-header">
+    <div>
+      <a class="prof-back" href="/stores">← All stores</a>
+      <div class="prof-name">H-E-B</div>
+      <div class="prof-sub">90 Houston locations · 12,847 products tracked · Updated 14 min ago</div>
+    </div>
+    <div class="prof-quick">
+      <div class="pq"><span class="pq-val">342</span><span class="pq-lbl">On sale</span></div>
+      <div class="pq"><span class="pq-val">11,204</span><span class="pq-lbl">SNAP items</span></div>
+      <div class="pq pq-warn"><span class="pq-val">847</span><span class="pq-lbl">Not EBT (SB 379)</span></div>
+      <div class="pq"><span class="pq-val">0.97x</span><span class="pq-lbl">Price index</span></div>
+    </div>
+  </div>
+
+  <div class="prof-badges">
+    <span class="pb pb-snap">Accepts SNAP EBT</span>
+    <span class="pb pb-del">Delivers via Favor</span>
+    <span class="pb pb-del">Delivers via Shipt</span>
+    <span class="pb pb-fresh">Last crawled: 14 min ago</span>
+  </div>
+
+  <div class="prof-layout">
+    <!-- SIDEBAR -->
+    <aside class="sidebar">
+      <h3>Categories</h3>
+      <ul class="cat-list">
+        <li><a href="#">Dairy &amp; Eggs <span class="cat-count">1,842</span></a></li>
+        <li><a href="#">Produce <span class="cat-count">1,623</span></a></li>
+        <li><a href="#">Meat &amp; Seafood <span class="cat-count">1,418</span></a></li>
+        <li><a href="#">Pantry <span class="cat-count">2,104</span></a></li>
+        <li><a href="#">Beverages <span class="cat-count">1,356</span></a></li>
+        <li><a href="#">Frozen <span class="cat-count">987</span></a></li>
+        <li><a href="#">Snacks <span class="cat-count">1,245</span></a></li>
+        <li><a href="#">Bakery <span class="cat-count">423</span></a></li>
+        <li><a href="#">Baby &amp; Kids <span class="cat-count">312</span></a></li>
+        <li><a href="#">Household <span class="cat-count">891</span></a></li>
+        <li><a href="#">Health <span class="cat-count">646</span></a></li>
+      </ul>
+      <h3>Filters</h3>
+      <label class="filter-opt"><input type="checkbox" /> On sale only</label>
+      <label class="filter-opt"><input type="checkbox" /> SNAP eligible</label>
+      <label class="filter-opt"><input type="checkbox" /> High protein ≥10g</label>
+      <label class="filter-opt"><input type="checkbox" /> GLP-1 friendly</label>
+      <label class="filter-opt"><input type="checkbox" /> Halal certified</label>
+      <label class="filter-opt"><input type="checkbox" /> Organic</label>
+      <label class="filter-opt"><input type="checkbox" /> Kosher</label>
+    </aside>
+
+    <!-- PRODUCTS -->
+    <div>
+      <div class="prod-head">
+        <input class="prod-search" placeholder="Search H-E-B products..." />
+        <select class="prod-sort">
+          <option>Sort: Relevance</option>
+          <option>Price: Low → High</option>
+          <option>Price: High → Low</option>
+          <option>On Sale</option>
+          <option>$/unit</option>
+          <option>$/g protein</option>
+        </select>
+      </div>
+
+      <!-- Top deals rail -->
+      <div class="deals-label">Top deals at H-E-B this week</div>
+      <div class="deals-row">
+        <div class="deal-card"><div class="deal-name">H-E-B Cut Green Beans, 14.5 oz</div><div class="deal-prices"><span class="deal-price">$0.95</span><span class="deal-was">$1.09</span></div></div>
+        <div class="deal-card"><div class="deal-name">Hellmann's Mayo, 30 oz</div><div class="deal-prices"><span class="deal-price">$6.05</span><span class="deal-was">$7.25</span></div></div>
+        <div class="deal-card"><div class="deal-name">Swanson Chicken Broth, 32 oz</div><div class="deal-prices"><span class="deal-price">$2.39</span><span class="deal-was">$3.05</span></div></div>
+        <div class="deal-card"><div class="deal-name">HCF Powdered Sugar, 2 lb</div><div class="deal-prices"><span class="deal-price">$2.30</span><span class="deal-was">$2.90</span></div></div>
+        <div class="deal-card"><div class="deal-name">Velveeta Shells, 12 oz</div><div class="deal-prices"><span class="deal-price">$2.89</span><span class="deal-was">$3.45</span></div></div>
+      </div>
+
+      <!-- Product grid -->
+      <div class="prod-grid">
+        <div class="prod-card">
+          <div class="pc-img" style="background:#fef9c3;">🥚</div>
+          <div class="pc-name">Hill Country Fare Grade A Large White Eggs</div>
+          <div class="pc-brand">H-E-B · 12 ct</div>
+          <div class="pc-price-row"><span class="pc-price">$2.29</span><span class="pc-ppu">$0.19/egg</span></div>
+          <div class="pc-badges"><span class="pcb pcb-snap">SNAP</span><span class="pcb pcb-glp1">GLP-1</span></div>
+        </div>
+        <div class="prod-card">
+          <div class="pc-img" style="background:#fed7aa;">🥛</div>
+          <div class="pc-name">H-E-B Whole Milk</div>
+          <div class="pc-brand">H-E-B · 1 gallon</div>
+          <div class="pc-price-row"><span class="pc-price">$3.62</span><span class="pc-ppu">$0.028/oz</span></div>
+          <div class="pc-badges"><span class="pcb pcb-snap">SNAP</span></div>
+        </div>
+        <div class="prod-card">
+          <div class="pc-img" style="background:#bbf7d0;">🍗</div>
+          <div class="pc-name">H-E-B Natural Chicken Breast, Boneless Skinless</div>
+          <div class="pc-brand">H-E-B · per lb</div>
+          <div class="pc-price-row"><span class="pc-price">$2.99</span><span class="pc-ppu">$0.048/g protein</span></div>
+          <div class="pc-badges"><span class="pcb pcb-snap">SNAP</span><span class="pcb pcb-sale">SALE</span><span class="pcb pcb-glp1">GLP-1</span></div>
+        </div>
+        <div class="prod-card">
+          <div class="pc-img" style="background:#e9d5ff;">🍞</div>
+          <div class="pc-name">Mrs Baird's White Bread</div>
+          <div class="pc-brand">Mrs Baird's · 20 oz</div>
+          <div class="pc-price-row"><span class="pc-price">$3.48</span><span class="pc-ppu">$0.17/oz</span></div>
+          <div class="pc-badges"><span class="pcb pcb-snap">SNAP</span></div>
+        </div>
+        <div class="prod-card">
+          <div class="pc-img" style="background:#fecaca;">🥤</div>
+          <div class="pc-name">Coca-Cola Classic, 12-pack cans</div>
+          <div class="pc-brand">Coca-Cola · 12 × 12 oz</div>
+          <div class="pc-price-row"><span class="pc-price">$6.98</span><span class="pc-ppu">$0.048/oz</span></div>
+          <div class="pc-badges"><span class="pcb pcb-notx">Not EBT in TX</span></div>
+        </div>
+        <div class="prod-card">
+          <div class="pc-img" style="background:#fef3c7;">🫓</div>
+          <div class="pc-name">H-E-B Flour Tortillas, Burrito Size</div>
+          <div class="pc-brand">H-E-B · 10 ct</div>
+          <div class="pc-price-row"><span class="pc-price">$2.48</span><span class="pc-ppu">$0.25/ea</span></div>
+          <div class="pc-badges"><span class="pcb pcb-snap">SNAP</span></div>
+        </div>
+        <div class="prod-card">
+          <div class="pc-img" style="background:#dcfce7;">🥑</div>
+          <div class="pc-name">Hass Avocados, Large</div>
+          <div class="pc-brand">Produce · each</div>
+          <div class="pc-price-row"><span class="pc-price">$0.88</span><span class="pc-ppu">$0.88/ea</span></div>
+          <div class="pc-badges"><span class="pcb pcb-snap">SNAP</span></div>
+        </div>
+        <div class="prod-card">
+          <div class="pc-img" style="background:#e0f2fe;">🧀</div>
+          <div class="pc-name">H-E-B Cottage Cheese, Small Curd</div>
+          <div class="pc-brand">H-E-B · 16 oz</div>
+          <div class="pc-price-row"><span class="pc-price">$2.98</span><span class="pc-ppu">$0.019/g protein</span></div>
+          <div class="pc-badges"><span class="pcb pcb-snap">SNAP</span><span class="pcb pcb-glp1">GLP-1</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer class="footer">
+  <strong>We never personalize prices.</strong> Every user sees the same results.
+  <a href="/honesty-audit.json">Verify the audit log →</a><br>
+  <span style="font-size:10px;color:var(--ink-50);">SNAP/EBT: Texas restricts EBT for candy + sweetened drinks (SB 379) eff. April 1, 2026.</span>
+</footer>
+
+</body>
+</html>

@@ -1,28 +1,43 @@
 ---
 import Layout from '../layouts/Layout.astro';
-import SearchShell from '../components/SearchShell.svelte';
-
-// SSR: parse query params for initial render
-const url = new URL(Astro.request.url);
-const q = url.searchParams.get('q') ?? '';
-const initialParams = url.searchParams.toString();
-
-export const prerender = false;
+import SearchResults from '../components/SearchResults.svelte';
 ---
 
-<Layout title={q ? `${q} — HackTheCart` : 'Search — HackTheCart'}>
-  <main>
-    <SearchShell
-      client:load
-      initialQuery={q}
-      initialParams={initialParams}
-    />
+<Layout title="Search — HackTheCart">
+  <main class="search-page">
+    <header class="search-header">
+      <h1>Search Products</h1>
+      <p>Compare real shelf prices across 13 Houston grocery stores.</p>
+    </header>
+    <SearchResults client:only="svelte" />
   </main>
 </Layout>
 
 <style>
-  main {
+  .search-page {
     min-height: calc(100vh - 80px);
-    padding-bottom: 80px; /* room for mobile sticky bar */
+    padding-bottom: 80px;
+  }
+  .search-header {
+    max-width: 1280px;
+    margin: 0 auto;
+    padding: 40px 32px 0;
+    border-bottom: 1px solid var(--ink-08);
+    margin-bottom: 8px;
+    padding-bottom: 24px;
+  }
+  .search-header h1 {
+    font-family: var(--serif);
+    font-size: 32px;
+    font-weight: 400;
+    color: var(--ink);
+    letter-spacing: -0.01em;
+    margin-bottom: 6px;
+  }
+  .search-header p {
+    font-family: var(--sans);
+    color: var(--ink-50);
+    font-size: 15px;
+    line-height: 1.5;
   }
 </style>

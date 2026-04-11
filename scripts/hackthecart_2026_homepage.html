@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1440, initial-scale=1.0">
+<title>HackTheCart — Houston Grocery Prices, Honest.</title>
+<style>
+  /* ===== 2026 DESIGN SYSTEM =====
+     Fonts: Clash Display (headlines) + Satoshi (body) + JetBrains Mono (prices)
+     Colors: OKLCH teal-green primary, warm gold accent, warm surfaces
+     Corners: squircle progressive enhancement
+     Layout: Bento grid, deliberate asymmetry
+     Motion: scroll-driven CSS, 180ms micro-interactions
+     Anti-AI: grain texture, typography hierarchy, no purple gradients
+     Inspired by: Malvah (radical restraint), Daybreak (CSS variable grids),
+                  Stripe/Linear (data-dense dashboards), Scout Motors (Astro e-comm)
+  */
+
+  @import url('https://api.fontshare.com/v2/css?f[]=clash-display@200,300,400,500,600,700&f[]=satoshi@300,400,500,600,700&display=swap');
+
+  :root {
+    /* OKLCH palette with hex fallbacks */
+    --brand: oklch(0.55 0.15 160); --brand-hex: #1a7a5c;
+    --brand-light: oklch(0.92 0.04 160); --brand-light-hex: #d4f0e5;
+    --accent: oklch(0.75 0.18 85); --accent-hex: #d4a020;
+    --accent-light: oklch(0.94 0.06 85); --accent-light-hex: #fdf3d7;
+    --surface: oklch(0.97 0.005 90); --surface-hex: #f5f3ef;
+    --surface-elevated: #fff;
+    --surface-dark: oklch(0.15 0.01 260); --surface-dark-hex: #141720;
+    --surface-dark-elevated: oklch(0.19 0.012 260);
+    --ink: oklch(0.20 0.02 260); --ink-hex: #1c2028;
+    --ink2: oklch(0.40 0.02 260);
+    --ink3: oklch(0.55 0.02 260); --ink3-hex: #6d7585;
+    --ink4: oklch(0.70 0.015 260);
+    --success: oklch(0.65 0.2 145); --success-hex: #34a853;
+    --success-light: oklch(0.92 0.06 145);
+    --warning: oklch(0.75 0.18 60); --warning-hex: #e8872a;
+    --warning-light: oklch(0.94 0.06 60);
+    --danger: oklch(0.55 0.2 25); --danger-hex: #c93030;
+
+    /* Spacing (8px base) */
+    --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px;
+    --s6: 24px; --s8: 32px; --s10: 40px; --s12: 48px; --s16: 64px;
+
+    /* Type scale */
+    --font-display: 'Clash Display', system-ui, sans-serif;
+    --font-body: 'Satoshi', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', 'SF Mono', monospace;
+
+    /* Elevation */
+    --shadow-sm: 0 1px 2px oklch(0.2 0 0 / 0.04);
+    --shadow-md: 0 2px 8px oklch(0.2 0 0 / 0.06), 0 1px 2px oklch(0.2 0 0 / 0.04);
+    --shadow-lg: 0 8px 24px oklch(0.2 0 0 / 0.08);
+
+    /* Squircle corners */
+    --radius-sm: 6px; --radius-md: 12px; --radius-lg: 16px; --radius-xl: 24px;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--font-body);
+    background: var(--surface);
+    color: var(--ink);
+    font-size: 15px; line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  /* ===== GRAIN TEXTURE (anti-AI signal) ===== */
+  body::after {
+    content: ""; position: fixed; inset: 0; z-index: 9999;
+    pointer-events: none; opacity: 0.015;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 200 200' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.65' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+    background-size: 200px 200px;
+  }
+
+  /* ===== NAV ===== */
+  .nav {
+    background: var(--surface-elevated);
+    border-bottom: 1px solid oklch(0.9 0.005 90);
+    padding: 0 var(--s12); height: 56px;
+    display: flex; align-items: center; justify-content: space-between;
+    position: sticky; top: 0; z-index: 40;
+    backdrop-filter: blur(12px); background: oklch(0.97 0.005 90 / 0.85);
+  }
+  .nav-left { display: flex; align-items: center; gap: var(--s8); }
+  .logo {
+    font-family: var(--font-display); font-weight: 600;
+    font-size: 18px; letter-spacing: -0.03em;
+  }
+  .logo-mark { color: var(--brand); }
+  .nav-links { display: flex; gap: var(--s6); }
+  .nav-links a {
+    font-family: var(--font-body); font-weight: 500; font-size: 13px;
+    color: var(--ink3); text-decoration: none;
+    padding: var(--s1) 0; border-bottom: 1.5px solid transparent;
+    transition: color 180ms, border-color 180ms;
+  }
+  .nav-links a:hover, .nav-links a.active { color: var(--ink); border-bottom-color: var(--brand); }
+  .nav-right { display: flex; align-items: center; gap: var(--s3); }
+  .locale-sw {
+    display: flex; background: var(--surface); border: 1px solid oklch(0.88 0.005 90);
+    border-radius: var(--radius-sm); padding: 2px;
+    font-family: var(--font-body); font-size: 11px; font-weight: 600;
+  }
+  .locale-sw button {
+    padding: 3px 8px; border: none; background: transparent;
+    color: var(--ink4); cursor: pointer; border-radius: 4px;
+    transition: all 150ms;
+  }
+  .locale-sw .on { background: var(--surface-elevated); color: var(--ink); box-shadow: var(--shadow-sm); }
+  .btn-ghost {
+    padding: 6px 14px; background: transparent; border: 1px solid oklch(0.88 0.005 90);
+    border-radius: var(--radius-sm); font-size: 13px; font-weight: 500;
+    color: var(--ink2); cursor: pointer; font-family: var(--font-body);
+  }
+  .btn-primary {
+    padding: 6px 16px; background: var(--brand); color: #fff;
+    border: none; border-radius: var(--radius-sm);
+    font-size: 13px; font-weight: 600; cursor: pointer;
+    font-family: var(--font-body); transition: background 150ms;
+  }
+  .btn-primary:hover { background: oklch(0.48 0.15 160); }
+
+  /* ===== HERO ===== */
+  .hero {
+    background: var(--surface-dark);
+    padding: 72px var(--s12) 56px; color: #fff;
+    position: relative; overflow: hidden;
+  }
+  /* Ambient glow — NOT a purple gradient */
+  .hero::before {
+    content: ""; position: absolute;
+    top: -180px; right: 10%;
+    width: 480px; height: 480px; border-radius: 50%;
+    background: radial-gradient(circle, oklch(0.45 0.12 160 / 0.2) 0%, transparent 70%);
+    filter: blur(40px); pointer-events: none;
+  }
+  .hero::after {
+    content: ""; position: absolute;
+    bottom: -120px; left: 15%;
+    width: 360px; height: 360px; border-radius: 50%;
+    background: radial-gradient(circle, oklch(0.6 0.14 85 / 0.08) 0%, transparent 70%);
+    filter: blur(40px); pointer-events: none;
+  }
+  .hero-inner {
+    max-width: 1200px; margin: 0 auto; position: relative; z-index: 1;
+    display: grid; grid-template-columns: 1fr 440px; gap: var(--s12); align-items: start;
+  }
+  .hero h1 {
+    font-family: var(--font-display); font-weight: 700;
+    font-size: 52px; line-height: 1.05; letter-spacing: -0.04em;
+    margin-bottom: var(--s4);
+  }
+  .hero h1 em {
+    font-style: normal;
+    background: linear-gradient(135deg, oklch(0.7 0.18 160), oklch(0.8 0.16 85));
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    background-clip: text;
+  }
+  .hero-sub {
+    font-size: 17px; color: oklch(0.7 0.015 260); line-height: 1.6;
+    max-width: 500px; margin-bottom: var(--s8);
+  }
+  .hero-stats { display: flex; gap: var(--s10); margin-bottom: var(--s6); }
+  .h-stat-val {
+    font-family: var(--font-display); font-weight: 700;
+    font-size: 32px; color: #fff; line-height: 1;
+  }
+  .h-stat-lbl {
+    font-size: 11px; color: oklch(0.55 0.015 260); text-transform: uppercase;
+    letter-spacing: 0.08em; font-weight: 600; margin-top: 2px;
+  }
+
+  /* Search card */
+  .hero-card {
+    background: oklch(0.19 0.012 260 / 0.6); backdrop-filter: blur(16px);
+    border: 1px solid oklch(0.3 0.01 260 / 0.4);
+    border-radius: var(--radius-xl); padding: var(--s8);
+    box-shadow: 0 16px 48px oklch(0 0 0 / 0.3);
+  }
+  .hc-label {
+    font-size: 10px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: 0.1em; color: oklch(0.55 0.015 260); margin-bottom: var(--s2);
+  }
+  .hc-input {
+    width: 100%; padding: 13px 16px;
+    background: oklch(0.14 0.01 260); border: 1px solid oklch(0.28 0.01 260);
+    border-radius: var(--radius-md); font-size: 15px; color: #fff;
+    font-family: var(--font-body); outline: none;
+    transition: border-color 200ms;
+  }
+  .hc-input:focus { border-color: oklch(0.55 0.15 160); }
+  .hc-input::placeholder { color: oklch(0.45 0.01 260); }
+  .hc-or {
+    text-align: center; font-size: 11px; color: oklch(0.45 0.01 260);
+    margin: var(--s2) 0; text-transform: uppercase; letter-spacing: 0.05em;
+  }
+  .hc-recipe {
+    width: 100%; padding: 11px 16px;
+    background: oklch(0.18 0.02 160 / 0.15);
+    border: 1px dashed oklch(0.45 0.1 160 / 0.4);
+    border-radius: var(--radius-md); font-size: 13px;
+    color: oklch(0.6 0.05 160); font-family: var(--font-mono);
+    outline: none;
+  }
+  .hc-recipe::placeholder { color: oklch(0.4 0.03 160); }
+  .hc-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: var(--s3); }
+  .hc-chip {
+    padding: 4px 10px; font-size: 11px; font-weight: 500;
+    background: oklch(0.22 0.01 260); border: 1px solid oklch(0.3 0.01 260);
+    border-radius: 9999px; color: oklch(0.7 0.015 260); cursor: pointer;
+    transition: all 150ms;
+  }
+  .hc-chip:hover {
+    background: oklch(0.3 0.08 160 / 0.2); color: oklch(0.8 0.1 160);
+    border-color: oklch(0.45 0.1 160 / 0.4);
+  }
+
+  /* ===== TRUST BAR ===== */
+  .trust {
+    background: var(--surface-elevated);
+    border-bottom: 1px solid oklch(0.92 0.005 90);
+    padding: var(--s3) var(--s12);
+    display: flex; justify-content: center; gap: var(--s10);
+    font-size: 12px; color: var(--ink3); font-weight: 500;
+  }
+  .trust-item { display: flex; align-items: center; gap: 6px; }
+  .trust-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--success); }
+  .trust a { color: var(--brand); text-decoration: underline; text-underline-offset: 2px; }
+
+  /* ===== SECTION CONTAINER ===== */
+  .sec { max-width: 1200px; margin: 0 auto; padding: var(--s16) var(--s12); }
+  .sec-head {
+    display: flex; justify-content: space-between; align-items: baseline;
+    margin-bottom: var(--s6);
+  }
+  .sec-title {
+    font-family: var(--font-display); font-weight: 600;
+    font-size: 24px; letter-spacing: -0.02em;
+  }
+  .sec-sub { font-size: 13px; color: var(--ink3); margin-top: 2px; }
+  .sec-link {
+    font-size: 13px; color: var(--brand); font-weight: 600;
+    text-decoration: none;
+  }
+  .sec-link:hover { text-decoration: underline; }
+
+  /* ===== BENTO TRENDING GRID (asymmetric — anti-AI) ===== */
+  .bento {
+    display: grid;
+    grid-template-columns: 2fr 1fr 1fr;
+    grid-template-rows: auto auto;
+    gap: var(--s4);
+  }
+  .bento-hero { grid-row: 1 / 3; } /* Hero card spans two rows */
+  .bcard {
+    background: var(--surface-elevated);
+    border: 1px solid oklch(0.92 0.005 90);
+    border-radius: var(--radius-lg);
+    padding: var(--s6);
+    box-shadow: var(--shadow-sm);
+    transition: border-color 200ms, box-shadow 200ms, translate 200ms;
+    cursor: pointer;
+    position: relative;
+    overflow: hidden;
+  }
+  @supports (corner-shape: squircle) {
+    .bcard { corner-shape: squircle; }
+  }
+  .bcard:hover {
+    border-color: oklch(0.8 0.06 160);
+    box-shadow: var(--shadow-lg);
+    translate: 0 -3px;
+  }
+  .bcard-cat {
+    font-size: 10px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: 0.08em; color: var(--ink4); margin-bottom: var(--s2);
+  }
+  .bcard-name {
+    font-family: var(--font-display); font-weight: 600;
+    font-size: 17px; letter-spacing: -0.01em; line-height: 1.2;
+    margin-bottom: var(--s1);
+  }
+  .bento-hero .bcard-name { font-size: 22px; }
+  .bcard-price-row {
+    display: flex; align-items: baseline; gap: var(--s3); margin: var(--s3) 0;
+  }
+  .bcard-price {
+    font-family: var(--font-mono); font-weight: 700;
+    font-size: 28px; font-variant-numeric: tabular-nums;
+    letter-spacing: -0.02em;
+  }
+  .bento-hero .bcard-price { font-size: 38px; }
+  .bcard-store {
+    font-size: 12px; color: var(--ink3); font-weight: 500;
+  }
+  .bcard-delta {
+    font-family: var(--font-mono); font-size: 12px; font-weight: 700;
+    padding: 2px 7px; border-radius: 9999px;
+  }
+  .bcard-delta.down { background: var(--success-light); color: oklch(0.4 0.15 145); }
+  .bcard-delta.up { background: oklch(0.94 0.06 25); color: oklch(0.45 0.15 25); }
+  .bcard-badges { display: flex; gap: 4px; margin-top: var(--s2); flex-wrap: wrap; }
+  .bb {
+    padding: 2px 7px; font-size: 9px; font-weight: 700;
+    border-radius: var(--radius-sm); text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+  .bb-snap { background: var(--success-light); color: oklch(0.35 0.15 145); }
+  .bb-glp1 { background: oklch(0.93 0.04 280); color: oklch(0.4 0.15 280); }
+  .bb-sale { background: oklch(0.94 0.06 25); color: oklch(0.45 0.15 25); }
+  .bb-notx { background: var(--warning-light); color: oklch(0.45 0.15 60); }
+  /* Store chips with left-border brand color */
+  .bcard-stores { display: flex; gap: 5px; margin-top: var(--s3); flex-wrap: wrap; }
+  .sc {
+    display: flex; flex-direction: column;
+    padding: 5px 9px 5px 11px;
+    background: var(--surface);
+    border-left: 3px solid var(--ink4);
+    border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+    min-width: 60px;
+  }
+  .sc-heb  { border-left-color: #c82020; }
+  .sc-krog { border-left-color: #2b47a1; }
+  .sc-wmt  { border-left-color: #3070d4; }
+  .sc-aldi { border-left-color: #00447c; }
+  .sc-tgt  { border-left-color: #cc0000; }
+  .sc-best { background: var(--success-light); border-left-color: var(--success); }
+  .sc-name { font-size: 9px; color: var(--ink4); font-weight: 600; text-transform: uppercase; }
+  .sc-price { font-family: var(--font-mono); font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .sc-overflow {
+    display: flex; align-items: center; justify-content: center;
+    padding: 5px 9px; border: 1px dashed oklch(0.88 0.005 90);
+    border-radius: var(--radius-sm); color: var(--ink4);
+    font-size: 11px; font-weight: 600;
+  }
+  /* Sparkline placeholder */
+  .bcard-spark {
+    margin-top: var(--s3); height: 32px;
+    background: linear-gradient(90deg,
+      oklch(0.65 0.15 145 / 0.1) 0%,
+      oklch(0.65 0.15 145 / 0.05) 40%,
+      oklch(0.65 0.15 145 / 0.15) 70%,
+      oklch(0.65 0.15 145 / 0.08) 100%
+    );
+    border-radius: var(--radius-sm);
+    position: relative;
+  }
+  .bcard-spark::after {
+    content: ""; position: absolute; bottom: 0; left: 0; right: 0;
+    height: 60%;
+    background: linear-gradient(to top, var(--surface-elevated), transparent);
+  }
+  /* Econ metrics row */
+  .bcard-econ {
+    display: flex; gap: var(--s4); margin-top: var(--s3);
+    padding: var(--s2) var(--s3); background: var(--surface);
+    border-radius: var(--radius-sm); font-size: 12px;
+  }
+  .econ-v { font-family: var(--font-mono); font-weight: 700; font-variant-numeric: tabular-nums; }
+  .econ-l { color: var(--ink4); }
+
+  /* ===== HOW IT WORKS ===== */
+  .how-grid {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s4);
+  }
+  .how-card {
+    background: var(--surface-elevated);
+    border: 1px solid oklch(0.92 0.005 90);
+    border-radius: var(--radius-lg); padding: var(--s6);
+    box-shadow: var(--shadow-sm); text-align: center;
+  }
+  @supports (corner-shape: squircle) { .how-card { corner-shape: squircle; } }
+  .how-num {
+    font-family: var(--font-display); font-weight: 700;
+    font-size: 36px; color: oklch(0.88 0.02 160);
+    line-height: 1; margin-bottom: var(--s2);
+  }
+  .how-card h3 {
+    font-family: var(--font-display); font-weight: 600;
+    font-size: 16px; margin-bottom: var(--s2); letter-spacing: -0.01em;
+  }
+  .how-card p { font-size: 13px; color: var(--ink3); line-height: 1.5; }
+
+  /* ===== RECIPE CTA ===== */
+  .recipe-cta {
+    background: var(--surface-dark); border-radius: var(--radius-xl);
+    padding: var(--s12); color: #fff;
+    display: grid; grid-template-columns: 1fr 1fr; gap: var(--s12);
+    align-items: center; position: relative; overflow: hidden;
+    max-width: 1200px; margin: 0 auto;
+  }
+  @supports (corner-shape: squircle) { .recipe-cta { corner-shape: squircle; } }
+  .recipe-cta::before {
+    content: ""; position: absolute; top: -100px; right: -50px;
+    width: 300px; height: 300px; border-radius: 50%;
+    background: radial-gradient(circle, oklch(0.55 0.15 160 / 0.12) 0%, transparent 70%);
+    filter: blur(30px); pointer-events: none;
+  }
+  .recipe-cta h2 {
+    font-family: var(--font-display); font-weight: 700;
+    font-size: 30px; letter-spacing: -0.03em; margin-bottom: var(--s3);
+    position: relative; z-index: 1;
+  }
+  .recipe-cta p { color: oklch(0.65 0.015 260); font-size: 15px; line-height: 1.6; margin-bottom: var(--s6); position: relative; z-index: 1; }
+  .recipe-box {
+    background: oklch(0.12 0.01 260); border: 1px solid oklch(0.25 0.01 260);
+    border-radius: var(--radius-lg); padding: var(--s6);
+    position: relative; z-index: 1;
+  }
+  .recipe-url {
+    padding: var(--s2) var(--s3); background: oklch(0.1 0.01 260);
+    border-radius: var(--radius-sm); font-family: var(--font-mono);
+    font-size: 11px; color: oklch(0.5 0.01 260); margin-bottom: var(--s3);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .recipe-arrow { text-align: center; color: oklch(0.6 0.1 160); font-size: 13px; margin: var(--s2) 0; }
+  .recipe-row {
+    display: flex; justify-content: space-between; align-items: center;
+    padding: var(--s2) 0; border-bottom: 1px solid oklch(0.2 0.01 260);
+    font-size: 13px;
+  }
+  .recipe-row:last-of-type { border-bottom: none; }
+  .recipe-store { font-weight: 600; }
+  .recipe-price { font-family: var(--font-mono); font-weight: 700; font-variant-numeric: tabular-nums; }
+  .recipe-best { color: oklch(0.7 0.15 160); }
+  .recipe-split {
+    margin-top: var(--s3); padding: var(--s3);
+    background: oklch(0.18 0.02 160 / 0.15);
+    border-radius: var(--radius-sm); font-size: 12px;
+    color: oklch(0.7 0.1 160);
+  }
+  .recipe-split strong { color: oklch(0.8 0.14 160); font-size: 16px; }
+  .btn-cta {
+    display: inline-block; padding: 12px 28px;
+    background: linear-gradient(135deg, oklch(0.6 0.16 160), oklch(0.5 0.14 160));
+    color: #fff; font-family: var(--font-body); font-weight: 700;
+    font-size: 14px; border-radius: var(--radius-md);
+    text-decoration: none; border: none; cursor: pointer;
+    transition: translate 150ms, box-shadow 150ms;
+    position: relative; z-index: 1;
+  }
+  .btn-cta:hover { translate: 0 -2px; box-shadow: 0 4px 16px oklch(0.55 0.15 160 / 0.3); }
+
+  /* ===== SAVINGS CALC CTA ===== */
+  .calc-cta {
+    background: var(--accent-light); border: 1.5px solid oklch(0.85 0.1 85);
+    border-radius: var(--radius-xl); padding: var(--s8) var(--s10);
+    display: flex; justify-content: space-between; align-items: center;
+  }
+  @supports (corner-shape: squircle) { .calc-cta { corner-shape: squircle; } }
+  .calc-cta h3 {
+    font-family: var(--font-display); font-weight: 600;
+    font-size: 20px; color: oklch(0.35 0.12 85); letter-spacing: -0.01em;
+  }
+  .calc-cta p { font-size: 13px; color: oklch(0.5 0.1 85); margin-top: 2px; }
+  .btn-gold {
+    padding: 10px 22px; background: var(--accent);
+    color: oklch(0.2 0.05 85); font-weight: 700; font-size: 13px;
+    border-radius: var(--radius-md); border: none; cursor: pointer;
+    font-family: var(--font-body);
+  }
+
+  /* ===== STORES ===== */
+  .stores-row { display: flex; gap: var(--s4); flex-wrap: wrap; justify-content: center; }
+  .store-pill {
+    padding: var(--s2) var(--s4); background: var(--surface-elevated);
+    border: 1px solid oklch(0.92 0.005 90); border-radius: var(--radius-md);
+    font-size: 13px; font-weight: 600; color: var(--ink2);
+    box-shadow: var(--shadow-sm);
+  }
+
+  /* ===== HONESTY FOOTER ===== */
+  .honesty {
+    background: oklch(0.95 0.02 160); border-top: 1px solid oklch(0.88 0.04 160);
+    padding: var(--s6) var(--s12); text-align: center;
+    font-size: 13px; color: oklch(0.35 0.08 160);
+  }
+  .honesty strong { font-weight: 700; }
+  .honesty a { color: oklch(0.4 0.12 160); text-decoration: underline; }
+  .honesty-snap { display: block; font-size: 11px; color: var(--ink3); margin-top: 4px; }
+
+  /* ===== FOOTER ===== */
+  .footer {
+    background: var(--surface-dark); color: oklch(0.6 0.015 260);
+    padding: var(--s12) var(--s12) var(--s8);
+  }
+  .footer-inner {
+    max-width: 1200px; margin: 0 auto;
+    display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: var(--s10);
+    font-size: 13px;
+  }
+  .footer h4 {
+    font-family: var(--font-display); font-weight: 600;
+    color: oklch(0.85 0.01 260); font-size: 13px; margin-bottom: var(--s3);
+  }
+  .footer a { color: oklch(0.55 0.015 260); text-decoration: none; display: block; padding: 3px 0; }
+  .footer a:hover { color: oklch(0.85 0.01 260); }
+  .footer-brand {
+    font-family: var(--font-display); font-weight: 600;
+    font-size: 18px; color: oklch(0.85 0.01 260); margin-bottom: var(--s2);
+  }
+  .footer-brand .fm { color: oklch(0.6 0.12 160); }
+  .footer-tagline { color: oklch(0.5 0.01 260); line-height: 1.5; max-width: 280px; }
+  .footer-bottom {
+    max-width: 1200px; margin: var(--s6) auto 0;
+    padding-top: var(--s4); border-top: 1px solid oklch(0.22 0.01 260);
+    display: flex; justify-content: space-between; font-size: 11px;
+    color: oklch(0.4 0.01 260);
+  }
+</style>
+</head>
+<body>
+
+<!-- NAV -->
+<nav class="nav">
+  <div class="nav-left">
+    <div class="logo">hack<span class="logo-mark">the</span>cart</div>
+    <div class="nav-links">
+      <a href="/" class="active">Home</a>
+      <a href="/search">Search</a>
+      <a href="/recipe">Recipes</a>
+      <a href="/calculator">Calculator</a>
+      <a href="/about">About</a>
+    </div>
+  </div>
+  <div class="nav-right">
+    <div class="locale-sw"><button class="on">EN</button><button>ES</button></div>
+    <button class="btn-ghost">Sign in</button>
+    <button class="btn-primary">Get started</button>
+  </div>
+</nav>
+
+<!-- HERO -->
+<section class="hero">
+  <div class="hero-inner">
+    <div>
+      <h1>Stop overpaying<br/>for <em>Houston</em><br/>groceries.</h1>
+      <p class="hero-sub">Compare real shelf prices across 12 stores in one search. No markups, no personalized pricing — every query is auditable.</p>
+      <div class="hero-stats">
+        <div><div class="h-stat-val">12</div><div class="h-stat-lbl">Houston stores</div></div>
+        <div><div class="h-stat-val">80K+</div><div class="h-stat-lbl">Products</div></div>
+        <div><div class="h-stat-val">$0</div><div class="h-stat-lbl">Always free</div></div>
+        <div><div class="h-stat-val">14ms</div><div class="h-stat-lbl">Search speed</div></div>
+      </div>
+    </div>
+    <div class="hero-card">
+      <div class="hc-label">Search 12 stores at once</div>
+      <input class="hc-input" placeholder="eggs, chicken breast, masa harina..." />
+      <div class="hc-or">or paste a recipe URL</div>
+      <input class="hc-recipe" placeholder="tiktok.com/chefjulia/bolognese-2026" />
+      <div class="hc-chips">
+        <span class="hc-chip">cheapest eggs</span>
+        <span class="hc-chip">high protein</span>
+        <span class="hc-chip">GLP-1 friendly</span>
+        <span class="hc-chip">halal chicken</span>
+        <span class="hc-chip">huevos</span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- TRUST BAR -->
+<div class="trust">
+  <div class="trust-item"><span class="trust-dot"></span>Never personalized</div>
+  <div class="trust-item"><span class="trust-dot"></span>Real shelf prices</div>
+  <div class="trust-item"><span class="trust-dot"></span><a href="/honesty-audit.json">Public audit log</a></div>
+  <div class="trust-item"><span class="trust-dot"></span>Hourly updates</div>
+</div>
+
+<!-- TRENDING (BENTO GRID — asymmetric) -->
+<section class="sec">
+  <div class="sec-head">
+    <div><div class="sec-title">Trending in Houston</div><div class="sec-sub">Biggest price moves this week — updated hourly</div></div>
+    <a class="sec-link" href="/search?sort=trending">All trends →</a>
+  </div>
+  <div class="bento">
+    <!-- HERO card (2x height) -->
+    <div class="bcard bento-hero">
+      <div class="bcard-cat">Dairy · Eggs</div>
+      <div class="bcard-name">Large White Eggs, 12ct, Grade A</div>
+      <div class="bcard-price-row">
+        <span class="bcard-price">$2.49</span>
+        <span class="bcard-delta down">↓ 16.7%</span>
+      </div>
+      <div class="bcard-econ">
+        <span><span class="econ-v">$0.21</span> <span class="econ-l">/egg</span></span>
+        <span><span class="econ-v">$0.042</span> <span class="econ-l">/g protein</span></span>
+        <span><span class="econ-v">72 cal</span> <span class="econ-l">/egg</span></span>
+      </div>
+      <div class="bcard-badges">
+        <span class="bb bb-snap">SNAP</span>
+        <span class="bb bb-glp1">GLP-1</span>
+      </div>
+      <div class="bcard-stores">
+        <div class="sc sc-best sc-aldi"><span class="sc-name">Aldi</span><span class="sc-price">$2.49</span></div>
+        <div class="sc sc-heb"><span class="sc-name">H-E-B</span><span class="sc-price">$2.99</span></div>
+        <div class="sc sc-krog"><span class="sc-name">Kroger</span><span class="sc-price">$3.12</span></div>
+        <div class="sc sc-wmt"><span class="sc-name">Walmart</span><span class="sc-price">$3.22</span></div>
+        <div class="sc-overflow">+4</div>
+      </div>
+      <div class="bcard-spark"></div>
+      <div style="font-size:10px;color:var(--ink4);margin-top:var(--s2);">8 brands · Aldi 1.2mi · In Dairy, back wall (H-E-B Market Street) · Updated 14 min ago</div>
+    </div>
+    <!-- Satellite cards -->
+    <div class="bcard">
+      <div class="bcard-cat">Poultry</div>
+      <div class="bcard-name">Chicken Breast, boneless, 1lb</div>
+      <div class="bcard-price-row">
+        <span class="bcard-price">$2.99</span>
+        <span class="bcard-delta down">↓ 22%</span>
+      </div>
+      <div class="bcard-store">H-E-B · 0.8mi</div>
+      <div class="bcard-badges"><span class="bb bb-snap">SNAP</span> <span class="bb bb-sale">SALE</span></div>
+    </div>
+    <div class="bcard">
+      <div class="bcard-cat">Produce</div>
+      <div class="bcard-name">Avocados, Hass, each</div>
+      <div class="bcard-price-row">
+        <span class="bcard-price">$0.69</span>
+        <span class="bcard-delta down">↓ 31%</span>
+      </div>
+      <div class="bcard-store">Kroger · 2.8mi</div>
+      <div class="bcard-badges"><span class="bb bb-snap">SNAP</span></div>
+    </div>
+    <div class="bcard">
+      <div class="bcard-cat">Beverages</div>
+      <div class="bcard-name">Coca-Cola, 12-pack</div>
+      <div class="bcard-price-row">
+        <span class="bcard-price">$5.49</span>
+        <span class="bcard-delta up">↑ 8.2%</span>
+      </div>
+      <div class="bcard-store">Walmart · 3.1mi</div>
+      <div class="bcard-badges"><span class="bb bb-notx">Not EBT in TX</span></div>
+    </div>
+    <div class="bcard">
+      <div class="bcard-cat">Dairy</div>
+      <div class="bcard-name">Cottage Cheese, 16oz</div>
+      <div class="bcard-price-row">
+        <span class="bcard-price">$3.29</span>
+        <span class="bcard-delta down">↓ 12%</span>
+      </div>
+      <div class="bcard-store">Target · 1.5mi</div>
+      <div class="bcard-badges"><span class="bb bb-snap">SNAP</span> <span class="bb bb-glp1">GLP-1</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- HOW IT WORKS -->
+<section class="sec" style="background:var(--surface-elevated);padding-top:var(--s12);padding-bottom:var(--s12);">
+  <div style="max-width:1200px;margin:0 auto;">
+    <div class="sec-head" style="justify-content:center;text-align:center;flex-direction:column;align-items:center;">
+      <div class="sec-title">How it works</div>
+      <div class="sec-sub">Four steps. No signup required.</div>
+    </div>
+    <div class="how-grid" style="margin-top:var(--s6);">
+      <div class="how-card"><div class="how-num">01</div><h3>Search anything</h3><p>Type "eggs" or "huevos" — 12 stores, one search, under 40ms.</p></div>
+      <div class="how-card"><div class="how-num">02</div><h3>Compare real prices</h3><p>Cheapest store, $/unit, $/g protein. Every price is the shelf price — never marked up.</p></div>
+      <div class="how-card"><div class="how-num">03</div><h3>Paste a recipe</h3><p>TikTok, blog, or YouTube recipe URL → ingredients → cheapest basket across 12 stores.</p></div>
+      <div class="how-card"><div class="how-num">04</div><h3>Save every week</h3><p>Houston families overpay $47/month on average. We show you where — no coupons needed.</p></div>
+    </div>
+  </div>
+</section>
+
+<!-- RECIPE CTA -->
+<div style="padding:0 var(--s12);">
+<section class="recipe-cta">
+  <div>
+    <h2>Recipe → cheapest basket</h2>
+    <p>Paste any recipe URL. We extract ingredients, resolve to real products at 12 stores, and compute the cheapest full basket — with split-basket optimization if two stops saves money.</p>
+    <a class="btn-cta" href="/recipe">Try it now →</a>
+  </div>
+  <div class="recipe-box">
+    <div class="recipe-url">tiktok.com/chefjuliacooks/spaghetti-bolognese-2026</div>
+    <div class="recipe-arrow">↓ 9 ingredients · 1.3s ↓</div>
+    <div class="recipe-row"><span class="recipe-store recipe-best">Aldi</span><span class="recipe-price recipe-best">$14.27</span></div>
+    <div class="recipe-row"><span class="recipe-store">H-E-B</span><span class="recipe-price">$17.85</span></div>
+    <div class="recipe-row"><span class="recipe-store">Walmart</span><span class="recipe-price">$18.42</span></div>
+    <div class="recipe-row"><span class="recipe-store">Kroger</span><span class="recipe-price">$19.14</span></div>
+    <div class="recipe-split">Split: Aldi + H-E-B = <strong>$17.41</strong> saves $0.44</div>
+  </div>
+</section>
+</div>
+
+<!-- SAVINGS CALCULATOR -->
+<section class="sec">
+  <div class="calc-cta">
+    <div><h3>How much are you overpaying?</h3><p>Enter your weekly list — we'll show you exactly how much you could save.</p></div>
+    <button class="btn-gold">Calculate savings →</button>
+  </div>
+</section>
+
+<!-- 12 STORES -->
+<section class="sec" style="padding-top:0;">
+  <div class="sec-head" style="justify-content:center;text-align:center;flex-direction:column;align-items:center;">
+    <div class="sec-title">12 Houston stores, one search</div>
+    <div class="sec-sub">Real shelf prices. No delivery markups.</div>
+  </div>
+  <div class="stores-row" style="margin-top:var(--s4);">
+    <div class="store-pill">H-E-B</div>
+    <div class="store-pill">Kroger</div>
+    <div class="store-pill">Walmart</div>
+    <div class="store-pill">Target</div>
+    <div class="store-pill">Aldi</div>
+    <div class="store-pill">Sam's Club</div>
+    <div class="store-pill">Costco</div>
+    <div class="store-pill">Whole Foods</div>
+    <div class="store-pill">Sprouts</div>
+    <div class="store-pill">Trader Joe's</div>
+    <div class="store-pill">Fiesta Mart</div>
+    <div class="store-pill">H Mart</div>
+  </div>
+</section>
+
+<!-- HONESTY FOOTER -->
+<div class="honesty">
+  <strong>We never personalize prices.</strong>
+  Every user sees the same results. Every scrape annotated with <code style="background:oklch(0.9 0.03 160);padding:1px 5px;border-radius:4px;font-size:11px;">@legal</code> at compile time.
+  <a href="/honesty-audit.json">Verify the audit log →</a>
+  <span class="honesty-snap">SNAP/EBT: As of April 1, 2026, Texas restricts EBT for candy + sweetened drinks (SB 379). Verify at checkout.</span>
+</div>
+
+<!-- FOOTER -->
+<footer class="footer">
+  <div class="footer-inner">
+    <div>
+      <div class="footer-brand">hack<span class="fm">the</span>cart</div>
+      <p class="footer-tagline">The honest grocery comparison for Houston. Real shelf prices. No markups. Public audit log.</p>
+    </div>
+    <div><h4>Product</h4><a href="/search">Search</a><a href="/recipe">Recipe → Basket</a><a href="/calculator">Savings Calculator</a><a href="/download">Install PWA</a></div>
+    <div><h4>Company</h4><a href="/about">About</a><a href="/press">Press Kit</a><a href="/blog">Blog</a><a href="https://github.com/hackthecart">GitHub</a></div>
+    <div><h4>Legal</h4><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/honesty-audit.json">Audit Log</a><a href="/data/dump">Open Data</a></div>
+  </div>
+  <div class="footer-bottom">
+    <span>2026 HackTheCart · Houston, TX · Built with Tallow</span>
+    <span>Pre-tax prices · Hourly (top 500) · Daily (25K) · Weekly (full catalog)</span>
+  </div>
+</footer>
+
+</body>
+</html>

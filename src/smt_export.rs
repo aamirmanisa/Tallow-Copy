@@ -83,6 +83,7 @@ pub fn expr_to_smt(expr: &Expr) -> String {
                 UnOp::Neg => "-",
                 UnOp::Not => "not",
                 UnOp::BitNot => "unsupported",
+                UnOp::Deref => "unsupported",
             };
             let o = expr_to_smt(operand);
             format!("({} {})", smt_op, o)

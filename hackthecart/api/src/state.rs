@@ -210,20 +210,32 @@ impl AppState {
         let pg_indexer_slot = std::env::var("HACKTHECART_PG_INDEXER_SLOT")
             .unwrap_or_else(|_| "hackthecart_indexer".to_string());
 
-        // Wire the basket optimizer: use Postgres-backed impl when DB is
-        // available, fall back to stub in dev mode.
+        // Wire Postgres-backed implementations when DB is available,
+        // fall back to stubs in dev mode.
         let basket_impl: Arc<dyn BasketOptimizer> = match pool_opt.clone() {
             Some(pool) => Arc::new(stubs::PgBasketOptimizer { pool }),
+            None => stub.clone(),
+        };
+        let products_impl: Arc<dyn ProductSearchIndex> = match pool_opt.clone() {
+            Some(pool) => Arc::new(stubs::PgProductSearch { pool }),
+            None => stub.clone(),
+        };
+        let prices_impl: Arc<dyn PriceHistoryEngine> = match pool_opt.clone() {
+            Some(pool) => Arc::new(stubs::PgPriceHistory { pool }),
+            None => stub.clone(),
+        };
+        let stores_impl: Arc<dyn StoreLocator> = match pool_opt.clone() {
+            Some(pool) => Arc::new(stubs::PgStoreLocator { pool }),
             None => stub.clone(),
         };
 
         Ok(Self {
             db: db_arc,
             pool: pool_opt,
-            products: stub.clone(),
-            prices: stub.clone(),
+            products: products_impl,
+            prices: prices_impl,
             basket: basket_impl,
-            stores: stub.clone(),
+            stores: stores_impl,
             watchlists: stub.clone(),
             alerts: stub.clone(),
             health,
@@ -301,16 +313,17 @@ pub mod stubs {
     #[async_trait::async_trait]
     impl ProductSearchIndex for Stub {
         async fn get(&self, id: &str) -> anyhow::Result<Option<Product>> {
-            if id == "missing" {
-                return Ok(None);
+            let seed = &crate::seed::SEED;
+            if let Some(p) = seed.products_by_id.get(id) {
+                return Ok(Some(Product {
+                    id: p.id.clone(),
+                    name: p.name.clone(),
+                    brand: Some(p.brand.clone()),
+                    category: Some(p.category.clone()),
+                    upc: Some(p.upc.clone()),
+                }));
             }
-            Ok(Some(Product {
-                id: id.to_string(),
-                name: format!("Stub product {id}"),
-                brand: Some("ACME".into()),
-                category: Some("grocery".into()),
-                upc: None,
-            }))
+            Ok(None)
         }
         async fn search(
             &self,
@@ -318,36 +331,60 @@ pub mod stubs {
             _zip: Option<&str>,
             limit: usize,
         ) -> anyhow::Result<Vec<ProductSearchResult>> {
-            Ok((0..limit.min(3))
-                .map(|i| ProductSearchResult {
-                    id: format!("p-{i}"),
-                    name: format!("{query} #{i}"),
-                    score: 1.0 - (i as f32 * 0.1),
+            let seed = &crate::seed::SEED;
+            let lower = query.to_lowercase();
+            let results: Vec<ProductSearchResult> = seed.products.iter()
+                .filter(|p| {
+                    query == "*"
+                    || p.name.to_lowercase().contains(&lower)
+                    || p.brand.to_lowercase().contains(&lower)
+                    || p.category.to_lowercase().contains(&lower)
                 })
-                .collect())
+                .take(limit)
+                .enumerate()
+                .map(|(i, p)| ProductSearchResult {
+                    id: p.id.clone(),
+                    name: format!("{} ({})", p.name, p.brand),
+                    score: 1.0 - (i as f32 * 0.01),
+                })
+                .collect();
+            Ok(results)
         }
     }
 
     #[async_trait::async_trait]
     impl PriceHistoryEngine for Stub {
         async fn current_prices(&self, product_id: &str, _zip: &str) -> anyhow::Result<Vec<Price>> {
-            Ok(vec![Price {
-                product_id: product_id.to_string(),
-                store_id: "store-1".into(),
-                price_cents: 399,
-                currency: "USD".into(),
-                observed_at: chrono::Utc::now(),
-            }])
+            let seed = &crate::seed::SEED;
+            if let Some(prices) = seed.prices_by_product.get(product_id) {
+                return Ok(prices.iter().map(|sp| Price {
+                    product_id: sp.product_id.clone(),
+                    store_id: sp.store_id.clone(),
+                    price_cents: sp.price_cents,
+                    currency: "USD".into(),
+                    observed_at: chrono::Utc::now(),
+                }).collect());
+            }
+            Ok(vec![])
         }
         async fn history(
             &self,
-            _product_id: &str,
+            product_id: &str,
             days: u32,
         ) -> anyhow::Result<Vec<PriceHistoryPoint>> {
-            Ok((0..days.min(7))
-                .map(|d| PriceHistoryPoint {
-                    date: chrono::Utc::now() - chrono::Duration::days(d as i64),
-                    price_cents: 399 + (d as i64 * 5),
+            let seed = &crate::seed::SEED;
+            let base = seed.prices_by_product.get(product_id)
+                .and_then(|prices| prices.first())
+                .map(|p| p.price_cents)
+                .unwrap_or(399);
+            // Generate realistic price history with small fluctuations
+            Ok((0..days.min(90))
+                .map(|d| {
+                    let variance = ((d as i64 * 7 + base) % 30) - 15;
+                    PriceHistoryPoint {
+                        date: chrono::Utc::now() - chrono::Duration::days(d as i64),
+                        price_cents: (base + variance).max(29),
+                    }
                 })
                 .collect())
         }
@@ -356,12 +393,194 @@ pub mod stubs {
     #[async_trait::async_trait]
     impl BasketOptimizer for Stub {
         async fn optimize(&self, recipe: &Recipe, _zip: &str) -> anyhow::Result<OptimizedBasket> {
+            // Generate realistic stub items for each ingredient so the UI
+            // renders something useful during development without a DB.
+            let items: Vec<crate::models::BasketItem> = recipe
+                .ingredients
+                .iter()
+                .enumerate()
+                .map(|(i, ing)| {
+                    let base_price = 199 + (i as i64 % 5) * 100; // $1.99–$5.99
+                    let scaled = (base_price as f64 * ing.quantity).round() as i64;
+                    crate::models::BasketItem {
+                        product_id: format!("stub-{i}"),
+                        name: ing.name.clone(),
+                        price_cents: scaled,
+                        quantity: ing.quantity,
+                    }
+                })
+                .collect();
+            let total_cents = items.iter().map(|it| it.price_cents).sum();
             Ok(OptimizedBasket {
-                total_cents: recipe.ingredients.len() as i64 * 250,
+                total_cents,
                 currency: "USD".into(),
-                store_id: "stub-store".into(),
-                items: vec![],
+                store_id: "kroger-houston".into(),
+                items,
             })
+        }
+    }
+
+    // ---- Postgres-backed ProductSearchIndex ----
+
+    pub struct PgProductSearch {
+        pub pool: sqlx::PgPool,
+    }
+
+    #[async_trait::async_trait]
+    impl ProductSearchIndex for PgProductSearch {
+        async fn get(&self, id: &str) -> anyhow::Result<Option<Product>> {
+            let row: Option<(String, String, Option<String>, Option<String>, Option<String>)> =
+                sqlx::query_as(
+                    "SELECT id::text, name, brand, category, upc \
+                     FROM canonical_products WHERE id::text = $1",
+                )
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await?;
+            Ok(row.map(|(id, name, brand, category, upc)| Product {
+                id,
+                name,
+                brand,
+                category,
+                upc,
+            }))
+        }
+
+        async fn search(
+            &self,
+            query: &str,
+            _zip: Option<&str>,
+            limit: usize,
+        ) -> anyhow::Result<Vec<ProductSearchResult>> {
+            let rows: Vec<(String, String, f32)> = sqlx::query_as(
+                "SELECT id::text, name, \
+                        similarity(lower(name), lower($1)) AS score \
+                 FROM canonical_products \
+                 WHERE name ILIKE '%' || $1 || '%' \
+                 ORDER BY score DESC, name \
+                 LIMIT $2",
+            )
+            .bind(query)
+            .bind(limit as i64)
+            .fetch_all(&self.pool)
+            .await?;
+            Ok(rows
+                .into_iter()
+                .map(|(id, name, score)| ProductSearchResult { id, name, score })
+                .collect())
+        }
+    }
+
+    // ---- Postgres-backed PriceHistoryEngine ----
+
+    pub struct PgPriceHistory {
+        pub pool: sqlx::PgPool,
+    }
+
+    #[async_trait::async_trait]
+    impl PriceHistoryEngine for PgPriceHistory {
+        async fn current_prices(
+            &self,
+            product_id: &str,
+            _zip: &str,
+        ) -> anyhow::Result<Vec<Price>> {
+            let rows: Vec<(String, String, i64, String)> = sqlx::query_as(
+                "SELECT po.canonical_id, po.store_id, po.price_cents, 'USD' \
+                 FROM price_observation po \
+                 WHERE po.canonical_id = $1 \
+                   AND po.observed_at >= NOW() - INTERVAL '7 days' \
+                 ORDER BY po.observed_at DESC",
+            )
+            .bind(product_id)
+            .fetch_all(&self.pool)
+            .await?;
+            Ok(rows
+                .into_iter()
+                .map(|(product_id, store_id, price_cents, currency)| Price {
+                    product_id,
+                    store_id,
+                    price_cents,
+                    currency,
+                    observed_at: chrono::Utc::now(),
+                })
+                .collect())
+        }
+
+        async fn history(
+            &self,
+            product_id: &str,
+            days: u32,
+        ) -> anyhow::Result<Vec<PriceHistoryPoint>> {
+            let rows: Vec<(chrono::DateTime<chrono::Utc>, i64)> = sqlx::query_as(
+                "SELECT DATE_TRUNC('day', observed_at) AS date, \
+                        MIN(price_cents) AS price_cents \
+                 FROM price_observation \
+                 WHERE canonical_id = $1 \
+                   AND observed_at >= NOW() - ($2::int || ' days')::INTERVAL \
+                 GROUP BY DATE_TRUNC('day', observed_at) \
+                 ORDER BY date",
+            )
+            .bind(product_id)
+            .bind(days as i32)
+            .fetch_all(&self.pool)
+            .await?;
+            Ok(rows
+                .into_iter()
+                .map(|(date, price_cents)| PriceHistoryPoint { date, price_cents })
+                .collect())
+        }
+    }
+
+    // ---- Postgres-backed StoreLocator ----
+
+    pub struct PgStoreLocator {
+        pub pool: sqlx::PgPool,
+    }
+
+    #[async_trait::async_trait]
+    impl StoreLocator for PgStoreLocator {
+        async fn near(&self, zip: &str, _radius_miles: f64) -> anyhow::Result<Vec<Store>> {
+            // Try to find stores by ZIP match first, then by geo distance if
+            // lat/lng are available.
+            let rows: Vec<(String, String, String, f64)> = sqlx::query_as(
+                "SELECT id::text, name, zip, 0.0 AS distance_miles \
+                 FROM stores \
+                 WHERE zip = $1 OR city ILIKE '%houston%' \
+                 ORDER BY name \
+                 LIMIT 50",
+            )
+            .bind(zip)
+            .fetch_all(&self.pool)
+            .await?;
+
+            if rows.is_empty() {
+                // Fallback: return all stores within radius (simplified)
+                let all: Vec<(String, String, String, f64)> = sqlx::query_as(
+                    "SELECT id::text, name, zip, 0.0 AS distance_miles \
+                     FROM stores ORDER BY name LIMIT 50",
+                )
+                .fetch_all(&self.pool)
+                .await?;
+                return Ok(all
+                    .into_iter()
+                    .map(|(id, name, zip, dist)| Store {
+                        id,
+                        name,
+                        zip,
+                        distance_miles: dist,
+                    })
+                    .collect());
+            }
+
+            Ok(rows
+                .into_iter()
+                .map(|(id, name, zip, dist)| Store {
+                    id,
+                    name,
+                    zip,
+                    distance_miles: dist,
+                })
+                .collect())
         }
     }
 
@@ -398,10 +617,10 @@ pub mod stubs {
                     // Find the cheapest matching product at this store via
                     // synonym table → canonical_product → price_observation
                     let row: Option<(String, String, i64)> = sqlx::query_as(
-                        "SELECT cp.id, cp.name, po.price_cents \
+                        "SELECT cp.id::text, cp.name, po.price_cents \
                          FROM synonym s \
-                         JOIN canonical_product cp ON cp.id = s.canonical_id \
-                         JOIN price_observation po ON po.canonical_id = cp.id \
+                         JOIN canonical_products cp ON cp.id::text = s.canonical_id \
+                         JOIN price_observation po ON po.canonical_id = cp.id::text \
                          WHERE po.store_id = $1 \
                            AND similarity(lower(s.surface_form), lower($2)) > 0.3 \
                            AND po.observed_at >= NOW() - INTERVAL '7 days' \
@@ -461,13 +680,14 @@ pub mod stubs {
 
     #[async_trait::async_trait]
     impl StoreLocator for Stub {
-        async fn near(&self, zip: &str, radius_miles: f64) -> anyhow::Result<Vec<Store>> {
-            Ok(vec![Store {
-                id: "store-1".into(),
-                name: "Stub Mart".into(),
+        async fn near(&self, zip: &str, _radius_miles: f64) -> anyhow::Result<Vec<Store>> {
+            // Return all Houston stores from seed data
+            Ok(crate::seed::STORES.iter().enumerate().map(|(i, (id, name))| Store {
+                id: id.to_string(),
+                name: name.to_string(),
                 zip: zip.to_string(),
-                distance_miles: (radius_miles / 2.0).max(0.5),
-            }])
+                distance_miles: (i as f64 * 1.2) + 0.5,
+            }).collect())
         }
     }
 

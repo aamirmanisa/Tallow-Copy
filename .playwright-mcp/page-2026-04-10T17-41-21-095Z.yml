@@ -1,0 +1,714 @@
+- generic [ref=e2]:
+  - generic:
+    - img
+  - generic [ref=e3]:
+    - generic:
+      - img
+    - banner [ref=e4]:
+      - generic [ref=e5]:
+        - link "Console" [ref=e7] [cursor=pointer]:
+          - /url: /
+          - img [ref=e8]
+          - generic [ref=e17]: Console
+        - generic [ref=e23] [cursor=pointer]: HackTheCart
+      - button "magnifier Search… Ctrl K" [ref=e27] [cursor=pointer]:
+        - generic [ref=e28]:
+          - img "magnifier"
+        - generic [ref=e29]: Search…
+        - generic [ref=e30]: Ctrl K
+      - generic [ref=e31]:
+        - generic [ref=e32]:
+          - button "bell 6" [ref=e34] [cursor=pointer]:
+            - generic [ref=e35]:
+              - generic [ref=e36]:
+                - img "bell"
+              - generic [ref=e38]: "6"
+          - menu:
+            - generic:
+              - generic:
+                - generic:
+                  - generic:
+                    - img
+                  - generic: Activities
+                  - link "View all":
+                    - /url: /activities
+                    - text: View all
+        - generic [ref=e41]:
+          - button "app-switcher" [ref=e43] [cursor=pointer]:
+            - generic [ref=e45]:
+              - img "app-switcher"
+          - menu:
+            - generic:
+              - menuitem "hetzner-robot Robot":
+                - link "hetzner-robot Robot":
+                  - /url: https://robot.hetzner.com/
+                  - generic:
+                    - generic:
+                      - img "hetzner-robot"
+                    - generic: Robot
+              - menuitem "hetzner-dns DNS":
+                - link "hetzner-dns DNS":
+                  - /url: https://dns.hetzner.com/
+                  - generic:
+                    - generic:
+                      - img "hetzner-dns"
+                    - generic: DNS
+              - menuitem "hetzner-konsoleh konsoleH":
+                - link "hetzner-konsoleh konsoleH":
+                  - /url: https://konsoleh.hetzner.com/
+                  - generic:
+                    - generic:
+                      - img "hetzner-konsoleh"
+                    - generic: konsoleH
+              - generic:
+                - separator
+              - menuitem "hetzner-website Website":
+                - link "hetzner-website Website":
+                  - /url: https://www.hetzner.com/en
+                  - generic:
+                    - generic:
+                      - img "hetzner-website"
+                    - generic: Website
+        - button "User menu" [ref=e49] [cursor=pointer]:
+          - generic [ref=e50]:
+            - img "user"
+    - generic:
+      - generic [ref=e53] [cursor=pointer]:
+        - generic [ref=e54]:
+          - img "exclamation-circle"
+        - generic [ref=e55]: Important status messages
+        - generic [ref=e56]:
+          - generic [ref=e57]:
+            - generic [ref=e58]: "Warning:"
+            - generic [ref=e59]: "2"
+          - generic [ref=e60]:
+            - generic [ref=e61]: "Other:"
+            - generic [ref=e62]: "3"
+        - generic [ref=e63]:
+          - generic [ref=e64]: "Last updated:"
+          - generic [ref=e65]: 3 days ago
+      - generic:
+        - generic:
+          - generic:
+            - 'link "exclamation-circle Object Storage in location NBG1 degraded Created: 2026-03-05 08:37 GMT-6 Last updated: about 1 month ago Details clear"':
+              - /url: https://status.hetzner.com/incident/d5d2610f-2994-4bb4-92ab-5031da4f541d
+              - generic:
+                - img "exclamation-circle"
+              - generic:
+                - generic:
+                  - generic: Object Storage in location NBG1 degraded
+                  - generic:
+                    - generic:
+                      - generic: "Created:"
+                      - generic: 2026-03-05 08:37 GMT-6
+                    - generic:
+                      - generic: "Last updated:"
+                      - generic: about 1 month ago
+                - generic: Details
+              - generic:
+                - generic:
+                  - img "clear"
+          - generic:
+            - 'link "exclamation-circle Phishing emails stealing logins and credit card data Created: 2024-07-05 01:00 GMT-5 Last updated: about 1 year ago Details clear"':
+              - /url: https://status.hetzner.com/incident/2e715748-fddd-427b-a07b-b34a5a9edee3
+              - generic:
+                - img "exclamation-circle"
+              - generic:
+                - generic:
+                  - generic: Phishing emails stealing logins and credit card data
+                  - generic:
+                    - generic:
+                      - generic: "Created:"
+                      - generic: 2024-07-05 01:00 GMT-5
+                    - generic:
+                      - generic: "Last updated:"
+                      - generic: about 1 year ago
+                - generic: Details
+              - generic:
+                - generic:
+                  - img "clear"
+          - generic:
+            - 'link "exclamation-circle High Utilization of Object Storage may lead to timeouts Created: 2026-01-15 09:39 GMT-6 Last updated: 3 days ago Details clear"':
+              - /url: https://status.hetzner.com/incident/ebd62173-d902-4e75-939a-265c0b3f1ddb
+              - generic:
+                - img "exclamation-circle"
+              - generic:
+                - generic:
+                  - generic: High Utilization of Object Storage may lead to timeouts
+                  - generic:
+                    - generic:
+                      - generic: "Created:"
+                      - generic: 2026-01-15 09:39 GMT-6
+                    - generic:
+                      - generic: "Last updated:"
+                      - generic: 3 days ago
+                - generic: Details
+              - generic:
+                - generic:
+                  - img "clear"
+          - generic:
+            - 'link "exclamation-circle Limited availability of cloud instances Created: 2026-03-26 02:00 GMT-5 Last updated: 15 days ago Details clear"':
+              - /url: https://status.hetzner.com/incident/0a75c7ae-3377-41dc-aabe-601063724d24
+              - generic:
+                - img "exclamation-circle"
+              - generic:
+                - generic:
+                  - generic: Limited availability of cloud instances
+                  - generic:
+                    - generic:
+                      - generic: "Created:"
+                      - generic: 2026-03-26 02:00 GMT-5
+                    - generic:
+                      - generic: "Last updated:"
+                      - generic: 15 days ago
+                - generic: Details
+              - generic:
+                - generic:
+                  - img "clear"
+          - generic:
+            - 'link "exclamation-circle New Dedicated System for Network Abuse Cases Created: 2026-01-10 17:00 GMT-6 Last updated: 2 months ago Details clear"':
+              - /url: https://status.hetzner.com/incident/d62a35d5-18ce-42f0-aed7-d600bf26694b
+              - generic:
+                - img "exclamation-circle"
+              - generic:
+                - generic:
+                  - generic: New Dedicated System for Network Abuse Cases
+                  - generic:
+                    - generic:
+                      - generic: "Created:"
+                      - generic: 2026-01-10 17:00 GMT-6
+                    - generic:
+                      - generic: "Last updated:"
+                      - generic: 2 months ago
+                - generic: Details
+              - generic:
+                - generic:
+                  - img "clear"
+          - generic:
+            - generic:
+              - button "Dismiss all clear":
+                - generic:
+                  - generic: Dismiss all
+                  - generic:
+                    - img "clear"
+    - generic [ref=e68]:
+      - generic [ref=e69]:
+        - link "dashboard Dashboard" [ref=e71] [cursor=pointer]:
+          - /url: /projects/14127850/dashboard
+          - generic [ref=e72]:
+            - img "dashboard"
+          - generic [ref=e73]: Dashboard
+        - generic [ref=e77]:
+          - button "Pinned arrow-down" [ref=e78] [cursor=pointer]:
+            - generic [ref=e79]: Pinned
+            - generic [ref=e80]:
+              - img "arrow-down"
+          - generic [ref=e83]: No pinned items yet
+        - generic [ref=e87]:
+          - button "Cloud arrow-down" [ref=e88] [cursor=pointer]:
+            - generic [ref=e89]: Cloud
+            - generic [ref=e90]:
+              - img "arrow-down"
+          - generic [ref=e92]:
+            - link "server Servers thumbtack" [ref=e94] [cursor=pointer]:
+              - /url: /projects/14127850/servers
+              - generic [ref=e95]:
+                - img "server"
+              - generic [ref=e96]: Servers
+              - generic [ref=e98]:
+                - img "thumbtack"
+            - link "block Volumes thumbtack" [ref=e100] [cursor=pointer]:
+              - /url: /projects/14127850/volumes
+              - generic [ref=e101]:
+                - img "block"
+              - generic [ref=e102]: Volumes
+              - generic [ref=e104]:
+                - img "thumbtack"
+            - link "floating-ip Floating IPs thumbtack" [ref=e106] [cursor=pointer]:
+              - /url: /projects/14127850/floatingips
+              - generic [ref=e107]:
+                - img "floating-ip"
+              - generic [ref=e108]: Floating IPs
+              - generic [ref=e110]:
+                - img "thumbtack"
+            - link "firewall Firewalls thumbtack" [ref=e112] [cursor=pointer]:
+              - /url: /projects/14127850/firewalls
+              - generic [ref=e113]:
+                - img "firewall"
+              - generic [ref=e114]: Firewalls
+              - generic [ref=e116]:
+                - img "thumbtack"
+        - generic [ref=e120]:
+          - button "Networking arrow-down" [ref=e121] [cursor=pointer]:
+            - generic [ref=e122]: Networking
+            - generic [ref=e123]:
+              - img "arrow-down"
+          - generic [ref=e125]:
+            - link "loadbalancer Load Balancers thumbtack" [ref=e127] [cursor=pointer]:
+              - /url: /projects/14127850/loadbalancers
+              - generic [ref=e128]:
+                - img "loadbalancer"
+              - generic [ref=e129]: Load Balancers
+              - generic [ref=e131]:
+                - img "thumbtack"
+            - link "network Networks thumbtack" [ref=e133] [cursor=pointer]:
+              - /url: /projects/14127850/networks
+              - generic [ref=e134]:
+                - img "network"
+              - generic [ref=e135]: Networks
+              - generic [ref=e137]:
+                - img "thumbtack"
+            - link "globe DNS thumbtack" [ref=e139] [cursor=pointer]:
+              - /url: /projects/14127850/dns
+              - generic [ref=e140]:
+                - img "globe"
+              - generic [ref=e141]: DNS
+              - generic [ref=e143]:
+                - img "thumbtack"
+        - generic [ref=e147]:
+          - button "Storage arrow-down" [ref=e148] [cursor=pointer]:
+            - generic [ref=e149]: Storage
+            - generic [ref=e150]:
+              - img "arrow-down"
+          - generic [ref=e152]:
+            - link "bucket Object Storage thumbtack" [ref=e154] [cursor=pointer]:
+              - /url: /projects/14127850/buckets
+              - generic [ref=e155]:
+                - img "bucket"
+              - generic [ref=e156]: Object Storage
+              - generic [ref=e158]:
+                - img "thumbtack"
+            - link "storage-box Storage Boxes thumbtack" [ref=e160] [cursor=pointer]:
+              - /url: /projects/14127850/storage-boxes
+              - generic [ref=e161]:
+                - img "storage-box"
+              - generic [ref=e162]: Storage Boxes
+              - generic [ref=e164]:
+                - img "thumbtack"
+        - link "key Security thumbtack" [ref=e168] [cursor=pointer]:
+          - /url: /projects/14127850/security
+          - generic [ref=e169]:
+            - img "key"
+          - generic [ref=e170]: Security
+          - generic [ref=e172]:
+            - img "thumbtack"
+      - generic [ref=e176] [cursor=pointer]:
+        - img "thumbtack"
+    - generic [ref=e179]:
+      - generic [ref=e180]:
+        - link "arrow-back Back to servers" [ref=e182] [cursor=pointer]:
+          - /url: /projects/14127850/servers
+          - generic [ref=e183]:
+            - img "arrow-back"
+          - text: Back to servers
+        - heading "Create a server" [level=1] [ref=e184]
+        - generic [ref=e185]:
+          - generic [ref=e186] [cursor=pointer]:
+            - generic [ref=e187]:
+              - img "exclamation-circle"
+            - generic [ref=e188]: Type
+          - generic [ref=e192]:
+            - generic [ref=e193]:
+              - generic [ref=e194]: Shared Resources
+              - generic [ref=e195]:
+                - generic [ref=e197] [cursor=pointer]:
+                  - generic [ref=e198]:
+                    - generic [ref=e200]:
+                      - generic [ref=e201]: Cost-Optimized
+                      - generic [ref=e203]: Limited availability
+                    - generic [ref=e204]: Cost-efficient on older hardware generations, with limited availability. Ideal for variable workloads that can handle changing CPU performance. Optimized for low CPU usage with variable workloads.
+                    - generic [ref=e205]:
+                      - generic [ref=e206]: Cost effective
+                      - generic [ref=e207]: Low CPU usage
+                      - generic [ref=e208]: Medium traffic applications
+                  - generic [ref=e209]:
+                    - generic [ref=e210]: Architecture
+                    - generic [ref=e211]:
+                      - generic [ref=e212]:
+                        - img [ref=e213]
+                        - text: x86 (Intel®/AMD)
+                      - generic [ref=e215]:
+                        - img [ref=e216]
+                        - text: Arm64 (Ampere®)
+                - generic [ref=e219] [cursor=pointer]:
+                  - generic [ref=e220]:
+                    - generic [ref=e223]: Regular Performance
+                    - generic [ref=e224]: Higher CPU performance based on newer hardware generations. Ideal for variable workloads that can handle changing CPU performance. Optimized for low to medium CPU usage with variable workloads.
+                    - generic [ref=e225]:
+                      - generic [ref=e226]: Best price/performance
+                      - generic [ref=e227]: Low to medium CPU usage
+                      - generic [ref=e228]: Medium traffic applications
+                  - generic [ref=e229]:
+                    - generic [ref=e230]: Architecture
+                    - generic [ref=e232]: x86 (AMD)
+            - generic [ref=e233]:
+              - generic [ref=e234]: Dedicated Resources
+              - generic [ref=e236] [cursor=pointer]:
+                - generic [ref=e237]:
+                  - generic [ref=e240]: General Purpose
+                  - generic [ref=e241]: Provides dedicated vCPUs on the latest available hardware generation at the location. Delivers consistent, predictable performance for demanding workloads. Best choice for critical production environments with sustained high CPU usage.
+                  - generic [ref=e242]:
+                    - generic [ref=e243]: Predictable performance
+                    - generic [ref=e244]: Critical production
+                    - generic [ref=e245]: Sustained high CPU usage
+                    - generic [ref=e246]: High traffic applications
+                - generic [ref=e247]:
+                  - generic [ref=e248]: Architecture
+                  - generic [ref=e250]: x86 (AMD)
+        - generic [ref=e251]:
+          - generic [ref=e252] [cursor=pointer]:
+            - generic [ref=e253]:
+              - img "tick-checked"
+            - generic [ref=e254]: Location
+          - generic [ref=e255]:
+            - paragraph [ref=e256]: Choose a location for your server. You can only select some features, such as private Networks and Load Balancers, if they are in the same network zone as the server. You can only select Primary IPs and Volumes that are in the same location as the server.
+            - generic [ref=e258]:
+              - generic [ref=e263] [cursor=pointer]:
+                - generic [ref=e264]:
+                  - img "flag-DE"
+                - generic [ref=e265]:
+                  - generic [ref=e267]: Nuremberg
+                  - generic [ref=e269]: eu-central
+              - generic [ref=e270] [cursor=pointer]:
+                - generic:
+                  - generic:
+                    - generic:
+                      - generic:
+                        - generic:
+                          - img "flag-DE"
+                        - generic:
+                          - generic:
+                            - generic: Falkenstein
+                          - generic:
+                            - generic: eu-central
+              - generic [ref=e275] [cursor=pointer]:
+                - generic [ref=e276]:
+                  - img "flag-FI"
+                - generic [ref=e277]:
+                  - generic [ref=e279]: Helsinki
+                  - generic [ref=e281]: eu-central
+              - generic [ref=e286] [cursor=pointer]:
+                - generic [ref=e287]:
+                  - img "flag-SG"
+                - generic [ref=e288]:
+                  - generic [ref=e290]: Singapore
+                  - generic [ref=e292]: ap-southeast
+              - generic [ref=e297] [cursor=pointer]:
+                - generic [ref=e298]:
+                  - img "flag-US"
+                - generic [ref=e299]:
+                  - generic [ref=e301]: Hillsboro, OR
+                  - generic [ref=e303]: us-west
+              - generic [ref=e308] [cursor=pointer]:
+                - generic [ref=e309]:
+                  - img "flag-US"
+                - generic [ref=e310]:
+                  - generic [ref=e312]: Ashburn, VA
+                  - generic [ref=e314]: us-east
+        - generic [ref=e315]:
+          - generic [ref=e316] [cursor=pointer]:
+            - generic [ref=e317]:
+              - img "tick-checked"
+            - generic [ref=e318]: Image
+          - generic [ref=e319]:
+            - paragraph [ref=e320]: Ubuntu, Fedora, Debian, CentOS and Rocky Linux – you have a wide variety of operating systems to choose from, and of course, we provide the most current release. Our apps provide you easy access to popular software, such as Docker, WordPress or Nextcloud and comes pre-installed and ready to use when you create your server.
+            - generic [ref=e322]:
+              - navigation [ref=e325]:
+                - list [ref=e326]:
+                  - listitem [ref=e328]:
+                    - generic [ref=e329] [cursor=pointer]: OS Images
+                  - listitem [ref=e331]:
+                    - generic [ref=e332] [cursor=pointer]: Apps
+              - generic [ref=e333]:
+                - generic [ref=e336] [cursor=pointer]:
+                  - generic [ref=e338]:
+                    - img "lightning"
+                  - generic [ref=e339]:
+                    - generic [ref=e340]:
+                      - img "logo-ubuntu"
+                    - generic [ref=e342]: Ubuntu
+                  - generic [ref=e344]:
+                    - combobox "Version" [ref=e346]: "24.04"
+                    - listbox
+                - generic [ref=e352] [cursor=pointer]:
+                  - generic [ref=e354]:
+                    - img "lightning"
+                  - generic [ref=e355]:
+                    - generic [ref=e356]:
+                      - img "logo-fedora"
+                    - generic [ref=e358]: Fedora
+                  - generic [ref=e360]:
+                    - combobox "Version" [ref=e362]: "43"
+                    - listbox
+                - generic [ref=e368] [cursor=pointer]:
+                  - generic [ref=e370]:
+                    - img "lightning"
+                  - generic [ref=e371]:
+                    - generic [ref=e372]:
+                      - img "logo-debian"
+                    - generic [ref=e374]: Debian
+                  - generic [ref=e376]:
+                    - combobox "Version" [ref=e378]: "13"
+                    - listbox
+                - generic [ref=e384] [cursor=pointer]:
+                  - generic [ref=e386]:
+                    - img "lightning"
+                  - generic [ref=e387]:
+                    - generic [ref=e388]:
+                      - img "logo-centos"
+                    - generic [ref=e390]: CentOS
+                  - generic [ref=e392]:
+                    - combobox "Version" [ref=e394]: Stream 10
+                    - listbox
+                - generic [ref=e400] [cursor=pointer]:
+                  - generic [ref=e402]:
+                    - img "lightning"
+                  - generic [ref=e403]:
+                    - generic [ref=e404]:
+                      - img "logo-rocky"
+                    - generic [ref=e406]: Rocky Linux
+                  - generic [ref=e408]:
+                    - combobox "Version" [ref=e410]: "10"
+                    - listbox
+                - generic [ref=e416] [cursor=pointer]:
+                  - generic [ref=e418]:
+                    - img "lightning"
+                  - generic [ref=e419]:
+                    - generic [ref=e420]:
+                      - img "logo-alma"
+                    - generic [ref=e422]: AlmaLinux
+                  - generic [ref=e424]:
+                    - combobox "Version" [ref=e426]: "10"
+                    - listbox
+                - generic [ref=e432] [cursor=pointer]:
+                  - generic [ref=e434]:
+                    - img "lightning"
+                  - generic [ref=e435]:
+                    - generic [ref=e436]:
+                      - img "logo-opensuse"
+                    - generic [ref=e438]: openSUSE
+                  - generic [ref=e440]:
+                    - combobox "Version" [ref=e442]: "16"
+                    - listbox
+        - generic [ref=e446]:
+          - generic [ref=e447] [cursor=pointer]:
+            - generic [ref=e448]:
+              - img "tick-checked"
+            - generic [ref=e449]: Networking
+          - generic [ref=e450]:
+            - paragraph [ref=e451]: Choose from three networking options for your server. You can also create servers without a public network. If you want to disable the public network, you need to select a private network first. You can also assign existing and available Primary IPs.
+            - generic [ref=e452]:
+              - generic [ref=e453]:
+                - generic [ref=e456]:
+                  - img [ref=e459] [cursor=pointer]
+                  - generic [ref=e462] [cursor=pointer]: Public IPv4
+                - generic [ref=e464]: $
+              - paragraph [ref=e465]: Primary IPs of type IPv4 cost $0.001/h, regardless of being attached to a server or not.
+            - generic [ref=e466]:
+              - generic [ref=e469]:
+                - img [ref=e472] [cursor=pointer]
+                - generic [ref=e475] [cursor=pointer]: Public IPv6
+              - paragraph [ref=e476]: IPv6 addresses are free of charge.
+            - generic [ref=e477]:
+              - generic [ref=e480]:
+                - img [ref=e483] [cursor=pointer]
+                - generic [ref=e485] [cursor=pointer]: Private networks
+              - paragraph [ref=e486]: Private networks allow your servers to communicate with each other over a dedicated link. You can also disable the public network with this function, so that your server can be reached only within this network. Only networks of the same network zone are available.
+        - generic [ref=e487]:
+          - generic [ref=e488] [cursor=pointer]:
+            - generic [ref=e489]:
+              - img "exclamation-circle"
+            - generic [ref=e490]: SSH keys
+          - generic [ref=e491]:
+            - paragraph [ref=e492]:
+              - text: Use SSH keys for secure and efficient authentication. Ensure the key is in OpenSSH format. If you add an SSH key, no root credentials will be sent via email.
+              - link "Learn more." [ref=e493] [cursor=pointer]:
+                - /url: https://docs.hetzner.com/cloud/servers/faq/#why-did-i-not-receive-a-root-password-after-server-creation
+            - generic [ref=e494]:
+              - heading "No SSH key selected." [level=4] [ref=e495]
+              - text: We recommend using an SSH key. Otherwise you will receive the root password via email.
+            - generic [ref=e500] [cursor=pointer]:
+              - generic [ref=e501]:
+                - img "plus"
+              - generic [ref=e502]: Add SSH key
+        - generic [ref=e503]:
+          - generic [ref=e504] [cursor=pointer]:
+            - generic [ref=e505]:
+              - img "tick-unchecked"
+            - generic [ref=e506]: Volumes
+          - generic [ref=e507]:
+            - paragraph [ref=e508]: Volumes offer you highly available and reliable SSD-based storage space for your cloud servers. You can expand each Volume to up to 10 TB at any time. The Volume must be in the same location as the server that you are creating.
+            - generic [ref=e513] [cursor=pointer]:
+              - generic [ref=e514]:
+                - img "plus"
+              - generic [ref=e515]: Create Volume
+        - generic [ref=e516]:
+          - generic [ref=e517] [cursor=pointer]:
+            - generic [ref=e518]:
+              - img "tick-unchecked"
+            - generic [ref=e519]: Firewalls
+          - generic [ref=e520]:
+            - paragraph [ref=e521]: Firewalls allow you to easily secure your servers by restricting or allowing traffic based on rules.
+            - generic [ref=e524]:
+              - text: There are no Firewalls in this project yet. Go to
+              - link "Firewalls" [ref=e525] [cursor=pointer]:
+                - /url: /projects/14127850/firewalls
+              - text: to create your first one.
+        - generic [ref=e526]:
+          - generic [ref=e527] [cursor=pointer]:
+            - generic [ref=e528]:
+              - img "tick-unchecked"
+            - generic [ref=e529]: Backups
+          - generic [ref=e530]:
+            - paragraph [ref=e531]:
+              - text: Backups are daily automatic copies of your server's disk. With Backups, you can easily restore a server to a previous state or use it to create a new server.
+              - link "Learn more." [ref=e532] [cursor=pointer]:
+                - /url: https://docs.hetzner.com/cloud/servers/backups-snapshots/faq
+            - paragraph [ref=e533]: Backups cost an additional 20 % of the server price. Volumes are not included in backups.
+            - generic [ref=e537] [cursor=pointer]:
+              - img [ref=e539]
+              - generic [ref=e541]:
+                - generic [ref=e542]: Backups
+                - generic [ref=e544]: $
+        - generic [ref=e545]:
+          - generic [ref=e546] [cursor=pointer]:
+            - generic [ref=e547]:
+              - img "tick-unchecked"
+            - generic [ref=e548]: Placement groups
+          - generic [ref=e549]:
+            - paragraph [ref=e550]:
+              - text: Group multiple servers into a placement group to optimize your availability requirements. The type “spread” ensures that servers in a group use different hosts to reduce downtime and achieve maximum availability.
+              - link "Learn more." [ref=e551] [cursor=pointer]:
+                - /url: https://docs.hetzner.com/cloud/placement-groups/overview
+            - generic [ref=e556] [cursor=pointer]:
+              - generic [ref=e557]:
+                - img "plus"
+              - generic [ref=e558]: Create placement group
+        - generic [ref=e559]:
+          - generic [ref=e560] [cursor=pointer]:
+            - generic [ref=e561]:
+              - img "tick-unchecked"
+            - generic [ref=e562]: Labels
+          - generic [ref=e563]:
+            - paragraph [ref=e564]:
+              - text: Labels are key-value pairs. Both key and value must be 63 characters or less, and must begin and end with an alphanumeric character. Alphanumerics or dashes, hyphens, and dots can be used in-between. The value is optional.
+              - link "Learn more." [ref=e565] [cursor=pointer]:
+                - /url: https://docs.hetzner.cloud/reference/cloud#labels
+            - generic [ref=e572]:
+              - listbox
+        - generic [ref=e574]:
+          - generic [ref=e575] [cursor=pointer]:
+            - generic [ref=e576]:
+              - img "tick-unchecked"
+            - generic [ref=e577]: Cloud config
+          - generic [ref=e578]:
+            - paragraph [ref=e579]:
+              - text: When creating a server, you can use cloud-init to process and execute scripts of up to 32 KiB for your server configuration.
+              - link "Learn more." [ref=e580] [cursor=pointer]:
+                - /url: https://community.hetzner.com/tutorials/basic-cloud-config
+            - generic [ref=e583]:
+              - generic: Cloud-init configuration
+              - textbox "Cloud-init configuration" [ref=e584]:
+                - /placeholder: ""
+        - generic [ref=e585]:
+          - generic [ref=e586] [cursor=pointer]:
+            - generic [ref=e587]:
+              - img "tick-unchecked"
+            - generic [ref=e588]: Name
+          - generic [ref=e592]:
+            - generic [ref=e593]: "1"
+            - generic [ref=e596]:
+              - generic:
+                - text: Server name
+                - superscript: "*"
+              - textbox "Server name" [ref=e597]:
+                - /placeholder: ""
+      - generic [ref=e598]:
+        - generic [ref=e599]:
+          - generic [ref=e600] [cursor=pointer]:
+            - generic [ref=e601]:
+              - img "exclamation-circle"
+            - generic [ref=e603]: Type
+          - generic [ref=e604] [cursor=pointer]:
+            - generic [ref=e605]:
+              - img "tick-checked"
+            - generic [ref=e607]: Helsinki
+            - generic [ref=e608]: Location
+          - generic [ref=e609] [cursor=pointer]:
+            - generic [ref=e610]:
+              - img "tick-checked"
+            - generic [ref=e612]: Ubuntu 24.04
+            - generic [ref=e613]: Image
+          - generic [ref=e614] [cursor=pointer]:
+            - generic [ref=e615]:
+              - img "tick-checked"
+            - generic [ref=e617]: IPv4, IPv6
+            - generic [ref=e618]: Networking
+          - generic [ref=e619] [cursor=pointer]:
+            - generic [ref=e620]:
+              - img "exclamation-circle"
+            - generic [ref=e622]: SSH keys
+          - generic [ref=e623] [cursor=pointer]:
+            - generic [ref=e624]:
+              - img "tick-unchecked"
+            - generic [ref=e626]: Volumes
+          - generic [ref=e627] [cursor=pointer]:
+            - generic [ref=e628]:
+              - img "tick-unchecked"
+            - generic [ref=e630]: Firewalls
+          - generic [ref=e631] [cursor=pointer]:
+            - generic [ref=e632]:
+              - img "tick-unchecked"
+            - generic [ref=e634]: Backups
+          - generic [ref=e635] [cursor=pointer]:
+            - generic [ref=e636]:
+              - img "tick-unchecked"
+            - generic [ref=e638]: Placement groups
+          - generic [ref=e639] [cursor=pointer]:
+            - generic [ref=e640]:
+              - img "tick-unchecked"
+            - generic [ref=e642]: Labels
+          - generic [ref=e643] [cursor=pointer]:
+            - generic [ref=e644]:
+              - img "tick-unchecked"
+            - generic [ref=e646]: Cloud config
+          - generic [ref=e647] [cursor=pointer]:
+            - generic [ref=e648]:
+              - img "tick-unchecked"
+            - generic [ref=e650]: Name
+        - generic [ref=e651]:
+          - separator [ref=e652]
+          - generic [ref=e654]:
+            - generic [ref=e656]:
+              - img "minus"
+            - generic [ref=e657]: 1 Server
+            - generic [ref=e659]:
+              - img "plus"
+          - separator [ref=e660]
+          - generic [ref=e661]:
+            - generic [ref=e663]:
+              - generic [ref=e664]:
+                - generic [ref=e665]: Total
+                - button "?" [ref=e667]
+              - generic [ref=e668]:
+                - text: $0.00
+                - generic [ref=e669]: /mo
+            - button "Create & Buy now" [disabled] [ref=e672]:
+              - generic [ref=e674]: Create & Buy now
+            - generic [ref=e676]:
+              - text: All prices incl. 0 % VAT. Our
+              - link "terms and conditions" [ref=e677] [cursor=pointer]:
+                - /url: https://www.hetzner.com/rechtliches/agb/
+              - text: apply.
+  - generic [ref=e679]:
+    - link "Legal Notice" [ref=e680] [cursor=pointer]:
+      - /url: https://www.hetzner.com/rechtliches/impressum
+    - text: ·
+    - link "Data Privacy" [ref=e681] [cursor=pointer]:
+      - /url: https://www.hetzner.com/legal/privacy-policy/
+    - text: ·
+    - link "System Policies" [ref=e682] [cursor=pointer]:
+      - /url: https://www.hetzner.com/rechtliches/system-policies/
+    - text: ·
+    - link "Terms and Conditions" [ref=e683] [cursor=pointer]:
+      - /url: https://www.hetzner.com/rechtliches/agb/

@@ -6,14 +6,14 @@ import Plausible from "plausible-tracker";
 import posthog from "posthog-js";
 
 const plausible = Plausible({
-  domain: "hackthecart.app",
-  apiHost: "https://plausible.hackthecart.app",
+  domain: "hackthecart.com",
+  apiHost: "https://plausible.hackthecart.com",
   trackLocalhost: false,
 });
 
 let posthogReady = false;
 
-export function initPostHog(apiKey: string, host = "https://posthog.hackthecart.app"): void {
+export function initPostHog(apiKey: string, host = "https://posthog.hackthecart.com"): void {
   if (typeof window === "undefined" || posthogReady) return;
   posthog.init(apiKey, {
     api_host: host,
@@ -27,7 +27,7 @@ export function initPostHog(apiKey: string, host = "https://posthog.hackthecart.
 export function trackPageview(path?: string): void {
   if (typeof window === "undefined") return;
   plausible.trackPageview(
-    path ? { url: `https://hackthecart.app${path}` } : undefined,
+    path ? { url: `https://hackthecart.com${path}` } : undefined,
   );
   if (posthogReady) posthog.capture("$pageview", { path });
 }

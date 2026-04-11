@@ -5,35 +5,80 @@
 //! robots.txt compliance, rate limiting, retry logic, and typed error handling.
 
 pub mod accessibility;
+pub mod adaptive_crawler;
+pub mod affiliate;
+pub mod ai_extract;
+pub mod antibot;
 pub mod auth;
+pub mod basket_optimizer;
+pub mod compliance;
+pub mod recipe_parser;
+pub mod unit_normalizer;
 pub mod captcha;
+pub mod canary;
 pub mod cdp;
+pub mod circuit_breaker;
+pub mod config;
+pub mod cookie_farm;
+pub mod crawl_queue;
+pub mod dlq;
+pub mod snapshot_sampler;
 pub mod devices;
 pub mod distributed;
 pub mod download;
 pub mod element;
 pub mod emulation;
 pub mod error;
+pub mod fingerprint_validator;
 pub mod frame;
+pub mod household;
 pub mod html_parser;
+pub mod http2_fingerprint;
 pub mod interaction;
+pub mod job_queue;
+pub mod markdown;
+pub mod ml;
 pub mod network;
 pub mod page;
 pub mod plugins;
 pub mod pool;
+pub mod price_bounds;
+pub mod price_history;
 pub mod privacy;
 pub mod process;
+pub mod product_matcher;
+pub mod provenance;
+pub mod proxy;
+pub mod search_index;
+pub mod quality_validator;
+pub mod ratelimit;
 pub mod recording;
 pub mod retry;
 pub mod robots;
 pub mod scheduler;
 pub mod search_engine;
+pub mod selector_chain;
 pub mod session;
+pub mod sitemap;
+pub mod schema_drift;
+pub mod observability;
+pub mod auth_strategy;
+pub mod self_heal;
+pub mod smart_extract;
 pub mod stealth;
 pub mod stealth_v2;
+pub mod shrinkflation;
+pub mod structured_data;
+pub mod substitution;
 pub mod tor_stealth;
+pub mod typesense;
 pub mod trace;
+pub mod triangulation;
 pub mod visual;
+pub mod warmup;
+pub mod resource_blocker;
+pub mod ab_detector;
+pub mod zip_rotation;
 
 pub use cdp::{CdpClient, TransportMode};
 pub use download::{
@@ -47,7 +92,7 @@ pub use interaction::{
     bezier_mouse_path, gaussian_keystroke_delay, ClickOptions, MouseButton, SelectBy,
     MODIFIER_ALT, MODIFIER_CTRL, MODIFIER_META, MODIFIER_SHIFT,
 };
-pub use page::{CookieConsentStrategy, NavigationResult, Page, PaginationInfo, WaitUntil};
+pub use page::{CookieConsentStrategy, DialogHandler, NavigationResult, Page, PaginationInfo, WaitUntil};
 pub use process::{BrowserConfig, BrowserProcess};
 pub use retry::{retry_with_backoff, BackoffStrategy, RetryConfig};
 pub use network::{
@@ -85,6 +130,10 @@ pub use privacy::{
     RetentionEntry, RetentionRegistry,
 };
 pub use html_parser::{HtmlParser, strip_html_tags};
+pub use http2_fingerprint::{
+    Http2Fingerprint, Http2ConnConfig, akamai_fingerprint_string,
+    chrome_header_order, firefox_header_order, safari_header_order, header_order_for,
+};
 pub use trace::{TraceRecorder, TraceAction, TraceNetworkEvent, open_trace_viewer};
 pub use visual::{
     capture_screenshot, capture_viewport_screenshot, capture_element_screenshot,
@@ -101,3 +150,31 @@ pub use recording::{
     encode_with_ffmpeg, save_as_frames, ffmpeg_available, parse_resolution,
 };
 pub use search_engine::urlencoded as search_engine_urlencoded;
+pub use config::BrowserFullConfig;
+pub use proxy::{ProxyPool, ProxyTier, ProxyEntry, ProxyHealth};
+pub use ratelimit::{AdaptiveRateLimiter, DomainRateManager, ResponseClass};
+pub use cookie_farm::{CookieFarm, CookieType, DomainCookieJar, AntiBotCookie, RetailerAntiBot};
+pub use warmup::{WarmupSequence, ManagedProfile, ProfilePool, RetailerWarmup};
+pub use antibot::{AntiBotOrchestrator, AntiBotSettings, RetailerConfig, FreeProxySources};
+pub use fingerprint_validator::{
+    FingerprintValidator, FingerprintWarning, Severity, ConsistentFingerprint,
+    validate_fingerprint, validate_fonts_for_ua, detect_os_from_fonts,
+    WINDOWS_CHROME_INTEL, WINDOWS_CHROME_NVIDIA, MAC_CHROME_APPLE, LINUX_CHROME_MESA,
+    ALL_CONSISTENT_FINGERPRINTS,
+};
+pub use adaptive_crawler::{AdaptiveCrawler, CrawlResult, CrawlSource};
+pub use crawl_queue::{CrawlQueue, CrawlJob};
+pub use sitemap::{SitemapParser, SitemapEntry};
+pub use structured_data::{StructuredDataExtractor, ProductData, MicrodataItem};
+pub use markdown::html_to_markdown;
+pub use ai_extract::{
+    html_to_clean_text, SchemaExtractor,
+    ProductData as AiProductData, ArticleData, RecipeData,
+};
+pub use self_heal::{SelfHealingSelector, SelectorCandidate};
+pub use product_matcher::{
+    CanonicalProduct, MatchMethod, MatchResult, ProductMatcher, ScrapedListing,
+};
+pub use resource_blocker::{BlockProfile, ResourceBlocker};
+pub use ab_detector::{AbLayoutDetector, DetectionResult, LayoutFingerprint, StructuralFeatures};
+pub use zip_rotation::{Region, ZipEntry, ZipPool, ZipRotator};

@@ -1,0 +1,708 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>HackTheCart</title>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+:root {
+  --bg-primary: #09090B;
+  --bg-elevated: #111114;
+  --bg-surface: #18181C;
+  --bg-hover: #1F1F24;
+  --border-subtle: #27272A;
+  --border-hover: #3F3F46;
+  --text-primary: #FAFAFA;
+  --text-secondary: #A1A1AA;
+  --text-tertiary: #71717A;
+  --accent: #38BDF8;
+  --accent-hover: #7DD3FC;
+  --accent-glow: rgba(56,189,248,0.12);
+  --savings: #4ADE80;
+  --savings-bg: rgba(74,222,128,0.10);
+}
+
+body {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  line-height: 1.6;
+  overflow-x: hidden;
+}
+
+/* ── NAV ── */
+.nav {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 64px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 40px;
+  backdrop-filter: blur(12px) saturate(180%);
+  -webkit-backdrop-filter: blur(12px) saturate(180%);
+  background: rgba(9, 9, 11, 0.85);
+  border-bottom: 1px solid rgba(255,255,255,0.06);
+  z-index: 50;
+}
+.nav-logo {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+.nav-logo span { color: var(--accent); }
+.nav-links {
+  display: flex;
+  gap: 32px;
+  list-style: none;
+}
+.nav-links a {
+  color: var(--text-secondary);
+  text-decoration: none;
+  font-size: 14px;
+  font-weight: 500;
+  transition: color 200ms;
+}
+.nav-links a:hover { color: var(--text-primary); }
+.nav-cta {
+  background: var(--accent);
+  color: #000;
+  font-weight: 600;
+  font-size: 14px;
+  padding: 8px 20px;
+  border-radius: 8px;
+  border: none;
+  cursor: pointer;
+}
+
+/* ── HERO ── */
+.hero {
+  padding: 180px 40px 80px;
+  text-align: center;
+  position: relative;
+}
+.hero-glow {
+  position: absolute;
+  width: 700px;
+  height: 500px;
+  top: 40%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(ellipse at center, rgba(56,189,248,0.07) 0%, transparent 70%);
+  pointer-events: none;
+}
+.hero h1 {
+  font-size: 68px;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  line-height: 1.1;
+  background: linear-gradient(180deg, #FAFAFA 30%, #52525B 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+  position: relative;
+  z-index: 1;
+  max-width: 700px;
+  margin: 0 auto;
+}
+.hero p {
+  font-size: 18px;
+  color: var(--text-secondary);
+  margin-top: 20px;
+  position: relative;
+  z-index: 1;
+}
+
+/* ── SEARCH BAR ── */
+.search-container {
+  display: flex;
+  max-width: 580px;
+  margin: 40px auto 0;
+  position: relative;
+  z-index: 1;
+}
+.search-bar {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  overflow: hidden;
+  transition: border-color 200ms, box-shadow 200ms;
+}
+.search-bar:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-glow), 0 0 40px var(--accent-glow);
+}
+.search-icon {
+  padding: 0 16px;
+  color: var(--text-tertiary);
+  font-size: 18px;
+}
+.search-input {
+  flex: 1;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--text-primary);
+  font-size: 16px;
+  font-family: inherit;
+  padding: 16px 0;
+}
+.search-input::placeholder { color: var(--text-tertiary); }
+.search-divider {
+  width: 1px;
+  height: 32px;
+  background: var(--border-subtle);
+}
+.search-zip {
+  background: transparent;
+  border: none;
+  outline: none;
+  color: var(--text-primary);
+  font-size: 15px;
+  font-family: inherit;
+  width: 72px;
+  text-align: center;
+  padding: 16px 8px;
+}
+.search-zip::placeholder { color: var(--text-tertiary); }
+.search-btn {
+  background: var(--accent);
+  color: #000;
+  font-weight: 600;
+  font-size: 15px;
+  padding: 16px 24px;
+  border: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+/* ── SOCIAL PROOF ── */
+.social-proof {
+  text-align: center;
+  padding: 48px 40px 0;
+  color: var(--text-tertiary);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+}
+.store-logos {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 40px;
+  margin-top: 20px;
+  opacity: 0.4;
+}
+.store-logos span {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  letter-spacing: 0.02em;
+}
+
+/* ── PRICE PREVIEW ── */
+.preview-section {
+  padding: 80px 40px;
+  max-width: 1000px;
+  margin: 0 auto;
+}
+.preview-header {
+  text-align: center;
+  margin-bottom: 40px;
+}
+.preview-header h3 {
+  font-size: 22px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+.preview-header p {
+  font-size: 14px;
+  color: var(--text-tertiary);
+  margin-top: 4px;
+}
+.price-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 16px;
+}
+.price-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 24px;
+  text-align: center;
+  transition: border-color 200ms, transform 200ms;
+}
+.price-card:hover {
+  border-color: var(--border-hover);
+  transform: translateY(-2px);
+}
+.price-card.best {
+  border-color: rgba(56,189,248,0.3);
+  box-shadow: 0 0 60px rgba(56,189,248,0.06);
+}
+.store-name {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  margin-top: 12px;
+}
+.store-distance {
+  font-size: 12px;
+  color: var(--text-tertiary);
+  margin-top: 2px;
+}
+.price {
+  font-size: 36px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  margin-top: 16px;
+}
+.price-card.best .price { color: var(--text-primary); }
+.price-label {
+  font-size: 13px;
+  font-weight: 500;
+  margin-top: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 9999px;
+}
+.price-label.lowest {
+  color: var(--accent);
+  background: var(--accent-glow);
+}
+.price-label.diff {
+  color: var(--text-tertiary);
+  background: transparent;
+}
+.store-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  background: var(--bg-surface);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto;
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text-secondary);
+}
+
+/* ── HOW IT WORKS ── */
+.how-section {
+  padding: 80px 40px;
+  max-width: 900px;
+  margin: 0 auto;
+}
+.how-section .section-header {
+  text-align: center;
+  margin-bottom: 60px;
+}
+.how-section h2 {
+  font-size: 40px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  background: linear-gradient(180deg, #FAFAFA 30%, #52525B 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+.how-section .subtitle {
+  font-size: 16px;
+  color: var(--text-secondary);
+  margin-top: 12px;
+}
+.steps {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 24px;
+}
+.step {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 32px 24px;
+  text-align: center;
+}
+.step-number {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-tertiary);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  margin-bottom: 16px;
+}
+.step-icon {
+  width: 48px;
+  height: 48px;
+  margin: 0 auto 16px;
+  border-radius: 12px;
+  background: var(--accent-glow);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 22px;
+  color: var(--accent);
+}
+.step h4 {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin-bottom: 8px;
+}
+.step p {
+  font-size: 14px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+/* ── FEATURES GRID ── */
+.features-section {
+  padding: 80px 40px;
+  max-width: 900px;
+  margin: 0 auto;
+}
+.features-section h2 {
+  font-size: 40px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  text-align: center;
+  background: linear-gradient(180deg, #FAFAFA 30%, #52525B 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+  margin-bottom: 48px;
+}
+.features-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 16px;
+}
+.feature-card {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 24px;
+}
+.feature-icon {
+  font-size: 20px;
+  color: var(--accent);
+  margin-bottom: 12px;
+}
+.feature-card h4 {
+  font-size: 16px;
+  font-weight: 500;
+  margin-bottom: 6px;
+  letter-spacing: -0.01em;
+}
+.feature-card p {
+  font-size: 14px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+/* ── CTA ── */
+.cta-section {
+  padding: 100px 40px;
+  text-align: center;
+  position: relative;
+}
+.cta-glow {
+  position: absolute;
+  width: 500px;
+  height: 300px;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(ellipse at center, rgba(56,189,248,0.06) 0%, transparent 70%);
+  pointer-events: none;
+}
+.cta-section h2 {
+  font-size: 40px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  background: linear-gradient(180deg, #FAFAFA 30%, #52525B 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+  position: relative;
+  z-index: 1;
+}
+.cta-section p {
+  font-size: 16px;
+  color: var(--text-secondary);
+  margin-top: 12px;
+  position: relative;
+  z-index: 1;
+}
+.cta-section .cta-btn {
+  display: inline-block;
+  margin-top: 32px;
+  background: var(--accent);
+  color: #000;
+  font-weight: 600;
+  font-size: 16px;
+  padding: 14px 32px;
+  border-radius: 10px;
+  text-decoration: none;
+  position: relative;
+  z-index: 1;
+}
+
+/* ── FOOTER ── */
+.footer {
+  padding: 48px 40px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  justify-content: space-between;
+  max-width: 1000px;
+  margin: 0 auto;
+}
+.footer-brand {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.footer-brand span { color: var(--accent); }
+.footer-copy {
+  font-size: 13px;
+  color: var(--text-tertiary);
+  margin-top: 8px;
+}
+.footer-links {
+  display: flex;
+  gap: 48px;
+}
+.footer-col h5 {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 12px;
+  letter-spacing: 0.02em;
+}
+.footer-col a {
+  display: block;
+  font-size: 13px;
+  color: var(--text-tertiary);
+  text-decoration: none;
+  margin-bottom: 8px;
+}
+
+/* ── GRAIN OVERLAY ── */
+body::before {
+  content: '';
+  position: fixed;
+  top: 0; left: 0; right: 0; bottom: 0;
+  opacity: 0.025;
+  pointer-events: none;
+  z-index: 9999;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+  background-size: 256px;
+}
+</style>
+</head>
+<body>
+
+<!-- NAV -->
+<nav class="nav">
+  <div class="nav-logo">HackTheCart<span>.</span></div>
+  <ul class="nav-links">
+    <li><a href="#">How it Works</a></li>
+    <li><a href="#">Stores</a></li>
+    <li><a href="#">Price Alerts</a></li>
+    <li><a href="#">About</a></li>
+  </ul>
+  <button class="nav-cta">Get Started</button>
+</nav>
+
+<!-- HERO -->
+<section class="hero">
+  <div class="hero-glow"></div>
+  <h1>Find the lowest grocery prices near you.</h1>
+  <p>Compare real in-store prices across every major chain. Instantly.</p>
+
+  <div class="search-container">
+    <div class="search-bar">
+      <span class="search-icon">&#x1F50D;</span>
+      <input class="search-input" type="text" placeholder="Search any product..." value="whole milk gallon">
+      <div class="search-divider"></div>
+      <input class="search-zip" type="text" placeholder="ZIP" value="77406">
+      <button class="search-btn">Search</button>
+    </div>
+  </div>
+</section>
+
+<!-- SOCIAL PROOF -->
+<div class="social-proof">
+  Comparing prices across
+  <div class="store-logos">
+    <span>Walmart</span>
+    <span>Kroger</span>
+    <span>H-E-B</span>
+    <span>Target</span>
+    <span>Aldi</span>
+    <span>Costco</span>
+    <span>Publix</span>
+    <span>Amazon Fresh</span>
+  </div>
+</div>
+
+<!-- PRICE PREVIEW -->
+<section class="preview-section">
+  <div class="preview-header">
+    <h3>Whole Milk, 1 Gallon</h3>
+    <p>77406 · Sugar Land, TX · 5 stores nearby</p>
+  </div>
+  <div class="price-grid">
+    <div class="price-card best">
+      <div class="store-icon">A</div>
+      <div class="store-name">Aldi</div>
+      <div class="store-distance">2.1 mi · Missouri City</div>
+      <div class="price">$2.85</div>
+      <div class="price-label lowest">✦ Lowest</div>
+    </div>
+    <div class="price-card">
+      <div class="store-icon">W</div>
+      <div class="store-name">Walmart</div>
+      <div class="store-distance">1.2 mi · Missouri City</div>
+      <div class="price" style="color: var(--text-secondary)">$3.28</div>
+      <div class="price-label diff">+$0.43</div>
+    </div>
+    <div class="price-card">
+      <div class="store-icon">H</div>
+      <div class="store-name">H-E-B</div>
+      <div class="store-distance">1.5 mi · Sienna</div>
+      <div class="price" style="color: var(--text-secondary)">$3.49</div>
+      <div class="price-label diff">+$0.64</div>
+    </div>
+    <div class="price-card">
+      <div class="store-icon">T</div>
+      <div class="store-name">Target</div>
+      <div class="store-distance">3.0 mi · Sugar Land</div>
+      <div class="price" style="color: var(--text-secondary)">$3.99</div>
+      <div class="price-label diff">+$1.14</div>
+    </div>
+  </div>
+  <div style="text-align: center; margin-top: 24px;">
+    <span style="font-size: 14px; color: var(--savings); font-weight: 500;">Save $1.14 per gallon shopping at Aldi vs Target</span>
+  </div>
+</section>
+
+<!-- HOW IT WORKS -->
+<section class="how-section">
+  <div class="section-header">
+    <h2>How HackTheCart works</h2>
+    <p class="subtitle">Three steps. Ten seconds. Real savings.</p>
+  </div>
+  <div class="steps">
+    <div class="step">
+      <div class="step-number">01</div>
+      <div class="step-icon">&#x1F50D;</div>
+      <h4>Search</h4>
+      <p>Type what you need. We check every store within your area in real-time.</p>
+    </div>
+    <div class="step">
+      <div class="step-number">02</div>
+      <div class="step-icon">&#x2194;</div>
+      <h4>Compare</h4>
+      <p>See prices from every store side by side. Sorted by price, distance, or value.</p>
+    </div>
+    <div class="step">
+      <div class="step-number">03</div>
+      <div class="step-icon">&#x2193;</div>
+      <h4>Save</h4>
+      <p>Pick the best deal. Average families save $2,400 per year on groceries.</p>
+    </div>
+  </div>
+</section>
+
+<!-- FEATURES -->
+<section class="features-section">
+  <h2>Built different.</h2>
+  <div class="features-grid">
+    <div class="feature-card">
+      <div class="feature-icon">&#x26A1;</div>
+      <h4>Real in-store prices</h4>
+      <p>Not online estimates. Actual shelf prices at your local store, updated every few hours.</p>
+    </div>
+    <div class="feature-card">
+      <div class="feature-icon">&#x1F3EA;</div>
+      <h4>50+ store chains</h4>
+      <p>Walmart, Kroger, H-E-B, Aldi, Target, Costco, Publix, Amazon Fresh and more.</p>
+    </div>
+    <div class="feature-card">
+      <div class="feature-icon">&#x1F4C9;</div>
+      <h4>Price history</h4>
+      <p>See how prices change over weeks and months. Know when to buy and when to wait.</p>
+    </div>
+    <div class="feature-card">
+      <div class="feature-icon">&#x1F514;</div>
+      <h4>Price drop alerts</h4>
+      <p>Set alerts for products you buy regularly. Get notified when prices drop at any store.</p>
+    </div>
+    <div class="feature-card">
+      <div class="feature-icon">&#x1F4CB;</div>
+      <h4>Smart shopping lists</h4>
+      <p>Build your weekly list. HackTheCart finds the cheapest store — or splits it across stores to save more.</p>
+    </div>
+    <div class="feature-card">
+      <div class="feature-icon">&#x1F4F1;</div>
+      <h4>Barcode scanner</h4>
+      <p>Scan any product in-store. Instantly see if a cheaper option exists at a store nearby.</p>
+    </div>
+  </div>
+</section>
+
+<!-- CTA -->
+<section class="cta-section">
+  <div class="cta-glow"></div>
+  <h2>Stop overpaying for groceries.</h2>
+  <p>Free. No account required. No ads.</p>
+  <a href="#" class="cta-btn">Start comparing →</a>
+</section>
+
+<!-- FOOTER -->
+<footer class="footer">
+  <div>
+    <div class="footer-brand">HackTheCart<span>.</span></div>
+    <div class="footer-copy">© 2026 HackTheCart. All rights reserved.</div>
+  </div>
+  <div class="footer-links">
+    <div class="footer-col">
+      <h5>Product</h5>
+      <a href="#">Features</a>
+      <a href="#">Stores</a>
+      <a href="#">API</a>
+    </div>
+    <div class="footer-col">
+      <h5>Company</h5>
+      <a href="#">About</a>
+      <a href="#">Blog</a>
+      <a href="#">Contact</a>
+    </div>
+    <div class="footer-col">
+      <h5>Legal</h5>
+      <a href="#">Privacy</a>
+      <a href="#">Terms</a>
+    </div>
+  </div>
+</footer>
+
+</body>
+</html>

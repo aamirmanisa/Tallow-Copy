@@ -395,8 +395,11 @@ impl ElementHandle {
     /// Auto-waits for actionability (visible + stable + enabled), scrolls the
     /// element into view, then dispatches mouseMoved, mousePressed, mouseReleased
     /// via the CDP Input domain.
+    ///
+    /// The actionability timeout is configurable via `ClickOptions::timeout`
+    /// (default: 30 seconds).
     pub async fn click(&self, options: ClickOptions) -> Result<(), BrowserError> {
-        self.wait_for_actionable(Duration::from_secs(30)).await?;
+        self.wait_for_actionable(options.timeout).await?;
         self.scroll_into_view().await?;
 
         let bbox = self
@@ -450,22 +453,102 @@ impl ElementHandle {
         Ok(())
     }
 
-    /// Focus this element.
+    /// Focus this element using JavaScript.
     pub async fn focus(&self) -> Result<(), BrowserError> {
         self.call_function_on("function() { this.focus(); }")
             .await?;
         Ok(())
     }
 
+    /// Focus this element using the CDP `DOM.focus` command.
+    ///
+    /// This is a lower-level focus that goes through the DOM domain rather than
+    /// JavaScript evaluation. Useful when JS-based focus doesn't work (e.g.,
+    /// cross-origin iframes, detached elements).
+    pub async fn focus_cdp(&self) -> Result<(), BrowserError> {
+        // Enable DOM domain (idempotent)
+        let _ = self
+            .client
+            .send_command_with_session("DOM.enable", None, &self.session_id)
+            .await;
+
+        // Resolve the remote object to a backend node
+        let describe_result = self
+            .client
+            .send_command_with_session(
+                "DOM.describeNode",
+                Some(json!({
+                    "objectId": self.remote_object_id,
+                })),
+                &self.session_id,
+            )
+            .await?;
+
+        let backend_node_id = describe_result
+            .get("node")
+            .and_then(|n| n.get("backendNodeId"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or(0);
+
+        self.client
+            .send_command_with_session(
+                "DOM.focus",
+                Some(json!({
+                    "backendNodeId": backend_node_id,
+                })),
+                &self.session_id,
+            )
+            .await?;
+
+        Ok(())
+    }
+
+    /// Type text with a custom actionability timeout.
+    ///
+    /// Same as [`type_text`] but allows specifying the timeout for the
+    /// actionability wait (visible + stable + enabled).
+    pub async fn type_text_with_timeout(
+        &self,
+        text: &str,
+        delay_ms: Option<u64>,
+        timeout: Duration,
+    ) -> Result<(), BrowserError> {
+        self.wait_for_actionable(timeout).await?;
+        self.focus().await?;
+
+        for ch in text.chars() {
+            let key = ch.to_string();
+            self.dispatch_key_event("keyDown", &key, Some(&key), None, 0)
+                .await?;
+            self.dispatch_key_event("char", &key, Some(&key), None, 0)
+                .await?;
+            self.dispatch_key_event("keyUp", &key, None, None, 0)
+                .await?;
+
+            if let Some(ms) = delay_ms {
+                if ms > 0 {
+                    tokio::time::sleep(Duration::from_millis(ms)).await;
+                }
+            }
+        }
+
+        Ok(())
+    }
+
     /// Type text into this element character by character.
     ///
-    /// Focuses the element first, then dispatches keyDown/char/keyUp events for
+    /// Auto-waits for actionability (visible + stable + enabled) before typing,
+    /// then focuses the element and dispatches keyDown/char/keyUp events for
     /// each character. An optional delay between keystrokes simulates human typing.
+    ///
+    /// The actionability timeout defaults to 30 seconds. Use
+    /// [`type_text_with_timeout`] to specify a custom timeout.
     pub async fn type_text(
         &self,
         text: &str,
         delay_ms: Option<u64>,
     ) -> Result<(), BrowserError> {
+        self.wait_for_actionable(Duration::from_secs(30)).await?;
         self.focus().await?;
 
         for ch in text.chars() {

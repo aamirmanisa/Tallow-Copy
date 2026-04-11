@@ -1,0 +1,87 @@
+- generic [active] [ref=e1]:
+  - banner [ref=e2]:
+    - generic [ref=e3]:
+      - link "HackTheCart" [ref=e4] [cursor=pointer]:
+        - /url: /
+        - generic [ref=e6]: HackTheCart
+      - navigation [ref=e7]:
+        - link "Deals" [ref=e8] [cursor=pointer]:
+          - /url: /
+        - link "Search" [ref=e9] [cursor=pointer]:
+          - /url: /search
+        - link "Near me" [ref=e10] [cursor=pointer]:
+          - /url: /city/94110
+        - link "About" [ref=e11] [cursor=pointer]:
+          - /url: /about
+  - main [ref=e12]:
+    - generic [ref=e14]:
+      - navigation [ref=e15]:
+        - link "Home" [ref=e16] [cursor=pointer]:
+          - /url: /
+        - text: /
+        - link "Products" [ref=e17] [cursor=pointer]:
+          - /url: /search
+        - text: / Greek Yogurt Plain 32oz
+      - generic [ref=e19]:
+        - img "Greek Yogurt Plain 32oz" [ref=e20]
+        - generic [ref=e21]:
+          - generic [ref=e22]: dairy › yogurt
+          - heading "Greek Yogurt Plain 32oz" [level=1] [ref=e23]
+          - generic [ref=e24]: $4.99 – $5.49
+          - generic [ref=e26]: SNAP Eligible
+      - generic [ref=e27]:
+        - heading "Price Comparison" [level=2] [ref=e28]
+        - paragraph [ref=e29]:
+          - text: "Cheapest price:"
+          - strong [ref=e30]: $4.99
+          - text: "· Most expensive:"
+          - strong [ref=e31]: $5.49
+          - text: · You save
+          - strong [ref=e32]: $0.50
+          - text: by shopping smart
+      - generic [ref=e33]:
+        - link "Find similar products" [ref=e34] [cursor=pointer]:
+          - /url: /search?q=Greek%20Yogurt%20Plain%2032oz
+        - link "Browse all stores" [ref=e35] [cursor=pointer]:
+          - /url: /stores
+  - contentinfo [ref=e36]:
+    - generic [ref=e37]:
+      - generic [ref=e38]:
+        - generic [ref=e39]: HackTheCart
+        - paragraph [ref=e41]: Real grocery prices. No paid placements.
+      - generic [ref=e42]:
+        - heading "Product" [level=4] [ref=e43]
+        - list [ref=e44]:
+          - listitem [ref=e45]:
+            - link "Search" [ref=e46] [cursor=pointer]:
+              - /url: /search
+          - listitem [ref=e47]:
+            - link "Deals" [ref=e48] [cursor=pointer]:
+              - /url: /deals
+          - listitem [ref=e49]:
+            - link "Stores" [ref=e50] [cursor=pointer]:
+              - /url: /stores
+      - generic [ref=e51]:
+        - heading "Company" [level=4] [ref=e52]
+        - list [ref=e53]:
+          - listitem [ref=e54]:
+            - link "About" [ref=e55] [cursor=pointer]:
+              - /url: /about
+          - listitem [ref=e56]:
+            - link "Methodology" [ref=e57] [cursor=pointer]:
+              - /url: /methodology
+          - listitem [ref=e58]:
+            - link "Contact" [ref=e59] [cursor=pointer]:
+              - /url: /contact
+      - generic [ref=e60]:
+        - heading "Legal" [level=4] [ref=e61]
+        - list [ref=e62]:
+          - listitem [ref=e63]:
+            - link "Privacy" [ref=e64] [cursor=pointer]:
+              - /url: /privacy
+          - listitem [ref=e65]:
+            - link "Terms" [ref=e66] [cursor=pointer]:
+              - /url: /terms
+    - generic [ref=e68]:
+      - paragraph [ref=e69]: © 2026 HackTheCart. All prices observed from public retailer pages.
+      - paragraph [ref=e70]: "FTC disclosure: HackTheCart does not accept payment for placement. Some outbound links may be affiliate links; affiliate status never affects ranking."

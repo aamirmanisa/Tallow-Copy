@@ -1,0 +1,85 @@
+- generic [ref=e3]:
+  - banner [ref=e4]:
+    - generic [ref=e7]: Cloud Infrastructure
+  - main [ref=e8]:
+    - generic [ref=e9]:
+      - generic [ref=e10]:
+        - generic [ref=e11]:
+          - heading "Oracle Cloud Free Tier" [level=1] [ref=e12]
+          - separator [ref=e13]
+        - generic [ref=e14]:
+          - heading "Explore Free Tier with a new OCI Account" [level=3] [ref=e15]
+          - list [ref=e16]:
+            - listitem [ref=e17]: AI and Machine Learning
+            - listitem [ref=e18]: "Database including:"
+            - listitem [ref=e19]: Autonomous Database
+            - listitem [ref=e20]: MySQL and HeatWave
+            - listitem [ref=e21]: "Developer Services:"
+            - listitem [ref=e22]: APEX and Java
+          - heading "Create Your Free Account Now" [level=3] [ref=e23]
+      - generic [ref=e26]:
+        - group [ref=e29]:
+          - heading "Account Information" [level=2] [ref=e30]
+          - generic [ref=e35]:
+            - generic [ref=e36]:
+              - generic [ref=e37]: Country/Territory
+              - textbox "Country/Territory" [ref=e41]
+            - img [ref=e44]
+          - generic [ref=e46]:
+            - generic [ref=e49]:
+              - textbox "First Name" [ref=e50]:
+                - /placeholder: Enter your first name
+              - generic [ref=e51]: First Name
+            - generic [ref=e54]:
+              - textbox "Last Name" [ref=e55]:
+                - /placeholder: Enter your last name
+              - generic [ref=e56]: Last Name
+            - textbox [ref=e57]
+            - textbox [ref=e58]
+            - textbox [ref=e59]
+          - generic [ref=e61]:
+            - textbox "Email" [ref=e62]:
+              - /placeholder: Enter the email address to use when signing in to the Console
+            - generic [ref=e63]: Email
+          - iframe [ref=e66]:
+            - generic [ref=f3e2] [cursor=pointer]:
+              - checkbox "'I am human', Select in order to trigger the challenge, or to bypass it if you have an accessibility cookie" [ref=f3e7]
+              - generic [ref=f3e11]: I am human
+              - generic [ref=f3e12]:
+                - generic "hCaptcha" [ref=f3e13]:
+                  - button "hCaptcha logo, opens new window with more information" [ref=f3e14]:
+                    - img [ref=f3e16]
+                - generic [ref=f3e78]:
+                  - link "hCaptcha Privacy Policy, opens in a new tab" [ref=f3e79]:
+                    - /url: https://hcaptcha.com/privacy?ref=signup.cloud.oracle.com&utm_campaign=d857545c-9806-4f9e-8e9d-327f565aeb46&utm_medium=checkbox&hl=en
+                    - text: Privacy
+                  - text: "-"
+                  - link "hCaptcha Terms of Service, opens in a new tab" [ref=f3e80]:
+                    - /url: https://hcaptcha.com/terms?ref=signup.cloud.oracle.com&utm_campaign=d857545c-9806-4f9e-8e9d-327f565aeb46&utm_medium=checkbox&hl=en
+                    - text: Terms
+          - button "Verify my email" [disabled] [ref=e67]
+        - generic [ref=e68]:
+          - heading "Terms of Use" [level=2] [ref=e69]
+          - generic [ref=e71]:
+            - text: By clicking on the button, you understand and agree that the use of Oracle's web site is subject to the
+            - link "Oracle.com Terms of Use" [ref=e72] [cursor=pointer]:
+              - /url: https://www.oracle.com/us/legal/terms/index.html
+            - text: . Additional details regarding Oracle's collection and use of your personal information, including information about access, retention, rectification, deletion, security, cross-border transfers and other topics, is available in the
+            - link "Oracle Privacy Policy" [ref=e73] [cursor=pointer]:
+              - /url: https://www.oracle.com/legal/privacy/index.html
+            - text: .
+  - contentinfo [ref=e74]:
+    - generic [ref=e75]:
+      - link "© 2025 Oracle" [ref=e77] [cursor=pointer]:
+        - /url: https://www.oracle.com/legal/copyright.html
+      - generic [ref=e78]: "|"
+      - generic [ref=e79]:
+        - link "Privacy" [ref=e80] [cursor=pointer]:
+          - /url: https://www.oracle.com/legal/privacy/index.html
+        - generic [ref=e81]: /
+        - link "Do Not Sell My Info" [ref=e82] [cursor=pointer]:
+          - /url: https://www.oracle.com/legal/privacy/privacy-choices.html
+      - complementary [ref=e83]:
+        - link [ref=e84] [cursor=pointer]: Cookie Preferences
+      - link "Ad Choices" [ref=e86] [cursor=pointer]:
+        - /url: https://www.oracle.com/legal/privacy/marketing-cloud-data-cloud-privacy-policy.html#13

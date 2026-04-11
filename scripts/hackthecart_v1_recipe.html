@@ -1,0 +1,465 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1440, initial-scale=1.0">
+<title>HackTheCart — Recipe → Basket</title>
+<style>
+  :root {
+    --bg: #f8fafc; --card: #fff; --ink: #0f172a; --ink2: #334155;
+    --ink3: #64748b; --ink4: #94a3b8; --line: #e2e8f0;
+    --accent: #0284c7; --accent2: #0369a1; --snap-bg: #dcfce7;
+    --green: #16a34a; --sale-bg: #fee2e2;
+    --shadow: 0 1px 3px rgba(15,23,42,0.06), 0 4px 12px rgba(15,23,42,0.04);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, system-ui, sans-serif;
+    background: var(--bg); color: var(--ink); font-size: 14px;
+    line-height: 1.5; -webkit-font-smoothing: antialiased;
+  }
+
+  /* Top bar (simplified) */
+  .topbar {
+    background: var(--card); border-bottom: 1px solid var(--line);
+    padding: 12px 32px; display: flex; align-items: center; gap: 20px;
+    position: sticky; top: 0; z-index: 40;
+  }
+  .logo { font-weight: 800; font-size: 20px; letter-spacing: -0.02em; }
+  .logo-accent { color: var(--accent); }
+  .back-link {
+    font-size: 13px; color: var(--ink3); text-decoration: none;
+    display: flex; align-items: center; gap: 4px;
+  }
+  .back-link:hover { color: var(--ink); }
+  .topbar-spacer { flex: 1; }
+  .topbar-tag {
+    font-size: 10px; font-weight: 600; color: var(--ink3);
+    padding: 2px 8px; background: var(--bg); border-radius: 4px;
+  }
+
+  /* Hero */
+  .hero {
+    max-width: 1000px; margin: 32px auto 0; padding: 0 32px;
+  }
+  .hero-badge {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: linear-gradient(135deg, #fef3c7, #fde68a);
+    padding: 4px 12px; border-radius: 9999px; font-size: 11px;
+    font-weight: 700; color: #92400e; margin-bottom: 12px;
+  }
+  .hero h1 {
+    font-size: 28px; font-weight: 800; line-height: 1.2; margin-bottom: 6px;
+  }
+  .hero-sub {
+    font-size: 15px; color: var(--ink3); margin-bottom: 20px;
+  }
+  .hero-url {
+    display: flex; gap: 10px; align-items: center; margin-bottom: 24px;
+  }
+  .hero-url-box {
+    flex: 1; padding: 12px 16px; background: var(--card);
+    border: 1px solid var(--line); border-radius: 10px;
+    font-size: 13px; color: var(--ink2); overflow: hidden;
+    text-overflow: ellipsis; white-space: nowrap;
+    font-family: monospace;
+  }
+  .hero-url-box .domain { color: var(--ink4); }
+
+  /* Layout: two columns — ingredients list + basket comparison */
+  .layout {
+    max-width: 1000px; margin: 0 auto; padding: 0 32px 40px;
+    display: grid; grid-template-columns: 380px 1fr; gap: 24px;
+  }
+
+  /* Ingredients panel */
+  .ing-panel {
+    background: var(--card); border: 1px solid var(--line);
+    border-radius: 12px; padding: 20px; box-shadow: var(--shadow);
+    height: fit-content;
+  }
+  .ing-panel h2 {
+    font-size: 14px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: 0.04em; color: var(--ink3); margin-bottom: 14px;
+  }
+  .ing-item {
+    display: flex; align-items: center; gap: 10px; padding: 9px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .ing-item:last-child { border-bottom: none; }
+  .ing-check {
+    width: 18px; height: 18px; border-radius: 50%;
+    border: 2px solid var(--green); display: flex;
+    align-items: center; justify-content: center; flex-shrink: 0;
+  }
+  .ing-check.matched {
+    background: var(--green); color: #fff;
+  }
+  .ing-check.unresolved {
+    border-color: var(--ink4); background: transparent;
+  }
+  .ing-info { flex: 1; min-width: 0; }
+  .ing-name { font-size: 13px; font-weight: 600; }
+  .ing-qty { font-size: 11px; color: var(--ink3); }
+  .ing-match { font-size: 10px; color: var(--green); }
+  .ing-match.none { color: #dc2626; }
+  .ing-price {
+    font-size: 13px; font-weight: 700; flex-shrink: 0;
+  }
+  .ing-summary {
+    margin-top: 16px; padding-top: 14px; border-top: 2px solid var(--line);
+    display: flex; justify-content: space-between; font-size: 13px;
+  }
+  .ing-summary-resolved { color: var(--green); font-weight: 600; }
+  .ing-summary-unresolved { color: #dc2626; font-weight: 600; }
+
+  /* Basket comparison panel */
+  .baskets-panel { }
+  .baskets-panel h2 {
+    font-size: 14px; font-weight: 700; text-transform: uppercase;
+    letter-spacing: 0.04em; color: var(--ink3); margin-bottom: 14px;
+  }
+
+  /* Basket card */
+  .basket-card {
+    background: var(--card); border: 1px solid var(--line);
+    border-radius: 12px; padding: 18px; margin-bottom: 12px;
+    box-shadow: var(--shadow); position: relative;
+    transition: border-color 0.15s;
+  }
+  .basket-card:hover { border-color: var(--accent); }
+  .basket-card.cheapest {
+    border: 2px solid var(--green);
+  }
+  .basket-card.cheapest::after {
+    content: "CHEAPEST";
+    position: absolute; top: -10px; right: 16px;
+    background: var(--green); color: #fff; padding: 2px 10px;
+    border-radius: 4px; font-size: 10px; font-weight: 700;
+    letter-spacing: 0.04em;
+  }
+  .basket-header {
+    display: flex; justify-content: space-between; align-items: baseline;
+    margin-bottom: 10px;
+  }
+  .basket-store { font-size: 18px; font-weight: 700; }
+  .basket-dist { font-size: 12px; color: var(--ink3); margin-left: 6px; }
+  .basket-total { font-size: 26px; font-weight: 800; }
+  .basket-savings {
+    font-size: 12px; font-weight: 600; padding: 3px 8px;
+    border-radius: 9999px;
+  }
+  .basket-savings.good { background: var(--snap-bg); color: #166534; }
+  .basket-savings.neutral { background: var(--bg); color: var(--ink3); }
+
+  .basket-items {
+    display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px;
+  }
+  .basket-item-pill {
+    padding: 3px 8px; background: var(--bg); border: 1px solid var(--line);
+    border-radius: 6px; font-size: 10px; color: var(--ink2);
+    display: flex; gap: 4px; align-items: center;
+  }
+  .basket-item-pill .item-price {
+    font-weight: 700; color: var(--ink);
+  }
+  .basket-item-pill.missing {
+    background: #fef2f2; border-color: #fca5a5; color: #991b1b;
+  }
+
+  .basket-meta {
+    display: flex; justify-content: space-between; margin-top: 12px;
+    padding-top: 10px; border-top: 1px solid var(--line);
+    font-size: 11px; color: var(--ink3);
+  }
+  .basket-snap {
+    background: var(--snap-bg); color: #166534; padding: 2px 6px;
+    border-radius: 4px; font-weight: 600; font-size: 10px;
+  }
+
+  /* Split basket hint */
+  .split-hint {
+    background: linear-gradient(135deg, #eff6ff, #dbeafe);
+    border: 1px solid #93c5fd; border-radius: 12px;
+    padding: 16px 20px; margin-top: 16px; font-size: 13px;
+    color: #1e40af;
+  }
+  .split-hint strong { font-weight: 700; }
+  .split-hint-total {
+    font-size: 22px; font-weight: 800; color: #1d4ed8;
+    margin-top: 4px;
+  }
+  .split-hint-savings {
+    font-size: 12px; font-weight: 600; color: #16a34a;
+    margin-top: 2px;
+  }
+
+  /* Honesty footer */
+  .honesty {
+    max-width: 1000px; margin: 0 auto 32px; padding: 0 32px;
+  }
+  .honesty-strip {
+    background: #f0f9ff; border: 1px solid #bae6fd;
+    border-radius: 12px; padding: 14px 20px; font-size: 12px;
+    color: #0c4a6e; display: flex; align-items: center;
+    justify-content: center; gap: 10px;
+  }
+  .honesty-strip strong { font-weight: 700; }
+  .honesty-strip a { color: var(--accent2); text-decoration: underline; }
+</style>
+</head>
+<body>
+
+<!-- TOP BAR -->
+<header class="topbar">
+  <div class="logo">hack<span class="logo-accent">the</span>cart</div>
+  <a class="back-link" href="#">← Back to search</a>
+  <div class="topbar-spacer"></div>
+  <span class="topbar-tag">RECIPE → BASKET</span>
+</header>
+
+<!-- HERO -->
+<section class="hero">
+  <div class="hero-badge">⚡ Killer feature</div>
+  <h1>Spaghetti Bolognese</h1>
+  <p class="hero-sub">
+    9 ingredients resolved across 12 Houston stores — cheapest full basket found in <strong>1.3 seconds</strong>
+  </p>
+  <div class="hero-url">
+    <div class="hero-url-box">
+      <span class="domain">tiktok.com</span>/chefjuliacooks/spaghetti-bolognese-recipe-2026
+    </div>
+  </div>
+</section>
+
+<!-- LAYOUT -->
+<div class="layout">
+  <!-- LEFT: Ingredients -->
+  <div class="ing-panel">
+    <h2>9 ingredients extracted</h2>
+
+    <div class="ing-item">
+      <div class="ing-check matched">✓</div>
+      <div class="ing-info">
+        <div class="ing-name">Ground beef (80/20)</div>
+        <div class="ing-qty">1 lb</div>
+        <div class="ing-match">→ Large Ground Beef, 1lb equiv group</div>
+      </div>
+      <div class="ing-price">$4.99</div>
+    </div>
+
+    <div class="ing-item">
+      <div class="ing-check matched">✓</div>
+      <div class="ing-info">
+        <div class="ing-name">Spaghetti pasta</div>
+        <div class="ing-qty">16 oz</div>
+        <div class="ing-match">→ Spaghetti Dry, 16oz equiv group</div>
+      </div>
+      <div class="ing-price">$1.29</div>
+    </div>
+
+    <div class="ing-item">
+      <div class="ing-check matched">✓</div>
+      <div class="ing-info">
+        <div class="ing-name">Crushed tomatoes</div>
+        <div class="ing-qty">28 oz can</div>
+        <div class="ing-match">→ Crushed Tomatoes, 28oz equiv group</div>
+      </div>
+      <div class="ing-price">$1.79</div>
+    </div>
+
+    <div class="ing-item">
+      <div class="ing-check matched">✓</div>
+      <div class="ing-info">
+        <div class="ing-name">Yellow onion</div>
+        <div class="ing-qty">1 medium</div>
+        <div class="ing-match">→ Yellow Onion, each equiv group</div>
+      </div>
+      <div class="ing-price">$0.89</div>
+    </div>
+
+    <div class="ing-item">
+      <div class="ing-check matched">✓</div>
+      <div class="ing-info">
+        <div class="ing-name">Garlic</div>
+        <div class="ing-qty">4 cloves</div>
+        <div class="ing-match">→ Garlic Head equiv group</div>
+      </div>
+      <div class="ing-price">$0.69</div>
+    </div>
+
+    <div class="ing-item">
+      <div class="ing-check matched">✓</div>
+      <div class="ing-info">
+        <div class="ing-name">Olive oil</div>
+        <div class="ing-qty">2 tbsp</div>
+        <div class="ing-match">→ Olive Oil, 16oz equiv group (partial use)</div>
+      </div>
+      <div class="ing-price">$4.49</div>
+    </div>
+
+    <div class="ing-item">
+      <div class="ing-check matched">✓</div>
+      <div class="ing-info">
+        <div class="ing-name">Parmesan cheese</div>
+        <div class="ing-qty">½ cup grated</div>
+        <div class="ing-match">→ Parmesan Wedge, 5oz equiv group</div>
+      </div>
+      <div class="ing-price">$3.99</div>
+    </div>
+
+    <div class="ing-item">
+      <div class="ing-check matched">✓</div>
+      <div class="ing-info">
+        <div class="ing-name">Italian seasoning</div>
+        <div class="ing-qty">1 tsp</div>
+        <div class="ing-match">→ Italian Seasoning equiv group</div>
+      </div>
+      <div class="ing-price">$2.49</div>
+    </div>
+
+    <div class="ing-item">
+      <div class="ing-check unresolved" style="border-color:#dc2626;">!</div>
+      <div class="ing-info">
+        <div class="ing-name">Fresh basil</div>
+        <div class="ing-qty">handful for garnish</div>
+        <div class="ing-match none">No exact match — showing closest: Fresh Herbs bunch</div>
+      </div>
+      <div class="ing-price">$2.29</div>
+    </div>
+
+    <div class="ing-summary">
+      <span class="ing-summary-resolved">8/9 resolved (89%)</span>
+      <span class="ing-summary-unresolved">1 fuzzy match</span>
+    </div>
+  </div>
+
+  <!-- RIGHT: Basket comparison -->
+  <div class="baskets-panel">
+    <h2>Top 4 baskets (of 12 stores)</h2>
+
+    <!-- BASKET 1: Cheapest -->
+    <article class="basket-card cheapest">
+      <div class="basket-header">
+        <div>
+          <span class="basket-store">Aldi</span>
+          <span class="basket-dist">1.2 mi away</span>
+        </div>
+        <div style="text-align:right;">
+          <div class="basket-total">$14.27</div>
+          <span class="basket-savings good">Saves $4.15 vs average</span>
+        </div>
+      </div>
+      <div class="basket-items">
+        <span class="basket-item-pill">Ground beef <span class="item-price">$3.99</span></span>
+        <span class="basket-item-pill">Spaghetti <span class="item-price">$0.89</span></span>
+        <span class="basket-item-pill">Crushed tomatoes <span class="item-price">$1.29</span></span>
+        <span class="basket-item-pill">Yellow onion <span class="item-price">$0.59</span></span>
+        <span class="basket-item-pill">Garlic <span class="item-price">$0.49</span></span>
+        <span class="basket-item-pill">Olive oil <span class="item-price">$3.49</span></span>
+        <span class="basket-item-pill">Parmesan <span class="item-price">$2.99</span></span>
+        <span class="basket-item-pill">Italian seasoning <span class="item-price">$1.69</span></span>
+        <span class="basket-item-pill missing">Fresh basil (N/A)</span>
+      </div>
+      <div class="basket-meta">
+        <span>8 of 9 items available</span>
+        <span class="basket-snap">SNAP EBT: $14.27 eligible</span>
+      </div>
+    </article>
+
+    <!-- BASKET 2 -->
+    <article class="basket-card">
+      <div class="basket-header">
+        <div>
+          <span class="basket-store">H-E-B</span>
+          <span class="basket-dist">0.8 mi away</span>
+        </div>
+        <div style="text-align:right;">
+          <div class="basket-total">$17.85</div>
+          <span class="basket-savings neutral">+$3.58 vs cheapest</span>
+        </div>
+      </div>
+      <div class="basket-items">
+        <span class="basket-item-pill">Ground beef <span class="item-price">$5.49</span></span>
+        <span class="basket-item-pill">Spaghetti <span class="item-price">$1.29</span></span>
+        <span class="basket-item-pill">Crushed tomatoes <span class="item-price">$1.79</span></span>
+        <span class="basket-item-pill">Yellow onion <span class="item-price">$0.89</span></span>
+        <span class="basket-item-pill">Garlic <span class="item-price">$0.69</span></span>
+        <span class="basket-item-pill">Olive oil <span class="item-price">$4.49</span></span>
+        <span class="basket-item-pill">Parmesan <span class="item-price">$3.99</span></span>
+        <span class="basket-item-pill">Italian seasoning <span class="item-price">$2.49</span></span>
+        <span class="basket-item-pill">Fresh basil <span class="item-price">$2.29</span></span>
+      </div>
+      <div class="basket-meta">
+        <span>9 of 9 items — full basket</span>
+        <span class="basket-snap">SNAP EBT: $17.85 eligible</span>
+      </div>
+    </article>
+
+    <!-- BASKET 3 -->
+    <article class="basket-card">
+      <div class="basket-header">
+        <div>
+          <span class="basket-store">Walmart</span>
+          <span class="basket-dist">3.1 mi away</span>
+        </div>
+        <div style="text-align:right;">
+          <div class="basket-total">$18.42</div>
+          <span class="basket-savings neutral">+$4.15 vs cheapest</span>
+        </div>
+      </div>
+      <div class="basket-items">
+        <span class="basket-item-pill">Ground beef <span class="item-price">$5.48</span></span>
+        <span class="basket-item-pill">Spaghetti <span class="item-price">$1.18</span></span>
+        <span class="basket-item-pill">Crushed tomatoes <span class="item-price">$1.68</span></span>
+        <span class="basket-item-pill">+6 more items</span>
+      </div>
+      <div class="basket-meta">
+        <span>9 of 9 items — full basket</span>
+        <span class="basket-snap">SNAP EBT: $18.42 eligible</span>
+      </div>
+    </article>
+
+    <!-- BASKET 4 -->
+    <article class="basket-card">
+      <div class="basket-header">
+        <div>
+          <span class="basket-store">Kroger</span>
+          <span class="basket-dist">2.8 mi away</span>
+        </div>
+        <div style="text-align:right;">
+          <div class="basket-total">$19.14</div>
+          <span class="basket-savings neutral">+$4.87 vs cheapest</span>
+        </div>
+      </div>
+      <div class="basket-items">
+        <span class="basket-item-pill">Ground beef <span class="item-price">$5.99</span></span>
+        <span class="basket-item-pill">Spaghetti <span class="item-price">$1.49</span></span>
+        <span class="basket-item-pill">+7 more items</span>
+      </div>
+      <div class="basket-meta">
+        <span>9 of 9 items — full basket</span>
+        <span class="basket-snap">SNAP EBT: $19.14 eligible</span>
+      </div>
+    </article>
+
+    <!-- SPLIT BASKET HINT -->
+    <div class="split-hint">
+      <strong>Split-basket optimization:</strong> Buy ground beef + olive oil at Aldi ($7.48), everything else at H-E-B ($9.93) — two stops, both under 2 miles.
+      <div class="split-hint-total">$17.41 total</div>
+      <div class="split-hint-savings">Saves $0.44 vs H-E-B single-store, $3.14 vs Aldi (missing basil)</div>
+    </div>
+  </div>
+</div>
+
+<!-- Honesty strip -->
+<div class="honesty">
+  <div class="honesty-strip">
+    ✓ <strong>Honest comparison.</strong>
+    Every price is the real shelf price — no markups, no affiliate inflation.
+    <a href="/honesty-audit.json">Verify the audit log →</a>
+  </div>
+</div>
+
+</body>
+</html>

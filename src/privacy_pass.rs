@@ -150,6 +150,7 @@ impl<'a> PrivacyPass<'a> {
                 }
             }
             StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Defer { .. } => {}
         }
     }
 

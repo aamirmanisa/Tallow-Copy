@@ -1,0 +1,665 @@
+- generic [active] [ref=e1]:
+  - textbox [ref=e3]
+  - generic [ref=e4]:
+    - generic [ref=e5]:
+      - banner [ref=e6]:
+        - generic [ref=e7]:
+          - region "Limited time offer" [ref=e8]:
+            - img [ref=e9]
+            - generic [ref=e11]:
+              - text: $0 delivery fee on first 3 orders.
+              - link "Terms apply." [ref=e12] [cursor=pointer]:
+                - /url: /help/section/360007996832/10684539136916
+          - button "Dismiss offer banner" [ref=e14] [cursor=pointer]:
+            - generic [ref=e15]:
+              - generic [ref=e16]: Dismiss offer banner
+              - img [ref=e17]
+        - generic [ref=e20]:
+          - link "Skip Navigation" [ref=e21] [cursor=pointer]:
+            - /url: "#store-wrapper"
+          - button "Main Menu" [ref=e23] [cursor=pointer]:
+            - img [ref=e25]
+          - link "Instacart logo" [ref=e27] [cursor=pointer]:
+            - /url: /store/
+            - img "Instacart logo" [ref=e28]
+          - search [ref=e31]:
+            - button "Search":
+              - img
+            - text: Explore popular searches with arrow keys or begin typing in the search field, and the app will offer suggestions. Use the arrow keys to navigate to a suggestion and then use the Enter key to select it. Once you press Enter, navigate to the search results that appear.
+            - paragraph [ref=e32]
+            - generic [ref=e33]:
+              - textbox "Search" [ref=e34]:
+                - /placeholder: Search products, stores, and recipes
+                - text: eggs
+              - button "Clear search bar" [ref=e37] [cursor=pointer]:
+                - img [ref=e39]
+          - generic [ref=e42]:
+            - 'button "current address: 77386. Or select a new address." [ref=e43] [cursor=pointer]':
+              - generic [ref=e44]:
+                - img [ref=e45]
+                - generic [ref=e47]: "77386"
+            - textbox [ref=e48]
+          - button "Log in" [ref=e49] [cursor=pointer]:
+            - generic [ref=e50]: Log in
+          - 'button "View Cart. Items in cart: 0" [disabled]':
+            - generic:
+              - img
+              - generic: "0"
+      - main [ref=e52]:
+        - generic [ref=e54]:
+          - list [ref=e55]:
+            - listitem [ref=e56]:
+              - generic [ref=e58]:
+                - group "retailer" [ref=e60]:
+                  - generic [ref=e61]:
+                    - img "H-E-B logo" [ref=e64]
+                    - generic [ref=e65]:
+                      - link "H-E-B" [ref=e67] [cursor=pointer]:
+                        - /url: /store/h-e-b/s?k=eggs&xrs_id=496bb2f9-fca1-47f5-8487-f447bf04a096
+                        - heading "H-E-B" [level=3] [ref=e68]
+                      - generic [ref=e69]:
+                        - generic [ref=e70]:
+                          - img [ref=e71]
+                          - generic [ref=e73]: Delivery by 12:30pm
+                        - generic [ref=e74]: •0.9 mi
+                      - list [ref=e75]:
+                        - listitem [ref=e76]: Prepared Meals•
+                        - listitem [ref=e77]: Groceries•
+                        - listitem [ref=e78]: Organic
+                - region "item carousel" [ref=e81]:
+                  - generic [ref=e82]: This is a carousel. Use Next and Previous buttons to navigate on desktop or swipe with your finger on mobile.
+                  - generic [ref=e84]:
+                    - heading "product card" [level=3] [ref=e85]:
+                      - group "product card" [ref=e86]:
+                        - 'button "H-E-B Grade Aa Cage Free Large Brown Eggs Best seller Current price: $3.49 H-E-B Grade Aa Cage Free Large Brown Eggs 12 ct" [ref=e87] [cursor=pointer]':
+                          - generic [ref=e91]:
+                            - img "H-E-B Grade Aa Cage Free Large Brown Eggs" [ref=e92]
+                            - list [ref=e93]:
+                              - listitem [ref=e94]: Best seller
+                          - generic [ref=e95]:
+                            - generic [ref=e98]:
+                              - generic [ref=e99]: "Current price: $3.49"
+                              - generic [ref=e100]: $349
+                            - generic [ref=e101]: H-E-B Grade Aa Cage Free Large Brown Eggs
+                            - generic [ref=e104]: 12 ct
+                    - heading "product card" [level=3] [ref=e105]:
+                      - group "product card" [ref=e106]:
+                        - 'button "Hill Country Fare Grade A Large Eggs Current price: $3.49 Hill Country Fare Grade A Large Eggs 18 ct 3 sizes" [ref=e107] [cursor=pointer]':
+                          - generic [ref=e111]:
+                            - img "Hill Country Fare Grade A Large Eggs" [ref=e112]
+                            - list
+                          - generic [ref=e113]:
+                            - generic [ref=e116]:
+                              - generic [ref=e117]: "Current price: $3.49"
+                              - generic [ref=e118]: $349
+                            - generic [ref=e119]: Hill Country Fare Grade A Large Eggs
+                            - generic [ref=e120]:
+                              - generic [ref=e122]: 18 ct
+                              - generic "• 3 sizes" [ref=e123]
+                    - heading "product card" [level=3] [ref=e124]:
+                      - group "product card" [ref=e125]:
+                        - 'button "Hill Country Fare Grade A Large Eggs Current price: $2.39 Hill Country Fare Grade A Large Eggs 12 ct 3 sizes" [ref=e126] [cursor=pointer]':
+                          - generic [ref=e130]:
+                            - img "Hill Country Fare Grade A Large Eggs" [ref=e131]
+                            - list
+                          - generic [ref=e132]:
+                            - generic [ref=e135]:
+                              - generic [ref=e136]: "Current price: $2.39"
+                              - generic [ref=e137]: $239
+                            - generic [ref=e138]: Hill Country Fare Grade A Large Eggs
+                            - generic [ref=e139]:
+                              - generic [ref=e141]: 12 ct
+                              - generic "• 3 sizes" [ref=e142]
+                    - heading "product card" [level=3] [ref=e143]:
+                      - group "product card" [ref=e144]:
+                        - 'button "Hill Country Fare Grade A Large Eggs Current price: $6.79 Hill Country Fare Grade A Large Eggs 36 ct 3 sizes" [ref=e145] [cursor=pointer]':
+                          - generic [ref=e149]:
+                            - img "Hill Country Fare Grade A Large Eggs" [ref=e150]
+                            - list
+                          - generic [ref=e151]:
+                            - generic [ref=e154]:
+                              - generic [ref=e155]: "Current price: $6.79"
+                              - generic [ref=e156]: $679
+                            - generic [ref=e157]: Hill Country Fare Grade A Large Eggs
+                            - generic [ref=e158]:
+                              - generic [ref=e160]: 36 ct
+                              - generic "• 3 sizes" [ref=e161]
+                    - heading "product card" [level=3] [ref=e162]:
+                      - group "product card" [ref=e163]:
+                        - 'button "H-E-B Grade Aa Cage Free Extra Large Brown Eggs Current price: $9.29 H-E-B Grade Aa Cage Free Extra Large Brown Eggs 30 ct" [ref=e164] [cursor=pointer]':
+                          - generic [ref=e168]:
+                            - img "H-E-B Grade Aa Cage Free Extra Large Brown Eggs" [ref=e169]
+                            - list
+                          - generic [ref=e170]:
+                            - generic [ref=e173]:
+                              - generic [ref=e174]: "Current price: $9.29"
+                              - generic [ref=e175]: $929
+                            - generic [ref=e176]: H-E-B Grade Aa Cage Free Extra Large Brown Eggs
+                            - generic [ref=e179]: 30 ct
+                    - heading "product card" [level=3] [ref=e180]:
+                      - group "product card" [ref=e181]:
+                        - 'button "H-E-B Cage Free Brown Eggs Current price: $5.59 H-E-B Cage Free Brown Eggs 18 ct" [ref=e182] [cursor=pointer]':
+                          - generic [ref=e186]:
+                            - img "H-E-B Cage Free Brown Eggs" [ref=e187]
+                            - list
+                          - generic [ref=e188]:
+                            - generic [ref=e191]:
+                              - generic [ref=e192]: "Current price: $5.59"
+                              - generic [ref=e193]: $559
+                            - generic [ref=e194]: H-E-B Cage Free Brown Eggs
+                            - generic [ref=e197]: 18 ct
+                    - heading "product card" [level=3] [ref=e198]:
+                      - group "product card" [ref=e199]:
+                        - 'button "Vital Farms Pasture Raised Large Grade A Eggs Current price: $8.19 Spend $14, save $4 Vital Farms Pasture Raised Large Grade A Eggs 12 ct 2 sizes" [ref=e200] [cursor=pointer]':
+                          - generic [ref=e204]:
+                            - img "Vital Farms Pasture Raised Large Grade A Eggs" [ref=e205]
+                            - list
+                          - generic [ref=e206]:
+                            - generic [ref=e207]:
+                              - generic [ref=e209]:
+                                - generic [ref=e210]: "Current price: $8.19"
+                                - generic [ref=e211]: $819
+                              - mark [ref=e213]: Spend $14, save $4
+                            - generic [ref=e214]: Vital Farms Pasture Raised Large Grade A Eggs
+                            - generic [ref=e215]:
+                              - generic [ref=e217]: 12 ct
+                              - generic "• 2 sizes" [ref=e218]
+                        - button "See eligible items" [ref=e220] [cursor=pointer]:
+                          - generic [ref=e221]:
+                            - generic [ref=e222]: See eligible items
+                            - img [ref=e223]
+                  - button "Next page" [ref=e226] [cursor=pointer]:
+                    - img [ref=e228]
+              - separator [ref=e230]
+            - listitem [ref=e231]:
+              - generic [ref=e233]:
+                - group "retailer" [ref=e235]:
+                  - generic [ref=e236]:
+                    - img "Fiesta Mart logo" [ref=e239]
+                    - generic [ref=e240]:
+                      - link "Fiesta Mart" [ref=e242] [cursor=pointer]:
+                        - /url: /store/fiesta-mart/s?k=eggs&xrs_id=496bb2f9-fca1-47f5-8487-f447bf04a096
+                        - heading "Fiesta Mart" [level=3] [ref=e243]
+                      - generic [ref=e244]:
+                        - generic [ref=e245]:
+                          - img [ref=e246]
+                          - generic [ref=e248]: Delivery by 1:45pm
+                        - generic [ref=e249]: •13.9 mi
+                      - list [ref=e250]:
+                        - listitem [ref=e251]: Pantry•
+                        - listitem [ref=e252]: Fresh Produce•
+                        - listitem [ref=e253]: Meat
+                      - list [ref=e254]:
+                        - listitem [ref=e255]: $15 off on $80+
+                        - listitem [ref=e256]: No markups
+                        - listitem [ref=e257]: EBT
+                - region "item carousel" [ref=e260]:
+                  - generic [ref=e261]: This is a carousel. Use Next and Previous buttons to navigate on desktop or swipe with your finger on mobile.
+                  - generic [ref=e263]:
+                    - heading "product card" [level=3] [ref=e264]:
+                      - group "product card" [ref=e265]:
+                        - 'button "Fiesta Large Eggs Best seller Current price: $2.47 Original Price: $2.99 17% off Fiesta Large Eggs 12 ct 2 sizes" [ref=e266] [cursor=pointer]':
+                          - generic [ref=e270]:
+                            - img "Fiesta Large Eggs" [ref=e271]
+                            - list [ref=e272]:
+                              - listitem [ref=e273]: Best seller
+                          - generic [ref=e274]:
+                            - generic [ref=e275]:
+                              - generic [ref=e276]:
+                                - generic [ref=e277]:
+                                  - generic [ref=e278]: "Current price: $2.47"
+                                  - generic [ref=e279]: $247
+                                - generic [ref=e282]:
+                                  - generic [ref=e283]: "Original Price: $2.99"
+                                  - paragraph [ref=e284]: $2.99
+                              - generic [ref=e285]: 17% off
+                            - generic [ref=e286]: Fiesta Large Eggs
+                            - generic [ref=e287]:
+                              - generic [ref=e289]: 12 ct
+                              - generic "• 2 sizes" [ref=e290]
+                    - heading "product card" [level=3] [ref=e291]:
+                      - group "product card" [ref=e292]:
+                        - 'button "Fiesta Large Grade A Eggs Current price: $3.27 Original Price: $4.29 24% off Fiesta Large Grade A Eggs 18 ct 2 sizes" [ref=e293] [cursor=pointer]':
+                          - generic [ref=e297]:
+                            - img "Fiesta Large Grade A Eggs" [ref=e298]
+                            - list
+                          - generic [ref=e299]:
+                            - generic [ref=e300]:
+                              - generic [ref=e301]:
+                                - generic [ref=e302]:
+                                  - generic [ref=e303]: "Current price: $3.27"
+                                  - generic [ref=e304]: $327
+                                - generic [ref=e307]:
+                                  - generic [ref=e308]: "Original Price: $4.29"
+                                  - paragraph [ref=e309]: $4.29
+                              - generic [ref=e310]: 24% off
+                            - generic [ref=e311]: Fiesta Large Grade A Eggs
+                            - generic [ref=e312]:
+                              - generic [ref=e314]: 18 ct
+                              - generic "• 2 sizes" [ref=e315]
+                    - heading "product card" [level=3] [ref=e316]:
+                      - group "product card" [ref=e317]:
+                        - 'button "SunUps Eggs Current price: $1.47 Original Price: $2.29 Great price 36% off SunUps Eggs 12 ct 2 sizes" [ref=e318] [cursor=pointer]':
+                          - generic [ref=e322]:
+                            - img "SunUps Eggs" [ref=e323]
+                            - list
+                          - generic [ref=e324]:
+                            - generic [ref=e325]:
+                              - generic [ref=e326]:
+                                - generic [ref=e327]:
+                                  - generic [ref=e328]: "Current price: $1.47"
+                                  - generic [ref=e329]: $147
+                                - generic [ref=e332]:
+                                  - generic [ref=e333]: "Original Price: $2.29"
+                                  - paragraph [ref=e334]: $2.29
+                              - generic [ref=e337]: Great price
+                              - generic [ref=e338]: 36% off
+                            - generic [ref=e339]: SunUps Eggs
+                            - generic [ref=e340]:
+                              - generic [ref=e342]: 12 ct
+                              - generic "• 2 sizes" [ref=e343]
+                    - heading "product card" [level=3] [ref=e344]:
+                      - group "product card" [ref=e345]:
+                        - 'button "FARMHOUSE EGGS Large Brown Cage Free Eggs, 18 Count Current price: $6.99 Original Price: $7.29 FARMHOUSE EGGS Large Brown Cage Free Eggs, 18 Count 18 ct" [ref=e346] [cursor=pointer]':
+                          - generic [ref=e350]:
+                            - img "FARMHOUSE EGGS Large Brown Cage Free Eggs, 18 Count" [ref=e351]
+                            - list
+                          - generic [ref=e352]:
+                            - generic [ref=e354]:
+                              - generic [ref=e355]:
+                                - generic [ref=e356]: "Current price: $6.99"
+                                - generic [ref=e357]: $699
+                              - generic [ref=e360]:
+                                - generic [ref=e361]: "Original Price: $7.29"
+                                - paragraph [ref=e362]: $7.29
+                            - generic [ref=e363]: FARMHOUSE EGGS Large Brown Cage Free Eggs, 18 Count
+                            - generic [ref=e366]: 18 ct
+                    - heading "product card" [level=3] [ref=e367]:
+                      - group "product card" [ref=e368]:
+                        - 'button "Nellies Free Range Medium Eggs Current price: $3.79 Original Price: $6.49 42% off Nellies Free Range Medium Eggs Average rating: 5 out of 5 stars, based on 22 reviews 18 ct" [ref=e369] [cursor=pointer]':
+                          - generic [ref=e373]:
+                            - img "Nellies Free Range Medium Eggs" [ref=e374]
+                            - list
+                          - generic [ref=e375]:
+                            - generic [ref=e376]:
+                              - generic [ref=e377]:
+                                - generic [ref=e378]:
+                                  - generic [ref=e379]: "Current price: $3.79"
+                                  - generic [ref=e380]: $379
+                                - generic [ref=e383]:
+                                  - generic [ref=e384]: "Original Price: $6.49"
+                                  - paragraph [ref=e385]: $6.49
+                              - generic [ref=e386]: 42% off
+                            - generic [ref=e387]: Nellies Free Range Medium Eggs
+                            - generic [ref=e388]:
+                              - 'img "Average rating: 5 out of 5 stars, based on 22 reviews" [ref=e389]':
+                                - generic [ref=e390]: ★★★★★
+                                - generic [ref=e391]: ★★★★★
+                              - generic [ref=e392]: (22)
+                            - generic [ref=e395]: 18 ct
+                    - heading "product card" [level=3] [ref=e396]:
+                      - group "product card" [ref=e397]:
+                        - 'button "Fiesta Grade A Jumbo Eggs Current price: $2.47 Original Price: $3.69 33% off Fiesta Grade A Jumbo Eggs 12 ct" [ref=e398] [cursor=pointer]':
+                          - generic [ref=e402]:
+                            - img "Fiesta Grade A Jumbo Eggs" [ref=e403]
+                            - list
+                          - generic [ref=e404]:
+                            - generic [ref=e405]:
+                              - generic [ref=e406]:
+                                - generic [ref=e407]:
+                                  - generic [ref=e408]: "Current price: $2.47"
+                                  - generic [ref=e409]: $247
+                                - generic [ref=e412]:
+                                  - generic [ref=e413]: "Original Price: $3.69"
+                                  - paragraph [ref=e414]: $3.69
+                              - generic [ref=e415]: 33% off
+                            - generic [ref=e416]: Fiesta Grade A Jumbo Eggs
+                            - generic [ref=e419]: 12 ct
+                    - heading "product card" [level=3] [ref=e420]:
+                      - group "product card" [ref=e421]:
+                        - 'button "Nellies Free Range Eggs Current price: $3.79 Original Price: $5.49 Great price 31% off Nellies Free Range Eggs Average rating: 4.8 out of 5 stars, based on 1.75K reviews 12 ct" [ref=e422] [cursor=pointer]':
+                          - generic [ref=e426]:
+                            - img "Nellies Free Range Eggs" [ref=e427]
+                            - list
+                          - generic [ref=e428]:
+                            - generic [ref=e429]:
+                              - generic [ref=e430]:
+                                - generic [ref=e431]:
+                                  - generic [ref=e432]: "Current price: $3.79"
+                                  - generic [ref=e433]: $379
+                                - generic [ref=e436]:
+                                  - generic [ref=e437]: "Original Price: $5.49"
+                                  - paragraph [ref=e438]: $5.49
+                              - generic [ref=e441]: Great price
+                              - generic [ref=e442]: 31% off
+                            - generic [ref=e443]: Nellies Free Range Eggs
+                            - generic [ref=e444]:
+                              - 'img "Average rating: 4.8 out of 5 stars, based on 1.75K reviews" [ref=e445]':
+                                - generic [ref=e446]: ★★★★★
+                                - generic [ref=e447]: ★★★★★
+                              - generic [ref=e448]: (1.75K)
+                            - generic [ref=e451]: 12 ct
+                  - button "Next page" [ref=e453] [cursor=pointer]:
+                    - img [ref=e455]
+              - separator [ref=e457]
+            - listitem [ref=e458]:
+              - generic [ref=e460]:
+                - group "retailer" [ref=e462]:
+                  - generic [ref=e463]:
+                    - img "Kroger logo" [ref=e466]
+                    - generic [ref=e467]:
+                      - link "Kroger" [ref=e469] [cursor=pointer]:
+                        - /url: /store/kroger/s?k=eggs&xrs_id=496bb2f9-fca1-47f5-8487-f447bf04a096
+                        - heading "Kroger" [level=3] [ref=e470]
+                      - generic [ref=e471]:
+                        - generic [ref=e472]:
+                          - img [ref=e473]
+                          - generic [ref=e475]: Delivery by 12:20pm
+                        - generic [ref=e476]: •0.4 mi
+                      - generic [ref=e477]:
+                        - generic [ref=e478]:
+                          - img [ref=e479]
+                          - generic [ref=e481]: Pickup ready in 45 min
+                        - generic [ref=e482]: •0.4 mi
+                      - list [ref=e483]:
+                        - listitem [ref=e484]: Groceries•
+                        - listitem [ref=e485]: Organic•
+                        - listitem [ref=e486]: Deli
+                      - list [ref=e487]:
+                        - listitem [ref=e488]: EBT
+                - region "item carousel" [ref=e491]:
+                  - generic [ref=e492]: This is a carousel. Use Next and Previous buttons to navigate on desktop or swipe with your finger on mobile.
+                  - generic [ref=e494]:
+                    - heading "product card" [level=3] [ref=e495]:
+                      - group "product card" [ref=e496]:
+                        - 'button "Kroger® Grade A Large White Eggs Best seller Current price: $2.99 Kroger® Grade A Large White Eggs 18 ct 3 sizes" [ref=e497] [cursor=pointer]':
+                          - generic [ref=e501]:
+                            - img "Kroger® Grade A Large White Eggs" [ref=e502]
+                            - list [ref=e503]:
+                              - listitem [ref=e504]: Best seller
+                          - generic [ref=e505]:
+                            - generic [ref=e508]:
+                              - generic [ref=e509]: "Current price: $2.99"
+                              - generic [ref=e510]: $299
+                            - generic [ref=e511]: Kroger® Grade A Large White Eggs
+                            - generic [ref=e512]:
+                              - generic [ref=e514]: 18 ct
+                              - generic "• 3 sizes" [ref=e515]
+                    - heading "product card" [level=3] [ref=e516]:
+                      - group "product card" [ref=e517]:
+                        - 'button "Kroger® Grade A Large Eggs Current price: $1.99 Kroger® Grade A Large Eggs 12 ct 3 sizes" [ref=e518] [cursor=pointer]':
+                          - generic [ref=e522]:
+                            - img "Kroger® Grade A Large Eggs" [ref=e523]
+                            - list
+                          - generic [ref=e524]:
+                            - generic [ref=e527]:
+                              - generic [ref=e528]: "Current price: $1.99"
+                              - generic [ref=e529]: $199
+                            - generic [ref=e530]: Kroger® Grade A Large Eggs
+                            - generic [ref=e531]:
+                              - generic [ref=e533]: 12 ct
+                              - generic "• 3 sizes" [ref=e534]
+                    - heading "product card" [level=3] [ref=e535]:
+                      - group "product card" [ref=e536]:
+                        - 'button "Simple Truth™ Natural Cage Free Grade A Large Brown Eggs Current price: $5.99 Simple Truth™ Natural Cage Free Grade A Large Brown Eggs 18 ct" [ref=e537] [cursor=pointer]':
+                          - generic [ref=e541]:
+                            - img "Simple Truth™ Natural Cage Free Grade A Large Brown Eggs" [ref=e542]
+                            - list
+                          - generic [ref=e543]:
+                            - generic [ref=e546]:
+                              - generic [ref=e547]: "Current price: $5.99"
+                              - generic [ref=e548]: $599
+                            - generic [ref=e549]: Simple Truth™ Natural Cage Free Grade A Large Brown Eggs
+                            - generic [ref=e552]: 18 ct
+                    - heading "product card" [level=3] [ref=e553]:
+                      - group "product card" [ref=e554]:
+                        - 'button "Kroger® Medium Grade A White Eggs Current price: $4.99 Kroger® Medium Grade A White Eggs 30 ct" [ref=e555] [cursor=pointer]':
+                          - generic [ref=e559]:
+                            - img "Kroger® Medium Grade A White Eggs" [ref=e560]
+                            - list
+                          - generic [ref=e561]:
+                            - generic [ref=e564]:
+                              - generic [ref=e565]: "Current price: $4.99"
+                              - generic [ref=e566]: $499
+                            - generic [ref=e567]: Kroger® Medium Grade A White Eggs
+                            - generic [ref=e570]: 30 ct
+                    - heading "product card" [level=3] [ref=e571]:
+                      - group "product card" [ref=e572]:
+                        - 'button "Kroger® Large White Eggs Current price: $8.99 With loyalty card Kroger® Large White Eggs 60 ct" [ref=e573] [cursor=pointer]':
+                          - generic [ref=e577]:
+                            - img "Kroger® Large White Eggs" [ref=e578]
+                            - list
+                          - generic [ref=e579]:
+                            - generic [ref=e580]:
+                              - generic [ref=e581]:
+                                - generic [ref=e582]:
+                                  - generic [ref=e583]: "Current price: $8.99"
+                                  - generic [ref=e584]: $799
+                                - paragraph [ref=e589]: reg. $8.99
+                              - generic [ref=e590]: With loyalty card
+                            - generic [ref=e591]: Kroger® Large White Eggs
+                            - generic [ref=e594]: 60 ct
+                    - heading "product card" [level=3] [ref=e595]:
+                      - group "product card" [ref=e596]:
+                        - 'button "Simple Truth™ Natural Cage Free Grade A Large Brown Eggs Current price: $3.99 Simple Truth™ Natural Cage Free Grade A Large Brown Eggs 12 ct" [ref=e597] [cursor=pointer]':
+                          - generic [ref=e601]:
+                            - img "Simple Truth™ Natural Cage Free Grade A Large Brown Eggs" [ref=e602]
+                            - list
+                          - generic [ref=e603]:
+                            - generic [ref=e606]:
+                              - generic [ref=e607]: "Current price: $3.99"
+                              - generic [ref=e608]: $399
+                            - generic [ref=e609]: Simple Truth™ Natural Cage Free Grade A Large Brown Eggs
+                            - generic [ref=e612]: 12 ct
+                    - heading "product card" [level=3] [ref=e613]:
+                      - group "product card" [ref=e614]:
+                        - 'button "Eggland''s Best Classic Large White Eggs, 12 count Current price: $3.99 Eggland''s Best Classic Large White Eggs, 12 count Average rating: 4.9 out of 5 stars, based on 2.32K reviews 12 ct 3 sizes" [ref=e615] [cursor=pointer]':
+                          - generic [ref=e619]:
+                            - img "Eggland's Best Classic Large White Eggs, 12 count" [ref=e620]
+                            - list
+                          - generic [ref=e621]:
+                            - generic [ref=e624]:
+                              - generic [ref=e625]: "Current price: $3.99"
+                              - generic [ref=e626]: $399
+                            - generic [ref=e627]: Eggland's Best Classic Large White Eggs, 12 count
+                            - generic [ref=e628]:
+                              - 'img "Average rating: 4.9 out of 5 stars, based on 2.32K reviews" [ref=e629]':
+                                - generic [ref=e630]: ★★★★★
+                                - generic [ref=e631]: ★★★★★
+                              - generic [ref=e632]: (2.32K)
+                            - generic [ref=e633]:
+                              - generic [ref=e635]: 12 ct
+                              - generic "• 3 sizes" [ref=e636]
+                  - button "Next page" [ref=e638] [cursor=pointer]:
+                    - img [ref=e640]
+              - separator [ref=e642]
+            - listitem [ref=e643]:
+              - generic [ref=e645]:
+                - group "retailer" [ref=e647]:
+                  - generic [ref=e648]:
+                    - img "El Rancho Supermercado logo" [ref=e651]
+                    - generic [ref=e652]:
+                      - link "El Rancho Supermercado" [ref=e654] [cursor=pointer]:
+                        - /url: /store/el-rancho-supermercado/s?k=eggs&xrs_id=496bb2f9-fca1-47f5-8487-f447bf04a096
+                        - heading "El Rancho Supermercado" [level=3] [ref=e655]
+                      - generic [ref=e656]:
+                        - generic [ref=e657]:
+                          - img [ref=e658]
+                          - generic [ref=e660]: Delivery by 2:00pm
+                        - generic [ref=e661]: •12.9 mi
+                      - list [ref=e662]:
+                        - listitem [ref=e663]: Groceries•
+                        - listitem [ref=e664]: Produce•
+                        - listitem [ref=e665]: Prepared Meals
+                      - list [ref=e666]:
+                        - listitem [ref=e667]: No markups
+                        - listitem [ref=e668]: EBT
+                - region "item carousel" [ref=e671]:
+                  - generic [ref=e672]: This is a carousel. Use Next and Previous buttons to navigate on desktop or swipe with your finger on mobile.
+                  - generic [ref=e674]:
+                    - heading "product card" [level=3] [ref=e675]:
+                      - group "product card" [ref=e676]:
+                        - 'button "Dutch Farms 18 Grade A Large Eggs Best seller Current price: $2.79 Original Price: $5.99 53% off Dutch Farms 18 Grade A Large Eggs 18 ct 5 sizes" [ref=e677] [cursor=pointer]':
+                          - generic [ref=e681]:
+                            - img "Dutch Farms 18 Grade A Large Eggs" [ref=e682]
+                            - list [ref=e683]:
+                              - listitem [ref=e684]: Best seller
+                          - generic [ref=e685]:
+                            - generic [ref=e686]:
+                              - generic [ref=e687]:
+                                - generic [ref=e688]:
+                                  - generic [ref=e689]: "Current price: $2.79"
+                                  - generic [ref=e690]: $279
+                                - generic [ref=e693]:
+                                  - generic [ref=e694]: "Original Price: $5.99"
+                                  - paragraph [ref=e695]: $5.99
+                              - generic [ref=e696]: 53% off
+                            - generic [ref=e697]: Dutch Farms 18 Grade A Large Eggs
+                            - generic [ref=e698]:
+                              - generic [ref=e700]: 18 ct
+                              - generic "• 5 sizes" [ref=e701]
+                    - heading "product card" [level=3] [ref=e702]:
+                      - group "product card" [ref=e703]:
+                        - 'button "Dutch Farms Grade A Large Eggs - 12 CT Current price: $0.99 Original Price: $3.99 75% off Dutch Farms Grade A Large Eggs - 12 CT 12 ct 5 sizes" [ref=e704] [cursor=pointer]':
+                          - generic [ref=e708]:
+                            - img "Dutch Farms Grade A Large Eggs - 12 CT" [ref=e709]
+                            - list
+                          - generic [ref=e710]:
+                            - generic [ref=e711]:
+                              - generic [ref=e712]:
+                                - generic [ref=e713]:
+                                  - generic [ref=e714]: "Current price: $0.99"
+                                  - generic [ref=e715]: $099
+                                - generic [ref=e718]:
+                                  - generic [ref=e719]: "Original Price: $3.99"
+                                  - paragraph [ref=e720]: $3.99
+                              - generic [ref=e721]: 75% off
+                            - generic [ref=e722]: Dutch Farms Grade A Large Eggs - 12 CT
+                            - generic [ref=e723]:
+                              - generic [ref=e725]: 12 ct
+                              - generic "• 5 sizes" [ref=e726]
+                    - heading "product card" [level=3] [ref=e727]:
+                      - group "product card" [ref=e728]:
+                        - 'button "Dutch Farms Grade A Large Eggs Current price: $11.49 Original Price: $18.99 39% off Dutch Farms Grade A Large Eggs 5 doz 5 sizes" [ref=e729] [cursor=pointer]':
+                          - generic [ref=e733]:
+                            - img "Dutch Farms Grade A Large Eggs" [ref=e734]
+                            - list
+                          - generic [ref=e735]:
+                            - generic [ref=e736]:
+                              - generic [ref=e737]:
+                                - generic [ref=e738]:
+                                  - generic [ref=e739]: "Current price: $11.49"
+                                  - generic [ref=e740]: $1149
+                                - generic [ref=e743]:
+                                  - generic [ref=e744]: "Original Price: $18.99"
+                                  - paragraph [ref=e745]: $18.99
+                              - generic [ref=e746]: 39% off
+                            - generic [ref=e747]: Dutch Farms Grade A Large Eggs
+                            - generic [ref=e748]:
+                              - generic [ref=e750]: 5 doz
+                              - generic "• 5 sizes" [ref=e751]
+                    - heading "product card" [level=3] [ref=e752]:
+                      - group "product card" [ref=e753]:
+                        - 'button "Dutch Farms Grade A Large Eggs Current price: $7.49 Original Price: $9.99 25% off Dutch Farms Grade A Large Eggs 30 ct 5 sizes" [ref=e754] [cursor=pointer]':
+                          - generic [ref=e758]:
+                            - img "Dutch Farms Grade A Large Eggs" [ref=e759]
+                            - list
+                          - generic [ref=e760]:
+                            - generic [ref=e761]:
+                              - generic [ref=e762]:
+                                - generic [ref=e763]:
+                                  - generic [ref=e764]: "Current price: $7.49"
+                                  - generic [ref=e765]: $749
+                                - generic [ref=e768]:
+                                  - generic [ref=e769]: "Original Price: $9.99"
+                                  - paragraph [ref=e770]: $9.99
+                              - generic [ref=e771]: 25% off
+                            - generic [ref=e772]: Dutch Farms Grade A Large Eggs
+                            - generic [ref=e773]:
+                              - generic [ref=e775]: 30 ct
+                              - generic "• 5 sizes" [ref=e776]
+                    - heading "product card" [level=3] [ref=e777]:
+                      - group "product card" [ref=e778]:
+                        - 'button "Dutch Farms Grade A Medium Eggs Current price: $2.29 Dutch Farms Grade A Medium Eggs 12 ct 2 sizes" [ref=e779] [cursor=pointer]':
+                          - generic [ref=e783]:
+                            - img "Dutch Farms Grade A Medium Eggs" [ref=e784]
+                            - list
+                          - generic [ref=e785]:
+                            - generic [ref=e788]:
+                              - generic [ref=e789]: "Current price: $2.29"
+                              - generic [ref=e790]: $229
+                            - generic [ref=e791]: Dutch Farms Grade A Medium Eggs
+                            - generic [ref=e792]:
+                              - generic [ref=e794]: 12 ct
+                              - generic "• 2 sizes" [ref=e795]
+                    - heading "product card" [level=3] [ref=e796]:
+                      - group "product card" [ref=e797]:
+                        - 'button "Dutch Farms Medium.Eggs Current price: $3.79 Original Price: $5.49 31% off Dutch Farms Medium.Eggs 30 ct" [ref=e798] [cursor=pointer]':
+                          - generic [ref=e802]:
+                            - img "Dutch Farms Medium.Eggs" [ref=e803]
+                            - list
+                          - generic [ref=e804]:
+                            - generic [ref=e805]:
+                              - generic [ref=e806]:
+                                - generic [ref=e807]:
+                                  - generic [ref=e808]: "Current price: $3.79"
+                                  - generic [ref=e809]: $379
+                                - generic [ref=e812]:
+                                  - generic [ref=e813]: "Original Price: $5.49"
+                                  - paragraph [ref=e814]: $5.49
+                              - generic [ref=e815]: 31% off
+                            - generic [ref=e816]: Dutch Farms Medium.Eggs
+                            - generic [ref=e819]: 30 ct
+                    - heading "product card" [level=3] [ref=e820]:
+                      - group "product card" [ref=e821]:
+                        - 'button "Dutch Farms Grade A Medium Eggs Current price: $2.29 Original Price: $3.29 30% off Dutch Farms Grade A Medium Eggs 18 ct 2 sizes" [ref=e822] [cursor=pointer]':
+                          - generic [ref=e826]:
+                            - img "Dutch Farms Grade A Medium Eggs" [ref=e827]
+                            - list
+                          - generic [ref=e828]:
+                            - generic [ref=e829]:
+                              - generic [ref=e830]:
+                                - generic [ref=e831]:
+                                  - generic [ref=e832]: "Current price: $2.29"
+                                  - generic [ref=e833]: $229
+                                - generic [ref=e836]:
+                                  - generic [ref=e837]: "Original Price: $3.29"
+                                  - paragraph [ref=e838]: $3.29
+                              - generic [ref=e839]: 30% off
+                            - generic [ref=e840]: Dutch Farms Grade A Medium Eggs
+                            - generic [ref=e841]:
+                              - generic [ref=e843]: 18 ct
+                              - generic "• 2 sizes" [ref=e844]
+                  - button "Next page" [ref=e846] [cursor=pointer]:
+                    - img [ref=e848]
+          - generic [ref=e938]:
+            - heading "Common Questions" [level=2] [ref=e939]
+            - generic [ref=e940]:
+              - heading "Can I get Eggs products delivered?" [level=3] [ref=e942]:
+                - button "Can I get Eggs products delivered?" [ref=e943] [cursor=pointer]:
+                  - generic [ref=e944]: Can I get Eggs products delivered?
+                  - img [ref=e946]
+              - heading "How does Instacart same-day delivery work?" [level=3] [ref=e949]:
+                - button "How does Instacart same-day delivery work?" [ref=e950] [cursor=pointer]:
+                  - generic [ref=e951]: How does Instacart same-day delivery work?
+                  - img [ref=e953]
+              - heading "How long does Instacart delivery take?" [level=3] [ref=e956]:
+                - button "How long does Instacart delivery take?" [ref=e957] [cursor=pointer]:
+                  - generic [ref=e958]: How long does Instacart delivery take?
+                  - img [ref=e960]
+              - heading "How does Instacart in-store pickup or curbside pickup work?" [level=3] [ref=e963]:
+                - button "How does Instacart in-store pickup or curbside pickup work?" [ref=e964] [cursor=pointer]:
+                  - generic [ref=e965]: How does Instacart in-store pickup or curbside pickup work?
+                  - img [ref=e967]
+              - heading "How much does Instacart delivery or pickup cost?" [level=3] [ref=e970]:
+                - button "How much does Instacart delivery or pickup cost?" [ref=e971] [cursor=pointer]:
+                  - generic [ref=e972]: How much does Instacart delivery or pickup cost?
+                  - img [ref=e974]
+              - heading "What happens if an item is out of stock and I need to give specific instructions?" [level=3] [ref=e977]:
+                - button "What happens if an item is out of stock and I need to give specific instructions?" [ref=e978] [cursor=pointer]:
+                  - generic [ref=e979]: What happens if an item is out of stock and I need to give specific instructions?
+                  - img [ref=e981]
+            - button "Show more" [ref=e984] [cursor=pointer]:
+              - generic [ref=e985]: Show more
+    - generic:
+      - list

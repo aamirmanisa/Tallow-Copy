@@ -1,0 +1,911 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=1440, initial-scale=1.0">
+<title>HackTheCart — search results for "eggs"</title>
+<style>
+  :root {
+    --bg: #f8fafc;
+    --card: #ffffff;
+    --ink: #0f172a;
+    --ink-2: #334155;
+    --ink-3: #64748b;
+    --ink-4: #94a3b8;
+    --line: #e2e8f0;
+    --accent: #0284c7;
+    --accent-2: #0369a1;
+    --sale: #dc2626;
+    --snap: #16a34a;
+    --snap-bg: #dcfce7;
+    --green-bg: #dcfce7;
+    --amber: #f59e0b;
+    --amber-bg: #fef3c7;
+    --shadow: 0 1px 3px rgba(15,23,42,0.06), 0 4px 12px rgba(15,23,42,0.04);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--ink);
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ========== Top Header ========== */
+  .topbar {
+    background: var(--card);
+    border-bottom: 1px solid var(--line);
+    padding: 12px 32px;
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    position: sticky;
+    top: 0;
+    z-index: 40;
+  }
+  .logo {
+    display: flex;
+    align-items: baseline;
+    gap: 4px;
+    font-weight: 800;
+    font-size: 20px;
+    letter-spacing: -0.02em;
+    white-space: nowrap;
+  }
+  .logo-accent { color: var(--accent); }
+  .logo-dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: var(--accent);
+    margin-left: 2px; margin-right: 6px;
+    display: inline-block;
+  }
+  .logo-tag {
+    font-size: 10px;
+    font-weight: 600;
+    color: var(--ink-3);
+    margin-left: 6px;
+    padding: 2px 6px;
+    background: var(--bg);
+    border-radius: 4px;
+    letter-spacing: 0.02em;
+  }
+
+  .search-wrap {
+    flex: 1;
+    max-width: 720px;
+    position: relative;
+  }
+  .search-input {
+    width: 100%;
+    padding: 12px 48px 12px 44px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    font-size: 15px;
+    color: var(--ink);
+    outline: none;
+    transition: border-color 0.15s;
+  }
+  .search-input:focus {
+    border-color: var(--accent);
+    background: #fff;
+    box-shadow: 0 0 0 3px rgba(2,132,199,0.12);
+  }
+  .search-icon {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    left: 14px;
+    color: var(--ink-4);
+    pointer-events: none;
+  }
+  .search-actions {
+    position: absolute;
+    top: 50%;
+    transform: translateY(-50%);
+    right: 8px;
+    display: flex;
+    gap: 2px;
+  }
+  .search-btn {
+    width: 32px; height: 32px;
+    border-radius: 8px;
+    background: transparent;
+    border: none;
+    color: var(--ink-3);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .search-btn:hover { background: var(--line); color: var(--ink); }
+
+  .header-right {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  .locale-toggle {
+    display: flex;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 2px;
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .locale-toggle button {
+    padding: 4px 10px;
+    border: none;
+    background: transparent;
+    color: var(--ink-3);
+    cursor: pointer;
+    border-radius: 6px;
+  }
+  .locale-toggle .active {
+    background: var(--card);
+    color: var(--ink);
+    box-shadow: 0 1px 2px rgba(15,23,42,0.08);
+  }
+  .header-link {
+    color: var(--ink-2);
+    text-decoration: none;
+    font-weight: 500;
+  }
+
+  /* ========== Trust banner ========== */
+  .trust-banner {
+    background: linear-gradient(90deg, #ecfeff, #f0f9ff);
+    border-bottom: 1px solid #bae6fd;
+    padding: 8px 32px;
+    font-size: 12px;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    gap: 8px;
+    color: #0c4a6e;
+  }
+  .trust-banner strong { font-weight: 700; }
+  .trust-banner a { color: var(--accent-2); text-decoration: underline; }
+
+  /* ========== Layout ========== */
+  .layout {
+    display: grid;
+    grid-template-columns: 280px 1fr;
+    gap: 24px;
+    max-width: 1400px;
+    margin: 24px auto;
+    padding: 0 32px;
+  }
+
+  /* ========== Sidebar ========== */
+  .sidebar {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 20px;
+    height: fit-content;
+    box-shadow: var(--shadow);
+  }
+  .sidebar h3 {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--ink-3);
+    margin-bottom: 10px;
+  }
+  .filter-group {
+    padding-bottom: 18px;
+    margin-bottom: 18px;
+    border-bottom: 1px solid var(--line);
+  }
+  .filter-group:last-child {
+    border-bottom: none;
+    padding-bottom: 0;
+    margin-bottom: 0;
+  }
+  .filter-option {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 0;
+    font-size: 13px;
+    color: var(--ink-2);
+    cursor: pointer;
+  }
+  .filter-option input[type="checkbox"],
+  .filter-option input[type="radio"] {
+    accent-color: var(--accent);
+    width: 15px;
+    height: 15px;
+  }
+  .filter-count {
+    margin-left: auto;
+    font-size: 11px;
+    color: var(--ink-4);
+  }
+  .filter-option.checked { color: var(--ink); font-weight: 600; }
+  .filter-highlight {
+    background: var(--amber-bg);
+    color: #92400e;
+    padding: 1px 6px;
+    border-radius: 4px;
+    font-size: 10px;
+    font-weight: 700;
+    margin-left: 4px;
+    text-transform: uppercase;
+  }
+
+  /* ========== Results pane ========== */
+  .results-pane { min-width: 0; }
+  .results-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    margin-bottom: 16px;
+  }
+  .results-count {
+    font-size: 13px;
+    color: var(--ink-3);
+  }
+  .results-count strong {
+    color: var(--ink);
+    font-size: 20px;
+    font-weight: 700;
+    margin-right: 4px;
+  }
+  .latency-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    background: var(--green-bg);
+    color: #15803d;
+    padding: 3px 8px;
+    border-radius: 9999px;
+    font-size: 11px;
+    font-weight: 600;
+    margin-left: 8px;
+  }
+  .latency-pill::before {
+    content: "";
+    width: 5px; height: 5px; background: #16a34a; border-radius: 50%;
+  }
+  .sort-menu {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+  .sort-label {
+    font-size: 11px;
+    color: var(--ink-3);
+    text-transform: uppercase;
+    font-weight: 600;
+  }
+  .sort-select {
+    padding: 6px 28px 6px 12px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    font-size: 13px;
+    color: var(--ink);
+    font-weight: 600;
+    cursor: pointer;
+    appearance: none;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23475569' stroke-width='2.5'><polyline points='6 9 12 15 18 9'/></svg>");
+    background-repeat: no-repeat;
+    background-position: right 8px center;
+  }
+
+  .suggested-chips {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    margin-bottom: 16px;
+  }
+  .chip {
+    padding: 5px 12px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 9999px;
+    font-size: 12px;
+    color: var(--ink-2);
+    cursor: pointer;
+  }
+  .chip:hover { border-color: var(--accent); color: var(--accent); }
+
+  /* ========== Equivalence group card ========== */
+  .eg-card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 18px;
+    margin-bottom: 14px;
+    box-shadow: var(--shadow);
+    transition: box-shadow 0.15s, border-color 0.15s;
+  }
+  .eg-card:hover {
+    border-color: var(--accent);
+    box-shadow: 0 2px 8px rgba(2,132,199,0.08);
+  }
+  .eg-top {
+    display: flex;
+    gap: 16px;
+    margin-bottom: 12px;
+  }
+  .eg-thumb {
+    width: 84px;
+    height: 84px;
+    border-radius: 10px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 42px;
+  }
+  .eg-title-block { flex: 1; min-width: 0; }
+  .eg-category {
+    font-size: 11px;
+    color: var(--ink-3);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    margin-bottom: 3px;
+  }
+  .eg-name {
+    font-size: 17px;
+    font-weight: 700;
+    color: var(--ink);
+    margin-bottom: 4px;
+    line-height: 1.25;
+  }
+  .eg-brands {
+    font-size: 12px;
+    color: var(--ink-3);
+  }
+  .eg-brands strong { color: var(--ink-2); }
+  .eg-price-block {
+    text-align: right;
+    flex-shrink: 0;
+  }
+  .eg-from-label {
+    font-size: 10px;
+    color: var(--ink-3);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    font-weight: 600;
+  }
+  .eg-price {
+    font-size: 26px;
+    font-weight: 800;
+    color: var(--ink);
+    line-height: 1.1;
+  }
+  .eg-store {
+    font-size: 12px;
+    color: var(--ink-2);
+    font-weight: 600;
+  }
+  .eg-distance { color: var(--ink-3); margin-left: 3px; }
+
+  .eg-econ {
+    display: flex;
+    gap: 16px;
+    margin: 10px 0;
+    padding: 8px 12px;
+    background: var(--bg);
+    border-radius: 8px;
+    font-size: 12px;
+  }
+  .eg-econ-item { display: flex; gap: 4px; align-items: baseline; }
+  .eg-econ-value { font-weight: 700; color: var(--ink); }
+  .eg-econ-label { color: var(--ink-3); }
+
+  .eg-badge-row {
+    display: flex;
+    gap: 5px;
+    margin-bottom: 10px;
+    flex-wrap: wrap;
+  }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 3px 8px;
+    font-size: 10px;
+    font-weight: 700;
+    border-radius: 9999px;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+  }
+  .badge-snap { background: var(--snap-bg); color: #166534; }
+  .badge-down { background: var(--green-bg); color: #166534; }
+  .badge-sale { background: #fee2e2; color: #991b1b; }
+  .badge-glp1 { background: #e0e7ff; color: #4338ca; }
+  .badge-halal { background: #dcfce7; color: #166534; }
+
+  .eg-stores {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .store-chip {
+    display: flex;
+    flex-direction: column;
+    padding: 7px 11px;
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    min-width: 78px;
+    position: relative;
+  }
+  .store-chip.cheapest {
+    background: var(--snap-bg);
+    border-color: #86efac;
+  }
+  .store-chip.cheapest::before {
+    content: "★";
+    position: absolute;
+    top: 3px;
+    right: 5px;
+    color: #16a34a;
+    font-size: 10px;
+  }
+  .store-chip.sale {
+    background: #fee2e2;
+    border-color: #fca5a5;
+  }
+  .store-name {
+    font-size: 10px;
+    color: var(--ink-3);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+  }
+  .store-price {
+    font-size: 14px;
+    color: var(--ink);
+    font-weight: 700;
+    margin-top: 1px;
+  }
+  .store-chip.overflow {
+    background: transparent;
+    border: 1px dashed var(--line);
+    color: var(--ink-3);
+    justify-content: center;
+    align-items: center;
+    font-size: 12px;
+    font-weight: 600;
+    min-width: 48px;
+  }
+
+  .eg-meta {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--line);
+    font-size: 11px;
+    color: var(--ink-3);
+  }
+  .eg-aisle { display: flex; align-items: center; gap: 5px; }
+  .eg-aisle svg { color: var(--ink-4); }
+  .eg-freshness { display: flex; align-items: center; gap: 8px; }
+  .eg-freshness-dot {
+    width: 6px; height: 6px;
+    border-radius: 50%;
+    background: #22c55e;
+  }
+  .prime-btn {
+    padding: 3px 9px;
+    background: transparent;
+    border: 1px solid var(--accent);
+    color: var(--accent);
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  /* ========== Honesty strip footer ========== */
+  .honesty-strip {
+    margin-top: 24px;
+    background: #f0f9ff;
+    border: 1px solid #bae6fd;
+    border-radius: 12px;
+    padding: 16px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 14px;
+    font-size: 13px;
+    color: #0c4a6e;
+  }
+  .honesty-icon {
+    width: 32px; height: 32px;
+    background: #e0f2fe;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    color: var(--accent);
+    font-weight: 700;
+    font-size: 16px;
+  }
+  .honesty-strip strong { font-weight: 700; }
+  .honesty-strip a {
+    color: var(--accent-2);
+    text-decoration: underline;
+    font-weight: 600;
+    margin-left: 4px;
+  }
+</style>
+</head>
+<body>
+
+<!-- ========== TOP BAR ========== -->
+<header class="topbar">
+  <div class="logo">
+    <span>hack</span><span class="logo-accent">the</span><span>cart</span>
+    <span class="logo-dot"></span>
+    <span class="logo-tag">HOUSTON · 12 STORES</span>
+  </div>
+
+  <div class="search-wrap">
+    <svg class="search-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="11" cy="11" r="8"/>
+      <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+    </svg>
+    <input class="search-input" value="eggs" placeholder="Search 12 Houston stores — or paste a recipe URL" />
+    <div class="search-actions">
+      <button class="search-btn" title="Voice search">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="9" y="2" width="6" height="12" rx="3"/>
+          <path d="M5 10a7 7 0 0 0 14 0"/>
+          <line x1="12" y1="17" x2="12" y2="22"/>
+        </svg>
+      </button>
+      <button class="search-btn" title="Scan barcode">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="6" width="18" height="12" rx="1"/>
+          <line x1="7" y1="9" x2="7" y2="15"/>
+          <line x1="10" y1="9" x2="10" y2="15"/>
+          <line x1="13" y1="9" x2="13" y2="15"/>
+          <line x1="17" y1="9" x2="17" y2="15"/>
+        </svg>
+      </button>
+      <button class="search-btn" title="Camera search">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+          <circle cx="12" cy="13" r="4"/>
+        </svg>
+      </button>
+    </div>
+  </div>
+
+  <div class="header-right">
+    <div class="locale-toggle">
+      <button class="active">EN</button>
+      <button>ES</button>
+    </div>
+    <a href="#" class="header-link">Basket</a>
+    <a href="#" class="header-link">Sign in</a>
+  </div>
+</header>
+
+<!-- ========== TRUST BANNER ========== -->
+<div class="trust-banner">
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+  </svg>
+  <strong>We never personalize prices.</strong>
+  Every user sees these exact results.
+  <a href="/honesty-audit.json">Verify the audit log →</a>
+</div>
+
+<!-- ========== LAYOUT ========== -->
+<main class="layout">
+
+  <!-- ====== SIDEBAR ====== -->
+  <aside class="sidebar">
+    <div class="filter-group">
+      <h3>Smart sort</h3>
+      <label class="filter-option checked"><input type="radio" name="sort" checked> Cheapest</label>
+      <label class="filter-option"><input type="radio" name="sort"> $/egg</label>
+      <label class="filter-option"><input type="radio" name="sort"> $/g protein</label>
+      <label class="filter-option"><input type="radio" name="sort"> Closest store</label>
+      <label class="filter-option"><input type="radio" name="sort"> On sale</label>
+      <label class="filter-option"><input type="radio" name="sort"> Private label first</label>
+    </div>
+
+    <div class="filter-group">
+      <h3>Health <span class="filter-highlight">New</span></h3>
+      <label class="filter-option"><input type="checkbox"> GLP-1 friendly <span class="filter-count">12</span></label>
+      <label class="filter-option"><input type="checkbox"> High protein ≥10g <span class="filter-count">8</span></label>
+      <label class="filter-option"><input type="checkbox"> High fiber ≥5g <span class="filter-count">0</span></label>
+      <label class="filter-option"><input type="checkbox"> Halal certified <span class="filter-count">4</span></label>
+      <label class="filter-option"><input type="checkbox"> Kosher certified <span class="filter-count">6</span></label>
+      <label class="filter-option"><input type="checkbox"> Organic <span class="filter-count">7</span></label>
+      <label class="filter-option"><input type="checkbox"> Vegan <span class="filter-count">0</span></label>
+      <label class="filter-option"><input type="checkbox"> No seed oils <span class="filter-count">—</span></label>
+    </div>
+
+    <div class="filter-group">
+      <h3>Exclude allergens</h3>
+      <label class="filter-option"><input type="checkbox"> Peanut</label>
+      <label class="filter-option"><input type="checkbox"> Tree nut</label>
+      <label class="filter-option"><input type="checkbox"> Milk</label>
+      <label class="filter-option"><input type="checkbox"> Egg</label>
+      <label class="filter-option"><input type="checkbox"> Wheat</label>
+      <label class="filter-option"><input type="checkbox"> Soy</label>
+      <label class="filter-option"><input type="checkbox"> Sesame</label>
+    </div>
+
+    <div class="filter-group">
+      <h3>Value</h3>
+      <label class="filter-option checked"><input type="checkbox" checked> SNAP EBT eligible</label>
+      <label class="filter-option"><input type="checkbox"> On sale only</label>
+      <label class="filter-option"><input type="checkbox"> Has coupon</label>
+      <label class="filter-option"><input type="checkbox"> Multi-buy deal</label>
+      <label class="filter-option"><input type="checkbox"> Private label only</label>
+    </div>
+
+    <div class="filter-group">
+      <h3>Stores (12)</h3>
+      <label class="filter-option"><input type="checkbox" checked> All Houston stores</label>
+      <label class="filter-option"><input type="checkbox"> H-E-B</label>
+      <label class="filter-option"><input type="checkbox"> Kroger</label>
+      <label class="filter-option"><input type="checkbox"> Aldi</label>
+      <label class="filter-option"><input type="checkbox"> Walmart</label>
+      <label class="filter-option"><input type="checkbox"> Fiesta Mart</label>
+      <label class="filter-option"><input type="checkbox"> H Mart</label>
+    </div>
+  </aside>
+
+  <!-- ====== RESULTS ====== -->
+  <section class="results-pane">
+    <div class="results-header">
+      <div class="results-count">
+        <strong>6</strong> equivalence groups
+        <span class="latency-pill">14ms</span>
+      </div>
+      <div class="sort-menu">
+        <span class="sort-label">Sort</span>
+        <select class="sort-select">
+          <option>Cheapest</option>
+          <option>$/egg</option>
+          <option>$/g protein</option>
+          <option>Closest</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="suggested-chips">
+      <div class="chip">eggs 12ct</div>
+      <div class="chip">organic eggs</div>
+      <div class="chip">cage-free</div>
+      <div class="chip">brown eggs</div>
+      <div class="chip">18-pack</div>
+      <div class="chip">egg recipes</div>
+      <div class="chip">brunch</div>
+    </div>
+
+    <!-- ====== CARD 1 ====== -->
+    <article class="eg-card">
+      <div class="eg-top">
+        <div class="eg-thumb" style="background: linear-gradient(135deg, #fef9c3, #fde68a);">🥚</div>
+        <div class="eg-title-block">
+          <div class="eg-category">Dairy · Eggs</div>
+          <div class="eg-name">Large White Eggs, 12ct, Grade A</div>
+          <div class="eg-brands"><strong>8 brands</strong> · Eggland's Best, Land O'Lakes, Kroger, H-E-B, Hill Country Fare, Great Value, +2</div>
+        </div>
+        <div class="eg-price-block">
+          <div class="eg-from-label">From</div>
+          <div class="eg-price">$2.49</div>
+          <div class="eg-store">Aldi <span class="eg-distance">· 1.2mi</span></div>
+        </div>
+      </div>
+
+      <div class="eg-econ">
+        <div class="eg-econ-item"><span class="eg-econ-value">$0.21</span><span class="eg-econ-label">/ egg</span></div>
+        <div class="eg-econ-item"><span class="eg-econ-value">$0.042</span><span class="eg-econ-label">/ g protein</span></div>
+        <div class="eg-econ-item"><span class="eg-econ-value">72 cal</span><span class="eg-econ-label">/ egg</span></div>
+      </div>
+
+      <div class="eg-badge-row">
+        <span class="badge badge-snap">SNAP</span>
+        <span class="badge badge-down">↓ 16.7% · 7d</span>
+        <span class="badge badge-glp1">GLP-1 friendly</span>
+      </div>
+
+      <div class="eg-stores">
+        <div class="store-chip cheapest"><span class="store-name">Aldi</span><span class="store-price">$2.49</span></div>
+        <div class="store-chip"><span class="store-name">HCF</span><span class="store-price">$2.69</span></div>
+        <div class="store-chip"><span class="store-name">H-E-B</span><span class="store-price">$2.99</span></div>
+        <div class="store-chip sale"><span class="store-name">Kroger</span><span class="store-price">$3.12</span></div>
+        <div class="store-chip"><span class="store-name">Walmart</span><span class="store-price">$3.22</span></div>
+        <div class="store-chip overflow">+3</div>
+      </div>
+
+      <div class="eg-meta">
+        <div class="eg-aisle">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>
+          </svg>
+          In Dairy · Back wall (H-E-B Market Street)
+        </div>
+        <div class="eg-freshness">
+          <span class="eg-freshness-dot"></span>
+          Updated 14 min ago
+        </div>
+      </div>
+    </article>
+
+    <!-- ====== CARD 2 ====== -->
+    <article class="eg-card">
+      <div class="eg-top">
+        <div class="eg-thumb" style="background: linear-gradient(135deg, #fed7aa, #fdba74);">🥚</div>
+        <div class="eg-title-block">
+          <div class="eg-category">Dairy · Eggs</div>
+          <div class="eg-name">Large Brown Eggs, 12ct, Grade A</div>
+          <div class="eg-brands"><strong>5 brands</strong> · Vital Farms, Organic Valley, Kroger Simple Truth, H-E-B, Pete and Gerry's</div>
+        </div>
+        <div class="eg-price-block">
+          <div class="eg-from-label">From</div>
+          <div class="eg-price">$3.49</div>
+          <div class="eg-store">Kroger <span class="eg-distance">· 2.8mi</span></div>
+        </div>
+      </div>
+
+      <div class="eg-econ">
+        <div class="eg-econ-item"><span class="eg-econ-value">$0.29</span><span class="eg-econ-label">/ egg</span></div>
+        <div class="eg-econ-item"><span class="eg-econ-value">$0.058</span><span class="eg-econ-label">/ g protein</span></div>
+        <div class="eg-econ-item"><span class="eg-econ-value">78 cal</span><span class="eg-econ-label">/ egg</span></div>
+      </div>
+
+      <div class="eg-badge-row">
+        <span class="badge badge-snap">SNAP</span>
+        <span class="badge badge-halal">Halal certified</span>
+      </div>
+
+      <div class="eg-stores">
+        <div class="store-chip cheapest"><span class="store-name">Kroger</span><span class="store-price">$3.49</span></div>
+        <div class="store-chip"><span class="store-name">Target</span><span class="store-price">$3.79</span></div>
+        <div class="store-chip"><span class="store-name">H-E-B</span><span class="store-price">$3.89</span></div>
+        <div class="store-chip"><span class="store-name">Sprouts</span><span class="store-price">$4.19</span></div>
+        <div class="store-chip"><span class="store-name">W. Foods</span><span class="store-price">$4.99</span></div>
+      </div>
+
+      <div class="eg-meta">
+        <div class="eg-aisle">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>
+          </svg>
+          In Dairy · Aisle 4 (Kroger Cypress)
+        </div>
+        <div class="eg-freshness">
+          <span class="eg-freshness-dot"></span>
+          Updated 22 min ago
+        </div>
+      </div>
+    </article>
+
+    <!-- ====== CARD 3 ====== -->
+    <article class="eg-card">
+      <div class="eg-top">
+        <div class="eg-thumb" style="background: linear-gradient(135deg, #bbf7d0, #86efac);">🥚</div>
+        <div class="eg-title-block">
+          <div class="eg-category">Dairy · Eggs</div>
+          <div class="eg-name">Cage-Free Large, 12ct</div>
+          <div class="eg-brands"><strong>6 brands</strong> · Vital Farms, Eggland's Best Cage-Free, Kirkland, H-E-B Natural, Simple Truth, Happy Egg</div>
+        </div>
+        <div class="eg-price-block">
+          <div class="eg-from-label">From</div>
+          <div class="eg-price">$3.99</div>
+          <div class="eg-store">H-E-B <span class="eg-distance">· 0.8mi</span></div>
+        </div>
+      </div>
+
+      <div class="eg-econ">
+        <div class="eg-econ-item"><span class="eg-econ-value">$0.33</span><span class="eg-econ-label">/ egg</span></div>
+        <div class="eg-econ-item"><span class="eg-econ-value">$0.066</span><span class="eg-econ-label">/ g protein</span></div>
+        <div class="eg-econ-item"><span class="eg-econ-value">72 cal</span><span class="eg-econ-label">/ egg</span></div>
+      </div>
+
+      <div class="eg-badge-row">
+        <span class="badge badge-snap">SNAP</span>
+        <span class="badge badge-sale">Sale ends Tue</span>
+        <span class="badge badge-glp1">GLP-1 friendly</span>
+      </div>
+
+      <div class="eg-stores">
+        <div class="store-chip cheapest sale"><span class="store-name">H-E-B</span><span class="store-price">$3.99</span></div>
+        <div class="store-chip"><span class="store-name">Costco</span><span class="store-price">$4.29</span></div>
+        <div class="store-chip"><span class="store-name">Target</span><span class="store-price">$4.49</span></div>
+        <div class="store-chip"><span class="store-name">Aldi</span><span class="store-price">$4.79</span></div>
+        <div class="store-chip overflow">+2</div>
+      </div>
+
+      <div class="eg-meta">
+        <div class="eg-aisle">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>
+          </svg>
+          In Dairy · End cap (H-E-B Central Market)
+        </div>
+        <div class="eg-freshness">
+          <span class="eg-freshness-dot"></span>
+          Updated 8 min ago
+        </div>
+      </div>
+    </article>
+
+    <!-- ====== CARD 4 ====== -->
+    <article class="eg-card">
+      <div class="eg-top">
+        <div class="eg-thumb" style="background: linear-gradient(135deg, #e9d5ff, #d8b4fe);">🥚</div>
+        <div class="eg-title-block">
+          <div class="eg-category">Dairy · Eggs</div>
+          <div class="eg-name">Organic Large Eggs, 12ct</div>
+          <div class="eg-brands"><strong>7 brands</strong> · Organic Valley, Vital Farms Pasture, Simple Truth Organic, Kirkland Organic, +3</div>
+        </div>
+        <div class="eg-price-block">
+          <div class="eg-from-label">From</div>
+          <div class="eg-price">$4.99</div>
+          <div class="eg-store">Aldi <span class="eg-distance">· 1.2mi</span></div>
+        </div>
+      </div>
+
+      <div class="eg-econ">
+        <div class="eg-econ-item"><span class="eg-econ-value">$0.42</span><span class="eg-econ-label">/ egg</span></div>
+        <div class="eg-econ-item"><span class="eg-econ-value">$0.083</span><span class="eg-econ-label">/ g protein</span></div>
+        <div class="eg-econ-item"><span class="eg-econ-value">72 cal</span><span class="eg-econ-label">/ egg</span></div>
+      </div>
+
+      <div class="eg-badge-row">
+        <span class="badge badge-snap">SNAP</span>
+        <span class="badge badge-glp1">GLP-1 friendly</span>
+      </div>
+
+      <div class="eg-stores">
+        <div class="store-chip cheapest"><span class="store-name">Aldi</span><span class="store-price">$4.99</span></div>
+        <div class="store-chip"><span class="store-name">Sprouts</span><span class="store-price">$5.49</span></div>
+        <div class="store-chip"><span class="store-name">H-E-B</span><span class="store-price">$5.79</span></div>
+        <div class="store-chip"><span class="store-name">W. Foods</span><span class="store-price">$6.29</span></div>
+        <div class="store-chip overflow">+3</div>
+      </div>
+
+      <div class="eg-meta">
+        <div class="eg-aisle">
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/>
+          </svg>
+          In Dairy · Organic section (Sprouts Westheimer)
+        </div>
+        <div class="eg-freshness">
+          <span class="eg-freshness-dot" style="background:#f59e0b;"></span>
+          Updated 4 days ago
+          <button class="prime-btn">Prime this</button>
+        </div>
+      </div>
+    </article>
+
+    <!-- ====== HONESTY STRIP ====== -->
+    <div class="honesty-strip">
+      <div class="honesty-icon">✓</div>
+      <div>
+        <strong>We never personalize prices.</strong>
+        Every user sees the exact same results. Every scrape is annotated with
+        <code style="background:#e0f2fe;padding:1px 5px;border-radius:4px;font-size:11px;">@legal</code>
+        at compile time.
+        <a href="/honesty-audit.json">Verify the public audit log →</a>
+      </div>
+    </div>
+  </section>
+</main>
+
+</body>
+</html>

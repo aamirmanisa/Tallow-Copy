@@ -9,7 +9,10 @@
  */
 
 const IMGPROXY_HOST =
-  (import.meta as any).env?.PUBLIC_IMGPROXY_HOST || 'https://img.hackthecart.app';
+  (import.meta as any).env?.PUBLIC_IMGPROXY_HOST || '';
+
+/** When true, bypass imgproxy and return raw URLs (dev mode without imgproxy). */
+const DEV_PASSTHROUGH = !IMGPROXY_HOST;
 
 function base64UrlEncode(input: string): string {
   // Browser-safe base64url
@@ -25,12 +28,10 @@ export function proxyImage(
   height: number = 400,
   format: 'webp' | 'avif' = 'avif'
 ): string {
+  // In dev mode without imgproxy, return the original URL directly.
+  if (DEV_PASSTHROUGH) return url;
+
   const encoded = base64UrlEncode(url);
-  // Note: Signing must happen server-side for security. In production, the
-  // backend `/api/v1/sign-image` endpoint returns a signed URL. For
-  // client-rendered URLs we currently fall back to the `/insecure/` prefix,
-  // which imgproxy honors only when IMGPROXY_KEY/SALT are unset (dev mode).
-  // TODO: switch to signed URL via backend for prod.
   const prefix = '/insecure';
   return `${IMGPROXY_HOST}${prefix}/resize:fit:${width}:${height}/format:${format}/${encoded}`;
 }

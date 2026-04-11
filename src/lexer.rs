@@ -83,6 +83,8 @@ pub enum TokenKind {
     Continue,
     Catch,
     Loop,
+    Dyn,
+    Defer,
 
     // ── Privacy qualifiers ──
     Private,
@@ -198,6 +200,8 @@ impl fmt::Display for TokenKind {
             TokenKind::Continue => write!(f, "continue"),
             TokenKind::Catch => write!(f, "catch"),
             TokenKind::Loop => write!(f, "loop"),
+            TokenKind::Dyn => write!(f, "dyn"),
+            TokenKind::Defer => write!(f, "defer"),
             TokenKind::Private => write!(f, "private"),
             TokenKind::Secret => write!(f, "secret"),
             TokenKind::IntLit(n) => write!(f, "{n}"),
@@ -905,6 +909,8 @@ impl<'src> Lexer<'src> {
             "continue" => TokenKind::Continue,
             "catch" => TokenKind::Catch,
             "loop" => TokenKind::Loop,
+            "dyn" => TokenKind::Dyn,
+            "defer" => TokenKind::Defer,
             "private" => TokenKind::Private,
             "secret" => TokenKind::Secret,
             "_" => TokenKind::Underscore,

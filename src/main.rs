@@ -1138,6 +1138,46 @@ enum BrowserAction {
         #[command(subcommand)]
         action: ScheduleAction,
     },
+    /// Manage browser configuration (15 TOML config files)
+    Config {
+        #[command(subcommand)]
+        action: BrowserConfigAction,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum BrowserConfigAction {
+    /// Create default config folder with all 15 TOML files
+    Init,
+    /// Display current configuration
+    Show {
+        /// Show only a specific config file (e.g., "plugins", "stealth", "tor")
+        #[arg(long)]
+        file: Option<String>,
+    },
+    /// Open a config file in $EDITOR
+    Edit {
+        /// Config file to edit (default: browser)
+        #[arg(default_value = "browser")]
+        file: String,
+    },
+    /// Reset config to defaults
+    Reset {
+        /// Reset only a specific config file (omit to reset all)
+        #[arg(long)]
+        file: Option<String>,
+    },
+    /// Set an individual config value
+    Set {
+        /// Dotted key path (e.g., "plugins.adblock", "tor.enabled", "stealth.profile")
+        key: String,
+        /// Value to set
+        value: String,
+    },
+    /// Show config directory path
+    Path,
+    /// List all available config files
+    List,
 }
 
 #[derive(Subcommand, Debug)]
@@ -4221,30 +4261,29 @@ fn real_main() -> anyhow::Result<()> {
                     use tallow::browser;
                     let rt = tokio::runtime::Runtime::new().unwrap();
 
-                    // Find Chrome
-                    let chrome_path = browser::download::find_installed_chrome()
-                        .unwrap_or_else(|| { eprintln!("Chrome not found. Run `tallow browser install` first."); std::process::exit(1); });
+                    // Load config from ~/.tallow/browser/config/
+                    let full_config = browser::config::BrowserFullConfig::load();
 
-                    // Determine proxy
-                    let proxy_url = if *tor {
-                        Some("socks5://127.0.0.1:9050".to_string())
-                    } else {
-                        proxy.clone()
-                    };
+                    // Build BrowserConfig: config file as base, CLI flags override
+                    let mut browser_config = full_config.browser.to_browser_config();
 
-                    // Launch with BrowserConfig
-                    let config = browser::process::BrowserConfig {
-                        chrome_path,
-                        headless: *headless,
-                        port: None,
-                        args: vec![],
-                        user_data_dir: None,
-                        timeout: std::time::Duration::from_secs(30),
-                        stealth: true,
-                        proxy: proxy_url.clone(),
-                        use_pipe: false,
-                    };
-                    let proc = browser::process::BrowserProcess::launch(&config)
+                    // CLI overrides
+                    if *headless { browser_config.headless = true; }
+                    if *tor {
+                        browser_config.proxy = Some("socks5://127.0.0.1:9050".to_string());
+                    } else if let Some(p) = proxy {
+                        browser_config.proxy = Some(p.clone());
+                    }
+
+                    // Validate Chrome path
+                    if !browser_config.chrome_path.exists() {
+                        browser_config.chrome_path = browser::download::find_installed_chrome()
+                            .unwrap_or_else(|| { eprintln!("Chrome not found. Run `tallow browser install` first."); std::process::exit(1); });
+                    }
+
+                    let proxy_url = browser_config.proxy.clone();
+
+                    let proc = browser::process::BrowserProcess::launch(&browser_config)
                         .unwrap_or_else(|e| { eprintln!("Failed to launch Chrome: {e}"); std::process::exit(1); });
 
                     let ws_url = proc.ws_url.clone();
@@ -4254,18 +4293,34 @@ fn real_main() -> anyhow::Result<()> {
                     let page = rt.block_on(client.create_page(None))
                         .unwrap_or_else(|e| { eprintln!("Page creation failed: {e}"); std::process::exit(1); });
 
-                    // Auto-inject plugins unless --no-plugins
+                    // Build plugin config: CLI > config file
                     if !no_plugins {
                         let plugin_config = match plugins.as_str() {
                             "max" | "maximum" => browser::plugins::BrowserPlugins::max_privacy(),
                             "none" | "off" => browser::plugins::BrowserPlugins::none(),
-                            _ => browser::plugins::BrowserPlugins::default(),
+                            "config" => full_config.plugins.to_browser_plugins(),
+                            _ => {
+                                // "balanced" or default: use config file if preset is "custom"
+                                if full_config.plugins.preset == "custom" {
+                                    full_config.plugins.to_browser_plugins()
+                                } else {
+                                    browser::plugins::BrowserPlugins::default()
+                                }
+                            }
                         };
+
+                        // Build stealth profile from config
+                        let stealth_profile = if *tor || full_config.tor.fingerprint.auto_adjust
+                            && proxy_url.as_deref().map_or(false, |p| p.contains("127.0.0.1:905"))
+                        {
+                            browser::tor_stealth::tor_browser_profile()
+                        } else {
+                            full_config.stealth.to_stealth_profile()
+                        };
+
                         // Inject plugins + stealth via page's public evaluate method
                         let inject_js = plugin_config.injection_script();
-                        let stealth_js = browser::stealth::canvas_evasion_script(
-                            &browser::stealth::StealthProfile::chrome_windows()
-                        );
+                        let stealth_js = browser::stealth::canvas_evasion_script(&stealth_profile);
                         let combined = format!("{}\n{}", inject_js, stealth_js);
                         let _ = rt.block_on(page.evaluate_expression(&combined));
                         eprintln!("  Plugins: {}", plugin_config.summary());
@@ -4515,6 +4570,133 @@ fn real_main() -> anyhow::Result<()> {
                                     std::process::exit(1);
                                 }
                             }
+                        }
+                    }
+                }
+                BrowserAction::Config { action } => {
+                    use tallow::browser::config::BrowserFullConfig;
+
+                    match action {
+                        BrowserConfigAction::Init => {
+                            match BrowserFullConfig::save_defaults() {
+                                Ok(()) => {
+                                    let dir = BrowserFullConfig::config_dir();
+                                    eprintln!("Browser config initialized at: {}", dir.display());
+                                    eprintln!("");
+                                    eprintln!("Created 15 config files:");
+                                    for name in BrowserFullConfig::file_names() {
+                                        eprintln!("  {name}.toml");
+                                    }
+                                    eprintln!("");
+                                    eprintln!("Edit with:  tallow browser config edit <file>");
+                                    eprintln!("Set value:  tallow browser config set plugins.adblock false");
+                                    eprintln!("Show all:   tallow browser config show");
+                                }
+                                Err(e) => {
+                                    eprintln!("Failed to initialize config: {e}");
+                                    std::process::exit(1);
+                                }
+                            }
+                        }
+                        BrowserConfigAction::Show { file } => {
+                            let config = BrowserFullConfig::load();
+                            let output = config.show(file.as_deref());
+                            print!("{output}");
+                        }
+                        BrowserConfigAction::Edit { file } => {
+                            let dir = BrowserFullConfig::config_dir();
+                            let path = dir.join(format!("{file}.toml"));
+
+                            if !path.exists() {
+                                // Create default file first
+                                if let Err(e) = BrowserFullConfig::save_default_file(file) {
+                                    eprintln!("Failed to create default config: {e}");
+                                    std::process::exit(1);
+                                }
+                            }
+
+                            let editor = std::env::var("EDITOR")
+                                .or_else(|_| std::env::var("VISUAL"))
+                                .unwrap_or_else(|_| {
+                                    #[cfg(target_os = "windows")]
+                                    { "notepad".to_string() }
+                                    #[cfg(not(target_os = "windows"))]
+                                    { "vi".to_string() }
+                                });
+
+                            eprintln!("Opening {} with {editor}...", path.display());
+                            let status = std::process::Command::new(&editor)
+                                .arg(&path)
+                                .status();
+
+                            match status {
+                                Ok(s) if s.success() => {}
+                                Ok(s) => eprintln!("Editor exited with: {}", s.code().unwrap_or(-1)),
+                                Err(e) => eprintln!("Failed to open editor '{editor}': {e}"),
+                            }
+                        }
+                        BrowserConfigAction::Reset { file } => {
+                            match file {
+                                Some(name) => {
+                                    match BrowserFullConfig::save_default_file(name) {
+                                        Ok(()) => eprintln!("Reset {name}.toml to defaults"),
+                                        Err(e) => {
+                                            eprintln!("Failed to reset: {e}");
+                                            std::process::exit(1);
+                                        }
+                                    }
+                                }
+                                None => {
+                                    match BrowserFullConfig::save_defaults() {
+                                        Ok(()) => eprintln!("All config files reset to defaults"),
+                                        Err(e) => {
+                                            eprintln!("Failed to reset: {e}");
+                                            std::process::exit(1);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        BrowserConfigAction::Set { key, value } => {
+                            match BrowserFullConfig::set_value(key, value) {
+                                Ok(()) => eprintln!("Set {key} = {value}"),
+                                Err(e) => {
+                                    eprintln!("Error: {e}");
+                                    std::process::exit(1);
+                                }
+                            }
+                        }
+                        BrowserConfigAction::Path => {
+                            let dir = BrowserFullConfig::config_dir();
+                            println!("{}", dir.display());
+                        }
+                        BrowserConfigAction::List => {
+                            eprintln!("Available config files (15):");
+                            eprintln!("");
+                            let descriptions = [
+                                ("browser",       "Chrome launch, transport, performance"),
+                                ("plugins",       "10 plugin toggles (adblock, tracker, https, etc.)"),
+                                ("stealth",       "Anti-detection profiles + 20 evasion vectors"),
+                                ("privacy",       "PII scanning, redaction, data retention"),
+                                ("network",       "Request interception, HAR recording, WebSocket"),
+                                ("recording",     "Video capture (codec, resolution, fps, format)"),
+                                ("search",        "Engine cascade, CSE keys, profile pool"),
+                                ("emulation",     "Device profiles, viewport, timezone, geolocation"),
+                                ("accessibility", "WCAG auditing, consent banner handling"),
+                                ("session",       "Cookie/storage persistence, encryption"),
+                                ("captcha",       "Solver backend, API keys, CAPTCHA types"),
+                                ("pool",          "Browser pool size, proxies, distributed mode"),
+                                ("tor",           "Circuit rotation, stream isolation, ports"),
+                                ("scheduler",     "Job scheduling defaults, missed policy"),
+                                ("retry",         "Backoff strategy, robots.txt, rate limiting"),
+                            ];
+                            for (name, desc) in &descriptions {
+                                eprintln!("  {name:<16} {desc}");
+                            }
+                            eprintln!("");
+                            eprintln!("Show:   tallow browser config show --file <name>");
+                            eprintln!("Edit:   tallow browser config edit <name>");
+                            eprintln!("Set:    tallow browser config set <file>.<key> <value>");
                         }
                     }
                 }
@@ -10132,6 +10314,9 @@ fn format_type_expr(ty: &tallow::ast::TypeExpr) -> String {
             let params_str: Vec<String> = params.iter().map(format_type_expr).collect();
             format!("fn({}) -> {}", params_str.join(", "), format_type_expr(return_type))
         }
+        TypeExprKind::Boxed(inner) => format!("Box<{}>", format_type_expr(inner)),
+        TypeExprKind::ImplTrait(name) => format!("impl {name}"),
+        TypeExprKind::DynTrait(name) => format!("dyn {name}"),
     }
 }
 

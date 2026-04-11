@@ -83,14 +83,34 @@
       error = null;
 
       try {
-        const qs = serializeFilterState(state);
-        const res = await fetch(`/api/v1/products/facet-search?${qs}`);
+        const params = new URLSearchParams();
+        if (state.q) params.set('q', state.q);
+        if (state.snap) params.set('snap_only', 'true');
+        if (state.sort === 'price_asc') params.set('sort', 'price_asc');
+        if (state.sort === 'price_desc') params.set('sort', 'price_desc');
+        const res = await fetch(`/api/v1/search?${params}`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
 
-        results = (data.hits ?? []).map((h: any) => h.document ?? h);
-        facets = data.facet_counts ?? {};
-        total = data.total ?? 0;
+        results = (data.groups ?? []).map((g: any) => ({
+          id: g.equivalence_group_id,
+          name: g.name,
+          brand: null,
+          image_url: g.image_url || null,
+          current_min_price_cents: g.price_range?.min_cents ?? null,
+          current_min_unit_price_cents: null,
+          unit_price_unit: null,
+          available_chains: [],
+          store_count: g.store_breakdown?.length ?? 0,
+          is_on_sale: false,
+          nutri_score: null,
+          vegan: null,
+          gluten_free: null,
+          organic: null,
+          snap_eligible: g.snap_eligible ?? null,
+        }));
+        facets = {};
+        total = data.total_estimated ?? 0;
       } catch (e) {
         error = e instanceof Error ? e.message : 'Search failed';
       } finally {

@@ -1,0 +1,197 @@
+- generic [active] [ref=e1]:
+  - banner [ref=e2]:
+    - generic [ref=e3]:
+      - generic [ref=e4]: hackthecart
+      - generic [ref=e5]:
+        - button "EN" [ref=e6] [cursor=pointer]
+        - button "ES" [ref=e7] [cursor=pointer]
+    - generic [ref=e8]:
+      - generic [ref=e9]:
+        - img
+        - textbox [ref=e10]: eggs
+      - button [ref=e11] [cursor=pointer]:
+        - img [ref=e12]
+      - button [ref=e15] [cursor=pointer]:
+        - img [ref=e16]
+  - generic [ref=e18]:
+    - strong [ref=e19]: We never personalize prices.
+    - link "Verify →" [ref=e20] [cursor=pointer]:
+      - /url: /honesty-audit.json
+  - generic [ref=e21]:
+    - generic [ref=e22] [cursor=pointer]: SNAP EBT
+    - generic [ref=e23] [cursor=pointer]: GLP-1
+    - generic [ref=e24] [cursor=pointer]: Protein ≥10g
+    - generic [ref=e25] [cursor=pointer]: Halal
+    - generic [ref=e26] [cursor=pointer]: Organic
+    - generic [ref=e27] [cursor=pointer]: Kosher
+    - generic [ref=e28] [cursor=pointer]: No dyes
+    - generic [ref=e29] [cursor=pointer]: All filters ▾
+  - generic [ref=e30]:
+    - generic [ref=e31]:
+      - strong [ref=e32]: "6"
+      - text: groups 14ms
+    - 'button "Sort: Cheapest ▾" [ref=e33] [cursor=pointer]'
+  - generic [ref=e34]:
+    - generic [ref=e35] [cursor=pointer]: 12ct
+    - generic [ref=e36] [cursor=pointer]: organic
+    - generic [ref=e37] [cursor=pointer]: cage-free
+    - generic [ref=e38] [cursor=pointer]: brown
+    - generic [ref=e39] [cursor=pointer]: 18-pack
+    - generic [ref=e40] [cursor=pointer]: recipes
+  - article [ref=e41]:
+    - generic [ref=e42]:
+      - generic [ref=e43]: 🥚
+      - generic [ref=e44]:
+        - generic [ref=e45]: Dairy · Eggs
+        - generic [ref=e46]: Large White Eggs, 12ct
+        - generic [ref=e47]:
+          - strong [ref=e48]: 8 brands
+          - text: · Eggland's, HCF, Great Value, +5
+      - generic [ref=e49]:
+        - generic [ref=e50]: From
+        - generic [ref=e51]: $2.49
+        - generic [ref=e52]: Aldi 1.2mi
+    - generic [ref=e53]:
+      - generic [ref=e54]: $0.21 /egg
+      - generic [ref=e55]: $0.042 /g protein
+      - generic [ref=e56]: 72cal /egg
+    - generic [ref=e57]:
+      - generic [ref=e58]: SNAP
+      - generic [ref=e59]: ↓ 16.7% 7d
+      - generic [ref=e60]: GLP-1
+    - generic [ref=e61]:
+      - generic [ref=e62]:
+        - generic [ref=e63]: Aldi
+        - generic [ref=e64]: $2.49
+      - generic [ref=e65]:
+        - generic [ref=e66]: HCF
+        - generic [ref=e67]: $2.69
+      - generic [ref=e68]:
+        - generic [ref=e69]: H-E-B
+        - generic [ref=e70]: $2.99
+      - generic [ref=e71]:
+        - generic [ref=e72]: Kroger
+        - generic [ref=e73]: $3.12
+      - generic [ref=e74]:
+        - generic [ref=e75]: Walmart
+        - generic [ref=e76]: $3.22
+      - generic [ref=e77]: "+3"
+    - generic [ref=e79]: Updated 14 min ago · Dairy, Back wall
+  - article [ref=e81]:
+    - generic [ref=e82]:
+      - generic [ref=e83]: 🥚
+      - generic [ref=e84]:
+        - generic [ref=e85]: Dairy · Eggs
+        - generic [ref=e86]: Large Brown Eggs, 12ct
+        - generic [ref=e87]:
+          - strong [ref=e88]: 5 brands
+          - text: · Vital Farms, Simple Truth, +3
+      - generic [ref=e89]:
+        - generic [ref=e90]: From
+        - generic [ref=e91]: $3.49
+        - generic [ref=e92]: Kroger 2.8mi
+    - generic [ref=e93]:
+      - generic [ref=e94]: $0.29 /egg
+      - generic [ref=e95]: $0.058 /g protein
+    - generic [ref=e96]:
+      - generic [ref=e97]: SNAP
+      - generic [ref=e98]: Halal
+    - generic [ref=e99]:
+      - generic [ref=e100]:
+        - generic [ref=e101]: Kroger
+        - generic [ref=e102]: $3.49
+      - generic [ref=e103]:
+        - generic [ref=e104]: Target
+        - generic [ref=e105]: $3.79
+      - generic [ref=e106]:
+        - generic [ref=e107]: H-E-B
+        - generic [ref=e108]: $3.89
+      - generic [ref=e109]:
+        - generic [ref=e110]: Sprouts
+        - generic [ref=e111]: $4.19
+      - generic [ref=e112]:
+        - generic [ref=e113]: W. Foods
+        - generic [ref=e114]: $4.99
+    - generic [ref=e116]: Updated 22 min ago
+  - article [ref=e118]:
+    - generic [ref=e119]:
+      - generic [ref=e120]: 🥚
+      - generic [ref=e121]:
+        - generic [ref=e122]: Dairy · Eggs
+        - generic [ref=e123]: Cage-Free Large, 12ct
+        - generic [ref=e124]:
+          - strong [ref=e125]: 6 brands
+          - text: · Happy Egg, Kirkland, +4
+      - generic [ref=e126]:
+        - generic [ref=e127]: From
+        - generic [ref=e128]: $3.99
+        - generic [ref=e129]: H-E-B 0.8mi
+    - generic [ref=e130]:
+      - generic [ref=e131]: $0.33 /egg
+      - generic [ref=e132]: $0.066 /g protein
+    - generic [ref=e133]:
+      - generic [ref=e134]: SNAP
+      - generic [ref=e135]: Sale ends Tue
+      - generic [ref=e136]: GLP-1
+    - generic [ref=e137]:
+      - generic [ref=e138]:
+        - generic [ref=e139]: H-E-B
+        - generic [ref=e140]: $3.99
+      - generic [ref=e141]:
+        - generic [ref=e142]: Costco
+        - generic [ref=e143]: $4.29
+      - generic [ref=e144]:
+        - generic [ref=e145]: Target
+        - generic [ref=e146]: $4.49
+      - generic [ref=e147]: "+3"
+    - generic [ref=e149]: Updated 8 min ago
+  - article [ref=e151]:
+    - generic [ref=e152]:
+      - generic [ref=e153]: 🥚
+      - generic [ref=e154]:
+        - generic [ref=e155]: Dairy · Eggs
+        - generic [ref=e156]: Organic Large, 12ct
+        - generic [ref=e157]:
+          - strong [ref=e158]: 7 brands
+          - text: · Organic Valley, Vital Farms, +5
+      - generic [ref=e159]:
+        - generic [ref=e160]: From
+        - generic [ref=e161]: $4.99
+        - generic [ref=e162]: Aldi 1.2mi
+    - generic [ref=e163]:
+      - generic [ref=e164]: $0.42 /egg
+      - generic [ref=e165]: $0.083 /g protein
+    - generic [ref=e166]:
+      - generic [ref=e167]: SNAP
+      - generic [ref=e168]: GLP-1
+    - generic [ref=e169]:
+      - generic [ref=e170]:
+        - generic [ref=e171]: Aldi
+        - generic [ref=e172]: $4.99
+      - generic [ref=e173]:
+        - generic [ref=e174]: Sprouts
+        - generic [ref=e175]: $5.49
+      - generic [ref=e176]:
+        - generic [ref=e177]: H-E-B
+        - generic [ref=e178]: $5.79
+      - generic [ref=e179]: "+4"
+    - generic [ref=e180]:
+      - generic [ref=e181]: 4 days ago
+      - button "Prime this" [ref=e183] [cursor=pointer]
+  - generic [ref=e184]:
+    - strong [ref=e185]: We never personalize prices.
+    - link "Verify →" [ref=e186] [cursor=pointer]:
+      - /url: /honesty-audit.json
+  - navigation [ref=e187]:
+    - generic [ref=e188]:
+      - img [ref=e189]
+      - text: Search
+    - generic [ref=e192]:
+      - img [ref=e193]
+      - text: Recipes
+    - generic [ref=e196]:
+      - img [ref=e197]
+      - text: Basket
+    - generic [ref=e201]:
+      - img [ref=e202]
+      - text: Account

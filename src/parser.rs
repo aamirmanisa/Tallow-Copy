@@ -827,6 +827,14 @@ impl Parser {
                 })
             }
             TokenKind::Loop => self.parse_loop_stmt(),
+            TokenKind::Defer => {
+                self.advance();
+                let body = self.parse_block()?;
+                Ok(Stmt {
+                    kind: StmtKind::Defer { body },
+                    span: Span::new(start.start, self.prev_span().end),
+                })
+            }
             _ => {
                 let expr = self.parse_expr()?;
                 // Consume optional semicolon
@@ -926,7 +934,20 @@ impl Parser {
     fn parse_for_stmt(&mut self) -> Result<Stmt, ParseError> {
         let start = self.span();
         self.expect(TokenKind::For)?;
-        let binding = self.expect_ident()?;
+        let binding = if self.check(TokenKind::LParen) {
+            self.advance();
+            let mut names: Vec<String> = Vec::new();
+            names.push(self.expect_ident()?);
+            while self.check(TokenKind::Comma) {
+                self.advance();
+                names.push(self.expect_ident()?);
+            }
+            self.expect(TokenKind::RParen)?;
+            // Encode tuple binding as "(a,b,c)" — interp will detect & split.
+            format!("({})", names.join(","))
+        } else {
+            self.expect_ident()?
+        };
         self.expect(TokenKind::In)?;
         let iter = self.parse_expr()?;
         let body = self.parse_block()?;
@@ -1243,6 +1264,18 @@ impl Parser {
                     span,
                 ))
             }
+            TokenKind::Star => {
+                self.advance();
+                let operand = self.parse_expr_bp(27)?;
+                let span = Span::new(start.start, operand.span.end);
+                Ok(Expr::new(
+                    ExprKind::Unary {
+                        op: UnOp::Deref,
+                        operand: Box::new(operand),
+                    },
+                    span,
+                ))
+            }
             _ => self.parse_primary(),
         }
     }
@@ -1443,7 +1476,18 @@ impl Parser {
                         continue;
                     }
 
-                    let field = self.expect_ident()?;
+                    let mut field = self.expect_ident()?;
+
+                    // Optional turbofish: `.parse::<T>(...)`
+                    if self.check(TokenKind::ColonColon)
+                        && self.peek_ahead(1).map(|t| &t.kind) == Some(&TokenKind::Lt)
+                    {
+                        self.advance(); // ::
+                        self.advance(); // <
+                        let tname = self.expect_ident()?;
+                        self.expect(TokenKind::Gt)?;
+                        field = format!("{}::<{}>", field, tname);
+                    }
 
                     if self.check(TokenKind::LParen) {
                         // Method call: expr.name(args)
@@ -2132,6 +2176,32 @@ impl Parser {
             ));
         }
 
+        // impl Trait — static dispatch trait constraint
+        if self.check(TokenKind::Impl) {
+            self.advance();
+            let trait_name = self.expect_ident()?;
+            let span = Span::new(start.start, self.prev_span().end);
+            let mut ty = TypeExpr::new(TypeExprKind::ImplTrait(trait_name), span);
+            if self.eat(TokenKind::Question) {
+                let span = Span::new(ty.span.start, self.prev_span().end);
+                ty = TypeExpr::new(TypeExprKind::Optional(Box::new(ty)), span);
+            }
+            return Ok(ty);
+        }
+
+        // dyn Trait — dynamic dispatch trait object
+        if self.check(TokenKind::Dyn) {
+            self.advance();
+            let trait_name = self.expect_ident()?;
+            let span = Span::new(start.start, self.prev_span().end);
+            let mut ty = TypeExpr::new(TypeExprKind::DynTrait(trait_name), span);
+            if self.eat(TokenKind::Question) {
+                let span = Span::new(ty.span.start, self.prev_span().end);
+                ty = TypeExpr::new(TypeExprKind::Optional(Box::new(ty)), span);
+            }
+            return Ok(ty);
+        }
+
         // Integer literal as type arg (for Fresh<T, 300000> duration in ms)
         if let TokenKind::IntLit(n) = self.peek_kind().clone() {
             self.advance();
@@ -2151,10 +2221,18 @@ impl Parser {
                 }
             }
             self.expect_gt()?;
-            TypeExpr::new(
-                TypeExprKind::Generic { name, args },
-                Span::new(start.start, self.prev_span().end),
-            )
+            // Box<T> gets its own AST node for recursive type support
+            if name == "Box" && args.len() == 1 {
+                TypeExpr::new(
+                    TypeExprKind::Boxed(Box::new(args.into_iter().next().unwrap())),
+                    Span::new(start.start, self.prev_span().end),
+                )
+            } else {
+                TypeExpr::new(
+                    TypeExprKind::Generic { name, args },
+                    Span::new(start.start, self.prev_span().end),
+                )
+            }
         } else {
             TypeExpr::new(
                 TypeExprKind::Named(name),
@@ -4694,5 +4772,41 @@ mod tests {
         let Item::Impl(ref imp) = program.items[1] else { panic!("expected impl") };
         assert_eq!(imp.trait_name, None);
         assert_eq!(imp.target, "Foo");
+    }
+
+    #[test]
+    fn trait_parse_default_method_body() {
+        let program = parse(r#"
+            trait Greet {
+                fn greet(self) -> String { "hello" }
+                fn name(self) -> String
+            }
+        "#);
+        let Item::Trait(ref t) = program.items[0] else { panic!("expected trait") };
+        assert_eq!(t.methods.len(), 2);
+        assert!(t.methods[0].has_default);
+        assert!(t.methods[0].body.is_some());
+        assert!(!t.methods[1].has_default);
+        assert!(t.methods[1].body.is_none());
+    }
+
+    #[test]
+    fn trait_parse_impl_trait_param_type() {
+        let program = parse(r#"
+            fn do_thing(s: impl Shape) -> i64 { 0 }
+        "#);
+        let Item::Fn(ref f) = program.items[0] else { panic!("expected fn") };
+        assert_eq!(f.params.len(), 1);
+        assert!(matches!(f.params[0].ty.kind, TypeExprKind::ImplTrait(ref n) if n == "Shape"));
+    }
+
+    #[test]
+    fn trait_parse_dyn_trait_param_type() {
+        let program = parse(r#"
+            fn do_thing(s: dyn Shape) -> i64 { 0 }
+        "#);
+        let Item::Fn(ref f) = program.items[0] else { panic!("expected fn") };
+        assert_eq!(f.params.len(), 1);
+        assert!(matches!(f.params[0].ty.kind, TypeExprKind::DynTrait(ref n) if n == "Shape"));
     }
 }

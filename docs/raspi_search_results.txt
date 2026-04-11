@@ -1,0 +1,27 @@
+============================================
+  HACKTHECART â Raspberry Pi Price Search
+  ZIP: 77406 | Radius: 50 miles
+  Condition: NEW only
+============================================
+
+>>> BEST BUY â local stores + online
+Ok(""Easter 24-Hour Flash SaleEnds today. Limited quantities. No rainchecks.Shop now\n\nSkip to content\nGo to Product Search\nYardbird\nBest Buy Outlet\nBest Buy Business\nMenu\nGift Ideas\nTop Deals\nDeal of the Day\nDiscover\nMy Best Buy Memberships\nCredit Cards\nGift Cards\nGift Ideas\nMore\nRecently Viewed\nOrder Status\nSaved Items\nMain Content\nSkip To Results\nraspberry pi in Computers & Tablets (24)\nSearch all categories\nSort by:\nBest Match\nCanaKit - Raspberry Pi 5 Essentials Kit - Turbine (4GB) - Clear\n\nRating 4.7 out of 5 stars with 3 reviews\n\n4.7\n(3 reviews)\n$189.95\n$189.95\n\nPick up tomorrow\n\nGet it by Tue, Apr 7 • FREE\n\nAdd to cart\nCompare\nCanaKit - Raspberry Pi 5 Starter Kit - Turbine (8GB) - Black\n\nRating 4.5 out of 5 stars with 17 reviews\n\n4.5\n(17 reviews)\n$269.95\n$269.95\n\nPick up tomorrow\n\nGet it by Tue, Apr 7 • FREE\n\nAdd to cart\nCompare\nCanaKit - Raspberry Pi 5 Starter MAX Kit (8GB) - Turbine White\n\nRating 4.8 out of 5 stars with 42 reviews\n\n4.8\n(42 reviews)\n$319.95\n$319.95\n\nPick up tomorrow\n\nGet it by Tue, Apr 7 • FREE\n\nAdd to cart\nCompare\nCanaKit - Raspberry Pi 4 2GB Starter Kit - Clear\n\nRating 4.8 out of 5 stars with 84 reviews\n\n4.8\n(84 reviews)\n$109.95\n$109.95\nUnavailable\nCompare\nSponsored\nSponsored\n1-18 of 24 items\n1\n2\nNext\nRelated searches\nmini pc\nmac mini\nmonitor\n3d printer\nlaptop\nGet it fast\nPickup · Ready today\nSelect Store\nShipping · Get it today\n55423\nCategory\nComputer Cards & Components\nSingle-Board Computers\nGPUs / Video Graphics Cards\nVideo Game Accessories\nGaming Controllers\nDesktop & All-in-One Computers\nAll Desktops\nWi-Fi & Networking\nRouters\nPrice\nto\nSet\nLess than $25\n$25 - $49.99\n$75 - $99.99\n$100 - $149.99\n$150 - $199.99\n$250 - $499.99\n$500 - $749.99\n$750 - $999.99\nShow all (9)\nBrand\nMINIX\nCanaKit\nASUS\nLenovo\n8BitDo\nBambu Lab\nFlashforge\nHQRP\nShow all (9)\nRAM\n16 gigabytes\n8 gigabytes\n4 gigabytes\n2 gigabytes\nFeatures\nBluetooth\nENERGY STAR Certified\nApp Compatible\nBeamforming\nCase Included\nData Encryption\nEthernet Switch\nGigabit Ethernet Speed\nShow all (24)\nCurrent Deals\nOn Sale\nColor\nBlack\nGray\nRed\nClear\nBlue\nSilver\nWhite\nOperating System\nWindows\nAndroid\nProcessor Brand\nIntel\nAllWinner\nDiscount\nAll Discounted Items\n20% Off or More\n30% Off or More\n40% Off or More\n50% Off or More\nInputs Outputs\nUSB Port(s)\nEthernet Ports Input(s)\nDisplayPort Output(s)\nHeadphone Jack\nThunderbolt Input(s)\nVideo Card\nIntel Arc\nIntel Iris Xe Graphics\nIntel UHD Graphics\nIntel UHD Graphics 630\nNVIDIA GeForce RTX 3050\nNVIDIA GeForce RTX 4070 Ti\nNVIDIA GeForce RTX 4070 Ti SUPER\nNVIDIA RTX A1000\nCustomer Rating\nTop-Rated\n5\n4 & Up\nGPU Brand\nIntel\nProcessor Model\nIntel Celeron\nIntel Core i3\nIntel Core i5\nIntel Core i7\nIntel Core Ultra 5 Series 1\nA523\nIntel Processor N100\nIntel Processor N150\nCondition\nNew\nBrand new\nOpen-Box\nProducts returned under Best Buy\nRefurbished\nProducts repaired and restored to a like-new state\nCompatible Platform\nNintendo Switch\nWindows\nAndroid\nMac\nSteam Deck\nGraphics Type\nIntegrated\nStorage Type\nSSD\nOptical Drive Type\nNone\nTotal Storage Capacity\n250 GB - 499 GB\n500 GB - 999 GB\n2 TB and up\nSponsored\nSponsored\nSponsored\nSponsored"")
+
+>>> MICRO CENTER â Houston
+Ok(""www.microcenter.com\nPerforming security verification\n\nThis website uses a security service to protect against malicious bots. This page is displayed while the website verifies you are not a bot.\n\nRay ID: 9e7ae920b8483e88\nPerformance and Security by Cloudflare\nPrivacy"")
+
+>>> AMAZON â NEW only
+Ok("""")
+
+>>> AMAZON LINKS
+Ok("""")
+
+>>> B&H PHOTO VIDEO
+Ok(""www.bhphotovideo.com\nPerforming security verification\n\nThis website uses a security service to protect against malicious bots. This page is displayed while the website verifies you are not a bot.\n\nRay ID: 9e7aeaf29821f3a4\nPerformance and Security by Cloudflare\nPrivacy"")
+
+>>> GOOGLE SHOPPING â local near 77406
+Ok(""\n\nAbout this page\n\nOur systems have detected unusual traffic from your computer network. This page checks to see if it's really you sending the requests, and not a robot. Why did this happen?\n\n\n\nIP address: 57.132.169.162\nTime: 2026-04-05T19:22:24Z\nURL: https://www.google.com/search?q=raspberry+pi+near+77406&tbs=mr:1,local_avail:1&udm=28&sei=b7bSaaKdLuC7mtkPqNS4iQI\n"")
+
+============================================
+  SCAN COMPLETE â 5 retailers checked
+============================================

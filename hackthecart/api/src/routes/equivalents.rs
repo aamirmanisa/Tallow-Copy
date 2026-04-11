@@ -8,12 +8,9 @@ use serde::Serialize;
 pub struct EquivalentsResponse {
     pub equivalence_group_id: String,
     pub name: String,
-    pub category_path: String,
+    pub category_path: Vec<String>,
     pub canonical_products: Vec<CanonicalEntry>,
     pub stores: Vec<StoreEntry>,
-    pub nutrition: serde_json::Value,
-    pub allergens: Vec<String>,
-    pub certifications: Vec<String>,
     pub price_history_30d: Vec<PricePoint>,
 }
 
@@ -43,43 +40,79 @@ pub struct PricePoint {
 }
 
 pub async fn equivalents(
-    State(state): State<AppState>,
+    State(state): State<std::sync::Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Result<Json<EquivalentsResponse>, ApiError> {
-    let row: Option<(String, String, serde_json::Value, Vec<String>, Vec<String>)> = sqlx::query_as(
-        "SELECT name, category_path, COALESCE(nutrition, '{}'::jsonb), COALESCE(allergens, ARRAY[]::text[]),
-         COALESCE(certifications, ARRAY[]::text[])
-         FROM equivalence_group WHERE equivalence_group_id = $1"
-    ).bind(&id).fetch_optional(&state.pg).await
-        .map_err(|e| ApiError::Internal(format!("db: {}", e)))?;
+    // 1. Fetch the equivalence group itself
+    let row: Option<(String, Vec<String>, Vec<String>)> = sqlx::query_as(
+        "SELECT name, category_path, canonical_ids
+         FROM equivalence_group WHERE id = $1"
+    ).bind(&id).fetch_optional(state.pool.as_ref().unwrap()).await
+        .map_err(|e| ApiError::Internal(anyhow::anyhow!("db: {}", e)))?;
 
-    let (name, category_path, nutrition, allergens, certifications) =
-        row.ok_or(ApiError::NotFound)?;
+    let (name, category_path, canonical_ids) =
+        row.ok_or(ApiError::NotFound(format!("equivalence group '{}' not found", id)))?;
 
-    let canonical: Vec<CanonicalEntry> = sqlx::query_as::<_, (String, String, String, Option<String>)>(
-        "SELECT canonical_product_id::text, brand, name, upc FROM canonical_product
-         WHERE equivalence_group_id = $1"
-    ).bind(&id).fetch_all(&state.pg).await.unwrap_or_default()
-        .into_iter().map(|(canonical_product_id, brand, name, upc)| CanonicalEntry { canonical_product_id, brand, name, upc }).collect();
+    // 2. Fetch canonical products whose id is in the group's canonical_ids array
+    let canonical: Vec<CanonicalEntry> = if canonical_ids.is_empty() {
+        vec![]
+    } else {
+        sqlx::query_as::<_, (String, Option<String>, String, Option<String>)>(
+            "SELECT id::text, brand, name, upc FROM canonical_products
+             WHERE id::text = ANY($1)"
+        ).bind(&canonical_ids).fetch_all(state.pool.as_ref().unwrap()).await.unwrap_or_default()
+            .into_iter().map(|(canonical_product_id, brand, name, upc)| CanonicalEntry {
+                canonical_product_id,
+                brand: brand.unwrap_or_default(),
+                name,
+                upc,
+            }).collect()
+    };
 
-    let stores: Vec<StoreEntry> = sqlx::query_as::<_, (String, String, i64, bool, i64)>(
-        "SELECT s.store_id::text, s.name, p.price_cents, p.on_sale, EXTRACT(EPOCH FROM p.observed_at)::bigint
-         FROM store_product sp
-         JOIN store s ON s.store_id = sp.store_id
-         JOIN LATERAL (
-           SELECT price_cents, on_sale, observed_at FROM price_observation
-           WHERE store_product_id = sp.store_product_id ORDER BY observed_at DESC LIMIT 1
-         ) p ON true
-         WHERE sp.equivalence_group_id = $1"
-    ).bind(&id).fetch_all(&state.pg).await.unwrap_or_default()
-        .into_iter().map(|(store_id, store_name, price_cents, on_sale, last_seen_unix)| StoreEntry { store_id, store_name, price_cents, on_sale, last_seen_unix }).collect();
+    // 3. Fetch latest prices from price_observation joined with stores
+    let stores: Vec<StoreEntry> = if canonical_ids.is_empty() {
+        vec![]
+    } else {
+        sqlx::query_as::<_, (String, Option<String>, i32, bool, i64)>(
+            "SELECT p.store_id, s.name, p.price_cents, p.on_sale,
+                    EXTRACT(EPOCH FROM p.observed_at)::bigint
+             FROM price_observation p
+             LEFT JOIN stores s ON s.id::text = p.store_id
+             WHERE p.canonical_id = ANY($1)
+               AND p.observed_at = (
+                   SELECT MAX(p2.observed_at) FROM price_observation p2
+                   WHERE p2.canonical_id = p.canonical_id
+                     AND p2.store_id = p.store_id
+               )
+             ORDER BY p.store_id"
+        ).bind(&canonical_ids).fetch_all(state.pool.as_ref().unwrap()).await.unwrap_or_default()
+            .into_iter().map(|(store_id, store_name, price_cents, on_sale, last_seen_unix)| StoreEntry {
+                store_id,
+                store_name: store_name.unwrap_or_default(),
+                price_cents: price_cents as i64,
+                on_sale,
+                last_seen_unix,
+            }).collect()
+    };
 
-    let history: Vec<PricePoint> = sqlx::query_as::<_, (chrono::NaiveDate, i64, i64, i64)>(
-        "SELECT day, min_cents, max_cents, avg_cents FROM price_history_daily
-         WHERE equivalence_group_id = $1 AND day >= CURRENT_DATE - INTERVAL '30 days'
-         ORDER BY day"
-    ).bind(&id).fetch_all(&state.pg).await.unwrap_or_default()
-        .into_iter().map(|(day, min_cents, max_cents, avg_cents)| PricePoint { day: day.to_string(), min_cents, max_cents, avg_cents }).collect();
+    // 4. Fetch 30-day price history from the materialized view
+    let history: Vec<PricePoint> = if canonical_ids.is_empty() {
+        vec![]
+    } else {
+        sqlx::query_as::<_, (chrono::NaiveDate, i32, i32, i32)>(
+            "SELECT day::date, min_price_cents, max_price_cents, avg_price_cents
+             FROM price_history_daily
+             WHERE canonical_id = ANY($1)
+               AND day >= CURRENT_DATE - INTERVAL '30 days'
+             ORDER BY day"
+        ).bind(&canonical_ids).fetch_all(state.pool.as_ref().unwrap()).await.unwrap_or_default()
+            .into_iter().map(|(day, min_cents, max_cents, avg_cents)| PricePoint {
+                day: day.to_string(),
+                min_cents: min_cents as i64,
+                max_cents: max_cents as i64,
+                avg_cents: avg_cents as i64,
+            }).collect()
+    };
 
     Ok(Json(EquivalentsResponse {
         equivalence_group_id: id,
@@ -87,9 +120,6 @@ pub async fn equivalents(
         category_path,
         canonical_products: canonical,
         stores,
-        nutrition,
-        allergens,
-        certifications,
         price_history_30d: history,
     }))
 }

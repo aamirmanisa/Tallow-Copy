@@ -1,0 +1,373 @@
+- generic [active] [ref=e1]:
+  - banner [ref=e2]:
+    - generic [ref=e3]:
+      - generic [ref=e4]: hack
+      - generic [ref=e5]: the
+      - generic [ref=e6]: cart
+      - generic [ref=e8]: HOUSTON · 12 STORES
+    - generic [ref=e9]:
+      - img
+      - textbox "Search 12 Houston stores — or paste a recipe URL" [ref=e10]: eggs
+      - generic [ref=e11]:
+        - button "Voice search" [ref=e12] [cursor=pointer]:
+          - img [ref=e13]
+        - button "Scan barcode" [ref=e16] [cursor=pointer]:
+          - img [ref=e17]
+        - button "Camera search" [ref=e19] [cursor=pointer]:
+          - img [ref=e20]
+    - generic [ref=e23]:
+      - generic [ref=e24]:
+        - button "EN" [ref=e25] [cursor=pointer]
+        - button "ES" [ref=e26] [cursor=pointer]
+      - link "Basket" [ref=e27] [cursor=pointer]:
+        - /url: "#"
+      - link "Sign in" [ref=e28] [cursor=pointer]:
+        - /url: "#"
+  - generic [ref=e29]:
+    - img [ref=e30]
+    - strong [ref=e32]: We never personalize prices.
+    - text: Every user sees these exact results.
+    - link "Verify the audit log →" [ref=e33] [cursor=pointer]:
+      - /url: /honesty-audit.json
+  - main [ref=e34]:
+    - complementary [ref=e35]:
+      - generic [ref=e36]:
+        - heading "Smart sort" [level=3] [ref=e37]
+        - generic [ref=e38] [cursor=pointer]:
+          - radio "Cheapest" [checked] [ref=e39]
+          - text: Cheapest
+        - generic [ref=e40] [cursor=pointer]:
+          - radio "$/egg" [ref=e41]
+          - text: $/egg
+        - generic [ref=e42] [cursor=pointer]:
+          - radio "$/g protein" [ref=e43]
+          - text: $/g protein
+        - generic [ref=e44] [cursor=pointer]:
+          - radio "Closest store" [ref=e45]
+          - text: Closest store
+        - generic [ref=e46] [cursor=pointer]:
+          - radio "On sale" [ref=e47]
+          - text: On sale
+        - generic [ref=e48] [cursor=pointer]:
+          - radio "Private label first" [ref=e49]
+          - text: Private label first
+      - generic [ref=e50]:
+        - heading "Health New" [level=3] [ref=e51]
+        - generic [ref=e52] [cursor=pointer]:
+          - checkbox "GLP-1 friendly 12" [ref=e53]
+          - text: GLP-1 friendly
+          - generic [ref=e54]: "12"
+        - generic [ref=e55] [cursor=pointer]:
+          - checkbox "High protein ≥10g 8" [ref=e56]
+          - text: High protein ≥10g
+          - generic [ref=e57]: "8"
+        - generic [ref=e58] [cursor=pointer]:
+          - checkbox "High fiber ≥5g 0" [ref=e59]
+          - text: High fiber ≥5g
+          - generic [ref=e60]: "0"
+        - generic [ref=e61] [cursor=pointer]:
+          - checkbox "Halal certified 4" [ref=e62]
+          - text: Halal certified
+          - generic [ref=e63]: "4"
+        - generic [ref=e64] [cursor=pointer]:
+          - checkbox "Kosher certified 6" [ref=e65]
+          - text: Kosher certified
+          - generic [ref=e66]: "6"
+        - generic [ref=e67] [cursor=pointer]:
+          - checkbox "Organic 7" [ref=e68]
+          - text: Organic
+          - generic [ref=e69]: "7"
+        - generic [ref=e70] [cursor=pointer]:
+          - checkbox "Vegan 0" [ref=e71]
+          - text: Vegan
+          - generic [ref=e72]: "0"
+        - generic [ref=e73] [cursor=pointer]:
+          - checkbox "No seed oils —" [ref=e74]
+          - text: No seed oils
+          - generic [ref=e75]: —
+      - generic [ref=e76]:
+        - heading "Exclude allergens" [level=3] [ref=e77]
+        - generic [ref=e78] [cursor=pointer]:
+          - checkbox "Peanut" [ref=e79]
+          - text: Peanut
+        - generic [ref=e80] [cursor=pointer]:
+          - checkbox "Tree nut" [ref=e81]
+          - text: Tree nut
+        - generic [ref=e82] [cursor=pointer]:
+          - checkbox "Milk" [ref=e83]
+          - text: Milk
+        - generic [ref=e84] [cursor=pointer]:
+          - checkbox "Egg" [ref=e85]
+          - text: Egg
+        - generic [ref=e86] [cursor=pointer]:
+          - checkbox "Wheat" [ref=e87]
+          - text: Wheat
+        - generic [ref=e88] [cursor=pointer]:
+          - checkbox "Soy" [ref=e89]
+          - text: Soy
+        - generic [ref=e90] [cursor=pointer]:
+          - checkbox "Sesame" [ref=e91]
+          - text: Sesame
+      - generic [ref=e92]:
+        - heading "Value" [level=3] [ref=e93]
+        - generic [ref=e94] [cursor=pointer]:
+          - checkbox "SNAP EBT eligible" [checked] [ref=e95]
+          - text: SNAP EBT eligible
+        - generic [ref=e96] [cursor=pointer]:
+          - checkbox "On sale only" [ref=e97]
+          - text: On sale only
+        - generic [ref=e98] [cursor=pointer]:
+          - checkbox "Has coupon" [ref=e99]
+          - text: Has coupon
+        - generic [ref=e100] [cursor=pointer]:
+          - checkbox "Multi-buy deal" [ref=e101]
+          - text: Multi-buy deal
+        - generic [ref=e102] [cursor=pointer]:
+          - checkbox "Private label only" [ref=e103]
+          - text: Private label only
+      - generic [ref=e104]:
+        - heading "Stores (12)" [level=3] [ref=e105]
+        - generic [ref=e106] [cursor=pointer]:
+          - checkbox "All Houston stores" [checked] [ref=e107]
+          - text: All Houston stores
+        - generic [ref=e108] [cursor=pointer]:
+          - checkbox "H-E-B" [ref=e109]
+          - text: H-E-B
+        - generic [ref=e110] [cursor=pointer]:
+          - checkbox "Kroger" [ref=e111]
+          - text: Kroger
+        - generic [ref=e112] [cursor=pointer]:
+          - checkbox "Aldi" [ref=e113]
+          - text: Aldi
+        - generic [ref=e114] [cursor=pointer]:
+          - checkbox "Walmart" [ref=e115]
+          - text: Walmart
+        - generic [ref=e116] [cursor=pointer]:
+          - checkbox "Fiesta Mart" [ref=e117]
+          - text: Fiesta Mart
+        - generic [ref=e118] [cursor=pointer]:
+          - checkbox "H Mart" [ref=e119]
+          - text: H Mart
+    - generic [ref=e120]:
+      - generic [ref=e121]:
+        - generic [ref=e122]:
+          - strong [ref=e123]: "6"
+          - text: equivalence groups
+          - generic [ref=e124]: 14ms
+        - generic [ref=e125]:
+          - generic [ref=e126]: Sort
+          - combobox [ref=e127] [cursor=pointer]:
+            - option "Cheapest" [selected]
+            - option "$/egg"
+            - option "$/g protein"
+            - option "Closest"
+      - generic [ref=e128]:
+        - generic [ref=e129] [cursor=pointer]: eggs 12ct
+        - generic [ref=e130] [cursor=pointer]: organic eggs
+        - generic [ref=e131] [cursor=pointer]: cage-free
+        - generic [ref=e132] [cursor=pointer]: brown eggs
+        - generic [ref=e133] [cursor=pointer]: 18-pack
+        - generic [ref=e134] [cursor=pointer]: egg recipes
+        - generic [ref=e135] [cursor=pointer]: brunch
+      - article [ref=e136]:
+        - generic [ref=e137]:
+          - generic [ref=e138]: 🥚
+          - generic [ref=e139]:
+            - generic [ref=e140]: Dairy · Eggs
+            - generic [ref=e141]: Large White Eggs, 12ct, Grade A
+            - generic [ref=e142]:
+              - strong [ref=e143]: 8 brands
+              - text: · Eggland's Best, Land O'Lakes, Kroger, H-E-B, Hill Country Fare, Great Value, +2
+          - generic [ref=e144]:
+            - generic [ref=e145]: From
+            - generic [ref=e146]: $2.49
+            - generic [ref=e147]: Aldi · 1.2mi
+        - generic [ref=e148]:
+          - generic [ref=e149]:
+            - generic [ref=e150]: $0.21
+            - generic [ref=e151]: / egg
+          - generic [ref=e152]:
+            - generic [ref=e153]: $0.042
+            - generic [ref=e154]: / g protein
+          - generic [ref=e155]:
+            - generic [ref=e156]: 72 cal
+            - generic [ref=e157]: / egg
+        - generic [ref=e158]:
+          - generic [ref=e159]: SNAP
+          - generic [ref=e160]: ↓ 16.7% · 7d
+          - generic [ref=e161]: GLP-1 friendly
+        - generic [ref=e162]:
+          - generic [ref=e163]:
+            - text: ★
+            - generic [ref=e164]: Aldi
+            - generic [ref=e165]: $2.49
+          - generic [ref=e166]:
+            - generic [ref=e167]: HCF
+            - generic [ref=e168]: $2.69
+          - generic [ref=e169]:
+            - generic [ref=e170]: H-E-B
+            - generic [ref=e171]: $2.99
+          - generic [ref=e172]:
+            - generic [ref=e173]: Kroger
+            - generic [ref=e174]: $3.12
+          - generic [ref=e175]:
+            - generic [ref=e176]: Walmart
+            - generic [ref=e177]: $3.22
+          - generic [ref=e178]: "+3"
+        - generic [ref=e179]:
+          - generic [ref=e180]:
+            - img [ref=e181]
+            - text: In Dairy · Back wall (H-E-B Market Street)
+          - generic [ref=e184]: Updated 14 min ago
+      - article [ref=e186]:
+        - generic [ref=e187]:
+          - generic [ref=e188]: 🥚
+          - generic [ref=e189]:
+            - generic [ref=e190]: Dairy · Eggs
+            - generic [ref=e191]: Large Brown Eggs, 12ct, Grade A
+            - generic [ref=e192]:
+              - strong [ref=e193]: 5 brands
+              - text: · Vital Farms, Organic Valley, Kroger Simple Truth, H-E-B, Pete and Gerry's
+          - generic [ref=e194]:
+            - generic [ref=e195]: From
+            - generic [ref=e196]: $3.49
+            - generic [ref=e197]: Kroger · 2.8mi
+        - generic [ref=e198]:
+          - generic [ref=e199]:
+            - generic [ref=e200]: $0.29
+            - generic [ref=e201]: / egg
+          - generic [ref=e202]:
+            - generic [ref=e203]: $0.058
+            - generic [ref=e204]: / g protein
+          - generic [ref=e205]:
+            - generic [ref=e206]: 78 cal
+            - generic [ref=e207]: / egg
+        - generic [ref=e208]:
+          - generic [ref=e209]: SNAP
+          - generic [ref=e210]: Halal certified
+        - generic [ref=e211]:
+          - generic [ref=e212]:
+            - text: ★
+            - generic [ref=e213]: Kroger
+            - generic [ref=e214]: $3.49
+          - generic [ref=e215]:
+            - generic [ref=e216]: Target
+            - generic [ref=e217]: $3.79
+          - generic [ref=e218]:
+            - generic [ref=e219]: H-E-B
+            - generic [ref=e220]: $3.89
+          - generic [ref=e221]:
+            - generic [ref=e222]: Sprouts
+            - generic [ref=e223]: $4.19
+          - generic [ref=e224]:
+            - generic [ref=e225]: W. Foods
+            - generic [ref=e226]: $4.99
+        - generic [ref=e227]:
+          - generic [ref=e228]:
+            - img [ref=e229]
+            - text: In Dairy · Aisle 4 (Kroger Cypress)
+          - generic [ref=e232]: Updated 22 min ago
+      - article [ref=e234]:
+        - generic [ref=e235]:
+          - generic [ref=e236]: 🥚
+          - generic [ref=e237]:
+            - generic [ref=e238]: Dairy · Eggs
+            - generic [ref=e239]: Cage-Free Large, 12ct
+            - generic [ref=e240]:
+              - strong [ref=e241]: 6 brands
+              - text: · Vital Farms, Eggland's Best Cage-Free, Kirkland, H-E-B Natural, Simple Truth, Happy Egg
+          - generic [ref=e242]:
+            - generic [ref=e243]: From
+            - generic [ref=e244]: $3.99
+            - generic [ref=e245]: H-E-B · 0.8mi
+        - generic [ref=e246]:
+          - generic [ref=e247]:
+            - generic [ref=e248]: $0.33
+            - generic [ref=e249]: / egg
+          - generic [ref=e250]:
+            - generic [ref=e251]: $0.066
+            - generic [ref=e252]: / g protein
+          - generic [ref=e253]:
+            - generic [ref=e254]: 72 cal
+            - generic [ref=e255]: / egg
+        - generic [ref=e256]:
+          - generic [ref=e257]: SNAP
+          - generic [ref=e258]: Sale ends Tue
+          - generic [ref=e259]: GLP-1 friendly
+        - generic [ref=e260]:
+          - generic [ref=e261]:
+            - text: ★
+            - generic [ref=e262]: H-E-B
+            - generic [ref=e263]: $3.99
+          - generic [ref=e264]:
+            - generic [ref=e265]: Costco
+            - generic [ref=e266]: $4.29
+          - generic [ref=e267]:
+            - generic [ref=e268]: Target
+            - generic [ref=e269]: $4.49
+          - generic [ref=e270]:
+            - generic [ref=e271]: Aldi
+            - generic [ref=e272]: $4.79
+          - generic [ref=e273]: "+2"
+        - generic [ref=e274]:
+          - generic [ref=e275]:
+            - img [ref=e276]
+            - text: In Dairy · End cap (H-E-B Central Market)
+          - generic [ref=e279]: Updated 8 min ago
+      - article [ref=e281]:
+        - generic [ref=e282]:
+          - generic [ref=e283]: 🥚
+          - generic [ref=e284]:
+            - generic [ref=e285]: Dairy · Eggs
+            - generic [ref=e286]: Organic Large Eggs, 12ct
+            - generic [ref=e287]:
+              - strong [ref=e288]: 7 brands
+              - text: · Organic Valley, Vital Farms Pasture, Simple Truth Organic, Kirkland Organic, +3
+          - generic [ref=e289]:
+            - generic [ref=e290]: From
+            - generic [ref=e291]: $4.99
+            - generic [ref=e292]: Aldi · 1.2mi
+        - generic [ref=e293]:
+          - generic [ref=e294]:
+            - generic [ref=e295]: $0.42
+            - generic [ref=e296]: / egg
+          - generic [ref=e297]:
+            - generic [ref=e298]: $0.083
+            - generic [ref=e299]: / g protein
+          - generic [ref=e300]:
+            - generic [ref=e301]: 72 cal
+            - generic [ref=e302]: / egg
+        - generic [ref=e303]:
+          - generic [ref=e304]: SNAP
+          - generic [ref=e305]: GLP-1 friendly
+        - generic [ref=e306]:
+          - generic [ref=e307]:
+            - text: ★
+            - generic [ref=e308]: Aldi
+            - generic [ref=e309]: $4.99
+          - generic [ref=e310]:
+            - generic [ref=e311]: Sprouts
+            - generic [ref=e312]: $5.49
+          - generic [ref=e313]:
+            - generic [ref=e314]: H-E-B
+            - generic [ref=e315]: $5.79
+          - generic [ref=e316]:
+            - generic [ref=e317]: W. Foods
+            - generic [ref=e318]: $6.29
+          - generic [ref=e319]: "+3"
+        - generic [ref=e320]:
+          - generic [ref=e321]:
+            - img [ref=e322]
+            - text: In Dairy · Organic section (Sprouts Westheimer)
+          - generic [ref=e325]:
+            - text: Updated 4 days ago
+            - button "Prime this" [ref=e327] [cursor=pointer]
+      - generic [ref=e328]:
+        - generic [ref=e329]: ✓
+        - generic [ref=e330]:
+          - strong [ref=e331]: We never personalize prices.
+          - text: Every user sees the exact same results. Every scrape is annotated with
+          - code [ref=e332]: "@legal"
+          - text: at compile time.
+          - link "Verify the public audit log →" [ref=e333] [cursor=pointer]:
+            - /url: /honesty-audit.json

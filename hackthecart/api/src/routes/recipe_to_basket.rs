@@ -58,6 +58,9 @@ pub struct ResolvedIngredient {
     pub canonical_name: Option<String>,
     pub qty: f64,
     pub unit: String,
+    /// Per-ingredient price in cents (backfilled from basket optimization).
+    /// `None` if the ingredient wasn't matched to any product.
+    pub price_cents: Option<i64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -66,6 +69,8 @@ pub struct Basket {
     pub store_name: String,
     pub total_cents: i64,
     pub line_items: Vec<LineItem>,
+    /// How many of the requested ingredients were matched at this store.
+    pub items_available: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -325,9 +330,31 @@ fn parse_recipe_json(json: &serde_json::Value) -> Option<ParsedRecipe> {
     })
 }
 
+/// Strip cost annotations like "($0.20)" or "($5.47)" from ingredient text.
+fn strip_cost_annotations(s: &str) -> String {
+    let mut result = String::with_capacity(s.len());
+    let mut i = 0;
+    let bytes = s.as_bytes();
+    while i < bytes.len() {
+        if bytes[i] == b'(' && i + 1 < bytes.len() && bytes[i + 1] == b'$' {
+            // Skip until closing paren
+            if let Some(close) = s[i..].find(')') {
+                i += close + 1;
+                continue;
+            }
+        }
+        result.push(bytes[i] as char);
+        i += 1;
+    }
+    // Collapse multiple spaces
+    let trimmed = result.split_whitespace().collect::<Vec<_>>().join(" ");
+    trimmed
+}
+
 /// Parse a single ingredient line like "2 cups all-purpose flour, sifted"
 fn parse_single_ingredient(raw: &str) -> ParsedIngredient {
-    let text = raw.trim().to_string();
+    // Strip inline cost annotations like "($0.20)" that some recipe sites embed.
+    let text = strip_cost_annotations(raw.trim());
     let (main, _prep) = match text.find(',') {
         Some(i) => (text[..i].trim().to_string(), Some(text[i + 1..].trim().to_string())),
         None => (text.clone(), None),
@@ -385,7 +412,7 @@ fn parse_single_ingredient(raw: &str) -> ParsedIngredient {
     };
 
     // Rest is the ingredient name
-    let item = tokens[idx..].join(" ");
+    let _item = tokens[idx..].join(" ");
 
     ParsedIngredient {
         text,
@@ -552,11 +579,14 @@ pub async fn recipe_to_basket(
     }
 
     // Parse the recipe from URL or raw text
-    let parsed = if let Some(url) = &req.url {
-        if !url.starts_with("http://") && !url.starts_with("https://") {
-            return Err(ApiError::BadRequest("url must be http(s)".into()));
-        }
-        fetch_and_parse_recipe(url)
+    let parsed = if let Some(raw_url) = &req.url {
+        // Auto-prepend https:// if the user pasted a bare domain
+        let url = if !raw_url.starts_with("http://") && !raw_url.starts_with("https://") {
+            format!("https://{}", raw_url)
+        } else {
+            raw_url.clone()
+        };
+        fetch_and_parse_recipe(&url)
             .await
             .map_err(|e| ApiError::Internal(anyhow::anyhow!("recipe parse: {}", e)))?
     } else {
@@ -574,7 +604,7 @@ pub async fn recipe_to_basket(
     for ing in &parsed.ingredients {
         // Extract the item name (strip quantity/unit from raw text)
         // Re-parse to get just the ingredient name without qty/unit
-        let temp = parse_single_ingredient(&ing.text);
+        let _temp = parse_single_ingredient(&ing.text);
         let search_term = {
             // The item portion is everything after qty+unit in the parsed text
             let raw = ing.text.trim();
@@ -604,7 +634,7 @@ pub async fn recipe_to_basket(
             sqlx::query_as(
                 "SELECT s.canonical_id, COALESCE(cp.name, s.surface_form) AS display_name \
                  FROM synonym s \
-                 LEFT JOIN canonical_product cp ON cp.id = s.canonical_id \
+                 LEFT JOIN canonical_products cp ON cp.id::text = s.canonical_id \
                  WHERE lower(s.surface_form) = lower($1) \
                  LIMIT 1",
             )
@@ -623,7 +653,7 @@ pub async fn recipe_to_basket(
                 sqlx::query_as(
                     "SELECT s.canonical_id, COALESCE(cp.name, s.surface_form) AS display_name \
                      FROM synonym s \
-                     LEFT JOIN canonical_product cp ON cp.id = s.canonical_id \
+                     LEFT JOIN canonical_products cp ON cp.id::text = s.canonical_id \
                      WHERE similarity(lower(s.surface_form), lower($1)) > 0.3 \
                      ORDER BY similarity(lower(s.surface_form), lower($1)) DESC \
                      LIMIT 1",
@@ -646,6 +676,7 @@ pub async fn recipe_to_basket(
             canonical_name: row.as_ref().map(|r| r.1.clone()),
             qty: ing.qty * multiplier,
             unit: ing.unit.clone(),
+            price_cents: None, // backfilled after basket optimization
         });
     }
 
@@ -679,28 +710,93 @@ pub async fn recipe_to_basket(
             .await
             .map_err(ApiError::Internal)?;
         cheapest_total_cents = optimized.total_cents;
+
+        let line_items: Vec<LineItem> = optimized
+            .items
+            .iter()
+            .map(|it| LineItem {
+                equivalence_group_id: it.product_id.clone(),
+                name: it.name.clone(),
+                price_cents: it.price_cents,
+                qty: it.quantity,
+            })
+            .collect();
+
+        let items_available = line_items.len();
+
+        // Backfill per-ingredient prices from the basket line items.
+        // Match by equivalence_group_id, canonical name, or raw text.
+        for ri in &mut resolved {
+            if let Some(ref eq_id) = ri.equivalence_group_id {
+                if let Some(li) = optimized.items.iter().find(|it| &it.product_id == eq_id) {
+                    ri.price_cents = Some(li.price_cents);
+                    continue;
+                }
+            }
+            // The name we sent to the optimizer is canonical_name || raw_text
+            let sent_name = ri.canonical_name.as_deref().unwrap_or(&ri.raw_text).to_lowercase();
+            if let Some(li) = optimized.items.iter().find(|it| it.name.to_lowercase() == sent_name) {
+                ri.price_cents = Some(li.price_cents);
+            }
+        }
+
+        // Resolve store display name from the stores table or fallback to ID
+        let store_name = if let Some(pool) = state.pool.as_ref() {
+            let row: Option<(String,)> = sqlx::query_as(
+                "SELECT name FROM stores WHERE id = $1 LIMIT 1",
+            )
+            .bind(&optimized.store_id)
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten();
+            row.map(|r| r.0).unwrap_or_else(|| prettify_store_id(&optimized.store_id))
+        } else {
+            prettify_store_id(&optimized.store_id)
+        };
+
         out_baskets = vec![Basket {
             store_id: optimized.store_id.clone(),
-            store_name: optimized.store_id,
+            store_name,
             total_cents: optimized.total_cents,
-            line_items: optimized
-                .items
-                .into_iter()
-                .map(|it| LineItem {
-                    equivalence_group_id: it.product_id,
-                    name: it.name,
-                    price_cents: it.price_cents,
-                    qty: it.quantity,
-                })
-                .collect(),
+            line_items,
+            items_available,
         }];
     }
 
+    let recipe_url = if let Some(raw) = &req.url {
+        if !raw.starts_with("http://") && !raw.starts_with("https://") {
+            format!("https://{}", raw)
+        } else {
+            raw.clone()
+        }
+    } else {
+        String::new()
+    };
+
     Ok(Json(R2bResponse {
-        recipe_url: req.url.unwrap_or_default(),
+        recipe_url,
         recipe_title: parsed.title,
         ingredients: resolved,
         baskets: out_baskets,
         cheapest_total_cents,
     }))
+}
+
+/// Turn a store_id like "kroger-houston-77406" into "Kroger Houston 77406".
+fn prettify_store_id(id: &str) -> String {
+    id.split(|c: char| c == '-' || c == '_')
+        .map(|word| {
+            let mut chars = word.chars();
+            match chars.next() {
+                Some(first) => {
+                    let mut s = first.to_uppercase().to_string();
+                    s.extend(chars);
+                    s
+                }
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }

@@ -1,0 +1,2537 @@
+- generic [ref=e1]:
+  - generic [ref=e2]:
+    - link "Skip To Content" [ref=e3] [cursor=pointer]:
+      - /url: "#r_body"
+    - banner [ref=e4]:
+      - generic [ref=e6]:
+        - link "H-E-B Home page" [ref=e7] [cursor=pointer]:
+          - /url: /
+          - img [ref=e8]
+        - generic [ref=e17]:
+          - generic [ref=e18]: Search H E B.com
+          - combobox "Search H E B.com" [ref=e19]: eggs
+          - button "Reset" [ref=e20] [cursor=pointer]:
+            - img [ref=e23]
+          - button "Submit search" [ref=e25] [cursor=pointer]:
+            - img [ref=e28]
+        - button "In-store at" [ref=e31] [cursor=pointer]:
+          - generic [ref=e32]:
+            - img [ref=e33]
+            - generic [ref=e42]: In-store at
+        - button "Shopping at Sienna Market H‑E‑B. Click to change store." [ref=e44] [cursor=pointer]:
+          - generic [ref=e45]:
+            - img [ref=e46]
+            - generic [ref=e51]: Sienna Market H‑E‑B
+        - link "Go to Cart page." [ref=e52] [cursor=pointer]:
+          - /url: /cart
+          - img [ref=e55]
+      - generic [ref=e58]:
+        - navigation "Main navigation" [ref=e59]:
+          - list [ref=e60]:
+            - listitem [ref=e61]:
+              - button "Shop menu" [ref=e63] [cursor=pointer]:
+                - generic [ref=e64]:
+                  - generic [ref=e66]: Shop
+                  - img [ref=e67]
+            - listitem [ref=e69]:
+              - button "Recipes & meals menu" [ref=e71] [cursor=pointer]:
+                - generic [ref=e72]:
+                  - generic [ref=e74]: Recipes & meals
+                  - img [ref=e75]
+            - listitem [ref=e77]:
+              - button "Savings menu" [ref=e79] [cursor=pointer]:
+                - generic [ref=e80]:
+                  - generic [ref=e82]: Savings
+                  - img [ref=e83]
+            - listitem [ref=e85]:
+              - button "Pharmacy menu" [ref=e87] [cursor=pointer]:
+                - generic [ref=e88]:
+                  - generic [ref=e90]: Pharmacy
+                  - img [ref=e91]
+            - listitem [ref=e93]:
+              - button "Wellness menu" [ref=e95] [cursor=pointer]:
+                - generic [ref=e96]:
+                  - generic [ref=e98]: Wellness
+                  - img [ref=e99]
+        - list [ref=e102]:
+          - listitem [ref=e103]:
+            - link "Sign up" [ref=e104] [cursor=pointer]:
+              - /url: /my-account/user-register
+              - img [ref=e105]
+              - text: Sign up
+            - generic [ref=e107]: or
+            - link "log in" [ref=e108] [cursor=pointer]:
+              - /url: /my-account/login
+          - listitem [ref=e109]:
+            - link "Shopping lists menu" [ref=e111] [cursor=pointer]:
+              - /url: /shopping-list
+              - generic [ref=e112]: Shopping lists
+          - listitem [ref=e113]:
+            - link "Help & FAQs menu" [ref=e115] [cursor=pointer]:
+              - /url: /help
+              - generic [ref=e116]: Help & FAQs
+    - main [ref=e117]:
+      - generic [ref=e118]:
+        - heading "“eggs”" [level=1] [ref=e119]:
+          - generic [ref=e120]: “eggs”
+        - generic [ref=e125]:
+          - generic [ref=e127]:
+            - generic [ref=e128]: Filter by
+            - link "Skip to product grid" [ref=e129] [cursor=pointer]:
+              - /url: "#search_product_grid"
+            - list "Product filters" [ref=e132]:
+              - listitem [ref=e133]:
+                - heading "Category" [level=2] [ref=e134]
+                - list "Category" [ref=e135]:
+                  - listitem [ref=e136]:
+                    - link "Dairy & eggs" [ref=e137] [cursor=pointer]:
+                      - /url: /search?filter=category%3A490016&q=eggs&sct=H4sIAAAAAAAA%2FxWNywqDMBRE%2FyVrBRWNxl0pLgotFdtFSykSk%2Btjk9jcBFpK%2F73X3QzMmfNlzlrfwSsA%2BoNmNQOlk0SqIYaK61goOcaCax6PkucwiCoXuWIRQ28dbIDIqMx2XRcz7a3x8Pb00tza47lr%2BtO9v1wpEEEK99kE04RUF8QAekfjtCwLek2qjBdpxFaJvg1OzRJhb4OhRUKK1RokpW6d1UF5ZPXj%2BfsDf%2BkC3L8AAAA%3D
+                      - heading "Dairy & eggs" [level=2] [ref=e138]
+                  - listitem [ref=e139]:
+                    - link "Deli & prepared food" [ref=e140] [cursor=pointer]:
+                      - /url: /search?filter=category%3A490017&q=eggs&sct=H4sIAAAAAAAA%2FxWNywqDMBRE%2FyVrBRWNxl0pLgotFdtFSykSk%2Btjk9jcBFpK%2F73X3QzMmfNlzlrfwSsA%2BoNmNQOlk0SqIYaK61goOcaCax6PkucwiCoXuWIRQ28dbIDIqMx2XRcz7a3x8Pb00tza47lr%2BtO9v1wpEEEK99kE04RUF8QAekfjtCwLek2qjBdpxFaJvg1OzRJhb4OhRUKK1RokpW6d1UF5ZPXj%2BfsDf%2BkC3L8AAAA%3D
+                      - heading "Deli & prepared food" [level=2] [ref=e141]
+              - listitem [ref=e142]:
+                - heading "Savings" [level=2] [ref=e143]
+                - list "Savings" [ref=e144]:
+                  - listitem [ref=e145]:
+                    - link "All savings All savings 18" [ref=e146] [cursor=pointer]:
+                      - /url: /search?filter=savings%3Aallsave&q=eggs&sct=H4sIAAAAAAAA%2FxWNywqDMBRE%2FyVrBRWNxl0pLgotFdtFSykSk%2Btjk9jcBFpK%2F73X3QzMmfNlzlrfwSsA%2BoNmNQOlk0SqIYaK61goOcaCax6PkucwiCoXuWIRQ28dbIDIqMx2XRcz7a3x8Pb00tza47lr%2BtO9v1wpEEEK99kE04RUF8QAekfjtCwLek2qjBdpxFaJvg1OzRJhb4OhRUKK1RokpW6d1UF5ZPXj%2BfsDf%2BkC3L8AAAA%3D
+                      - generic [ref=e148]:
+                        - checkbox "All savings" [ref=e150]
+                        - generic [ref=e151]: All savings
+                      - generic [ref=e153]: All savings
+                      - generic [ref=e154]: "18"
+                  - listitem [ref=e155]:
+                    - link "Has coupon Has coupon 4" [ref=e156] [cursor=pointer]:
+                      - /url: /search?filter=savings%3Acoupon&q=eggs&sct=H4sIAAAAAAAA%2FxWNywqDMBRE%2FyVrBRWNxl0pLgotFdtFSykSk%2Btjk9jcBFpK%2F73X3QzMmfNlzlrfwSsA%2BoNmNQOlk0SqIYaK61goOcaCax6PkucwiCoXuWIRQ28dbIDIqMx2XRcz7a3x8Pb00tza47lr%2BtO9v1wpEEEK99kE04RUF8QAekfjtCwLek2qjBdpxFaJvg1OzRJhb4OhRUKK1RokpW6d1UF5ZPXj%2BfsDf%2BkC3L8AAAA%3D
+                      - generic [ref=e158]:
+                        - checkbox "Has coupon" [ref=e160]
+                        - generic [ref=e161]: Has coupon
+                      - generic [ref=e163]: Has coupon
+                      - generic [ref=e164]: "4"
+                  - listitem [ref=e165]:
+                    - link "Price cut Price cut 14" [ref=e166] [cursor=pointer]:
+                      - /url: /search?filter=savings%3Acut&q=eggs&sct=H4sIAAAAAAAA%2FxWNywqDMBRE%2FyVrBRWNxl0pLgotFdtFSykSk%2Btjk9jcBFpK%2F73X3QzMmfNlzlrfwSsA%2BoNmNQOlk0SqIYaK61goOcaCax6PkucwiCoXuWIRQ28dbIDIqMx2XRcz7a3x8Pb00tza47lr%2BtO9v1wpEEEK99kE04RUF8QAekfjtCwLek2qjBdpxFaJvg1OzRJhb4OhRUKK1RokpW6d1UF5ZPXj%2BfsDf%2BkC3L8AAAA%3D
+                      - generic [ref=e168]:
+                        - checkbox "Price cut" [ref=e170]
+                        - generic [ref=e171]: Price cut
+                      - generic [ref=e173]: Price cut
+                      - generic [ref=e174]: "14"
+              - listitem [ref=e175]:
+                - heading "Brand" [level=2] [ref=e176]
+                - list "Brand" [ref=e177]:
+                  - listitem [ref=e178]:
+                    - link "All H-E-B brands All H-E-B brands 51" [ref=e179] [cursor=pointer]:
+                      - /url: /search?filter=brand%3AHEBOB&q=eggs&sct=H4sIAAAAAAAA%2FxWNywqDMBRE%2FyVrBRWNxl0pLgotFdtFSykSk%2Btjk9jcBFpK%2F73X3QzMmfNlzlrfwSsA%2BoNmNQOlk0SqIYaK61goOcaCax6PkucwiCoXuWIRQ28dbIDIqMx2XRcz7a3x8Pb00tza47lr%2BtO9v1wpEEEK99kE04RUF8QAekfjtCwLek2qjBdpxFaJvg1OzRJhb4OhRUKK1RokpW6d1UF5ZPXj%2BfsDf%2BkC3L8AAAA%3D
+                      - generic [ref=e181]:
+                        - checkbox "All H-E-B brands" [ref=e183]
+                        - generic [ref=e184]: All H-E-B brands
+                      - generic [ref=e186]: All H-E-B brands
+                      - generic [ref=e187]: "51"
+                  - listitem [ref=e188]:
+                    - link "H-E-B H-E-B 14" [ref=e189] [cursor=pointer]:
+                      - /url: /search?filter=brand%3AH-E-B&q=eggs&sct=H4sIAAAAAAAA%2FxWNywqDMBRE%2FyVrBRWNxl0pLgotFdtFSykSk%2Btjk9jcBFpK%2F73X3QzMmfNlzlrfwSsA%2BoNmNQOlk0SqIYaK61goOcaCax6PkucwiCoXuWIRQ28dbIDIqMx2XRcz7a3x8Pb00tza47lr%2BtO9v1wpEEEK99kE04RUF8QAekfjtCwLek2qjBdpxFaJvg1OzRJhb4OhRUKK1RokpW6d1UF5ZPXj%2BfsDf%2BkC3L8AAAA%3D
+                      - generic [ref=e191]:
+                        - checkbox "H-E-B" [ref=e193]
+                        - generic [ref=e194]: H-E-B
+                      - generic [ref=e196]: H-E-B
+                      - generic [ref=e197]: "14"
+                  - listitem [ref=e198]:
+                    - link "Central Market Central Market 5" [ref=e199] [cursor=pointer]:
+                      - /url: /search?filter=brand%3ACentral%2520Market&q=eggs&sct=H4sIAAAAAAAA%2FxWNywqDMBRE%2FyVrBRWNxl0pLgotFdtFSykSk%2Btjk9jcBFpK%2F73X3QzMmfNlzlrfwSsA%2BoNmNQOlk0SqIYaK61goOcaCax6PkucwiCoXuWIRQ28dbIDIqMx2XRcz7a3x8Pb00tza47lr%2BtO9v1wpEEEK99kE04RUF8QAekfjtCwLek2qjBdpxFaJvg1OzRJhb4OhRUKK1RokpW6d1UF5ZPXj%2BfsDf%2BkC3L8AAAA%3D
+                      - generic [ref=e201]:
+                        - checkbox "Central Market" [ref=e203]
+                        - generic [ref=e204]: Central Market
+                      - generic [ref=e206]: Central Market
+                      - generic [ref=e207]: "5"
+                  - listitem [ref=e208]:
+                    - link "Hill Country Fare Hill Country Fare 11" [ref=e209] [cursor=pointer]:
+                      - /url: /search?filter=brand%3AHill%2520Country%2520Fare&q=eggs&sct=H4sIAAAAAAAA%2FxWNywqDMBRE%2FyVrBRWNxl0pLgotFdtFSykSk%2Btjk9jcBFpK%2F73X3QzMmfNlzlrfwSsA%2BoNmNQOlk0SqIYaK61goOcaCax6PkucwiCoXuWIRQ28dbIDIqMx2XRcz7a3x8Pb00tza47lr%2BtO9v1wpEEEK99kE04RUF8QAekfjtCwLek2qjBdpxFaJvg1OzRJhb4OhRUKK1RokpW6d1UF5ZPXj%2BfsDf%2BkC3L8AAAA%3D
+                      - generic [ref=e211]:
+                        - checkbox "Hill Country Fare" [ref=e213]
+                        - generic [ref=e214]: Hill Country Fare
+                      - generic [ref=e216]: Hill Country Fare
+                      - generic [ref=e217]: "11"
+                  - listitem [ref=e218]:
+                    - link "4 Grain 4 Grain 1" [ref=e219] [cursor=pointer]:
+                      - /url: /search?filter=brand%3A4%2520Grain&q=eggs&sct=H4sIAAAAAAAA%2FxWNywqDMBRE%2FyVrBRWNxl0pLgotFdtFSykSk%2Btjk9jcBFpK%2F73X3QzMmfNlzlrfwSsA%2BoNmNQOlk0SqIYaK61goOcaCax6PkucwiCoXuWIRQ28dbIDIqMx2XRcz7a3x8Pb00tza47lr%2BtO9v1wpEEEK99kE04RUF8QAekfjtCwLek2qjBdpxFaJvg1OzRJhb4OhRUKK1RokpW6d1UF5ZPXj%2BfsDf%2BkC3L8AAAA%3D
+                      - generic [ref=e221]:
+                        - checkbox "4 Grain" [ref=e223]
+                        - generic [ref=e224]: 4 Grain
+                      - generic [ref=e226]: 4 Grain
+                      - generic [ref=e227]: "1"
+                  - listitem [ref=e228]:
+                    - button "Show all Brand filters" [ref=e229] [cursor=pointer]:
+                      - generic [ref=e230]:
+                        - generic [ref=e231]:
+                          - text: Show all
+                          - generic [ref=e232]: Brand filters
+                        - img [ref=e233]
+              - listitem [ref=e235]:
+                - heading "Ways to Shop" [level=2] [ref=e236]
+                - list [ref=e237]:
+                  - listitem [ref=e238]:
+                    - link "SNAP EBT eligible SNAP EBT eligible 81" [ref=e239] [cursor=pointer]:
+                      - /url: /search?filter=lifestyle%3ASNAP&q=eggs&sct=H4sIAAAAAAAA%2FxWNywqDMBRE%2FyVrBRWNxl0pLgotFdtFSykSk%2Btjk9jcBFpK%2F73X3QzMmfNlzlrfwSsA%2BoNmNQOlk0SqIYaK61goOcaCax6PkucwiCoXuWIRQ28dbIDIqMx2XRcz7a3x8Pb00tza47lr%2BtO9v1wpEEEK99kE04RUF8QAekfjtCwLek2qjBdpxFaJvg1OzRJhb4OhRUKK1RokpW6d1UF5ZPXj%2BfsDf%2BkC3L8AAAA%3D
+                      - generic [ref=e241]:
+                        - checkbox "SNAP EBT eligible" [ref=e243]
+                        - generic [ref=e244]: SNAP EBT eligible
+                      - generic [ref=e246]: SNAP EBT eligible
+                      - generic [ref=e247]: "81"
+                  - listitem [ref=e248]:
+                    - link "Low carb lifestyle Low carb lifestyle 44" [ref=e249] [cursor=pointer]:
+                      - /url: /search?filter=lifestyle%3ALOWCARB&q=eggs&sct=H4sIAAAAAAAA%2FxWNywqDMBRE%2FyVrBRWNxl0pLgotFdtFSykSk%2Btjk9jcBFpK%2F73X3QzMmfNlzlrfwSsA%2BoNmNQOlk0SqIYaK61goOcaCax6PkucwiCoXuWIRQ28dbIDIqMx2XRcz7a3x8Pb00tza47lr%2BtO9v1wpEEEK99kE04RUF8QAekfjtCwLek2qjBdpxFaJvg1OzRJhb4OhRUKK1RokpW6d1UF5ZPXj%2BfsDf%2BkC3L8AAAA%3D
+                      - generic [ref=e251]:
+                        - checkbox "Low carb lifestyle" [ref=e253]
+                        - generic [ref=e254]: Low carb lifestyle
+                      - generic [ref=e256]: Low carb lifestyle
+                      - generic [ref=e257]: "44"
+                  - listitem [ref=e258]:
+                    - link "Select Ingredients Select Ingredients 25" [ref=e259] [cursor=pointer]:
+                      - /url: /search?filter=lifestyle%3A00006&q=eggs&sct=H4sIAAAAAAAA%2FxWNywqDMBRE%2FyVrBRWNxl0pLgotFdtFSykSk%2Btjk9jcBFpK%2F73X3QzMmfNlzlrfwSsA%2BoNmNQOlk0SqIYaK61goOcaCax6PkucwiCoXuWIRQ28dbIDIqMx2XRcz7a3x8Pb00tza47lr%2BtO9v1wpEEEK99kE04RUF8QAekfjtCwLek2qjBdpxFaJvg1OzRJhb4OhRUKK1RokpW6d1UF5ZPXj%2BfsDf%2BkC3L8AAAA%3D
+                      - generic [ref=e261]:
+                        - checkbox "Select Ingredients" [ref=e263]
+                        - generic [ref=e264]: Select Ingredients
+                      - generic [ref=e266]: Select Ingredients
+                      - generic [ref=e267]: "25"
+                  - listitem [ref=e268]:
+                    - link "Keto friendly Keto friendly 15" [ref=e269] [cursor=pointer]:
+                      - /url: /search?filter=lifestyle%3AKETO&q=eggs&sct=H4sIAAAAAAAA%2FxWNywqDMBRE%2FyVrBRWNxl0pLgotFdtFSykSk%2Btjk9jcBFpK%2F73X3QzMmfNlzlrfwSsA%2BoNmNQOlk0SqIYaK61goOcaCax6PkucwiCoXuWIRQ28dbIDIqMx2XRcz7a3x8Pb00tza47lr%2BtO9v1wpEEEK99kE04RUF8QAekfjtCwLek2qjBdpxFaJvg1OzRJhb4OhRUKK1RokpW6d1UF5ZPXj%2BfsDf%2BkC3L8AAAA%3D
+                      - generic [ref=e271]:
+                        - checkbox "Keto friendly" [ref=e273]
+                        - generic [ref=e274]: Keto friendly
+                      - generic [ref=e276]: Keto friendly
+                      - generic [ref=e277]: "15"
+                  - listitem [ref=e278]:
+                    - link "Gluten free verified Gluten free verified 12" [ref=e279] [cursor=pointer]:
+                      - /url: /search?filter=lifestyle%3AGFV&q=eggs&sct=H4sIAAAAAAAA%2FxWNywqDMBRE%2FyVrBRWNxl0pLgotFdtFSykSk%2Btjk9jcBFpK%2F73X3QzMmfNlzlrfwSsA%2BoNmNQOlk0SqIYaK61goOcaCax6PkucwiCoXuWIRQ28dbIDIqMx2XRcz7a3x8Pb00tza47lr%2BtO9v1wpEEEK99kE04RUF8QAekfjtCwLek2qjBdpxFaJvg1OzRJhb4OhRUKK1RokpW6d1UF5ZPXj%2BfsDf%2BkC3L8AAAA%3D
+                      - generic [ref=e281]:
+                        - checkbox "Gluten free verified" [ref=e283]
+                        - generic [ref=e284]: Gluten free verified
+                      - generic [ref=e286]: Gluten free verified
+                      - generic [ref=e287]: "12"
+                  - listitem [ref=e288]:
+                    - button "Show all Ways to Shop filters" [ref=e289] [cursor=pointer]:
+                      - generic [ref=e290]:
+                        - generic [ref=e291]:
+                          - text: Show all
+                          - generic [ref=e292]: Ways to Shop filters
+                        - img [ref=e293]
+              - listitem [ref=e295]:
+                - heading "Price" [level=2] [ref=e296]
+                - list "Price" [ref=e297]:
+                  - listitem [ref=e298]:
+                    - link "$0 - $9.99 $0 - $9.99 81" [ref=e299] [cursor=pointer]:
+                      - /url: /search?filter=price%3A0%7C999&q=eggs&sct=H4sIAAAAAAAA%2FxWNywqDMBRE%2FyVrBRWNxl0pLgotFdtFSykSk%2Btjk9jcBFpK%2F73X3QzMmfNlzlrfwSsA%2BoNmNQOlk0SqIYaK61goOcaCax6PkucwiCoXuWIRQ28dbIDIqMx2XRcz7a3x8Pb00tza47lr%2BtO9v1wpEEEK99kE04RUF8QAekfjtCwLek2qjBdpxFaJvg1OzRJhb4OhRUKK1RokpW6d1UF5ZPXj%2BfsDf%2BkC3L8AAAA%3D
+                      - generic [ref=e301]:
+                        - checkbox "$0 - $9.99" [ref=e303]
+                        - generic [ref=e304]: $0 - $9.99
+                      - generic [ref=e306]: $0 - $9.99
+                      - generic [ref=e307]: "81"
+          - generic [ref=e308]:
+            - generic [ref=e309]:
+              - generic [ref=e310]: 81 results
+              - generic [ref=e312]:
+                - generic [ref=e314]: Sort by
+                - combobox "Sort by" [ref=e316]:
+                  - option "Best match" [selected]
+                  - option "Price low to high"
+                  - option "Price high to low"
+                  - option "A-Z"
+                  - option "Z-A"
+            - generic [ref=e317]:
+              - generic [ref=e318]:
+                - generic [ref=e320]:
+                  - button "Add H-E-B Grade AA Cage Free Large Brown Eggs, 12 ct to list" [ref=e322] [cursor=pointer]:
+                    - img [ref=e325]
+                  - generic [ref=e327]:
+                    - link [ref=e331] [cursor=pointer]:
+                      - /url: /product-detail/h-e-b-grade-aa-cage-free-large-brown-eggs-12-ct/1011641
+                      - list [ref=e337]:
+                        - listitem [ref=e338]:
+                          - img [ref=e341]
+                    - generic [ref=e342]:
+                      - link "H-E-B Grade AA Cage Free Large Brown Eggs, 12 ct, Price Cut $2.46 each, Regularly $2.96 each. $0.20 per ct." [ref=e343] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-grade-aa-cage-free-large-brown-eggs-12-ct/1011641
+                        - generic [ref=e346]:
+                          - paragraph [ref=e348]: Price cut
+                          - generic [ref=e349]:
+                            - generic [ref=e350]:
+                              - paragraph [ref=e351]: $2.96
+                              - generic [ref=e352]:
+                                - generic [ref=e353]: $2.46
+                                - generic [ref=e354]: each
+                              - generic [ref=e355]: ($0.20 / ct)
+                            - generic "H-E-B Grade AA Cage Free Large Brown Eggs, 12 ct" [ref=e357]
+                            - paragraph [ref=e358]: SNAP EBT
+                            - paragraph [ref=e359]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e362] [cursor=pointer]:
+                        - generic [ref=e363]: Add to cart
+                - generic [ref=e366]:
+                  - button "Add Hill Country Fare Grade A Large White Eggs, 3 Dozen, 36 ct to list" [ref=e368] [cursor=pointer]:
+                    - img [ref=e371]
+                  - generic [ref=e373]:
+                    - generic [ref=e376]:
+                      - link [ref=e377] [cursor=pointer]:
+                        - /url: /product-detail/hill-country-fare-grade-a-large-white-eggs-3-dozen-36-ct/1047698
+                        - list [ref=e383]:
+                          - listitem [ref=e384]:
+                            - img [ref=e387]
+                          - listitem [ref=e388]:
+                            - img [ref=e391]
+                      - list [ref=e392]:
+                        - listitem [ref=e393]
+                        - listitem [ref=e394]
+                    - generic [ref=e395]:
+                      - link "Hill Country Fare Grade A Large White Eggs, 3 Dozen, 36 ct, Price Cut $4.92 each, Regularly $5.82 each. $0.14 per ct." [ref=e396] [cursor=pointer]:
+                        - /url: /product-detail/hill-country-fare-grade-a-large-white-eggs-3-dozen-36-ct/1047698
+                        - generic [ref=e399]:
+                          - paragraph [ref=e401]: Price cut
+                          - generic [ref=e402]:
+                            - generic [ref=e403]:
+                              - paragraph [ref=e404]: $5.82
+                              - generic [ref=e405]:
+                                - generic [ref=e406]: $4.92
+                                - generic [ref=e407]: each
+                              - generic [ref=e408]: ($0.14 / ct)
+                            - generic "Hill Country Fare Grade A Large White Eggs, 3 Dozen, 36 ct" [ref=e410]
+                            - paragraph [ref=e411]: SNAP EBT
+                            - paragraph [ref=e412]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e415] [cursor=pointer]:
+                        - generic [ref=e416]: Add to cart
+                - generic [ref=e419]:
+                  - button "Add Hill Country Fare Grade A Large White Eggs, 12 ct to list" [ref=e421] [cursor=pointer]:
+                    - img [ref=e424]
+                  - generic [ref=e426]:
+                    - link [ref=e430] [cursor=pointer]:
+                      - /url: /product-detail/hill-country-fare-grade-a-large-white-eggs-12-ct/313762
+                      - list [ref=e436]:
+                        - listitem [ref=e437]:
+                          - img [ref=e440]
+                    - generic [ref=e441]:
+                      - link "Hill Country Fare Grade A Large White Eggs, 12 ct, Price Cut $1.87 each, Regularly $2.17 each. $0.16 per ct." [ref=e442] [cursor=pointer]:
+                        - /url: /product-detail/hill-country-fare-grade-a-large-white-eggs-12-ct/313762
+                        - generic [ref=e445]:
+                          - paragraph [ref=e447]: Price cut
+                          - generic [ref=e448]:
+                            - generic [ref=e449]:
+                              - paragraph [ref=e450]: $2.17
+                              - generic [ref=e451]:
+                                - generic [ref=e452]: $1.87
+                                - generic [ref=e453]: each
+                              - generic [ref=e454]: ($0.16 / ct)
+                            - generic "Hill Country Fare Grade A Large White Eggs, 12 ct" [ref=e456]
+                            - paragraph [ref=e457]: SNAP EBT
+                            - paragraph [ref=e458]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e461] [cursor=pointer]:
+                        - generic [ref=e462]: Add to cart
+                - generic [ref=e465]:
+                  - button "Add H-E-B Grade AA Cage Free Extra Large Brown Eggs, 30 ct to list" [ref=e467] [cursor=pointer]:
+                    - img [ref=e470]
+                  - generic [ref=e472]:
+                    - generic [ref=e475]:
+                      - link [ref=e476] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-grade-aa-cage-free-extra-large-brown-eggs-30-ct/9296015
+                        - list [ref=e482]:
+                          - listitem [ref=e483]:
+                            - img [ref=e486]
+                          - listitem [ref=e487]:
+                            - img [ref=e490]
+                          - listitem [ref=e491]:
+                            - img [ref=e494]
+                          - listitem [ref=e495]:
+                            - img [ref=e498]
+                      - list [ref=e499]:
+                        - listitem [ref=e500]
+                        - listitem [ref=e501]
+                        - listitem [ref=e502]
+                        - listitem [ref=e503]
+                    - generic [ref=e504]:
+                      - link "H-E-B Grade AA Cage Free Extra Large Brown Eggs, 30 ct, Price Cut $6.68 each, Regularly $7.94 each. $0.22 per ct." [ref=e505] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-grade-aa-cage-free-extra-large-brown-eggs-30-ct/9296015
+                        - generic [ref=e508]:
+                          - paragraph [ref=e510]: Price cut
+                          - generic [ref=e511]:
+                            - generic [ref=e512]:
+                              - paragraph [ref=e513]: $7.94
+                              - generic [ref=e514]:
+                                - generic [ref=e515]: $6.68
+                                - generic [ref=e516]: each
+                              - generic [ref=e517]: ($0.22 / ct)
+                            - generic "H-E-B Grade AA Cage Free Extra Large Brown Eggs, 30 ct" [ref=e519]
+                            - paragraph [ref=e520]: SNAP EBT
+                            - paragraph [ref=e521]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e524] [cursor=pointer]:
+                        - generic [ref=e525]: Add to cart
+                - generic [ref=e528]:
+                  - button "Add H-E-B Mi Tienda Huevos Rojos Grade A Large Brown Eggs, 30 ct to list" [ref=e530] [cursor=pointer]:
+                    - img [ref=e533]
+                  - generic [ref=e535]:
+                    - link [ref=e539] [cursor=pointer]:
+                      - /url: /product-detail/h-e-b-mi-tienda-huevos-rojos-grade-a-large-brown-eggs-30-ct/6480514
+                      - list [ref=e545]:
+                        - listitem [ref=e546]:
+                          - img [ref=e549]
+                    - generic [ref=e550]:
+                      - link "H-E-B Mi Tienda Huevos Rojos Grade A Large Brown Eggs, 30 ct, $7.28 each. $0.24 per ct." [ref=e551] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-mi-tienda-huevos-rojos-grade-a-large-brown-eggs-30-ct/6480514
+                        - generic [ref=e556]:
+                          - generic [ref=e557]:
+                            - generic [ref=e558]:
+                              - generic [ref=e559]: $7.28
+                              - generic [ref=e560]: each
+                            - generic [ref=e561]: ($0.24 / ct)
+                          - generic "H-E-B Mi Tienda Huevos Rojos Grade A Large Brown Eggs, 30 ct" [ref=e563]
+                          - paragraph [ref=e564]: SNAP EBT
+                          - paragraph [ref=e565]:
+                            - button "In Dairy on the Back Wall":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e568] [cursor=pointer]:
+                        - generic [ref=e569]: Add to cart
+                - generic [ref=e572]:
+                  - button "Add Central Market Pasture Raised Large Brown Eggs, 12 ct to list" [ref=e574] [cursor=pointer]:
+                    - img [ref=e577]
+                  - generic [ref=e579]:
+                    - link [ref=e583] [cursor=pointer]:
+                      - /url: /product-detail/central-market-pasture-raised-large-brown-eggs-12-ct/2089028
+                      - list [ref=e589]:
+                        - listitem [ref=e590]:
+                          - img [ref=e593]
+                    - generic [ref=e594]:
+                      - link "Central Market Pasture Raised Large Brown Eggs, 12 ct, $5.98 each. $0.50 per ct." [ref=e595] [cursor=pointer]:
+                        - /url: /product-detail/central-market-pasture-raised-large-brown-eggs-12-ct/2089028
+                        - generic [ref=e600]:
+                          - generic [ref=e601]:
+                            - generic [ref=e602]:
+                              - generic [ref=e603]: $5.98
+                              - generic [ref=e604]: each
+                            - generic [ref=e605]: ($0.50 / ct)
+                          - generic "Central Market Pasture Raised Large Brown Eggs, 12 ct" [ref=e607]
+                          - paragraph [ref=e608]: SNAP EBT
+                          - paragraph [ref=e609]:
+                            - button "In Dairy on the Back Wall":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e612] [cursor=pointer]:
+                        - generic [ref=e613]: Add to cart
+                - generic [ref=e616]:
+                  - button "Add H-E-B Grade AA Cage Free Extra Large Brown Eggs, 18 ct to list" [ref=e618] [cursor=pointer]:
+                    - img [ref=e621]
+                  - generic [ref=e623]:
+                    - generic [ref=e626]:
+                      - link [ref=e627] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-grade-aa-cage-free-extra-large-brown-eggs-18-ct/8271501
+                        - list [ref=e633]:
+                          - listitem [ref=e634]:
+                            - img [ref=e637]
+                          - listitem [ref=e638]:
+                            - img [ref=e641]
+                          - listitem [ref=e642]:
+                            - img [ref=e645]
+                          - listitem [ref=e646]:
+                            - img [ref=e649]
+                      - list [ref=e650]:
+                        - listitem [ref=e651]
+                        - listitem [ref=e652]
+                        - listitem [ref=e653]
+                        - listitem [ref=e654]
+                    - generic [ref=e655]:
+                      - link "H-E-B Grade AA Cage Free Extra Large Brown Eggs, 18 ct, Price Cut $4.04 each, Regularly $4.79 each. $0.22 per ct." [ref=e656] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-grade-aa-cage-free-extra-large-brown-eggs-18-ct/8271501
+                        - generic [ref=e659]:
+                          - paragraph [ref=e661]: Price cut
+                          - generic [ref=e662]:
+                            - generic [ref=e663]:
+                              - paragraph [ref=e664]: $4.79
+                              - generic [ref=e665]:
+                                - generic [ref=e666]: $4.04
+                                - generic [ref=e667]: each
+                              - generic [ref=e668]: ($0.22 / ct)
+                            - generic "H-E-B Grade AA Cage Free Extra Large Brown Eggs, 18 ct" [ref=e670]
+                            - paragraph [ref=e671]: SNAP EBT
+                            - paragraph [ref=e672]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e675] [cursor=pointer]:
+                        - generic [ref=e676]: Add to cart
+                - generic [ref=e679]:
+                  - button "Add H-E-B Grade AA Cage Free Large White Eggs, 18 ct to list" [ref=e681] [cursor=pointer]:
+                    - img [ref=e684]
+                  - generic [ref=e686]:
+                    - generic [ref=e689]:
+                      - link [ref=e690] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-grade-aa-cage-free-large-white-eggs-18-ct/2177042
+                        - list [ref=e696]:
+                          - listitem [ref=e697]:
+                            - img [ref=e700]
+                          - listitem [ref=e701]:
+                            - img [ref=e704]
+                      - list [ref=e705]:
+                        - listitem [ref=e706]
+                        - listitem [ref=e707]
+                    - generic [ref=e708]:
+                      - link "H-E-B Grade AA Cage Free Large White Eggs, 18 ct, $4.29 each. $0.24 per ct." [ref=e709] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-grade-aa-cage-free-large-white-eggs-18-ct/2177042
+                        - generic [ref=e714]:
+                          - generic [ref=e715]:
+                            - generic [ref=e716]:
+                              - generic [ref=e717]: $4.29
+                              - generic [ref=e718]: each
+                            - generic [ref=e719]: ($0.24 / ct)
+                          - generic "H-E-B Grade AA Cage Free Large White Eggs, 18 ct" [ref=e721]
+                          - paragraph [ref=e722]: SNAP EBT
+                          - paragraph [ref=e723]:
+                            - button "In Dairy on the Back Wall":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e726] [cursor=pointer]:
+                        - generic [ref=e727]: Add to cart
+                - generic [ref=e730]:
+                  - generic [ref=e732]:
+                    - region "Video Player" [ref=e735] [cursor=pointer]:
+                      - application [ref=e736]
+                      - button "Play Video" [ref=e737]:
+                        - generic [ref=e738]: Play Video
+                      - generic [ref=e739]:
+                        - generic [ref=e740]: Remaining Time 0:00
+                        - button "Play" [ref=e741]:
+                          - generic [ref=e742]: 
+                          - generic [ref=e743]: Play
+                        - button "Unmute" [ref=e744]:
+                          - generic [ref=e745]: 
+                          - generic [ref=e746]: Unmute
+                        - button "Captions" [ref=e748]:
+                          - generic [ref=e750]: Captions
+                      - text: 
+                    - paragraph [ref=e751]: Promoted
+                  - generic [ref=e756]:
+                    - link "Skip carousel" [ref=e757] [cursor=pointer]:
+                      - /url: "#"
+                    - generic [ref=e758]:
+                      - list [ref=e759]:
+                        - listitem [ref=e760]:
+                          - generic [ref=e762]:
+                            - generic [ref=e764]:
+                              - button "Add Eggland's Best Grade A Cage Free Extra Large White Eggs to list" [ref=e766] [cursor=pointer]:
+                                - img [ref=e769]
+                              - link "Eggland's Best Grade A Cage Free Extra Large White Eggs, 12 ct, $4.27 each. $0.36 per ct. Coupon available." [ref=e771] [cursor=pointer]:
+                                - /url: /product-detail/eggland-s-best-grade-a-cage-free-extra-large-white-eggs/5597020
+                                - img "Eggland's Best Grade A Cage Free Extra Large White Eggs" [ref=e772]
+                                - generic [ref=e773]:
+                                  - paragraph [ref=e775]: Coupon
+                                  - generic [ref=e777]:
+                                    - generic [ref=e778]: $4.27
+                                    - generic [ref=e779]: each
+                                  - generic "Eggland's Best Grade A Cage Free Extra Large White Eggs, 12 ct" [ref=e781]
+                            - button "Add to cart" [ref=e785] [cursor=pointer]:
+                              - generic [ref=e786]: Add to cart
+                        - listitem [ref=e787]:
+                          - generic [ref=e789]:
+                            - generic [ref=e791]:
+                              - button "Add I Can't Believe It's Not Butter! Light Spread to list" [ref=e793] [cursor=pointer]:
+                                - img [ref=e796]
+                              - link "I Can't Believe It's Not Butter! Light Spread, 15 oz, $3.97 each. $0.26 per oz. Coupon available." [ref=e798] [cursor=pointer]:
+                                - /url: /product-detail/i-can-t-believe-it-s-not-butter-light-spread/122119
+                                - img "I Can't Believe It's Not Butter! Light Spread" [ref=e799]
+                                - generic [ref=e800]:
+                                  - paragraph [ref=e802]: Coupon
+                                  - generic [ref=e804]:
+                                    - generic [ref=e805]: $3.97
+                                    - generic [ref=e806]: each
+                                  - generic "I Can't Believe It's Not Butter! Light Spread, 15 oz" [ref=e808]
+                            - button "Add to cart" [ref=e812] [cursor=pointer]:
+                              - generic [ref=e813]: Add to cart
+                        - listitem [ref=e814]:
+                          - generic [ref=e816]:
+                            - generic [ref=e818]:
+                              - button "Add Eggland's Best Grade A Cage Free Large White Eggs to list" [ref=e820] [cursor=pointer]:
+                                - img [ref=e823]
+                              - link "Eggland's Best Grade A Cage Free Large White Eggs, 12 ct, $3.87 each. $0.32 per ct. Coupon available." [ref=e825] [cursor=pointer]:
+                                - /url: /product-detail/eggland-s-best-grade-a-cage-free-large-white-eggs/5586120
+                                - img "Eggland's Best Grade A Cage Free Large White Eggs" [ref=e826]
+                                - generic [ref=e827]:
+                                  - paragraph [ref=e829]: Coupon
+                                  - generic [ref=e831]:
+                                    - generic [ref=e832]: $3.87
+                                    - generic [ref=e833]: each
+                                  - generic "Eggland's Best Grade A Cage Free Large White Eggs, 12 ct" [ref=e835]
+                            - button "Add to cart" [ref=e839] [cursor=pointer]:
+                              - generic [ref=e840]: Add to cart
+                        - listitem [ref=e841]:
+                          - generic [ref=e843]:
+                            - generic [ref=e845]:
+                              - button "Add I Can't Believe It's Not Butter! Original Spread to list" [ref=e847] [cursor=pointer]:
+                                - img [ref=e850]
+                              - link "I Can't Believe It's Not Butter! Original Spread, 15 oz, $3.97 each. $0.26 per oz. Coupon available." [ref=e852] [cursor=pointer]:
+                                - /url: /product-detail/i-can-t-believe-it-s-not-butter-original-spread/122114
+                                - img "I Can't Believe It's Not Butter! Original Spread" [ref=e853]
+                                - generic [ref=e854]:
+                                  - paragraph [ref=e856]: Coupon
+                                  - generic [ref=e858]:
+                                    - generic [ref=e859]: $3.97
+                                    - generic [ref=e860]: each
+                                  - generic "I Can't Believe It's Not Butter! Original Spread, 15 oz" [ref=e862]
+                            - button "Add to cart" [ref=e866] [cursor=pointer]:
+                              - generic [ref=e867]: Add to cart
+                        - listitem [ref=e868]:
+                          - generic [ref=e870]:
+                            - generic [ref=e872]:
+                              - button "Add I Can't Believe It's Not Butter! Salted Sticks to list" [ref=e874] [cursor=pointer]:
+                                - img [ref=e877]
+                              - link "I Can't Believe It's Not Butter! Salted Sticks, 16 oz, $3.97 each. $0.25 per oz. Coupon available." [ref=e879] [cursor=pointer]:
+                                - /url: /product-detail/i-can-t-believe-it-s-not-butter-salted-sticks/15141031
+                                - img "I Can't Believe It's Not Butter! Salted Sticks" [ref=e880]
+                                - generic [ref=e881]:
+                                  - paragraph [ref=e883]: Coupon
+                                  - generic [ref=e885]:
+                                    - generic [ref=e886]: $3.97
+                                    - generic [ref=e887]: each
+                                  - generic "I Can't Believe It's Not Butter! Salted Sticks, 16 oz" [ref=e889]
+                            - button "Add to cart" [ref=e893] [cursor=pointer]:
+                              - generic [ref=e894]: Add to cart
+                      - button [ref=e896] [cursor=pointer]:
+                        - img [ref=e899]
+                - generic [ref=e902]:
+                  - button "Add Central Market Pasture Raised Large Brown Eggs, 18 ct to list" [ref=e904] [cursor=pointer]:
+                    - img [ref=e907]
+                  - generic [ref=e909]:
+                    - link [ref=e913] [cursor=pointer]:
+                      - /url: /product-detail/central-market-pasture-raised-large-brown-eggs-18-ct/2089024
+                      - list [ref=e919]:
+                        - listitem [ref=e920]:
+                          - img [ref=e923]
+                    - generic [ref=e924]:
+                      - link "Central Market Pasture Raised Large Brown Eggs, 18 ct, $8.87 each. $0.49 per ct." [ref=e925] [cursor=pointer]:
+                        - /url: /product-detail/central-market-pasture-raised-large-brown-eggs-18-ct/2089024
+                        - generic [ref=e930]:
+                          - generic [ref=e931]:
+                            - generic [ref=e932]:
+                              - generic [ref=e933]: $8.87
+                              - generic [ref=e934]: each
+                            - generic [ref=e935]: ($0.49 / ct)
+                          - generic "Central Market Pasture Raised Large Brown Eggs, 18 ct" [ref=e937]
+                          - paragraph [ref=e938]: SNAP EBT
+                          - paragraph [ref=e939]:
+                            - button "In Dairy on the Back Wall":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e942] [cursor=pointer]:
+                        - generic [ref=e943]: Add to cart
+                - generic [ref=e946]:
+                  - button "Add H-E-B Grade AA Cage Free Extra Large White Eggs, 30 ct to list" [ref=e948] [cursor=pointer]:
+                    - img [ref=e951]
+                  - generic [ref=e953]:
+                    - generic [ref=e956]:
+                      - link [ref=e957] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-grade-aa-cage-free-extra-large-white-eggs-30-ct/8249501
+                        - list [ref=e963]:
+                          - listitem [ref=e964]:
+                            - img [ref=e967]
+                          - listitem [ref=e968]:
+                            - img [ref=e971]
+                          - listitem [ref=e972]:
+                            - img [ref=e975]
+                          - listitem [ref=e976]:
+                            - img [ref=e979]
+                          - listitem [ref=e980]:
+                            - img [ref=e983]
+                      - list [ref=e984]:
+                        - listitem [ref=e985]
+                        - listitem [ref=e986]
+                        - listitem [ref=e987]
+                        - listitem [ref=e988]
+                        - listitem [ref=e989]
+                    - generic [ref=e990]:
+                      - link "H-E-B Grade AA Cage Free Extra Large White Eggs, 30 ct, $7.90 each. $0.26 per ct." [ref=e991] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-grade-aa-cage-free-extra-large-white-eggs-30-ct/8249501
+                        - generic [ref=e996]:
+                          - generic [ref=e997]:
+                            - generic [ref=e998]:
+                              - generic [ref=e999]: $7.90
+                              - generic [ref=e1000]: each
+                            - generic [ref=e1001]: ($0.26 / ct)
+                          - generic "H-E-B Grade AA Cage Free Extra Large White Eggs, 30 ct" [ref=e1003]
+                          - paragraph [ref=e1004]: SNAP EBT
+                          - paragraph [ref=e1005]:
+                            - button "In Dairy on the Back Wall":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e1008] [cursor=pointer]:
+                        - generic [ref=e1009]: Add to cart
+                - generic [ref=e1012]:
+                  - button "Add Hill Country Fare Grade A Jumbo White Eggs, 12 ct to list" [ref=e1014] [cursor=pointer]:
+                    - img [ref=e1017]
+                  - generic [ref=e1019]:
+                    - link [ref=e1023] [cursor=pointer]:
+                      - /url: /product-detail/hill-country-fare-grade-a-jumbo-white-eggs-12-ct/313769
+                      - list [ref=e1029]:
+                        - listitem [ref=e1030]:
+                          - img [ref=e1033]
+                    - generic [ref=e1034]:
+                      - link "Hill Country Fare Grade A Jumbo White Eggs, 12 ct, Price Cut $2.12 each, Regularly $2.46 each. $0.18 per ct." [ref=e1035] [cursor=pointer]:
+                        - /url: /product-detail/hill-country-fare-grade-a-jumbo-white-eggs-12-ct/313769
+                        - generic [ref=e1038]:
+                          - paragraph [ref=e1040]: Price cut
+                          - generic [ref=e1041]:
+                            - generic [ref=e1042]:
+                              - paragraph [ref=e1043]: $2.46
+                              - generic [ref=e1044]:
+                                - generic [ref=e1045]: $2.12
+                                - generic [ref=e1046]: each
+                              - generic [ref=e1047]: ($0.18 / ct)
+                            - generic "Hill Country Fare Grade A Jumbo White Eggs, 12 ct" [ref=e1049]
+                            - paragraph [ref=e1050]: SNAP EBT
+                            - paragraph [ref=e1051]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e1054] [cursor=pointer]:
+                        - generic [ref=e1055]: Add to cart
+                - generic [ref=e1058]:
+                  - button "Add Central Market Organic Pasture Raised Large Brown Eggs, 12 ct to list" [ref=e1060] [cursor=pointer]:
+                    - img [ref=e1063]
+                  - generic [ref=e1065]:
+                    - generic [ref=e1068]:
+                      - link [ref=e1069] [cursor=pointer]:
+                        - /url: /product-detail/central-market-organic-pasture-raised-large-brown-eggs-12-ct/2089027
+                        - list [ref=e1075]:
+                          - listitem [ref=e1076]:
+                            - img [ref=e1079]
+                          - listitem [ref=e1080]:
+                            - img [ref=e1083]
+                          - listitem [ref=e1084]:
+                            - img [ref=e1087]
+                      - list [ref=e1088]:
+                        - listitem [ref=e1089]
+                        - listitem [ref=e1090]
+                        - listitem [ref=e1091]
+                    - generic [ref=e1092]:
+                      - link "Central Market Organic Pasture Raised Large Brown Eggs, 12 ct, $6.98 each. $0.58 per ct." [ref=e1093] [cursor=pointer]:
+                        - /url: /product-detail/central-market-organic-pasture-raised-large-brown-eggs-12-ct/2089027
+                        - generic [ref=e1098]:
+                          - generic [ref=e1099]:
+                            - generic [ref=e1100]:
+                              - generic [ref=e1101]: $6.98
+                              - generic [ref=e1102]: each
+                            - generic [ref=e1103]: ($0.58 / ct)
+                          - generic "Central Market Organic Pasture Raised Large Brown Eggs, 12 ct" [ref=e1105]
+                          - paragraph [ref=e1106]: SNAP EBT
+                          - paragraph [ref=e1107]:
+                            - button "In Dairy on the Back Wall":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e1110] [cursor=pointer]:
+                        - generic [ref=e1111]: Add to cart
+                - generic [ref=e1114]:
+                  - button "Add H-E-B Grade AA Cage Free Large White Eggs, 12 ct to list" [ref=e1116] [cursor=pointer]:
+                    - img [ref=e1119]
+                  - generic [ref=e1121]:
+                    - generic [ref=e1124]:
+                      - link [ref=e1125] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-grade-aa-cage-free-large-white-eggs-12-ct/325137
+                        - list [ref=e1131]:
+                          - listitem [ref=e1132]:
+                            - img [ref=e1135]
+                          - listitem [ref=e1136]:
+                            - img [ref=e1139]
+                          - listitem [ref=e1140]:
+                            - img [ref=e1143]
+                          - listitem [ref=e1144]:
+                            - img [ref=e1147]
+                      - list [ref=e1148]:
+                        - listitem [ref=e1149]
+                        - listitem [ref=e1150]
+                        - listitem [ref=e1151]
+                        - listitem [ref=e1152]
+                    - generic [ref=e1153]:
+                      - link "H-E-B Grade AA Cage Free Large White Eggs, 12 ct, $2.86 each. $0.24 per ct." [ref=e1154] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-grade-aa-cage-free-large-white-eggs-12-ct/325137
+                        - generic [ref=e1159]:
+                          - generic [ref=e1160]:
+                            - generic [ref=e1161]:
+                              - generic [ref=e1162]: $2.86
+                              - generic [ref=e1163]: each
+                            - generic [ref=e1164]: ($0.24 / ct)
+                          - generic "H-E-B Grade AA Cage Free Large White Eggs, 12 ct" [ref=e1166]
+                          - paragraph [ref=e1167]: SNAP EBT
+                          - paragraph [ref=e1168]:
+                            - button "In Dairy on the Back Wall":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e1171] [cursor=pointer]:
+                        - generic [ref=e1172]: Add to cart
+                - generic [ref=e1175]:
+                  - button "Add H-E-B Cage Free Omega-3 Grade AA Large Brown Eggs, 12 ct to list" [ref=e1177] [cursor=pointer]:
+                    - img [ref=e1180]
+                  - generic [ref=e1182]:
+                    - generic [ref=e1185]:
+                      - link [ref=e1186] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-cage-free-omega-3-grade-aa-large-brown-eggs-12-ct/2090148
+                        - list [ref=e1192]:
+                          - listitem [ref=e1193]:
+                            - img [ref=e1196]
+                          - listitem [ref=e1197]:
+                            - img [ref=e1200]
+                          - listitem [ref=e1201]:
+                            - img [ref=e1204]
+                      - list [ref=e1205]:
+                        - listitem [ref=e1206]
+                        - listitem [ref=e1207]
+                        - listitem [ref=e1208]
+                    - generic [ref=e1209]:
+                      - link "H-E-B Cage Free Omega-3 Grade AA Large Brown Eggs, 12 ct, Price Cut $2.96 each, Regularly $3.46 each. $0.25 per ct." [ref=e1210] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-cage-free-omega-3-grade-aa-large-brown-eggs-12-ct/2090148
+                        - generic [ref=e1213]:
+                          - paragraph [ref=e1215]: Price cut
+                          - generic [ref=e1216]:
+                            - generic [ref=e1217]:
+                              - paragraph [ref=e1218]: $3.46
+                              - generic [ref=e1219]:
+                                - generic [ref=e1220]: $2.96
+                                - generic [ref=e1221]: each
+                              - generic [ref=e1222]: ($0.25 / ct)
+                            - generic "H-E-B Cage Free Omega-3 Grade AA Large Brown Eggs, 12 ct" [ref=e1224]
+                            - paragraph [ref=e1225]: SNAP EBT
+                            - paragraph [ref=e1226]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e1229] [cursor=pointer]:
+                        - generic [ref=e1230]: Add to cart
+                - generic [ref=e1233]:
+                  - button "Add Eggland's Best Grade A Cage Free Large White Eggs, 12 ct to list" [ref=e1235] [cursor=pointer]:
+                    - img [ref=e1238]
+                  - generic [ref=e1240]:
+                    - generic [ref=e1243]:
+                      - link [ref=e1244] [cursor=pointer]:
+                        - /url: /product-detail/eggland-s-best-grade-a-cage-free-large-white-eggs-12-ct/5586120
+                        - list [ref=e1250]:
+                          - listitem [ref=e1251]:
+                            - img [ref=e1254]
+                          - listitem [ref=e1255]:
+                            - img [ref=e1258]
+                          - listitem [ref=e1259]:
+                            - img [ref=e1262]
+                          - listitem [ref=e1263]:
+                            - img [ref=e1266]
+                          - listitem [ref=e1267]:
+                            - img [ref=e1270]
+                      - list [ref=e1271]:
+                        - listitem [ref=e1272]
+                        - listitem [ref=e1273]
+                        - listitem [ref=e1274]
+                        - listitem [ref=e1275]
+                        - listitem [ref=e1276]
+                    - generic [ref=e1277]:
+                      - link "Eggland's Best Grade A Cage Free Large White Eggs, 12 ct, $3.87 each. $0.32 per ct. Coupon available." [ref=e1278] [cursor=pointer]:
+                        - /url: /product-detail/eggland-s-best-grade-a-cage-free-large-white-eggs-12-ct/5586120
+                        - generic [ref=e1281]:
+                          - paragraph [ref=e1283]: Coupon
+                          - generic [ref=e1284]:
+                            - generic [ref=e1285]:
+                              - generic [ref=e1286]:
+                                - generic [ref=e1287]: $3.87
+                                - generic [ref=e1288]: each
+                              - generic [ref=e1289]: ($0.32 / ct)
+                            - generic "Eggland's Best Grade A Cage Free Large White Eggs, 12 ct" [ref=e1291]
+                            - paragraph [ref=e1292]: SNAP EBT
+                            - paragraph [ref=e1293]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e1296] [cursor=pointer]:
+                        - generic [ref=e1297]: Add to cart
+                - generic [ref=e1300]:
+                  - button "Add H-E-B Organics Grade A Cage Free Extra Large Brown Eggs, 18 ct to list" [ref=e1302] [cursor=pointer]:
+                    - img [ref=e1305]
+                  - generic [ref=e1307]:
+                    - link [ref=e1311] [cursor=pointer]:
+                      - /url: /product-detail/h-e-b-organics-grade-a-cage-free-extra-large-brown-eggs-18-ct/4038548
+                      - list [ref=e1317]:
+                        - listitem [ref=e1318]:
+                          - img [ref=e1321]
+                    - generic [ref=e1322]:
+                      - link "H-E-B Organics Grade A Cage Free Extra Large Brown Eggs, 18 ct, $7.53 each. $0.42 per ct." [ref=e1323] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-organics-grade-a-cage-free-extra-large-brown-eggs-18-ct/4038548
+                        - generic [ref=e1328]:
+                          - generic [ref=e1329]:
+                            - generic [ref=e1330]:
+                              - generic [ref=e1331]: $7.53
+                              - generic [ref=e1332]: each
+                            - generic [ref=e1333]: ($0.42 / ct)
+                          - generic "H-E-B Organics Grade A Cage Free Extra Large Brown Eggs, 18 ct" [ref=e1335]
+                          - paragraph [ref=e1336]: SNAP EBT
+                          - paragraph [ref=e1337]:
+                            - button "In Dairy on the Back Wall":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e1340] [cursor=pointer]:
+                        - generic [ref=e1341]: Add to cart
+                - generic [ref=e1344]:
+                  - link "Advertisement for Flora Food. Click to product page. FREE I Can't Believe It's Not Butter! when you buy 2 Eggland's Best eggs" [ref=e1346] [cursor=pointer]:
+                    - /url: https://www.heb.com/digital-coupon/coupon-detail/84043259
+                    - generic [ref=e1347]:
+                      - generic:
+                        - img "Advertisement for Flora Food. Click to product page."
+                      - generic [ref=e1349]:
+                        - generic [ref=e1350]: FREE I Can't Believe It's Not Butter!
+                        - generic [ref=e1351]: when you buy 2 Eggland's Best eggs
+                  - paragraph [ref=e1353]: Promoted
+                - generic [ref=e1355]:
+                  - button "Add H-E-B Grade AA Cage Free Extra Large White Eggs, 12 ct to list" [ref=e1357] [cursor=pointer]:
+                    - img [ref=e1360]
+                  - generic [ref=e1362]:
+                    - generic [ref=e1365]:
+                      - link [ref=e1366] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-grade-aa-cage-free-extra-large-white-eggs-12-ct/325138
+                        - list [ref=e1372]:
+                          - listitem [ref=e1373]:
+                            - img [ref=e1376]
+                          - listitem [ref=e1377]:
+                            - img [ref=e1380]
+                          - listitem [ref=e1381]:
+                            - img [ref=e1384]
+                      - list [ref=e1385]:
+                        - listitem [ref=e1386]
+                        - listitem [ref=e1387]
+                        - listitem [ref=e1388]
+                    - generic [ref=e1389]:
+                      - link "H-E-B Grade AA Cage Free Extra Large White Eggs, 12 ct, $3.16 each. $0.26 per ct." [ref=e1390] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-grade-aa-cage-free-extra-large-white-eggs-12-ct/325138
+                        - generic [ref=e1395]:
+                          - generic [ref=e1396]:
+                            - generic [ref=e1397]:
+                              - generic [ref=e1398]: $3.16
+                              - generic [ref=e1399]: each
+                            - generic [ref=e1400]: ($0.26 / ct)
+                          - generic "H-E-B Grade AA Cage Free Extra Large White Eggs, 12 ct" [ref=e1402]
+                          - paragraph [ref=e1403]: SNAP EBT
+                          - paragraph [ref=e1404]:
+                            - button "In Dairy on the Back Wall":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e1407] [cursor=pointer]:
+                        - generic [ref=e1408]: Add to cart
+                - generic [ref=e1411]:
+                  - button "Add Central Market Pasture-Raised Heirloom Colorful Large Grade A Eggs, 12 ct to list" [ref=e1413] [cursor=pointer]:
+                    - img [ref=e1416]
+                  - generic [ref=e1418]:
+                    - generic [ref=e1421]:
+                      - link [ref=e1422] [cursor=pointer]:
+                        - /url: /product-detail/central-market-pasture-raised-heirloom-colorful-large-grade-a-eggs-12-ct/8446072
+                        - list [ref=e1428]:
+                          - listitem [ref=e1429]:
+                            - img [ref=e1432]
+                          - listitem [ref=e1433]:
+                            - img [ref=e1436]
+                          - listitem [ref=e1437]:
+                            - img [ref=e1440]
+                      - list [ref=e1441]:
+                        - listitem [ref=e1442]
+                        - listitem [ref=e1443]
+                        - listitem [ref=e1444]
+                    - generic [ref=e1445]:
+                      - link "Central Market Pasture-Raised Heirloom Colorful Large Grade A Eggs, 12 ct, $7.38 each. $0.62 per ct." [ref=e1446] [cursor=pointer]:
+                        - /url: /product-detail/central-market-pasture-raised-heirloom-colorful-large-grade-a-eggs-12-ct/8446072
+                        - generic [ref=e1451]:
+                          - generic [ref=e1452]:
+                            - generic [ref=e1453]:
+                              - generic [ref=e1454]: $7.38
+                              - generic [ref=e1455]: each
+                            - generic [ref=e1456]: ($0.62 / ct)
+                          - generic "Central Market Pasture-Raised Heirloom Colorful Large Grade A Eggs, 12 ct" [ref=e1458]
+                          - paragraph [ref=e1459]: SNAP EBT
+                          - paragraph [ref=e1460]:
+                            - button "In Dairy on the Back Wall":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e1463] [cursor=pointer]:
+                        - generic [ref=e1464]: Add to cart
+                - generic [ref=e1467]:
+                  - button "Add H-E-B Free Range Omega-3 Grade A Large Brown Eggs, 12 ct to list" [ref=e1469] [cursor=pointer]:
+                    - img [ref=e1472]
+                  - generic [ref=e1474]:
+                    - link [ref=e1478] [cursor=pointer]:
+                      - /url: /product-detail/h-e-b-free-range-omega-3-grade-a-large-brown-eggs-12-ct/8845019
+                      - list [ref=e1484]:
+                        - listitem [ref=e1485]:
+                          - img [ref=e1488]
+                    - generic [ref=e1489]:
+                      - link "H-E-B Free Range Omega-3 Grade A Large Brown Eggs, 12 ct, $4.46 each. $0.37 per ct." [ref=e1490] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-free-range-omega-3-grade-a-large-brown-eggs-12-ct/8845019
+                        - generic [ref=e1495]:
+                          - generic [ref=e1496]:
+                            - generic [ref=e1497]:
+                              - generic [ref=e1498]: $4.46
+                              - generic [ref=e1499]: each
+                            - generic [ref=e1500]: ($0.37 / ct)
+                          - generic "H-E-B Free Range Omega-3 Grade A Large Brown Eggs, 12 ct" [ref=e1502]
+                          - paragraph [ref=e1503]: SNAP EBT
+                          - paragraph [ref=e1504]:
+                            - button "In Dairy on the Back Wall":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e1507] [cursor=pointer]:
+                        - generic [ref=e1508]: Add to cart
+                - generic [ref=e1511]:
+                  - button "Add H-E-B Grade A Cage Free Jumbo Brown Eggs, 12 ct to list" [ref=e1513] [cursor=pointer]:
+                    - img [ref=e1516]
+                  - generic [ref=e1518]:
+                    - generic [ref=e1521]:
+                      - link [ref=e1522] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-grade-a-cage-free-jumbo-brown-nbsp-eggs-12-ct/7961521
+                        - list [ref=e1528]:
+                          - listitem [ref=e1529]:
+                            - img [ref=e1532]
+                          - listitem [ref=e1533]:
+                            - img [ref=e1536]
+                          - listitem [ref=e1537]:
+                            - img [ref=e1540]
+                          - listitem [ref=e1541]:
+                            - img [ref=e1544]
+                      - list [ref=e1545]:
+                        - listitem [ref=e1546]
+                        - listitem [ref=e1547]
+                        - listitem [ref=e1548]
+                        - listitem [ref=e1549]
+                    - generic [ref=e1550]:
+                      - link "H-E-B Grade A Cage Free Jumbo Brown&nbsp;Eggs, 12 ct, Price Cut $2.76 each, Regularly $3.26 each. $0.23 per ct." [ref=e1551] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-grade-a-cage-free-jumbo-brown-nbsp-eggs-12-ct/7961521
+                        - generic [ref=e1554]:
+                          - paragraph [ref=e1556]: Price cut
+                          - generic [ref=e1557]:
+                            - generic [ref=e1558]:
+                              - paragraph [ref=e1559]: $3.26
+                              - generic [ref=e1560]:
+                                - generic [ref=e1561]: $2.76
+                                - generic [ref=e1562]: each
+                              - generic [ref=e1563]: ($0.23 / ct)
+                            - generic "H-E-B Grade A Cage Free Jumbo Brown Eggs, 12 ct" [ref=e1565]
+                            - paragraph [ref=e1566]: SNAP EBT
+                            - paragraph [ref=e1567]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e1570] [cursor=pointer]:
+                        - generic [ref=e1571]: Add to cart
+                - generic [ref=e1574]:
+                  - button "Add Central Market Organic Pasture Raised No Soy Large Brown Eggs, 12 ct to list" [ref=e1576] [cursor=pointer]:
+                    - img [ref=e1579]
+                  - generic [ref=e1581]:
+                    - generic [ref=e1584]:
+                      - link [ref=e1585] [cursor=pointer]:
+                        - /url: /product-detail/central-market-organic-pasture-raised-no-soy-large-brown-eggs-12-ct/2089029
+                        - list [ref=e1591]:
+                          - listitem [ref=e1592]:
+                            - img [ref=e1595]
+                          - listitem [ref=e1596]:
+                            - img [ref=e1599]
+                      - list [ref=e1600]:
+                        - listitem [ref=e1601]
+                        - listitem [ref=e1602]
+                    - generic [ref=e1603]:
+                      - link "Central Market Organic Pasture Raised No Soy Large Brown Eggs, 12 ct, $7.38 each. $0.62 per ct." [ref=e1604] [cursor=pointer]:
+                        - /url: /product-detail/central-market-organic-pasture-raised-no-soy-large-brown-eggs-12-ct/2089029
+                        - generic [ref=e1609]:
+                          - generic [ref=e1610]:
+                            - generic [ref=e1611]:
+                              - generic [ref=e1612]: $7.38
+                              - generic [ref=e1613]: each
+                            - generic [ref=e1614]: ($0.62 / ct)
+                          - generic "Central Market Organic Pasture Raised No Soy Large Brown Eggs, 12 ct" [ref=e1616]
+                          - paragraph [ref=e1617]: SNAP EBT
+                          - paragraph [ref=e1618]:
+                            - button "In Dairy on the Back Wall":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e1621] [cursor=pointer]:
+                        - generic [ref=e1622]: Add to cart
+                - generic [ref=e1625]:
+                  - button "Add Sunups Grade A Large White Eggs, 12 ct to list" [ref=e1627] [cursor=pointer]:
+                    - img [ref=e1630]
+                  - generic [ref=e1632]:
+                    - link [ref=e1636] [cursor=pointer]:
+                      - /url: /product-detail/sunups-grade-a-large-white-eggs-12-ct/392291
+                      - list [ref=e1642]:
+                        - listitem [ref=e1643]:
+                          - img [ref=e1646]
+                    - generic [ref=e1647]:
+                      - link "Sunups Grade A Large White Eggs, 12 ct, Price Cut $1.66 each, Regularly $1.97 each. $0.14 per ct." [ref=e1648] [cursor=pointer]:
+                        - /url: /product-detail/sunups-grade-a-large-white-eggs-12-ct/392291
+                        - generic [ref=e1651]:
+                          - paragraph [ref=e1653]: Price cut
+                          - generic [ref=e1654]:
+                            - generic [ref=e1655]:
+                              - paragraph [ref=e1656]: $1.97
+                              - generic [ref=e1657]:
+                                - generic [ref=e1658]: $1.66
+                                - generic [ref=e1659]: each
+                              - generic [ref=e1660]: ($0.14 / ct)
+                            - generic "Sunups Grade A Large White Eggs, 12 ct" [ref=e1662]
+                            - paragraph [ref=e1663]: SNAP EBT
+                            - paragraph [ref=e1664]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e1667] [cursor=pointer]:
+                        - generic [ref=e1668]: Add to cart
+                - generic [ref=e1671]:
+                  - button "Add H-E-B Organics Grade A Cage-Free Large Brown Eggs, 12 ct to list" [ref=e1673] [cursor=pointer]:
+                    - img [ref=e1676]
+                  - generic [ref=e1678]:
+                    - link [ref=e1682] [cursor=pointer]:
+                      - /url: /product-detail/h-e-b-organics-grade-a-cage-free-large-brown-eggs-12-ct/591790
+                      - list [ref=e1688]:
+                        - listitem [ref=e1689]:
+                          - img [ref=e1692]
+                    - generic [ref=e1693]:
+                      - link "H-E-B Organics Grade A Cage-Free Large Brown Eggs, 12 ct, $4.72 each. $0.39 per ct." [ref=e1694] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-organics-grade-a-cage-free-large-brown-eggs-12-ct/591790
+                        - generic [ref=e1699]:
+                          - generic [ref=e1700]:
+                            - generic [ref=e1701]:
+                              - generic [ref=e1702]: $4.72
+                              - generic [ref=e1703]: each
+                            - generic [ref=e1704]: ($0.39 / ct)
+                          - generic "H-E-B Organics Grade A Cage-Free Large Brown Eggs, 12 ct" [ref=e1706]
+                          - paragraph [ref=e1707]: SNAP EBT
+                          - paragraph [ref=e1708]:
+                            - button "In Dairy on the Back Wall":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e1711] [cursor=pointer]:
+                        - generic [ref=e1712]: Add to cart
+                - generic [ref=e1715]:
+                  - button "Add H-E-B Organics Grade A Cage Free Jumbo Brown Eggs, 12 ct to list" [ref=e1717] [cursor=pointer]:
+                    - img [ref=e1720]
+                  - generic [ref=e1722]:
+                    - link [ref=e1726] [cursor=pointer]:
+                      - /url: /product-detail/h-e-b-organics-grade-a-cage-free-jumbo-brown-eggs-12-ct/1414070
+                      - list [ref=e1732]:
+                        - listitem [ref=e1733]:
+                          - img [ref=e1736]
+                    - generic [ref=e1737]:
+                      - link "H-E-B Organics Grade A Cage Free Jumbo Brown Eggs, 12 ct, $5.02 each. $0.42 per ct." [ref=e1738] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-organics-grade-a-cage-free-jumbo-brown-eggs-12-ct/1414070
+                        - generic [ref=e1743]:
+                          - generic [ref=e1744]:
+                            - generic [ref=e1745]:
+                              - generic [ref=e1746]: $5.02
+                              - generic [ref=e1747]: each
+                            - generic [ref=e1748]: ($0.42 / ct)
+                          - generic "H-E-B Organics Grade A Cage Free Jumbo Brown Eggs, 12 ct" [ref=e1750]
+                          - paragraph [ref=e1751]: SNAP EBT
+                          - paragraph [ref=e1752]:
+                            - button "In Dairy on the Back Wall":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e1755] [cursor=pointer]:
+                        - generic [ref=e1756]: Add to cart
+                - generic [ref=e1759]:
+                  - button "Add Hill Country Fare Grade A Large White Eggs, 18 ct to list" [ref=e1761] [cursor=pointer]:
+                    - img [ref=e1764]
+                  - generic [ref=e1766]:
+                    - link [ref=e1770] [cursor=pointer]:
+                      - /url: /product-detail/hill-country-fare-grade-a-large-white-eggs-18-ct/325140
+                      - list [ref=e1776]:
+                        - listitem [ref=e1777]:
+                          - img [ref=e1780]
+                    - generic [ref=e1781]:
+                      - link "Hill Country Fare Grade A Large White Eggs, 18 ct, Price Cut $2.47 each, Regularly $2.92 each. $0.14 per ct." [ref=e1782] [cursor=pointer]:
+                        - /url: /product-detail/hill-country-fare-grade-a-large-white-eggs-18-ct/325140
+                        - generic [ref=e1785]:
+                          - paragraph [ref=e1787]: Price cut
+                          - generic [ref=e1788]:
+                            - generic [ref=e1789]:
+                              - paragraph [ref=e1790]: $2.92
+                              - generic [ref=e1791]:
+                                - generic [ref=e1792]: $2.47
+                                - generic [ref=e1793]: each
+                              - generic [ref=e1794]: ($0.14 / ct)
+                            - generic "Hill Country Fare Grade A Large White Eggs, 18 ct" [ref=e1796]
+                            - paragraph [ref=e1797]: SNAP EBT
+                            - paragraph [ref=e1798]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                      - button "Out of stock" [disabled] [ref=e1801]:
+                        - generic [ref=e1802]: Out of stock
+                  - button "Find similar items" [ref=e1806] [cursor=pointer]:
+                    - generic [ref=e1807]: Find similar items
+                - generic [ref=e1809]:
+                  - button "Add Hill Country Fare Grade A Extra Large White Eggs, 18 ct to list" [ref=e1811] [cursor=pointer]:
+                    - img [ref=e1814]
+                  - generic [ref=e1816]:
+                    - link [ref=e1820] [cursor=pointer]:
+                      - /url: /product-detail/hill-country-fare-grade-a-extra-large-white-eggs-18-ct/325141
+                      - list [ref=e1826]:
+                        - listitem [ref=e1827]:
+                          - img [ref=e1830]
+                    - generic [ref=e1831]:
+                      - link "Hill Country Fare Grade A Extra Large White Eggs, 18 ct, Price Cut $2.76 each, Regularly $3.26 each. $0.15 per ct." [ref=e1832] [cursor=pointer]:
+                        - /url: /product-detail/hill-country-fare-grade-a-extra-large-white-eggs-18-ct/325141
+                        - generic [ref=e1835]:
+                          - paragraph [ref=e1837]: Price cut
+                          - generic [ref=e1838]:
+                            - generic [ref=e1839]:
+                              - paragraph [ref=e1840]: $3.26
+                              - generic [ref=e1841]:
+                                - generic [ref=e1842]: $2.76
+                                - generic [ref=e1843]: each
+                              - generic [ref=e1844]: ($0.15 / ct)
+                            - generic "Hill Country Fare Grade A Extra Large White Eggs, 18 ct" [ref=e1846]
+                            - paragraph [ref=e1847]: SNAP EBT
+                            - paragraph [ref=e1848]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                      - button "Out of stock" [disabled] [ref=e1851]:
+                        - generic [ref=e1852]: Out of stock
+                  - button "Find similar items" [ref=e1856] [cursor=pointer]:
+                    - generic [ref=e1857]: Find similar items
+                - generic [ref=e1859]:
+                  - button "Add Eggland's Best Grade AA Hard-Cooked Peeled Medium Eggs, 6 ct to list" [ref=e1861] [cursor=pointer]:
+                    - img [ref=e1864]
+                  - generic [ref=e1866]:
+                    - generic [ref=e1869]:
+                      - link [ref=e1870] [cursor=pointer]:
+                        - /url: /product-detail/eggland-s-best-grade-aa-hard-cooked-peeled-medium-eggs-6-ct/1171096
+                        - list [ref=e1876]:
+                          - listitem [ref=e1877]:
+                            - img [ref=e1880]
+                          - listitem [ref=e1881]:
+                            - img [ref=e1884]
+                          - listitem [ref=e1885]:
+                            - img [ref=e1888]
+                          - listitem [ref=e1889]:
+                            - img [ref=e1892]
+                          - listitem [ref=e1893]:
+                            - img [ref=e1896]
+                      - list [ref=e1897]:
+                        - listitem [ref=e1898]
+                        - listitem [ref=e1899]
+                        - listitem [ref=e1900]
+                        - listitem [ref=e1901]
+                        - listitem [ref=e1902]
+                    - generic [ref=e1903]:
+                      - link "Eggland's Best Grade AA Hard-Cooked Peeled Medium Eggs, 6 ct, $3.68 each. $0.61 per ct." [ref=e1904] [cursor=pointer]:
+                        - /url: /product-detail/eggland-s-best-grade-aa-hard-cooked-peeled-medium-eggs-6-ct/1171096
+                        - generic [ref=e1909]:
+                          - generic [ref=e1910]:
+                            - generic [ref=e1911]:
+                              - generic [ref=e1912]: $3.68
+                              - generic [ref=e1913]: each
+                            - generic [ref=e1914]: ($0.61 / ct)
+                          - generic "Eggland's Best Grade AA Hard-Cooked Peeled Medium Eggs, 6 ct" [ref=e1916]
+                          - paragraph [ref=e1917]: SNAP EBT
+                          - paragraph [ref=e1918]:
+                            - button "In Dairy on the Back Wall":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e1921] [cursor=pointer]:
+                        - generic [ref=e1922]: Add to cart
+                - generic [ref=e1925]:
+                  - button "Add Farmhouse Grade A Cage Free Jumbo Brown Eggs, 12 ct to list" [ref=e1927] [cursor=pointer]:
+                    - img [ref=e1930]
+                  - generic [ref=e1932]:
+                    - link [ref=e1936] [cursor=pointer]:
+                      - /url: /product-detail/farmhouse-grade-a-cage-free-jumbo-brown-eggs-12-ct/469681
+                      - list [ref=e1942]:
+                        - listitem [ref=e1943]:
+                          - img [ref=e1946]
+                    - generic [ref=e1947]:
+                      - link "Farmhouse Grade A Cage Free Jumbo Brown Eggs, 12 ct, $4.26 each. $0.36 per ct." [ref=e1948] [cursor=pointer]:
+                        - /url: /product-detail/farmhouse-grade-a-cage-free-jumbo-brown-eggs-12-ct/469681
+                        - generic [ref=e1953]:
+                          - generic [ref=e1954]:
+                            - generic [ref=e1955]:
+                              - generic [ref=e1956]: $4.26
+                              - generic [ref=e1957]: each
+                            - generic [ref=e1958]: ($0.36 / ct)
+                          - generic "Farmhouse Grade A Cage Free Jumbo Brown Eggs, 12 ct" [ref=e1960]
+                          - paragraph [ref=e1961]: SNAP EBT
+                          - paragraph [ref=e1962]:
+                            - button "In Dairy on the Back Wall":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e1965] [cursor=pointer]:
+                        - generic [ref=e1966]: Add to cart
+                - generic [ref=e1969]:
+                  - button "Add Farmhouse Grade A Cage Free Large Brown Eggs, 12 ct to list" [ref=e1971] [cursor=pointer]:
+                    - img [ref=e1974]
+                  - generic [ref=e1976]:
+                    - generic [ref=e1979]:
+                      - link [ref=e1980] [cursor=pointer]:
+                        - /url: /product-detail/farmhouse-grade-a-cage-free-large-brown-eggs-12-ct/313771
+                        - list [ref=e1986]:
+                          - listitem [ref=e1987]:
+                            - img [ref=e1990]
+                          - listitem [ref=e1991]:
+                            - img [ref=e1994]
+                          - listitem [ref=e1995]:
+                            - img [ref=e1998]
+                          - listitem [ref=e1999]:
+                            - img [ref=e2002]
+                          - listitem [ref=e2003]:
+                            - img [ref=e2006]
+                      - list [ref=e2007]:
+                        - listitem [ref=e2008]
+                        - listitem [ref=e2009]
+                        - listitem [ref=e2010]
+                        - listitem [ref=e2011]
+                        - listitem [ref=e2012]
+                    - generic [ref=e2013]:
+                      - link "Farmhouse Grade A Cage Free Large Brown Eggs, 12 ct, $3.56 each. $0.30 per ct." [ref=e2014] [cursor=pointer]:
+                        - /url: /product-detail/farmhouse-grade-a-cage-free-large-brown-eggs-12-ct/313771
+                        - generic [ref=e2019]:
+                          - generic [ref=e2020]:
+                            - generic [ref=e2021]:
+                              - generic [ref=e2022]: $3.56
+                              - generic [ref=e2023]: each
+                            - generic [ref=e2024]: ($0.30 / ct)
+                          - generic "Farmhouse Grade A Cage Free Large Brown Eggs, 12 ct" [ref=e2026]
+                          - paragraph [ref=e2027]: SNAP EBT
+                          - paragraph [ref=e2028]:
+                            - button "In Dairy on the Back Wall":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: In Dairy on the Back Wall
+                      - button "Out of stock" [disabled] [ref=e2031]:
+                        - generic [ref=e2032]: Out of stock
+                  - button "Find similar items" [ref=e2036] [cursor=pointer]:
+                    - generic [ref=e2037]: Find similar items
+                - generic [ref=e2039]:
+                  - button "Add Hill Country Fare Grade A Large White Eggs - Texas Size Pack, 5 Dozen, 60 ct to list" [ref=e2041] [cursor=pointer]:
+                    - img [ref=e2044]
+                  - generic [ref=e2046]:
+                    - link [ref=e2050] [cursor=pointer]:
+                      - /url: /product-detail/hill-country-fare-grade-a-large-white-eggs-nbsp-texas-size-pack-5-dozen-60-ct/1779527
+                      - list [ref=e2056]:
+                        - listitem [ref=e2057]:
+                          - img [ref=e2060]
+                    - generic [ref=e2061]:
+                      - link "Hill Country Fare Grade A Large White Eggs&nbsp;- Texas Size Pack, 5 Dozen, 60 ct, Price Cut $8.12 each, Regularly $9.56 each. $0.14 per ct." [ref=e2062] [cursor=pointer]:
+                        - /url: /product-detail/hill-country-fare-grade-a-large-white-eggs-nbsp-texas-size-pack-5-dozen-60-ct/1779527
+                        - generic [ref=e2065]:
+                          - paragraph [ref=e2067]: Price cut
+                          - generic [ref=e2068]:
+                            - generic [ref=e2069]:
+                              - paragraph [ref=e2070]: $9.56
+                              - generic [ref=e2071]:
+                                - generic [ref=e2072]: $8.12
+                                - generic [ref=e2073]: each
+                              - generic [ref=e2074]: ($0.14 / ct)
+                            - generic "Hill Country Fare Grade A Large White Eggs - Texas Size Pack, 5 Dozen, 60 ct" [ref=e2076]
+                            - paragraph [ref=e2077]: SNAP EBT
+                            - paragraph [ref=e2078]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                      - button "Out of stock" [disabled] [ref=e2081]:
+                        - generic [ref=e2082]: Out of stock
+                  - button "Find similar items" [ref=e2086] [cursor=pointer]:
+                    - generic [ref=e2087]: Find similar items
+                - generic [ref=e2089]:
+                  - button "Add H-E-B Organics Grade A Omega-3 Cage-Free Large Brown Eggs, 12 ct to list" [ref=e2091] [cursor=pointer]:
+                    - img [ref=e2094]
+                  - generic [ref=e2096]:
+                    - link [ref=e2100] [cursor=pointer]:
+                      - /url: /product-detail/h-e-b-organics-grade-a-omega-3-cage-free-large-brown-eggs-12-ct/2094312
+                      - list [ref=e2106]:
+                        - listitem [ref=e2107]:
+                          - img [ref=e2110]
+                    - generic [ref=e2111]:
+                      - link "H-E-B Organics Grade A Omega-3 Cage-Free Large Brown Eggs, 12 ct, $5.12 each. $0.43 per ct." [ref=e2112] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-organics-grade-a-omega-3-cage-free-large-brown-eggs-12-ct/2094312
+                        - generic [ref=e2117]:
+                          - generic [ref=e2118]:
+                            - generic [ref=e2119]:
+                              - generic [ref=e2120]: $5.12
+                              - generic [ref=e2121]: each
+                            - generic [ref=e2122]: ($0.43 / ct)
+                          - generic "H-E-B Organics Grade A Omega-3 Cage-Free Large Brown Eggs, 12 ct" [ref=e2124]
+                          - paragraph [ref=e2125]: SNAP EBT
+                          - paragraph [ref=e2126]:
+                            - button "In Dairy on the Back Wall":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e2129] [cursor=pointer]:
+                        - generic [ref=e2130]: Add to cart
+                - generic [ref=e2133]:
+                  - button "Add Hill Country Fare Real Egg - Original , 32 oz to list" [ref=e2135] [cursor=pointer]:
+                    - img [ref=e2138]
+                  - generic [ref=e2140]:
+                    - generic [ref=e2143]:
+                      - link [ref=e2144] [cursor=pointer]:
+                        - /url: /product-detail/hill-country-fare-real-egg-original-nbsp-32-oz/1412027
+                        - list [ref=e2150]:
+                          - listitem [ref=e2151]:
+                            - img [ref=e2154]
+                          - listitem [ref=e2155]:
+                            - img [ref=e2158]
+                      - list [ref=e2159]:
+                        - listitem [ref=e2160]
+                        - listitem [ref=e2161]
+                    - generic [ref=e2162]:
+                      - link "Hill Country Fare Real Egg - Original&nbsp;, 32 oz, $4.87 each. $0.15 per oz." [ref=e2163] [cursor=pointer]:
+                        - /url: /product-detail/hill-country-fare-real-egg-original-nbsp-32-oz/1412027
+                        - generic [ref=e2168]:
+                          - generic [ref=e2169]:
+                            - generic [ref=e2170]:
+                              - generic [ref=e2171]: $4.87
+                              - generic [ref=e2172]: each
+                            - generic [ref=e2173]: ($0.15 / oz)
+                          - generic "Hill Country Fare Real Egg - Original , 32 oz" [ref=e2175]
+                          - paragraph [ref=e2176]: SNAP EBT
+                          - paragraph [ref=e2177]:
+                            - button "In Dairy on the Back Wall":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e2180] [cursor=pointer]:
+                        - generic [ref=e2181]: Add to cart
+                - generic [ref=e2184]:
+                  - button "Add Egg Beaters Liquid Egg Whites, 32 oz to list" [ref=e2186] [cursor=pointer]:
+                    - img [ref=e2189]
+                  - generic [ref=e2191]:
+                    - link [ref=e2195] [cursor=pointer]:
+                      - /url: /product-detail/egg-beaters-liquid-egg-whites-32-oz/1277003
+                      - list [ref=e2201]:
+                        - listitem [ref=e2202]:
+                          - img [ref=e2205]
+                    - generic [ref=e2206]:
+                      - link "Egg Beaters Liquid Egg Whites, 32 oz, $5.24 each. $0.16 per oz." [ref=e2207] [cursor=pointer]:
+                        - /url: /product-detail/egg-beaters-liquid-egg-whites-32-oz/1277003
+                        - generic [ref=e2212]:
+                          - generic [ref=e2213]:
+                            - generic [ref=e2214]:
+                              - generic [ref=e2215]: $5.24
+                              - generic [ref=e2216]: each
+                            - generic [ref=e2217]: ($0.16 / oz)
+                          - generic "Egg Beaters Liquid Egg Whites, 32 oz" [ref=e2219]
+                          - paragraph [ref=e2220]: SNAP EBT
+                          - paragraph [ref=e2221]:
+                            - button "In Dairy on the Back Wall":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e2224] [cursor=pointer]:
+                        - generic [ref=e2225]: Add to cart
+                - generic [ref=e2228]:
+                  - button "Add Kramer Farms Hard Boiled Eggs, 6 ct to list" [ref=e2230] [cursor=pointer]:
+                    - img [ref=e2233]
+                  - generic [ref=e2235]:
+                    - link [ref=e2239] [cursor=pointer]:
+                      - /url: /product-detail/kramer-farms-hard-boiled-eggs-6-ct/6396122
+                      - list [ref=e2245]:
+                        - listitem [ref=e2246]:
+                          - img [ref=e2249]
+                    - generic [ref=e2250]:
+                      - link "Kramer Farms Hard Boiled Eggs, 6 ct, $2.98 each. $0.50 per ct." [ref=e2251] [cursor=pointer]:
+                        - /url: /product-detail/kramer-farms-hard-boiled-eggs-6-ct/6396122
+                        - generic [ref=e2256]:
+                          - generic [ref=e2257]:
+                            - generic [ref=e2258]:
+                              - generic [ref=e2259]: $2.98
+                              - generic [ref=e2260]: each
+                            - generic [ref=e2261]: ($0.50 / ct)
+                          - generic "Kramer Farms Hard Boiled Eggs, 6 ct" [ref=e2263]
+                          - paragraph [ref=e2264]: SNAP EBT
+                          - paragraph [ref=e2265]:
+                            - button "On the Right Edge of Meal Simple":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: On the Right Edge of Meal Simple
+                      - button "Add to cart" [ref=e2268] [cursor=pointer]:
+                        - generic [ref=e2269]: Add to cart
+                - generic [ref=e2272]:
+                  - button "Add Hill Country Fare Liquid Egg Whites, 32 oz to list" [ref=e2274] [cursor=pointer]:
+                    - img [ref=e2277]
+                  - generic [ref=e2279]:
+                    - link [ref=e2283] [cursor=pointer]:
+                      - /url: /product-detail/hill-country-fare-liquid-egg-whites-32-oz/1412036
+                      - list [ref=e2289]:
+                        - listitem [ref=e2290]:
+                          - img [ref=e2293]
+                    - generic [ref=e2294]:
+                      - link "Hill Country Fare Liquid Egg Whites, 32 oz, $4.87 each. $0.15 per oz." [ref=e2295] [cursor=pointer]:
+                        - /url: /product-detail/hill-country-fare-liquid-egg-whites-32-oz/1412036
+                        - generic [ref=e2300]:
+                          - generic [ref=e2301]:
+                            - generic [ref=e2302]:
+                              - generic [ref=e2303]: $4.87
+                              - generic [ref=e2304]: each
+                            - generic [ref=e2305]: ($0.15 / oz)
+                          - generic "Hill Country Fare Liquid Egg Whites, 32 oz" [ref=e2307]
+                          - paragraph [ref=e2308]: SNAP EBT
+                          - paragraph [ref=e2309]:
+                            - button "In Dairy on the Back Wall":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e2312] [cursor=pointer]:
+                        - generic [ref=e2313]: Add to cart
+                - generic [ref=e2316]:
+                  - button "Add Kramer Farms Hard Boiled Eggs, 2 ct to list" [ref=e2318] [cursor=pointer]:
+                    - img [ref=e2321]
+                  - generic [ref=e2323]:
+                    - link [ref=e2327] [cursor=pointer]:
+                      - /url: /product-detail/kramer-farms-hard-boiled-eggs-2-ct/6396121
+                      - list [ref=e2333]:
+                        - listitem [ref=e2334]:
+                          - img [ref=e2337]
+                    - generic [ref=e2338]:
+                      - link "Kramer Farms Hard Boiled Eggs, 2 ct, $1.68 each. $0.84 per ct." [ref=e2339] [cursor=pointer]:
+                        - /url: /product-detail/kramer-farms-hard-boiled-eggs-2-ct/6396121
+                        - generic [ref=e2344]:
+                          - generic [ref=e2345]:
+                            - generic [ref=e2346]:
+                              - generic [ref=e2347]: $1.68
+                              - generic [ref=e2348]: each
+                            - generic [ref=e2349]: ($0.84 / ct)
+                          - generic "Kramer Farms Hard Boiled Eggs, 2 ct" [ref=e2351]
+                          - paragraph [ref=e2352]: SNAP EBT
+                          - paragraph [ref=e2353]:
+                            - button "On the Right Edge of Meal Simple":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: On the Right Edge of Meal Simple
+                      - button "Add to cart" [ref=e2356] [cursor=pointer]:
+                        - generic [ref=e2357]: Add to cart
+                - generic [ref=e2360]:
+                  - button "Add Egg Beaters Pour Spout, 32 oz to list" [ref=e2362] [cursor=pointer]:
+                    - img [ref=e2365]
+                  - generic [ref=e2367]:
+                    - link [ref=e2371] [cursor=pointer]:
+                      - /url: /product-detail/egg-beaters-pour-spout-32-oz/517416
+                      - list [ref=e2377]:
+                        - listitem [ref=e2378]:
+                          - img [ref=e2381]
+                    - generic [ref=e2382]:
+                      - link "Egg Beaters Pour Spout, 32 oz, $5.24 each. $0.16 per oz." [ref=e2383] [cursor=pointer]:
+                        - /url: /product-detail/egg-beaters-pour-spout-32-oz/517416
+                        - generic [ref=e2388]:
+                          - generic [ref=e2389]:
+                            - generic [ref=e2390]:
+                              - generic [ref=e2391]: $5.24
+                              - generic [ref=e2392]: each
+                            - generic [ref=e2393]: ($0.16 / oz)
+                          - generic "Egg Beaters Pour Spout, 32 oz" [ref=e2395]
+                          - paragraph [ref=e2396]: SNAP EBT
+                          - paragraph [ref=e2397]:
+                            - button "In Dairy on the Back Wall":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e2400] [cursor=pointer]:
+                        - generic [ref=e2401]: Add to cart
+                - generic [ref=e2404]:
+                  - button "Add H-E-B Cage Free Liquid Egg Whites, 16 oz to list" [ref=e2406] [cursor=pointer]:
+                    - img [ref=e2409]
+                  - generic [ref=e2411]:
+                    - generic [ref=e2414]:
+                      - link [ref=e2415] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-cage-free-liquid-egg-whites-16-oz/2420515
+                        - list [ref=e2421]:
+                          - listitem [ref=e2422]:
+                            - img [ref=e2425]
+                          - listitem [ref=e2426]:
+                            - img [ref=e2429]
+                      - list [ref=e2430]:
+                        - listitem [ref=e2431]
+                        - listitem [ref=e2432]
+                    - generic [ref=e2433]:
+                      - link "H-E-B Cage Free Liquid Egg Whites, 16 oz, $3.08 each. $0.19 per oz." [ref=e2434] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-cage-free-liquid-egg-whites-16-oz/2420515
+                        - generic [ref=e2439]:
+                          - generic [ref=e2440]:
+                            - generic [ref=e2441]:
+                              - generic [ref=e2442]: $3.08
+                              - generic [ref=e2443]: each
+                            - generic [ref=e2444]: ($0.19 / oz)
+                          - generic "H-E-B Cage Free Liquid Egg Whites, 16 oz" [ref=e2446]
+                          - paragraph [ref=e2447]: SNAP EBT
+                          - paragraph [ref=e2448]:
+                            - button "In Dairy on the Back Wall":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e2451] [cursor=pointer]:
+                        - generic [ref=e2452]: Add to cart
+                - generic [ref=e2455]:
+                  - button "Add Just Egg Plant Based Egg, 16 oz to list" [ref=e2457] [cursor=pointer]:
+                    - img [ref=e2460]
+                  - generic [ref=e2462]:
+                    - generic [ref=e2465]:
+                      - link [ref=e2466] [cursor=pointer]:
+                        - /url: /product-detail/just-egg-plant-based-egg-16-oz/10740523
+                        - list [ref=e2472]:
+                          - listitem [ref=e2473]:
+                            - img [ref=e2476]
+                          - listitem [ref=e2477]:
+                            - img [ref=e2480]
+                          - listitem [ref=e2481]:
+                            - img [ref=e2484]
+                          - listitem [ref=e2485]:
+                            - img [ref=e2488]
+                      - list [ref=e2489]:
+                        - listitem [ref=e2490]
+                        - listitem [ref=e2491]
+                        - listitem [ref=e2492]
+                        - listitem [ref=e2493]
+                    - generic [ref=e2494]:
+                      - link "Just Egg Plant Based Egg, 16 oz, $6.96 each. $0.44 per oz." [ref=e2495] [cursor=pointer]:
+                        - /url: /product-detail/just-egg-plant-based-egg-16-oz/10740523
+                        - generic [ref=e2500]:
+                          - generic [ref=e2501]:
+                            - generic [ref=e2502]:
+                              - generic [ref=e2503]: $6.96
+                              - generic [ref=e2504]: each
+                            - generic [ref=e2505]: ($0.44 / oz)
+                          - generic "Just Egg Plant Based Egg, 16 oz" [ref=e2507]
+                          - paragraph [ref=e2508]: SNAP EBT
+                          - paragraph [ref=e2509]:
+                            - button "In Dairy on the Back Wall":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e2512] [cursor=pointer]:
+                        - generic [ref=e2513]: Add to cart
+                - generic [ref=e2516]:
+                  - button "Add Bob Evans Liquid Egg Whites, 32 oz to list" [ref=e2518] [cursor=pointer]:
+                    - img [ref=e2521]
+                  - generic [ref=e2523]:
+                    - link [ref=e2527] [cursor=pointer]:
+                      - /url: /product-detail/bob-evans-liquid-egg-whites-32-oz/3376659
+                      - list [ref=e2533]:
+                        - listitem [ref=e2534]:
+                          - img [ref=e2537]
+                    - generic [ref=e2538]:
+                      - link "Bob Evans Liquid Egg Whites, 32 oz, $5.87 each. $0.18 per oz." [ref=e2539] [cursor=pointer]:
+                        - /url: /product-detail/bob-evans-liquid-egg-whites-32-oz/3376659
+                        - generic [ref=e2544]:
+                          - generic [ref=e2545]:
+                            - generic [ref=e2546]:
+                              - generic [ref=e2547]: $5.87
+                              - generic [ref=e2548]: each
+                            - generic [ref=e2549]: ($0.18 / oz)
+                          - generic "Bob Evans Liquid Egg Whites, 32 oz" [ref=e2551]
+                          - paragraph [ref=e2552]: SNAP EBT
+                          - paragraph [ref=e2553]:
+                            - button "In Dairy on the Back Wall":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e2556] [cursor=pointer]:
+                        - generic [ref=e2557]: Add to cart
+                - generic [ref=e2560]:
+                  - button "Add New Barn Organic Pasture Raised Brown Eggs, 12 ct to list" [ref=e2562] [cursor=pointer]:
+                    - img [ref=e2565]
+                  - generic [ref=e2567]:
+                    - link [ref=e2571] [cursor=pointer]:
+                      - /url: /product-detail/new-barn-organic-pasture-raised-brown-eggs-12-ct/10937551
+                      - list [ref=e2577]:
+                        - listitem [ref=e2578]:
+                          - img [ref=e2581]
+                    - generic [ref=e2582]:
+                      - link "New Barn Organic Pasture Raised Brown Eggs, 12 ct, $7.68 each. $0.64 per ct." [ref=e2583] [cursor=pointer]:
+                        - /url: /product-detail/new-barn-organic-pasture-raised-brown-eggs-12-ct/10937551
+                        - generic [ref=e2588]:
+                          - generic [ref=e2589]:
+                            - generic [ref=e2590]:
+                              - generic [ref=e2591]: $7.68
+                              - generic [ref=e2592]: each
+                            - generic [ref=e2593]: ($0.64 / ct)
+                          - generic "New Barn Organic Pasture Raised Brown Eggs, 12 ct" [ref=e2595]
+                          - paragraph [ref=e2596]: SNAP EBT
+                          - paragraph [ref=e2597]:
+                            - button "In Dairy on the Back Wall":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e2600] [cursor=pointer]:
+                        - generic [ref=e2601]: Add to cart
+                - generic [ref=e2604]:
+                  - button "Add Eggland's Best Grade A Cage Free Extra Large White Eggs, 12 ct to list" [ref=e2606] [cursor=pointer]:
+                    - img [ref=e2609]
+                  - generic [ref=e2611]:
+                    - generic [ref=e2614]:
+                      - link [ref=e2615] [cursor=pointer]:
+                        - /url: /product-detail/eggland-s-best-grade-a-cage-free-extra-large-white-eggs-12-ct/5597020
+                        - list [ref=e2621]:
+                          - listitem [ref=e2622]:
+                            - img [ref=e2625]
+                          - listitem [ref=e2626]:
+                            - img [ref=e2629]
+                          - listitem [ref=e2630]:
+                            - img [ref=e2633]
+                          - listitem [ref=e2634]:
+                            - img [ref=e2637]
+                          - listitem [ref=e2638]:
+                            - img [ref=e2641]
+                      - list [ref=e2642]:
+                        - listitem [ref=e2643]
+                        - listitem [ref=e2644]
+                        - listitem [ref=e2645]
+                        - listitem [ref=e2646]
+                        - listitem [ref=e2647]
+                    - generic [ref=e2648]:
+                      - link "Eggland's Best Grade A Cage Free Extra Large White Eggs, 12 ct, $4.27 each. $0.36 per ct. Coupon available." [ref=e2649] [cursor=pointer]:
+                        - /url: /product-detail/eggland-s-best-grade-a-cage-free-extra-large-white-eggs-12-ct/5597020
+                        - generic [ref=e2652]:
+                          - paragraph [ref=e2654]: Coupon
+                          - generic [ref=e2655]:
+                            - generic [ref=e2656]:
+                              - generic [ref=e2657]:
+                                - generic [ref=e2658]: $4.27
+                                - generic [ref=e2659]: each
+                              - generic [ref=e2660]: ($0.36 / ct)
+                            - generic "Eggland's Best Grade A Cage Free Extra Large White Eggs, 12 ct" [ref=e2662]
+                            - paragraph [ref=e2663]: SNAP EBT
+                            - paragraph [ref=e2664]:
+                              - button "In Dairy on the Back Wall":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e2667] [cursor=pointer]:
+                        - generic [ref=e2668]: Add to cart
+                - generic [ref=e2671]:
+                  - button "Add NestFresh Free Range Hard Boiled Eggs, 6 ct to list" [ref=e2673] [cursor=pointer]:
+                    - img [ref=e2676]
+                  - generic [ref=e2678]:
+                    - generic [ref=e2681]:
+                      - link [ref=e2682] [cursor=pointer]:
+                        - /url: /product-detail/nestfresh-free-range-hard-boiled-eggs-6-ct/11780511
+                        - list [ref=e2688]:
+                          - listitem [ref=e2689]:
+                            - img [ref=e2692]
+                          - listitem [ref=e2693]:
+                            - img [ref=e2696]
+                      - list [ref=e2697]:
+                        - listitem [ref=e2698]
+                        - listitem [ref=e2699]
+                    - generic [ref=e2700]:
+                      - link "NestFresh Free Range Hard Boiled Eggs, 6 ct, $3.98 each. $0.66 per ct." [ref=e2701] [cursor=pointer]:
+                        - /url: /product-detail/nestfresh-free-range-hard-boiled-eggs-6-ct/11780511
+                        - generic [ref=e2706]:
+                          - generic [ref=e2707]:
+                            - generic [ref=e2708]:
+                              - generic [ref=e2709]: $3.98
+                              - generic [ref=e2710]: each
+                            - generic [ref=e2711]: ($0.66 / ct)
+                          - generic "NestFresh Free Range Hard Boiled Eggs, 6 ct" [ref=e2713]
+                          - paragraph [ref=e2714]: SNAP EBT
+                          - paragraph [ref=e2715]:
+                            - button "In Dairy on the Back Wall":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: In Dairy on the Back Wall
+                      - button "Out of stock" [disabled] [ref=e2718]:
+                        - generic [ref=e2719]: Out of stock
+                  - button "Find similar items" [ref=e2723] [cursor=pointer]:
+                    - generic [ref=e2724]: Find similar items
+                - generic [ref=e2726]:
+                  - button "Add Higher Harvest by H-E-B Low-Carb Lifestyle Egg White Bites – Uncured Ham & Gruyere Cheese, 2 ct to list" [ref=e2728] [cursor=pointer]:
+                    - img [ref=e2731]
+                  - generic [ref=e2733]:
+                    - link [ref=e2737] [cursor=pointer]:
+                      - /url: /product-detail/higher-harvest-by-h-e-b-low-carb-lifestyle-egg-white-bites-ndash-uncured-ham-gruyere-cheese-2-ct/9040535
+                      - list [ref=e2743]:
+                        - listitem [ref=e2744]:
+                          - img [ref=e2747]
+                    - generic [ref=e2748]:
+                      - link "Higher Harvest by H-E-B Low-Carb Lifestyle Egg White Bites &ndash; Uncured Ham & Gruyere Cheese, 2 ct, $3.99 each." [ref=e2749] [cursor=pointer]:
+                        - /url: /product-detail/higher-harvest-by-h-e-b-low-carb-lifestyle-egg-white-bites-ndash-uncured-ham-gruyere-cheese-2-ct/9040535
+                        - generic [ref=e2754]:
+                          - generic [ref=e2756]:
+                            - generic [ref=e2757]: $3.99
+                            - generic [ref=e2758]: each
+                          - generic "Higher Harvest by H-E-B Low-Carb Lifestyle Egg White Bites – Uncured Ham & Gruyere Cheese, 2 ct" [ref=e2760]
+                          - paragraph [ref=e2761]: SNAP EBT
+                          - paragraph [ref=e2762]:
+                            - button "On the Left Edge of Meat Market":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: On the Left Edge of Meat Market
+                      - button "Add to cart" [ref=e2765] [cursor=pointer]:
+                        - generic [ref=e2766]: Add to cart
+                - generic [ref=e2769]:
+                  - button "Add Higher Harvest by H-E-B Low-Carb Lifestyle Egg Bites – Uncured Bacon & Cheese, 2 ct to list" [ref=e2771] [cursor=pointer]:
+                    - img [ref=e2774]
+                  - generic [ref=e2776]:
+                    - link [ref=e2780] [cursor=pointer]:
+                      - /url: /product-detail/higher-harvest-by-h-e-b-low-carb-lifestyle-egg-bites-ndash-uncured-bacon-cheese-2-ct/9042514
+                      - list [ref=e2786]:
+                        - listitem [ref=e2787]:
+                          - img [ref=e2790]
+                    - generic [ref=e2791]:
+                      - link "Higher Harvest by H-E-B Low-Carb Lifestyle Egg Bites &ndash; Uncured Bacon & Cheese, 2 ct, $3.99 each." [ref=e2792] [cursor=pointer]:
+                        - /url: /product-detail/higher-harvest-by-h-e-b-low-carb-lifestyle-egg-bites-ndash-uncured-bacon-cheese-2-ct/9042514
+                        - generic [ref=e2797]:
+                          - generic [ref=e2799]:
+                            - generic [ref=e2800]: $3.99
+                            - generic [ref=e2801]: each
+                          - generic "Higher Harvest by H-E-B Low-Carb Lifestyle Egg Bites – Uncured Bacon & Cheese, 2 ct" [ref=e2803]
+                          - paragraph [ref=e2804]: SNAP EBT
+                          - paragraph [ref=e2805]:
+                            - button "On the Left Edge of Meat Market":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: On the Left Edge of Meat Market
+                      - button "Add to cart" [ref=e2808] [cursor=pointer]:
+                        - generic [ref=e2809]: Add to cart
+                - generic [ref=e2812]:
+                  - button "Add Meal Simple by H-E-B Snack Tray - Eggs, Cheese, Wheat Crisps & Grapes, 11.4 oz to list" [ref=e2814] [cursor=pointer]:
+                    - img [ref=e2817]
+                  - generic [ref=e2819]:
+                    - generic [ref=e2822]:
+                      - link [ref=e2823] [cursor=pointer]:
+                        - /url: /product-detail/meal-simple-by-h-e-b-snack-tray-eggs-cheese-wheat-crisps-grapes-11-4-oz/1929488
+                        - list [ref=e2829]:
+                          - listitem [ref=e2830]:
+                            - img [ref=e2833]
+                          - listitem [ref=e2834]:
+                            - img [ref=e2837]
+                      - list [ref=e2838]:
+                        - listitem [ref=e2839]
+                        - listitem [ref=e2840]
+                    - generic [ref=e2841]:
+                      - link "Meal Simple by H-E-B Snack Tray - Eggs, Cheese, Wheat Crisps & Grapes, 11.4 oz, $6.50 each." [ref=e2842] [cursor=pointer]:
+                        - /url: /product-detail/meal-simple-by-h-e-b-snack-tray-eggs-cheese-wheat-crisps-grapes-11-4-oz/1929488
+                        - generic [ref=e2847]:
+                          - generic [ref=e2849]:
+                            - generic [ref=e2850]: $6.50
+                            - generic [ref=e2851]: each
+                          - generic "Meal Simple by H-E-B Snack Tray - Eggs, Cheese, Wheat Crisps & Grapes, 11.4 oz" [ref=e2853]
+                          - paragraph [ref=e2854]: SNAP EBT
+                          - paragraph [ref=e2855]:
+                            - button "On the Right Edge of Meal Simple":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: On the Right Edge of Meal Simple
+                      - button "Add to cart" [ref=e2858] [cursor=pointer]:
+                        - generic [ref=e2859]: Add to cart
+                - generic [ref=e2862]:
+                  - button "Add Just Egg Folded Plant-Based Eggs, 4 ct to list" [ref=e2864] [cursor=pointer]:
+                    - img [ref=e2867]
+                  - generic [ref=e2869]:
+                    - generic [ref=e2872]:
+                      - link [ref=e2873] [cursor=pointer]:
+                        - /url: /product-detail/just-egg-folded-plant-based-eggs-4-ct/8502504
+                        - list [ref=e2879]:
+                          - listitem [ref=e2880]:
+                            - img [ref=e2883]
+                          - listitem [ref=e2884]:
+                            - img [ref=e2887]
+                          - listitem [ref=e2888]:
+                            - img [ref=e2891]
+                          - listitem [ref=e2892]:
+                            - img [ref=e2895]
+                      - list [ref=e2896]:
+                        - listitem [ref=e2897]
+                        - listitem [ref=e2898]
+                        - listitem [ref=e2899]
+                        - listitem [ref=e2900]
+                    - generic [ref=e2901]:
+                      - link "Just Egg Folded Plant-Based Eggs, 4 ct, $5.77 each. $0.72 per oz." [ref=e2902] [cursor=pointer]:
+                        - /url: /product-detail/just-egg-folded-plant-based-eggs-4-ct/8502504
+                        - generic [ref=e2907]:
+                          - generic [ref=e2908]:
+                            - generic [ref=e2909]:
+                              - generic [ref=e2910]: $5.77
+                              - generic [ref=e2911]: each
+                            - generic [ref=e2912]: ($0.72 / oz)
+                          - generic "Just Egg Folded Plant-Based Eggs, 4 ct" [ref=e2914]
+                          - paragraph [ref=e2915]: SNAP EBT
+                          - paragraph [ref=e2916]:
+                            - button "Aisle 58":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: Aisle 58
+                      - button "Add to cart" [ref=e2919] [cursor=pointer]:
+                        - generic [ref=e2920]: Add to cart
+                - generic [ref=e2923]:
+                  - button "Add Yo Egg Plant Based Poached Eggs - The Poached One, 4 ct to list" [ref=e2925] [cursor=pointer]:
+                    - img [ref=e2928]
+                  - generic [ref=e2930]:
+                    - link [ref=e2934] [cursor=pointer]:
+                      - /url: /product-detail/yo-egg-plant-based-poached-eggs-the-poached-one-4-ct/16031526
+                      - list [ref=e2940]:
+                        - listitem [ref=e2941]:
+                          - img [ref=e2944]
+                    - generic [ref=e2945]:
+                      - link "Yo Egg Plant Based Poached Eggs - The Poached One, 4 ct, $6.48 each. $0.90 per oz." [ref=e2946] [cursor=pointer]:
+                        - /url: /product-detail/yo-egg-plant-based-poached-eggs-the-poached-one-4-ct/16031526
+                        - generic [ref=e2951]:
+                          - generic [ref=e2952]:
+                            - generic [ref=e2953]:
+                              - generic [ref=e2954]: $6.48
+                              - generic [ref=e2955]: each
+                            - generic [ref=e2956]: ($0.90 / oz)
+                          - generic "Yo Egg Plant Based Poached Eggs - The Poached One, 4 ct" [ref=e2958]
+                          - paragraph [ref=e2959]: SNAP EBT
+                          - paragraph [ref=e2960]:
+                            - button "Aisle 58":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: Aisle 58
+                      - button "Add to cart" [ref=e2963] [cursor=pointer]:
+                        - generic [ref=e2964]: Add to cart
+                - generic [ref=e2967]:
+                  - button "Add Yo Egg Plant Based Sunny Side Up Eggs, 4 ct to list" [ref=e2969] [cursor=pointer]:
+                    - img [ref=e2972]
+                  - generic [ref=e2974]:
+                    - link [ref=e2978] [cursor=pointer]:
+                      - /url: /product-detail/yo-egg-plant-based-sunny-side-up-eggs-4-ct/16032017
+                      - list [ref=e2984]:
+                        - listitem [ref=e2985]:
+                          - img [ref=e2988]
+                    - generic [ref=e2989]:
+                      - link "Yo Egg Plant Based Sunny Side Up Eggs, 4 ct, $6.48 each. $0.82 per oz." [ref=e2990] [cursor=pointer]:
+                        - /url: /product-detail/yo-egg-plant-based-sunny-side-up-eggs-4-ct/16032017
+                        - generic [ref=e2995]:
+                          - generic [ref=e2996]:
+                            - generic [ref=e2997]:
+                              - generic [ref=e2998]: $6.48
+                              - generic [ref=e2999]: each
+                            - generic [ref=e3000]: ($0.82 / oz)
+                          - generic "Yo Egg Plant Based Sunny Side Up Eggs, 4 ct" [ref=e3002]
+                          - paragraph [ref=e3003]: SNAP EBT
+                          - paragraph [ref=e3004]:
+                            - button "Aisle 58":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: Aisle 58
+                      - button "Add to cart" [ref=e3007] [cursor=pointer]:
+                        - generic [ref=e3008]: Add to cart
+                - generic [ref=e3011]:
+                  - button "Add Higher Harvest by H-E-B Low-Carb Lifestyle Egg Bites – Chile Verde, 2 ct to list" [ref=e3013] [cursor=pointer]:
+                    - img [ref=e3016]
+                  - generic [ref=e3018]:
+                    - link [ref=e3022] [cursor=pointer]:
+                      - /url: /product-detail/higher-harvest-by-h-e-b-low-carb-lifestyle-egg-bites-ndash-chile-verde-2-ct/9043008
+                      - list [ref=e3028]:
+                        - listitem [ref=e3029]:
+                          - img [ref=e3032]
+                    - generic [ref=e3033]:
+                      - link "Higher Harvest by H-E-B Low-Carb Lifestyle Egg Bites &ndash; Chile Verde, 2 ct, $3.99 each." [ref=e3034] [cursor=pointer]:
+                        - /url: /product-detail/higher-harvest-by-h-e-b-low-carb-lifestyle-egg-bites-ndash-chile-verde-2-ct/9043008
+                        - generic [ref=e3039]:
+                          - generic [ref=e3041]:
+                            - generic [ref=e3042]: $3.99
+                            - generic [ref=e3043]: each
+                          - generic "Higher Harvest by H-E-B Low-Carb Lifestyle Egg Bites – Chile Verde, 2 ct" [ref=e3045]
+                          - paragraph [ref=e3046]: SNAP EBT
+                          - paragraph [ref=e3047]:
+                            - button "On the Left Edge of Meat Market":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: On the Left Edge of Meat Market
+                      - button "Add to cart" [ref=e3050] [cursor=pointer]:
+                        - generic [ref=e3051]: Add to cart
+                - generic [ref=e3054]:
+                  - button "Add Higher Harvest by H-E-B Low-Carb Lifestyle Egg White Bites – Spinach & Bell Pepper, 2 ct to list" [ref=e3056] [cursor=pointer]:
+                    - img [ref=e3059]
+                  - generic [ref=e3061]:
+                    - link [ref=e3065] [cursor=pointer]:
+                      - /url: /product-detail/higher-harvest-by-h-e-b-low-carb-lifestyle-egg-white-bites-ndash-spinach-bell-pepper-2-ct/9040537
+                      - list [ref=e3071]:
+                        - listitem [ref=e3072]:
+                          - img [ref=e3075]
+                    - generic [ref=e3076]:
+                      - link "Higher Harvest by H-E-B Low-Carb Lifestyle Egg White Bites &ndash; Spinach & Bell Pepper, 2 ct, $3.99 each." [ref=e3077] [cursor=pointer]:
+                        - /url: /product-detail/higher-harvest-by-h-e-b-low-carb-lifestyle-egg-white-bites-ndash-spinach-bell-pepper-2-ct/9040537
+                        - generic [ref=e3082]:
+                          - generic [ref=e3084]:
+                            - generic [ref=e3085]: $3.99
+                            - generic [ref=e3086]: each
+                          - generic "Higher Harvest by H-E-B Low-Carb Lifestyle Egg White Bites – Spinach & Bell Pepper, 2 ct" [ref=e3088]
+                          - paragraph [ref=e3089]: SNAP EBT
+                          - paragraph [ref=e3090]:
+                            - button "On the Left Edge of Meat Market":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: On the Left Edge of Meat Market
+                      - button "Add to cart" [ref=e3093] [cursor=pointer]:
+                        - generic [ref=e3094]: Add to cart
+                - generic [ref=e3097]:
+                  - button "Add Higher Harvest by H-E-B Low-Carb Lifestyle Egg Bites – Mushroom & Asiago Cheese, 2 ct to list" [ref=e3099] [cursor=pointer]:
+                    - img [ref=e3102]
+                  - generic [ref=e3104]:
+                    - link [ref=e3108] [cursor=pointer]:
+                      - /url: /product-detail/higher-harvest-by-h-e-b-low-carb-lifestyle-egg-bites-ndash-mushroom-asiago-cheese-2-ct/9038539
+                      - list [ref=e3114]:
+                        - listitem [ref=e3115]:
+                          - img [ref=e3118]
+                    - generic [ref=e3119]:
+                      - link "Higher Harvest by H-E-B Low-Carb Lifestyle Egg Bites &ndash; Mushroom & Asiago Cheese, 2 ct, $3.99 each." [ref=e3120] [cursor=pointer]:
+                        - /url: /product-detail/higher-harvest-by-h-e-b-low-carb-lifestyle-egg-bites-ndash-mushroom-asiago-cheese-2-ct/9038539
+                        - generic [ref=e3125]:
+                          - generic [ref=e3127]:
+                            - generic [ref=e3128]: $3.99
+                            - generic [ref=e3129]: each
+                          - generic "Higher Harvest by H-E-B Low-Carb Lifestyle Egg Bites – Mushroom & Asiago Cheese, 2 ct" [ref=e3131]
+                          - paragraph [ref=e3132]: SNAP EBT
+                          - paragraph [ref=e3133]:
+                            - button "On the Left Edge of Meat Market":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: On the Left Edge of Meat Market
+                      - button "Add to cart" [ref=e3136] [cursor=pointer]:
+                        - generic [ref=e3137]: Add to cart
+                - generic [ref=e3140]:
+                  - button "Add Meal Simple by H-E-B Low Carb Lifestyle Egg Bites - Uncured Bacon & Smoked Gouda, 2 ct to list" [ref=e3142] [cursor=pointer]:
+                    - img [ref=e3145]
+                  - generic [ref=e3147]:
+                    - generic [ref=e3150]:
+                      - link [ref=e3151] [cursor=pointer]:
+                        - /url: /product-detail/meal-simple-by-h-e-b-low-carb-lifestyle-egg-bites-uncured-bacon-smoked-gouda-2-ct/5429027
+                        - list [ref=e3157]:
+                          - listitem [ref=e3158]:
+                            - img [ref=e3161]
+                          - listitem [ref=e3162]:
+                            - img [ref=e3165]
+                          - listitem [ref=e3166]:
+                            - img [ref=e3169]
+                      - list [ref=e3170]:
+                        - listitem [ref=e3171]
+                        - listitem [ref=e3172]
+                        - listitem [ref=e3173]
+                    - generic [ref=e3174]:
+                      - link "Meal Simple by H-E-B Low Carb Lifestyle Egg Bites - Uncured Bacon & Smoked Gouda, 2 ct, $4.00 each. $2.00 per ct." [ref=e3175] [cursor=pointer]:
+                        - /url: /product-detail/meal-simple-by-h-e-b-low-carb-lifestyle-egg-bites-uncured-bacon-smoked-gouda-2-ct/5429027
+                        - generic [ref=e3180]:
+                          - generic [ref=e3181]:
+                            - generic [ref=e3182]:
+                              - generic [ref=e3183]: $4.00
+                              - generic [ref=e3184]: each
+                            - generic [ref=e3185]: ($2.00 / ct)
+                          - generic "Meal Simple by H-E-B Low Carb Lifestyle Egg Bites - Uncured Bacon & Smoked Gouda, 2 ct" [ref=e3187]
+                          - paragraph [ref=e3188]: SNAP EBT
+                          - paragraph [ref=e3189]:
+                            - button "On the Right Edge of Meal Simple":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: On the Right Edge of Meal Simple
+                      - button "Add to cart" [ref=e3192] [cursor=pointer]:
+                        - generic [ref=e3193]: Add to cart
+                - generic [ref=e3196]:
+                  - button "Add Bob Evans Liquid Egg Whites, 16 oz to list" [ref=e3198] [cursor=pointer]:
+                    - img [ref=e3201]
+                  - generic [ref=e3203]:
+                    - link [ref=e3207] [cursor=pointer]:
+                      - /url: /product-detail/bob-evans-liquid-egg-whites-16-oz/3376664
+                      - list [ref=e3213]:
+                        - listitem [ref=e3214]:
+                          - img [ref=e3217]
+                    - generic [ref=e3218]:
+                      - link "Bob Evans Liquid Egg Whites, 16 oz, $3.22 each. $0.20 per oz." [ref=e3219] [cursor=pointer]:
+                        - /url: /product-detail/bob-evans-liquid-egg-whites-16-oz/3376664
+                        - generic [ref=e3224]:
+                          - generic [ref=e3225]:
+                            - generic [ref=e3226]:
+                              - generic [ref=e3227]: $3.22
+                              - generic [ref=e3228]: each
+                            - generic [ref=e3229]: ($0.20 / oz)
+                          - generic "Bob Evans Liquid Egg Whites, 16 oz" [ref=e3231]
+                          - paragraph [ref=e3232]: SNAP EBT
+                          - paragraph [ref=e3233]:
+                            - button "In Dairy on the Back Wall":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e3236] [cursor=pointer]:
+                        - generic [ref=e3237]: Add to cart
+                - generic [ref=e3240]:
+                  - button "Add Meal Simple by H-E-B Low Carb Lifestyle Egg Bites - Egg White & Roasted Bell Pepper, 2 ct to list" [ref=e3242] [cursor=pointer]:
+                    - img [ref=e3245]
+                  - generic [ref=e3247]:
+                    - generic [ref=e3250]:
+                      - link [ref=e3251] [cursor=pointer]:
+                        - /url: /product-detail/meal-simple-by-h-e-b-low-carb-lifestyle-egg-bites-egg-white-roasted-bell-pepper-2-ct/5429026
+                        - list [ref=e3257]:
+                          - listitem [ref=e3258]:
+                            - img [ref=e3261]
+                          - listitem [ref=e3262]:
+                            - img [ref=e3265]
+                      - list [ref=e3266]:
+                        - listitem [ref=e3267]
+                        - listitem [ref=e3268]
+                    - generic [ref=e3269]:
+                      - link "Meal Simple by H-E-B Low Carb Lifestyle Egg Bites - Egg White & Roasted Bell Pepper, 2 ct, $4.00 each. $2.00 per ct." [ref=e3270] [cursor=pointer]:
+                        - /url: /product-detail/meal-simple-by-h-e-b-low-carb-lifestyle-egg-bites-egg-white-roasted-bell-pepper-2-ct/5429026
+                        - generic [ref=e3275]:
+                          - generic [ref=e3276]:
+                            - generic [ref=e3277]:
+                              - generic [ref=e3278]: $4.00
+                              - generic [ref=e3279]: each
+                            - generic [ref=e3280]: ($2.00 / ct)
+                          - generic "Meal Simple by H-E-B Low Carb Lifestyle Egg Bites - Egg White & Roasted Bell Pepper, 2 ct" [ref=e3282]
+                          - paragraph [ref=e3283]: SNAP EBT
+                          - paragraph [ref=e3284]:
+                            - button "On the Right Edge of Meal Simple":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: On the Right Edge of Meal Simple
+                      - button "Add to cart" [ref=e3287] [cursor=pointer]:
+                        - generic [ref=e3288]: Add to cart
+                - generic [ref=e3291]:
+                  - button "Add Just Crack an Egg Breakfast Scramble Kit - All American, 3 oz to list" [ref=e3293] [cursor=pointer]:
+                    - img [ref=e3296]
+                  - generic [ref=e3298]:
+                    - generic [ref=e3301]:
+                      - link [ref=e3302] [cursor=pointer]:
+                        - /url: /product-detail/just-crack-an-egg-breakfast-scramble-kit-all-american-3-oz/2193423
+                        - list [ref=e3308]:
+                          - listitem [ref=e3309]:
+                            - img [ref=e3312]
+                          - listitem [ref=e3313]:
+                            - img [ref=e3316]
+                          - listitem [ref=e3317]:
+                            - img [ref=e3320]
+                          - listitem [ref=e3321]:
+                            - img [ref=e3324]
+                          - listitem [ref=e3325]:
+                            - img [ref=e3328]
+                      - list [ref=e3329]:
+                        - listitem [ref=e3330]
+                        - listitem [ref=e3331]
+                        - listitem [ref=e3332]
+                        - listitem [ref=e3333]
+                        - listitem [ref=e3334]
+                    - generic [ref=e3335]:
+                      - link "Just Crack an Egg Breakfast Scramble Kit - All American, 3 oz, $2.67 each. $0.89 per oz." [ref=e3336] [cursor=pointer]:
+                        - /url: /product-detail/just-crack-an-egg-breakfast-scramble-kit-all-american-3-oz/2193423
+                        - generic [ref=e3341]:
+                          - generic [ref=e3342]:
+                            - generic [ref=e3343]:
+                              - generic [ref=e3344]: $2.67
+                              - generic [ref=e3345]: each
+                            - generic [ref=e3346]: ($0.89 / oz)
+                          - generic "Just Crack an Egg Breakfast Scramble Kit - All American, 3 oz" [ref=e3348]
+                          - paragraph [ref=e3349]: SNAP EBT
+                          - paragraph [ref=e3350]:
+                            - button "On the Left Edge of Meat Market":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: On the Left Edge of Meat Market
+                      - button "Add to cart" [ref=e3353] [cursor=pointer]:
+                        - generic [ref=e3354]: Add to cart
+                - generic [ref=e3357]:
+                  - button "Add Just Crack an Egg Breakfast Scramble Kit - Protein Packed Meat Lovers, 2.25 oz to list" [ref=e3359] [cursor=pointer]:
+                    - img [ref=e3362]
+                  - generic [ref=e3364]:
+                    - generic [ref=e3367]:
+                      - link [ref=e3368] [cursor=pointer]:
+                        - /url: /product-detail/just-crack-an-egg-breakfast-scramble-kit-protein-packed-meat-lovers-2-25-oz/2916514
+                        - list [ref=e3374]:
+                          - listitem [ref=e3375]:
+                            - img [ref=e3378]
+                          - listitem [ref=e3379]:
+                            - img [ref=e3382]
+                          - listitem [ref=e3383]:
+                            - img [ref=e3386]
+                          - listitem [ref=e3387]:
+                            - img [ref=e3390]
+                          - listitem [ref=e3391]:
+                            - img [ref=e3394]
+                      - list [ref=e3395]:
+                        - listitem [ref=e3396]
+                        - listitem [ref=e3397]
+                        - listitem [ref=e3398]
+                        - listitem [ref=e3399]
+                        - listitem [ref=e3400]
+                    - generic [ref=e3401]:
+                      - link "Just Crack an Egg Breakfast Scramble Kit - Protein Packed Meat Lovers, 2.25 oz, $2.67 each. $1.19 per oz." [ref=e3402] [cursor=pointer]:
+                        - /url: /product-detail/just-crack-an-egg-breakfast-scramble-kit-protein-packed-meat-lovers-2-25-oz/2916514
+                        - generic [ref=e3407]:
+                          - generic [ref=e3408]:
+                            - generic [ref=e3409]:
+                              - generic [ref=e3410]: $2.67
+                              - generic [ref=e3411]: each
+                            - generic [ref=e3412]: ($1.19 / oz)
+                          - generic "Just Crack an Egg Breakfast Scramble Kit - Protein Packed Meat Lovers, 2.25 oz" [ref=e3414]
+                          - paragraph [ref=e3415]: SNAP EBT
+                          - paragraph [ref=e3416]:
+                            - button "On the Left Edge of Meat Market":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: On the Left Edge of Meat Market
+                      - button "Add to cart" [ref=e3419] [cursor=pointer]:
+                        - generic [ref=e3420]: Add to cart
+                - generic [ref=e3423]:
+                  - button "Add 4 Grain Grade A Cage Free Large Brown Eggs, 12 ct to list" [ref=e3425] [cursor=pointer]:
+                    - img [ref=e3428]
+                  - generic [ref=e3430]:
+                    - generic [ref=e3433]:
+                      - link [ref=e3434] [cursor=pointer]:
+                        - /url: /product-detail/4-grain-grade-a-cage-free-large-brown-eggs-12-ct/3388501
+                        - list [ref=e3440]:
+                          - listitem [ref=e3441]:
+                            - img [ref=e3444]
+                          - listitem [ref=e3445]:
+                            - img [ref=e3448]
+                          - listitem [ref=e3449]:
+                            - img [ref=e3452]
+                          - listitem [ref=e3453]:
+                            - img [ref=e3456]
+                      - list [ref=e3457]:
+                        - listitem [ref=e3458]
+                        - listitem [ref=e3459]
+                        - listitem [ref=e3460]
+                        - listitem [ref=e3461]
+                    - generic [ref=e3462]:
+                      - link "4 Grain Grade A Cage Free Large Brown Eggs, 12 ct, $3.82 each. $0.32 per ct." [ref=e3463] [cursor=pointer]:
+                        - /url: /product-detail/4-grain-grade-a-cage-free-large-brown-eggs-12-ct/3388501
+                        - generic [ref=e3468]:
+                          - generic [ref=e3469]:
+                            - generic [ref=e3470]:
+                              - generic [ref=e3471]: $3.82
+                              - generic [ref=e3472]: each
+                            - generic [ref=e3473]: ($0.32 / ct)
+                          - generic "4 Grain Grade A Cage Free Large Brown Eggs, 12 ct" [ref=e3475]
+                          - paragraph [ref=e3476]: SNAP EBT
+                          - paragraph [ref=e3477]:
+                            - button "In Dairy on the Back Wall":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: In Dairy on the Back Wall
+                      - button "Add to cart" [ref=e3480] [cursor=pointer]:
+                        - generic [ref=e3481]: Add to cart
+                - generic [ref=e3484]:
+                  - button "Add Kramer Farms Tray - Deviled Egg, 12 ct to list" [ref=e3486] [cursor=pointer]:
+                    - img [ref=e3489]
+                  - generic [ref=e3491]:
+                    - link [ref=e3495] [cursor=pointer]:
+                      - /url: /product-detail/kramer-farms-tray-deviled-egg-12-ct/8612019
+                      - list [ref=e3501]:
+                        - listitem [ref=e3502]:
+                          - img [ref=e3505]
+                    - generic [ref=e3506]:
+                      - link "Kramer Farms Tray - Deviled Egg, 12 ct, $9.48 each. Coupon available." [ref=e3507] [cursor=pointer]:
+                        - /url: /product-detail/kramer-farms-tray-deviled-egg-12-ct/8612019
+                        - generic [ref=e3510]:
+                          - paragraph [ref=e3512]: Coupon
+                          - generic [ref=e3513]:
+                            - generic [ref=e3515]:
+                              - generic [ref=e3516]: $9.48
+                              - generic [ref=e3517]: each
+                            - generic "Kramer Farms Tray - Deviled Egg, 12 ct" [ref=e3519]
+                            - paragraph [ref=e3520]: SNAP EBT
+                            - paragraph [ref=e3521]:
+                              - button "Front Edge of Deli":
+                                - generic:
+                                  - generic:
+                                    - generic:
+                                      - generic: Front Edge of Deli
+                      - button "Add to cart" [ref=e3524] [cursor=pointer]:
+                        - generic [ref=e3525]: Add to cart
+                - generic [ref=e3528]:
+                  - button "Add H-E-B Ready, Fresh, Go! Snack Tray - Cage-Free Hard Boiled Egg, Colby Jack & Granola, 2.8 oz to list" [ref=e3530] [cursor=pointer]:
+                    - img [ref=e3533]
+                  - generic [ref=e3535]:
+                    - link [ref=e3539] [cursor=pointer]:
+                      - /url: /product-detail/h-e-b-ready-fresh-go-snack-tray-cage-free-hard-boiled-egg-colby-jack-granola-2-8-oz/9118008
+                      - list [ref=e3545]:
+                        - listitem [ref=e3546]:
+                          - img [ref=e3549]
+                    - generic [ref=e3550]:
+                      - link "H-E-B Ready, Fresh, Go! Snack Tray - Cage-Free Hard Boiled Egg, Colby Jack & Granola, 2.8 oz, $2.99 each. $1.07 per oz." [ref=e3551] [cursor=pointer]:
+                        - /url: /product-detail/h-e-b-ready-fresh-go-snack-tray-cage-free-hard-boiled-egg-colby-jack-granola-2-8-oz/9118008
+                        - generic [ref=e3556]:
+                          - generic [ref=e3557]:
+                            - generic [ref=e3558]:
+                              - generic [ref=e3559]: $2.99
+                              - generic [ref=e3560]: each
+                            - generic [ref=e3561]: ($1.07 / oz)
+                          - generic "H-E-B Ready, Fresh, Go! Snack Tray - Cage-Free Hard Boiled Egg, Colby Jack & Granola, 2.8 oz" [ref=e3563]
+                          - paragraph [ref=e3564]: SNAP EBT
+                          - paragraph [ref=e3565]:
+                            - button "On the Left Edge of Meat Market":
+                              - generic:
+                                - generic:
+                                  - generic:
+                                    - generic: On the Left Edge of Meat Market
+                      - button "Add to cart" [ref=e3568] [cursor=pointer]:
+                        - generic [ref=e3569]: Add to cart
+              - navigation "Category Page Pagination" [ref=e3571]:
+                - list "Category Page Pagination" [ref=e3572]:
+                  - listitem [ref=e3573]:
+                    - link "Go to page 1" [ref=e3574] [cursor=pointer]:
+                      - /url: /search?q=eggs&sct=H4sIAAAAAAAA%2FxWNywqDMBRE%2FyVrBRWNxl0pLgotFdtFSykSk%2Btjk9jcBFpK%2F73X3QzMmfNlzlrfwSsA%2BoNmNQOlk0SqIYaK61goOcaCax6PkucwiCoXuWIRQ28dbIDIqMx2XRcz7a3x8Pb00tza47lr%2BtO9v1wpEEEK99kE04RUF8QAekfjtCwLek2qjBdpxFaJvg1OzRJhb4OhRUKK1RokpW6d1UF5ZPXj%2BfsDf%2BkC3L8AAAA%3D
+                      - text: "1"
+                  - listitem [ref=e3575]:
+                    - link "Go to page 2" [ref=e3576] [cursor=pointer]:
+                      - /url: /search?page=2&q=eggs&sct=H4sIAAAAAAAA%2FxWNywqDMBRE%2FyVrBRWNxl0pLgotFdtFSykSk%2Btjk9jcBFpK%2F73X3QzMmfNlzlrfwSsA%2BoNmNQOlk0SqIYaK61goOcaCax6PkucwiCoXuWIRQ28dbIDIqMx2XRcz7a3x8Pb00tza47lr%2BtO9v1wpEEEK99kE04RUF8QAekfjtCwLek2qjBdpxFaJvg1OzRJhb4OhRUKK1RokpW6d1UF5ZPXj%2BfsDf%2BkC3L8AAAA%3D
+                      - text: "2"
+                - link "Go to next page" [ref=e3578] [cursor=pointer]:
+                  - /url: /search?page=2&q=eggs&sct=H4sIAAAAAAAA%2FxWNywqDMBRE%2FyVrBRWNxl0pLgotFdtFSykSk%2Btjk9jcBFpK%2F73X3QzMmfNlzlrfwSsA%2BoNmNQOlk0SqIYaK61goOcaCax6PkucwiCoXuWIRQ28dbIDIqMx2XRcz7a3x8Pb00tza47lr%2BtO9v1wpEEEK99kE04RUF8QAekfjtCwLek2qjBdpxFaJvg1OzRJhb4OhRUKK1RokpW6d1UF5ZPXj%2BfsDf%2BkC3L8AAAA%3D
+                  - generic [ref=e3579]: Next
+                  - img [ref=e3580]
+            - generic [ref=e3582]:
+              - generic [ref=e3583]: Not what you expected?
+              - button "Give feedback" [ref=e3584] [cursor=pointer]:
+                - generic [ref=e3585]: Give feedback
+    - contentinfo [ref=e3586]:
+      - generic [ref=e3587]:
+        - generic [ref=e3588]:
+          - generic [ref=e3589]:
+            - heading "Company" [level=2] [ref=e3590]
+            - list [ref=e3591]:
+              - listitem [ref=e3592]:
+                - link "Find a store" [ref=e3593] [cursor=pointer]:
+                  - /url: /store-locations
+              - listitem [ref=e3594]:
+                - link "About us" [ref=e3595] [cursor=pointer]:
+                  - /url: https://careers.heb.com/about-us
+              - listitem [ref=e3596]:
+                - link "Careers" [ref=e3597] [cursor=pointer]:
+                  - /url: https://careers.heb.com/careers-home
+              - listitem [ref=e3598]:
+                - link "Community" [ref=e3599] [cursor=pointer]:
+                  - /url: /static-page/Community-Involvement
+              - listitem [ref=e3600]:
+                - link "Newsroom" [ref=e3601] [cursor=pointer]:
+                  - /url: https://newsroom.heb.com/
+              - listitem [ref=e3602]:
+                - link "Sustainability" [ref=e3603] [cursor=pointer]:
+                  - /url: https://ourtexasourfuture.com/
+              - listitem [ref=e3604]:
+                - link "Our brands" [ref=e3605] [cursor=pointer]:
+                  - /url: /static-page/Our-Family-of-Brands
+              - listitem [ref=e3606]:
+                - link "Store openings" [ref=e3607] [cursor=pointer]:
+                  - /url: /static-page/Our-Stores
+              - listitem [ref=e3608]:
+                - link "Suppliers" [ref=e3609] [cursor=pointer]:
+                  - /url: https://supplier.heb.com/
+          - generic [ref=e3610]:
+            - heading "Our services" [level=2] [ref=e3611]
+            - list [ref=e3612]:
+              - listitem [ref=e3613]:
+                - link "H-E-B credit card" [ref=e3614] [cursor=pointer]:
+                  - /url: /discover/credit?int=curbside-discover-footer
+              - listitem [ref=e3615]:
+                - link "Pharmacy" [ref=e3616] [cursor=pointer]:
+                  - /url: /pharmacy/common/landing
+              - listitem [ref=e3617]:
+                - link "Restaurants" [ref=e3618] [cursor=pointer]:
+                  - /url: /static-page/restaurants-and-food-to-go-at-heb
+              - listitem [ref=e3619]:
+                - link "H-E-B services" [ref=e3620] [cursor=pointer]:
+                  - /url: /discover/services-business-center
+              - listitem [ref=e3621]:
+                - link "Gift cards" [ref=e3622] [cursor=pointer]:
+                  - /url: /giftcards/
+              - listitem [ref=e3623]:
+                - link "H-E-B commercial real estate" [ref=e3624] [cursor=pointer]:
+                  - /url: https://www.hebdevelopment.com/
+              - listitem [ref=e3625]:
+                - link "Nutrition services" [ref=e3626] [cursor=pointer]:
+                  - /url: https://www.heb.com/static-page/Nutrition-Services
+              - listitem [ref=e3627]:
+                - link "Custom cakes & catering" [ref=e3628] [cursor=pointer]:
+                  - /url: /discover/catering-and-party-planning
+          - generic [ref=e3630]:
+            - generic [ref=e3631]:
+              - heading "Customer service" [level=2] [ref=e3632]
+              - list [ref=e3633]:
+                - listitem [ref=e3634]:
+                  - link "Accessibility statement" [ref=e3635] [cursor=pointer]:
+                    - /url: /accessibility-statement
+                - listitem [ref=e3636]:
+                  - link "Help & FAQs" [ref=e3637] [cursor=pointer]:
+                    - /url: /help
+                - listitem [ref=e3638]:
+                  - button "Review our website" [ref=e3639] [cursor=pointer]
+                - listitem [ref=e3640]:
+                  - link "Coupon policy" [ref=e3641] [cursor=pointer]:
+                    - /url: /static-page/article-template/H-E-B-Coupon-Policy
+                - listitem [ref=e3642]:
+                  - link "Refund policy" [ref=e3643] [cursor=pointer]:
+                    - /url: /static-page/article-template/H-E-B-Refund-Policy
+                - listitem [ref=e3644]:
+                  - link "Product recalls" [ref=e3645] [cursor=pointer]:
+                    - /url: /static-page/article-template/Recalls
+            - generic [ref=e3646]:
+              - heading "More from H-E-B" [level=2] [ref=e3647]
+              - list [ref=e3648]:
+                - listitem [ref=e3649]:
+                  - link "All recipes & cooking" [ref=e3650] [cursor=pointer]:
+                    - /url: /recipe
+                - listitem [ref=e3651]:
+                  - link "Meal Simple" [ref=e3652] [cursor=pointer]:
+                    - /url: /discover/meal-simple
+                - listitem [ref=e3653]:
+                  - link "Sushiya Sushi" [ref=e3654] [cursor=pointer]:
+                    - /url: /static-page/sushi
+          - generic [ref=e3655]:
+            - list [ref=e3656]:
+              - listitem [ref=e3657]:
+                - link "Facebook" [ref=e3658] [cursor=pointer]:
+                  - /url: https://facebook.com/heb
+                  - img [ref=e3661]
+              - listitem [ref=e3663]:
+                - link "Instagram" [ref=e3664] [cursor=pointer]:
+                  - /url: https://www.instagram.com/heb/
+                  - img [ref=e3667]
+              - listitem [ref=e3669]:
+                - link "YouTube" [ref=e3670] [cursor=pointer]:
+                  - /url: https://www.youtube.com/user/HEB
+                  - img [ref=e3673]
+              - listitem [ref=e3675]:
+                - link "Pinterest" [ref=e3676] [cursor=pointer]:
+                  - /url: https://www.pinterest.com/mytexaslife/
+                  - img [ref=e3679]
+              - listitem [ref=e3681]:
+                - link "Twitter" [ref=e3682] [cursor=pointer]:
+                  - /url: https://twitter.com/heb
+                  - img [ref=e3685]
+            - link "Get it on Google Play" [ref=e3687] [cursor=pointer]:
+              - /url: https://play.google.com/store/apps/details?id=com.heb.myheb
+              - img "Get it on Google Play" [ref=e3688]
+            - link "Download on the App Store" [ref=e3689] [cursor=pointer]:
+              - /url: https://apps.apple.com/app/id1477891300
+              - img "Download on the App Store" [ref=e3690]
+        - generic [ref=e3691]:
+          - paragraph [ref=e3692]: Copyright © 2026 H‑E‑B, LP
+          - paragraph [ref=e3693]:
+            - button "Your Privacy Choices" [ref=e3694] [cursor=pointer]
+            - text: "|"
+            - link "Privacy Policy" [ref=e3695] [cursor=pointer]:
+              - /url: /privacy
+            - text: "|"
+            - link "Terms & Conditions" [ref=e3696] [cursor=pointer]:
+              - /url: /terms
+            - text: "|"
+            - link "Site map" [ref=e3697] [cursor=pointer]:
+              - /url: /static-page/Sitemap
+          - paragraph [ref=e3698]:
+            - link "Partners" [ref=e3699] [cursor=pointer]:
+              - /url: /static-page/H-E-B-partner-services
+          - paragraph [ref=e3700]:
+            - link "H-E-B, LP Mexico |" [ref=e3701] [cursor=pointer]:
+              - /url: https://www.heb.com.mx/
+            - link "Central Market |" [ref=e3702] [cursor=pointer]:
+              - /url: https://www.centralmarket.com/
+            - link "Mi Tienda |" [ref=e3703] [cursor=pointer]:
+              - /url: https://mitiendatx.com/
+            - link "Joe V's Smart Shop |" [ref=e3704] [cursor=pointer]:
+              - /url: https://www.joevsmartshop.com/
+            - link "Favor Delivery" [ref=e3705] [cursor=pointer]:
+              - /url: https://www.favordelivery.com/
+          - paragraph [ref=e3706]: "H‑E‑B Corporate Office: 646 S. Flores St., San Antonio, TX 78204"
+  - generic [ref=e3708]:
+    - log [ref=e3709]: 81 results
+    - log
+  - alert [ref=e3710]
+  - dialog "Current shopping store dialog" [ref=e3711]:
+    - generic [ref=e3712]:
+      - generic [ref=e3713]:
+        - paragraph [ref=e3714]: You're shopping Sienna Market H‑E‑B
+        - button "Close current shopping store dialog" [active] [ref=e3715] [cursor=pointer]:
+          - img [ref=e3718]
+      - paragraph [ref=e3721]: Not your H-E-B? Select your preferred location.

@@ -3,6 +3,8 @@
 //! Provides types and constants for click operations, dropdown selection,
 //! keyboard modifiers, and special key code mapping.
 
+use std::time::Duration;
+
 /// Options for click operations.
 #[derive(Debug, Clone)]
 pub struct ClickOptions {
@@ -12,6 +14,9 @@ pub struct ClickOptions {
     pub click_count: u32,
     /// Bitfield of active modifiers: Alt=1, Ctrl=2, Meta=4, Shift=8.
     pub modifiers: u32,
+    /// Timeout for the auto-wait actionability check (visible + stable + enabled).
+    /// Defaults to 30 seconds.
+    pub timeout: Duration,
 }
 
 impl Default for ClickOptions {
@@ -20,6 +25,7 @@ impl Default for ClickOptions {
             button: MouseButton::Left,
             click_count: 1,
             modifiers: 0,
+            timeout: Duration::from_secs(30),
         }
     }
 }

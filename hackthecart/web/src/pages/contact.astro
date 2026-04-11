@@ -1,0 +1,74 @@
+---
+import Layout from "../layouts/Layout.astro";
+---
+
+<Layout title="Contact — HackTheCart">
+  <main class="contact-page">
+    <h1>Contact</h1>
+    <p class="contact-intro">Have a question, found a pricing error, or want to partner with us?</p>
+
+    <div class="contact-card">
+      <h2>Email</h2>
+      <a href="mailto:hello@hackthecart.com">hello@hackthecart.com</a>
+    </div>
+
+    <div class="contact-note">
+      <p>We typically respond within 48 hours. For price correction reports, include the store name, product, and the price you saw in-store.</p>
+    </div>
+  </main>
+</Layout>
+
+<style>
+  .contact-page {
+    max-width: 560px;
+    margin: 0 auto;
+    padding: 48px 32px 80px;
+  }
+  .contact-page h1 {
+    font-family: var(--serif);
+    font-size: 36px;
+    font-weight: 400;
+    color: var(--ink);
+    letter-spacing: -0.01em;
+  }
+  .contact-intro {
+    font-family: var(--sans);
+    color: var(--ink-50);
+    font-size: 15px;
+    margin-top: 8px;
+    margin-bottom: 32px;
+    padding-bottom: 16px;
+    border-bottom: 2px solid var(--ink);
+  }
+  .contact-card {
+    background: #fff;
+    border: 1px solid var(--ink-08);
+    border-radius: 4px;
+    padding: 24px;
+    margin-bottom: 24px;
+  }
+  .contact-card h2 {
+    font-family: var(--sans);
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--ink-30);
+    margin-bottom: 8px;
+  }
+  .contact-card a {
+    font-family: var(--serif);
+    font-size: 20px;
+    color: var(--teal);
+    text-decoration: none;
+  }
+  .contact-card a:hover {
+    text-decoration: underline;
+  }
+  .contact-note p {
+    font-family: var(--sans);
+    font-size: 13px;
+    line-height: 1.7;
+    color: var(--ink-50);
+  }
+</style>

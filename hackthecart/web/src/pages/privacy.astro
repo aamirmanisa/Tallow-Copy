@@ -1,0 +1,109 @@
+---
+import Layout from "../layouts/Layout.astro";
+---
+
+<Layout title="Privacy Policy — HackTheCart">
+  <main class="legal-page">
+    <h1>Privacy Policy</h1>
+    <p class="legal-updated">Last updated: April 2026</p>
+
+    <section>
+      <h2>What we collect</h2>
+      <p>We collect minimal data to operate HackTheCart. When you search for products, we process your query to return results. If you provide a ZIP code, it is used solely to localize prices to stores near you.</p>
+    </section>
+
+    <section>
+      <h2>What we do not do</h2>
+      <ul>
+        <li>We do not use tracking pixels or third-party analytics trackers.</li>
+        <li>We do not sell, rent, or share your data with third parties.</li>
+        <li>We do not build advertising profiles from your searches.</li>
+        <li>We do not require an account to use the service.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>Cookies</h2>
+      <p>We use only essential cookies required for the site to function (such as remembering your selected ZIP code). We do not use advertising or tracking cookies.</p>
+    </section>
+
+    <section>
+      <h2>Data retention</h2>
+      <p>Search queries are not stored permanently. Server logs are retained for up to 30 days for operational purposes and then deleted.</p>
+    </section>
+
+    <section>
+      <h2>Third-party services</h2>
+      <p>We may use a content delivery network (CDN) to serve the site. CDN providers may process your IP address to route requests. We do not control their data practices but select providers with strong privacy commitments.</p>
+    </section>
+
+    <section>
+      <h2>Contact</h2>
+      <p>For privacy-related questions, contact us at <a href="mailto:hello@hackthecart.com">hello@hackthecart.com</a>.</p>
+    </section>
+  </main>
+</Layout>
+
+<style>
+  .legal-page {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 48px 32px 80px;
+  }
+  .legal-page h1 {
+    font-family: var(--serif);
+    font-size: 36px;
+    font-weight: 400;
+    color: var(--ink);
+    letter-spacing: -0.01em;
+    padding-bottom: 4px;
+  }
+  .legal-updated {
+    font-family: var(--sans);
+    font-size: 13px;
+    color: var(--ink-30);
+    margin-top: 4px;
+    margin-bottom: 36px;
+    padding-bottom: 16px;
+    border-bottom: 2px solid var(--ink);
+  }
+  .legal-page section {
+    margin-bottom: 28px;
+    padding-bottom: 24px;
+    border-bottom: 1px solid var(--ink-08);
+  }
+  .legal-page section:last-child {
+    border-bottom: none;
+  }
+  .legal-page section h2 {
+    font-family: var(--serif);
+    font-size: 20px;
+    font-weight: 400;
+    color: var(--ink);
+    margin-bottom: 8px;
+  }
+  .legal-page section p {
+    font-family: var(--sans);
+    font-size: 15px;
+    line-height: 1.8;
+    color: var(--ink-50);
+  }
+  .legal-page section ul {
+    padding-left: 20px;
+    margin: 0;
+  }
+  .legal-page section li {
+    font-family: var(--sans);
+    font-size: 15px;
+    line-height: 1.8;
+    color: var(--ink-50);
+    margin-bottom: 4px;
+  }
+  .legal-page a {
+    color: var(--teal);
+    text-decoration: none;
+  }
+  .legal-page a:hover {
+    text-decoration: underline;
+  }
+</style>

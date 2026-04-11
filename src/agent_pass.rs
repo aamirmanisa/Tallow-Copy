@@ -196,6 +196,7 @@ impl<'a> AgentPass<'a> {
                 }
             }
             StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Defer { .. } => {}
         }
     }
 
@@ -316,6 +317,7 @@ impl<'a> AgentPass<'a> {
                 }
             }
             StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Defer { .. } => {}
         }
     }
 
@@ -438,6 +440,7 @@ impl<'a> AgentPass<'a> {
                 }
             }
             StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Defer { .. } => {}
         }
     }
 
@@ -560,6 +563,7 @@ impl<'a> AgentPass<'a> {
                 }
             }
             StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Defer { .. } => {}
         }
     }
 

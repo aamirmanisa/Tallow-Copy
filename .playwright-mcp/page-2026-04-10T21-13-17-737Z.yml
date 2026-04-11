@@ -1,0 +1,554 @@
+- generic [ref=e5]:
+  - generic:
+    - img
+  - generic [ref=e6]:
+    - generic:
+      - img
+    - banner [ref=e7]:
+      - generic [ref=e8]:
+        - link "Console" [ref=e10] [cursor=pointer]:
+          - /url: /
+          - img [ref=e11]
+          - generic [ref=e20]: Console
+        - generic [ref=e26] [cursor=pointer]: HackTheCart
+      - button "magnifier Search… Ctrl K" [ref=e30] [cursor=pointer]:
+        - generic [ref=e31]:
+          - img "magnifier"
+        - generic [ref=e32]: Search…
+        - generic [ref=e33]: Ctrl K
+      - generic [ref=e34]:
+        - generic [ref=e35]:
+          - button "bell 8" [ref=e37] [cursor=pointer]:
+            - generic [ref=e38]:
+              - generic [ref=e39]:
+                - img "bell"
+              - generic [ref=e41]: "8"
+          - menu:
+            - generic:
+              - generic:
+                - generic:
+                  - generic:
+                    - img
+                  - generic: Activities
+                  - link "View all":
+                    - /url: /activities
+                    - text: View all
+        - generic [ref=e44]:
+          - button "app-switcher" [ref=e46] [cursor=pointer]:
+            - generic [ref=e48]:
+              - img "app-switcher"
+          - menu:
+            - generic:
+              - menuitem "hetzner-robot Robot":
+                - link "hetzner-robot Robot":
+                  - /url: https://robot.hetzner.com/
+                  - generic:
+                    - generic:
+                      - img "hetzner-robot"
+                    - generic: Robot
+              - menuitem "hetzner-dns DNS":
+                - link "hetzner-dns DNS":
+                  - /url: https://dns.hetzner.com/
+                  - generic:
+                    - generic:
+                      - img "hetzner-dns"
+                    - generic: DNS
+              - menuitem "hetzner-konsoleh konsoleH":
+                - link "hetzner-konsoleh konsoleH":
+                  - /url: https://konsoleh.hetzner.com/
+                  - generic:
+                    - generic:
+                      - img "hetzner-konsoleh"
+                    - generic: konsoleH
+              - generic:
+                - separator
+              - menuitem "hetzner-website Website":
+                - link "hetzner-website Website":
+                  - /url: https://www.hetzner.com/en
+                  - generic:
+                    - generic:
+                      - img "hetzner-website"
+                    - generic: Website
+        - button "User menu" [ref=e52] [cursor=pointer]:
+          - generic [ref=e53]:
+            - img "user"
+    - generic:
+      - generic [ref=e56] [cursor=pointer]:
+        - generic [ref=e57]:
+          - img "exclamation-circle"
+        - generic [ref=e58]: Important status messages
+        - generic [ref=e59]:
+          - generic [ref=e60]:
+            - generic [ref=e61]: "Warning:"
+            - generic [ref=e62]: "2"
+          - generic [ref=e63]:
+            - generic [ref=e64]: "Other:"
+            - generic [ref=e65]: "3"
+        - generic [ref=e66]:
+          - generic [ref=e67]: "Last updated:"
+          - generic [ref=e68]: 3 days ago
+      - generic:
+        - generic:
+          - generic:
+            - 'link "exclamation-circle Object Storage in location NBG1 degraded Created: 2026-03-05 08:37 GMT-6 Last updated: about 1 month ago Details clear"':
+              - /url: https://status.hetzner.com/incident/d5d2610f-2994-4bb4-92ab-5031da4f541d
+              - generic:
+                - img "exclamation-circle"
+              - generic:
+                - generic:
+                  - generic: Object Storage in location NBG1 degraded
+                  - generic:
+                    - generic:
+                      - generic: "Created:"
+                      - generic: 2026-03-05 08:37 GMT-6
+                    - generic:
+                      - generic: "Last updated:"
+                      - generic: about 1 month ago
+                - generic: Details
+              - generic:
+                - generic:
+                  - img "clear"
+          - generic:
+            - 'link "exclamation-circle Phishing emails stealing logins and credit card data Created: 2024-07-05 01:00 GMT-5 Last updated: about 1 year ago Details clear"':
+              - /url: https://status.hetzner.com/incident/2e715748-fddd-427b-a07b-b34a5a9edee3
+              - generic:
+                - img "exclamation-circle"
+              - generic:
+                - generic:
+                  - generic: Phishing emails stealing logins and credit card data
+                  - generic:
+                    - generic:
+                      - generic: "Created:"
+                      - generic: 2024-07-05 01:00 GMT-5
+                    - generic:
+                      - generic: "Last updated:"
+                      - generic: about 1 year ago
+                - generic: Details
+              - generic:
+                - generic:
+                  - img "clear"
+          - generic:
+            - 'link "exclamation-circle High Utilization of Object Storage may lead to timeouts Created: 2026-01-15 09:39 GMT-6 Last updated: 3 days ago Details clear"':
+              - /url: https://status.hetzner.com/incident/ebd62173-d902-4e75-939a-265c0b3f1ddb
+              - generic:
+                - img "exclamation-circle"
+              - generic:
+                - generic:
+                  - generic: High Utilization of Object Storage may lead to timeouts
+                  - generic:
+                    - generic:
+                      - generic: "Created:"
+                      - generic: 2026-01-15 09:39 GMT-6
+                    - generic:
+                      - generic: "Last updated:"
+                      - generic: 3 days ago
+                - generic: Details
+              - generic:
+                - generic:
+                  - img "clear"
+          - generic:
+            - 'link "exclamation-circle Limited availability of cloud instances Created: 2026-03-26 02:00 GMT-5 Last updated: 15 days ago Details clear"':
+              - /url: https://status.hetzner.com/incident/0a75c7ae-3377-41dc-aabe-601063724d24
+              - generic:
+                - img "exclamation-circle"
+              - generic:
+                - generic:
+                  - generic: Limited availability of cloud instances
+                  - generic:
+                    - generic:
+                      - generic: "Created:"
+                      - generic: 2026-03-26 02:00 GMT-5
+                    - generic:
+                      - generic: "Last updated:"
+                      - generic: 15 days ago
+                - generic: Details
+              - generic:
+                - generic:
+                  - img "clear"
+          - generic:
+            - 'link "exclamation-circle New Dedicated System for Network Abuse Cases Created: 2026-01-10 17:00 GMT-6 Last updated: 2 months ago Details clear"':
+              - /url: https://status.hetzner.com/incident/d62a35d5-18ce-42f0-aed7-d600bf26694b
+              - generic:
+                - img "exclamation-circle"
+              - generic:
+                - generic:
+                  - generic: New Dedicated System for Network Abuse Cases
+                  - generic:
+                    - generic:
+                      - generic: "Created:"
+                      - generic: 2026-01-10 17:00 GMT-6
+                    - generic:
+                      - generic: "Last updated:"
+                      - generic: 2 months ago
+                - generic: Details
+              - generic:
+                - generic:
+                  - img "clear"
+          - generic:
+            - generic:
+              - button "Dismiss all clear":
+                - generic:
+                  - generic: Dismiss all
+                  - generic:
+                    - img "clear"
+    - generic [ref=e71]:
+      - generic [ref=e72]:
+        - link "dashboard Dashboard" [ref=e74] [cursor=pointer]:
+          - /url: /projects/14127850/dashboard
+          - generic [ref=e75]:
+            - img "dashboard"
+          - generic [ref=e76]: Dashboard
+        - generic [ref=e80]:
+          - button "Pinned arrow-down" [ref=e81] [cursor=pointer]:
+            - generic [ref=e82]: Pinned
+            - generic [ref=e83]:
+              - img "arrow-down"
+          - generic [ref=e86]: No pinned items yet
+        - generic [ref=e90]:
+          - button "Cloud arrow-down" [ref=e91] [cursor=pointer]:
+            - generic [ref=e92]: Cloud
+            - generic [ref=e93]:
+              - img "arrow-down"
+          - generic [ref=e95]:
+            - link "server Servers thumbtack" [ref=e97] [cursor=pointer]:
+              - /url: /projects/14127850/servers
+              - generic [ref=e98]:
+                - img "server"
+              - generic [ref=e99]: Servers
+              - generic [ref=e101]:
+                - img "thumbtack"
+            - link "block Volumes thumbtack" [ref=e103] [cursor=pointer]:
+              - /url: /projects/14127850/volumes
+              - generic [ref=e104]:
+                - img "block"
+              - generic [ref=e105]: Volumes
+              - generic [ref=e107]:
+                - img "thumbtack"
+            - link "floating-ip Floating IPs thumbtack" [ref=e109] [cursor=pointer]:
+              - /url: /projects/14127850/floatingips
+              - generic [ref=e110]:
+                - img "floating-ip"
+              - generic [ref=e111]: Floating IPs
+              - generic [ref=e113]:
+                - img "thumbtack"
+            - link "firewall Firewalls thumbtack" [ref=e115] [cursor=pointer]:
+              - /url: /projects/14127850/firewalls
+              - generic [ref=e116]:
+                - img "firewall"
+              - generic [ref=e117]: Firewalls
+              - generic [ref=e119]:
+                - img "thumbtack"
+        - generic [ref=e123]:
+          - button "Networking arrow-down" [ref=e124] [cursor=pointer]:
+            - generic [ref=e125]: Networking
+            - generic [ref=e126]:
+              - img "arrow-down"
+          - generic [ref=e128]:
+            - link "loadbalancer Load Balancers thumbtack" [ref=e130] [cursor=pointer]:
+              - /url: /projects/14127850/loadbalancers
+              - generic [ref=e131]:
+                - img "loadbalancer"
+              - generic [ref=e132]: Load Balancers
+              - generic [ref=e134]:
+                - img "thumbtack"
+            - link "network Networks thumbtack" [ref=e136] [cursor=pointer]:
+              - /url: /projects/14127850/networks
+              - generic [ref=e137]:
+                - img "network"
+              - generic [ref=e138]: Networks
+              - generic [ref=e140]:
+                - img "thumbtack"
+            - link "globe DNS thumbtack" [ref=e142] [cursor=pointer]:
+              - /url: /projects/14127850/dns
+              - generic [ref=e143]:
+                - img "globe"
+              - generic [ref=e144]: DNS
+              - generic [ref=e146]:
+                - img "thumbtack"
+        - generic [ref=e150]:
+          - button "Storage arrow-down" [ref=e151] [cursor=pointer]:
+            - generic [ref=e152]: Storage
+            - generic [ref=e153]:
+              - img "arrow-down"
+          - generic [ref=e155]:
+            - link "bucket Object Storage thumbtack" [ref=e157] [cursor=pointer]:
+              - /url: /projects/14127850/buckets
+              - generic [ref=e158]:
+                - img "bucket"
+              - generic [ref=e159]: Object Storage
+              - generic [ref=e161]:
+                - img "thumbtack"
+            - link "storage-box Storage Boxes thumbtack" [ref=e163] [cursor=pointer]:
+              - /url: /projects/14127850/storage-boxes
+              - generic [ref=e164]:
+                - img "storage-box"
+              - generic [ref=e165]: Storage Boxes
+              - generic [ref=e167]:
+                - img "thumbtack"
+        - link "key Security thumbtack" [ref=e171] [cursor=pointer]:
+          - /url: /projects/14127850/security
+          - generic [ref=e172]:
+            - img "key"
+          - generic [ref=e173]: Security
+          - generic [ref=e175]:
+            - img "thumbtack"
+      - generic [ref=e179] [cursor=pointer]:
+        - img "thumbtack"
+    - generic [ref=e353]:
+      - generic [ref=e355]:
+        - generic [ref=e356]:
+          - generic [ref=e357]:
+            - generic [ref=e358]: cax31
+            - generic [ref=e359]: "#126397867"
+          - generic [ref=e360]:
+            - generic [ref=e369]: ubuntu-16gb-hel1-1
+            - generic [ref=e370]:
+              - generic [ref=e371]:
+                - generic [ref=e372]:
+                  - img "globe"
+                - generic [ref=e374] [cursor=pointer]: 204.168.219.219
+              - generic [ref=e375]:
+                - generic [ref=e376]:
+                  - img "globe"
+                - generic [ref=e378] [cursor=pointer]: 2a01:4f9:c014:1dca::/64
+              - generic [ref=e379]:
+                - generic [ref=e380]:
+                  - img "floating-ip"
+                - link "Add Floating IP" [ref=e383] [cursor=pointer]:
+                  - /url: /projects/14127850/servers/126397867/network?re=1
+          - generic [ref=e384]:
+            - generic [ref=e387] [cursor=pointer]:
+              - img
+            - generic [ref=e389] [cursor=pointer]:
+              - img "terminal"
+            - generic [ref=e390]:
+              - generic [ref=e392] [cursor=pointer]: Actions
+              - generic:
+                - generic:
+                  - button "Power off":
+                    - generic: Power off
+                  - button "Shutdown":
+                    - generic: Shutdown
+                  - generic:
+                    - button "Add labels":
+                      - generic: Add labels
+                  - button "Transfer to project":
+                    - generic: Transfer to project
+                  - generic:
+                    - button "Take snapshot":
+                      - generic: Take snapshot
+                  - generic:
+                    - button "Enable protection":
+                      - generic: Enable protection
+                  - button "Console":
+                    - generic: Console
+                  - button "Delete":
+                    - generic: Delete
+            - generic [ref=e396]:
+              - img [ref=e398]
+              - generic [ref=e403]:
+                - generic [ref=e404]: "On"
+                - generic [ref=e405]: "Off"
+        - navigation [ref=e408]:
+          - list [ref=e409]:
+            - listitem [ref=e411]:
+              - link "Overview" [ref=e412] [cursor=pointer]:
+                - /url: /projects/14127850/servers/126397867/overview
+            - listitem [ref=e414]:
+              - link "Graphs" [ref=e415] [cursor=pointer]:
+                - /url: /projects/14127850/servers/126397867/graphs
+            - listitem [ref=e417]:
+              - link "Backups" [ref=e418] [cursor=pointer]:
+                - /url: /projects/14127850/servers/126397867/backup
+            - listitem [ref=e420]:
+              - link "Snapshots" [ref=e421] [cursor=pointer]:
+                - /url: /projects/14127850/servers/126397867/snapshots
+            - listitem [ref=e423]:
+              - link "Load Balancers" [ref=e424] [cursor=pointer]:
+                - /url: /projects/14127850/servers/126397867/loadbalancers
+            - listitem [ref=e426]:
+              - link "Networking" [ref=e427] [cursor=pointer]:
+                - /url: /projects/14127850/servers/126397867/network
+            - listitem [ref=e429]:
+              - link "Firewalls" [ref=e430] [cursor=pointer]:
+                - /url: /projects/14127850/servers/126397867/firewalls
+            - listitem [ref=e432]:
+              - link "Volumes" [ref=e433] [cursor=pointer]:
+                - /url: /projects/14127850/servers/126397867/volumes
+            - listitem [ref=e435]:
+              - link "Power" [ref=e436] [cursor=pointer]:
+                - /url: /projects/14127850/servers/126397867/power
+            - listitem [ref=e438]:
+              - link "Rescue" [ref=e439] [cursor=pointer]:
+                - /url: /projects/14127850/servers/126397867/rescue
+            - listitem [ref=e441]:
+              - link "ISO Images" [ref=e442] [cursor=pointer]:
+                - /url: /projects/14127850/servers/126397867/iso-images
+            - listitem [ref=e444]:
+              - link "Rescale" [ref=e445] [cursor=pointer]:
+                - /url: /projects/14127850/servers/126397867/rescale
+            - listitem [ref=e447]:
+              - link "Rebuild" [ref=e448] [cursor=pointer]:
+                - /url: /projects/14127850/servers/126397867/rebuild
+            - listitem [ref=e450]:
+              - link "Delete" [ref=e451] [cursor=pointer]:
+                - /url: /projects/14127850/servers/126397867/delete
+      - generic [ref=e455]:
+        - generic [ref=e456]:
+          - generic [ref=e459]:
+            - generic [ref=e460]:
+              - generic [ref=e462]:
+                - generic [ref=e464]:
+                  - img "cpu"
+                - generic [ref=e465]: "8"
+                - generic [ref=e466]: vCPU
+              - generic [ref=e468]:
+                - generic [ref=e470]:
+                  - img "ram"
+                - generic [ref=e471]: 16 GB
+                - generic [ref=e472]: RAM
+              - generic [ref=e474]:
+                - generic [ref=e476]:
+                  - img "disk-local"
+                - generic [ref=e477]: 160 GB
+                - generic [ref=e478]: Disk local
+              - generic [ref=e480]:
+                - generic [ref=e482]:
+                  - img "dollar"
+                - generic [ref=e484]: "0.12"
+                - generic [ref=e485]: Usage
+              - generic [ref=e487]:
+                - generic [ref=e489]:
+                  - img "traffic"
+                - generic [ref=e490]:
+                  - generic [ref=e491]: 0/20
+                  - text: TB
+                - generic [ref=e492]: Traffic out
+              - generic [ref=e494]:
+                - generic [ref=e496]:
+                  - img "dollar"
+                - generic [ref=e497]:
+                  - text: "18.49"
+                  - generic [ref=e498]: /mo
+                - generic [ref=e499]: Price
+            - separator [ref=e500]
+            - generic [ref=e503] [cursor=pointer]: Add labels
+          - generic [ref=e505] [cursor=pointer]:
+            - img "clear"
+        - generic [ref=e507]:
+          - generic [ref=e508]:
+            - generic [ref=e509]:
+              - img
+            - generic [ref=e510]: Activities
+            - link "View all" [ref=e511] [cursor=pointer]:
+              - /url: /activities?server=126397867&project=14127850
+              - text: View all
+          - generic [ref=e513]:
+            - generic [ref=e514]:
+              - generic [ref=e515]:
+                - generic [ref=e516]:
+                  - img "server"
+                - generic [ref=e518]:
+                  - img "check"
+              - generic [ref=e520]:
+                - generic [ref=e521]: Server started
+                - generic [ref=e522]: 3 hours ago
+            - generic [ref=e523]:
+              - generic [ref=e524]:
+                - generic [ref=e525]:
+                  - img "server"
+                - generic [ref=e527]:
+                  - img "check"
+              - generic [ref=e529]:
+                - generic [ref=e530]: Server created
+                - generic [ref=e531]: 3 hours ago
+            - generic [ref=e532]:
+              - generic [ref=e533]:
+                - generic [ref=e534]:
+                  - img "primary-ip-illustration"
+                - generic [ref=e536]:
+                  - img "check"
+              - generic [ref=e538]:
+                - generic [ref=e539]: Primary IP created
+                - generic [ref=e540]: 3 hours ago
+            - generic [ref=e541]:
+              - generic [ref=e542]:
+                - generic [ref=e543]:
+                  - img "primary-ip-illustration"
+                - generic [ref=e545]:
+                  - img "check"
+              - generic [ref=e547]:
+                - generic [ref=e548]: Primary IP created
+                - generic [ref=e549]: 3 hours ago
+            - generic [ref=e550]:
+              - generic [ref=e551]:
+                - generic [ref=e552]:
+                  - img "server"
+                - generic [ref=e554]:
+                  - img "running"
+              - generic [ref=e556]:
+                - generic [ref=e557]: Server is being created
+                - generic [ref=e558]: 3 hours ago
+        - generic [ref=e559]:
+          - generic [ref=e560]:
+            - generic [ref=e561]:
+              - img
+            - text: Options
+          - generic [ref=e563]:
+            - generic [ref=e565]:
+              - generic [ref=e567]:
+                - img "backups"
+              - button "Enable" [ref=e571] [cursor=pointer]:
+                - generic [ref=e573]: Enable
+              - generic [ref=e574]: Backups
+            - generic [ref=e576]:
+              - generic [ref=e578]:
+                - img "placement-group"
+              - button "Select group" [disabled] [ref=e582]:
+                - generic [ref=e584]: Select group
+              - generic [ref=e585]: Placement group
+            - generic [ref=e587]:
+              - generic [ref=e589]:
+                - img "globe"
+              - button "Disable" [disabled] [ref=e593]:
+                - generic [ref=e595]: Disable
+              - generic [ref=e596]: Public Network
+          - generic [ref=e598] [cursor=pointer]:
+            - img "clear"
+        - generic [ref=e599]:
+          - generic [ref=e600]:
+            - generic [ref=e601]:
+              - img
+            - text: Location
+          - generic [ref=e603]:
+            - generic [ref=e604]:
+              - generic [ref=e605]:
+                - generic [ref=e606]: Datacenter
+                - generic [ref=e607]: hel1-dc2
+              - generic [ref=e608]:
+                - generic [ref=e609]: City
+                - generic [ref=e610]: Helsinki
+              - generic [ref=e611]:
+                - generic [ref=e612]: Country
+                - generic [ref=e613]:
+                  - generic [ref=e614]:
+                    - img "flag-FI"
+                  - text: Finland
+              - generic [ref=e615]:
+                - generic [ref=e616]: Network zone
+                - generic [ref=e617]: eu-central
+            - img [ref=e620]
+          - generic [ref=e627] [cursor=pointer]:
+            - img "clear"
+  - generic [ref=e308]:
+    - link "Legal Notice" [ref=e309] [cursor=pointer]:
+      - /url: https://www.hetzner.com/rechtliches/impressum
+    - text: ·
+    - link "Data Privacy" [ref=e310] [cursor=pointer]:
+      - /url: https://www.hetzner.com/legal/privacy-policy/
+    - text: ·
+    - link "System Policies" [ref=e311] [cursor=pointer]:
+      - /url: https://www.hetzner.com/rechtliches/system-policies/
+    - text: ·
+    - link "Terms and Conditions" [ref=e312] [cursor=pointer]:
+      - /url: https://www.hetzner.com/rechtliches/agb/

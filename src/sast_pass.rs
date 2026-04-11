@@ -688,6 +688,7 @@ impl<'a> SastPass<'a> {
             }
 
             StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Defer { .. } => {}
         }
     }
 

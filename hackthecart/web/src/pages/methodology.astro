@@ -1,0 +1,99 @@
+---
+import Layout from "../layouts/Layout.astro";
+
+const sections = [
+  {
+    title: "How we collect prices",
+    body: "HackTheCart observes public retailer pages every few hours. We do not scrape behind logins or paywalls. Every data point comes from publicly listed shelf prices — the same price you would see walking into the store."
+  },
+  {
+    title: "How we match products",
+    body: "Products are grouped into equivalence groups that cluster the same item across different stores. A gallon of 2% milk at H-E-B, Kroger, and Walmart all map to the same group so you can compare apples to apples (and actual apples to actual apples)."
+  },
+  {
+    title: "How we rank",
+    body: "Results are ranked cheapest first. We do not accept payment for placement. No store pays to appear higher. No brand pays to be featured. The lowest real shelf price wins."
+  },
+  {
+    title: "Shelf prices, not delivery prices",
+    body: "Many grocery delivery services inflate prices 15-30% above in-store shelf prices. HackTheCart tracks only the real in-store shelf price. If a store offers delivery, we still show the shelf price — not the marked-up delivery price."
+  },
+  {
+    title: "Update frequency",
+    body: "Prices are refreshed every few hours during business hours. Sale prices and weekly ads are incorporated as soon as they become publicly available."
+  },
+  {
+    title: "Limitations",
+    body: "Prices are informational and may lag behind real-time changes. Store-specific promotions, loyalty card discounts, and regional price variations may not be captured. Always verify the final price at checkout."
+  }
+];
+---
+
+<Layout title="Methodology — HackTheCart">
+  <main class="method-page">
+    <h1>Methodology</h1>
+    <p class="method-intro">How HackTheCart collects, matches, and ranks grocery prices.</p>
+
+    {sections.map((s, i) => (
+      <section class="method-section">
+        <div class="method-num">{String(i + 1).padStart(2, '0')}</div>
+        <h2>{s.title}</h2>
+        <p>{s.body}</p>
+      </section>
+    ))}
+  </main>
+</Layout>
+
+<style>
+  .method-page {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 48px 32px 80px;
+  }
+  .method-page h1 {
+    font-family: var(--serif);
+    font-size: 36px;
+    font-weight: 400;
+    color: var(--ink);
+    letter-spacing: -0.01em;
+  }
+  .method-intro {
+    font-family: var(--sans);
+    color: var(--ink-50);
+    font-size: 16px;
+    line-height: 1.6;
+    margin-top: 8px;
+    margin-bottom: 40px;
+    padding-bottom: 16px;
+    border-bottom: 2px solid var(--ink);
+  }
+  .method-section {
+    margin-bottom: 32px;
+    padding-bottom: 28px;
+    border-bottom: 1px solid var(--ink-08);
+  }
+  .method-section:last-child {
+    border-bottom: none;
+  }
+  .method-num {
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--ink-30);
+    letter-spacing: 0.04em;
+    margin-bottom: 4px;
+  }
+  .method-section h2 {
+    font-family: var(--serif);
+    font-size: 22px;
+    font-weight: 400;
+    color: var(--ink);
+    margin-bottom: 8px;
+  }
+  .method-section p {
+    font-family: var(--sans);
+    font-size: 15px;
+    line-height: 1.8;
+    color: var(--ink-50);
+  }
+</style>

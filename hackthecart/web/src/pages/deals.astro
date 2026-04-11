@@ -1,0 +1,42 @@
+---
+import Layout from "../layouts/Layout.astro";
+import SearchResults from "../components/SearchResults.svelte";
+---
+
+<Layout title="Today's Deals — HackTheCart">
+  <main class="deals-page">
+    <header class="deals-header">
+      <h1>Today's Deals</h1>
+      <p>Today's best deals across Houston grocery stores. Updated every few hours from real shelf prices.</p>
+    </header>
+    <SearchResults client:only="svelte" />
+  </main>
+</Layout>
+
+<style>
+  .deals-page {
+    min-height: calc(100vh - 80px);
+    padding-bottom: 80px;
+  }
+  .deals-header {
+    max-width: 1280px;
+    margin: 0 auto;
+    padding: 40px 32px 0;
+    padding-bottom: 24px;
+    border-bottom: 1px solid var(--ink-08);
+    margin-bottom: 8px;
+  }
+  .deals-header h1 {
+    font-family: var(--serif);
+    font-size: 32px;
+    font-weight: 400;
+    color: var(--ink);
+    letter-spacing: -0.01em;
+  }
+  .deals-header p {
+    font-family: var(--sans);
+    color: var(--ink-50);
+    font-size: 15px;
+    margin-top: 6px;
+  }
+</style>

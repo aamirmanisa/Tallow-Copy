@@ -705,6 +705,7 @@ impl<'a> ConstitutionPass<'a> {
                 self.walk_expr_for_prohibited(value, agent_name, span, prohibited);
             }
             StmtKind::Return(None) | StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Defer { .. } => {}
         }
     }
 

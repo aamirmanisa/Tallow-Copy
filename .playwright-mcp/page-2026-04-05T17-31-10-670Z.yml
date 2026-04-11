@@ -1,0 +1,145 @@
+- generic [active] [ref=e1]:
+  - navigation [ref=e2]:
+    - generic [ref=e3]: Glint.
+    - list [ref=e4]:
+      - listitem [ref=e5]:
+        - link "How it Works" [ref=e6] [cursor=pointer]:
+          - /url: "#"
+      - listitem [ref=e7]:
+        - link "Stores" [ref=e8] [cursor=pointer]:
+          - /url: "#"
+      - listitem [ref=e9]:
+        - link "Price Alerts" [ref=e10] [cursor=pointer]:
+          - /url: "#"
+      - listitem [ref=e11]:
+        - link "About" [ref=e12] [cursor=pointer]:
+          - /url: "#"
+    - button "Get Started" [ref=e13] [cursor=pointer]
+  - generic [ref=e14]:
+    - heading "Find the lowest grocery prices near you." [level=1] [ref=e15]
+    - paragraph [ref=e16]: Compare real in-store prices across every major chain. Instantly.
+    - generic [ref=e18]:
+      - generic [ref=e19]: 🔍
+      - textbox "Search any product..." [ref=e20]: whole milk gallon
+      - textbox "ZIP" [ref=e22]: "77406"
+      - button "Search" [ref=e23] [cursor=pointer]
+  - generic [ref=e24]:
+    - text: Comparing prices across
+    - generic [ref=e25]:
+      - generic [ref=e26]: Walmart
+      - generic [ref=e27]: Kroger
+      - generic [ref=e28]: H-E-B
+      - generic [ref=e29]: Target
+      - generic [ref=e30]: Aldi
+      - generic [ref=e31]: Costco
+      - generic [ref=e32]: Publix
+      - generic [ref=e33]: Amazon Fresh
+  - generic [ref=e34]:
+    - generic [ref=e35]:
+      - heading "Whole Milk, 1 Gallon" [level=3] [ref=e36]
+      - paragraph [ref=e37]: 77406 · Sugar Land, TX · 5 stores nearby
+    - generic [ref=e38]:
+      - generic [ref=e39]:
+        - generic [ref=e40]: A
+        - generic [ref=e41]: Aldi
+        - generic [ref=e42]: 2.1 mi · Missouri City
+        - generic [ref=e43]: $2.85
+        - generic [ref=e44]: ✦ Lowest
+      - generic [ref=e45]:
+        - generic [ref=e46]: W
+        - generic [ref=e47]: Walmart
+        - generic [ref=e48]: 1.2 mi · Missouri City
+        - generic [ref=e49]: $3.28
+        - generic [ref=e50]: +$0.43
+      - generic [ref=e51]:
+        - generic [ref=e52]: H
+        - generic [ref=e53]: H-E-B
+        - generic [ref=e54]: 1.5 mi · Sienna
+        - generic [ref=e55]: $3.49
+        - generic [ref=e56]: +$0.64
+      - generic [ref=e57]:
+        - generic [ref=e58]: T
+        - generic [ref=e59]: Target
+        - generic [ref=e60]: 3.0 mi · Sugar Land
+        - generic [ref=e61]: $3.99
+        - generic [ref=e62]: +$1.14
+    - generic [ref=e63]: Save $1.14 per gallon shopping at Aldi vs Target
+  - generic [ref=e64]:
+    - generic [ref=e65]:
+      - heading "How Glint works" [level=2] [ref=e66]
+      - paragraph [ref=e67]: Three steps. Ten seconds. Real savings.
+    - generic [ref=e68]:
+      - generic [ref=e69]:
+        - generic [ref=e70]: "01"
+        - generic [ref=e71]: 🔍
+        - heading "Search" [level=4] [ref=e72]
+        - paragraph [ref=e73]: Type what you need. We check every store within your area in real-time.
+      - generic [ref=e74]:
+        - generic [ref=e75]: "02"
+        - generic [ref=e76]: ↔
+        - heading "Compare" [level=4] [ref=e77]
+        - paragraph [ref=e78]: See prices from every store side by side. Sorted by price, distance, or value.
+      - generic [ref=e79]:
+        - generic [ref=e80]: "03"
+        - generic [ref=e81]: ↓
+        - heading "Save" [level=4] [ref=e82]
+        - paragraph [ref=e83]: Pick the best deal. Average families save $2,400 per year on groceries.
+  - generic [ref=e84]:
+    - heading "Built different." [level=2] [ref=e85]
+    - generic [ref=e86]:
+      - generic [ref=e87]:
+        - generic [ref=e88]: ⚡
+        - heading "Real in-store prices" [level=4] [ref=e89]
+        - paragraph [ref=e90]: Not online estimates. Actual shelf prices at your local store, updated every few hours.
+      - generic [ref=e91]:
+        - generic [ref=e92]: 🏪
+        - heading "50+ store chains" [level=4] [ref=e93]
+        - paragraph [ref=e94]: Walmart, Kroger, H-E-B, Aldi, Target, Costco, Publix, Amazon Fresh and more.
+      - generic [ref=e95]:
+        - generic [ref=e96]: 📉
+        - heading "Price history" [level=4] [ref=e97]
+        - paragraph [ref=e98]: See how prices change over weeks and months. Know when to buy and when to wait.
+      - generic [ref=e99]:
+        - generic [ref=e100]: 🔔
+        - heading "Price drop alerts" [level=4] [ref=e101]
+        - paragraph [ref=e102]: Set alerts for products you buy regularly. Get notified when prices drop at any store.
+      - generic [ref=e103]:
+        - generic [ref=e104]: 📋
+        - heading "Smart shopping lists" [level=4] [ref=e105]
+        - paragraph [ref=e106]: Build your weekly list. Glint finds the cheapest store — or splits it across stores to save more.
+      - generic [ref=e107]:
+        - generic [ref=e108]: 📱
+        - heading "Barcode scanner" [level=4] [ref=e109]
+        - paragraph [ref=e110]: Scan any product in-store. Instantly see if a cheaper option exists at a store nearby.
+  - generic [ref=e111]:
+    - heading "Stop overpaying for groceries." [level=2] [ref=e112]
+    - paragraph [ref=e113]: Free. No account required. No ads.
+    - link "Start comparing →" [ref=e114] [cursor=pointer]:
+      - /url: "#"
+  - contentinfo [ref=e115]:
+    - generic [ref=e116]:
+      - generic [ref=e117]: Glint.
+      - generic [ref=e118]: © 2026 Glint. All rights reserved.
+    - generic [ref=e119]:
+      - generic [ref=e120]:
+        - heading "Product" [level=5] [ref=e121]
+        - link "Features" [ref=e122] [cursor=pointer]:
+          - /url: "#"
+        - link "Stores" [ref=e123] [cursor=pointer]:
+          - /url: "#"
+        - link "API" [ref=e124] [cursor=pointer]:
+          - /url: "#"
+      - generic [ref=e125]:
+        - heading "Company" [level=5] [ref=e126]
+        - link "About" [ref=e127] [cursor=pointer]:
+          - /url: "#"
+        - link "Blog" [ref=e128] [cursor=pointer]:
+          - /url: "#"
+        - link "Contact" [ref=e129] [cursor=pointer]:
+          - /url: "#"
+      - generic [ref=e130]:
+        - heading "Legal" [level=5] [ref=e131]
+        - link "Privacy" [ref=e132] [cursor=pointer]:
+          - /url: "#"
+        - link "Terms" [ref=e133] [cursor=pointer]:
+          - /url: "#"

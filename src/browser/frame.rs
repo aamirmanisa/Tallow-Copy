@@ -3,10 +3,11 @@
 //! Provides FrameInfo for describing frames in the page's frame tree,
 //! and parse_frame_tree for converting CDP Page.getFrameTree responses.
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 /// Information about a frame in the page's frame tree.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FrameInfo {
     /// CDP frame ID.
     pub id: String,

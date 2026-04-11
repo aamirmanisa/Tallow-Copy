@@ -94,28 +94,20 @@ fn build_filter(p: &SearchParams) -> String {
     parts.join(" AND ")
 }
 
-pub async fn search(
-    State(state): State<Arc<AppState>>,
-    Query(p): Query<SearchParams>,
-) -> Result<Json<SearchResponse>, ApiError> {
-    let started = std::time::Instant::now();
-
-    if p.q.trim().is_empty() {
-        return Err(ApiError::BadRequest("missing required query `q`".into()));
-    }
-
-    let locale = p.locale.clone().unwrap_or_else(|| "en-US".into());
-    let filter_string = build_filter(&p);
-    let sort_vec = resolve_sort(p.sort.as_deref());
-
-    // Query Meilisearch products index via the SDK client on AppState.
+/// Query Meilisearch products index.
+async fn search_meilisearch(
+    state: &AppState,
+    p: &SearchParams,
+    filter_string: &str,
+    sort_vec: &[String],
+) -> Result<(Vec<GroupResult>, usize), anyhow::Error> {
     let index = state.meilisearch_client.index("products");
     let mut query = index.search();
     query.with_query(&p.q);
     query.with_limit(p.limit);
     query.with_offset(p.offset);
     if !filter_string.is_empty() {
-        query.with_filter(&filter_string);
+        query.with_filter(filter_string);
     }
     let sort_refs: Vec<&str> = sort_vec.iter().map(|s| s.as_str()).collect();
     if !sort_refs.is_empty() {
@@ -125,7 +117,7 @@ pub async fn search(
     let results: meilisearch_sdk::search::SearchResults<serde_json::Value> = query
         .execute()
         .await
-        .map_err(|e| ApiError::Internal(anyhow::anyhow!("meilisearch: {}", e)))?;
+        .map_err(|e| anyhow::anyhow!("meilisearch: {}", e))?;
 
     let groups: Vec<GroupResult> = results
         .hits
@@ -172,6 +164,235 @@ pub async fn search(
         .collect();
 
     let total_estimated = results.estimated_total_hits.unwrap_or(0);
+    Ok((groups, total_estimated))
+}
+
+/// In-memory seed data search — used when both Meilisearch and Postgres are unavailable.
+fn search_seed(p: &SearchParams) -> (Vec<GroupResult>, usize) {
+    let seed = &crate::seed::SEED;
+    let is_wildcard = p.q.trim() == "*";
+    let lower = p.q.to_lowercase();
+
+    let matching_groups: Vec<&crate::seed::SeedEquivalenceGroup> = seed
+        .equivalence_groups
+        .iter()
+        .filter(|g| {
+            is_wildcard || g.name.to_lowercase().contains(&lower) || {
+                // Also match product names/brands within the group
+                g.product_ids.iter().any(|pid| {
+                    seed.products_by_id.get(pid).map_or(false, |p| {
+                        p.name.to_lowercase().contains(&lower)
+                            || p.brand.to_lowercase().contains(&lower)
+                            || p.category.to_lowercase().contains(&lower)
+                    })
+                })
+            }
+        })
+        .skip(p.offset)
+        .take(p.limit)
+        .collect();
+
+    let total = if is_wildcard {
+        seed.equivalence_groups.len()
+    } else {
+        // Approximate — count all matches
+        seed.equivalence_groups.iter().filter(|g| {
+            g.name.to_lowercase().contains(&lower) || g.product_ids.iter().any(|pid| {
+                seed.products_by_id.get(pid).map_or(false, |p| {
+                    p.name.to_lowercase().contains(&lower)
+                        || p.brand.to_lowercase().contains(&lower)
+                })
+            })
+        }).count()
+    };
+
+    let groups: Vec<GroupResult> = matching_groups.iter().map(|g| {
+        // Build store breakdown from seed prices
+        let mut store_breakdown: Vec<StoreBreakdown> = Vec::new();
+        for pid in &g.product_ids {
+            if let Some(prices) = seed.prices_by_product.get(pid) {
+                for sp in prices {
+                    if !store_breakdown.iter().any(|s| s.store_id == sp.store_id) {
+                        let store_name = crate::seed::STORES.iter()
+                            .find(|(id, _)| *id == sp.store_id)
+                            .map(|(_, name)| name.to_string())
+                            .unwrap_or_else(|| sp.store_id.clone());
+                        store_breakdown.push(StoreBreakdown {
+                            store_id: sp.store_id.clone(),
+                            store_name,
+                            price_cents: sp.price_cents,
+                            on_sale: sp.on_sale,
+                        });
+                    }
+                }
+            }
+        }
+        store_breakdown.sort_by_key(|s| s.price_cents);
+
+        let min_cents = store_breakdown.iter().map(|s| s.price_cents).min().unwrap_or(0);
+        let max_cents = store_breakdown.iter().map(|s| s.price_cents).max().unwrap_or(0);
+
+        // Get first product for metadata
+        let first_product = g.product_ids.first()
+            .and_then(|id| seed.products_by_id.get(id));
+
+        GroupResult {
+            equivalence_group_id: g.id.clone(),
+            name: g.name.clone(),
+            category_path: g.category_path.join("."),
+            price_range: PriceRange { min_cents, max_cents },
+            price_per_unit_cents: None,
+            snap_eligible: first_product.map(|p| p.snap_eligible).unwrap_or(false),
+            dietary_tags: first_product.map(|p| p.dietary_tags.clone()).unwrap_or_default(),
+            image_url: first_product.and_then(|p| if p.image_url.is_empty() { None } else { Some(p.image_url.clone()) }),
+            store_breakdown,
+        }
+    }).collect();
+
+    (groups, total)
+}
+
+/// Postgres fallback: query equivalence_group + price_observation when
+/// Meilisearch is unavailable.
+async fn search_postgres(
+    state: &AppState,
+    p: &SearchParams,
+) -> Result<(Vec<GroupResult>, usize), ApiError> {
+    let pool = match state.pool.as_ref() {
+        Some(p) => p,
+        None => return Ok(search_seed(p)), // No DB — use in-memory seed data
+    };
+
+    let is_wildcard = p.q.trim() == "*";
+    let limit = p.limit.min(100) as i64;
+    let offset = p.offset as i64;
+
+    // Query equivalence groups, joining price data for price_range and store breakdown.
+    let rows: Vec<(String, String, Vec<String>, Option<bool>)> = if is_wildcard {
+        sqlx::query_as(
+            "SELECT eg.id, eg.name, eg.category_path, se.snap_eligible \
+             FROM equivalence_group eg \
+             LEFT JOIN LATERAL ( \
+                SELECT snap_eligible FROM snap_eligibility \
+                WHERE canonical_product_id::text = ANY(eg.canonical_ids) LIMIT 1 \
+             ) se ON true \
+             ORDER BY eg.name \
+             LIMIT $1 OFFSET $2",
+        )
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default()
+    } else {
+        sqlx::query_as(
+            "SELECT eg.id, eg.name, eg.category_path, se.snap_eligible \
+             FROM equivalence_group eg \
+             LEFT JOIN LATERAL ( \
+                SELECT snap_eligible FROM snap_eligibility \
+                WHERE canonical_product_id::text = ANY(eg.canonical_ids) LIMIT 1 \
+             ) se ON true \
+             WHERE eg.name ILIKE '%' || $1 || '%' \
+             ORDER BY similarity(lower(eg.name), lower($1)) DESC, eg.name \
+             LIMIT $2 OFFSET $3",
+        )
+        .bind(&p.q)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default()
+    };
+
+    let total_count: i64 = if is_wildcard {
+        sqlx::query_scalar("SELECT COUNT(*) FROM equivalence_group")
+            .fetch_one(pool)
+            .await
+            .unwrap_or(0)
+    } else {
+        sqlx::query_scalar(
+            "SELECT COUNT(*) FROM equivalence_group WHERE name ILIKE '%' || $1 || '%'",
+        )
+        .bind(&p.q)
+        .fetch_one(pool)
+        .await
+        .unwrap_or(0)
+    };
+
+    let mut groups = Vec::with_capacity(rows.len());
+    for (eg_id, eg_name, cat_path, snap) in &rows {
+        // Get price range and store breakdown for this equivalence group
+        let price_rows: Vec<(String, String, i64, bool)> = sqlx::query_as(
+            "SELECT po.store_id, \
+                    COALESCE(s.name, po.store_id) AS store_name, \
+                    MIN(po.price_cents) AS price_cents, \
+                    bool_or(po.on_sale) AS on_sale \
+             FROM price_observation po \
+             LEFT JOIN stores s ON s.chain = po.store_id OR s.id::text = po.store_id \
+             WHERE po.canonical_id = ANY( \
+                SELECT unnest(canonical_ids) FROM equivalence_group WHERE id = $1 \
+             ) \
+             AND po.observed_at >= NOW() - INTERVAL '7 days' \
+             GROUP BY po.store_id, s.name \
+             ORDER BY price_cents ASC \
+             LIMIT 10",
+        )
+        .bind(eg_id)
+        .fetch_all(pool)
+        .await
+        .unwrap_or_default();
+
+        let store_breakdown: Vec<StoreBreakdown> = price_rows
+            .iter()
+            .map(|(sid, sname, price, sale)| StoreBreakdown {
+                store_id: sid.clone(),
+                store_name: sname.clone(),
+                price_cents: *price,
+                on_sale: *sale,
+            })
+            .collect();
+
+        let min_cents = store_breakdown.iter().map(|s| s.price_cents).min().unwrap_or(0);
+        let max_cents = store_breakdown.iter().map(|s| s.price_cents).max().unwrap_or(0);
+
+        groups.push(GroupResult {
+            equivalence_group_id: eg_id.clone(),
+            name: eg_name.clone(),
+            category_path: cat_path.join("."),
+            price_range: PriceRange { min_cents, max_cents },
+            price_per_unit_cents: None,
+            snap_eligible: snap.unwrap_or(false),
+            dietary_tags: vec![],
+            image_url: None,
+            store_breakdown,
+        });
+    }
+
+    Ok((groups, total_count as usize))
+}
+
+pub async fn search(
+    State(state): State<Arc<AppState>>,
+    Query(p): Query<SearchParams>,
+) -> Result<Json<SearchResponse>, ApiError> {
+    let started = std::time::Instant::now();
+
+    if p.q.trim().is_empty() {
+        return Err(ApiError::BadRequest("missing required query `q`".into()));
+    }
+
+    let locale = p.locale.clone().unwrap_or_else(|| "en-US".into());
+    let filter_string = build_filter(&p);
+    let sort_vec = resolve_sort(p.sort.as_deref());
+
+    // Try Meilisearch first; fall back to Postgres if unavailable.
+    let (groups, total_estimated) = match search_meilisearch(&state, &p, &filter_string, &sort_vec).await {
+        Ok(result) => result,
+        Err(e) => {
+            tracing::warn!("meilisearch search failed, falling back to postgres: {}", e);
+            search_postgres(&state, &p).await?
+        }
+    };
 
     Ok(Json(SearchResponse {
         query: p.q,

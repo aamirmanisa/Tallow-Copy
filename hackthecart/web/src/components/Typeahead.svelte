@@ -76,7 +76,7 @@
     loading = true;
     error = null;
     try {
-      const url = `${apiBase}/api/v1/search/typeahead?q=${encodeURIComponent(q)}&limit=${limit}`;
+      const url = `${apiBase}/api/v1/typeahead?q=${encodeURIComponent(q)}&limit=${limit}`;
       const resp = await fetch(url, {
         signal: abortController.signal,
         headers: { Accept: 'application/json' },

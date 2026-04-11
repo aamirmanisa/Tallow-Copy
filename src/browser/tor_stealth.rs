@@ -31,6 +31,7 @@ pub fn tor_browser_profile() -> StealthProfile {
         timezone: "UTC".to_string(),
         locale: "en-US".to_string(),
         canvas_noise_seed: 0,
+        is_firefox_profile: true,
     }
 }
 
@@ -135,5 +136,14 @@ mod tests {
 
         assert_eq!(profile.viewport, (1000, 900));
         assert_eq!(profile.timezone, "UTC");
+    }
+
+    #[test]
+    fn tor_profile_is_firefox() {
+        let p = tor_browser_profile();
+        assert!(
+            p.is_firefox_profile,
+            "Tor profile must be flagged as Firefox to skip Chrome-specific evasions"
+        );
     }
 }

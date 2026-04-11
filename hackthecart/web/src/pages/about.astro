@@ -1,0 +1,113 @@
+---
+import Layout from "../layouts/Layout.astro";
+
+const stores = [
+  "H-E-B", "Kroger", "Walmart", "Target", "Aldi", "Sam's Club",
+  "Costco", "Whole Foods", "Sprouts", "Trader Joe's", "Fiesta Mart",
+  "H Mart", "Central Market"
+];
+---
+
+<Layout title="About — HackTheCart">
+  <main class="about-page">
+    <h1>About HackTheCart</h1>
+
+    <section class="about-section">
+      <p class="about-lede">
+        HackTheCart is a Houston-based grocery price comparison tool.
+        We track real shelf prices from {stores.length}+ stores so you can find
+        the cheapest option without driving to every one.
+      </p>
+    </section>
+
+    <section class="about-section">
+      <h2>Stores we track</h2>
+      <ul class="store-list">
+        {stores.map((s) => <li>{s}</li>)}
+      </ul>
+    </section>
+
+    <section class="about-section">
+      <h2>What makes us different</h2>
+      <ul class="feature-list">
+        <li>Every price is a real in-store shelf price — never delivery-inflated.</li>
+        <li>We don't accept payment for placement. Cheapest shows first, always.</li>
+        <li>Prices are updated every few hours from public retailer pages.</li>
+        <li>We flag Texas SB 379 SNAP EBT restrictions so you know before you shop.</li>
+      </ul>
+    </section>
+
+    <section class="about-section about-footer">
+      <p class="founded">Founded 2026 in Houston, TX.</p>
+    </section>
+  </main>
+</Layout>
+
+<style>
+  .about-page {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 48px 32px 80px;
+  }
+  .about-page h1 {
+    font-family: var(--serif);
+    font-size: 36px;
+    font-weight: 400;
+    color: var(--ink);
+    letter-spacing: -0.01em;
+    margin-bottom: 32px;
+    padding-bottom: 16px;
+    border-bottom: 2px solid var(--ink);
+  }
+  .about-lede {
+    font-family: var(--sans);
+    font-size: 17px;
+    line-height: 1.8;
+    color: var(--ink);
+  }
+  .about-section {
+    margin-bottom: 32px;
+  }
+  .about-section h2 {
+    font-family: var(--serif);
+    font-size: 22px;
+    font-weight: 400;
+    color: var(--ink);
+    margin-bottom: 12px;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--ink-08);
+  }
+  .store-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    gap: 0 24px;
+    list-style: none;
+    padding: 0;
+  }
+  .store-list li {
+    font-family: var(--sans);
+    font-size: 14px;
+    padding: 6px 0;
+    color: var(--ink);
+    border-bottom: 1px solid var(--ink-08);
+  }
+  .feature-list {
+    padding-left: 20px;
+  }
+  .feature-list li {
+    font-family: var(--sans);
+    font-size: 15px;
+    line-height: 1.8;
+    color: var(--ink-50);
+    margin-bottom: 6px;
+  }
+  .about-footer {
+    border-top: 1px solid var(--ink-08);
+    padding-top: 24px;
+  }
+  .founded {
+    font-family: var(--sans);
+    font-size: 13px;
+    color: var(--ink-30);
+  }
+</style>

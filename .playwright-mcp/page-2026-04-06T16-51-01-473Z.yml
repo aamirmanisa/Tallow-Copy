@@ -1,0 +1,315 @@
+- generic [ref=e1]:
+  - generic [ref=e3]:
+    - link "Skip to content" [ref=e4] [cursor=pointer]:
+      - /url: "#content-skiplink"
+    - generic [ref=e5]:
+      - banner [ref=e6]:
+        - generic [ref=e9]:
+          - link "Kroger logo" [ref=e12] [cursor=pointer]:
+            - /url: /
+            - img "Kroger logo" [ref=e13]
+          - navigation "Primary" [ref=e14]:
+            - list [ref=e22]:
+              - listitem [ref=e23]:
+                - button "Shop" [ref=e24] [cursor=pointer]
+              - listitem [ref=e25]:
+                - button "Save" [ref=e26] [cursor=pointer]
+              - listitem [ref=e27]:
+                - button "Pickup & Delivery" [ref=e28] [cursor=pointer]
+              - listitem [ref=e29]:
+                - button "Services" [ref=e30] [cursor=pointer]
+              - listitem [ref=e31]:
+                - button "Pharmacy & Health" [ref=e32] [cursor=pointer]
+          - search [ref=e35]:
+            - generic [ref=e37]:
+              - generic [ref=e38]:
+                - combobox "Search" [ref=e39]: eggs
+                - button "Search" [ref=e40] [cursor=pointer]:
+                  - img [ref=e41]
+              - button "Dismiss" [ref=e43] [cursor=pointer]:
+                - img [ref=e44]
+          - navigation "Account and Cart" [ref=e46]:
+            - button "Sign In" [ref=e51]:
+              - img [ref=e52]
+              - generic [ref=e54]: Sign In
+              - img [ref=e55]
+            - generic [ref=e59]:
+              - link "cart 0 items":
+                - /url: /cart
+                - img [ref=e61] [cursor=pointer]
+      - generic [ref=e66]:
+        - region "Currently Shopping" [ref=e69]:
+          - button "Pickup at Studemont, open modal to change how you are shopping" [ref=e70] [cursor=pointer]:
+            - generic [ref=e73]:
+              - generic [ref=e74]: Pickup
+              - generic [ref=e75]:
+                - generic [ref=e76]: at
+                - generic [ref=e77]: Studemont
+                - img [ref=e79]
+          - generic [ref=e81]:
+            - generic [ref=e82]: "|"
+            - generic [ref=e83]: 1440 Studemont St
+        - navigation "Secondary" [ref=e86]:
+          - list [ref=e88]:
+            - listitem [ref=e89]:
+              - link "Digital Coupons" [ref=e90] [cursor=pointer]:
+                - /url: /savings/cl/coupons/
+            - listitem [ref=e91]:
+              - link "Weekly Ad" [ref=e92] [cursor=pointer]:
+                - /url: /weeklyad
+            - listitem [ref=e93]:
+              - link "Watch Party Favorites" [ref=e94] [cursor=pointer]:
+                - /url: /f/game-day
+            - listitem [ref=e95]:
+              - link "Buy 5, Save $1 Each" [ref=e96] [cursor=pointer]:
+                - /url: /pr/buy-and-save
+            - listitem [ref=e97]:
+              - link "4X Gift Cards" [ref=e98] [cursor=pointer]:
+                - /url: /o/gift-cards
+            - listitem [ref=e99]:
+              - link "Meal Planning & Recipes" [ref=e100] [cursor=pointer]:
+                - /url: /blog/meal-planning
+            - listitem [ref=e101]:
+              - link "Store Locator" [ref=e102] [cursor=pointer]:
+                - /url: /stores/search
+    - generic [ref=e104]:
+      - main [ref=e105]:
+        - link "Return to top navigation" [ref=e106] [cursor=pointer]:
+          - /url: "#topnav-skiplink"
+        - generic [ref=e108]:
+          - navigation "Breadcrumbs" [ref=e109]:
+            - heading "Breadcrumbs" [level=2] [ref=e110]
+            - list [ref=e111]:
+              - listitem [ref=e112]:
+                - link "Home" [ref=e113] [cursor=pointer]:
+                  - /url: /
+                - img [ref=e114]
+              - listitem [ref=e116]:
+                - generic [ref=e117]: "Search: eggs"
+          - paragraph [ref=e120]:
+            - text: We're sorry, but there was a problem displaying these items. Please try again. If the problem persists,
+            - link "contact Customer Service" [ref=e121] [cursor=pointer]:
+              - /url: /topic/contact-us
+            - text: for assistance.
+      - contentinfo [ref=e125]:
+        - navigation "Footer Navigation" [ref=e128]:
+          - region "ABOUT US" [ref=e129]:
+            - heading "ABOUT US" [level=3] [ref=e130]
+            - list [ref=e131]:
+              - listitem [ref=e132]:
+                - link "About the Company" [ref=e133] [cursor=pointer]:
+                  - /url: https://www.thekrogerco.com
+              - listitem [ref=e134]:
+                - link "Shop Store Brands" [ref=e135] [cursor=pointer]:
+                  - /url: /b/ourbrands
+              - listitem [ref=e136]:
+                - link "Zero Hunger | Zero Waste" [ref=e137] [cursor=pointer]:
+                  - /url: /f/zero-hunger-zero-waste
+              - listitem [ref=e138]:
+                - link "Community Rewards" [ref=e139] [cursor=pointer]:
+                  - /url: /i/community/community-rewards
+              - listitem [ref=e140]:
+                - link "Careers" [ref=e141] [cursor=pointer]:
+                  - /url: https://www.krogerfamilycareers.com
+              - listitem [ref=e142]:
+                - link "Request a Donation" [ref=e143] [cursor=pointer]:
+                  - /url: https://thekrogerco.versaic.com/login?Zip-Code-Locator=Enabled&ReturnTo=/Default.aspx
+              - listitem [ref=e144]:
+                - link "Vendors & Suppliers" [ref=e145] [cursor=pointer]:
+                  - /url: https://www.thekrogerco.com///become-a-vendor/
+              - listitem [ref=e146]:
+                - link "Newsroom" [ref=e147] [cursor=pointer]:
+                  - /url: https://www.thekrogerco.com/newsroom/
+          - region "HELP" [ref=e148]:
+            - heading "HELP" [level=3] [ref=e149]
+            - list [ref=e150]:
+              - listitem [ref=e151]:
+                - link "Customer Service" [ref=e152] [cursor=pointer]:
+                  - /url: /hc/help
+              - listitem [ref=e153]:
+                - link "FAQs" [ref=e154] [cursor=pointer]:
+                  - /url: /hc/help/faqs
+              - listitem [ref=e155]:
+                - link "Find a Store" [ref=e156] [cursor=pointer]:
+                  - /url: /stores/search
+              - listitem [ref=e157]:
+                - link "Find a Pharmacy" [ref=e158] [cursor=pointer]:
+                  - /url: /stores/pharmacy
+              - listitem [ref=e159]:
+                - link "Freshness Guarantee" [ref=e160] [cursor=pointer]:
+                  - /url: /i/guaranteed-fresh
+              - listitem [ref=e161]:
+                - link "Privacy Center" [ref=e162] [cursor=pointer]:
+                  - /url: /i/privacy-center
+              - listitem [ref=e163]:
+                - link "Recall Alerts" [ref=e164] [cursor=pointer]:
+                  - /url: /i/recall-alerts
+          - region "LEARN MORE" [ref=e165]:
+            - heading "LEARN MORE" [level=3] [ref=e166]
+            - list [ref=e167]:
+              - listitem [ref=e168]:
+                - link "Loyalty Card" [ref=e169] [cursor=pointer]:
+                  - /url: /pr/free-membership
+              - listitem [ref=e170]:
+                - link "Boost Membership" [ref=e171] [cursor=pointer]:
+                  - /url: /pr/boost
+              - listitem [ref=e172]:
+                - link "Fuel Points" [ref=e173] [cursor=pointer]:
+                  - /url: /d/fuel-points-program
+              - listitem [ref=e174]:
+                - link "Grocery Pickup" [ref=e175] [cursor=pointer]:
+                  - /url: /i/ways-to-shop/pickup
+              - listitem [ref=e176]:
+                - link "Delivery Providers" [ref=e177] [cursor=pointer]:
+                  - /url: /i/ways-to-shop/delivery
+              - listitem [ref=e178]:
+                - link "Find Your Delivery Location" [ref=e179] [cursor=pointer]:
+                  - /url: /rp/grocery-delivery
+              - listitem [ref=e180]:
+                - link "Custom Cakes" [ref=e181] [cursor=pointer]:
+                  - /url: /d/bakery/custom-cakes
+              - listitem [ref=e182]:
+                - link "Party Platters" [ref=e183] [cursor=pointer]:
+                  - /url: /order-ahead
+          - region "SERVICES" [ref=e184]:
+            - heading "SERVICES" [level=3] [ref=e185]
+            - list [ref=e186]:
+              - listitem [ref=e187]:
+                - link "Pharmacy & Health" [ref=e188] [cursor=pointer]:
+                  - /url: /health
+              - listitem [ref=e189]:
+                - link "Healthcare Appointments" [ref=e190] [cursor=pointer]:
+                  - /url: /health/clinic/schedule-appointment
+              - listitem [ref=e191]:
+                - link "Money Services" [ref=e192] [cursor=pointer]:
+                  - /url: /o/money-services
+              - listitem [ref=e193]:
+                - link "Gift Cards" [ref=e194] [cursor=pointer]:
+                  - /url: /o/gift-cards
+              - listitem [ref=e195]:
+                - link "SNAP EBT" [ref=e196] [cursor=pointer]:
+                  - /url: /i/payment/snap-ebt-online-orders
+          - region "QUICK LINKS" [ref=e197]:
+            - heading "QUICK LINKS" [level=3] [ref=e198]
+            - list [ref=e199]:
+              - listitem [ref=e200]:
+                - link "Shop All Deals" [ref=e201] [cursor=pointer]:
+                  - /url: /pr/top-deals
+              - listitem [ref=e202]:
+                - link "Clip Digital Coupons" [ref=e203] [cursor=pointer]:
+                  - /url: /savings/cl/coupons/
+              - listitem [ref=e204]:
+                - link "Shop Weekly Ad" [ref=e205] [cursor=pointer]:
+                  - /url: /weeklyad
+              - listitem [ref=e206]:
+                - link "Start Your Order" [ref=e207] [cursor=pointer]:
+                  - /url: /f/start-shopping
+              - listitem [ref=e208]:
+                - link "Shop Recipes" [ref=e209] [cursor=pointer]:
+                  - /url: /recipes
+              - listitem [ref=e210]:
+                - link "Explore Easy Meals" [ref=e211] [cursor=pointer]:
+                  - /url: /blog/meal-planning
+              - listitem [ref=e212]:
+                - link "Schedule an Appointment" [ref=e213] [cursor=pointer]:
+                  - /url: /health/clinic/schedule-appointment
+          - region "OUR CREDIT CARD" [ref=e214]:
+            - heading "OUR CREDIT CARD" [level=3] [ref=e215]
+            - list [ref=e216]:
+              - listitem [ref=e217]:
+                - link "Apply Now" [ref=e218] [cursor=pointer]:
+                  - /url: /d/our-payment-cards
+              - listitem [ref=e219]:
+                - link "Earn Cash Back with Kroger Rewards MasterCard" [ref=e220] [cursor=pointer]:
+                  - /url: /d/our-payment-cards
+                  - img "Earn Cash Back with Kroger Rewards MasterCard" [ref=e221]
+          - region "GET THE APP" [ref=e222]:
+            - heading "GET THE APP" [level=3] [ref=e223]
+            - list [ref=e224]:
+              - listitem [ref=e225]:
+                - link "iOS" [ref=e226] [cursor=pointer]:
+                  - /url: https://www.kroger.com/iosapp
+                  - img "iOS" [ref=e227]
+              - listitem [ref=e228]:
+                - link "Google" [ref=e229] [cursor=pointer]:
+                  - /url: https://www.kroger.com/androidapp
+                  - img "Google" [ref=e230]
+        - generic [ref=e231]:
+          - generic [ref=e232]:
+            - img "Kroger Fresh For Everyone" [ref=e237]
+            - generic [ref=e241]:
+              - generic [ref=e242]: All Contents ©2026 The Kroger Co. All Rights Reserved
+              - generic [ref=e243]:
+                - link "Accessibility Statement" [ref=e244] [cursor=pointer]:
+                  - /url: /i/terms/accessibility
+                - text: If you are using a screen reader and having difficulty with this website, please call
+                - link "1-800-576-4377" [ref=e245] [cursor=pointer]:
+                  - /url: tel:1-800-576-4377
+                - text: .
+              - list [ref=e246]:
+                - listitem [ref=e247]:
+                  - link "Financial Products & Services Privacy Policy" [ref=e248] [cursor=pointer]:
+                    - /url: /i/privacy-policy/financial-products
+                - listitem [ref=e249]:
+                  - link "HIPAA Notice of Privacy Practice" [ref=e250] [cursor=pointer]:
+                    - /url: /health/hipaa-policy
+                - listitem [ref=e251]:
+                  - link "Privacy Policy" [ref=e252] [cursor=pointer]:
+                    - /url: /i/privacy-policy
+                - listitem [ref=e253]:
+                  - button "Your Privacy Choices privacy" [ref=e254]:
+                    - text: Your Privacy Choices
+                    - img "privacy" [ref=e255]
+                - listitem [ref=e256]:
+                  - link "Terms and Conditions" [ref=e257] [cursor=pointer]:
+                    - /url: https://www.kroger.com/termsandconditions
+                - listitem [ref=e258]:
+                  - link "TLC Terms and Conditions" [ref=e259] [cursor=pointer]:
+                    - /url: /i/tlc-terms-and-conditions
+                - listitem [ref=e260]:
+                  - link "TLC Patient Bill of Rights" [ref=e261] [cursor=pointer]:
+                    - /url: /i/tlc-patient-bill-of-rights-and-responsibilities
+                - listitem [ref=e262]:
+                  - link "Notice for California Dietitian Patients" [ref=e263] [cursor=pointer]:
+                    - /url: https://www.kroger.com/content/v2/binary/document/california-residents-notice-1634846689002.pdf
+                - listitem [ref=e264]:
+                  - link "Dietitian/Telemedicine Consent to Treat Form" [ref=e265] [cursor=pointer]:
+                    - /url: https://www.kroger.com/tlcconsenttotreat
+          - generic [ref=e269]:
+            - generic [ref=e270]: Let's Connect
+            - list [ref=e271]:
+              - listitem [ref=e272]:
+                - link "X site logo" [ref=e273] [cursor=pointer]:
+                  - /url: https://www.kroger.com/twitter
+                  - img "X site logo" [ref=e274]
+              - listitem [ref=e275]:
+                - link "Facebook site logo" [ref=e276] [cursor=pointer]:
+                  - /url: https://www.kroger.com/facebook
+                  - img "Facebook site logo" [ref=e277]
+              - listitem [ref=e278]:
+                - link "YouTube site logo" [ref=e279] [cursor=pointer]:
+                  - /url: https://www.kroger.com/youtube
+                  - img "YouTube site logo" [ref=e280]
+              - listitem [ref=e281]:
+                - link "Pinterest site logo" [ref=e282] [cursor=pointer]:
+                  - /url: https://www.kroger.com/pinterest
+                  - img "Pinterest site logo" [ref=e283]
+              - listitem [ref=e284]:
+                - link "Instagram site logo" [ref=e285] [cursor=pointer]:
+                  - /url: https://www.kroger.com/instagram
+                  - img "Instagram site logo" [ref=e286]
+  - dialog "Improving Your Experience" [active] [ref=e287]:
+    - button "Close pop-up" [ref=e288]:
+      - img [ref=e289]
+    - banner [ref=e291]:
+      - heading "Improving Your Experience" [level=2] [ref=e292]
+    - paragraph [ref=e298]:
+      - text: To provide and personalize our offerings, make recommendations, detect and prevent fraud, and improve our services, we use tools that collect and record your data, which may include your searches for and purchases of health and wellness products. We also may share non-sensitive data with third parties, such as advertising and analytics vendors, social networks, technology providers, and research providers. By continuing to use our websites and apps and shop our stores, this means you consent to these practices and accept our
+      - link "Kroger Terms and Conditions" [ref=e299] [cursor=pointer]:
+        - /url: /i/terms/website-and-app
+        - text: Terms
+      - text: and our
+      - link "Kroger Privacy Policy" [ref=e300] [cursor=pointer]:
+        - /url: /i/privacy-policy
+        - text: Privacy Policy
+      - text: .

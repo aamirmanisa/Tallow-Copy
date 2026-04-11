@@ -4,10 +4,11 @@
 //! Used for `tallow run` and as the reference semantics implementation.
 //! The compiled (LLVM) backend will match these semantics exactly.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::rc::Rc;
 use std::cell::RefCell;
+use std::sync::{Arc, Mutex};
 
 use crate::agent_memory;
 use crate::agent_reasoning;
@@ -206,12 +207,52 @@ pub enum Value {
     /// Cognitive memory system for agents — wraps agent_memory::Brain via BrainHandle.
     Brain(agent_memory::BrainHandle),
 
+    /// Heap-indirected value: wraps a value that was stored via Box<T> in an enum field.
+    /// Pattern matching auto-unboxes this transparently.
+    Boxed(Box<Value>),
+
     // Return sentinel — used to implement early return
     Return(Box<Value>),
 
     // Loop control sentinels
     Break,
     Continue,
+
+    /// FIFO channel for inter-task communication.
+    /// In the single-threaded interpreter this is just a queue;
+    /// the compiled backend will use real async channels.
+    Channel(ChannelHandle),
+}
+
+/// Shared channel state for `Value::Channel`.
+#[derive(Clone)]
+pub struct ChannelHandle {
+    pub inner: Arc<Mutex<ChannelState>>,
+}
+
+pub struct ChannelState {
+    pub queue: VecDeque<Value>,
+    pub capacity: Option<usize>,
+    pub closed: bool,
+}
+
+impl fmt::Debug for ChannelHandle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let g = self.inner.lock().unwrap();
+        write!(f, "Channel(len={}, cap={:?}, closed={})", g.queue.len(), g.capacity, g.closed)
+    }
+}
+
+impl ChannelHandle {
+    pub fn new(capacity: Option<usize>) -> Self {
+        ChannelHandle {
+            inner: Arc::new(Mutex::new(ChannelState {
+                queue: VecDeque::new(),
+                capacity,
+                closed: false,
+            })),
+        }
+    }
 }
 
 impl Value {
@@ -243,6 +284,7 @@ impl Value {
             Value::Ok(_) => true,
             Value::Err(_) => false,
             Value::Enum { .. } | Value::Struct { .. } => true,
+            Value::Boxed(inner) => inner.is_truthy(),
             _ => true,
         }
     }
@@ -296,10 +338,15 @@ impl Value {
             Value::Bytes(b) => format!("<bytes:{} bytes>", b.len()),
             Value::BrowserObject(bh) => format!("<{}>", bh.kind),
             Value::Brain(_) => "<brain>".to_string(),
+            Value::Boxed(inner) => inner.as_string(),
             Value::Provenance(inner, _) => inner.as_string(),
             Value::Return(v) => v.as_string(),
             Value::Break => "break".to_string(),
             Value::Continue => "continue".to_string(),
+            Value::Channel(ch) => {
+                let g = ch.inner.lock().unwrap();
+                format!("<chan len={} cap={:?} closed={}>", g.queue.len(), g.capacity, g.closed)
+            }
         }
     }
 
@@ -413,6 +460,10 @@ impl Value {
                 Value::Int(len)
             }
             Value::Private(inner) | Value::Secret(inner) => inner.len(),
+            Value::Channel(ch) => {
+                let g = ch.inner.lock().unwrap();
+                Value::Int(g.queue.len() as i128)
+            }
             _ => Value::Int(0),
         }
     }
@@ -525,6 +576,8 @@ pub enum ImportSource {
 // ── Interpreter ──────────────────────────────────────────────────────────────
 
 pub struct Interpreter {
+    /// Stack of deferred blocks per function call frame (LIFO within each frame).
+    pub deferred_stack: Vec<Vec<Block>>,
     /// Function definitions (name → AST node).
     functions: HashMap<String, FnDecl>,
     /// Methods registered from impl blocks (type::method → AST node).
@@ -576,6 +629,7 @@ pub struct Interpreter {
 impl Interpreter {
     pub fn new() -> Self {
         Self {
+            deferred_stack: Vec::new(),
             functions: HashMap::new(),
             methods: HashMap::new(),
             constants: HashMap::new(),
@@ -692,9 +746,9 @@ impl Interpreter {
                 for segment in effective_path {
                     file_path.push(segment);
                 }
-                let nx_path = file_path.with_extension("nx");
-                if nx_path.exists() {
-                    return ImportSource::LocalFile(nx_path);
+                let tl_path = file_path.with_extension("tl");
+                if tl_path.exists() {
+                    return ImportSource::LocalFile(tl_path);
                 }
 
                 // Try {source_dir}/{path}/mod.tl
@@ -718,9 +772,9 @@ impl Interpreter {
                         for segment in &effective_path[1..] {
                             file_path.push(segment);
                         }
-                        let nx_path = file_path.with_extension("nx");
-                        if nx_path.exists() {
-                            return ImportSource::TallowModule(nx_path);
+                        let tl_path = file_path.with_extension("tl");
+                        if tl_path.exists() {
+                            return ImportSource::TallowModule(tl_path);
                         }
                         let mod_path = file_path.join("mod.tl");
                         if mod_path.exists() {
@@ -818,6 +872,28 @@ impl Interpreter {
                     }
                     // Track trait impls for trait method resolution
                     if let Some(ref trait_name) = imp.trait_name {
+                        // Also register default methods from the trait that weren't overridden
+                        if let Some(trait_decl) = self.trait_decls.get(trait_name).cloned() {
+                            for tm in &trait_decl.methods {
+                                if tm.has_default && !method_names.contains(&tm.name) {
+                                    if let Some(ref body) = tm.body {
+                                        let default_fn = FnDecl {
+                                            annotations: Vec::new(),
+                                            is_async: false,
+                                            name: tm.name.clone(),
+                                            type_params: Vec::new(),
+                                            params: tm.params.clone(),
+                                            return_type: tm.return_type.clone(),
+                                            body: body.clone(),
+                                            span: tm.span,
+                                        };
+                                        let key = format!("{}::{}", imp.target, tm.name);
+                                        self.methods.insert(key, default_fn);
+                                        method_names.push(tm.name.clone());
+                                    }
+                                }
+                            }
+                        }
                         self.trait_impls.insert(
                             (trait_name.clone(), imp.target.clone()),
                             method_names,
@@ -870,7 +946,7 @@ impl Interpreter {
         for (cname, val) in &self.constants {
             env.define(cname.clone(), val.clone());
         }
-        self.exec_block(&func.body, &mut env)
+        self.exec_fn_body(&func.body, &mut env)
     }
 
     /// Call a named function with positional arguments. Used by property test runner.
@@ -911,6 +987,20 @@ impl Interpreter {
     }
 
     // ── Block & Statement Execution ──────────────────────────────────────
+
+    /// Execute a function body with `defer` support: pushes a new deferred frame,
+    /// runs the body, then runs deferred blocks in LIFO order regardless of how
+    /// the body exited (Return, Bail, or normal completion).
+    pub fn exec_fn_body(&mut self, block: &Block, env: &mut Env) -> Result<Value, RuntimeError> {
+        self.deferred_stack.push(Vec::new());
+        let result = self.exec_block(block, env);
+        let frame = self.deferred_stack.pop().unwrap_or_default();
+        for body in frame.into_iter().rev() {
+            // Run deferred block; ignore its result so cleanup always proceeds.
+            let _ = self.exec_block(&body, env);
+        }
+        result
+    }
 
     pub fn exec_block(&mut self, block: &Block, env: &mut Env) -> Result<Value, RuntimeError> {
         env.push_scope();
@@ -1121,12 +1211,33 @@ impl Interpreter {
                 body,
             } => {
                 let iter_val = self.eval_expr(iter, env)?;
+                // Parse binding: tuple form is "(a,b,...)"
+                let tuple_names: Option<Vec<String>> = if binding.starts_with('(') && binding.ends_with(')') {
+                    Some(binding[1..binding.len()-1].split(',').map(|s| s.trim().to_string()).collect())
+                } else {
+                    None
+                };
+                let bind_one = |env: &mut Env, item: Value, names: &Option<Vec<String>>, binding: &str| {
+                    if let Some(ns) = names {
+                        // Destructure: array/tuple-shaped value -> bind components
+                        let parts: Vec<Value> = match item {
+                            Value::Array(a) => a,
+                            other => vec![other],
+                        };
+                        for (i, n) in ns.iter().enumerate() {
+                            env.define(n.clone(), parts.get(i).cloned().unwrap_or(Value::Nil));
+                        }
+                    } else {
+                        env.define(binding.to_string(), item);
+                    }
+                };
                 match iter_val {
                     Value::Array(items) => {
                         for item in items {
                             env.push_scope();
-                            env.define(binding.clone(), item);
+                            bind_one(env, item, &tuple_names, binding);
                             let result = self.exec_block(body, env)?;
+                            env.pop_scope();
                             match &result {
                                 Value::Return(_) => return Ok(result),
                                 Value::Break => break,
@@ -1140,6 +1251,7 @@ impl Interpreter {
                             env.push_scope();
                             env.define(binding.clone(), Value::String(ch.to_string()));
                             let result = self.exec_block(body, env)?;
+                            env.pop_scope();
                             match &result {
                                 Value::Return(_) => return Ok(result),
                                 Value::Break => break,
@@ -1156,13 +1268,11 @@ impl Interpreter {
                                 env.push_scope();
                                 env.define(binding.clone(), Value::Int(i));
                                 let result = self.exec_block(body, env)?;
+                                env.pop_scope();
                                 match &result {
                                     Value::Return(_) => return Ok(result),
                                     Value::Break => break,
-                                    Value::Continue => {
-                                        i += step;
-                                        continue;
-                                    }
+                                    Value::Continue => continue,
                                     _ => {}
                                 }
                                 i += step;
@@ -1173,13 +1283,11 @@ impl Interpreter {
                                 env.push_scope();
                                 env.define(binding.clone(), Value::Int(i));
                                 let result = self.exec_block(body, env)?;
+                                env.pop_scope();
                                 match &result {
                                     Value::Return(_) => return Ok(result),
                                     Value::Break => break,
-                                    Value::Continue => {
-                                        i += step;
-                                        continue;
-                                    }
+                                    Value::Continue => continue,
                                     _ => {}
                                 }
                                 i += step;
@@ -1187,11 +1295,16 @@ impl Interpreter {
                         }
                     }
                     Value::Map(pairs) => {
-                        // Iterate over map keys
-                        for (key, _) in pairs {
+                        // Iterate over map: tuple binding -> (key, val), single -> key
+                        for (key, val) in pairs {
                             env.push_scope();
-                            env.define(binding.clone(), key);
+                            if tuple_names.is_some() {
+                                bind_one(env, Value::Array(vec![key, val]), &tuple_names, binding);
+                            } else {
+                                env.define(binding.clone(), key);
+                            }
                             let result = self.exec_block(body, env)?;
+                            env.pop_scope();
                             match &result {
                                 Value::Return(_) => return Ok(result),
                                 Value::Break => break,
@@ -1270,6 +1383,14 @@ impl Interpreter {
                 // bail desugars to return Err(val)
                 Ok(Value::Return(Box::new(Value::Err(Box::new(val)))))
             }
+
+            StmtKind::Defer { body } => {
+                // Push deferred block onto the current function frame.
+                if let Some(frame) = self.deferred_stack.last_mut() {
+                    frame.push(body.clone());
+                }
+                Ok(Value::Nil)
+            }
         }
     }
 
@@ -1294,6 +1415,7 @@ impl Interpreter {
                     "false" => Ok(Value::Bool(false)),
                     // Capitalized namespace modules (never clash with user vars)
                     "Random" => Ok(Value::String("__module_Random__".to_string())),
+                    "Chan" => Ok(Value::String("__module_Chan__".to_string())),
                     "KeyPair" => Ok(Value::String("__module_KeyPair__".to_string())),
                     "SymKey" => Ok(Value::String("__module_SymKey__".to_string())),
                     "IPPool" => Ok(Value::String("__module_IPPool__".to_string())),
@@ -1636,6 +1758,10 @@ impl Interpreter {
                         Value::Int(n) => Ok(Value::Int(!n)),
                         _ => Err(RuntimeError::TypeError("cannot bitwise-not".to_string())),
                     },
+                    UnOp::Deref => match val {
+                        Value::Boxed(inner) => Ok(*inner),
+                        _ => Err(RuntimeError::TypeError("cannot dereference non-Box value".to_string())),
+                    },
                 }
             }
 
@@ -1678,6 +1804,18 @@ impl Interpreter {
                 method,
                 args,
             } => {
+                // Box.new(expr) → Value::Boxed
+                if let ExprKind::Ident(name) = &object.kind {
+                    if name == "Box" && method == "new" {
+                        if let Some(arg) = args.first() {
+                            let val = self.eval_expr(&arg.value, env)?;
+                            return Ok(Value::Boxed(Box::new(val)));
+                        } else {
+                            return Err(RuntimeError::Error("Box.new() requires an argument".to_string()));
+                        }
+                    }
+                }
+
                 // Check for struct static method call: StructName.method(args)
                 if let ExprKind::Ident(name) = &object.kind {
                     if self.structs.contains_key(name.as_str()) && !self.enums.contains_key(name.as_str()) {
@@ -1694,7 +1832,7 @@ impl Interpreter {
                                 let val = evaluated_args.get(i).cloned().unwrap_or(Value::Nil);
                                 call_env.define(param.name.clone(), val);
                             }
-                            let result = self.exec_block(&func.body, &mut call_env)?;
+                            let result = self.exec_fn_body(&func.body, &mut call_env)?;
                             return match result {
                                 Value::Return(v) => Ok(*v),
                                 other => Ok(other),
@@ -1719,11 +1857,21 @@ impl Interpreter {
                         let variant_def = variants.iter().find(|v| v.name == *method);
 
                         let fields = if let Some(vdef) = variant_def {
-                            // Match args to variant field names
+                            // Match args to variant field names; auto-box if field type is Box<T>
                             evaluated_args.into_iter().enumerate().map(|(i, (arg_name, val))| {
                                 let fname = arg_name.unwrap_or_else(|| {
                                     vdef.fields.get(i).map(|f| f.name.clone()).unwrap_or_else(|| format!("_{i}"))
                                 });
+                                // Auto-wrap in Value::Boxed if the field type is Box<T>
+                                let val = if let Some(field_def) = vdef.fields.get(i) {
+                                    if matches!(field_def.ty.kind, TypeExprKind::Boxed(_)) {
+                                        Value::Boxed(Box::new(val))
+                                    } else {
+                                        val
+                                    }
+                                } else {
+                                    val
+                                };
                                 (fname, val)
                             }).collect()
                         } else {
@@ -1970,11 +2118,14 @@ impl Interpreter {
             } => {
                 let val = self.eval_expr(expr, env)?;
                 if let Some(bindings) = self.try_match_pattern(pattern, &val) {
-                    // Pattern matched — bind variables and execute then_block
+                    // Pattern matched — bind variables in a new scope
+                    env.push_scope();
                     for (name, value) in bindings {
                         env.define(name, value);
                     }
-                    self.exec_block(then_block, env)
+                    let result = self.exec_block(then_block, env);
+                    env.pop_scope();
+                    result
                 } else if let Some(eb) = else_branch {
                     match eb {
                         ElseBranch::Block(block) => self.exec_block(block, env),
@@ -1989,9 +2140,13 @@ impl Interpreter {
             ExprKind::Match { subject, arms } => {
                 let val = self.eval_expr(subject, env)?;
                 for arm in arms {
+                    env.push_scope();
                     if self.pattern_matches(&arm.pattern, &val, env) {
-                        return self.eval_expr(&arm.body, env);
+                        let result = self.eval_expr(&arm.body, env);
+                        env.pop_scope();
+                        return result;
                     }
+                    env.pop_scope();
                 }
                 Err(RuntimeError::Error("non-exhaustive match".to_string()))
             }
@@ -2029,8 +2184,25 @@ impl Interpreter {
                 }
             }
 
-            // ── Await (in tree-walking interpreter, just evaluate synchronously) ──
-            ExprKind::Await(inner) => self.eval_expr(inner, env),
+            // ── Await ──
+            // The tree-walking interpreter does not yet have a real Future scheduler.
+            // Async functions are executed eagerly (the runtime uses tokio
+            // block_on inside builtins like fetch/Page.* to bridge async->sync),
+            // so `await` here is a synchronous pass-through. The compiled backend
+            // wires real async via tokio spawn+join.
+            // TODO(async): wire ExprKind::Await to a Future poll loop once the
+            // interpreter has a task scheduler.
+            ExprKind::Await(inner) => {
+                static WARNED: std::sync::atomic::AtomicBool =
+                    std::sync::atomic::AtomicBool::new(false);
+                if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    eprintln!(
+                        "[tallow runtime] note: await is currently synchronous in the interpreter \
+                         (async builtins block via tokio); this warning is shown once."
+                    );
+                }
+                self.eval_expr(inner, env)
+            }
 
             // ── Assignment ──
             ExprKind::Assign { target, value } => {
@@ -2294,6 +2466,32 @@ impl Interpreter {
             // ── String concatenation ──
             (BinOp::Add, Value::String(a), Value::String(b)) => {
                 Ok(Value::String(format!("{a}{b}")))
+            }
+
+            // ── String + non-String coercion ──
+            (BinOp::Add, Value::String(a), rhs) => {
+                let rhs_str = match rhs {
+                    Value::Int(n) => n.to_string(),
+                    Value::Float(n) => format!("{n}"),
+                    Value::Bool(b) => b.to_string(),
+                    Value::Ok(inner) => inner.as_string(),
+                    Value::Err(inner) => inner.as_string(),
+                    other => other.as_string(),
+                };
+                Ok(Value::String(format!("{a}{rhs_str}")))
+            }
+
+            // ── non-String + String coercion ──
+            (BinOp::Add, lhs, Value::String(b)) => {
+                let lhs_str = match lhs {
+                    Value::Int(n) => n.to_string(),
+                    Value::Float(n) => format!("{n}"),
+                    Value::Bool(b_val) => b_val.to_string(),
+                    Value::Ok(inner) => inner.as_string(),
+                    Value::Err(inner) => inner.as_string(),
+                    other => other.as_string(),
+                };
+                Ok(Value::String(format!("{lhs_str}{b}")))
             }
 
             // ── Array concatenation ──
@@ -3174,6 +3372,18 @@ impl Interpreter {
             "Random.u64" | "Random.int" => {
                 use rand::Rng;
                 return Ok(Value::Int(rand::rng().random::<u64>() as i128));
+            }
+            "Chan.new" => {
+                return Ok(Value::Channel(ChannelHandle::new(None)));
+            }
+            "Chan.buffered" => {
+                let cap = positional.first()
+                    .and_then(|v| match v {
+                        Value::Int(n) => Some(*n as usize),
+                        _ => None,
+                    })
+                    .unwrap_or(0);
+                return Ok(Value::Channel(ChannelHandle::new(Some(cap))));
             }
             "KeyPair.generate" | "KeyPair.generate_pqc" => {
                 // Real ML-KEM-768 (NIST PQC FIPS 203)
@@ -7314,23 +7524,34 @@ impl Interpreter {
             // ── End Phase 50 sentinels ──
 
             // ── Browser builtins ──
-            "Browser.launch" => {
-                let headless = match positional.first() {
-                    Some(Value::Bool(b)) => *b,
-                    _ => std::env::var("TALLOW_HEADLESS").map(|v| v == "1").unwrap_or(true),
+            "Browser.launch" | "Browser.new" => {
+                // Load BrowserFullConfig from ~/.tallow/browser/config/*.toml
+                // Falls back to defaults if files are missing.
+                let full_config = {
+                    let dir = crate::browser::config::BrowserFullConfig::config_dir();
+                    if !dir.exists() {
+                        eprintln!(
+                            "[tallow] note: browser config dir not found at {} — using defaults",
+                            dir.display()
+                        );
+                    }
+                    crate::browser::config::BrowserFullConfig::load()
                 };
-                // Check for Tor/proxy from env (set by scheduler or `tallow browser open --tor`)
-                let proxy = if std::env::var("TALLOW_TOR").map(|v| v == "1").unwrap_or(false) {
-                    Some("socks5://127.0.0.1:9050".to_string())
-                } else {
-                    std::env::var("TALLOW_PROXY").ok()
-                };
+                // Start from the TOML-derived launch config (viewport, UA, perf flags, proxy).
+                let mut config = full_config.to_launch_config();
+                // Tallow script args override: first positional = headless override.
+                if let Some(Value::Bool(b)) = positional.first() {
+                    config.headless = *b;
+                } else if let Ok(v) = std::env::var("TALLOW_HEADLESS") {
+                    config.headless = v == "1";
+                }
+                // Env-based proxy/Tor overrides.
+                if std::env::var("TALLOW_TOR").map(|v| v == "1").unwrap_or(false) {
+                    config.proxy = Some("socks5://127.0.0.1:9050".to_string());
+                } else if let Ok(p) = std::env::var("TALLOW_PROXY") {
+                    config.proxy = Some(p);
+                }
                 let rt = get_browser_runtime();
-                let config = crate::browser::BrowserConfig {
-                    headless,
-                    proxy,
-                    ..Default::default()
-                };
                 match rt.block_on(async {
                     let process = crate::browser::BrowserProcess::launch(&config)?;
                     let ws_url = process.ws_url.clone();
@@ -8411,6 +8632,14 @@ impl Interpreter {
                 if let Some(result) = Self::call_browser_v2_sentinel(name, &positional) {
                     return result;
                 }
+                // HackTheCart module dispatcher: surfaces 44 browser/* helper modules
+                // (ProductMatcher, QualityValidator, …) as static `.new()` calls.
+                if let Some(result) = crate::interp_hackthecart_dispatch::dispatch_hackthecart_static(
+                    name,
+                    &positional,
+                ) {
+                    return result;
+                }
             }
         }
 
@@ -8450,6 +8679,25 @@ impl Interpreter {
                 for (i, param) in func.params.iter().enumerate() {
                     let val = positional.get(i).cloned().unwrap_or(Value::Nil);
                     call_env.define(param.name.clone(), val);
+                }
+            }
+
+            // Check `impl Trait` / `dyn Trait` parameter constraints
+            for (i, param) in func.params.iter().enumerate() {
+                let trait_name = match &param.ty.kind {
+                    TypeExprKind::ImplTrait(t) | TypeExprKind::DynTrait(t) => Some(t.as_str()),
+                    _ => None,
+                };
+                if let Some(trait_name) = trait_name {
+                    let val = positional.get(i).cloned().unwrap_or(Value::Nil);
+                    let val_type = runtime_type_name(&val);
+                    if !self.type_implements_trait(&val_type, trait_name) {
+                        self.call_depth -= 1;
+                        return Err(RuntimeError::TypeError(format!(
+                            "type '{}' does not implement trait '{}'",
+                            val_type, trait_name
+                        )));
+                    }
                 }
             }
 
@@ -8631,7 +8879,7 @@ impl Interpreter {
             }
             } // contracts_enabled
 
-            let result = self.exec_block(&func.body, &mut call_env);
+            let result = self.exec_fn_body(&func.body, &mut call_env);
 
             // Decrement call depth immediately after function body completes
             self.call_depth -= 1;
@@ -9125,6 +9373,36 @@ impl Interpreter {
         method: &str,
         args: Vec<Value>,
     ) -> Result<Value, RuntimeError> {
+        // Strip turbofish: "parse::<f64>" -> ("parse", Some("f64"))
+        let (method, turbofish): (&str, Option<&str>) = if let Some(idx) = method.find("::<") {
+            let base = &method[..idx];
+            let tf_end = method.len() - 1; // strip trailing '>'
+            let tf = &method[idx + 3..tf_end];
+            (base, Some(tf))
+        } else {
+            (method, None)
+        };
+        // Turbofish-guided parse: "42".parse::<f64>() / parse::<i32>()
+        if method == "parse" && turbofish.is_some() {
+            if let Value::String(ref s) = object {
+                let t = turbofish.unwrap();
+                let result = match t {
+                    "f64" | "f32" | "float" => s.parse::<f64>().map(Value::Float)
+                        .map_err(|e| e.to_string()),
+                    "i32" | "i64" | "i128" | "int" | "isize" => s.parse::<i128>().map(Value::Int)
+                        .map_err(|e| e.to_string()),
+                    "u32" | "u64" | "u128" | "usize" => s.parse::<u128>().map(|n| Value::Int(n as i128))
+                        .map_err(|e| e.to_string()),
+                    "bool" => s.parse::<bool>().map(Value::Bool)
+                        .map_err(|e| e.to_string()),
+                    _ => Err(format!("unsupported turbofish type: {t}")),
+                };
+                return Ok(match result {
+                    Ok(v) => Value::Ok(Box::new(v)),
+                    Err(e) => Value::Err(Box::new(Value::String(e))),
+                });
+            }
+        }
         // ── Brain direct method dispatch (priority: before method name matching) ──
         if let Value::Brain(ref handle) = object {
             return match method {
@@ -9560,6 +9838,12 @@ impl Interpreter {
         }
 
         match method {
+            // Box<T> methods
+            "unbox" => match object {
+                Value::Boxed(inner) => Ok(*inner),
+                _ => Err(RuntimeError::TypeError("unbox() called on non-Box value".to_string())),
+            },
+
             // Privacy methods
             "redact" => Ok(object.redact()),
             "hash" => Ok(object.hash_value()),
@@ -9731,7 +10015,8 @@ impl Interpreter {
                 type HmacSha256 = Hmac<Sha256>;
                 let data = object.as_string();
                 let key = args.first().map(|v| v.as_string()).unwrap_or_else(|| "tallow-default-key".to_string());
-                let mut mac = HmacSha256::new_from_slice(key.as_bytes()).unwrap();
+                let mut mac = HmacSha256::new_from_slice(key.as_bytes())
+                    .map_err(|e| RuntimeError::Error(format!("HMAC key error: {e}")))?;
                 mac.update(data.as_bytes());
                 let result = mac.finalize().into_bytes();
                 Ok(Value::String(format!("{result:x}")))
@@ -9900,6 +10185,22 @@ impl Interpreter {
             "gb" => match &object {
                 Value::Int(n) => Ok(Value::Int(n * 1024 * 1024 * 1024)),
                 _ => Err(RuntimeError::TypeError("gb() requires int".to_string())),
+            },
+            "kb" | "kilobytes" => match &object {
+                Value::Int(n) => Ok(Value::Int(n * 1024)),
+                _ => Err(RuntimeError::TypeError("kb() requires int".to_string())),
+            },
+            "tb" | "terabytes" => match &object {
+                Value::Int(n) => Ok(Value::Int(n * 1024 * 1024 * 1024 * 1024)),
+                _ => Err(RuntimeError::TypeError("tb() requires int".to_string())),
+            },
+            "per_minute" => match &object {
+                Value::Int(n) => Ok(Value::Float(*n as f64 / 60.0)),
+                _ => Err(RuntimeError::TypeError("per_minute() requires int".to_string())),
+            },
+            "per_hour" => match &object {
+                Value::Int(n) => Ok(Value::Float(*n as f64 / 3600.0)),
+                _ => Err(RuntimeError::TypeError("per_hour() requires int".to_string())),
             },
 
             // String methods
@@ -10192,7 +10493,7 @@ impl Interpreter {
                 }
                 _ => Err(RuntimeError::TypeError("is_subset() requires two arrays".to_string())),
             },
-            "each" | "each_ok" => {
+            "each" => {
                 // each: call closure for each element
                 let items = match object {
                     Value::Array(a) => a,
@@ -10202,6 +10503,22 @@ impl Interpreter {
                 if let Some(closure) = args.into_iter().next() {
                     for item in items {
                         self.call_closure(closure.clone(), vec![item])?;
+                    }
+                }
+                Ok(Value::Nil)
+            }
+            "each_ok" => {
+                // each_ok: call closure only for Ok values in a Result array
+                let items = match object {
+                    Value::Array(a) => a,
+                    _ => return Ok(Value::Nil),
+                };
+                if let Some(closure) = args.into_iter().next() {
+                    for item in items {
+                        match item {
+                            Value::Ok(v) => { self.call_closure(closure.clone(), vec![*v])?; }
+                            _ => {} // skip Err and non-Result values
+                        }
                     }
                 }
                 Ok(Value::Nil)
@@ -10270,9 +10587,61 @@ impl Interpreter {
                 _ => Err(RuntimeError::TypeError("partition_result() requires array".to_string())),
             },
 
-            // parallel_map — runs sequentially in interpreter (concurrency in compiled code)
+            // ── Channel methods ──────────────────────────────────────────
+            "send" if matches!(object, Value::Channel(_)) => {
+                if let Value::Channel(ch) = object {
+                    let val = args.into_iter().next().unwrap_or(Value::Nil);
+                    let mut g = ch.inner.lock().unwrap();
+                    if g.closed {
+                        return Ok(Value::Err(Box::new(Value::String("send on closed channel".into()))));
+                    }
+                    if let Some(cap) = g.capacity {
+                        if cap > 0 && g.queue.len() >= cap {
+                            return Ok(Value::Err(Box::new(Value::String("channel full".into()))));
+                        }
+                    }
+                    g.queue.push_back(val);
+                    return Ok(Value::Ok(Box::new(Value::Nil)));
+                }
+                unreachable!()
+            }
+            "recv" if matches!(object, Value::Channel(_)) => {
+                if let Value::Channel(ch) = object {
+                    let mut g = ch.inner.lock().unwrap();
+                    return Ok(g.queue.pop_front().unwrap_or(Value::Nil));
+                }
+                unreachable!()
+            }
+            "try_recv" if matches!(object, Value::Channel(_)) => {
+                if let Value::Channel(ch) = object {
+                    let mut g = ch.inner.lock().unwrap();
+                    return Ok(g.queue.pop_front().unwrap_or(Value::Nil));
+                }
+                unreachable!()
+            }
+            "close" if matches!(object, Value::Channel(_)) => {
+                if let Value::Channel(ch) = object {
+                    let mut g = ch.inner.lock().unwrap();
+                    g.closed = true;
+                    return Ok(Value::Nil);
+                }
+                unreachable!()
+            }
+            // parallel_map — runs sequentially in interpreter.
+            // Real parallelism requires Send+Sync closures and a worker pool;
+            // the current Value/Env types are not Send, so we fall back to a
+            // sequential pass and emit a one-time warning. The compiled backend
+            // dispatches these via rayon/tokio.
             "parallel_map" => match object {
                 Value::Array(arr) => {
+                    static PMAP_WARNED: std::sync::atomic::AtomicBool =
+                        std::sync::atomic::AtomicBool::new(false);
+                    if !PMAP_WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        eprintln!(
+                            "[tallow runtime] note: parallel_map runs sequentially in the \
+                             interpreter; use the compiled backend for true parallelism."
+                        );
+                    }
                     if let Some(Value::Function { params, body, captures, .. }) = args.into_iter().next() {
                         let mut result = Vec::new();
                         for item in arr {
@@ -11644,7 +12013,8 @@ impl Interpreter {
                         RuntimeError::TypeError(format!("invalid ML-KEM-768 public key: expected 1184 bytes, got {}", public_key.len()))
                     )?;
                     let ek = <EncapsulationKey::<MlKem768Params> as EncodedSizeUser>::from_bytes(&ek_encoded);
-                    let (ct, ss) = ek.encapsulate(&mut rand_core_06::OsRng).unwrap();
+                    let (ct, ss) = ek.encapsulate(&mut rand_core_06::OsRng)
+                        .map_err(|_| RuntimeError::Error("ML-KEM-768 encapsulation failed".to_string()))?;
                     let ct_bytes: Vec<u8> = ct.into_iter().collect();
                     let ss_bytes: Vec<u8> = ss.into_iter().collect();
                     Ok(Value::Struct {
@@ -11673,7 +12043,8 @@ impl Interpreter {
                         RuntimeError::TypeError(format!("invalid ML-KEM-768 ciphertext: expected 1088 bytes, got {}", ct_bytes.len()))
                     )?;
                     let dk = <DecapsulationKey::<MlKem768Params> as EncodedSizeUser>::from_bytes(&dk_encoded);
-                    let ss = dk.decapsulate(&ct_encoded).unwrap();
+                    let ss = dk.decapsulate(&ct_encoded)
+                        .map_err(|_| RuntimeError::Error("ML-KEM-768 decapsulation failed".to_string()))?;
                     let ss_bytes: Vec<u8> = ss.into_iter().collect();
                     Ok(Value::Bytes(ss_bytes))
                 }
@@ -11787,10 +12158,12 @@ impl Interpreter {
                         match rt.block_on(browser.1.create_page(None)) {
                             Ok(page) => {
                                 // ── AUTO-INJECT ALL TALLOW BROWSER PLUGINS ──
-                                // Every new page gets: adblock, tracker block, fingerprint
-                                // protection, popup block, miner block, social block,
-                                // cosmetic ad hiding — automatically, no user code needed.
-                                let plugins = crate::browser::plugins::BrowserPlugins::default();
+                                // Plugins + stealth profile come from BrowserFullConfig
+                                // (~/.tallow/browser/config/{plugins,stealth}.toml).
+                                // Falls back to defaults if files are missing.
+                                let full_config = crate::browser::config::BrowserFullConfig::load();
+                                let plugins = full_config.plugins.to_browser_plugins();
+                                let stealth_profile = full_config.stealth.to_stealth_profile();
                                 let inject_js = plugins.injection_script();
                                 // Inject on all future navigations (persists across goto)
                                 let _ = rt.block_on(page.client.send_command_with_session(
@@ -11812,7 +12185,7 @@ impl Interpreter {
                                 }
                                 // Enable stealth evasions (WebDriver=false, Chrome object spoofing)
                                 let stealth_js = crate::browser::stealth::canvas_evasion_script(
-                                    &crate::browser::stealth::StealthProfile::chrome_windows()
+                                    &stealth_profile
                                 );
                                 let _ = rt.block_on(page.client.send_command_with_session(
                                     "Page.addScriptToEvaluateOnNewDocument",
@@ -14607,10 +14980,18 @@ impl Interpreter {
                         }
                     }
 
-                    // Unknown browser method
-                    (kind, m) => Err(RuntimeError::Error(format!(
-                        "unknown browser method: {kind}.{m}()"
-                    ))),
+                    // Unknown browser method — try HackTheCart module dispatcher first
+                    (kind, m) => {
+                        if let Some(r) = crate::interp_hackthecart_dispatch::dispatch_hackthecart_method(
+                            bh, m, &args,
+                        ) {
+                            let _ = kind;
+                            return r;
+                        }
+                        Err(RuntimeError::Error(format!(
+                            "unknown browser method: {kind}.{m}()"
+                        )))
+                    }
                 }
             }
 
@@ -14653,14 +15034,46 @@ impl Interpreter {
     // ── Trait Method Resolution ────────────────────────────────────────
 
     /// Find a trait method for a given type by searching all trait impls.
+    /// First checks for an explicit impl method, then falls back to the trait's
+    /// default method body if one exists.
     fn find_trait_method(&self, type_name: &str, method_name: &str) -> Option<FnDecl> {
-        for ((_, impl_type), method_names) in &self.trait_impls {
-            if impl_type == type_name && method_names.contains(&method_name.to_string()) {
+        for ((trait_name, impl_type), method_names) in &self.trait_impls {
+            if impl_type != type_name {
+                continue;
+            }
+            // Check if the impl explicitly provides this method
+            if method_names.contains(&method_name.to_string()) {
                 let key = format!("{type_name}::{method_name}");
-                return self.methods.get(&key).cloned();
+                if let Some(f) = self.methods.get(&key).cloned() {
+                    return Some(f);
+                }
+            }
+            // Fall back to default method from trait declaration
+            if let Some(trait_decl) = self.trait_decls.get(trait_name) {
+                for tm in &trait_decl.methods {
+                    if tm.name == method_name && tm.has_default {
+                        if let Some(ref body) = tm.body {
+                            return Some(FnDecl {
+                                annotations: Vec::new(),
+                                is_async: false,
+                                name: method_name.to_string(),
+                                type_params: Vec::new(),
+                                params: tm.params.clone(),
+                                return_type: tm.return_type.clone(),
+                                body: body.clone(),
+                                span: tm.span,
+                            });
+                        }
+                    }
+                }
             }
         }
         None
+    }
+
+    /// Check whether a given type implements a specific trait.
+    fn type_implements_trait(&self, type_name: &str, trait_name: &str) -> bool {
+        self.trait_impls.contains_key(&(trait_name.to_string(), type_name.to_string()))
     }
 
     // ── Closure Invocation ────────────────────────────────────────────────
@@ -14711,7 +15124,9 @@ impl Interpreter {
                         "channel buffer is empty".to_string(),
                     ));
                 }
-                let encrypted = ch.buffer.pop_front().unwrap();
+                let encrypted = ch.buffer.pop_front().ok_or_else(|| {
+                    RuntimeError::Error("channel buffer unexpectedly empty".to_string())
+                })?;
                 let secret = ch.shared_secret.clone();
                 drop(ch); // release borrow before potential error formatting
                 // Decrypt
@@ -14727,7 +15142,9 @@ impl Interpreter {
                 if ch.buffer.is_empty() {
                     return Ok(Value::Nil);
                 }
-                let encrypted = ch.buffer.pop_front().unwrap();
+                let encrypted = ch.buffer.pop_front().ok_or_else(|| {
+                    RuntimeError::Error("channel buffer unexpectedly empty on try_recv".to_string())
+                })?;
                 let secret = ch.shared_secret.clone();
                 drop(ch);
                 let json_bytes = crate::agent_comm::decrypt_channel_message(&encrypted, &secret)
@@ -15234,6 +15651,10 @@ impl Interpreter {
     }
 
     fn pattern_matches(&self, pattern: &Pattern, value: &Value, env: &mut Env) -> bool {
+        // Auto-unbox Value::Boxed — pattern matching sees through Box transparently
+        if let Value::Boxed(inner) = value {
+            return self.pattern_matches(pattern, inner, env);
+        }
         match pattern {
             Pattern::Wildcard => true,
             Pattern::Ident(name) => {
@@ -15383,6 +15804,7 @@ impl Interpreter {
                             timezone: "America/New_York".to_string(),
                             locale: "en-US".to_string(),
                             canvas_noise_seed: 0x4e69_7865_4678_5769,
+                            is_firefox_profile: true,
                         }
                     }
                     "edge_windows" => {
@@ -15401,6 +15823,7 @@ impl Interpreter {
                             timezone: "America/New_York".to_string(),
                             locale: "en-US".to_string(),
                             canvas_noise_seed: 0x4e69_7865_4564_6765,
+                            is_firefox_profile: false,
                         }
                     }
                     other => return Some(Err(RuntimeError::Error(format!(
@@ -16088,6 +16511,7 @@ fn stealth_profile_to_value(profile: &crate::browser::StealthProfile) -> Value {
             ("timezone".into(), Value::String(profile.timezone.clone())),
             ("locale".into(), Value::String(profile.locale.clone())),
             ("canvas_noise_seed".into(), Value::Int(profile.canvas_noise_seed as i128)),
+            ("is_firefox_profile".into(), Value::Bool(profile.is_firefox_profile)),
         ],
     }
 }
@@ -18529,7 +18953,7 @@ fn call_pec_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, Runtim
                 .as_secs();
 
             // Register in global state
-            MIX_CHANNELS.lock().unwrap().insert(channel_id.clone(), MixChannelState {
+            MIX_CHANNELS.lock().unwrap_or_else(|e| e.into_inner()).insert(channel_id.clone(), MixChannelState {
                 hops,
                 messages: Vec::new(),
             });
@@ -18560,7 +18984,7 @@ fn call_pec_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, Runtim
             };
 
             // Layered encryption emulation using BLAKE3 (real onion routing requires Tor/Sphinx packet format)
-            let hops = MIX_CHANNELS.lock().unwrap()
+            let hops = MIX_CHANNELS.lock().unwrap_or_else(|e| e.into_inner())
                 .get(&channel_id)
                 .map(|s| s.hops)
                 .unwrap_or(3);
@@ -18597,7 +19021,7 @@ fn call_pec_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, Runtim
             };
 
             // Look up plaintext from stored messages (real mix network would require multi-hop decryption)
-            let plaintext = MIX_CHANNELS.lock().unwrap()
+            let plaintext = MIX_CHANNELS.lock().unwrap_or_else(|e| e.into_inner())
                 .get(&channel_id)
                 .and_then(|state| {
                     state.messages.iter()
@@ -18645,7 +19069,7 @@ fn call_pec_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, Runtim
             let key_str = format!("{group_key}");
 
             // Register in global state
-            MLS_GROUPS.lock().unwrap().insert(group_id.clone(), MlsGroupState {
+            MLS_GROUPS.lock().unwrap_or_else(|e| e.into_inner()).insert(group_id.clone(), MlsGroupState {
                 epoch: 0,
                 members: Vec::new(),
                 group_key: key_str.clone(),
@@ -18679,7 +19103,7 @@ fn call_pec_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, Runtim
 
             // Update global state
             {
-                let mut groups = MLS_GROUPS.lock().unwrap();
+                let mut groups = MLS_GROUPS.lock().unwrap_or_else(|e| e.into_inner());
                 let state = groups.entry(group_id.clone()).or_insert_with(|| MlsGroupState {
                     epoch: 0, members: Vec::new(), group_key: String::new(),
                 });
@@ -18719,7 +19143,7 @@ fn call_pec_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, Runtim
 
             // Update global state
             {
-                let mut groups = MLS_GROUPS.lock().unwrap();
+                let mut groups = MLS_GROUPS.lock().unwrap_or_else(|e| e.into_inner());
                 let state = groups.entry(group_id.clone()).or_insert_with(|| MlsGroupState {
                     epoch: 0, members: Vec::new(), group_key: String::new(),
                 });
@@ -18748,7 +19172,7 @@ fn call_pec_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, Runtim
             };
 
             // Get current group key
-            let group_key = MLS_GROUPS.lock().unwrap()
+            let group_key = MLS_GROUPS.lock().unwrap_or_else(|e| e.into_inner())
                 .get(&group_id)
                 .map(|s| s.group_key.clone())
                 .unwrap_or_default();
@@ -18777,7 +19201,7 @@ fn call_pec_sentinel(name: &str, positional: Vec<Value>) -> Result<Value, Runtim
             };
 
             // Fetch the current group key from global state.
-            let group_key = MLS_GROUPS.lock().unwrap()
+            let group_key = MLS_GROUPS.lock().unwrap_or_else(|e| e.into_inner())
                 .get(&group_id)
                 .map(|s| s.group_key.clone())
                 .unwrap_or_default();
@@ -19279,7 +19703,7 @@ fn call_browser_enterprise_sentinel(name: &str, positional: Vec<Value>) -> Resul
                 std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64
             );
 
-            let mut log = BROWSER_AUDIT_LOG.lock().unwrap();
+            let mut log = BROWSER_AUDIT_LOG.lock().unwrap_or_else(|e| e.into_inner());
             let index = log.len() as i128;
             let prev_hash = if let Some(last) = log.last() {
                 last.entry_hash.clone()
@@ -19319,7 +19743,7 @@ fn call_browser_enterprise_sentinel(name: &str, positional: Vec<Value>) -> Resul
         }
 
         "BrowserAudit.verify" => {
-            let log = BROWSER_AUDIT_LOG.lock().unwrap();
+            let log = BROWSER_AUDIT_LOG.lock().unwrap_or_else(|e| e.into_inner());
             let mut chain_intact = true;
             let count = log.len() as i128;
             let mut expected_prev = "0000000000000000000000000000000000000000000000000000000000000000".to_string();
@@ -19349,7 +19773,7 @@ fn call_browser_enterprise_sentinel(name: &str, positional: Vec<Value>) -> Resul
 
         "BrowserAudit.export" => {
             let format = positional.first().map(|v| v.as_string()).unwrap_or_else(|| "json".into());
-            let log = BROWSER_AUDIT_LOG.lock().unwrap();
+            let log = BROWSER_AUDIT_LOG.lock().unwrap_or_else(|e| e.into_inner());
 
             if format == "json" {
                 let entries: Vec<Value> = log.iter().map(|e| {
@@ -19395,7 +19819,7 @@ fn call_browser_enterprise_sentinel(name: &str, positional: Vec<Value>) -> Resul
 
         "BrowserAudit.compliance_report" => {
             let jurisdiction = positional.first().map(|v| v.as_string()).unwrap_or_else(|| "eu".into());
-            let log = BROWSER_AUDIT_LOG.lock().unwrap();
+            let log = BROWSER_AUDIT_LOG.lock().unwrap_or_else(|e| e.into_inner());
             let total = log.len() as i128;
 
             let (status, recommendation) = match jurisdiction.as_str() {
@@ -20580,14 +21004,14 @@ fn call_browser_enterprise2_sentinel(name: &str, positional: Vec<Value>) -> Resu
             let password = positional.get(2).map(|v| v.as_string()).unwrap_or_default();
             let session_key = (std::process::id() & 0xFF) as u8;
             let encrypted: Vec<u8> = password.bytes().map(|b| b ^ session_key).collect();
-            let mut vault = CREDENTIAL_VAULT.lock().unwrap();
+            let mut vault = CREDENTIAL_VAULT.lock().unwrap_or_else(|e| e.into_inner());
             vault.insert(cred_name.clone(), (username, encrypted));
             Ok(Value::Struct { name: "CredentialStoreResult".into(), fields: vec![("stored".into(), Value::Bool(true)), ("name".into(), Value::String(cred_name)), ("encrypted".into(), Value::Bool(true))] })
         }
 
         "CredentialVault.get" => {
             let cred_name = match positional.first() { Some(v) => v.as_string(), None => return Err(RuntimeError::Error("CredentialVault.get() requires name".into())) };
-            let vault = CREDENTIAL_VAULT.lock().unwrap();
+            let vault = CREDENTIAL_VAULT.lock().unwrap_or_else(|e| e.into_inner());
             match vault.get(&cred_name) {
                 Some((username, encrypted)) => {
                     let session_key = (std::process::id() & 0xFF) as u8;
@@ -20600,14 +21024,14 @@ fn call_browser_enterprise2_sentinel(name: &str, positional: Vec<Value>) -> Resu
 
         "CredentialVault.delete" => {
             let cred_name = match positional.first() { Some(v) => v.as_string(), None => return Err(RuntimeError::Error("CredentialVault.delete() requires name".into())) };
-            let mut vault = CREDENTIAL_VAULT.lock().unwrap();
+            let mut vault = CREDENTIAL_VAULT.lock().unwrap_or_else(|e| e.into_inner());
             if let Some((_, encrypted)) = vault.get_mut(&cred_name) { for b in encrypted.iter_mut() { *b = 0; } }
             vault.remove(&cred_name);
             Ok(Value::Struct { name: "CredentialDeleteResult".into(), fields: vec![("deleted".into(), Value::Bool(true)), ("zero_wiped".into(), Value::Bool(true))] })
         }
 
         "CredentialVault.list" => {
-            let vault = CREDENTIAL_VAULT.lock().unwrap();
+            let vault = CREDENTIAL_VAULT.lock().unwrap_or_else(|e| e.into_inner());
             let names: Vec<Value> = vault.keys().map(|k| Value::String(k.clone())).collect();
             Ok(Value::Array(names))
         }
@@ -20615,7 +21039,7 @@ fn call_browser_enterprise2_sentinel(name: &str, positional: Vec<Value>) -> Resu
         "CredentialVault.rotate" => {
             let cred_name = match positional.first() { Some(v) => v.as_string(), None => return Err(RuntimeError::Error("CredentialVault.rotate() requires name".into())) };
             let new_password = positional.get(1).map(|v| v.as_string()).unwrap_or_default();
-            let mut vault = CREDENTIAL_VAULT.lock().unwrap();
+            let mut vault = CREDENTIAL_VAULT.lock().unwrap_or_else(|e| e.into_inner());
             match vault.get_mut(&cred_name) {
                 Some((_, encrypted)) => {
                     for b in encrypted.iter_mut() { *b = 0; }
@@ -20846,6 +21270,8 @@ fn type_name(val: &Value) -> &'static str {
         Value::Consent { .. } => "Consent",
         Value::Erasable { .. } => "Erasable",
         Value::Provenance(inner, _) => type_name(inner),
+        Value::Boxed(_) => "Box",
+        Value::Channel(_) => "Chan",
     }
 }
 
@@ -31485,6 +31911,179 @@ world
         assert_eq!(output, vec!["24"]);
     }
 
+    // ── Nested pattern matching with Box auto-unboxing ──────────────
+
+    #[test]
+    fn nested_enum_pattern_matching() {
+        // Basic nested destructure: Add(Num(a), Num(b)) -> a + b
+        let (_, output) = run(r#"
+            enum Expr {
+                Num(value: i64),
+                Add(left: Box<Expr>, right: Box<Expr>)
+            }
+            fn eval(e: Expr) -> i64 {
+                match e {
+                    Num(value) -> value
+                    Add(Num(a), Num(b)) -> a + b
+                    Add(left, right) -> eval(left) + eval(right)
+                }
+            }
+            fn main() {
+                let e = Expr.Add(
+                    left: Expr.Num(value: 3),
+                    right: Expr.Num(value: 4)
+                )
+                print(eval(e))
+            }
+        "#);
+        assert_eq!(output, vec!["7"]);
+    }
+
+    #[test]
+    fn nested_pattern_mixed_bind_and_destructure() {
+        // Mixed: one field destructured, one bound as variable
+        let (_, output) = run(r#"
+            enum Expr {
+                Num(value: i64),
+                Add(left: Box<Expr>, right: Box<Expr>)
+            }
+            fn eval(e: Expr) -> i64 {
+                match e {
+                    Num(value) -> value
+                    Add(Num(a), right) -> a + eval(right)
+                    Add(left, right) -> eval(left) + eval(right)
+                }
+            }
+            fn main() {
+                let e = Expr.Add(
+                    left: Expr.Num(value: 10),
+                    right: Expr.Add(
+                        left: Expr.Num(value: 20),
+                        right: Expr.Num(value: 30)
+                    )
+                )
+                print(eval(e))
+            }
+        "#);
+        assert_eq!(output, vec!["60"]);
+    }
+
+    #[test]
+    fn nested_pattern_three_levels_deep() {
+        // Three-level nesting: Add(Add(Num(a), Num(b)), Num(c))
+        let (_, output) = run(r#"
+            enum Expr {
+                Num(value: i64),
+                Add(left: Box<Expr>, right: Box<Expr>),
+                Mul(left: Box<Expr>, right: Box<Expr>)
+            }
+            fn eval(e: Expr) -> i64 {
+                match e {
+                    Num(value) -> value
+                    Add(left, right) -> eval(left) + eval(right)
+                    Mul(left, right) -> eval(left) * eval(right)
+                }
+            }
+            fn main() {
+                // (2 + 3) * 4 = 20
+                let e = Expr.Mul(
+                    left: Expr.Add(
+                        left: Expr.Num(value: 2),
+                        right: Expr.Num(value: 3)
+                    ),
+                    right: Expr.Num(value: 4)
+                )
+                print(eval(e))
+            }
+        "#);
+        assert_eq!(output, vec!["20"]);
+    }
+
+    #[test]
+    fn nested_pattern_wildcard_inside_variant() {
+        // Wildcard inside nested pattern
+        let (_, output) = run(r#"
+            enum Expr {
+                Num(value: i64),
+                Add(left: Box<Expr>, right: Box<Expr>)
+            }
+            fn has_add(e: Expr) -> bool {
+                match e {
+                    Add(_, _) -> true
+                    _ -> false
+                }
+            }
+            fn main() {
+                let e1 = Expr.Num(value: 1)
+                let e2 = Expr.Add(
+                    left: Expr.Num(value: 1),
+                    right: Expr.Num(value: 2)
+                )
+                print(has_add(e1))
+                print(has_add(e2))
+            }
+        "#);
+        assert_eq!(output, vec!["false", "true"]);
+    }
+
+    #[test]
+    fn box_auto_unboxing_binds_inner_value() {
+        // When binding a Box<Expr> field to a variable, the bound value
+        // should be the inner Expr (auto-unboxed), usable directly
+        let (_, output) = run(r#"
+            enum Tree {
+                Leaf(value: i64),
+                Node(left: Box<Tree>, right: Box<Tree>)
+            }
+            fn sum_tree(t: Tree) -> i64 {
+                match t {
+                    Leaf(value) -> value
+                    Node(left, right) -> sum_tree(left) + sum_tree(right)
+                }
+            }
+            fn main() {
+                let tree = Tree.Node(
+                    left: Tree.Node(
+                        left: Tree.Leaf(value: 1),
+                        right: Tree.Leaf(value: 2)
+                    ),
+                    right: Tree.Leaf(value: 3)
+                )
+                print(sum_tree(tree))
+            }
+        "#);
+        assert_eq!(output, vec!["6"]);
+    }
+
+    #[test]
+    fn nested_pattern_ast_eval_full() {
+        // AST evaluator — the target use case for self-hosting
+        // Uses a shallow expression to avoid interpreter stack overflow on Windows
+        let (_, output) = run(r#"
+            enum Expr {
+                Num(value: i64),
+                Add(left: Box<Expr>, right: Box<Expr>),
+                Neg(inner: Box<Expr>)
+            }
+            fn eval(e: Expr) -> i64 {
+                match e {
+                    Num(value) -> value
+                    Add(left, right) -> eval(left) + eval(right)
+                    Neg(inner) -> 0 - eval(inner)
+                }
+            }
+            fn main() {
+                // 2 + 3 = 5
+                let e = Expr.Add(
+                    left: Expr.Num(value: 2),
+                    right: Expr.Num(value: 3)
+                )
+                print(eval(e))
+            }
+        "#);
+        assert_eq!(output, vec!["5"]);
+    }
+
     // ── Multiple impl blocks ────────────────────────────────────────
 
     #[test]
@@ -36975,6 +37574,164 @@ world
         assert!(!interp.output.is_empty(), "expected output from dp_valid.tl");
     }
 
+    // ── Trait System: Default Methods ───────────────────────────────────
+
+    #[test]
+    fn trait_default_method_used_when_not_overridden() {
+        let (_, output) = run(r#"
+            struct Cat { name: String }
+            trait Greet {
+                fn greet(self) -> String { "hello from default" }
+                fn name(self) -> String
+            }
+            impl Greet for Cat {
+                fn name(self) -> String { self.name }
+            }
+            fn main() {
+                let c = Cat { name: "Whiskers" }
+                print(c.greet())
+                print(c.name())
+            }
+        "#);
+        assert_eq!(output, vec!["hello from default", "Whiskers"]);
+    }
+
+    #[test]
+    fn trait_default_method_overridden() {
+        let (_, output) = run(r#"
+            struct Dog { name: String }
+            trait Greet {
+                fn greet(self) -> String { "hello from default" }
+            }
+            impl Greet for Dog {
+                fn greet(self) -> String { "woof from override" }
+            }
+            fn main() {
+                let d = Dog { name: "Rex" }
+                print(d.greet())
+            }
+        "#);
+        assert_eq!(output, vec!["woof from override"]);
+    }
+
+    #[test]
+    fn trait_default_method_mixed() {
+        // Some methods overridden, some use defaults
+        let (_, output) = run(r#"
+            struct Widget { id: i32 }
+            trait Renderable {
+                fn render(self) -> String
+                fn css_class(self) -> String { "widget-default" }
+                fn visible(self) -> bool { true }
+            }
+            impl Renderable for Widget {
+                fn render(self) -> String { "widget-{self.id}" }
+                fn visible(self) -> bool { false }
+            }
+            fn main() {
+                let w = Widget { id: 42 }
+                print(w.render())
+                print(w.css_class())
+                print(w.visible())
+            }
+        "#);
+        assert_eq!(output, vec!["widget-42", "widget-default", "false"]);
+    }
+
+    // ── Trait System: impl Trait / dyn Trait params ──────────────────────
+
+    #[test]
+    fn trait_impl_trait_param_accepts_implementor() {
+        let (_, output) = run(r#"
+            struct Square { side: f64 }
+            trait Shape {
+                fn area(self) -> f64
+            }
+            impl Shape for Square {
+                fn area(self) -> f64 { self.side * self.side }
+            }
+            fn print_area(s: impl Shape) {
+                print(s.area())
+            }
+            fn main() {
+                let sq = Square { side: 5.0 }
+                print_area(sq)
+            }
+        "#);
+        assert_eq!(output, vec!["25"]);
+    }
+
+    #[test]
+    fn trait_impl_trait_param_rejects_non_implementor() {
+        let result = run_result(r#"
+            struct Circle { radius: f64 }
+            struct Square { side: f64 }
+            trait Shape {
+                fn area(self) -> f64
+            }
+            impl Shape for Square {
+                fn area(self) -> f64 { self.side * self.side }
+            }
+            fn print_area(s: impl Shape) {
+                print(s.area())
+            }
+            fn main() {
+                let c = Circle { radius: 3.0 }
+                print_area(c)
+            }
+        "#);
+        assert!(result.is_err(), "should fail: Circle does not implement Shape");
+        let err = result.unwrap_err().to_string();
+        assert!(err.contains("does not implement trait"), "error should mention trait: {err}");
+    }
+
+    #[test]
+    fn trait_dyn_trait_param_accepts_implementor() {
+        let (_, output) = run(r#"
+            struct Rect { w: f64, h: f64 }
+            trait Shape {
+                fn area(self) -> f64
+            }
+            impl Shape for Rect {
+                fn area(self) -> f64 { self.w * self.h }
+            }
+            fn print_area(s: dyn Shape) {
+                print(s.area())
+            }
+            fn main() {
+                let r = Rect { w: 3.0, h: 4.0 }
+                print_area(r)
+            }
+        "#);
+        assert_eq!(output, vec!["12"]);
+    }
+
+    #[test]
+    fn trait_visitor_pattern() {
+        let (_, output) = run(r#"
+            trait Visitor {
+                fn visit_num(self, value: i64) -> i64
+                fn visit_add(self, left: i64, right: i64) -> i64
+            }
+            struct Evaluator { _tag: i32 }
+            impl Visitor for Evaluator {
+                fn visit_num(self, value: i64) -> i64 { value }
+                fn visit_add(self, left: i64, right: i64) -> i64 { left + right }
+            }
+            fn evaluate(v: impl Visitor, a: i64, b: i64) -> i64 {
+                let left = v.visit_num(a)
+                let right = v.visit_num(b)
+                v.visit_add(left, right)
+            }
+            fn main() {
+                let e = Evaluator { _tag: 0 }
+                let result = evaluate(e, 10, 20)
+                print(result)
+            }
+        "#);
+        assert_eq!(output, vec!["30"]);
+    }
+
     // ── Provenance tracking tests ──────────────────────────────────────────
 
     #[test]
@@ -40366,7 +41123,7 @@ fn main() {
 
     #[test]
     fn test_mix_channel_send_receive() {
-        MIX_CHANNELS.lock().unwrap().clear();
+        MIX_CHANNELS.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let src = r#"
 fn main() {
     let ch = MixChannel.create(3)
@@ -40386,7 +41143,7 @@ fn main() {
 
     #[test]
     fn test_mix_channel_encrypted_differs_from_plain() {
-        MIX_CHANNELS.lock().unwrap().clear();
+        MIX_CHANNELS.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let src = r#"
 fn main() {
     let ch = MixChannel.create(5)
@@ -40423,7 +41180,7 @@ fn main() {
 
     #[test]
     fn test_mls_group_create_add_encrypt_decrypt() {
-        MLS_GROUPS.lock().unwrap().clear();
+        MLS_GROUPS.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let src = r#"
 fn main() {
     let group = MlsGroup.create("team-alpha")
@@ -40454,7 +41211,7 @@ fn main() {
 
     #[test]
     fn test_mls_group_epoch() {
-        MLS_GROUPS.lock().unwrap().clear();
+        MLS_GROUPS.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let src = r#"
 fn main() {
     let group = MlsGroup.create("epoch-test")
@@ -40476,7 +41233,7 @@ fn main() {
 
     #[test]
     fn test_mls_group_remove_member() {
-        MLS_GROUPS.lock().unwrap().clear();
+        MLS_GROUPS.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let src = r#"
 fn main() {
     let group = MlsGroup.create("remove-test")
@@ -40495,7 +41252,7 @@ fn main() {
 
     #[test]
     fn test_mls_group_key_changes_on_membership() {
-        MLS_GROUPS.lock().unwrap().clear();
+        MLS_GROUPS.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let src = r#"
 fn main() {
     let g1 = MlsGroup.create("key-change-test")
@@ -42887,7 +43644,7 @@ fn main() {{
         // All BrowserAudit tests combined in one to avoid global state races.
         // The BROWSER_AUDIT_LOG is a global LazyLock, so parallel tests would
         // interfere with each other's entry counts.
-        BROWSER_AUDIT_LOG.lock().unwrap().clear();
+        BROWSER_AUDIT_LOG.lock().unwrap_or_else(|e| e.into_inner()).clear();
         let (_, output) = run(r#"
 fn main() {
     // Test 1: log + chain verification

@@ -13,6 +13,11 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
+use serde_json::Value;
+
+use super::error::BrowserError;
+use super::page::{Page, WaitUntil};
+
 /// A search result from any engine.
 #[derive(Debug, Clone)]
 pub struct SearchResult {
@@ -240,6 +245,160 @@ pub fn urlencoded(s: &str) -> String {
         'a'..='z' | 'A'..='Z' | '0'..='9' | '-' | '_' | '.' | '~' => c.to_string(),
         _ => format!("%{:02X}", c as u32),
     }).collect()
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Search execution engine — cascading multi-engine search
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Execute a search query across multiple engines with automatic failover.
+///
+/// Tries each engine in the order given. For each engine:
+/// 1. Builds the search URL from the engine's URL template
+/// 2. Navigates the page to that URL and waits for load
+/// 3. Evaluates extraction JS using the engine's CSS selectors
+/// 4. If results are found and the page is not a CAPTCHA/block page, returns them
+/// 5. Otherwise falls back to the next engine
+///
+/// Returns the first successful set of results, or an error if all engines fail.
+pub async fn search(
+    query: &str,
+    page: &Page,
+    engines: &[SearchEngine],
+) -> Result<Vec<SearchResult>, BrowserError> {
+    if engines.is_empty() {
+        return Err(BrowserError::NavigationFailed(
+            super::error::NavigationError::ChromeNetError("no search engines provided".into()),
+        ));
+    }
+
+    let mut last_error: Option<BrowserError> = None;
+
+    for engine in engines {
+        // Skip GoogleCSE — it requires an API key and is not URL-navigable
+        if *engine == SearchEngine::GoogleCSE {
+            continue;
+        }
+
+        let url = engine.search_url(query);
+        if url.is_empty() {
+            continue;
+        }
+
+        // Navigate to the search URL
+        match page.navigate(&url, WaitUntil::NetworkIdle).await {
+            Ok(_nav) => {}
+            Err(e) => {
+                last_error = Some(e);
+                continue;
+            }
+        }
+
+        // Check if the page is a CAPTCHA/block page by reading body text
+        let body_text = page
+            .evaluate_expression("document.body ? document.body.innerText : ''")
+            .await
+            .unwrap_or(Value::String(String::new()));
+        let body_str = body_text.as_str().unwrap_or("");
+
+        if is_blocked_page(body_str) {
+            last_error = Some(BrowserError::NavigationFailed(
+                super::error::NavigationError::ChromeNetError(format!(
+                    "{} returned a CAPTCHA/block page",
+                    engine.name()
+                )),
+            ));
+            continue;
+        }
+
+        // Extract results using the engine's CSS selectors
+        let selectors = engine.result_selectors();
+        let js = extraction_js(&selectors);
+
+        let raw = match page.evaluate_expression(&js).await {
+            Ok(val) => val,
+            Err(e) => {
+                last_error = Some(e);
+                continue;
+            }
+        };
+
+        // Parse the JSON string returned by extraction_js
+        let json_str = match &raw {
+            Value::String(s) => s.clone(),
+            other => other.to_string(),
+        };
+
+        let items: Vec<Value> = match serde_json::from_str(&json_str) {
+            Ok(v) => v,
+            Err(_) => {
+                last_error = Some(BrowserError::JsonError(format!(
+                    "failed to parse search results from {}",
+                    engine.name()
+                )));
+                continue;
+            }
+        };
+
+        // Empty results = engine likely blocked us silently
+        if items.is_empty() {
+            last_error = Some(BrowserError::NavigationFailed(
+                super::error::NavigationError::ChromeNetError(format!(
+                    "{} returned zero results (possible silent block)",
+                    engine.name()
+                )),
+            ));
+            continue;
+        }
+
+        // Convert raw JSON items into SearchResult structs
+        let results: Vec<SearchResult> = items
+            .iter()
+            .enumerate()
+            .filter_map(|(i, item)| {
+                let title = item.get("title")?.as_str()?.to_string();
+                let url = item.get("url")?.as_str()?.to_string();
+                let snippet = item
+                    .get("snippet")
+                    .and_then(|s| s.as_str())
+                    .unwrap_or("")
+                    .to_string();
+
+                // Skip entries with empty title or URL
+                if title.is_empty() || url.is_empty() {
+                    return None;
+                }
+
+                Some(SearchResult {
+                    title,
+                    url,
+                    snippet,
+                    source: engine.clone(),
+                    rank: i + 1,
+                })
+            })
+            .collect();
+
+        if results.is_empty() {
+            last_error = Some(BrowserError::NavigationFailed(
+                super::error::NavigationError::ChromeNetError(format!(
+                    "{} results had no valid title/url pairs",
+                    engine.name()
+                )),
+            ));
+            continue;
+        }
+
+        // Success — return first engine's results
+        return Ok(results);
+    }
+
+    // All engines failed
+    Err(last_error.unwrap_or_else(|| {
+        BrowserError::NavigationFailed(super::error::NavigationError::ChromeNetError(
+            "all search engines failed".into(),
+        ))
+    }))
 }
 
 /// Profile pool for Google Search with persistent cookies.

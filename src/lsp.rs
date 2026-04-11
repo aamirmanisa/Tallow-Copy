@@ -571,6 +571,9 @@ fn format_type_expr(ty: &TypeExpr) -> String {
             let parts: Vec<String> = params.iter().map(|p| format_type_expr(p)).collect();
             format!("fn({}) -> {}", parts.join(", "), format_type_expr(return_type))
         }
+        TypeExprKind::Boxed(inner) => format!("Box<{}>", format_type_expr(inner)),
+        TypeExprKind::ImplTrait(name) => format!("impl {name}"),
+        TypeExprKind::DynTrait(name) => format!("dyn {name}"),
     }
 }
 

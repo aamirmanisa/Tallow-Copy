@@ -16,7 +16,7 @@ export interface SeoPage {
   noindex: boolean;
 }
 
-const SITE = "https://hackthecart.deals";
+const SITE = "https://hackthecart.com";
 const TODAY = () => new Date().toISOString().slice(0, 10);
 
 function fmtUsd(cents: number): string {

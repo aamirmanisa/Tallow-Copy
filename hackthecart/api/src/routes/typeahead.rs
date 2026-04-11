@@ -91,9 +91,58 @@ pub async fn typeahead(
             }
         }
         Err(e) => {
-            // If Meilisearch is down or typeahead index doesn't exist yet,
-            // return empty lanes gracefully rather than a 500 error.
-            tracing::warn!("typeahead meilisearch query failed: {}", e);
+            tracing::warn!("typeahead meilisearch query failed, trying fallback: {}", e);
+            if let Some(pool) = state.pool.as_ref() {
+                // Postgres fallback
+                let rows: Vec<(String,)> = sqlx::query_as(
+                    "SELECT DISTINCT name FROM equivalence_group \
+                     WHERE name ILIKE '%' || $1 || '%' \
+                     ORDER BY length(name) LIMIT $2",
+                )
+                .bind(&p.q).bind(p.limit as i64)
+                .fetch_all(pool).await.unwrap_or_default();
+                suggested_searches = rows.into_iter().map(|(n,)| n).collect();
+
+                let cat_rows: Vec<(String, String)> = sqlx::query_as(
+                    "SELECT DISTINCT category_path[1], category_path[1] \
+                     FROM equivalence_group \
+                     WHERE array_to_string(category_path, ' ') ILIKE '%' || $1 || '%' \
+                     LIMIT $2",
+                )
+                .bind(&p.q).bind(p.limit as i64)
+                .fetch_all(pool).await.unwrap_or_default();
+                categories = cat_rows.into_iter().map(|(id, label)| Card {
+                    id, kind: "category".into(), label, thumb_url: None,
+                }).collect();
+
+                let recipe_rows: Vec<(String, String)> = sqlx::query_as(
+                    "SELECT id::text, name FROM recipes \
+                     WHERE name ILIKE '%' || $1 || '%' \
+                     ORDER BY rating_value DESC NULLS LAST LIMIT $2",
+                )
+                .bind(&p.q).bind(p.limit as i64)
+                .fetch_all(pool).await.unwrap_or_default();
+                recipes = recipe_rows.into_iter().map(|(id, label)| Card {
+                    id, kind: "recipe".into(), label, thumb_url: None,
+                }).collect();
+            } else {
+                // In-memory seed fallback (no DB, no Meilisearch)
+                let seed = &crate::seed::SEED;
+                let lower = p.q.to_lowercase();
+                suggested_searches = seed.equivalence_groups.iter()
+                    .filter(|g| g.name.to_lowercase().contains(&lower))
+                    .take(p.limit)
+                    .map(|g| g.name.clone())
+                    .collect();
+                categories = seed.products.iter()
+                    .filter(|pr| pr.category.to_lowercase().contains(&lower))
+                    .map(|pr| pr.category.clone())
+                    .collect::<std::collections::HashSet<_>>()
+                    .into_iter()
+                    .take(p.limit)
+                    .map(|cat| Card { id: cat.clone(), kind: "category".into(), label: cat, thumb_url: None })
+                    .collect();
+            }
         }
     }
 

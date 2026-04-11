@@ -1,436 +1,86 @@
 ---
-// /store/[chain] — Individual store profile page.
-// Shows that store's full product catalog, categories, top deals,
-// sale items, and price stats — all from HackTheCart's data, not
-// the store's own site.
-//
-// Users land here from:
-//   - /stores listing page (card click)
-//   - Store chip click on an EquivalenceGroupCard
-//   - Direct link / SEO landing
-import Layout from '../../layouts/Layout.astro';
+import Layout from "../../layouts/Layout.astro";
+import SearchResults from "../../components/SearchResults.svelte";
 
-const { chain } = Astro.params;
-const API_BASE = import.meta.env.PUBLIC_API_BASE || '';
+const STORES: Record<string, string> = {
+  heb: "H-E-B",
+  kroger: "Kroger",
+  walmart: "Walmart",
+  target: "Target",
+  aldi: "Aldi",
+  sams: "Sam's Club",
+  costco: "Costco",
+  wholefoods: "Whole Foods",
+  sprouts: "Sprouts",
+  traderjoes: "Trader Joe's",
+  fiesta: "Fiesta Mart",
+  hmart: "H Mart",
+  centralmarket: "Central Market",
+};
 
-let profile = null;
-let error = null;
-try {
-  const resp = await fetch(`${API_BASE}/api/v1/stores/${chain}`);
-  if (resp.ok) {
-    profile = await resp.json();
-  } else if (resp.status === 404) {
-    error = 'Store not found.';
-  } else {
-    error = 'Failed to load store data.';
-  }
-} catch (e) {
-  error = 'Could not connect to the API.';
+export async function getStaticPaths() {
+  return Object.keys({
+    heb: 1, kroger: 1, walmart: 1, target: 1, aldi: 1, sams: 1,
+    costco: 1, wholefoods: 1, sprouts: 1, traderjoes: 1,
+    fiesta: 1, hmart: 1, centralmarket: 1,
+  }).map((chain) => ({ params: { chain } }));
 }
 
-const storeName = profile?.store?.name || chain;
-const title = `${storeName} Prices in Houston — HackTheCart`;
+const { chain } = Astro.params;
+const storeName = STORES[chain as string] || chain;
 ---
 
-<Layout title={title}>
-  <main class="store-page">
-    {error ? (
-      <div class="sp-error">
-        <h1>Store not found</h1>
-        <p>{error}</p>
-        <a href="/stores">← Back to all stores</a>
-      </div>
-    ) : (
-      <>
-        <header class="sp-hero">
-          <a href="/stores" class="sp-back">← All stores</a>
-          <div class="sp-hero-row">
-            <div>
-              <h1>{profile.store.name}</h1>
-              <p class="sp-subtitle">
-                {profile.store.location_count} Houston locations ·
-                {profile.stats.total_products > 0
-                  ? `${profile.stats.total_products.toLocaleString()} products tracked`
-                  : 'Products loading...'}
-              </p>
-            </div>
-            <div class="sp-quick-stats">
-              <div class="sp-stat">
-                <span class="sp-stat-val">{profile.stats.on_sale_count}</span>
-                <span class="sp-stat-lbl">On sale</span>
-              </div>
-              <div class="sp-stat">
-                <span class="sp-stat-val">{profile.stats.snap_eligible_count}</span>
-                <span class="sp-stat-lbl">SNAP items</span>
-              </div>
-              {profile.stats.snap_restricted_tx_count > 0 && (
-                <div class="sp-stat sp-stat-warn">
-                  <span class="sp-stat-val">{profile.stats.snap_restricted_tx_count}</span>
-                  <span class="sp-stat-lbl">Not EBT (SB 379)</span>
-                </div>
-              )}
-              <div class="sp-stat">
-                <span class="sp-stat-val">
-                  {profile.stats.price_index.toFixed(2)}x
-                </span>
-                <span class="sp-stat-lbl">Price index</span>
-              </div>
-            </div>
-          </div>
-
-          <div class="sp-badges">
-            {profile.store.has_snap && <span class="sp-badge sp-badge-snap">Accepts SNAP EBT</span>}
-            {profile.store.delivery_platforms.map((p: string) => (
-              <span class="sp-badge sp-badge-delivery">Delivers via {p}</span>
-            ))}
-            {profile.stats.last_crawled_at && (
-              <span class="sp-badge sp-badge-fresh">Last updated: {profile.stats.last_crawled_at}</span>
-            )}
-          </div>
-        </header>
-
-        <div class="sp-layout">
-          <aside class="sp-sidebar">
-            <h3>Categories</h3>
-            {profile.categories.length === 0 ? (
-              <p class="sp-empty">Categories will appear once products are imported.</p>
-            ) : (
-              <ul class="sp-cat-list">
-                {profile.categories.map((c: any) => (
-                  <li>
-                    <a href={`/store/${chain}?category=${encodeURIComponent(c.category)}`}>
-                      {c.category}
-                      <span class="sp-cat-count">{c.count}</span>
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            )}
-
-            <h3>Filters</h3>
-            <label class="sp-filter"><input type="checkbox" /> On sale only</label>
-            <label class="sp-filter"><input type="checkbox" /> SNAP eligible only</label>
-            <label class="sp-filter"><input type="checkbox" /> High protein</label>
-            <label class="sp-filter"><input type="checkbox" /> GLP-1 friendly</label>
-            <label class="sp-filter"><input type="checkbox" /> Halal certified</label>
-          </aside>
-
-          <section class="sp-products">
-            <div class="sp-products-header">
-              <input
-                type="search"
-                class="sp-search"
-                placeholder={`Search ${storeName} products...`}
-              />
-              <select class="sp-sort">
-                <option value="relevance">Sort: Relevance</option>
-                <option value="price_asc">Price: Low to High</option>
-                <option value="price_desc">Price: High to Low</option>
-                <option value="on_sale">On Sale</option>
-                <option value="per_unit">Price per unit</option>
-                <option value="per_g_protein">$ per g protein</option>
-              </select>
-            </div>
-
-            {profile.top_deals.length > 0 && (
-              <div class="sp-deals-section">
-                <h3>Top deals at {storeName} this week</h3>
-                <div class="sp-deals-grid">
-                  {profile.top_deals.map((p: any) => (
-                    <a href={`/equivalents/${p.equivalence_group_id}`} class="sp-product-card sp-deal">
-                      <div class="sp-pc-name">{p.name}</div>
-                      <div class="sp-pc-price">${(p.price_cents / 100).toFixed(2)}</div>
-                      {p.was_price_cents && (
-                        <div class="sp-pc-was">${(p.was_price_cents / 100).toFixed(2)}</div>
-                      )}
-                    </a>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {profile.products.length === 0 ? (
-              <div class="sp-empty-products">
-                <h2>Products coming soon</h2>
-                <p>
-                  We're actively importing {storeName}'s full catalog.
-                  Check back shortly or <a href={`/search?store=${chain}`}>search across all stores</a>.
-                </p>
-              </div>
-            ) : (
-              <div class="sp-product-grid">
-                {profile.products.map((p: any) => (
-                  <a href={`/equivalents/${p.equivalence_group_id || p.canonical_id}`} class="sp-product-card">
-                    {p.image_url ? (
-                      <img src={p.image_url} alt={p.name} loading="lazy" class="sp-pc-img" />
-                    ) : (
-                      <div class="sp-pc-img sp-pc-placeholder"></div>
-                    )}
-                    <div class="sp-pc-name">{p.name}</div>
-                    {p.brand && <div class="sp-pc-brand">{p.brand} · {p.size}</div>}
-                    <div class="sp-pc-price-row">
-                      <span class="sp-pc-price">${(p.price_cents / 100).toFixed(2)}</span>
-                      {p.price_per_unit_cents && (
-                        <span class="sp-pc-ppu">
-                          ${(p.price_per_unit_cents / 100).toFixed(2)}/{p.unit_label || 'unit'}
-                        </span>
-                      )}
-                    </div>
-                    <div class="sp-pc-badges">
-                      {p.on_sale && <span class="sp-b-sale">SALE</span>}
-                      {p.snap_eligible && !p.snap_restricted_tx && <span class="sp-b-snap">SNAP</span>}
-                      {p.snap_restricted_tx && <span class="sp-b-notx">Not EBT in TX</span>}
-                    </div>
-                  </a>
-                ))}
-              </div>
-            )}
-          </section>
-        </div>
-      </>
-    )}
+<Layout title={`${storeName} Prices in Houston — HackTheCart`}>
+  <main class="store-profile">
+    <a href="/stores" class="back-link">All stores</a>
+    <header>
+      <h1>{storeName}</h1>
+      <p class="subtitle">Browse products and compare prices at {storeName} in Houston.</p>
+    </header>
+    <SearchResults client:only="svelte" />
   </main>
 </Layout>
 
 <style>
-  .store-page {
-    max-width: 1280px;
+  .store-profile {
+    max-width: 1200px;
     margin: 0 auto;
-    padding: 24px 32px 64px;
+    padding: 32px 24px;
+    background: var(--paper);
   }
-  .sp-error {
-    text-align: center;
-    padding: 80px 0;
-  }
-  .sp-error h1 { margin-bottom: 8px; }
-  .sp-error a { color: #0d7377; }
-  .sp-back {
+  .back-link {
+    font-family: var(--sans);
     font-size: 13px;
-    color: #64748b;
+    color: var(--teal);
     text-decoration: none;
-    margin-bottom: 12px;
     display: inline-block;
-  }
-  .sp-back:hover { color: #0f172a; }
-  .sp-hero {
-    margin-bottom: 32px;
-  }
-  .sp-hero-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    gap: 24px;
     margin-bottom: 16px;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
   }
-  .sp-hero h1 {
-    font-size: 32px;
-    font-weight: 700;
+  .back-link:hover {
+    color: var(--teal-light);
+    text-decoration: underline;
   }
-  .sp-subtitle {
+  .back-link::before { content: "\2190 "; }
+  header {
+    margin-bottom: 32px;
+    padding-bottom: 24px;
+    border-bottom: 1px solid var(--ink-08);
+  }
+  header h1 {
+    font-family: var(--serif);
+    font-size: 36px;
+    font-weight: 400;
+    color: var(--ink);
+    margin: 0 0 8px;
+    letter-spacing: -0.01em;
+  }
+  .subtitle {
+    font-family: var(--sans);
+    color: var(--ink-50);
     font-size: 15px;
-    color: #64748b;
-    margin-top: 4px;
-  }
-  .sp-quick-stats {
-    display: flex;
-    gap: 20px;
-  }
-  .sp-stat {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    padding: 12px 16px;
-    background: #f8fafc;
-    border: 1px solid #e2e8f0;
-    border-radius: 8px;
-    min-width: 80px;
-  }
-  .sp-stat-warn { background: #fef3c7; border-color: #fde68a; }
-  .sp-stat-val {
-    font-size: 20px;
-    font-weight: 700;
-  }
-  .sp-stat-lbl {
-    font-size: 10px;
-    color: #64748b;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    font-weight: 600;
-    margin-top: 2px;
-  }
-  .sp-badges {
-    display: flex;
-    gap: 6px;
-    flex-wrap: wrap;
-  }
-  .sp-badge {
-    padding: 3px 10px;
-    font-size: 11px;
-    font-weight: 600;
-    border-radius: 4px;
-  }
-  .sp-badge-snap { background: #e8f5ec; color: #1a8a42; }
-  .sp-badge-delivery { background: #e6f5f5; color: #0d7377; }
-  .sp-badge-fresh { background: #f8fafc; color: #64748b; border: 1px solid #e2e8f0; }
-  .sp-layout {
-    display: grid;
-    grid-template-columns: 240px 1fr;
-    gap: 24px;
-  }
-  .sp-sidebar h3 {
-    font-size: 11px;
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: #94a3b8;
-    margin-bottom: 10px;
-    margin-top: 20px;
-  }
-  .sp-sidebar h3:first-child { margin-top: 0; }
-  .sp-cat-list {
-    list-style: none;
-    padding: 0;
-  }
-  .sp-cat-list li a {
-    display: flex;
-    justify-content: space-between;
-    padding: 5px 0;
-    font-size: 13px;
-    color: #334155;
-    text-decoration: none;
-  }
-  .sp-cat-list li a:hover { color: #0d7377; }
-  .sp-cat-count {
-    font-size: 11px;
-    color: #94a3b8;
-  }
-  .sp-filter {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    padding: 4px 0;
-    font-size: 13px;
-    color: #334155;
-    cursor: pointer;
-  }
-  .sp-filter input { accent-color: #0d7377; }
-  .sp-empty {
-    font-size: 12px;
-    color: #94a3b8;
-    padding: 8px 0;
-  }
-  .sp-products-header {
-    display: flex;
-    gap: 12px;
-    margin-bottom: 20px;
-  }
-  .sp-search {
-    flex: 1;
-    padding: 10px 14px;
-    border: 1px solid #e2e8f0;
-    border-radius: 8px;
-    font-size: 14px;
-    outline: none;
-  }
-  .sp-search:focus { border-color: #0d7377; }
-  .sp-sort {
-    padding: 10px 14px;
-    border: 1px solid #e2e8f0;
-    border-radius: 8px;
-    font-size: 13px;
-    background: #fff;
-  }
-  .sp-empty-products {
-    text-align: center;
-    padding: 60px 20px;
-    background: #f8fafc;
-    border: 1px dashed #e2e8f0;
-    border-radius: 12px;
-  }
-  .sp-empty-products h2 { margin-bottom: 8px; }
-  .sp-empty-products a { color: #0d7377; }
-  .sp-product-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
-    gap: 12px;
-  }
-  .sp-product-card {
-    display: block;
-    background: #fff;
-    border: 1px solid #e2e8f0;
-    border-radius: 8px;
-    padding: 12px;
-    text-decoration: none;
-    color: inherit;
-    transition: border-color 120ms;
-  }
-  .sp-product-card:hover { border-color: #0d7377; }
-  .sp-deal { background: #fef3c7; border-color: #fde68a; }
-  .sp-pc-img {
-    width: 100%;
-    aspect-ratio: 1;
-    object-fit: contain;
-    background: #f8fafc;
-    border-radius: 6px;
-    margin-bottom: 8px;
-  }
-  .sp-pc-placeholder { background: #e2e8f0; }
-  .sp-pc-name {
-    font-size: 13px;
-    font-weight: 600;
-    line-height: 1.2;
-    margin-bottom: 2px;
-  }
-  .sp-pc-brand {
-    font-size: 11px;
-    color: #64748b;
-    margin-bottom: 6px;
-  }
-  .sp-pc-price-row {
-    display: flex;
-    align-items: baseline;
-    gap: 6px;
-  }
-  .sp-pc-price {
-    font-size: 18px;
-    font-weight: 700;
-  }
-  .sp-pc-was {
-    font-size: 12px;
-    color: #94a3b8;
-    text-decoration: line-through;
-  }
-  .sp-pc-ppu {
-    font-size: 11px;
-    color: #64748b;
-  }
-  .sp-pc-badges {
-    display: flex;
-    gap: 3px;
-    margin-top: 6px;
-  }
-  .sp-b-sale {
-    padding: 1px 5px;
-    font-size: 9px;
-    font-weight: 700;
-    background: #fee2e2;
-    color: #991b1b;
-    border-radius: 3px;
-  }
-  .sp-b-snap {
-    padding: 1px 5px;
-    font-size: 9px;
-    font-weight: 700;
-    background: #e8f5ec;
-    color: #1a8a42;
-    border-radius: 3px;
-  }
-  .sp-b-notx {
-    padding: 1px 5px;
-    font-size: 9px;
-    font-weight: 700;
-    background: #fef3c7;
-    color: #92400e;
-    border-radius: 3px;
+    margin: 0;
+    line-height: 1.5;
   }
 </style>

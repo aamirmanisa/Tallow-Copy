@@ -353,6 +353,7 @@ impl<'a> AgentSafetyPass<'a> {
             }
             StmtKind::Loop { body } => self.count_external_ops(body),
             StmtKind::Break | StmtKind::Continue => 0,
+            StmtKind::Defer { .. } => 0,
         }
     }
 
@@ -475,6 +476,7 @@ impl<'a> AgentSafetyPass<'a> {
                 self.check_no_external_branching(body, info);
             }
             StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Defer { .. } => {}
         }
     }
 
@@ -646,6 +648,7 @@ impl<'a> AgentSafetyPass<'a> {
                 self.check_no_spawn(body, info);
             }
             StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Defer { .. } => {}
         }
     }
 
@@ -796,6 +799,7 @@ impl<'a> AgentSafetyPass<'a> {
                 self.check_non_escalation(body, parent);
             }
             StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Defer { .. } => {}
         }
     }
 
@@ -1084,6 +1088,7 @@ impl<'a> AgentSafetyPass<'a> {
                 self.check_block_isolation(body, module_vars, local_vars, info);
             }
             StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Defer { .. } => {}
         }
     }
 
@@ -1239,6 +1244,7 @@ impl<'a> AgentSafetyPass<'a> {
                 self.check_spawn_bounds(body, parent);
             }
             StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Defer { .. } => {}
         }
     }
 
@@ -1569,6 +1575,7 @@ impl<'a> AgentSafetyPass<'a> {
             }
             StmtKind::Loop { body } => self.check_trust_compatibility(body, f),
             StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Defer { .. } => {}
         }
     }
 
@@ -1778,6 +1785,7 @@ impl<'a> AgentSafetyPass<'a> {
             }
             StmtKind::Loop { body } => self.check_fresh_storage(body),
             StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Defer { .. } => {}
         }
     }
 
@@ -1914,6 +1922,7 @@ impl<'a> AgentSafetyPass<'a> {
                 self.check_no_channel_creation(body, info);
             }
             StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Defer { .. } => {}
         }
     }
 

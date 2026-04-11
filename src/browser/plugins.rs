@@ -7,6 +7,73 @@
 
 use std::collections::HashSet;
 
+use serde_json::json;
+
+use super::cdp::CdpClient;
+use super::error::BrowserError;
+
+// ─────────────────────────────────────────────────────────────────────────────
+// CDP enforcement — apply plugin blocklists via Network.setBlockedURLs
+// ─────────────────────────────────────────────────────────────────────────────
+
+/// Apply browser plugin blocklists via the CDP `Network.setBlockedURLs` command.
+///
+/// Combines all enabled blocklist URL patterns (ads, trackers, miners, social
+/// widgets) into a single `Network.setBlockedURLs` call. This is a lightweight
+/// approach that does not require `Fetch.enable` and avoids deadlock risks.
+///
+/// Also injects the plugin JS bundle (fingerprint protection, popup blocking,
+/// cookie blocking, cosmetic hiding, element removal, network-level blocking)
+/// via `Page.addScriptToEvaluateOnNewDocument` so it runs before every page load.
+pub async fn apply_plugins(
+    plugins: &BrowserPlugins,
+    cdp: &CdpClient,
+    session_id: &str,
+) -> Result<(), BrowserError> {
+    // ── 1. Collect URL patterns from all enabled blocklists ──────────────
+    let mut blocked_urls: Vec<String> = Vec::new();
+
+    if plugins.adblock {
+        blocked_urls.extend(AD_PATTERNS.iter().map(|p| p.to_string()));
+    }
+    if plugins.tracker_block {
+        blocked_urls.extend(TRACKER_PATTERNS.iter().map(|p| p.to_string()));
+    }
+    if plugins.miner_block {
+        blocked_urls.extend(MINER_PATTERNS.iter().map(|p| p.to_string()));
+    }
+    if plugins.social_block {
+        blocked_urls.extend(SOCIAL_PATTERNS.iter().map(|p| p.to_string()));
+    }
+
+    // ── 2. Enable Network domain (required for setBlockedURLs) ──────────
+    cdp.send_command_with_session("Network.enable", None, session_id)
+        .await?;
+
+    // ── 3. Send the combined blocklist in one call ──────────────────────
+    if !blocked_urls.is_empty() {
+        cdp.send_command_with_session(
+            "Network.setBlockedURLs",
+            Some(json!({ "urls": blocked_urls })),
+            session_id,
+        )
+        .await?;
+    }
+
+    // ── 4. Inject the JS plugin bundle for layers that need runtime JS ──
+    let js = plugins.injection_script();
+    if !js.is_empty() {
+        cdp.send_command_with_session(
+            "Page.addScriptToEvaluateOnNewDocument",
+            Some(json!({ "source": js })),
+            session_id,
+        )
+        .await?;
+    }
+
+    Ok(())
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Plugin configuration
 // ─────────────────────────────────────────────────────────────────────────────

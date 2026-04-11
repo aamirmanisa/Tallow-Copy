@@ -28,6 +28,8 @@ crates/*/target/
 # Secrets (should never exist, but just in case)
 .env
 .env.*
+!.env.example
+!**/.env.example
 *.pem
 *.key
 credentials.json

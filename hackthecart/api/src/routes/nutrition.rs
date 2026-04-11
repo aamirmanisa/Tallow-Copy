@@ -14,8 +14,8 @@ use crate::state::AppState;
 
 pub fn router() -> Router<Arc<AppState>> {
     Router::new()
-        .route("/api/v1/products/:id/nutrition", get(get_nutrition))
-        .route("/api/v1/products/:id/ingredients", get(get_ingredients))
+        .route("/api/v1/products/{id}/nutrition", get(get_nutrition))
+        .route("/api/v1/products/{id}/ingredients", get(get_ingredients))
 }
 
 #[derive(Debug, Serialize, Deserialize)]

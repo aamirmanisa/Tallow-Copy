@@ -232,6 +232,7 @@ impl<'a> SafetyPass<'a> {
                 self.walk_expr_calls(expr, caller_name, caller_level, has_downgrade, downgrade_has_reason);
             }
             StmtKind::Break | StmtKind::Continue => {}
+            StmtKind::Defer { .. } => {}
         }
     }
 

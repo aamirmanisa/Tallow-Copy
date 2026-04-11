@@ -1,0 +1,695 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>HackTheCart — Product Grid</title>
+<style>
+  :root {
+    --bg: #0a0a0b;
+    --surface: #131316;
+    --surface-2: #1a1a1f;
+    --border: #26262d;
+    --border-hover: #3a3a44;
+    --text: #e8e8ec;
+    --text-dim: #8b8b95;
+    --text-faint: #5a5a64;
+    --accent: #38bdf8;
+    --green: #4ade80;
+    --red: #f87171;
+    --amber: #fbbf24;
+    --purple: #a78bfa;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    font-feature-settings: 'cv11', 'ss01';
+    -webkit-font-smoothing: antialiased;
+    line-height: 1.5;
+  }
+
+  .container {
+    max-width: 1400px;
+    margin: 0 auto;
+    padding: 48px 32px;
+  }
+
+  /* Header */
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 40px;
+  }
+
+  .logo {
+    font-size: 22px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+
+  .logo-dot { color: var(--accent); }
+
+  .search-bar {
+    flex: 1;
+    max-width: 600px;
+    margin: 0 32px;
+    display: flex;
+    align-items: center;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 16px;
+    transition: border-color 0.15s;
+  }
+
+  .search-bar:focus-within { border-color: var(--accent); }
+
+  .search-bar svg {
+    width: 16px;
+    height: 16px;
+    color: var(--text-faint);
+    margin-right: 12px;
+  }
+
+  .search-bar input {
+    background: none;
+    border: none;
+    color: var(--text);
+    font-family: inherit;
+    font-size: 14px;
+    width: 100%;
+    outline: none;
+  }
+
+  .search-bar input::placeholder { color: var(--text-faint); }
+
+  .zip {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--text-dim);
+    font-size: 13px;
+  }
+
+  .zip-pill {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    padding: 6px 12px;
+    border-radius: 8px;
+    color: var(--text);
+    font-weight: 500;
+  }
+
+  /* Query header */
+  .query-header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-bottom: 24px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .query-title {
+    font-size: 28px;
+    font-weight: 600;
+    letter-spacing: -0.03em;
+  }
+
+  .query-meta {
+    color: var(--text-dim);
+    font-size: 13px;
+  }
+
+  .query-meta span { color: var(--text); }
+
+  /* Filters */
+  .filters {
+    display: flex;
+    gap: 8px;
+    margin-bottom: 24px;
+    flex-wrap: wrap;
+  }
+
+  .filter {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    color: var(--text-dim);
+    padding: 6px 14px;
+    border-radius: 999px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+
+  .filter:hover { border-color: var(--border-hover); color: var(--text); }
+  .filter.active {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: #001825;
+    font-weight: 500;
+  }
+
+  /* Grid */
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: 16px;
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+    transition: all 0.15s;
+    position: relative;
+  }
+
+  .card:hover {
+    border-color: var(--border-hover);
+    transform: translateY(-2px);
+  }
+
+  .card.best-deal { border-color: var(--green); }
+  .card.best-deal::before {
+    content: 'BEST PRICE';
+    position: absolute;
+    top: 12px;
+    left: 12px;
+    background: var(--green);
+    color: #052e16;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 4px 8px;
+    border-radius: 4px;
+    letter-spacing: 0.05em;
+    z-index: 2;
+  }
+
+  .card.deal-alert { border-color: var(--amber); }
+  .card.deal-alert::before {
+    content: '🔥 PRICE DROP';
+    position: absolute;
+    top: 12px;
+    left: 12px;
+    background: var(--amber);
+    color: #422006;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 4px 8px;
+    border-radius: 4px;
+    z-index: 2;
+  }
+
+  .card-image {
+    width: 100%;
+    height: 200px;
+    background: var(--surface-2);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 56px;
+  }
+
+  .card-body {
+    padding: 16px;
+  }
+
+  .store-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 8px;
+  }
+
+  .store-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--text-dim);
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  .store-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--accent);
+  }
+
+  .store-dot.kroger { background: #ef4444; }
+  .store-dot.heb { background: #f97316; }
+  .store-dot.aldi { background: #06b6d4; }
+  .store-dot.walmart { background: #3b82f6; }
+  .store-dot.costco { background: #e11d48; }
+  .store-dot.sams { background: #6366f1; }
+  .store-dot.target { background: #dc2626; }
+
+  .distance {
+    font-size: 11px;
+    color: var(--text-faint);
+  }
+
+  .product-title {
+    font-size: 14px;
+    font-weight: 500;
+    margin-bottom: 4px;
+    line-height: 1.4;
+    color: var(--text);
+  }
+
+  .product-size {
+    font-size: 12px;
+    color: var(--text-dim);
+    margin-bottom: 14px;
+  }
+
+  .price-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-bottom: 14px;
+  }
+
+  .price {
+    font-size: 24px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+
+  .price-old {
+    font-size: 13px;
+    color: var(--text-faint);
+    text-decoration: line-through;
+    margin-left: 8px;
+  }
+
+  .unit-price {
+    font-size: 11px;
+    color: var(--text-dim);
+  }
+
+  .meta-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+    font-size: 11px;
+  }
+
+  .meta-item {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .meta-label {
+    color: var(--text-faint);
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  .meta-value {
+    color: var(--text);
+    font-weight: 500;
+  }
+
+  .confidence {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10px;
+    font-weight: 600;
+    padding: 3px 8px;
+    border-radius: 4px;
+  }
+
+  .confidence.high { background: rgba(74, 222, 128, 0.15); color: var(--green); }
+  .confidence.med { background: rgba(251, 191, 36, 0.15); color: var(--amber); }
+  .confidence.low { background: rgba(248, 113, 113, 0.15); color: var(--red); }
+
+  .deal-score {
+    color: var(--green);
+    font-weight: 600;
+  }
+
+  .footer-bar {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--text-faint);
+  }
+
+  .footer-bar .updated {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .pulse {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--green);
+    box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.7);
+    animation: pulse 2s infinite;
+  }
+
+  @keyframes pulse {
+    0% { box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.7); }
+    70% { box-shadow: 0 0 0 6px rgba(74, 222, 128, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(74, 222, 128, 0); }
+  }
+
+  .save-btn {
+    background: none;
+    border: 1px solid var(--border);
+    color: var(--text-dim);
+    padding: 4px 10px;
+    border-radius: 6px;
+    font-size: 11px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+
+  .save-btn:hover { border-color: var(--border-hover); color: var(--text); }
+</style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <div class="logo">hackthecart<span class="logo-dot">.</span></div>
+      <div class="search-bar">
+        <svg viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M9 3.5a5.5 5.5 0 100 11 5.5 5.5 0 000-11zM2 9a7 7 0 1112.452 4.391l3.328 3.329a.75.75 0 11-1.06 1.06l-3.329-3.328A7 7 0 012 9z" clip-rule="evenodd"/></svg>
+        <input type="text" value="kirkland eggs" />
+      </div>
+      <div class="zip">
+        <span>📍</span>
+        <span class="zip-pill">77406</span>
+      </div>
+    </div>
+
+    <div class="query-header">
+      <div>
+        <div class="query-title">Eggs</div>
+        <div class="query-meta">Showing <span>14 results</span> across <span>9 stores</span> within <span>15 miles</span></div>
+      </div>
+      <div class="query-meta">Sorted by <span>price per dozen ↑</span></div>
+    </div>
+
+    <div class="filters">
+      <div class="filter active">All</div>
+      <div class="filter">Organic</div>
+      <div class="filter">Cage Free</div>
+      <div class="filter">Pasture Raised</div>
+      <div class="filter">Brown</div>
+      <div class="filter">White</div>
+      <div class="filter">In stock</div>
+      <div class="filter">On sale</div>
+    </div>
+
+    <div class="grid">
+
+      <!-- Best deal -->
+      <div class="card best-deal">
+        <div class="card-image">🥚</div>
+        <div class="card-body">
+          <div class="store-row">
+            <div class="store-badge"><div class="store-dot costco"></div>Costco · Pearland</div>
+            <div class="distance">8.2 mi</div>
+          </div>
+          <div class="product-title">Kirkland Signature Large Grade A Eggs</div>
+          <div class="product-size">5 dozen · 60 ct</div>
+          <div class="price-row">
+            <div>
+              <span class="price">$10.93</span>
+            </div>
+            <div class="unit-price">$2.19/dz</div>
+          </div>
+          <div class="meta-grid">
+            <div class="meta-item">
+              <div class="meta-label">Confidence</div>
+              <div class="meta-value"><span class="confidence high">● 0.92</span></div>
+            </div>
+            <div class="meta-item">
+              <div class="meta-label">Deal Score</div>
+              <div class="meta-value"><span class="deal-score">94/100</span></div>
+            </div>
+          </div>
+          <div class="footer-bar">
+            <div class="updated"><div class="pulse"></div>Updated 12m ago</div>
+            <button class="save-btn">+ Watch</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Price drop -->
+      <div class="card deal-alert">
+        <div class="card-image">🥚</div>
+        <div class="card-body">
+          <div class="store-row">
+            <div class="store-badge"><div class="store-dot heb"></div>HEB · Sugar Land</div>
+            <div class="distance">3.1 mi</div>
+          </div>
+          <div class="product-title">HEB Cage Free Large Brown Eggs</div>
+          <div class="product-size">2 dozen · 24 ct</div>
+          <div class="price-row">
+            <div>
+              <span class="price">$4.49</span>
+              <span class="price-old">$5.99</span>
+            </div>
+            <div class="unit-price">$2.24/dz</div>
+          </div>
+          <div class="meta-grid">
+            <div class="meta-item">
+              <div class="meta-label">Confidence</div>
+              <div class="meta-value"><span class="confidence high">● 0.96</span></div>
+            </div>
+            <div class="meta-item">
+              <div class="meta-label">Deal Score</div>
+              <div class="meta-value"><span class="deal-score">88/100</span></div>
+            </div>
+          </div>
+          <div class="footer-bar">
+            <div class="updated"><div class="pulse"></div>Updated 4m ago</div>
+            <button class="save-btn">+ Watch</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Sams Club -->
+      <div class="card">
+        <div class="card-image">🥚</div>
+        <div class="card-body">
+          <div class="store-row">
+            <div class="store-badge"><div class="store-dot sams"></div>Sam's Club · Sugar Land</div>
+            <div class="distance">5.4 mi</div>
+          </div>
+          <div class="product-title">Member's Mark Cage Free Large Eggs</div>
+          <div class="product-size">5 dozen · 60 ct</div>
+          <div class="price-row">
+            <div>
+              <span class="price">$9.93</span>
+            </div>
+            <div class="unit-price">$1.99/dz</div>
+          </div>
+          <div class="meta-grid">
+            <div class="meta-item">
+              <div class="meta-label">Confidence</div>
+              <div class="meta-value"><span class="confidence high">● 0.90</span></div>
+            </div>
+            <div class="meta-item">
+              <div class="meta-label">Deal Score</div>
+              <div class="meta-value"><span class="deal-score">91/100</span></div>
+            </div>
+          </div>
+          <div class="footer-bar">
+            <div class="updated"><div class="pulse"></div>Updated 8m ago</div>
+            <button class="save-btn">+ Watch</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Aldi -->
+      <div class="card">
+        <div class="card-image">🥚</div>
+        <div class="card-body">
+          <div class="store-row">
+            <div class="store-badge"><div class="store-dot aldi"></div>Aldi · Richmond</div>
+            <div class="distance">2.7 mi</div>
+          </div>
+          <div class="product-title">Goldhen Grade A Large White Eggs</div>
+          <div class="product-size">1 dozen · 12 ct</div>
+          <div class="price-row">
+            <div>
+              <span class="price">$2.49</span>
+            </div>
+            <div class="unit-price">$2.49/dz</div>
+          </div>
+          <div class="meta-grid">
+            <div class="meta-item">
+              <div class="meta-label">Confidence</div>
+              <div class="meta-value"><span class="confidence high">● 0.88</span></div>
+            </div>
+            <div class="meta-item">
+              <div class="meta-label">Deal Score</div>
+              <div class="meta-value"><span class="deal-score">85/100</span></div>
+            </div>
+          </div>
+          <div class="footer-bar">
+            <div class="updated"><div class="pulse"></div>Updated 15m ago</div>
+            <button class="save-btn">+ Watch</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Kroger -->
+      <div class="card">
+        <div class="card-image">🥚</div>
+        <div class="card-body">
+          <div class="store-row">
+            <div class="store-badge"><div class="store-dot kroger"></div>Kroger · Richmond</div>
+            <div class="distance">3.8 mi</div>
+          </div>
+          <div class="product-title">Simple Truth Organic Free Range Large Eggs</div>
+          <div class="product-size">1 dozen · 12 ct</div>
+          <div class="price-row">
+            <div>
+              <span class="price">$3.99</span>
+            </div>
+            <div class="unit-price">$3.99/dz</div>
+          </div>
+          <div class="meta-grid">
+            <div class="meta-item">
+              <div class="meta-label">Confidence</div>
+              <div class="meta-value"><span class="confidence high">● 0.98</span></div>
+            </div>
+            <div class="meta-item">
+              <div class="meta-label">Deal Score</div>
+              <div class="meta-value"><span class="deal-score">76/100</span></div>
+            </div>
+          </div>
+          <div class="footer-bar">
+            <div class="updated"><div class="pulse"></div>API · 2m ago</div>
+            <button class="save-btn">+ Watch</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Walmart -->
+      <div class="card">
+        <div class="card-image">🥚</div>
+        <div class="card-body">
+          <div class="store-row">
+            <div class="store-badge"><div class="store-dot walmart"></div>Walmart · Rosenberg</div>
+            <div class="distance">6.2 mi</div>
+          </div>
+          <div class="product-title">Great Value Large White Eggs</div>
+          <div class="product-size">1.5 dozen · 18 ct</div>
+          <div class="price-row">
+            <div>
+              <span class="price">$4.62</span>
+            </div>
+            <div class="unit-price">$3.08/dz</div>
+          </div>
+          <div class="meta-grid">
+            <div class="meta-item">
+              <div class="meta-label">Confidence</div>
+              <div class="meta-value"><span class="confidence high">● 0.94</span></div>
+            </div>
+            <div class="meta-item">
+              <div class="meta-label">Deal Score</div>
+              <div class="meta-value"><span class="deal-score">82/100</span></div>
+            </div>
+          </div>
+          <div class="footer-bar">
+            <div class="updated"><div class="pulse"></div>API · 5m ago</div>
+            <button class="save-btn">+ Watch</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Target -->
+      <div class="card">
+        <div class="card-image">🥚</div>
+        <div class="card-body">
+          <div class="store-row">
+            <div class="store-badge"><div class="store-dot target"></div>Target · Sugar Land</div>
+            <div class="distance">4.5 mi</div>
+          </div>
+          <div class="product-title">Good & Gather Cage Free Large Brown Eggs</div>
+          <div class="product-size">1 dozen · 12 ct</div>
+          <div class="price-row">
+            <div>
+              <span class="price">$4.29</span>
+            </div>
+            <div class="unit-price">$4.29/dz</div>
+          </div>
+          <div class="meta-grid">
+            <div class="meta-item">
+              <div class="meta-label">Confidence</div>
+              <div class="meta-value"><span class="confidence med">● 0.72</span></div>
+            </div>
+            <div class="meta-item">
+              <div class="meta-label">Deal Score</div>
+              <div class="meta-value"><span class="deal-score">68/100</span></div>
+            </div>
+          </div>
+          <div class="footer-bar">
+            <div class="updated"><div class="pulse"></div>Updated 22m ago</div>
+            <button class="save-btn">+ Watch</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- HEB pasture raised -->
+      <div class="card">
+        <div class="card-image">🥚</div>
+        <div class="card-body">
+          <div class="store-row">
+            <div class="store-badge"><div class="store-dot heb"></div>HEB · Sugar Land</div>
+            <div class="distance">3.1 mi</div>
+          </div>
+          <div class="product-title">Vital Farms Pasture Raised Large Eggs</div>
+          <div class="product-size">1 dozen · 12 ct</div>
+          <div class="price-row">
+            <div>
+              <span class="price">$7.49</span>
+            </div>
+            <div class="unit-price">$7.49/dz</div>
+          </div>
+          <div class="meta-grid">
+            <div class="meta-item">
+              <div class="meta-label">Confidence</div>
+              <div class="meta-value"><span class="confidence high">● 0.93</span></div>
+            </div>
+            <div class="meta-item">
+              <div class="meta-label">Deal Score</div>
+              <div class="meta-value"><span class="deal-score">54/100</span></div>
+            </div>
+          </div>
+          <div class="footer-bar">
+            <div class="updated"><div class="pulse"></div>Updated 9m ago</div>
+            <button class="save-btn">+ Watch</button>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</body>
+</html>

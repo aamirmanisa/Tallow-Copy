@@ -1,0 +1,84 @@
+- generic [active] [ref=e1]:
+  - banner [ref=e2]:
+    - generic [ref=e3]:
+      - link "HackTheCart" [ref=e4] [cursor=pointer]:
+        - /url: /
+        - generic [ref=e6]: HackTheCart
+      - navigation [ref=e7]:
+        - link "Deals" [ref=e8] [cursor=pointer]:
+          - /url: /
+        - link "Search" [ref=e9] [cursor=pointer]:
+          - /url: /search
+        - link "Near me" [ref=e10] [cursor=pointer]:
+          - /url: /city/94110
+        - link "About" [ref=e11] [cursor=pointer]:
+          - /url: /about
+  - main [ref=e12]:
+    - main [ref=e13]:
+      - heading "About HackTheCart" [level=1] [ref=e14]
+      - paragraph [ref=e16]: HackTheCart is a Houston-based grocery price comparison tool. We track real shelf prices from 13+ stores so you can find the cheapest option without driving to every one.
+      - generic [ref=e17]:
+        - heading "Stores we track" [level=2] [ref=e18]
+        - list [ref=e19]:
+          - listitem [ref=e20]: H-E-B
+          - listitem [ref=e21]: Kroger
+          - listitem [ref=e22]: Walmart
+          - listitem [ref=e23]: Target
+          - listitem [ref=e24]: Aldi
+          - listitem [ref=e25]: Sam's Club
+          - listitem [ref=e26]: Costco
+          - listitem [ref=e27]: Whole Foods
+          - listitem [ref=e28]: Sprouts
+          - listitem [ref=e29]: Trader Joe's
+          - listitem [ref=e30]: Fiesta Mart
+          - listitem [ref=e31]: H Mart
+          - listitem [ref=e32]: Central Market
+      - generic [ref=e33]:
+        - heading "What makes us different" [level=2] [ref=e34]
+        - list [ref=e35]:
+          - listitem [ref=e36]: Every price is a real in-store shelf price — never delivery-inflated.
+          - listitem [ref=e37]: We don't accept payment for placement. Cheapest shows first, always.
+          - listitem [ref=e38]: Prices are updated every few hours from public retailer pages.
+          - listitem [ref=e39]: We flag Texas SB 379 SNAP EBT restrictions so you know before you shop.
+      - paragraph [ref=e41]: Founded 2026 in Houston, TX.
+  - contentinfo [ref=e42]:
+    - generic [ref=e43]:
+      - generic [ref=e44]:
+        - generic [ref=e45]: HackTheCart
+        - paragraph [ref=e47]: Real grocery prices. No paid placements.
+      - generic [ref=e48]:
+        - heading "Product" [level=4] [ref=e49]
+        - list [ref=e50]:
+          - listitem [ref=e51]:
+            - link "Search" [ref=e52] [cursor=pointer]:
+              - /url: /search
+          - listitem [ref=e53]:
+            - link "Deals" [ref=e54] [cursor=pointer]:
+              - /url: /deals
+          - listitem [ref=e55]:
+            - link "Stores" [ref=e56] [cursor=pointer]:
+              - /url: /stores
+      - generic [ref=e57]:
+        - heading "Company" [level=4] [ref=e58]
+        - list [ref=e59]:
+          - listitem [ref=e60]:
+            - link "About" [ref=e61] [cursor=pointer]:
+              - /url: /about
+          - listitem [ref=e62]:
+            - link "Methodology" [ref=e63] [cursor=pointer]:
+              - /url: /methodology
+          - listitem [ref=e64]:
+            - link "Contact" [ref=e65] [cursor=pointer]:
+              - /url: /contact
+      - generic [ref=e66]:
+        - heading "Legal" [level=4] [ref=e67]
+        - list [ref=e68]:
+          - listitem [ref=e69]:
+            - link "Privacy" [ref=e70] [cursor=pointer]:
+              - /url: /privacy
+          - listitem [ref=e71]:
+            - link "Terms" [ref=e72] [cursor=pointer]:
+              - /url: /terms
+    - generic [ref=e74]:
+      - paragraph [ref=e75]: © 2026 HackTheCart. All prices observed from public retailer pages.
+      - paragraph [ref=e76]: "FTC disclosure: HackTheCart does not accept payment for placement. Some outbound links may be affiliate links; affiliate status never affects ranking."

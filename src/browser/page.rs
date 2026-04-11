@@ -18,6 +18,17 @@ use super::network::ResourceType;
 use super::recording::{encode_frames, RecordingConfig, RecordingResult};
 use super::stealth::{self, StealthProfile};
 
+/// How the page should handle a JavaScript dialog (alert, confirm, prompt, beforeunload).
+#[derive(Debug, Clone)]
+pub enum DialogHandler {
+    /// Accept the dialog (click OK).
+    Accept,
+    /// Dismiss the dialog (click Cancel).
+    Dismiss,
+    /// Accept the dialog and fill in the prompt text.
+    AcceptWithText(String),
+}
+
 /// Which lifecycle event to wait for during navigation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WaitUntil {
@@ -120,6 +131,11 @@ impl Page {
             )
             .await?;
 
+        // Enable network events so we can capture HTTP status codes
+        self.client
+            .send_command_with_session("Network.enable", None, &self.session_id)
+            .await?;
+
         // Subscribe to events before navigating
         let mut events = self.client.subscribe();
 
@@ -150,11 +166,36 @@ impl Page {
 
         let target_event = wait_until.as_cdp_name();
 
+        // Track HTTP status code from Network.responseReceived events
+        let mut status_code: Option<u16> = None;
+
         // Wait for the lifecycle event with timeout
         let deadline = tokio::time::Instant::now() + self.timeout;
         loop {
             match tokio::time::timeout_at(deadline, events.recv()).await {
                 Ok(Ok(evt)) => {
+                    // Capture HTTP status from the first Document-type
+                    // responseReceived in the navigation frame.
+                    if status_code.is_none()
+                        && evt.method == "Network.responseReceived"
+                    {
+                        if let Some(ref params) = evt.params {
+                            let resp_frame =
+                                params.get("frameId").and_then(|v| v.as_str());
+                            let resp_type =
+                                params.get("type").and_then(|v| v.as_str());
+                            if resp_frame == Some(&*frame_id)
+                                && resp_type == Some("Document")
+                            {
+                                status_code = params
+                                    .get("response")
+                                    .and_then(|r| r.get("status"))
+                                    .and_then(|s| s.as_u64())
+                                    .map(|s| s as u16);
+                            }
+                        }
+                    }
+
                     if evt.method == "Page.lifecycleEvent" {
                         if let Some(ref params) = evt.params {
                             let event_name = params.get("name").and_then(|v| v.as_str());
@@ -166,7 +207,7 @@ impl Page {
                                 return Ok(NavigationResult {
                                     url: url.to_string(),
                                     frame_id,
-                                    status_code: None,
+                                    status_code,
                                 });
                             }
                         }
@@ -184,6 +225,84 @@ impl Page {
                 }
             }
         }
+    }
+
+    /// Navigate to a URL with automatic per-domain rate limiting.
+    ///
+    /// Extracts the domain from the URL, waits if the rate limiter requires a
+    /// delay, then calls `navigate()`. After navigation, reports success or
+    /// failure back to the rate manager based on the HTTP status code and
+    /// response body classification.
+    ///
+    /// # Arguments
+    /// * `url` - The URL to navigate to.
+    /// * `rate_manager` - Shared reference to the domain rate manager (must be
+    ///   wrapped in a Mutex since `DomainRateManager` requires `&mut self`).
+    pub async fn navigate_rate_limited(
+        &self,
+        url: &str,
+        rate_manager: &std::sync::Mutex<super::ratelimit::DomainRateManager>,
+    ) -> Result<NavigationResult, BrowserError> {
+        // Extract domain from URL
+        let domain = url::Url::parse(url)
+            .ok()
+            .and_then(|u| u.host_str().map(|h| h.to_string()))
+            .unwrap_or_else(|| url.to_string());
+
+        // Wait until the rate limiter allows a request for this domain
+        loop {
+            let wait_dur = {
+                let mut mgr = rate_manager.lock().unwrap();
+                if mgr.try_acquire(&domain) {
+                    break;
+                }
+                mgr.wait_duration(&domain)
+            };
+
+            if wait_dur > std::time::Duration::ZERO {
+                tokio::time::sleep(wait_dur).await;
+            } else {
+                // Tiny yield to avoid busy-spinning if wait_duration returned zero
+                // but try_acquire still failed (tokens refilling)
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        }
+
+        // Perform the actual navigation
+        let result = self.navigate(url, WaitUntil::Load).await;
+
+        // Report result back to rate manager
+        match &result {
+            Ok(nav) => {
+                let mut mgr = rate_manager.lock().unwrap();
+                if let Some(status) = nav.status_code {
+                    let class = super::ratelimit::ResponseClass::from_status(status);
+                    match class {
+                        super::ratelimit::ResponseClass::Success => {
+                            mgr.report_success(&domain);
+                        }
+                        super::ratelimit::ResponseClass::SoftBlock => {
+                            mgr.report_soft_block(&domain);
+                        }
+                        super::ratelimit::ResponseClass::HardBlock => {
+                            mgr.report_hard_block(&domain);
+                        }
+                        super::ratelimit::ResponseClass::TransientError => {
+                            // Transient errors don't adjust rate — could be server issue
+                        }
+                    }
+                } else {
+                    // No status code — treat as success (CDP navigation completed)
+                    mgr.report_success(&domain);
+                }
+            }
+            Err(_) => {
+                // Navigation error (timeout, connection refused, etc.)
+                // Don't penalize rate for network failures that aren't anti-bot
+            }
+        }
+
+        result
     }
 
     /// Reload the current page and wait for the specified lifecycle event.
@@ -608,8 +727,15 @@ impl Page {
 
     /// Apply stealth profile to this page. MUST be called before any navigation.
     ///
-    /// Injects all JS evasion scripts via `Page.addScriptToEvaluateOnNewDocument`
-    /// and sets the HTTP-level User-Agent override via `Network.setUserAgentOverride`.
+    /// Performs three steps:
+    /// 1. **Chrome version auto-detection** — queries `Browser.getVersion` and
+    ///    updates the profile's UA string to match the actual installed Chrome
+    ///    version, preventing JA4 fingerprint mismatches.
+    /// 2. **JS evasion injection** — injects all V1 + V2 stealth scripts via
+    ///    `Page.addScriptToEvaluateOnNewDocument`.
+    /// 3. **HTTP header override** — sets `Network.setUserAgentOverride` with
+    ///    `userAgentMetadata` so that `Sec-CH-UA`, `Sec-CH-UA-Platform`, and
+    ///    `Sec-CH-UA-Mobile` HTTP headers match the JS-spoofed values.
     ///
     /// The caller pattern is:
     /// ```ignore
@@ -618,8 +744,19 @@ impl Page {
     /// page.navigate("https://...", WaitUntil::Load).await?;
     /// ```
     pub async fn apply_stealth(&self, profile: &StealthProfile) -> Result<(), BrowserError> {
-        stealth::inject_stealth_scripts(&self.client, &self.session_id, profile).await?;
-        stealth::apply_stealth_ua(&self.client, &self.session_id, profile).await?;
+        // Auto-detect actual Chrome version and update profile to match.
+        // This prevents JA4 mismatch: e.g. profile says Chrome/132 but the
+        // installed binary is Chrome/133, which anti-bot systems can detect
+        // by comparing TLS fingerprint (real version) vs UA string (spoofed).
+        let mut profile = profile.clone();
+        if let Ok(actual_version) = stealth::detect_chrome_version(&self.client).await {
+            profile.update_chrome_version(&actual_version);
+        }
+        // If detection fails (e.g. unusual Chromium fork), proceed with the
+        // original profile version — a stale version is better than no stealth.
+
+        stealth::inject_stealth_scripts(&self.client, &self.session_id, &profile).await?;
+        stealth::apply_stealth_ua(&self.client, &self.session_id, &profile).await?;
         Ok(())
     }
 
@@ -1008,6 +1145,8 @@ impl Page {
     ///
     /// Common pattern: block images, fonts, CSS, media for pure data extraction.
     /// Uses the CDP Fetch domain to intercept and fail matching requests.
+    /// A background task is spawned to handle `Fetch.requestPaused` events
+    /// so that intercepted requests are failed immediately instead of hanging.
     pub async fn block_resources(&self, types: &[ResourceType]) -> Result<(), BrowserError> {
         let patterns: Vec<Value> = types
             .iter()
@@ -1026,6 +1165,56 @@ impl Page {
                 &self.session_id,
             )
             .await?;
+
+        // Spawn a lightweight background handler that fails all paused
+        // requests. Without this, Fetch.enable pauses matching requests and
+        // they hang indefinitely waiting for a Fetch.failRequest /
+        // Fetch.continueRequest that never comes — deadlocking the page.
+        let client = self.client.clone();
+        let session_id = self.session_id.clone();
+        tokio::spawn(async move {
+            let mut rx = client.subscribe();
+            loop {
+                match rx.recv().await {
+                    Ok(event) => {
+                        if event.method != "Fetch.requestPaused" {
+                            continue;
+                        }
+                        if event.session_id.as_deref() != Some(&session_id) {
+                            continue;
+                        }
+                        let request_id = event
+                            .params
+                            .as_ref()
+                            .and_then(|p| p.get("requestId"))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        if request_id.is_empty() {
+                            continue;
+                        }
+                        let _ = client
+                            .send_command_with_session(
+                                "Fetch.failRequest",
+                                Some(json!({
+                                    "requestId": request_id,
+                                    "errorReason": "BlockedByClient"
+                                })),
+                                &session_id,
+                            )
+                            .await;
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                        // Missed some events; continue listening
+                        continue;
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => {
+                        // Channel closed — session is gone, stop the handler
+                        break;
+                    }
+                }
+            }
+        });
+
         Ok(())
     }
 
@@ -1267,6 +1456,276 @@ impl Page {
     /// Returns `(active, frame_count, elapsed_secs)`.
     pub async fn recording_status(&self) -> (bool, usize, f64) {
         self.client.recording_status().await
+    }
+
+    // -----------------------------------------------------------------------
+    // Dialog handling (Playwright-parity)
+    // -----------------------------------------------------------------------
+
+    /// Register a handler for JavaScript dialogs (alert, confirm, prompt, beforeunload).
+    ///
+    /// Listens for `Page.javascriptDialogOpening` events and responds with
+    /// `Page.handleJavaScriptDialog` according to the given [`DialogHandler`].
+    ///
+    /// The handler runs in a background task until the CDP session closes.
+    ///
+    /// # Example
+    /// ```ignore
+    /// page.on_dialog(DialogHandler::AcceptWithText("yes".into())).await?;
+    /// page.navigate("https://site-with-prompt.com", WaitUntil::Load).await?;
+    /// ```
+    pub async fn on_dialog(&self, handler: DialogHandler) -> Result<(), BrowserError> {
+        // Enable Page domain so we receive dialog events
+        let _ = self
+            .client
+            .send_command_with_session("Page.enable", None, &self.session_id)
+            .await;
+
+        let client = self.client.clone();
+        let session_id = self.session_id.clone();
+        tokio::spawn(async move {
+            let mut rx = client.subscribe();
+            loop {
+                match rx.recv().await {
+                    Ok(event) => {
+                        if event.method != "Page.javascriptDialogOpening" {
+                            continue;
+                        }
+                        if event.session_id.as_deref() != Some(&session_id) {
+                            continue;
+                        }
+                        let (accept, prompt_text) = match &handler {
+                            DialogHandler::Accept => (true, None),
+                            DialogHandler::Dismiss => (false, None),
+                            DialogHandler::AcceptWithText(text) => (true, Some(text.clone())),
+                        };
+                        let mut params = json!({"accept": accept});
+                        if let Some(text) = prompt_text {
+                            params["promptText"] = json!(text);
+                        }
+                        let _ = client
+                            .send_command_with_session(
+                                "Page.handleJavaScriptDialog",
+                                Some(params),
+                                &session_id,
+                            )
+                            .await;
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                }
+            }
+        });
+
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------------
+    // Download handling (Playwright-parity)
+    // -----------------------------------------------------------------------
+
+    /// Set the download directory for this browser context.
+    ///
+    /// Uses `Browser.setDownloadBehavior` to allow downloads and direct them
+    /// to the specified path. The directory is created if it does not exist.
+    ///
+    /// # Example
+    /// ```ignore
+    /// page.set_download_path("/tmp/downloads").await?;
+    /// // Click a download link...
+    /// ```
+    pub async fn set_download_path(&self, path: &str) -> Result<(), BrowserError> {
+        // Ensure directory exists
+        std::fs::create_dir_all(path).map_err(|e| {
+            BrowserError::ActionFailed(format!("failed to create download dir: {e}"))
+        })?;
+
+        self.client
+            .send_command_with_session(
+                "Browser.setDownloadBehavior",
+                Some(json!({
+                    "behavior": "allow",
+                    "downloadPath": path
+                })),
+                &self.session_id,
+            )
+            .await?;
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------------
+    // Popup / new-tab detection (Playwright-parity)
+    // -----------------------------------------------------------------------
+
+    /// Wait for a popup (new page/tab) to be created and return a Page handle for it.
+    ///
+    /// Listens for `Target.targetCreated` events with `type: "page"`. The caller
+    /// should trigger the popup (e.g., click a link with `target="_blank"`) after
+    /// calling this method, or call this concurrently with the triggering action.
+    ///
+    /// # Example
+    /// ```ignore
+    /// // Start waiting before clicking
+    /// let popup_future = page.wait_for_popup(5000);
+    /// element.click(ClickOptions::default()).await?;
+    /// let popup = popup_future.await?;
+    /// ```
+    pub async fn wait_for_popup(&self, timeout_ms: u64) -> Result<Page, BrowserError> {
+        // Enable Target discovery so we get targetCreated events
+        let _ = self
+            .client
+            .send_command("Target.setDiscoverTargets", Some(json!({"discover": true})))
+            .await;
+
+        let mut events = self.client.subscribe();
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms);
+
+        loop {
+            match tokio::time::timeout_at(deadline, events.recv()).await {
+                Ok(Ok(evt)) => {
+                    if evt.method != "Target.targetCreated" {
+                        continue;
+                    }
+                    if let Some(ref params) = evt.params {
+                        let target_info = params.get("targetInfo").unwrap_or(params);
+                        let target_type = target_info
+                            .get("type")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        if target_type != "page" {
+                            continue;
+                        }
+                        let target_id = target_info
+                            .get("targetId")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("");
+                        if target_id.is_empty() {
+                            continue;
+                        }
+
+                        // Attach to the new target
+                        let attach_result = self
+                            .client
+                            .send_command(
+                                "Target.attachToTarget",
+                                Some(json!({
+                                    "targetId": target_id,
+                                    "flatten": true
+                                })),
+                            )
+                            .await?;
+
+                        let new_session_id = attach_result
+                            .get("sessionId")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_string();
+
+                        if new_session_id.is_empty() {
+                            return Err(BrowserError::ActionFailed(
+                                "wait_for_popup: failed to attach to new target".to_string(),
+                            ));
+                        }
+
+                        // Enable Page domain on new session
+                        let _ = self
+                            .client
+                            .send_command_with_session(
+                                "Page.enable",
+                                None,
+                                &new_session_id,
+                            )
+                            .await;
+
+                        return Ok(Page {
+                            client: self.client.clone(),
+                            session_id: new_session_id,
+                            frame_id: String::new(),
+                            timeout: self.timeout,
+                            iframe_doc_object_id: None,
+                        });
+                    }
+                }
+                Ok(Err(_)) => {
+                    events = self.client.subscribe();
+                }
+                Err(_) => {
+                    return Err(BrowserError::Timeout {
+                        operation: "wait_for_popup",
+                        detail: format!("no popup within {timeout_ms}ms"),
+                    });
+                }
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Network throttling (Playwright-parity)
+    // -----------------------------------------------------------------------
+
+    /// Emulate network conditions (bandwidth throttling and latency).
+    ///
+    /// Uses CDP `Network.emulateNetworkConditions` to simulate slow networks.
+    /// Pass `0.0` for any parameter to leave it unrestricted.
+    ///
+    /// # Example
+    /// ```ignore
+    /// // Simulate 3G connection
+    /// page.throttle_network(750.0, 250.0, 100.0).await?;
+    /// ```
+    pub async fn throttle_network(
+        &self,
+        download_kbps: f64,
+        upload_kbps: f64,
+        latency_ms: f64,
+    ) -> Result<(), BrowserError> {
+        // Enable Network domain (idempotent)
+        self.client
+            .send_command_with_session("Network.enable", None, &self.session_id)
+            .await?;
+
+        // Convert kbps to bytes/sec for CDP (-1 means no throttle)
+        let download_throughput = if download_kbps > 0.0 {
+            (download_kbps * 1024.0 / 8.0) as i64
+        } else {
+            -1
+        };
+        let upload_throughput = if upload_kbps > 0.0 {
+            (upload_kbps * 1024.0 / 8.0) as i64
+        } else {
+            -1
+        };
+
+        self.client
+            .send_command_with_session(
+                "Network.emulateNetworkConditions",
+                Some(json!({
+                    "offline": false,
+                    "latency": latency_ms,
+                    "downloadThroughput": download_throughput,
+                    "uploadThroughput": upload_throughput,
+                })),
+                &self.session_id,
+            )
+            .await?;
+        Ok(())
+    }
+
+    /// Disable network throttling, restoring normal network conditions.
+    pub async fn disable_network_throttling(&self) -> Result<(), BrowserError> {
+        self.client
+            .send_command_with_session(
+                "Network.emulateNetworkConditions",
+                Some(json!({
+                    "offline": false,
+                    "latency": 0,
+                    "downloadThroughput": -1,
+                    "uploadThroughput": -1,
+                })),
+                &self.session_id,
+            )
+            .await?;
+        Ok(())
     }
 
     /// Private helper: dispatch a key event at the page level via CDP Input domain.

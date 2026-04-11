@@ -1,4 +1,4 @@
-# Glint Search UX — Competitive Teardown
+# HackTheCart Search UX — Competitive Teardown
 
 Date: 2026-04-06
 Researcher: Claude (live observation + public docs)
@@ -37,7 +37,7 @@ Sources: live captures (HEB, Walmart, Instacart, Kroger) + [Instacart Docs - Sea
 
 ---
 
-## 2. Table stakes — what everyone does (Glint must match)
+## 2. Table stakes — what everyone does (HackTheCart must match)
 
 These are now the **floor**. Shipping without any of them feels broken to a 2026 grocery shopper.
 
@@ -54,25 +54,25 @@ These are now the **floor**. Shipping without any of them feels broken to a 2026
 
 ---
 
-## 3. Where the whole field is weak — gaps Glint can exploit
+## 3. Where the whole field is weak — gaps HackTheCart can exploit
 
-Every player has the same blind spots. Each is a wedge for Glint.
+Every player has the same blind spots. Each is a wedge for HackTheCart.
 
-**A. Nobody groups SKUs into equivalence classes.** Walmart shows the Vital Farms 12-ct organic brown egg as four separate SKUs (different pack sizes, different sponsored placements). Kroger shows "Kroger Grade A Large White Eggs" as 18ct AND 12ct AND 36ct as three cards. The shopper has to mentally normalize "$0.15/each" to compare. **Glint should cluster by `(brand, type, size_class)` and show one card with a size selector — like Instacart's "5 sizes" pill, but cross-store**.
+**A. Nobody groups SKUs into equivalence classes.** Walmart shows the Vital Farms 12-ct organic brown egg as four separate SKUs (different pack sizes, different sponsored placements). Kroger shows "Kroger Grade A Large White Eggs" as 18ct AND 12ct AND 36ct as three cards. The shopper has to mentally normalize "$0.15/each" to compare. **HackTheCart should cluster by `(brand, type, size_class)` and show one card with a size selector — like Instacart's "5 sizes" pill, but cross-store**.
 
-**B. Nobody does true cross-store price comparison inside grocery search.** Instacart shows results per-store but never says "HEB Grade AA cage-free 12ct is $3.49 here, $2.46 at the actual HEB store, and $1.87 at the Hill Country Fare equivalent". Flipp and Basket do cross-store but only against weekly flyers, not real-time shelf prices. **This is Glint's entire reason to exist.**
+**B. Nobody does true cross-store price comparison inside grocery search.** Instacart shows results per-store but never says "HEB Grade AA cage-free 12ct is $3.49 here, $2.46 at the actual HEB store, and $1.87 at the Hill Country Fare equivalent". Flipp and Basket do cross-store but only against weekly flyers, not real-time shelf prices. **This is HackTheCart's entire reason to exist.**
 
-**C. Nobody surfaces "cheapest per gram of protein / per calorie / per fluid oz of identical product".** Walmart has a "Calories Per Serving" facet (rare!) but doesn't expose `$/g protein`. Search "chicken breast" and the buyer cannot sort by `$/lb`. **Glint can lead with "cheapest protein", "best $/oz", "cheapest organic" smart sorts.**
+**C. Nobody surfaces "cheapest per gram of protein / per calorie / per fluid oz of identical product".** Walmart has a "Calories Per Serving" facet (rare!) but doesn't expose `$/g protein`. Search "chicken breast" and the buyer cannot sort by `$/lb`. **HackTheCart can lead with "cheapest protein", "best $/oz", "cheapest organic" smart sorts.**
 
-**D. Nobody integrates the weekly flyer into product search.** Flipp has the flyers; Kroger has the products. They never meet. Search "eggs" on Kroger and the digital weekly ad eggs deal sits behind a separate "Weekly Ad" link. **Glint should fold the printed/digital ad price right into the SERP card with a tag like `Flyer deal — ends Tue`.**
+**D. Nobody integrates the weekly flyer into product search.** Flipp has the flyers; Kroger has the products. They never meet. Search "eggs" on Kroger and the digital weekly ad eggs deal sits behind a separate "Weekly Ad" link. **HackTheCart should fold the printed/digital ad price right into the SERP card with a tag like `Flyer deal — ends Tue`.**
 
-**E. Recipe → cart is universally bad.** Instacart's Shoppable Recipes is the best (TikTok/Tasty integrations) but it's a separate flow, not a search affordance. You can't type "lasagna" in Walmart or HEB and get a "Shop this recipe" button. Walmart at least surfaces a "Recipes" tile in typeahead (the only one we found doing this); nobody does it on the SERP. **Glint's killer feature should be: type `lasagna` → recipe card with one-tap "add 9 ingredients to basket → optimized across stores".**
+**E. Recipe → cart is universally bad.** Instacart's Shoppable Recipes is the best (TikTok/Tasty integrations) but it's a separate flow, not a search affordance. You can't type "lasagna" in Walmart or HEB and get a "Shop this recipe" button. Walmart at least surfaces a "Recipes" tile in typeahead (the only one we found doing this); nobody does it on the SERP. **HackTheCart's killer feature should be: type `lasagna` → recipe card with one-tap "add 9 ingredients to basket → optimized across stores".**
 
-**F. Aisle/shelf physical location is rare.** Only HEB shows "In Dairy on the Back Wall". This is high-trust UX for in-store shoppers. **Glint should partner with stores or crowdsource aisle data and show it on every card — converts curbside users into in-store shoppers and vice-versa.**
+**F. Aisle/shelf physical location is rare.** Only HEB shows "In Dairy on the Back Wall". This is high-trust UX for in-store shoppers. **HackTheCart should partner with stores or crowdsource aisle data and show it on every card — converts curbside users into in-store shoppers and vice-versa.**
 
-**G. Voice and image search are mobile-only afterthoughts.** Web has zero voice. Image search exists nowhere except Google Lens. **Glint's Astro PWA can ship Web Speech API voice + camera image search on day 1, free.**
+**G. Voice and image search are mobile-only afterthoughts.** Web has zero voice. Image search exists nowhere except Google Lens. **HackTheCart's Astro PWA can ship Web Speech API voice + camera image search on day 1, free.**
 
-**H. Personalization is opaque and increasingly distrusted.** Recent reporting (CR + Groundwork March 2026) found Instacart's AI pricing inflates carts up to 23%. Kroger's facial-recognition pricing is under state legislative review per [Stateline 2026-03-27](https://stateline.org/2026/03/27/your-personal-data-might-set-your-grocery-prices-states-aim-to-crack-down/). **Glint can win trust by showing the price-history graph next to every result and a "we never personalize prices" promise — directly resonant with Tallow's privacy-by-default thesis.**
+**H. Personalization is opaque and increasingly distrusted.** Recent reporting (CR + Groundwork March 2026) found Instacart's AI pricing inflates carts up to 23%. Kroger's facial-recognition pricing is under state legislative review per [Stateline 2026-03-27](https://stateline.org/2026/03/27/your-personal-data-might-set-your-grocery-prices-states-aim-to-crack-down/). **HackTheCart can win trust by showing the price-history graph next to every result and a "we never personalize prices" promise — directly resonant with Tallow's privacy-by-default thesis.**
 
 ---
 
@@ -82,15 +82,15 @@ Every player has the same blind spots. Each is a wedge for Glint.
 |---|---|---|
 | **Suggested-search chips on the SERP** ("Eggs 12 count", "Egg recipes", "Brunch", "Bacon") | Walmart | Free query expansion, drives users to higher-intent searches. Easy to ship — pre-computed per category. |
 | **Category cards inline in typeahead** with thumbnails (Fresh chicken / Frozen / Ground / Recipes) | Walmart | Cuts the "products vs. categories" decision in half. Way better than 10 plain query suggestions. |
-| **Cumulative-context AI suggestions** (TAC: "you have milk + eggs + sugar → suggest baking powder, frosting, flour") | Target Engineering | Graph-NN on session embeddings; per Target's blog this drove +4.4% conversion. Glint can ship a smaller version with a cobought matrix. |
-| **Per-store result rows with delivery time, distance, "No markups" badge** | Instacart | This is the closest UX to what Glint needs. The horizontal scroll per store works well. We just have to layer a global price-min comparator on top. |
+| **Cumulative-context AI suggestions** (TAC: "you have milk + eggs + sugar → suggest baking powder, frosting, flour") | Target Engineering | Graph-NN on session embeddings; per Target's blog this drove +4.4% conversion. HackTheCart can ship a smaller version with a cobought matrix. |
+| **Per-store result rows with delivery time, distance, "No markups" badge** | Instacart | This is the closest UX to what HackTheCart needs. The horizontal scroll per store works well. We just have to layer a global price-min comparator on top. |
 | **Buy-it-again badge inline on every search result** (not just a separate tab) | Instacart Docs | Highest-value reorder UX — keeps SERP general-purpose AND personalized. |
 | **Aisle locator on every card** ("In Dairy on the Back Wall") | HEB | Unique to HEB, high-trust signal. Cheap to crowdsource for top 1000 SKUs per store. |
-| **"Save $1 each when you buy 5 or more" multi-buy offer surfaced on the card** | Kroger | Glint should surface multi-buy logic AND tell the user "you'd save $4 if you buy 5". Algorithmic, not just display. |
+| **"Save $1 each when you buy 5 or more" multi-buy offer surfaced on the card** | Kroger | HackTheCart should surface multi-buy logic AND tell the user "you'd save $4 if you buy 5". Algorithmic, not just display. |
 | **Watchlist + price-drop notifications** | Flipp + Basket | Free sticky engagement loop. Push notifs from a free Web Push setup, no APNs cost. |
 | **Price history graph on hover/tap** | Basket | Builds the trust narrative ("we don't dynamic-price you") and gives the buyer a "wait or buy now" decision. |
 | **Special Diet Needs / Calories Per Serving facet** | Walmart | Walmart is the only major player with calories as a facet. Pulls in nutrition-first shoppers — a major Houston demographic. |
-| **Shoppable Recipes** (recipe → cart in one tap) | Instacart Tasty integration | This becomes Glint's killer feature. Instacart's version is partner-walled; Glint can scrape any public recipe URL and resolve ingredients to baskets across HEB/Kroger/Walmart. |
+| **Shoppable Recipes** (recipe → cart in one tap) | Instacart Tasty integration | This becomes HackTheCart's killer feature. Instacart's version is partner-walled; HackTheCart can scrape any public recipe URL and resolve ingredients to baskets across HEB/Kroger/Walmart. |
 | **Faceted-sort hybrid** (sort by `$/lb of protein`) | Baymard research | No competitor does it; Baymard's research says it's the next frontier in faceted UX. |
 
 ---

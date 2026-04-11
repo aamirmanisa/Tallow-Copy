@@ -19,6 +19,7 @@ pub mod erasure_pass;
 pub mod error;
 pub mod fmt;
 pub mod interp;
+pub mod interp_hackthecart_dispatch;
 pub mod legal_pass;
 pub mod lexer;
 pub mod lsp;

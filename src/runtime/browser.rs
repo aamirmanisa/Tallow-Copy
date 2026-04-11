@@ -84,7 +84,8 @@ pub extern "C" fn tallow_browser_close(handle: *mut c_void) {
 }
 
 /// Create a new page (tab) in the browser. Returns an opaque page handle.
-/// Returns null on error.
+/// Returns null on error. Free with `tallow_page_free`, NOT `tallow_browser_close`
+/// (which only frees Browser handles — calling it on a Page would corrupt memory).
 #[unsafe(no_mangle)]
 pub extern "C" fn tallow_browser_new_page(handle: *mut c_void) -> *mut c_void {
     if handle.is_null() {
@@ -999,7 +1000,8 @@ pub extern "C" fn tallow_page_apply_stealth(page: *mut c_void) -> i32 {
 // ── Frames ────────────────────────────────────────────────────────────────
 
 /// Enter an iframe by CSS selector. Returns a new page handle scoped to the iframe.
-/// Returns null on error. Caller must free with tallow_browser_close or let it drop.
+/// Returns null on error. Free with `tallow_page_free`, NOT `tallow_browser_close`
+/// (which only frees Browser handles — calling it on a Page would corrupt memory).
 #[unsafe(no_mangle)]
 pub extern "C" fn tallow_page_enter_iframe(
     page: *mut c_void,
@@ -1379,6 +1381,325 @@ pub extern "C" fn tallow_page_recording_status(
     0
 }
 
+// ── Additional Page wrappers (navigation, xpath, frames, throttling) ─────
+
+/// Navigate back in history. Returns 0 on success, -1 on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn tallow_page_go_back(page: *mut c_void) -> i32 {
+    if page.is_null() {
+        set_last_error("go_back: null page handle".to_string());
+        return -1;
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    match get_runtime().block_on(page_ref.go_back()) {
+        Ok(()) => 0,
+        Err(e) => { set_last_error(format!("go_back: {e}")); -1 }
+    }
+}
+
+/// Navigate forward in history. Returns 0 on success, -1 on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn tallow_page_go_forward(page: *mut c_void) -> i32 {
+    if page.is_null() {
+        set_last_error("go_forward: null page handle".to_string());
+        return -1;
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    match get_runtime().block_on(page_ref.go_forward()) {
+        Ok(()) => 0,
+        Err(e) => { set_last_error(format!("go_forward: {e}")); -1 }
+    }
+}
+
+/// Wait for a selector to appear. Returns an opaque element handle, or null on timeout/error.
+#[unsafe(no_mangle)]
+pub extern "C" fn tallow_page_wait_for_selector(
+    page: *mut c_void,
+    selector: *const c_char,
+    timeout_ms: u64,
+) -> *mut c_void {
+    if page.is_null() {
+        set_last_error("wait_for_selector: null page handle".to_string());
+        return std::ptr::null_mut();
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    let sel = match unsafe { cstr_to_str(selector) } {
+        Some(s) => s,
+        None => { set_last_error("wait_for_selector: invalid selector".into()); return std::ptr::null_mut(); }
+    };
+    let timeout = if timeout_ms == 0 { None } else { Some(std::time::Duration::from_millis(timeout_ms)) };
+    match get_runtime().block_on(page_ref.wait_for_selector(sel, timeout)) {
+        Ok(el) => Box::into_raw(Box::new(el)) as *mut c_void,
+        Err(e) => { set_last_error(format!("wait_for_selector: {e}")); std::ptr::null_mut() }
+    }
+}
+
+/// Query a single element by XPath. Returns null if not found or on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn tallow_page_query_xpath(
+    page: *mut c_void,
+    xpath: *const c_char,
+) -> *mut c_void {
+    if page.is_null() {
+        set_last_error("query_xpath: null page handle".to_string());
+        return std::ptr::null_mut();
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    let xp = match unsafe { cstr_to_str(xpath) } {
+        Some(s) => s,
+        None => { set_last_error("query_xpath: invalid xpath".into()); return std::ptr::null_mut(); }
+    };
+    match get_runtime().block_on(page_ref.query_xpath(xp)) {
+        Ok(Some(el)) => Box::into_raw(Box::new(el)) as *mut c_void,
+        Ok(None) => std::ptr::null_mut(),
+        Err(e) => { set_last_error(format!("query_xpath: {e}")); std::ptr::null_mut() }
+    }
+}
+
+/// Query all elements by XPath. Returns an opaque array handle (Box<Vec<*mut c_void>>).
+#[unsafe(no_mangle)]
+pub extern "C" fn tallow_page_query_xpath_all(
+    page: *mut c_void,
+    xpath: *const c_char,
+) -> *mut c_void {
+    if page.is_null() {
+        set_last_error("query_xpath_all: null page handle".to_string());
+        return std::ptr::null_mut();
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    let xp = match unsafe { cstr_to_str(xpath) } {
+        Some(s) => s,
+        None => { set_last_error("query_xpath_all: invalid xpath".into()); return std::ptr::null_mut(); }
+    };
+    match get_runtime().block_on(page_ref.query_xpath_all(xp)) {
+        Ok(elements) => {
+            let arr: Vec<*mut c_void> = elements
+                .into_iter()
+                .map(|el| Box::into_raw(Box::new(el)) as *mut c_void)
+                .collect();
+            Box::into_raw(Box::new(arr)) as *mut c_void
+        }
+        Err(e) => { set_last_error(format!("query_xpath_all: {e}")); std::ptr::null_mut() }
+    }
+}
+
+/// List all frames in the page. Returns a JSON-encoded C string of FrameInfo array.
+#[unsafe(no_mangle)]
+pub extern "C" fn tallow_page_frames(page: *mut c_void) -> *mut c_char {
+    if page.is_null() {
+        set_last_error("frames: null page handle".to_string());
+        return std::ptr::null_mut();
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    match get_runtime().block_on(page_ref.frames()) {
+        Ok(frames) => match serde_json::to_string(&frames) {
+            Ok(s) => string_to_cstr(&s),
+            Err(e) => { set_last_error(format!("frames serialize: {e}")); std::ptr::null_mut() }
+        },
+        Err(e) => { set_last_error(format!("frames: {e}")); std::ptr::null_mut() }
+    }
+}
+
+/// Extract a given attribute from all elements matching a selector.
+/// Returns a JSON-encoded C string array.
+#[unsafe(no_mangle)]
+pub extern "C" fn tallow_page_extract_all_attrs(
+    page: *mut c_void,
+    selector: *const c_char,
+    attr: *const c_char,
+) -> *mut c_char {
+    if page.is_null() {
+        set_last_error("extract_all_attrs: null page handle".to_string());
+        return std::ptr::null_mut();
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    let sel = match unsafe { cstr_to_str(selector) } {
+        Some(s) => s,
+        None => { set_last_error("extract_all_attrs: invalid selector".into()); return std::ptr::null_mut(); }
+    };
+    let at = match unsafe { cstr_to_str(attr) } {
+        Some(s) => s,
+        None => { set_last_error("extract_all_attrs: invalid attr".into()); return std::ptr::null_mut(); }
+    };
+    let attrs_slice: &[&str] = &[at];
+    match get_runtime().block_on(page_ref.extract_all_attrs(sel, attrs_slice)) {
+        Ok(values) => match serde_json::to_string(&values) {
+            Ok(s) => string_to_cstr(&s),
+            Err(e) => { set_last_error(format!("extract_all_attrs serialize: {e}")); std::ptr::null_mut() }
+        },
+        Err(e) => { set_last_error(format!("extract_all_attrs: {e}")); std::ptr::null_mut() }
+    }
+}
+
+/// Capture a full DOM snapshot. Returns a JSON-encoded C string.
+#[unsafe(no_mangle)]
+pub extern "C" fn tallow_page_capture_dom_snapshot(page: *mut c_void) -> *mut c_char {
+    if page.is_null() {
+        set_last_error("capture_dom_snapshot: null page handle".to_string());
+        return std::ptr::null_mut();
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    match get_runtime().block_on(page_ref.capture_dom_snapshot()) {
+        Ok(v) => string_to_cstr(&v.to_string()),
+        Err(e) => { set_last_error(format!("capture_dom_snapshot: {e}")); std::ptr::null_mut() }
+    }
+}
+
+/// Extract structured data (JSON-LD, microdata, OpenGraph). Returns a JSON-encoded C string.
+#[unsafe(no_mangle)]
+pub extern "C" fn tallow_page_extract_structured_data(page: *mut c_void) -> *mut c_char {
+    if page.is_null() {
+        set_last_error("extract_structured_data: null page handle".to_string());
+        return std::ptr::null_mut();
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    match get_runtime().block_on(page_ref.extract_structured_data()) {
+        Ok(v) => string_to_cstr(&v.to_string()),
+        Err(e) => { set_last_error(format!("extract_structured_data: {e}")); std::ptr::null_mut() }
+    }
+}
+
+/// Set the download path for the page. Returns 0 on success, -1 on error.
+#[unsafe(no_mangle)]
+pub extern "C" fn tallow_page_set_download_path(
+    page: *mut c_void,
+    path: *const c_char,
+) -> i32 {
+    if page.is_null() {
+        set_last_error("set_download_path: null page handle".to_string());
+        return -1;
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    let p = match unsafe { cstr_to_str(path) } {
+        Some(s) => s,
+        None => { set_last_error("set_download_path: invalid path".into()); return -1; }
+    };
+    match get_runtime().block_on(page_ref.set_download_path(p)) {
+        Ok(()) => 0,
+        Err(e) => { set_last_error(format!("set_download_path: {e}")); -1 }
+    }
+}
+
+/// Throttle network. download/upload in kbps, latency in ms. Returns 0/-1.
+#[unsafe(no_mangle)]
+pub extern "C" fn tallow_page_throttle_network(
+    page: *mut c_void,
+    download_kbps: f64,
+    upload_kbps: f64,
+    latency_ms: f64,
+) -> i32 {
+    if page.is_null() {
+        set_last_error("throttle_network: null page handle".to_string());
+        return -1;
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    match get_runtime().block_on(page_ref.throttle_network(download_kbps, upload_kbps, latency_ms)) {
+        Ok(()) => 0,
+        Err(e) => { set_last_error(format!("throttle_network: {e}")); -1 }
+    }
+}
+
+/// Disable network throttling. Returns 0/-1.
+#[unsafe(no_mangle)]
+pub extern "C" fn tallow_page_disable_network_throttling(page: *mut c_void) -> i32 {
+    if page.is_null() {
+        set_last_error("disable_network_throttling: null page handle".to_string());
+        return -1;
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    match get_runtime().block_on(page_ref.disable_network_throttling()) {
+        Ok(()) => 0,
+        Err(e) => { set_last_error(format!("disable_network_throttling: {e}")); -1 }
+    }
+}
+
+/// Send a keyboard shortcut string like "Ctrl+A" or "Ctrl+Shift+T". Returns 0/-1.
+#[unsafe(no_mangle)]
+pub extern "C" fn tallow_page_keyboard_shortcut(
+    page: *mut c_void,
+    shortcut: *const c_char,
+) -> i32 {
+    if page.is_null() {
+        set_last_error("keyboard_shortcut: null page handle".to_string());
+        return -1;
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    let s = match unsafe { cstr_to_str(shortcut) } {
+        Some(s) => s,
+        None => { set_last_error("keyboard_shortcut: invalid shortcut".into()); return -1; }
+    };
+    // Parse "Ctrl+Shift+Key" -> modifiers + main key
+    const CTRL: u32 = 1 << 1;
+    const SHIFT: u32 = 1 << 3;
+    const ALT: u32 = 1 << 0;
+    const META: u32 = 1 << 2;
+    let mut mods = 0u32;
+    let mut main_key = "";
+    for part in s.split('+') {
+        match part.trim() {
+            "Ctrl" | "Control" => mods |= CTRL,
+            "Shift" => mods |= SHIFT,
+            "Alt" => mods |= ALT,
+            "Meta" | "Cmd" | "Command" | "Super" => mods |= META,
+            other => main_key = other,
+        }
+    }
+    if main_key.is_empty() {
+        set_last_error("keyboard_shortcut: missing main key".into());
+        return -1;
+    }
+    match get_runtime().block_on(page_ref.keyboard_shortcut(main_key, mods)) {
+        Ok(()) => 0,
+        Err(e) => { set_last_error(format!("keyboard_shortcut: {e}")); -1 }
+    }
+}
+
+/// Scroll by pixel delta. Returns 0/-1.
+#[unsafe(no_mangle)]
+pub extern "C" fn tallow_page_scroll_by(
+    page: *mut c_void,
+    dx: f64,
+    dy: f64,
+) -> i32 {
+    if page.is_null() {
+        set_last_error("scroll_by: null page handle".to_string());
+        return -1;
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    match get_runtime().block_on(page_ref.scroll_by(dx, dy)) {
+        Ok(()) => 0,
+        Err(e) => { set_last_error(format!("scroll_by: {e}")); -1 }
+    }
+}
+
+/// Scroll to bottom of page. Returns 0/-1.
+#[unsafe(no_mangle)]
+pub extern "C" fn tallow_page_scroll_to_bottom(page: *mut c_void) -> i32 {
+    if page.is_null() {
+        set_last_error("scroll_to_bottom: null page handle".to_string());
+        return -1;
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    match get_runtime().block_on(page_ref.scroll_to_bottom()) {
+        Ok(()) => 0,
+        Err(e) => { set_last_error(format!("scroll_to_bottom: {e}")); -1 }
+    }
+}
+
+/// Block all non-essential resources (images, fonts, media, ads). Returns 0/-1.
+#[unsafe(no_mangle)]
+pub extern "C" fn tallow_page_block_non_essential(page: *mut c_void) -> i32 {
+    if page.is_null() {
+        set_last_error("block_non_essential: null page handle".to_string());
+        return -1;
+    }
+    let page_ref = unsafe { &*(page as *const Page) };
+    match get_runtime().block_on(page_ref.block_non_essential()) {
+        Ok(()) => 0,
+        Err(e) => { set_last_error(format!("block_non_essential: {e}")); -1 }
+    }
+}
+
 // ── Page Close ────────────────────────────────────────────────────────────
 
 /// Free a page handle. Safe to call with null.
@@ -1387,6 +1708,17 @@ pub extern "C" fn tallow_page_free(page: *mut c_void) {
     if !page.is_null() {
         unsafe {
             drop(Box::from_raw(page as *mut Page));
+        }
+    }
+}
+
+/// Free a string returned by Tallow FFI functions (e.g. `tallow_page_title`).
+/// Safe to call with null.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn tallow_string_free(s: *mut c_char) {
+    if !s.is_null() {
+        unsafe {
+            let _ = std::ffi::CString::from_raw(s);
         }
     }
 }

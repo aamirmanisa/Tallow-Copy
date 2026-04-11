@@ -1,0 +1,154 @@
+- generic [active] [ref=e1]:
+  - banner [ref=e2]:
+    - generic [ref=e3]:
+      - link "HackTheCart" [ref=e4] [cursor=pointer]:
+        - /url: /
+        - generic [ref=e6]: HackTheCart
+      - navigation [ref=e7]:
+        - link "Deals" [ref=e8] [cursor=pointer]:
+          - /url: /
+        - link "Search" [ref=e9] [cursor=pointer]:
+          - /url: /search
+        - link "Near me" [ref=e10] [cursor=pointer]:
+          - /url: /city/94110
+        - link "About" [ref=e11] [cursor=pointer]:
+          - /url: /about
+  - main [ref=e12]:
+    - main [ref=e13]:
+      - generic [ref=e14]:
+        - heading "Houston Grocery Stores" [level=1] [ref=e15]
+        - paragraph [ref=e16]: Browse products and prices at each store individually. Every price is the real shelf price.
+      - generic [ref=e17]:
+        - link "H-E-B 90 Houston locations SNAP Favor Shipt Browse products →" [ref=e18] [cursor=pointer]:
+          - /url: /store/heb
+          - generic [ref=e19]: H-E-B
+          - generic [ref=e21]: 90 Houston locations
+          - generic [ref=e22]:
+            - generic [ref=e23]: SNAP
+            - generic [ref=e24]: Favor
+            - generic [ref=e25]: Shipt
+          - generic [ref=e26]: Browse products →
+        - link "Kroger 100 Houston locations SNAP Instacart Shipt Browse products →" [ref=e27] [cursor=pointer]:
+          - /url: /store/kroger
+          - generic [ref=e28]: Kroger
+          - generic [ref=e30]: 100 Houston locations
+          - generic [ref=e31]:
+            - generic [ref=e32]: SNAP
+            - generic [ref=e33]: Instacart
+            - generic [ref=e34]: Shipt
+          - generic [ref=e35]: Browse products →
+        - link "Walmart 80 Houston locations SNAP Walmart+ Browse products →" [ref=e36] [cursor=pointer]:
+          - /url: /store/walmart
+          - generic [ref=e37]: Walmart
+          - generic [ref=e39]: 80 Houston locations
+          - generic [ref=e40]:
+            - generic [ref=e41]: SNAP
+            - generic [ref=e42]: Walmart+
+          - generic [ref=e43]: Browse products →
+        - link "Target 30 Houston locations SNAP Shipt Browse products →" [ref=e44] [cursor=pointer]:
+          - /url: /store/target
+          - generic [ref=e45]: Target
+          - generic [ref=e47]: 30 Houston locations
+          - generic [ref=e48]:
+            - generic [ref=e49]: SNAP
+            - generic [ref=e50]: Shipt
+          - generic [ref=e51]: Browse products →
+        - link "Aldi 30 Houston locations SNAP Instacart Browse products →" [ref=e52] [cursor=pointer]:
+          - /url: /store/aldi
+          - generic [ref=e53]: Aldi
+          - generic [ref=e55]: 30 Houston locations
+          - generic [ref=e56]:
+            - generic [ref=e57]: SNAP
+            - generic [ref=e58]: Instacart
+          - generic [ref=e59]: Browse products →
+        - link "Sam's Club 10 Houston locations SNAP Instacart Browse products →" [ref=e60] [cursor=pointer]:
+          - /url: /store/sams
+          - generic [ref=e61]: Sam's Club
+          - generic [ref=e63]: 10 Houston locations
+          - generic [ref=e64]:
+            - generic [ref=e65]: SNAP
+            - generic [ref=e66]: Instacart
+          - generic [ref=e67]: Browse products →
+        - link "Costco 10 Houston locations SNAP Instacart Browse products →" [ref=e68] [cursor=pointer]:
+          - /url: /store/costco
+          - generic [ref=e69]: Costco
+          - generic [ref=e71]: 10 Houston locations
+          - generic [ref=e72]:
+            - generic [ref=e73]: SNAP
+            - generic [ref=e74]: Instacart
+          - generic [ref=e75]: Browse products →
+        - link "Whole Foods 10 Houston locations SNAP Amazon Fresh Browse products →" [ref=e76] [cursor=pointer]:
+          - /url: /store/wholefoods
+          - generic [ref=e77]: Whole Foods
+          - generic [ref=e79]: 10 Houston locations
+          - generic [ref=e80]:
+            - generic [ref=e81]: SNAP
+            - generic [ref=e82]: Amazon Fresh
+          - generic [ref=e83]: Browse products →
+        - link "Sprouts 10 Houston locations SNAP Instacart Browse products →" [ref=e84] [cursor=pointer]:
+          - /url: /store/sprouts
+          - generic [ref=e85]: Sprouts
+          - generic [ref=e87]: 10 Houston locations
+          - generic [ref=e88]:
+            - generic [ref=e89]: SNAP
+            - generic [ref=e90]: Instacart
+          - generic [ref=e91]: Browse products →
+        - link "Trader Joe's 5 Houston locations Browse products →" [ref=e92] [cursor=pointer]:
+          - /url: /store/traderjoes
+          - generic [ref=e93]: Trader Joe's
+          - generic [ref=e95]: 5 Houston locations
+          - generic [ref=e96]: Browse products →
+        - link "Fiesta Mart 40 Houston locations SNAP Instacart Browse products →" [ref=e97] [cursor=pointer]:
+          - /url: /store/fiesta
+          - generic [ref=e98]: Fiesta Mart
+          - generic [ref=e100]: 40 Houston locations
+          - generic [ref=e101]:
+            - generic [ref=e102]: SNAP
+            - generic [ref=e103]: Instacart
+          - generic [ref=e104]: Browse products →
+        - link "H Mart 3 Houston locations Browse products →" [ref=e105] [cursor=pointer]:
+          - /url: /store/hmart
+          - generic [ref=e106]: H Mart
+          - generic [ref=e108]: 3 Houston locations
+          - generic [ref=e109]: Browse products →
+  - contentinfo [ref=e110]:
+    - generic [ref=e111]:
+      - generic [ref=e112]:
+        - generic [ref=e113]: HackTheCart
+        - paragraph [ref=e115]: Real grocery prices. No paid placements.
+      - generic [ref=e116]:
+        - heading "Product" [level=4] [ref=e117]
+        - list [ref=e118]:
+          - listitem [ref=e119]:
+            - link "Search" [ref=e120] [cursor=pointer]:
+              - /url: /search
+          - listitem [ref=e121]:
+            - link "Deals" [ref=e122] [cursor=pointer]:
+              - /url: /deals
+          - listitem [ref=e123]:
+            - link "Stores" [ref=e124] [cursor=pointer]:
+              - /url: /stores
+      - generic [ref=e125]:
+        - heading "Company" [level=4] [ref=e126]
+        - list [ref=e127]:
+          - listitem [ref=e128]:
+            - link "About" [ref=e129] [cursor=pointer]:
+              - /url: /about
+          - listitem [ref=e130]:
+            - link "Methodology" [ref=e131] [cursor=pointer]:
+              - /url: /methodology
+          - listitem [ref=e132]:
+            - link "Contact" [ref=e133] [cursor=pointer]:
+              - /url: /contact
+      - generic [ref=e134]:
+        - heading "Legal" [level=4] [ref=e135]
+        - list [ref=e136]:
+          - listitem [ref=e137]:
+            - link "Privacy" [ref=e138] [cursor=pointer]:
+              - /url: /privacy
+          - listitem [ref=e139]:
+            - link "Terms" [ref=e140] [cursor=pointer]:
+              - /url: /terms
+    - generic [ref=e142]:
+      - paragraph [ref=e143]: © 2026 HackTheCart. All prices observed from public retailer pages.
+      - paragraph [ref=e144]: "FTC disclosure: HackTheCart does not accept payment for placement. Some outbound links may be affiliate links; affiliate status never affects ranking."
