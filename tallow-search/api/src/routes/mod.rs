@@ -18,6 +18,9 @@ pub mod alerts;
 mod push;
 pub mod price_history;
 pub mod changes;
+pub mod product_search;
+pub mod stores;
+pub mod product_upc;
 
 pub fn router(state: AppState) -> Router<AppState> {
     // Authenticated routes
@@ -45,5 +48,8 @@ pub fn router(state: AppState) -> Router<AppState> {
         .merge(analyze::routes())
         .merge(price_history::routes())
         .merge(changes::routes())
+        .merge(product_search::routes())
+        .merge(stores::routes())
+        .merge(product_upc::routes())
         .merge(authed)
 }

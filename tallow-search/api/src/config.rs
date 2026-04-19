@@ -8,6 +8,11 @@ pub struct Config {
     pub proxy_url: String,
     pub cors_origins: Vec<String>,
     pub auth_secret: String,
+    pub meili_url: String,
+    pub meili_key: String,
+    pub htc_meili_url: String,
+    pub htc_meili_key: String,
+    pub htc_meili_index: String,
 }
 
 impl Config {
@@ -27,6 +32,16 @@ impl Config {
                 .collect(),
             auth_secret: env::var("AUTH_SECRET")
                 .unwrap_or_else(|_| "tallow-dev-secret-change-in-production".into()),
+            meili_url: env::var("MEILI_URL")
+                .unwrap_or_else(|_| "http://127.0.0.1:7700".into()),
+            meili_key: env::var("MEILI_KEY")
+                .unwrap_or_else(|_| String::new()),
+            htc_meili_url: env::var("HTC_MEILI_URL")
+                .unwrap_or_else(|_| "http://127.0.0.1:7700".into()),
+            htc_meili_key: env::var("HTC_MEILI_KEY")
+                .unwrap_or_else(|_| "c299deec78c7b31d3d0db75b5aa25c5c".into()),
+            htc_meili_index: env::var("HTC_MEILI_INDEX")
+                .unwrap_or_else(|_| "products".into()),
         }
     }
 }
