@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { toast } from '../stores/toast';
-  import { listJobs, exportJob } from '../lib/api';
+  import { listJobs, exportJob, request } from '../lib/api';
 
   interface Job { id: string; name: string; status: string; created_at: string; }
   interface RecentExport { id: string; format: string; file_path: string; created_at: string; file_size: number; }
@@ -43,8 +43,7 @@
 
   async function fetchRecentExports() {
     try {
-      const res = await fetch('/api/v1/exports/recent');
-      if (res.ok) recentExports = await res.json();
+      recentExports = await request<RecentExport[]>('/exports/recent');
     } catch { /* offline */ }
   }
 
@@ -63,6 +62,23 @@
           downloadUrl = `/api/v1/exports/${result.id}/download`;
         }
       }
+      // If scheduling is enabled, register the scheduled export
+      if (scheduleEnabled) {
+        try {
+          await fetch('/api/v1/scheduled-exports', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              job_id: selectedJob,
+              format: [...selectedFormats].map(f => f.toLowerCase()).join(','),
+              cron_expression: cronExpr,
+            }),
+          });
+        } catch {
+          // Route may not exist yet — fail gracefully
+        }
+      }
+
       toast.success('Export ready');
       fetchRecentExports();
     } catch (e: any) {

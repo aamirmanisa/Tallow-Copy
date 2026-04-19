@@ -2,6 +2,7 @@
 export const prerender = false;
 import Layout from '../../layouts/Layout.astro';
 import JobProgress from '../../components/JobProgress.svelte';
+import PriceChart from '../../components/PriceChart.svelte';
 
 const { id } = Astro.params;
 ---
@@ -15,6 +16,11 @@ const { id } = Astro.params;
     <!-- Progress (client-side Svelte component) -->
     <section class="progress-section">
       <JobProgress client:load jobId={id!} />
+    </section>
+
+    <!-- Price history chart -->
+    <section class="price-section">
+      <PriceChart client:load productId={id!} data={[]} />
     </section>
 
     <!-- Export bar (filled client-side) -->

@@ -8,6 +8,6 @@ export default defineConfig({
   integrations: [svelte()],
   vite: {
     plugins: [tailwindcss()],
-    server: { proxy: { '/api': 'http://localhost:3001' } }
+    server: { proxy: { '/api': process.env.API_URL || 'http://204.168.219.219:3001' } }
   },
 });

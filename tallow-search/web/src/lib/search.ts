@@ -1,7 +1,8 @@
 import { MeiliSearch } from 'meilisearch';
-import type { SearchResult, ScrapeResult } from './types';
+import type { ScrapeResult } from './types';
 
 const MEILI_HOST = import.meta.env.PUBLIC_MEILI_HOST || 'http://localhost:7700';
+// NOTE: Use a read-only search-only API key here, not the master key
 const MEILI_KEY = import.meta.env.PUBLIC_MEILI_KEY || '';
 
 const client = new MeiliSearch({
@@ -19,6 +20,15 @@ export interface SearchOptions {
   attributesToHighlight?: string[];
   attributesToCrop?: string[];
   cropLength?: number;
+}
+
+export interface SearchResult<T> {
+  hits: T[];
+  query: string;
+  processing_time_ms: number;
+  estimated_total_hits: number;
+  offset: number;
+  limit: number;
 }
 
 export async function instantSearch(

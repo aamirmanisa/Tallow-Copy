@@ -71,6 +71,11 @@
   }
 
   onMount(() => {
+    // Fallback: read URL from query params if prop is empty
+    if (!url && typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      url = params.get('url') || '';
+    }
     if (url) doAnalysis();
     else loading = false;
   });
@@ -84,8 +89,7 @@
     try {
       const job = await createJob({
         name: `Scrape ${analysis.domain}`,
-        urls: [url],
-        level: analysis.recommended_level,
+        config: { urls: [url], level: analysis.recommended_level },
       });
       await startJob(job.id);
       window.location.href = `/jobs/${job.id}`;
@@ -242,6 +246,7 @@
 </section>
 
 <style>
+  /* Intentionally always dark — Apple.com hero pattern */
   .analysis {
     background: #0C0C0C;
     color: #F5F5F7;

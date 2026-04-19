@@ -3,6 +3,7 @@ use sqlx_core::row::Row;
 use uuid::Uuid;
 use chrono::Utc;
 use std::time::Duration;
+use std::str::FromStr;
 
 use crate::state::AppState;
 use crate::routes::export::generate_export_file;
@@ -20,25 +21,35 @@ pub fn start(state: AppState) {
 }
 
 async fn run_due_exports(state: &AppState) -> anyhow::Result<()> {
-    // Find scheduled exports that are due: active AND (never run OR last run > 1 hour ago)
-    let due = query(
-        "SELECT id, user_id, job_id, format FROM scheduled_exports \
-         WHERE is_active = true AND (last_run IS NULL OR last_run < now() - interval '1 hour')"
+    // Fix 2: Fetch all active scheduled exports with their cron expression + last_run
+    let rows = query(
+        "SELECT id, user_id, job_id, format, cron_expression, last_run FROM scheduled_exports \
+         WHERE is_active = true"
     )
         .fetch_all(&state.pg)
         .await?;
 
-    if due.is_empty() {
+    if rows.is_empty() {
         return Ok(());
     }
 
-    tracing::info!("Processing {} due scheduled exports", due.len());
+    let now = Utc::now();
+    let mut due_count = 0;
 
-    for row in &due {
+    for row in &rows {
         let sched_id: Uuid = row.try_get("id")?;
         let user_id: Uuid = row.try_get("user_id")?;
         let job_id: Uuid = row.try_get("job_id")?;
         let format: String = row.try_get("format")?;
+        let cron_expr: String = row.try_get("cron_expression").unwrap_or_default();
+        let last_run: Option<chrono::DateTime<Utc>> = row.try_get("last_run").ok();
+
+        // Parse cron expression and check if this export is due
+        if !is_due(&cron_expr, last_run, now) {
+            continue;
+        }
+
+        due_count += 1;
 
         match process_scheduled_export(state, sched_id, user_id, job_id, &format).await {
             Ok(export_id) => {
@@ -50,7 +61,39 @@ async fn run_due_exports(state: &AppState) -> anyhow::Result<()> {
         }
     }
 
+    if due_count > 0 {
+        tracing::info!("Processed {due_count} due scheduled exports");
+    }
+
     Ok(())
+}
+
+/// Check if a scheduled export is due based on its cron expression and last run time.
+fn is_due(cron_expr: &str, last_run: Option<chrono::DateTime<Utc>>, now: chrono::DateTime<Utc>) -> bool {
+    if cron_expr.is_empty() {
+        // Fallback: if no cron expression, use the old "1 hour since last run" logic
+        return match last_run {
+            None => true,
+            Some(lr) => now.signed_duration_since(lr).num_seconds() >= 3600,
+        };
+    }
+
+    let schedule = match cron::Schedule::from_str(cron_expr) {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::warn!("Invalid cron expression \"{cron_expr}\": {e}");
+            return false;
+        }
+    };
+
+    // Determine the reference time: last_run or epoch
+    let reference = last_run.unwrap_or_else(|| chrono::DateTime::<Utc>::MIN_UTC);
+
+    // Find the next occurrence after the reference time
+    match schedule.after(&reference).next() {
+        Some(next_fire) => next_fire <= now,
+        None => false,
+    }
 }
 
 async fn process_scheduled_export(

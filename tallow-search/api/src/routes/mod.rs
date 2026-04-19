@@ -14,14 +14,13 @@ mod execute;
 mod results;
 mod sse;
 mod webhooks;
-mod alerts;
+pub mod alerts;
 mod push;
 
 pub fn router(state: AppState) -> Router<AppState> {
     // Authenticated routes
     let authed = Router::new()
         .merge(jobs::routes())
-        .merge(analyze::routes())
         .merge(execute::routes())
         .merge(results::routes())
         .merge(export::routes())
@@ -41,5 +40,6 @@ pub fn router(state: AppState) -> Router<AppState> {
         .merge(search::routes())
         .merge(presets::routes())
         .merge(sse::routes())
+        .merge(analyze::routes())
         .merge(authed)
 }
