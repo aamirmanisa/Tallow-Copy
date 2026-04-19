@@ -44,6 +44,54 @@ export interface SiteAnalysis {
   recommended_preset?: string;
 }
 
+export interface DetectedField {
+  name: string;
+  selector: string;
+  sample_value: string;
+  count: number;
+  min_level: string;
+}
+
+export interface SiteStats {
+  page_type: string;
+  total_links: number;
+  internal_links: number;
+  external_links: number;
+  image_count: number;
+  has_sitemap: boolean;
+  sitemap_url_count: number | null;
+  has_pagination: boolean;
+  estimated_pages: number;
+  estimated_items: number;
+  has_search: boolean;
+  has_login: boolean;
+  frameworks_detected: string[];
+  structured_data_types: string[];
+}
+
+export interface LevelPreview {
+  level: string;
+  level_name: string;
+  fields: DetectedField[];
+  estimated_items: number;
+  estimated_time: string;
+  method: string;
+  description: string;
+}
+
+export interface AdaptiveAnalysis {
+  url: string;
+  domain: string;
+  page_type: string;
+  vendor: string | null;
+  vendor_confidence: number;
+  difficulty: string;
+  stats: SiteStats;
+  levels: LevelPreview[];
+  recommended_level: string;
+  crypto_layers: number;
+}
+
 export interface JobProgress {
   job_id: string;
   status: Job['status'];

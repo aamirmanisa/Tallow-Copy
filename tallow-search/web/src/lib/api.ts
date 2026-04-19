@@ -4,17 +4,18 @@ import type {
   JobProgress,
   ScrapeResult,
   SiteAnalysis,
+  AdaptiveAnalysis,
   Export,
   ProxyEntry,
   Preset,
   LevelConfig,
 } from './types';
 
-const BASE = '/api';
+const BASE = '/api/v1';
 
 function getToken(): string | null {
   if (typeof window === 'undefined') return null;
-  return localStorage.getItem('token');
+  return localStorage.getItem('tallow_token');
 }
 
 async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -68,6 +69,14 @@ export function search(query: string, options?: { offset?: number; limit?: numbe
 // Site analysis
 export function analyze(url: string): Promise<SiteAnalysis> {
   return request('/analyze', {
+    method: 'POST',
+    body: JSON.stringify({ url }),
+  });
+}
+
+// Adaptive site analysis — HTML-aware, per-site field detection
+export function analyzeAdaptive(url: string): Promise<AdaptiveAnalysis> {
+  return request('/analyze/adaptive', {
     method: 'POST',
     body: JSON.stringify({ url }),
   });
@@ -155,6 +164,6 @@ export function getLevels(): Promise<LevelConfig[]> {
 // SSE progress stream
 export function progressStream(jobId: string): EventSource {
   const token = getToken();
-  const url = `${BASE}/jobs/${jobId}/progress${token ? '?token=' + encodeURIComponent(token) : ''}`;
+  const url = `/api/v1/sse/jobs/${jobId}${token ? '?token=' + encodeURIComponent(token) : ''}`;
   return new EventSource(url);
 }

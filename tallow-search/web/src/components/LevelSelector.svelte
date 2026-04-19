@@ -1,11 +1,13 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import type { AdaptiveAnalysis, LevelPreview, DetectedField } from '../lib/types';
 
   interface Props {
     domain: string;
+    analysis?: AdaptiveAnalysis | null;
   }
 
-  let { domain }: Props = $props();
+  let { domain, analysis = null }: Props = $props();
 
   let currentLevel = $state(3);
 
@@ -13,6 +15,9 @@
     name: string;
     included: boolean;
     level?: string;
+    sample?: string;
+    count?: number;
+    selector?: string;
   }
 
   interface LevelInfo {
@@ -27,15 +32,13 @@
     fields: LevelField[];
   }
 
-  const levelData: Record<number, LevelInfo> = {
+  // Default/fallback level data for when no adaptive analysis is available
+  const defaultLevelData: Record<number, LevelInfo> = {
     1: {
-      name: 'Scout',
-      code: 'L1',
+      name: 'Scout', code: 'L1',
       desc: '<strong>Scout</strong> performs a fast surface scan. Grabs titles, prices, and URLs only. No browser needed \u2014 pure HTTP with stealth headers.',
-      items: '~12,000',
-      itemsNote: 'titles + prices only',
-      time: '~2 min',
-      timeNote: 'direct HTTP, no rendering',
+      items: '~12,000', itemsNote: 'titles + prices only',
+      time: '~2 min', timeNote: 'direct HTTP, no rendering',
       method: 'HTTP fetch + stealth headers',
       fields: [
         { name: 'Product name', included: true },
@@ -53,13 +56,10 @@
       ]
     },
     2: {
-      name: 'Standard',
-      code: 'L2',
+      name: 'Standard', code: 'L2',
       desc: '<strong>Standard extraction</strong> adds descriptions, images, and category data. Uses lightweight browser with basic fingerprint rotation.',
-      items: '32,400',
-      itemsNote: 'with descriptions + images',
-      time: '~8 min',
-      timeNote: 'lightweight browser mode',
+      items: '32,400', itemsNote: 'with descriptions + images',
+      time: '~8 min', timeNote: 'lightweight browser mode',
       method: 'Headless browser + proxy pool',
       fields: [
         { name: 'Product name', included: true },
@@ -77,13 +77,10 @@
       ]
     },
     3: {
-      name: 'Deep',
-      code: 'L3',
-      desc: '<strong>Deep extraction</strong> captures structured product data with full pricing, nutrition labels, and category taxonomy. Uses browser automation with residential proxy rotation.',
-      items: '48,291',
-      itemsNote: 'across 12 categories',
-      time: '~18 min',
-      timeNote: 'at 2 req/s with rotation',
+      name: 'Deep', code: 'L3',
+      desc: '<strong>Deep extraction</strong> captures structured product data with full pricing, nutrition labels, and category taxonomy.',
+      items: '~48,000', itemsNote: 'across all categories',
+      time: '~18 min', timeNote: 'at 2 req/s with rotation',
       method: 'Full browser + cookie farm',
       fields: [
         { name: 'Product name', included: true },
@@ -101,13 +98,10 @@
       ]
     },
     4: {
-      name: 'Full',
-      code: 'L4',
-      desc: '<strong>Full extraction</strong> adds historical data, customer reviews, and ratings. Multiple passes with session persistence and distributed cookie farming.',
-      items: '48,291',
-      itemsNote: '+ 240K reviews + 90-day price history',
-      time: '~45 min',
-      timeNote: 'multi-pass with session persistence',
+      name: 'Full', code: 'L4',
+      desc: '<strong>Full extraction</strong> adds historical data, customer reviews, and ratings.',
+      items: '~48,000', itemsNote: '+ reviews + price history',
+      time: '~45 min', timeNote: 'multi-pass with session persistence',
       method: 'Distributed browser farm',
       fields: [
         { name: 'Product name', included: true },
@@ -125,13 +119,10 @@
       ]
     },
     5: {
-      name: 'Maximum',
-      code: 'L5',
-      desc: '<strong>Maximum extraction</strong> captures everything. Seller intelligence, cross-references, related products, and full graph traversal. Requires maximum stealth.',
-      items: '48,291',
-      itemsNote: '+ sellers + related graph + full history',
-      time: '~90 min',
-      timeNote: 'full anti-detection suite active',
+      name: 'Maximum', code: 'L5',
+      desc: '<strong>Maximum extraction</strong> captures everything. Full graph traversal with maximum stealth.',
+      items: '~48,000', itemsNote: '+ sellers + related graph + full history',
+      time: '~90 min', timeNote: 'full anti-detection suite active',
       method: 'Multi-node + DPDK bypass',
       fields: [
         { name: 'Product name', included: true },
@@ -150,35 +141,104 @@
     }
   };
 
+  const LEVEL_NAMES: Record<string, { index: number; name: string }> = {
+    'L1': { index: 1, name: 'Scout' },
+    'L2': { index: 2, name: 'Standard' },
+    'L3': { index: 3, name: 'Deep' },
+    'L4': { index: 4, name: 'Full' },
+    'L5': { index: 5, name: 'Maximum' },
+  };
+
+  // Build level data from adaptive analysis when available
+  function buildAdaptiveLevelData(a: AdaptiveAnalysis): Record<number, LevelInfo> {
+    const result: Record<number, LevelInfo> = {};
+
+    // Collect ALL unique fields across all levels for the full field list
+    const allDetectedFields = new Map<string, DetectedField>();
+    for (const lp of a.levels) {
+      for (const f of lp.fields) {
+        if (!allDetectedFields.has(f.name)) {
+          allDetectedFields.set(f.name, f);
+        }
+      }
+    }
+    const allFieldsList = Array.from(allDetectedFields.values());
+
+    for (const lp of a.levels) {
+      const info = LEVEL_NAMES[lp.level];
+      if (!info) continue;
+
+      const includedNames = new Set(lp.fields.map(f => f.name));
+
+      // Build field list: included fields first, then not-yet-included from higher levels
+      const fields: LevelField[] = [];
+
+      for (const f of allFieldsList) {
+        const isIncluded = includedNames.has(f.name);
+        fields.push({
+          name: f.name.replace(/_/g, ' '),
+          included: isIncluded,
+          level: isIncluded ? undefined : f.min_level,
+          sample: f.sample_value,
+          count: f.count,
+          selector: f.selector,
+        });
+      }
+
+      // Sort: included first, then by name
+      fields.sort((a, b) => {
+        if (a.included && !b.included) return -1;
+        if (!a.included && b.included) return 1;
+        return a.name.localeCompare(b.name);
+      });
+
+      result[info.index] = {
+        name: lp.level_name,
+        code: lp.level,
+        desc: `<strong>${lp.level_name}</strong> \u2014 ${lp.description}`,
+        items: lp.estimated_items.toLocaleString(),
+        itemsNote: `from ${a.stats.estimated_pages} page${a.stats.estimated_pages !== 1 ? 's' : ''}`,
+        time: lp.estimated_time,
+        timeNote: lp.method,
+        method: lp.method,
+        fields,
+      };
+    }
+
+    // Fill in any missing levels with defaults
+    for (let i = 1; i <= 5; i++) {
+      if (!result[i]) {
+        result[i] = defaultLevelData[i];
+      }
+    }
+
+    return result;
+  }
+
+  let levelData = $derived(
+    analysis ? buildAdaptiveLevelData(analysis) : defaultLevelData
+  );
+
   let current = $derived(levelData[currentLevel]);
   let fillPct = $derived(((currentLevel - 1) / 4) * 100);
+  let isAdaptive = $derived(!!analysis);
 
   function selectLevel(level: number) {
     currentLevel = level;
   }
-
-  async function fetchPresets() {
-    if (!domain) return;
-    try {
-      const res = await fetch(`/api/presets/${domain}`);
-      if (res.ok) {
-        // Could override levelData with site-specific data
-      }
-    } catch {
-      // Use defaults
-    }
-  }
-
-  onMount(() => {
-    fetchPresets();
-  });
 </script>
 
 <section class="levels">
   <div class="levels-inner">
     <div class="levels-eyebrow">Extraction Depth</div>
     <h2 class="levels-heading">Choose your level.</h2>
-    <p class="levels-sub">Each level adds more data fields, more processing, and more time. Choose what you need.</p>
+    <p class="levels-sub">
+      {#if isAdaptive}
+        Fields detected from <strong>{analysis?.domain}</strong>. Each level shows what is actually extractable from this site.
+      {:else}
+        Each level adds more data fields, more processing, and more time. Choose what you need.
+      {/if}
+    </p>
 
     <!-- The rail -->
     <div class="level-rail">
@@ -203,13 +263,26 @@
       <div class="level-detail">
         <div class="level-detail-left">
           <div class="level-detail-site">{domain || 'example.com'}</div>
-          <div class="level-detail-level">{current.code} {current.name.toUpperCase()}</div>
+          <div class="level-detail-level">
+            {current.code} {current.name.toUpperCase()}
+            {#if isAdaptive}
+              <span class="adaptive-badge">ADAPTIVE</span>
+            {/if}
+          </div>
 
           <ul class="field-list">
             {#each current.fields as field}
               <li class="field-item" class:included={field.included} class:higher={!field.included}>
                 <span class="field-check">{field.included ? '\u2713' : ''}</span>
-                <span class="field-label">{field.name}</span>
+                <span class="field-label">
+                  {field.name}
+                  {#if field.included && field.sample}
+                    <span class="field-sample" title={field.sample}>{field.sample}</span>
+                  {/if}
+                </span>
+                {#if field.included && field.count && field.count > 1}
+                  <span class="field-count">{field.count}x</span>
+                {/if}
                 {#if !field.included && field.level}
                   <span class="field-level-tag">{field.level}</span>
                 {/if}
@@ -280,8 +353,13 @@
     font-weight: 300;
     color: var(--text-2);
     margin-bottom: 56px;
-    max-width: 45ch;
+    max-width: 50ch;
     line-height: 1.6;
+  }
+
+  .levels-sub :global(strong) {
+    font-weight: 500;
+    color: var(--text);
   }
 
   /* The rail */
@@ -397,6 +475,19 @@
     font-weight: 500;
   }
 
+  /* Adaptive badge */
+  .adaptive-badge {
+    font-size: 9px;
+    font-weight: 600;
+    color: #34C759;
+    background: rgba(52, 199, 89, 0.12);
+    padding: 2px 6px;
+    border-radius: 3px;
+    margin-left: 8px;
+    letter-spacing: 0.05em;
+    vertical-align: middle;
+  }
+
   /* Expanded detail panel */
   .level-detail {
     border-top: 1px solid var(--border);
@@ -483,6 +574,27 @@
 
   .field-label {
     flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .field-sample {
+    font-size: 11px;
+    color: var(--text-3);
+    font-weight: 300;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 200px;
+    display: block;
+  }
+
+  .field-count {
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--text-3);
+    flex-shrink: 0;
   }
 
   .field-level-tag {
