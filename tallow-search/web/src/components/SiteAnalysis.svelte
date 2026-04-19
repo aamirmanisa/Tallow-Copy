@@ -62,6 +62,7 @@
       analysisTime = parseFloat(((performance.now() - start) / 1000).toFixed(1));
       analysis = res;
       if (onAnalysis) onAnalysis(res);
+      window.dispatchEvent(new CustomEvent('tallow:analysis', { detail: res }));
     } catch (e: any) {
       error = e?.message || 'Analysis failed';
       analysisTime = parseFloat(((performance.now() - start) / 1000).toFixed(1));
