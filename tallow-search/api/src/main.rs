@@ -22,6 +22,7 @@ async fn main() {
     let port = cfg.port;
 
     let state = state::AppState::new(cfg).await.expect("Failed to initialize");
+    db::postgres::run_migrations(&state.pg).await.expect("Postgres migrations failed");
 
     let app = Router::new()
         .nest("/api/v1", routes::router())
