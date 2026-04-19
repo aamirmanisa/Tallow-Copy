@@ -1,0 +1,87 @@
+@import "tailwindcss";
+@import url('https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+
+:root {
+  --bg: #FAFAF8;
+  --bg-rgb: 250, 250, 248;
+  --bg-surface: #FFFFFF;
+  --text: #1D1D1F;
+  --text-2: #86868B;
+  --text-3: #D2D2D7;
+  --faint: #F5F5F7;
+  --border: rgba(0, 0, 0, 0.06);
+  --accent: #0066CC;
+  --green: #28A745;
+  --red: #D73A49;
+  --amber: #C47F17;
+
+  --serif: 'DM Serif Display', Georgia, 'Times New Roman', serif;
+  --sans: 'Outfit', -apple-system, system-ui, sans-serif;
+  --mono: 'JetBrains Mono', 'SF Mono', monospace;
+
+  --ease: cubic-bezier(0.25, 0.1, 0.25, 1.0);
+}
+
+[data-theme="dark"] {
+  --bg: #111113;
+  --bg-rgb: 17, 17, 19;
+  --bg-surface: #18181B;
+  --text: rgba(255, 255, 255, 0.88);
+  --text-2: rgba(255, 255, 255, 0.55);
+  --text-3: rgba(255, 255, 255, 0.32);
+  --faint: rgba(255, 255, 255, 0.04);
+  --border: rgba(255, 255, 255, 0.06);
+  --accent: #5E6AD2;
+  --green: #3FB27F;
+  --red: #D44B4B;
+  --amber: #D4993D;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  font-family: var(--sans);
+  background: var(--bg);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  margin: 0;
+  line-height: 1.6;
+}
+
+::selection {
+  background: var(--accent);
+  color: #fff;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  font-family: var(--serif);
+  line-height: 1.2;
+}
+
+code, pre, kbd {
+  font-family: var(--mono);
+}
+
+a {
+  color: var(--accent);
+  text-decoration: none;
+  transition: color 0.15s ease;
+}
+
+a:hover {
+  text-decoration: underline;
+}
+
+button, input, select, textarea {
+  font-family: inherit;
+  font-size: inherit;
+  transition: all 0.15s ease;
+}
+
+/* Utility transitions */
+.transition-theme {
+  transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease;
+}

@@ -1,0 +1,123 @@
+---
+import ThemeToggle from './ThemeToggle.svelte';
+
+interface Props {
+  showSearch?: boolean;
+}
+
+const { showSearch = false } = Astro.props;
+---
+
+<nav class="nav">
+  <a class="nav-brand" href="/">Tallow</a>
+
+  {showSearch && (
+    <input
+      class="nav-field"
+      type="text"
+      placeholder="Search..."
+      id="nav-search"
+    />
+  )}
+
+  <div class="nav-right">
+    <ThemeToggle client:load />
+    <a href="/login" class="nav-btn nav-btn-ghost">Log in</a>
+  </div>
+</nav>
+
+<style>
+  .nav {
+    position: sticky;
+    top: 0;
+    z-index: 50;
+    height: 52px;
+    display: flex;
+    align-items: center;
+    padding: 0 clamp(24px, 5vw, 80px);
+    gap: 24px;
+    background: rgba(var(--bg-rgb), 0.78);
+    backdrop-filter: saturate(180%) blur(20px);
+    -webkit-backdrop-filter: saturate(180%) blur(20px);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .nav-brand {
+    font-family: var(--serif);
+    font-size: 18px;
+    font-weight: 400;
+    color: var(--text);
+    text-decoration: none;
+    flex-shrink: 0;
+  }
+
+  .nav-brand:hover {
+    text-decoration: none;
+    opacity: 0.7;
+  }
+
+  .nav-field {
+    flex: 1;
+    max-width: 420px;
+    height: 34px;
+    padding: 0 14px;
+    font-size: 14px;
+    font-family: var(--sans);
+    font-weight: 400;
+    color: var(--text);
+    background: var(--faint);
+    border: 1px solid transparent;
+    border-radius: 10px;
+    outline: none;
+    transition: all 0.3s var(--ease);
+  }
+
+  .nav-field:focus {
+    background: var(--bg-surface);
+    border-color: var(--text-3);
+  }
+
+  .nav-field::placeholder {
+    color: var(--text-3);
+  }
+
+  .nav-right {
+    display: flex;
+    gap: 6px;
+    margin-left: auto;
+    align-items: center;
+  }
+
+  .nav-btn {
+    height: 30px;
+    padding: 0 14px;
+    font-size: 12px;
+    font-weight: 500;
+    font-family: var(--sans);
+    border-radius: 8px;
+    cursor: pointer;
+    transition: all 0.3s var(--ease);
+    letter-spacing: -0.003em;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  .nav-btn-ghost {
+    color: var(--text-2);
+    background: none;
+    border: 1px solid var(--border);
+  }
+
+  .nav-btn-ghost:hover {
+    color: var(--text);
+    border-color: var(--text-3);
+    text-decoration: none;
+  }
+
+  @media (max-width: 640px) {
+    .nav-brand {
+      display: none;
+    }
+  }
+</style>
