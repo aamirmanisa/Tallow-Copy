@@ -66,7 +66,7 @@
       bind:value={query}
       class="search-input"
       type="text"
-      placeholder="Search, or enter a URL"
+      placeholder="Search, or enter a URL to analyze"
       onfocus={() => focused = true}
       onblur={() => setTimeout(() => focused = false, 150)}
       onkeydown={handleKeydown}
@@ -74,7 +74,7 @@
       spellcheck="false"
     />
     <a href="/settings" class="gear-btn" aria-label="Settings" title="Settings">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
         <circle cx="12" cy="12" r="3" />
         <path d="M19.4 15a1.65 1.65 0 00.33 1.82l.06.06a2 2 0 010 2.83 2 2 0 01-2.83 0l-.06-.06a1.65 1.65 0 00-1.82-.33 1.65 1.65 0 00-1 1.51V21a2 2 0 01-2 2 2 2 0 01-2-2v-.09A1.65 1.65 0 009 19.4a1.65 1.65 0 00-1.82.33l-.06.06a2 2 0 01-2.83 0 2 2 0 010-2.83l.06-.06A1.65 1.65 0 004.68 15a1.65 1.65 0 00-1.51-1H3a2 2 0 01-2-2 2 2 0 012-2h.09A1.65 1.65 0 004.6 9a1.65 1.65 0 00-.33-1.82l-.06-.06a2 2 0 010-2.83 2 2 0 012.83 0l.06.06A1.65 1.65 0 009 4.68a1.65 1.65 0 001-1.51V3a2 2 0 012-2 2 2 0 012 2v.09a1.65 1.65 0 001 1.51 1.65 1.65 0 001.82-.33l.06-.06a2 2 0 012.83 0 2 2 0 010 2.83l-.06.06A1.65 1.65 0 0019.32 9a1.65 1.65 0 001.51 1H21a2 2 0 012 2 2 2 0 01-2 2h-.09a1.65 1.65 0 00-1.51 1z" />
       </svg>
@@ -106,7 +106,7 @@
 
 <style>
   .search-wrap {
-    width: 560px;
+    width: 620px;
     max-width: calc(100vw - 48px);
     position: relative;
   }
@@ -116,41 +116,32 @@
     display: flex;
     align-items: center;
     width: 100%;
-    height: 54px;
-    background: var(--bg-surface);
-    border: 1.5px solid var(--text-3);
-    border-radius: 16px;
-    transition: border-color 0.5s var(--ease), box-shadow 0.5s var(--ease);
+    background: transparent;
+    border: 0.5px solid var(--border);
+    border-radius: 20px;
+    transition: border-color 0.4s ease;
     overflow: hidden;
   }
 
   .input-container.focused {
-    border-color: var(--text);
-    box-shadow: 0 0 0 4px rgba(0, 0, 0, 0.03);
-  }
-
-  :global([data-theme="dark"]) .input-container.focused {
     border-color: var(--text-3);
-    box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.04);
   }
 
   .input-container.url-mode {
     border-color: var(--amber);
-    box-shadow: 0 0 0 4px rgba(196, 127, 23, 0.08);
   }
 
   .search-input {
     flex: 1;
-    height: 100%;
-    padding: 0 20px;
-    font-size: 17px;
+    padding: 18px 56px 18px 24px;
     font-family: var(--sans);
-    font-weight: 400;
+    font-size: 16px;
+    font-weight: 300;
     color: var(--text);
     background: transparent;
     border: none;
     outline: none;
-    letter-spacing: -0.01em;
+    letter-spacing: 0.01em;
   }
 
   .search-input::placeholder {
@@ -159,21 +150,22 @@
   }
 
   .gear-btn {
+    position: absolute;
+    right: 20px;
+    top: 50%;
+    transform: translateY(-50%);
     display: flex;
     align-items: center;
     justify-content: center;
-    width: 40px;
-    height: 40px;
-    margin-right: 6px;
-    border-radius: 10px;
-    color: var(--text-3);
-    transition: color 0.2s ease, background 0.2s ease;
+    color: var(--text);
+    opacity: 0.25;
+    transition: opacity 0.3s ease;
+    text-decoration: none;
     flex-shrink: 0;
   }
 
   .gear-btn:hover {
-    color: var(--text-2);
-    background: var(--faint);
+    opacity: 0.5;
     text-decoration: none;
   }
 
@@ -207,19 +199,23 @@
     top: calc(100% + 8px);
     left: 0;
     right: 0;
-    background: var(--bg-surface);
-    border: 1px solid var(--border);
+    background: var(--bg);
+    border: 0.5px solid var(--border);
     border-radius: 12px;
     padding: 8px 0;
-    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.08);
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.06);
     z-index: 10;
+  }
+
+  :global([data-theme="dark"]) .recents {
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.3);
   }
 
   .recents-label {
     font-size: 11px;
     font-weight: 500;
     text-transform: uppercase;
-    letter-spacing: 0.06em;
+    letter-spacing: 0.15em;
     color: var(--text-3);
     padding: 4px 16px 8px;
   }
@@ -231,7 +227,7 @@
     width: 100%;
     padding: 8px 16px;
     font-size: 14px;
-    font-weight: 400;
+    font-weight: 300;
     color: var(--text-2);
     background: none;
     border: none;

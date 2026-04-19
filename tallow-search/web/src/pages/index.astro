@@ -14,7 +14,7 @@ import Toast from '../components/Toast.svelte';
   <meta name="description" content="Tallow — privacy-first search engine" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Outfit:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=Outfit:wght@200;300;400;500;600&family=JetBrains+Mono:wght@300;400;500&display=swap" rel="stylesheet" />
   <title>Tallow</title>
 
   <script is:inline>
@@ -33,108 +33,200 @@ import Toast from '../components/Toast.svelte';
     <ThemeToggle client:load />
   </div>
 
-  <section class="scene-landing">
-    <h1 class="brand">Tallow</h1>
+  <section class="hero">
+    <p class="hero-overline fade-in">Adaptive Search Engine</p>
+    <h1 class="hero-title fade-in fade-in-delay-1">Tall<em>ow</em></h1>
+    <p class="hero-subtitle fade-in fade-in-delay-2">
+      Privacy-first systems language with post-quantum encryption
+      and compile-time legal compliance. Nothing is stored. Nothing is tracked.
+    </p>
 
-    <div class="input-wrap">
+    <div class="hero-search fade-in fade-in-delay-3">
       <SearchBox client:load />
-      <p class="input-hint">
-        Press <kbd>/</kbd> to search &nbsp;&middot;&nbsp; <kbd>Cmd</kbd> <kbd>K</kbd> for commands
-      </p>
+      <div class="search-hints">
+        <span class="search-hint" data-hint="avocado">avocado</span>
+        <span class="search-hint" data-hint="grass-fed beef">grass-fed beef</span>
+        <span class="search-hint" data-hint="almond milk">almond milk</span>
+        <span class="search-hint" data-hint="sourdough bread">sourdough bread</span>
+      </div>
     </div>
 
-    <div class="accent-line"></div>
-    <div class="landing-foot">encrypted &middot; adaptive &middot; undetectable</div>
+    <span class="hero-scroll-indicator fade-in fade-in-delay-4">Scroll</span>
   </section>
+
   <Toast client:load />
   <CommandPalette client:load />
+
+  <script is:inline>
+    document.addEventListener('DOMContentLoaded', function() {
+      // Fade-in observer
+      var observer = new IntersectionObserver(function(entries) {
+        entries.forEach(function(entry) {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('visible');
+          }
+        });
+      }, { threshold: 0.1, rootMargin: '0px 0px -40px 0px' });
+
+      document.querySelectorAll('.fade-in').forEach(function(el) {
+        observer.observe(el);
+      });
+
+      // Search hint click -> fill input and navigate
+      document.querySelectorAll('.search-hint').forEach(function(hint) {
+        hint.addEventListener('click', function() {
+          var val = hint.getAttribute('data-hint');
+          var input = document.querySelector('.search-input');
+          if (input) {
+            input.value = val;
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          window.location.href = '/search?q=' + encodeURIComponent(val);
+        });
+      });
+    });
+  </script>
 </body>
 </html>
 
 <style>
   .landing-toggle {
     position: fixed;
-    top: 14px;
-    right: clamp(16px, 4vw, 80px);
+    top: 20px;
+    right: clamp(24px, 4vw, 48px);
     z-index: 100;
   }
 
-  .scene-landing {
-    min-height: 100dvh;
+  /* ── FADE-IN ANIMATIONS ── */
+  .fade-in {
+    opacity: 0;
+    transform: translateY(24px);
+    transition: opacity 0.9s cubic-bezier(0.16, 1, 0.3, 1),
+                transform 0.9s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .fade-in.visible {
+    opacity: 1;
+    transform: translateY(0);
+  }
+  .fade-in-delay-1 { transition-delay: 0.1s; }
+  .fade-in-delay-2 { transition-delay: 0.2s; }
+  .fade-in-delay-3 { transition-delay: 0.3s; }
+  .fade-in-delay-4 { transition-delay: 0.5s; }
+
+  /* ── HERO ── */
+  .hero {
+    min-height: 100vh;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    padding: 24px;
+    padding: 120px 48px 80px;
+    text-align: center;
     position: relative;
-    overflow: hidden;
     background: var(--bg);
   }
 
-  .brand {
+  .hero-overline {
+    font-family: var(--sans);
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.25em;
+    text-transform: uppercase;
+    color: var(--text-3);
+    margin-bottom: 24px;
+  }
+
+  .hero-title {
     font-family: var(--serif);
-    font-size: clamp(2.5rem, 5vw, 3.5rem);
-    font-weight: 400;
-    letter-spacing: -0.02em;
+    font-size: clamp(72px, 10vw, 180px);
+    line-height: 0.88;
+    letter-spacing: -0.03em;
     color: var(--text);
-    margin-bottom: 48px;
-    opacity: 0;
-    animation: breatheIn 1.2s var(--ease) 0.2s forwards;
-    line-height: 1.2;
+    margin-bottom: 32px;
+    font-weight: 400;
+  }
+  .hero-title em {
+    font-style: italic;
+    color: var(--text-2);
   }
 
-  @keyframes breatheIn {
-    from { opacity: 0; transform: translateY(8px); }
-    to   { opacity: 1; transform: translateY(0); }
+  .hero-subtitle {
+    font-family: var(--sans);
+    font-size: 18px;
+    font-weight: 300;
+    color: var(--text-2);
+    max-width: 480px;
+    line-height: 1.6;
+    margin-bottom: 56px;
   }
 
-  .input-wrap {
+  .hero-search {
+    width: 100%;
+    max-width: 620px;
     display: flex;
     flex-direction: column;
     align-items: center;
-    opacity: 0;
-    animation: breatheIn 1s var(--ease) 0.6s forwards;
   }
 
-  .input-hint {
-    text-align: center;
+  /* ── SEARCH HINTS ── */
+  .search-hints {
+    display: flex;
+    gap: 12px;
     margin-top: 16px;
-    font-size: 13px;
+    justify-content: center;
+    flex-wrap: wrap;
+  }
+  .search-hint {
+    font-family: var(--mono);
+    font-size: 11px;
     font-weight: 300;
     color: var(--text-3);
-    letter-spacing: 0.01em;
-    opacity: 0;
-    animation: breatheIn 0.8s var(--ease) 1s forwards;
+    padding: 6px 14px;
+    border: 0.5px solid var(--border-subtle);
+    border-radius: 100px;
+    cursor: pointer;
+    transition: all 0.3s;
+    user-select: none;
   }
-
-  .input-hint :global(kbd) {
-    font-family: var(--mono);
-    font-size: 11px;
+  .search-hint:hover {
     color: var(--text-2);
-    background: var(--faint);
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    padding: 1px 5px;
+    border-color: var(--border);
   }
 
-  .accent-line {
+  /* ── SCROLL INDICATOR ── */
+  .hero-scroll-indicator {
     position: absolute;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    height: 1px;
-    background: linear-gradient(90deg, transparent 0%, var(--border) 20%, var(--border) 80%, transparent 100%);
-  }
-
-  .landing-foot {
-    position: absolute;
-    bottom: 24px;
+    bottom: 40px;
+    font-family: var(--sans);
     font-size: 11px;
     font-weight: 400;
-    color: var(--text-3);
-    font-family: var(--mono);
-    letter-spacing: 0.03em;
-    opacity: 0;
-    animation: breatheIn 0.6s var(--ease) 1.4s forwards;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    color: var(--border);
+    animation: pulse-down 2s ease-in-out infinite;
+  }
+  @keyframes pulse-down {
+    0%, 100% { opacity: 0.3; transform: translateY(0); }
+    50% { opacity: 0.6; transform: translateY(4px); }
+  }
+
+  /* ── RESPONSIVE ── */
+  @media (max-width: 768px) {
+    .hero {
+      padding: 100px 24px 60px;
+      min-height: 90vh;
+    }
+    .hero-subtitle {
+      font-size: 16px;
+    }
+    .search-hints {
+      gap: 8px;
+    }
+  }
+
+  @media (max-width: 480px) {
+    .hero-title {
+      font-size: 56px;
+    }
   }
 </style>
