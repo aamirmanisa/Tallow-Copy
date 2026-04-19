@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { search } from '../lib/api';
+  import { search, nearbyStores } from '../lib/api';
 
   interface Props {
     query: string;
@@ -16,6 +16,8 @@
   let error = $state<string | null>(null);
   let elapsed = $state(0);
   let storeCount = $state(0);
+  let snapStoreCount = $state(0);
+  let userZip = $state('');
   let offset = $state(0);
   const LIMIT = 20;
 
@@ -164,6 +166,14 @@
 
   onMount(() => {
     doSearch();
+    // Load nearby SNAP store count from saved ZIP
+    const savedZip = typeof window !== 'undefined' ? localStorage.getItem('tallow_zip') : null;
+    if (savedZip) {
+      userZip = savedZip;
+      nearbyStores(savedZip, 10).then(res => {
+        snapStoreCount = res.total;
+      }).catch(() => {});
+    }
     window.addEventListener('scroll', handleScroll, { passive: true });
     return () => window.removeEventListener('scroll', handleScroll);
   });
@@ -187,6 +197,9 @@
         <span class="results-meta-item">across <strong>{storeCount}</strong> stores</span>
       {/if}
       <span class="results-meta-item"><strong>{elapsed}ms</strong></span>
+      {#if snapStoreCount > 0 && userZip}
+        <span class="results-meta-item"><strong>{snapStoreCount}</strong> stores near {userZip}</span>
+      {/if}
       <span class="results-meta-item"><strong>ML-KEM-768</strong> encrypted</span>
     </div>
 

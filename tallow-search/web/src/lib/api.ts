@@ -268,6 +268,50 @@ export function getRecentChanges(limit: number = 50): Promise<ChangeEvent[]> {
   return request(`/changes/recent?${params}`);
 }
 
+// USDA SNAP nearby stores
+export interface NearbyStore {
+  name: string;
+  address: string;
+  city: string;
+  state: string;
+  zip: string;
+  lat: number;
+  lng: number;
+  store_type: string;
+  distance_miles: number | null;
+  snap_authorized: boolean;
+}
+
+export interface NearbyStoresResponse {
+  zip: string;
+  radius_miles: number;
+  stores: NearbyStore[];
+  total: number;
+}
+
+export function nearbyStores(zip: string, radius: number = 10): Promise<NearbyStoresResponse> {
+  const params = new URLSearchParams({ zip, radius: String(radius) });
+  return request(`/api/v1/stores/near?${params}`);
+}
+
+// Open Food Facts product by UPC
+export interface UpcProduct {
+  barcode: string;
+  name: string | null;
+  brand: string | null;
+  categories: string | null;
+  image_url: string | null;
+  ingredients: string | null;
+  nutrition: Record<string, any> | null;
+  quantity: string | null;
+  nutriscore: string | null;
+  nova_group: number | null;
+}
+
+export function productByUpc(barcode: string): Promise<UpcProduct> {
+  return request(`/api/v1/product/upc/${barcode}`);
+}
+
 // SSE progress stream
 export function progressStream(jobId: string): EventSource {
   const token = getToken();
