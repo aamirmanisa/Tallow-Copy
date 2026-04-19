@@ -30,6 +30,34 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/jobs/{id}/export", post(create_export))
         .route("/exports/{id}/download", get(download_export))
+        .route("/exports/recent", get(recent_exports))
+}
+
+async fn recent_exports(
+    State(state): State<AppState>,
+    Extension(user): Extension<AuthUser>,
+) -> Result<Json<Vec<ExportResponse>>, StatusCode> {
+    let rows = query(
+        "SELECT id, format, file_size, file_path, created_at
+         FROM exports WHERE user_id = $1
+         ORDER BY created_at DESC LIMIT 20"
+    )
+        .bind(user.id)
+        .fetch_all(&state.pg)
+        .await
+        .map_err(|e| { tracing::error!("recent exports: {e}"); StatusCode::INTERNAL_SERVER_ERROR })?;
+
+    let exports: Vec<ExportResponse> = rows.iter().filter_map(|r| {
+        Some(ExportResponse {
+            id: r.try_get("id").ok()?,
+            format: r.try_get("format").ok()?,
+            file_size: r.try_get("file_size").unwrap_or(0),
+            file_path: r.try_get("file_path").ok()?,
+            created_at: r.try_get("created_at").ok()?,
+        })
+    }).collect();
+
+    Ok(Json(exports))
 }
 
 async fn create_export(

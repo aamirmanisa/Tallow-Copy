@@ -13,7 +13,9 @@ mod presets;
 mod execute;
 mod results;
 mod sse;
-mod stubs;
+mod webhooks;
+mod alerts;
+mod push;
 
 pub fn router(state: AppState) -> Router<AppState> {
     // Authenticated routes
@@ -24,6 +26,9 @@ pub fn router(state: AppState) -> Router<AppState> {
         .merge(results::routes())
         .merge(export::routes())
         .merge(proxies::routes())
+        .merge(webhooks::routes())
+        .merge(alerts::routes())
+        .merge(push::routes())
         .route_layer(middleware::from_fn_with_state(
             state,
             crate::auth::auth_middleware,
@@ -36,6 +41,5 @@ pub fn router(state: AppState) -> Router<AppState> {
         .merge(search::routes())
         .merge(presets::routes())
         .merge(sse::routes())
-        .merge(stubs::routes())
         .merge(authed)
 }

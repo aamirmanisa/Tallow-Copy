@@ -41,9 +41,14 @@ pub async fn run_migrations(pool: &PgPool) -> anyhow::Result<()> {
             proxy_used TEXT,
             latency_ms INTEGER,
             encrypted_data BYTEA,
+            level TEXT,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
         )"
     ).execute(pool).await?;
+
+    // Add level column if table already exists without it
+    let _ = query("ALTER TABLE scrape_results ADD COLUMN IF NOT EXISTS level TEXT")
+        .execute(pool).await;
 
     query(
         "CREATE TABLE IF NOT EXISTS exports (
@@ -78,6 +83,17 @@ pub async fn run_migrations(pool: &PgPool) -> anyhow::Result<()> {
             is_active BOOLEAN NOT NULL DEFAULT true,
             last_run TIMESTAMPTZ,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )"
+    ).execute(pool).await?;
+
+    query(
+        "CREATE TABLE IF NOT EXISTS user_settings (
+            user_id UUID PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+            webhook_url TEXT,
+            webhook_events TEXT[] NOT NULL DEFAULT '{}',
+            alert_configs JSONB NOT NULL DEFAULT '[]',
+            push_subscription JSONB,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
         )"
     ).execute(pool).await?;
 
