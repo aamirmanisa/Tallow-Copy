@@ -1,14 +1,19 @@
 ---
 import Layout from '../layouts/Layout.astro';
+import SitePreview from '../components/SitePreview.svelte';
 import SiteAnalysis from '../components/SiteAnalysis.svelte';
 import LevelSelector from '../components/LevelSelector.svelte';
 
 const url = Astro.url.searchParams.get('url') || '';
+let hostname = '';
+try { hostname = url ? new URL(url).hostname : ''; } catch {}
 ---
 
-<Layout title={url ? `${new URL(url).hostname} — Tallow` : 'Analyze — Tallow'} showNavSearch={true}>
+<Layout title={hostname ? `${hostname} — Tallow` : 'Analyze — Tallow'} showNavSearch={true}>
+  <div id="analysis-mount" data-url={url} data-domain={hostname}></div>
+  {url && <SitePreview client:load url={url} />}
   <SiteAnalysis client:load url={url} />
-  <LevelSelector client:load domain={url ? new URL(url).hostname : ''} />
+  <LevelSelector client:load domain={hostname} />
 </Layout>
 
 <script>
