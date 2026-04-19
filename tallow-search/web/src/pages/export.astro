@@ -1,0 +1,18 @@
+---
+import Layout from '../layouts/Layout.astro';
+import ExportPanel from '../components/ExportPanel.svelte';
+---
+
+<Layout title="Export — Tallow" showNavSearch={true}>
+  <main class="page-wrap">
+    <ExportPanel client:load />
+  </main>
+</Layout>
+
+<style>
+  .page-wrap {
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 48px clamp(24px, 5vw, 40px);
+  }
+</style>

@@ -1,0 +1,50 @@
+---
+import Layout from '../layouts/Layout.astro';
+import ProxyManager from '../components/ProxyManager.svelte';
+import WebhookConfig from '../components/WebhookConfig.svelte';
+import AlertConfig from '../components/AlertConfig.svelte';
+---
+
+<Layout title="Settings — Tallow" showNavSearch={true}>
+  <main class="page-wrap">
+    <h1 class="page-title">Settings</h1>
+
+    <section class="section">
+      <ProxyManager client:load />
+    </section>
+
+    <section class="section">
+      <WebhookConfig client:load />
+    </section>
+
+    <section class="section">
+      <AlertConfig client:load />
+    </section>
+  </main>
+</Layout>
+
+<style>
+  .page-wrap {
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 48px clamp(24px, 5vw, 40px);
+  }
+
+  .page-title {
+    font-family: var(--serif);
+    font-size: 32px;
+    font-weight: 400;
+    letter-spacing: -0.02em;
+    margin-bottom: 40px;
+    color: var(--text);
+  }
+
+  .section {
+    padding: 32px 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .section:last-child {
+    border-bottom: none;
+  }
+</style>

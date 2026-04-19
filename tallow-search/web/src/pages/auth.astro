@@ -1,0 +1,224 @@
+---
+import Layout from '../layouts/Layout.astro';
+---
+
+<Layout title="Get Started — Tallow">
+  <main class="auth-page">
+    <div class="auth-card">
+      <h1 class="auth-heading">Get Started</h1>
+      <p class="auth-sub">Create an account or log in to continue.</p>
+
+      <form id="auth-form" class="auth-form">
+        <label class="label" for="username">Username</label>
+        <input
+          class="input"
+          id="username"
+          name="username"
+          type="text"
+          placeholder="Enter a username"
+          required
+          autocomplete="username"
+        />
+
+        <label class="label" for="password">Password</label>
+        <input
+          class="input"
+          id="password"
+          name="password"
+          type="password"
+          placeholder="Enter a password"
+          required
+          autocomplete="current-password"
+        />
+
+        <div class="btn-row">
+          <button type="submit" class="btn-primary" data-action="register">Create Account</button>
+          <button type="button" class="btn-ghost" id="login-btn">Login</button>
+        </div>
+      </form>
+    </div>
+  </main>
+</Layout>
+
+<script>
+  const API = (import.meta as any).env?.PUBLIC_API_URL || 'http://localhost:3001';
+
+  async function submit(action: 'register' | 'login') {
+    const form = document.getElementById('auth-form') as HTMLFormElement;
+    const username = (form.querySelector('#username') as HTMLInputElement).value.trim();
+    const password = (form.querySelector('#password') as HTMLInputElement).value;
+
+    if (!username || !password) return;
+
+    try {
+      const res = await fetch(`${API}/api/auth/${action}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username, password }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({ error: 'Request failed' }));
+        throw new Error(data.error || 'Request failed');
+      }
+      const data = await res.json();
+      if (data.token) {
+        localStorage.setItem('tallow_token', data.token);
+      }
+      window.location.href = '/';
+    } catch (e: any) {
+      // Show inline error
+      let errEl = document.getElementById('auth-error');
+      if (!errEl) {
+        errEl = document.createElement('p');
+        errEl.id = 'auth-error';
+        errEl.className = 'auth-error';
+        form.prepend(errEl);
+      }
+      errEl.textContent = e.message || 'Something went wrong';
+    }
+  }
+
+  document.getElementById('auth-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    submit('register');
+  });
+
+  document.getElementById('login-btn')?.addEventListener('click', () => {
+    submit('login');
+  });
+</script>
+
+<style>
+  .auth-page {
+    min-height: 100dvh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+  }
+
+  .auth-card {
+    width: 400px;
+    max-width: 100%;
+  }
+
+  .auth-heading {
+    font-family: var(--serif);
+    font-size: clamp(2rem, 4vw, 2.5rem);
+    font-weight: 400;
+    letter-spacing: -0.02em;
+    color: var(--text);
+    margin-bottom: 8px;
+  }
+
+  .auth-sub {
+    font-size: 14px;
+    font-weight: 300;
+    color: var(--text-2);
+    margin-bottom: 32px;
+    line-height: 1.5;
+  }
+
+  .auth-form {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .label {
+    font-size: 12px;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-2);
+    margin-bottom: 8px;
+    margin-top: 16px;
+  }
+
+  .label:first-of-type {
+    margin-top: 0;
+  }
+
+  .input {
+    width: 100%;
+    height: 54px;
+    padding: 0 20px;
+    font-size: 17px;
+    font-family: var(--sans);
+    font-weight: 400;
+    color: var(--text);
+    background: var(--bg-surface);
+    border: 1.5px solid var(--text-3);
+    border-radius: 16px;
+    outline: none;
+    transition: border-color 0.5s var(--ease), box-shadow 0.5s var(--ease);
+    letter-spacing: -0.01em;
+  }
+
+  .input::placeholder {
+    color: var(--text-3);
+    font-weight: 300;
+  }
+
+  .input:focus {
+    border-color: var(--text);
+    box-shadow: 0 0 0 4px rgba(0, 0, 0, 0.03);
+  }
+
+  :global([data-theme="dark"]) .input:focus {
+    box-shadow: 0 0 0 4px rgba(255, 255, 255, 0.04);
+  }
+
+  .btn-row {
+    display: flex;
+    gap: 8px;
+    margin-top: 24px;
+  }
+
+  .btn-primary {
+    flex: 1;
+    height: 48px;
+    font-size: 14px;
+    font-weight: 500;
+    font-family: var(--sans);
+    color: #fff;
+    background: var(--text);
+    border: none;
+    border-radius: 14px;
+    cursor: pointer;
+    transition: all 0.3s var(--ease);
+    letter-spacing: -0.01em;
+  }
+
+  .btn-primary:hover {
+    opacity: 0.85;
+    transform: scale(1.01);
+  }
+
+  .btn-ghost {
+    flex: 1;
+    height: 48px;
+    font-size: 14px;
+    font-weight: 500;
+    font-family: var(--sans);
+    color: var(--text-2);
+    background: none;
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    cursor: pointer;
+    transition: all 0.3s var(--ease);
+  }
+
+  .btn-ghost:hover {
+    color: var(--text);
+    border-color: var(--text-3);
+  }
+
+  .auth-error {
+    font-size: 13px;
+    color: var(--red);
+    margin-bottom: 12px;
+    padding: 8px 12px;
+    background: rgba(215, 58, 73, 0.06);
+    border-radius: 8px;
+  }
+</style>
