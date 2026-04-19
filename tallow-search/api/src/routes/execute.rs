@@ -7,7 +7,7 @@ use uuid::Uuid;
 use std::collections::HashMap;
 
 use crate::auth::AuthUser;
-use crate::engine::{analyze_response, extract_data, hash_data};
+use crate::engine::{analyze_response, extract_data, hash_data, encrypt_data};
 use crate::models::JobProgress;
 use crate::proxy::build_proxied_client;
 use crate::state::AppState;
@@ -26,6 +26,32 @@ const CHROME_USER_AGENTS: &[&str] = &[
 
 fn pick_ua(index: usize) -> &'static str {
     CHROME_USER_AGENTS[index % CHROME_USER_AGENTS.len()]
+}
+
+// ---------------------------------------------------------------------------
+// Shopify API detection + URL expansion
+// ---------------------------------------------------------------------------
+fn is_shopify_api_url(url: &str) -> bool {
+    url.contains("/products.json") || url.contains("/collections.json") || url.contains("/pages.json")
+}
+
+fn extract_shopify_domain(url: &str) -> Option<String> {
+    let without_scheme = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .unwrap_or(url);
+    let domain = without_scheme.split('/').next().unwrap_or("");
+    if domain.is_empty() { None } else { Some(domain.to_string()) }
+}
+
+fn expand_shopify_urls(base_domain: &str) -> Vec<String> {
+    let mut urls = vec![];
+    for page in 1..=10 {
+        urls.push(format!("https://{}/products.json?limit=250&page={}", base_domain, page));
+    }
+    urls.push(format!("https://{}/collections.json", base_domain));
+    urls.push(format!("https://{}/pages.json", base_domain));
+    urls
 }
 
 /// Build a request with stealth headers appropriate for the given level.
@@ -144,7 +170,7 @@ async fn stop_job(
 }
 
 async fn run_job(state: AppState, job_id: Uuid, user_id: Uuid, config: serde_json::Value) -> anyhow::Result<()> {
-    let urls: Vec<String> = config.get("urls")
+    let mut urls: Vec<String> = config.get("urls")
         .and_then(|v| v.as_array())
         .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
         .unwrap_or_default();
@@ -163,7 +189,43 @@ async fn run_job(state: AppState, job_id: Uuid, user_id: Uuid, config: serde_jso
         .unwrap_or("unnamed")
         .to_string();
 
-    let total = urls.len() as i64;
+    // -----------------------------------------------------------------------
+    // Upgrade 1: Smart Shopify API detection — expand URLs if Shopify detected
+    // -----------------------------------------------------------------------
+    let mut shopify_domains: Vec<String> = Vec::new();
+    for url in &urls {
+        if is_shopify_api_url(url) {
+            if let Some(domain) = extract_shopify_domain(url) {
+                if !shopify_domains.contains(&domain) {
+                    shopify_domains.push(domain);
+                }
+            }
+        }
+    }
+    // If any URL is a Shopify API URL, expand to full paginated product/collection/page URLs
+    if !shopify_domains.is_empty() {
+        let mut expanded: Vec<String> = Vec::new();
+        for domain in &shopify_domains {
+            expanded.extend(expand_shopify_urls(domain));
+        }
+        // Keep non-Shopify URLs and add expanded Shopify URLs
+        let non_shopify: Vec<String> = urls.iter()
+            .filter(|u| !is_shopify_api_url(u))
+            .cloned()
+            .collect();
+        urls = non_shopify;
+        urls.extend(expanded);
+    }
+
+    let mut total = urls.len() as i64;
+
+    // Update total_urls in DB to reflect expanded URLs
+    query("UPDATE jobs SET total_urls = $1 WHERE id = $2")
+        .bind(total as i32)
+        .bind(job_id)
+        .execute(&state.pg)
+        .await?;
+
     let client = build_proxied_client(&state.config);
     let mut completed: i64 = 0;
     let mut failed: i64 = 0;
@@ -171,7 +233,13 @@ async fn run_job(state: AppState, job_id: Uuid, user_id: Uuid, config: serde_jso
     let mut cur_extraction_fields: u64 = 0;
     let start_time = std::time::Instant::now();
 
-    for (req_index, url) in urls.iter().enumerate() {
+    let mut req_index: usize = 0;
+    let mut url_idx: usize = 0;
+
+    while url_idx < urls.len() {
+        let url = urls[url_idx].clone();
+        url_idx += 1;
+
         // Check if job was stopped
         let status_row = query("SELECT status FROM jobs WHERE id = $1")
             .bind(job_id)
@@ -186,12 +254,13 @@ async fn run_job(state: AppState, job_id: Uuid, user_id: Uuid, config: serde_jso
             }
         }
 
-        // Fix 1: Use stealth request builder with UA rotation + realistic headers
+        // Use stealth request builder with UA rotation + realistic headers
         let fetch_start = std::time::Instant::now();
-        let result = build_stealth_request(&client, url, &level, req_index)
+        let result = build_stealth_request(&client, &url, &level, req_index)
             .send()
             .await;
         let latency_ms = fetch_start.elapsed().as_millis() as i64;
+        req_index += 1;
 
         match result {
             Ok(resp) => {
@@ -200,28 +269,280 @@ async fn run_job(state: AppState, job_id: Uuid, user_id: Uuid, config: serde_jso
                     .map(|(k, v)| (k.as_str().to_string(), v.to_str().unwrap_or("").to_string()))
                     .collect();
 
+                let content_type = headers.get("content-type")
+                    .map(|s| s.as_str())
+                    .unwrap_or("");
+
                 let body_text = resp.text().await.unwrap_or_default();
+
+                // -----------------------------------------------------------
+                // Upgrade 1: JSON response handling (Shopify API)
+                // -----------------------------------------------------------
+                if content_type.contains("application/json") {
+                    if let Ok(json) = serde_json::from_str::<serde_json::Value>(&body_text) {
+                        // Shopify products.json response
+                        if let Some(products) = json.get("products").and_then(|p| p.as_array()) {
+                            // Stop paginating when empty
+                            if products.is_empty() {
+                                // Remove remaining pagination URLs for this domain
+                                if let Some(domain) = extract_shopify_domain(&url) {
+                                    let prefix = format!("https://{}/products.json", domain);
+                                    let idx = url_idx;
+                                    urls = urls.into_iter().enumerate()
+                                        .filter(|(i, u)| *i < idx || !u.starts_with(&prefix))
+                                        .map(|(_, u)| u)
+                                        .collect();
+                                    // Recalculate total
+                                    total = urls.len() as i64;
+                                }
+                                // Update progress
+                                query("UPDATE jobs SET total_urls = $1, completed_urls = $2, failed_urls = $3 WHERE id = $4")
+                                    .bind(total as i32)
+                                    .bind(completed as i32)
+                                    .bind(failed as i32)
+                                    .bind(job_id)
+                                    .execute(&state.pg)
+                                    .await?;
+
+                                // Stealth delay
+                                if rate_delay_ms > 0 {
+                                    let delay = if level.starts_with("L3") || level.starts_with("L4") || level.starts_with("L5") {
+                                        stealth_delay_ms(rate_delay_ms)
+                                    } else {
+                                        rate_delay_ms
+                                    };
+                                    tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                                }
+                                continue;
+                            }
+
+                            for product in products {
+                                let product_title = product.get("title")
+                                    .and_then(|t| t.as_str())
+                                    .unwrap_or("Untitled");
+                                let product_handle = product.get("handle")
+                                    .and_then(|h| h.as_str())
+                                    .unwrap_or("");
+                                let product_url = if let Some(domain) = extract_shopify_domain(&url) {
+                                    format!("https://{}/products/{}", domain, product_handle)
+                                } else {
+                                    url.clone()
+                                };
+
+                                let extracted = serde_json::json!({
+                                    "title": product_title,
+                                    "handle": product_handle,
+                                    "price": product.get("variants")
+                                        .and_then(|v| v.as_array())
+                                        .and_then(|v| v.first())
+                                        .and_then(|v| v.get("price"))
+                                        .and_then(|p| p.as_str()),
+                                    "vendor": product.get("vendor"),
+                                    "product_type": product.get("product_type"),
+                                    "tags": product.get("tags"),
+                                    "images": product.get("images")
+                                        .and_then(|i| i.as_array())
+                                        .map(|imgs| imgs.iter()
+                                            .filter_map(|i| i.get("src").and_then(|s| s.as_str()))
+                                            .collect::<Vec<_>>()),
+                                    "variants": product.get("variants"),
+                                    "body_html": product.get("body_html"),
+                                    "created_at": product.get("created_at"),
+                                    "updated_at": product.get("updated_at"),
+                                    "field_count": 11,
+                                    "source": "shopify_api",
+                                    "source_url": url,
+                                });
+
+                                let body_hash = hash_data(product.to_string().as_bytes());
+
+                                // Upgrade 2: 5-layer encryption
+                                let encrypted = encrypt_data(
+                                    serde_json::to_string(&extracted).unwrap_or_default().as_bytes()
+                                );
+
+                                let vendor_str: Option<String> = product.get("vendor")
+                                    .and_then(|v| v.as_str())
+                                    .map(|s| s.to_string());
+
+                                query(
+                                    "INSERT INTO scrape_results (job_id, url, status_code, body_hash, vendor, latency_ms, proxy_used, extracted, level, encrypted_data) \
+                                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)"
+                                )
+                                    .bind(job_id)
+                                    .bind(&product_url)
+                                    .bind(status_code)
+                                    .bind(&body_hash)
+                                    .bind(&vendor_str)
+                                    .bind(latency_ms)
+                                    .bind(&state.config.proxy_url)
+                                    .bind(&extracted)
+                                    .bind(&level)
+                                    .bind(&encrypted)
+                                    .execute(&state.pg)
+                                    .await.ok();
+
+                                // Evaluate price alerts for each product
+                                evaluate_price_alerts(&state, user_id, job_id, &product_url, &extracted).await;
+
+                                completed += 1;
+                                cur_vendor = vendor_str;
+                                cur_extraction_fields = 11;
+                            }
+
+                            // Update total dynamically — each product counts as one
+                            total = total.max(completed + failed + (urls.len() as i64 - url_idx as i64));
+
+                            // Update progress
+                            query("UPDATE jobs SET total_urls = $1, completed_urls = $2, failed_urls = $3 WHERE id = $4")
+                                .bind(total as i32)
+                                .bind(completed as i32)
+                                .bind(failed as i32)
+                                .bind(job_id)
+                                .execute(&state.pg)
+                                .await?;
+
+                            // Broadcast progress
+                            let elapsed_secs = start_time.elapsed().as_secs_f64().max(0.001);
+                            let done = completed + failed;
+                            let rate = done as f64 / elapsed_secs;
+                            let remaining = total - done;
+                            let eta = if rate > 0.0 { Some((remaining as f64 / rate) as i64) } else { None };
+
+                            let vendor_tag = cur_vendor.as_deref().unwrap_or("shopify");
+                            let product_count = products.len();
+                            let log_line = format!(
+                                "fetched {url} -> {product_count} products in {latency_ms}ms | vendor={vendor_tag} source=shopify_api level={level}"
+                            );
+
+                            let progress = JobProgress {
+                                job_id,
+                                status: "running".to_string(),
+                                total,
+                                completed,
+                                failed,
+                                percent: if total > 0 { done as f64 / total as f64 * 100.0 } else { 0.0 },
+                                current_url: Some(url.clone()),
+                                vendor: cur_vendor.clone(),
+                                rate_per_sec: rate,
+                                eta_seconds: eta,
+                                log_line: Some(log_line),
+                            };
+                            let _ = state.progress_tx.send(progress);
+
+                            // Stealth delay
+                            if rate_delay_ms > 0 {
+                                let delay = if level.starts_with("L3") || level.starts_with("L4") || level.starts_with("L5") {
+                                    stealth_delay_ms(rate_delay_ms)
+                                } else {
+                                    rate_delay_ms
+                                };
+                                tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                            }
+                            continue;
+                        }
+
+                        // Shopify collections.json response
+                        if let Some(collections) = json.get("collections").and_then(|c| c.as_array()) {
+                            for collection in collections {
+                                let coll_title = collection.get("title")
+                                    .and_then(|t| t.as_str())
+                                    .unwrap_or("Untitled");
+                                let coll_handle = collection.get("handle")
+                                    .and_then(|h| h.as_str())
+                                    .unwrap_or("");
+                                let coll_url = if let Some(domain) = extract_shopify_domain(&url) {
+                                    format!("https://{}/collections/{}", domain, coll_handle)
+                                } else {
+                                    url.clone()
+                                };
+
+                                let extracted = serde_json::json!({
+                                    "title": coll_title,
+                                    "handle": coll_handle,
+                                    "body_html": collection.get("body_html"),
+                                    "image": collection.get("image"),
+                                    "products_count": collection.get("products_count"),
+                                    "field_count": 5,
+                                    "source": "shopify_api",
+                                    "source_url": url,
+                                });
+
+                                let body_hash = hash_data(collection.to_string().as_bytes());
+                                let encrypted = encrypt_data(
+                                    serde_json::to_string(&extracted).unwrap_or_default().as_bytes()
+                                );
+
+                                query(
+                                    "INSERT INTO scrape_results (job_id, url, status_code, body_hash, vendor, latency_ms, proxy_used, extracted, level, encrypted_data) \
+                                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)"
+                                )
+                                    .bind(job_id)
+                                    .bind(&coll_url)
+                                    .bind(status_code)
+                                    .bind(&body_hash)
+                                    .bind::<Option<&str>>(None)
+                                    .bind(latency_ms)
+                                    .bind(&state.config.proxy_url)
+                                    .bind(&extracted)
+                                    .bind(&level)
+                                    .bind(&encrypted)
+                                    .execute(&state.pg)
+                                    .await.ok();
+
+                                completed += 1;
+                                cur_extraction_fields = 5;
+                            }
+
+                            // Update progress
+                            query("UPDATE jobs SET completed_urls = $1, failed_urls = $2 WHERE id = $3")
+                                .bind(completed as i32)
+                                .bind(failed as i32)
+                                .bind(job_id)
+                                .execute(&state.pg)
+                                .await?;
+
+                            // Stealth delay
+                            if rate_delay_ms > 0 {
+                                let delay = if level.starts_with("L3") || level.starts_with("L4") || level.starts_with("L5") {
+                                    stealth_delay_ms(rate_delay_ms)
+                                } else {
+                                    rate_delay_ms
+                                };
+                                tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                            }
+                            continue;
+                        }
+                    }
+                }
+
+                // -----------------------------------------------------------
+                // Standard HTML response path
+                // -----------------------------------------------------------
 
                 // Compute body hash (BLAKE3)
                 let body_hash = hash_data(body_text.as_bytes());
 
                 // Run analysis for vendor detection
-                let analysis = analyze_response(url, status_code as u16, &headers, &body_text);
+                let analysis = analyze_response(&url, status_code as u16, &headers, &body_text);
                 let vendor = analysis.vendors.first().map(|v| v.name.clone());
 
                 // Extract structured data from HTML
-                let extracted = extract_data(&body_text, url);
+                let extracted = extract_data(&body_text, &url);
                 let extraction_fields = extracted.get("field_count")
                     .and_then(|v| v.as_u64())
                     .unwrap_or(0);
 
-                // Insert scrape_result with extracted data
+                // Upgrade 2: 5-layer encryption on every scrape result
+                let encrypted = encrypt_data(body_text.as_bytes());
+
+                // Insert scrape_result with extracted data + encrypted_data
                 let insert_row = query(
-                    "INSERT INTO scrape_results (job_id, url, status_code, body_hash, vendor, latency_ms, proxy_used, extracted, level) \
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id"
+                    "INSERT INTO scrape_results (job_id, url, status_code, body_hash, vendor, latency_ms, proxy_used, extracted, level, encrypted_data) \
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id"
                 )
                     .bind(job_id)
-                    .bind(url)
+                    .bind(&url)
                     .bind(status_code)
                     .bind(&body_hash)
                     .bind(&vendor)
@@ -229,6 +550,7 @@ async fn run_job(state: AppState, job_id: Uuid, user_id: Uuid, config: serde_jso
                     .bind(&state.config.proxy_url)
                     .bind(&extracted)
                     .bind(&level)
+                    .bind(&encrypted)
                     .fetch_one(&state.pg)
                     .await?;
 
@@ -254,10 +576,8 @@ async fn run_job(state: AppState, job_id: Uuid, user_id: Uuid, config: serde_jso
                     index.add_documents(&[doc], Some("id")).await.ok();
                 }
 
-                // -----------------------------------------------------------
-                // Fix 4: Evaluate price alerts after each successful scrape
-                // -----------------------------------------------------------
-                evaluate_price_alerts(&state, user_id, job_id, url, &extracted).await;
+                // Evaluate price alerts after each successful scrape
+                evaluate_price_alerts(&state, user_id, job_id, &url, &extracted).await;
 
                 completed += 1;
                 cur_vendor = vendor.clone();
@@ -271,7 +591,7 @@ async fn run_job(state: AppState, job_id: Uuid, user_id: Uuid, config: serde_jso
                      VALUES ($1, $2, NULL, $3)"
                 )
                     .bind(job_id)
-                    .bind(url)
+                    .bind(&url)
                     .bind(latency_ms)
                     .execute(&state.pg)
                     .await?;
@@ -280,10 +600,11 @@ async fn run_job(state: AppState, job_id: Uuid, user_id: Uuid, config: serde_jso
             }
         }
 
-        // Fix 5: completed_urls counts only successes, not completed+failed
+        // completed_urls counts only successes, not completed+failed
         query("UPDATE jobs SET completed_urls = $1, failed_urls = $2 WHERE id = $3")
             .bind(completed as i32)
             .bind(failed as i32)
+            .bind(job_id)
             .execute(&state.pg)
             .await?;
 
@@ -314,7 +635,7 @@ async fn run_job(state: AppState, job_id: Uuid, user_id: Uuid, config: serde_jso
         };
         let _ = state.progress_tx.send(progress);
 
-        // Fix 1: Stealth delay — Weibull-like jitter for L3+, flat for L1/L2
+        // Stealth delay — Weibull-like jitter for L3+, flat for L1/L2
         if rate_delay_ms > 0 {
             let delay = if level.starts_with("L3") || level.starts_with("L4") || level.starts_with("L5") {
                 stealth_delay_ms(rate_delay_ms)
@@ -348,9 +669,7 @@ async fn run_job(state: AppState, job_id: Uuid, user_id: Uuid, config: serde_jso
 
     tracing::info!("job {job_id} completed: {completed} ok, {failed} failed");
 
-    // -------------------------------------------------------------------
-    // Fix 3: Fire webhook on job completion
-    // -------------------------------------------------------------------
+    // Fire webhook on job completion
     fire_completion_webhook(&state, user_id, job_id, &job_name, completed, failed).await;
 
     Ok(())

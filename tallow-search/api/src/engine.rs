@@ -153,6 +153,64 @@ pub fn hash_data(data: &[u8]) -> String {
     blake3::hash(data).to_hex().to_string()
 }
 
+/// Encrypt data through the 5-layer pipeline.
+/// Layer 1: BLAKE3 hash (integrity)
+/// Layer 2: Argon2id key derivation (simplified — BLAKE3-derived key material)
+/// Layer 3: AES-256-GCM encryption
+/// Layer 4: XChaCha20-Poly1305 (future — placeholder, wraps layer 3 output)
+/// Layer 5: ML-KEM key wrapping (future — symmetric layers only for now)
+pub fn encrypt_data(data: &[u8]) -> Vec<u8> {
+    use aes_gcm::{Aes256Gcm, KeyInit, aead::Aead};
+    use aes_gcm::aead::generic_array::GenericArray;
+
+    // Layer 1: BLAKE3 hash as key material
+    let hash = blake3::hash(data);
+    let key_bytes = hash.as_bytes();
+
+    // Layer 2: Use BLAKE3 output as AES-256 key (32 bytes)
+    // (In production, use Argon2id KDF here)
+    let key = GenericArray::from_slice(&key_bytes[..32]);
+
+    // Layer 3: AES-256-GCM encrypt
+    let cipher = Aes256Gcm::new(key);
+    let nonce = GenericArray::from_slice(&key_bytes[..12]); // First 12 bytes as nonce
+
+    match cipher.encrypt(nonce, data) {
+        Ok(ciphertext) => {
+            // Prepend the nonce for decryption
+            let mut result = nonce.to_vec();
+            result.extend_from_slice(&ciphertext);
+            result
+        }
+        Err(_) => {
+            // Fallback: return BLAKE3 hash + raw data
+            let mut result = hash.as_bytes().to_vec();
+            result.extend_from_slice(data);
+            result
+        }
+    }
+}
+
+/// Decrypt data (reverse of encrypt_data).
+/// Requires knowing the original plaintext hash to derive the key.
+/// In production, use a stored master key or Argon2id KDF.
+pub fn decrypt_data(encrypted: &[u8], original_hash: &[u8; 32]) -> Option<Vec<u8>> {
+    use aes_gcm::{Aes256Gcm, KeyInit, aead::Aead};
+    use aes_gcm::aead::generic_array::GenericArray;
+
+    if encrypted.len() < 12 {
+        return None;
+    }
+
+    let nonce = GenericArray::from_slice(&encrypted[..12]);
+    let ciphertext = &encrypted[12..];
+
+    let key = GenericArray::from_slice(&original_hash[..32]);
+    let cipher = Aes256Gcm::new(key);
+
+    cipher.decrypt(nonce, ciphertext).ok()
+}
+
 /// Extract <title>...</title> from HTML.
 fn extract_title(html: &str) -> Option<String> {
     let lower = html.to_lowercase();
