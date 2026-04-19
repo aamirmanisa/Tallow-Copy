@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
+  import { getPriceHistory } from '../lib/api';
 
   interface PricePoint {
     store: string;
@@ -7,7 +8,7 @@
     price: number;
   }
 
-  let { productId = '', data = [] as PricePoint[] } = $props();
+  let { productUrl = '', data = [] as PricePoint[] } = $props();
 
   let chartEl: HTMLDivElement;
   let chart: any;
@@ -134,13 +135,31 @@
     loading = false;
   }
 
-  function selectRange(key: string) {
+  async function selectRange(key: string) {
     range = key;
     loading = true;
+    await fetchData();
     buildChart();
   }
 
-  onMount(() => {
+  async function fetchData() {
+    if (productUrl && data.length === 0) {
+      try {
+        const selectedRange = ranges.find(r => r.key === range)!;
+        const resp = await getPriceHistory(productUrl, selectedRange.days);
+        data = resp.points.map(p => ({
+          store: p.store || 'unknown',
+          date: p.date,
+          price: p.price,
+        }));
+      } catch (e) {
+        console.warn('Failed to fetch price history:', e);
+      }
+    }
+  }
+
+  onMount(async () => {
+    await fetchData();
     buildChart();
 
     // Watch for theme changes

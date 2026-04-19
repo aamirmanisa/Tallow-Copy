@@ -97,6 +97,48 @@ pub async fn run_migrations(pool: &PgPool) -> anyhow::Result<()> {
         )"
     ).execute(pool).await?;
 
+    // Integration columns for Discord / Telegram
+    let _ = query("ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS discord_webhook_url TEXT DEFAULT ''")
+        .execute(pool).await;
+    let _ = query("ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS telegram_bot_token TEXT DEFAULT ''")
+        .execute(pool).await;
+    let _ = query("ALTER TABLE user_settings ADD COLUMN IF NOT EXISTS telegram_chat_id TEXT DEFAULT ''")
+        .execute(pool).await;
+
+    query(
+        "CREATE TABLE IF NOT EXISTS price_history (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            product_url TEXT NOT NULL,
+            product_title TEXT,
+            price_cents INTEGER NOT NULL,
+            currency TEXT DEFAULT 'USD',
+            store TEXT,
+            scraped_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )"
+    ).execute(pool).await?;
+
+    query(
+        "CREATE TABLE IF NOT EXISTS page_snapshots (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            url TEXT NOT NULL,
+            body_hash TEXT NOT NULL,
+            extracted_hash TEXT,
+            price_cents INTEGER,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )"
+    ).execute(pool).await?;
+
+    query(
+        "CREATE TABLE IF NOT EXISTS change_events (
+            id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+            url TEXT NOT NULL,
+            change_type TEXT NOT NULL,
+            old_value TEXT,
+            new_value TEXT,
+            detected_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        )"
+    ).execute(pool).await?;
+
     // Indexes
     query("CREATE INDEX IF NOT EXISTS idx_jobs_user_id ON jobs(user_id)").execute(pool).await?;
     query("CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status)").execute(pool).await?;
@@ -104,6 +146,10 @@ pub async fn run_migrations(pool: &PgPool) -> anyhow::Result<()> {
     query("CREATE INDEX IF NOT EXISTS idx_exports_job_id ON exports(job_id)").execute(pool).await?;
     query("CREATE INDEX IF NOT EXISTS idx_proxies_user_id ON user_proxies(user_id)").execute(pool).await?;
     query("CREATE INDEX IF NOT EXISTS idx_scheduled_user_id ON scheduled_exports(user_id)").execute(pool).await?;
+    query("CREATE INDEX IF NOT EXISTS idx_price_history_url ON price_history(product_url)").execute(pool).await?;
+    query("CREATE INDEX IF NOT EXISTS idx_price_history_store ON price_history(store)").execute(pool).await?;
+    query("CREATE INDEX IF NOT EXISTS idx_snapshots_url ON page_snapshots(url)").execute(pool).await?;
+    query("CREATE INDEX IF NOT EXISTS idx_changes_url ON change_events(url)").execute(pool).await?;
 
     tracing::info!("Postgres migrations complete");
     Ok(())

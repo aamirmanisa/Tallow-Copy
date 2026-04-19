@@ -16,6 +16,8 @@ mod sse;
 mod webhooks;
 pub mod alerts;
 mod push;
+pub mod price_history;
+pub mod changes;
 
 pub fn router(state: AppState) -> Router<AppState> {
     // Authenticated routes
@@ -41,5 +43,7 @@ pub fn router(state: AppState) -> Router<AppState> {
         .merge(presets::routes())
         .merge(sse::routes())
         .merge(analyze::routes())
+        .merge(price_history::routes())
+        .merge(changes::routes())
         .merge(authed)
 }

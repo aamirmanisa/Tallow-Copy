@@ -2,6 +2,7 @@
 export const prerender = false;
 import Layout from '../../layouts/Layout.astro';
 import JobProgress from '../../components/JobProgress.svelte';
+import PriceChart from '../../components/PriceChart.svelte';
 
 const { id } = Astro.params;
 ---
@@ -28,10 +29,10 @@ const { id } = Astro.params;
     <!-- Vendor + Encryption badges -->
     <div id="badge-row" class="badge-row" style="display:none"></div>
 
-    <!-- Price chart placeholder -->
+    <!-- Price chart section -->
     <div id="price-chart-section" style="display:none">
       <p class="section-label">PRICE HISTORY</p>
-      <p class="chart-placeholder">Price history available after 2+ scrape runs</p>
+      <div id="price-chart-mount"></div>
     </div>
 
     <!-- Export bar -->
@@ -57,8 +58,9 @@ const { id } = Astro.params;
 </script>
 
 <script>
-  import { getJob, jobResults, exportJob, progressStream } from '../../lib/api';
+  import { getJob, jobResults, exportJob, progressStream, getPriceHistory } from '../../lib/api';
   import type { Job, ScrapeResult, ResultsResponse } from '../../lib/types';
+  import type { PriceHistoryResponse } from '../../lib/api';
 
   const jobId = (window as any).__jobId;
   let currentPage = 0;
@@ -317,6 +319,53 @@ const { id } = Astro.params;
     }) as EventListener);
   }
 
+  async function mountPriceChart(results: ScrapeResult[]) {
+    // Find results that have price data
+    const withPrice = results.filter(r => {
+      const ext = r.extracted || {};
+      return ext.price || ext.sale_price || ext.current_price;
+    });
+
+    if (withPrice.length === 0) return;
+
+    const section = document.getElementById('price-chart-section');
+    const mount = document.getElementById('price-chart-mount');
+    if (!section || !mount) return;
+
+    // Pick the first result URL for the chart (aggregated view)
+    const firstUrl = withPrice[0].url;
+
+    try {
+      const historyResp = await getPriceHistory(firstUrl, 90);
+      if (historyResp.points.length === 0) {
+        // Still show section but with a message
+        mount.innerHTML = '<p style="font-family:var(--sans);font-size:14px;font-weight:300;color:var(--ink-30);text-align:center;padding:32px 0;">Price history available after 2+ scrape runs</p>';
+        section.style.display = 'block';
+        return;
+      }
+
+      // Dynamically import and mount PriceChart
+      const { mount: svelteMount } = await import('svelte');
+      const { default: PriceChart } = await import('../../components/PriceChart.svelte');
+
+      svelteMount(PriceChart, {
+        target: mount,
+        props: {
+          productUrl: firstUrl,
+          data: historyResp.points.map(p => ({
+            store: p.store || 'unknown',
+            date: p.date,
+            price: p.price,
+          })),
+        },
+      });
+
+      section.style.display = 'block';
+    } catch (e) {
+      console.warn('Failed to mount price chart:', e);
+    }
+  }
+
   async function loadJob() {
     const content = document.getElementById('job-content');
     if (!content) return;
@@ -339,6 +388,9 @@ const { id } = Astro.params;
 
       // Render results
       renderResults(res.results, res.total, 0);
+
+      // Mount price chart for the first result with a price
+      mountPriceChart(res.results);
 
       // Show export bar if we have results
       const exportBar = document.getElementById('export-bar');

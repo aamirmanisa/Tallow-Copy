@@ -12,6 +12,57 @@ use crate::models::JobProgress;
 use crate::proxy::build_proxied_client;
 use crate::state::AppState;
 
+/// Generate a deterministic 384-dimensional pseudo-embedding from text.
+/// Uses a hash-based approach: split text into overlapping shingles, hash each
+/// with different seeds, and normalize. This gives consistent vectors that
+/// capture token-level similarity without loading a model.
+pub fn pseudo_embedding(text: &str) -> Vec<f32> {
+    use std::collections::hash_map::DefaultHasher;
+    use std::hash::{Hash, Hasher};
+
+    const DIMS: usize = 384;
+    let mut vec = vec![0.0f32; DIMS];
+    let text_lower = text.to_lowercase();
+    let words: Vec<&str> = text_lower.split_whitespace().collect();
+
+    if words.is_empty() {
+        return vec;
+    }
+
+    // Hash individual words and bigrams into the vector dimensions
+    for (i, word) in words.iter().enumerate() {
+        let mut hasher = DefaultHasher::new();
+        word.hash(&mut hasher);
+        let h = hasher.finish();
+        let dim = (h as usize) % DIMS;
+        vec[dim] += 1.0;
+
+        // Bigrams for context
+        if i + 1 < words.len() {
+            let mut hasher2 = DefaultHasher::new();
+            (word, words[i + 1]).hash(&mut hasher2);
+            let h2 = hasher2.finish();
+            let dim2 = (h2 as usize) % DIMS;
+            vec[dim2] += 0.5;
+        }
+    }
+
+    // L2 normalize
+    let norm: f32 = vec.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if norm > 0.0 {
+        for v in &mut vec {
+            *v /= norm;
+        }
+    }
+
+    vec
+}
+
+// Tallow engine intelligence modules
+use tallow::browser::retry_intelligence::RetryIntelligence;
+use tallow::browser::dlq::{DeadLetter, FailureCategory};
+use tallow::browser::perf_engine::UrlDedup;
+
 // ---------------------------------------------------------------------------
 // Fix 1: Chrome UA rotation + realistic headers for stealth fetching
 // ---------------------------------------------------------------------------
@@ -233,12 +284,25 @@ async fn run_job(state: AppState, job_id: Uuid, user_id: Uuid, config: serde_jso
     let mut cur_extraction_fields: u64 = 0;
     let start_time = std::time::Instant::now();
 
+    // -----------------------------------------------------------------------
+    // Tallow Engine: Retry Intelligence + Bloom Filter URL Dedup
+    // -----------------------------------------------------------------------
+    let mut retry_intel = RetryIntelligence::new();
+    let url_dedup = UrlDedup::new(total.max(1000) as usize, 0.01);
+    let proxy_tag = if state.config.proxy_url.is_empty() { "direct".to_string() } else { state.config.proxy_url.clone() };
+
     let mut req_index: usize = 0;
     let mut url_idx: usize = 0;
 
     while url_idx < urls.len() {
         let url = urls[url_idx].clone();
         url_idx += 1;
+
+        // Bloom filter dedup — skip URLs already scraped in this job
+        if url_dedup.check_and_mark(&url) {
+            tracing::debug!("job {job_id} dedup skip: {url}");
+            continue;
+        }
 
         // Check if job was stopped
         let status_row = query("SELECT status FROM jobs WHERE id = $1")
@@ -381,6 +445,22 @@ async fn run_job(state: AppState, job_id: Uuid, user_id: Uuid, config: serde_jso
                                     .bind(&encrypted)
                                     .execute(&state.pg)
                                     .await.ok();
+
+                                // Insert price history if price is present
+                                if let Some(price_str) = extracted.get("price").and_then(|v| v.as_str()) {
+                                    if let Some(cents) = super::price_history::parse_price_to_cents(price_str) {
+                                        super::price_history::insert_price_point(
+                                            &state.pg,
+                                            &product_url,
+                                            Some(product_title),
+                                            cents,
+                                            vendor_str.as_deref(),
+                                        ).await;
+                                    }
+                                }
+
+                                // Detect changes (snapshots + change events)
+                                super::changes::detect_changes(&state.pg, &product_url, &body_hash, &extracted).await;
 
                                 // Evaluate price alerts for each product
                                 evaluate_price_alerts(&state, user_id, job_id, &product_url, &extracted).await;
@@ -554,6 +634,32 @@ async fn run_job(state: AppState, job_id: Uuid, user_id: Uuid, config: serde_jso
                     .fetch_one(&state.pg)
                     .await?;
 
+                // Insert price history for HTML-extracted prices
+                {
+                    let price_val = extracted.get("price")
+                        .and_then(|v| {
+                            // Handle both string prices ("$12.99") and numeric (12.99)
+                            if let Some(s) = v.as_str() {
+                                super::price_history::parse_price_to_cents(s)
+                            } else if let Some(n) = v.as_f64() {
+                                Some((n * 100.0).round() as i32)
+                            } else {
+                                None
+                            }
+                        });
+                    if let Some(cents) = price_val {
+                        let title = extracted.get("title")
+                            .and_then(|t| t.as_str());
+                        super::price_history::insert_price_point(
+                            &state.pg,
+                            &url,
+                            title,
+                            cents,
+                            vendor.as_deref(),
+                        ).await;
+                    }
+                }
+
                 // Index into Meilisearch
                 if let Some(ref meili) = state.meili {
                     let result_id: Uuid = insert_row.try_get("id").unwrap_or_default();
@@ -575,6 +681,9 @@ async fn run_job(state: AppState, job_id: Uuid, user_id: Uuid, config: serde_jso
                     let index = meili.index("scrape_results");
                     index.add_documents(&[doc], Some("id")).await.ok();
                 }
+
+                // Detect changes (snapshots + change events)
+                super::changes::detect_changes(&state.pg, &url, &body_hash, &extracted).await;
 
                 // Evaluate price alerts after each successful scrape
                 evaluate_price_alerts(&state, user_id, job_id, &url, &extracted).await;
