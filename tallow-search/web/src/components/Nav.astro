@@ -5,129 +5,104 @@ interface Props {
   showSearch?: boolean;
 }
 
-const { showSearch = false } = Astro.props;
+const { showSearch: _showSearch = false } = Astro.props;
 ---
 
 <nav class="nav">
-  <a class="nav-brand" href="/">Tallow</a>
+  <a class="nav-logo" href="/">Tallow</a>
 
-  {showSearch && (
-    <input
-      class="nav-field"
-      type="text"
-      placeholder="Search..."
-      id="nav-search"
-    />
-  )}
+  <ul class="nav-links">
+    <li><a href="/search">Search</a></li>
+    <li><a href="/analyze">Analysis</a></li>
+    <li><a href="/jobs">Jobs</a></li>
+  </ul>
 
   <div class="nav-right">
     <ThemeToggle client:load />
-    <a href="/auth" class="nav-btn nav-btn-ghost" id="nav-auth-btn">Log in</a>
+    <span class="nav-audit">v0.1.0 &middot; audit: compliant</span>
   </div>
 </nav>
 
-<script is:inline>
-  (function() {
-    var token = localStorage.getItem('tallow_token');
-    var btn = document.getElementById('nav-auth-btn');
-    if (token && btn) {
-      btn.textContent = 'Dashboard';
-      btn.setAttribute('href', '/jobs');
-    }
-  })();
-</script>
-
 <style>
   .nav {
-    position: sticky;
+    position: fixed;
     top: 0;
-    z-index: 50;
-    height: 52px;
+    left: 0;
+    right: 0;
+    z-index: 100;
     display: flex;
     align-items: center;
-    padding: 0 clamp(24px, 5vw, 80px);
-    gap: 24px;
-    background: rgba(var(--bg-rgb), 0.78);
-    backdrop-filter: saturate(180%) blur(20px);
-    -webkit-backdrop-filter: saturate(180%) blur(20px);
-    border-bottom: 1px solid var(--border);
+    justify-content: space-between;
+    padding: 20px 48px;
+    background: rgba(254,253,251,0.85);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border-bottom: 0.5px solid var(--ink-04);
   }
 
-  .nav-brand {
+  :global([data-theme="dark"]) .nav {
+    background: rgba(17,17,19,0.85);
+  }
+
+  .nav-logo {
     font-family: var(--serif);
-    font-size: 18px;
-    font-weight: 400;
-    color: var(--text);
+    font-size: 22px;
+    letter-spacing: -0.02em;
+    color: var(--ink);
     text-decoration: none;
-    flex-shrink: 0;
   }
 
-  .nav-brand:hover {
+  .nav-logo:hover {
     text-decoration: none;
     opacity: 0.7;
   }
 
-  .nav-field {
-    flex: 1;
-    max-width: 420px;
-    height: 34px;
-    padding: 0 14px;
-    font-size: 14px;
+  .nav-links {
+    display: flex;
+    gap: 36px;
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+
+  .nav-links a {
     font-family: var(--sans);
+    font-size: 13px;
     font-weight: 400;
-    color: var(--text);
-    background: var(--faint);
-    border: 1px solid transparent;
-    border-radius: 10px;
-    outline: none;
-    transition: all 0.3s var(--ease);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ink-50);
+    text-decoration: none;
+    transition: color 0.3s;
   }
 
-  .nav-field:focus {
-    background: var(--bg-surface);
-    border-color: var(--text-3);
-  }
-
-  .nav-field::placeholder {
-    color: var(--text-3);
+  .nav-links a:hover {
+    color: var(--ink);
+    text-decoration: none;
   }
 
   .nav-right {
     display: flex;
-    gap: 6px;
-    margin-left: auto;
     align-items: center;
+    gap: 16px;
   }
 
-  .nav-btn {
-    height: 30px;
-    padding: 0 14px;
-    font-size: 12px;
-    font-weight: 500;
-    font-family: var(--sans);
-    border-radius: 8px;
-    cursor: pointer;
-    transition: all 0.3s var(--ease);
-    letter-spacing: -0.003em;
-    text-decoration: none;
-    display: inline-flex;
-    align-items: center;
+  .nav-audit {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--ink-30);
+    letter-spacing: 0.04em;
   }
 
-  .nav-btn-ghost {
-    color: var(--text-2);
-    background: none;
-    border: 1px solid var(--border);
-  }
-
-  .nav-btn-ghost:hover {
-    color: var(--text);
-    border-color: var(--text-3);
-    text-decoration: none;
-  }
-
-  @media (max-width: 640px) {
-    .nav-brand {
+  @media (max-width: 768px) {
+    .nav {
+      padding: 16px 24px;
+    }
+    .nav-links {
+      display: none;
+    }
+    .nav-audit {
       display: none;
     }
   }

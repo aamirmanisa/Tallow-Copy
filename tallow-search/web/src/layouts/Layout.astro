@@ -18,9 +18,6 @@ const { title = 'Tallow', showNavSearch = false } = Astro.props;
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="description" content="Tallow — privacy-first search engine" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Outfit:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
   <title>{title}</title>
 
   <!-- Prevent FOUC: set theme before paint -->
@@ -39,5 +36,13 @@ const { title = 'Tallow', showNavSearch = false } = Astro.props;
   <slot />
   <Toast client:load />
   <CommandPalette client:load />
+
+  <!-- Scroll-triggered fade-in animations -->
+  <script>
+    const observer = new IntersectionObserver((entries) => {
+      entries.forEach(e => { if (e.isIntersecting) e.target.classList.add('visible'); });
+    }, { threshold: 0.1, rootMargin: '0px 0px -40px 0px' });
+    document.querySelectorAll('.fade-in').forEach(el => observer.observe(el));
+  </script>
 </body>
 </html>
