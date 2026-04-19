@@ -2,6 +2,7 @@
 import Layout from '../layouts/Layout.astro';
 import ProxyManager from '../components/ProxyManager.svelte';
 import WebhookConfig from '../components/WebhookConfig.svelte';
+import IntegrationConfig from '../components/IntegrationConfig.svelte';
 import AlertConfig from '../components/AlertConfig.svelte';
 ---
 
@@ -16,6 +17,10 @@ import AlertConfig from '../components/AlertConfig.svelte';
 
     <section class="section">
       <WebhookConfig client:load />
+    </section>
+
+    <section class="section">
+      <IntegrationConfig client:load />
     </section>
 
     <section class="section">
