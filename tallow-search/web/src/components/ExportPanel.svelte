@@ -1,8 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { toast } from '../stores/toast';
-
-  const API = import.meta.env.PUBLIC_API_URL || 'http://localhost:3001';
+  import { listJobs, exportJob } from '../lib/api';
 
   interface Job { id: string; query: string; status: string; created_at: string; }
   interface RecentExport { id: string; format: string; url: string; created_at: string; title?: string; }
@@ -38,14 +37,13 @@
 
   async function fetchJobs() {
     try {
-      const res = await fetch(`${API}/api/jobs`);
-      if (res.ok) jobs = await res.json();
+      jobs = await listJobs() as any[];
     } catch { /* offline */ }
   }
 
   async function fetchRecentExports() {
     try {
-      const res = await fetch(`${API}/api/exports/recent`);
+      const res = await fetch('/api/v1/exports/recent');
       if (res.ok) recentExports = await res.json();
     } catch { /* offline */ }
   }
@@ -58,21 +56,13 @@
     exporting = true;
     downloadUrl = '';
     try {
-      const body: any = {
-        job_id: selectedJob,
-        formats: [...selectedFormats],
-      };
-      if (title.trim()) body.title = title.trim();
-      if (scheduleEnabled) body.cron = cronExpr;
-
-      const res = await fetch(`${API}/api/exports`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) throw new Error('Export failed');
-      const data = await res.json();
-      downloadUrl = data.url || data.download_url || '';
+      for (const fmt of selectedFormats) {
+        const fmtLower = fmt.toLowerCase() as 'json' | 'csv' | 'jsonl' | 'parquet';
+        const result = await exportJob(selectedJob, fmtLower);
+        if (result.id) {
+          downloadUrl = `/api/v1/exports/${result.id}/download`;
+        }
+      }
       toast.success('Export ready');
       fetchRecentExports();
     } catch (e: any) {

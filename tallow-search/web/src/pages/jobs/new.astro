@@ -1,0 +1,189 @@
+---
+import Layout from '../../layouts/Layout.astro';
+---
+
+<Layout title="New Job - Tallow" showNavSearch={true}>
+  <main class="new-job-wrap">
+    <a href="/jobs" class="back-link">&larr; Jobs</a>
+    <h1 class="page-title">New Job</h1>
+
+    <form id="new-job-form" class="job-form">
+      <label class="label" for="job-name">Name</label>
+      <input class="input" id="job-name" type="text" placeholder="My scrape job" required />
+
+      <label class="label" for="job-urls">URLs <span class="hint">(one per line)</span></label>
+      <textarea class="textarea" id="job-urls" rows="6" placeholder="https://example.com&#10;https://another.com" required></textarea>
+
+      <label class="label" for="job-level">Level</label>
+      <select class="select" id="job-level">
+        <option value="">Auto (default)</option>
+        <option value="skim">Skim</option>
+        <option value="standard">Standard</option>
+        <option value="deep">Deep</option>
+        <option value="complete">Complete</option>
+      </select>
+
+      <button type="submit" class="submit-btn" id="submit-btn">Start Job</button>
+    </form>
+  </main>
+</Layout>
+
+<script>
+  import { createJob, startJob } from '../../lib/api';
+
+  const form = document.getElementById('new-job-form') as HTMLFormElement;
+
+  form?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = document.getElementById('submit-btn') as HTMLButtonElement;
+    btn.disabled = true;
+    btn.textContent = 'Creating...';
+
+    const name = (document.getElementById('job-name') as HTMLInputElement).value.trim();
+    const urlsRaw = (document.getElementById('job-urls') as HTMLTextAreaElement).value.trim();
+    const level = (document.getElementById('job-level') as HTMLSelectElement).value;
+
+    const urls = urlsRaw.split('\n').map(u => u.trim()).filter(Boolean);
+
+    if (!name || urls.length === 0) {
+      btn.disabled = false;
+      btn.textContent = 'Start Job';
+      return;
+    }
+
+    try {
+      const data: any = { name, urls };
+      if (level) data.level = level;
+
+      const job = await createJob(data);
+      await startJob(job.id);
+      window.location.href = `/jobs/${job.id}`;
+    } catch (err: any) {
+      alert('Failed to create job: ' + (err.message || 'Unknown error'));
+      btn.disabled = false;
+      btn.textContent = 'Start Job';
+    }
+  });
+</script>
+
+<style>
+  .new-job-wrap {
+    max-width: 560px;
+    margin: 0 auto;
+    padding: 40px clamp(24px, 5vw, 40px);
+  }
+
+  .back-link {
+    font-size: 13px;
+    font-weight: 400;
+    color: var(--text-2);
+    text-decoration: none;
+    display: inline-block;
+    margin-bottom: 8px;
+    transition: color 0.2s ease;
+  }
+
+  .back-link:hover {
+    color: var(--text);
+    text-decoration: none;
+  }
+
+  .page-title {
+    font-family: var(--serif);
+    font-size: clamp(1.5rem, 3vw, 2rem);
+    font-weight: 400;
+    letter-spacing: -0.02em;
+    color: var(--text);
+    margin-bottom: 32px;
+  }
+
+  .job-form {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .label {
+    font-size: 12px;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-2);
+    margin-bottom: 8px;
+    margin-top: 20px;
+  }
+
+  .label:first-of-type {
+    margin-top: 0;
+  }
+
+  .hint {
+    font-weight: 300;
+    text-transform: none;
+    letter-spacing: 0;
+  }
+
+  .input,
+  .textarea,
+  .select {
+    width: 100%;
+    padding: 0 14px;
+    font-size: 14px;
+    font-family: var(--sans);
+    color: var(--text);
+    background: var(--bg-surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    outline: none;
+    transition: border-color 0.2s ease;
+  }
+
+  .input,
+  .select {
+    height: 42px;
+  }
+
+  .textarea {
+    padding: 12px 14px;
+    font-family: var(--mono);
+    font-size: 13px;
+    resize: vertical;
+    line-height: 1.5;
+  }
+
+  .input:focus,
+  .textarea:focus,
+  .select:focus {
+    border-color: var(--text-3);
+  }
+
+  .input::placeholder,
+  .textarea::placeholder {
+    color: var(--text-3);
+  }
+
+  .submit-btn {
+    margin-top: 28px;
+    width: 100%;
+    height: 44px;
+    font-size: 14px;
+    font-weight: 500;
+    font-family: var(--sans);
+    color: #fff;
+    background: var(--text);
+    border: none;
+    border-radius: 12px;
+    cursor: pointer;
+    transition: all 0.3s var(--ease);
+    letter-spacing: -0.01em;
+  }
+
+  .submit-btn:hover:not(:disabled) {
+    opacity: 0.85;
+    transform: scale(1.01);
+  }
+
+  .submit-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+</style>

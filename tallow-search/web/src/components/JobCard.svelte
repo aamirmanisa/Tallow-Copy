@@ -3,11 +3,9 @@
     id: string;
     name: string;
     status: 'running' | 'completed' | 'failed' | 'pending';
-    progress: number;
-    urlsDone: number;
-    urlsTotal: number;
-    elapsed: string;
-    stores: string[];
+    completed_urls: number;
+    total_urls: number;
+    created_at?: string;
   }
 
   let { job, onDelete = () => {} } = $props<{ job: Job; onDelete?: (id: string) => void }>();
@@ -35,6 +33,8 @@
     onDelete(job.id);
   }
 
+  let progress = $derived(job.total_urls > 0 ? Math.round((job.completed_urls / job.total_urls) * 100) : 0);
+
   function navigate() {
     window.location.href = `/jobs/${job.id}`;
   }
@@ -57,7 +57,7 @@
   <div class="progress-track">
     <div
       class="progress-fill"
-      style="width: {job.progress}%"
+      style="width: {progress}%"
       class:progress-running={job.status === 'running'}
       class:progress-completed={job.status === 'completed'}
       class:progress-failed={job.status === 'failed'}
@@ -67,24 +67,13 @@
   <!-- Stats row -->
   <div class="job-stats">
     <span class="stat">
-      {job.urlsDone.toLocaleString()} of {job.urlsTotal.toLocaleString()} URLs
+      {job.completed_urls.toLocaleString()} of {job.total_urls.toLocaleString()} URLs
     </span>
-    <span class="stat-sep">&middot;</span>
-    <span class="stat">{job.elapsed}</span>
   </div>
 
-  <!-- Store dots + actions -->
+  <!-- Actions -->
   <div class="job-footer">
-    <div class="store-dots">
-      {#each job.stores as store}
-        <span
-          class="store-dot"
-          style="background: {storeColors[store] || '#86868B'}"
-          title={store}
-        ></span>
-      {/each}
-    </div>
-
+    <div></div>
     <div class="actions">
       <button class="action-btn" onclick={(e) => { e.stopPropagation(); navigate(); }}>View</button>
       <button class="action-btn action-delete" onclick={handleDelete}>Delete</button>

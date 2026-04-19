@@ -4,103 +4,117 @@ import Layout from '../../layouts/Layout.astro';
 import JobProgress from '../../components/JobProgress.svelte';
 
 const { id } = Astro.params;
-
-// Fetch job details (SSR)
-let job: any = null;
-let results: any[] = [];
-try {
-  const res = await fetch(`http://localhost:3001/api/v1/jobs/${id}`);
-  if (res.ok) {
-    job = await res.json();
-  }
-  const resResults = await fetch(`http://localhost:3001/api/v1/jobs/${id}/results`);
-  if (resResults.ok) {
-    results = await resResults.json();
-  }
-} catch {
-  // API unavailable
-}
-
-const statusConfig: Record<string, { label: string; className: string }> = {
-  running:   { label: 'RUNNING',   className: 'status-running' },
-  completed: { label: 'COMPLETED', className: 'status-completed' },
-  failed:    { label: 'FAILED',    className: 'status-failed' },
-  pending:   { label: 'PENDING',   className: 'status-pending' },
-};
-
-const sc = job ? statusConfig[job.status] || statusConfig.pending : statusConfig.pending;
 ---
 
-<Layout title={job ? `${job.name} - Tallow` : 'Job - Tallow'} showNavSearch={true}>
+<Layout title="Job - Tallow" showNavSearch={true}>
   <main class="job-detail-wrap">
-    {job ? (
-      <>
-        <!-- Header -->
+    <div id="job-content">
+      <p style="color:var(--text-2)">Loading...</p>
+    </div>
+
+    <!-- Progress (client-side Svelte component) -->
+    <section class="progress-section">
+      <JobProgress client:load jobId={id!} />
+    </section>
+
+    <!-- Export bar (filled client-side) -->
+    <div id="export-bar" class="export-bar" style="display:none">
+      <span class="export-label">Export</span>
+      <button class="export-chip" data-fmt="csv">CSV</button>
+      <button class="export-chip" data-fmt="json">JSON</button>
+    </div>
+
+    <!-- Results table (filled client-side) -->
+    <div id="results-section"></div>
+  </main>
+</Layout>
+
+<script define:vars={{ id }}>
+  window.__jobId = id;
+</script>
+
+<script>
+  import { getJob, jobResults, exportJob } from '../../lib/api';
+
+  const jobId = (window as any).__jobId;
+
+  const statusConfig = {
+    running:   { label: 'RUNNING',   className: 'status-running' },
+    completed: { label: 'COMPLETED', className: 'status-completed' },
+    failed:    { label: 'FAILED',    className: 'status-failed' },
+    pending:   { label: 'PENDING',   className: 'status-pending' },
+  };
+
+  async function loadJob() {
+    const content = document.getElementById('job-content');
+    if (!content) return;
+
+    try {
+      const job = await getJob(jobId);
+      const sc = (statusConfig as any)[job.status] || statusConfig.pending;
+
+      document.title = `${job.name} - Tallow`;
+      content.innerHTML = `
         <div class="job-header">
           <div>
             <a href="/jobs" class="back-link">&larr; Jobs</a>
-            <h1 class="job-name">{job.name}</h1>
+            <h1 class="job-name">${job.name}</h1>
           </div>
-          <span class={`job-status ${sc.className}`}>
-            {job.status === 'running' && <span class="pulse-dot"></span>}
-            {sc.label}
+          <span class="job-status ${sc.className}">
+            ${job.status === 'running' ? '<span class="pulse-dot"></span>' : ''}
+            ${sc.label}
           </span>
         </div>
+      `;
 
-        <!-- Progress -->
-        <section class="progress-section">
-          <JobProgress client:load jobId={id!} />
-        </section>
+      // Show export bar
+      const exportBar = document.getElementById('export-bar');
+      if (exportBar) exportBar.style.display = 'flex';
 
-        <!-- Export buttons -->
-        <div class="export-bar">
-          <span class="export-label">Export</span>
-          <a href={`/api/v1/jobs/${id}/export?format=csv`} class="export-chip">CSV</a>
-          <a href={`/api/v1/jobs/${id}/export?format=json`} class="export-chip">JSON</a>
-          <a href={`/api/v1/jobs/${id}/export?format=xlsx`} class="export-chip">XLSX</a>
-        </div>
+      // Load results
+      const res = await jobResults(jobId);
+      const results = res.results || [];
+      const section = document.getElementById('results-section');
+      if (section && results.length > 0) {
+        const rows = results.map((r: any) => {
+          const sc = r.status_code;
+          const cls = sc >= 200 && sc < 300 ? 'td-ok' : sc >= 300 && sc < 400 ? 'td-redirect' : 'td-error';
+          return `<tr>
+            <td class="td-url">${r.url || ''}</td>
+            <td><span class="td-status ${cls}">${sc || '-'}</span></td>
+            <td class="td-latency">${r.latency_ms ? r.latency_ms + 'ms' : '-'}</td>
+          </tr>`;
+        }).join('');
+        section.innerHTML = `
+          <section><h2 class="results-heading">Results</h2>
+          <div class="table-wrap"><table class="results-table">
+            <thead><tr><th>URL</th><th>Status</th><th>Latency</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table></div></section>`;
+      }
+    } catch {
+      content.innerHTML = `<div class="not-found"><p class="nf-title">Job not found</p><a href="/jobs" class="back-link">&larr; Back to jobs</a></div>`;
+    }
+  }
 
-        <!-- Results table -->
-        {results.length > 0 && (
-          <section class="results-section">
-            <h2 class="results-heading">Results</h2>
-            <div class="table-wrap">
-              <table class="results-table">
-                <thead>
-                  <tr>
-                    <th>URL</th>
-                    <th>Status</th>
-                    <th>Latency</th>
-                    <th>Items</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {results.map((r: any) => (
-                    <tr>
-                      <td class="td-url">{r.url}</td>
-                      <td>
-                        <span class={`td-status ${r.status >= 200 && r.status < 300 ? 'td-ok' : r.status >= 300 && r.status < 400 ? 'td-redirect' : 'td-error'}`}>
-                          {r.status}
-                        </span>
-                      </td>
-                      <td class="td-latency">{r.latency}</td>
-                      <td class="td-items">{r.items ?? '-'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        )}
-      </>
-    ) : (
-      <div class="not-found">
-        <p class="nf-title">Job not found</p>
-        <a href="/jobs" class="back-link">&larr; Back to jobs</a>
-      </div>
-    )}
-  </main>
-</Layout>
+  // Export button handlers
+  document.querySelectorAll('.export-chip[data-fmt]').forEach(btn => {
+    btn.addEventListener('click', async (e) => {
+      e.preventDefault();
+      const fmt = (btn as HTMLElement).dataset.fmt as 'csv' | 'json';
+      try {
+        const result = await exportJob(jobId, fmt);
+        if (result.file_path) {
+          window.open(`/api/v1/exports/${result.id}/download`, '_blank');
+        }
+      } catch (err: any) {
+        alert('Export failed: ' + (err.message || 'Unknown error'));
+      }
+    });
+  });
+
+  loadJob();
+</script>
 
 <style>
   .job-detail-wrap {

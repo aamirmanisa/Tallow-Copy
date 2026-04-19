@@ -8,7 +8,7 @@ export interface Job {
   started_at?: string;
   completed_at?: string;
   total_urls: number;
-  processed_urls: number;
+  completed_urls: number;
   failed_urls: number;
   error?: string;
 }
@@ -18,16 +18,10 @@ export interface ScrapeResult {
   job_id: string;
   url: string;
   status_code: number;
-  title?: string;
-  body_text?: string;
-  html?: string;
-  markdown?: string;
-  links: string[];
-  images: string[];
-  metadata: Record<string, string>;
-  scraped_at: string;
-  duration_ms: number;
-  byte_size: number;
+  vendor?: string;
+  extracted?: Record<string, any>;
+  latency_ms?: number;
+  created_at: string;
 }
 
 export interface SiteAnalysis {
@@ -173,11 +167,8 @@ export interface AlertConfig {
 
 export interface AuthResponse {
   token: string;
-  user: {
-    id: string;
-    email: string;
-    level: string;
-  };
+  user_id: string;
+  username: string;
 }
 
 export interface SearchResult<T = ScrapeResult> {

@@ -43,22 +43,22 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
 }
 
 // Auth
-export function register(email: string, password: string): Promise<AuthResponse> {
+export function register(username: string): Promise<AuthResponse> {
   return request('/auth/register', {
     method: 'POST',
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ username }),
   });
 }
 
-export function login(email: string, password: string): Promise<AuthResponse> {
+export function login(username: string): Promise<AuthResponse> {
   return request('/auth/login', {
     method: 'POST',
-    body: JSON.stringify({ email, password }),
+    body: JSON.stringify({ username }),
   });
 }
 
 // Search
-export function search(query: string, options?: { offset?: number; limit?: number; filters?: string }): Promise<{ hits: ScrapeResult[]; total: number }> {
+export function search(query: string, options?: { offset?: number; limit?: number; filters?: string }): Promise<{ results: ScrapeResult[]; total: number }> {
   const params = new URLSearchParams({ q: query });
   if (options?.offset) params.set('offset', String(options.offset));
   if (options?.limit) params.set('limit', String(options.limit));
@@ -88,10 +88,11 @@ export function listJobs(status?: string): Promise<Job[]> {
   return request(`/jobs${params}`);
 }
 
-export function createJob(data: { name: string; urls: string[]; preset_id?: string }): Promise<Job> {
+export function createJob(data: { name: string; urls: string[]; preset_id?: string; [key: string]: any }): Promise<Job> {
+  const { name, urls, ...rest } = data;
   return request('/jobs', {
     method: 'POST',
-    body: JSON.stringify(data),
+    body: JSON.stringify({ name, config: { urls, ...rest } }),
   });
 }
 
@@ -158,7 +159,7 @@ export function getPreset(id: string): Promise<Preset> {
 
 // Levels
 export function getLevels(): Promise<LevelConfig[]> {
-  return request('/levels');
+  return request('/presets/levels');
 }
 
 // SSE progress stream

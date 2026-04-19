@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { toast } from '../stores/toast';
 
-  const API = import.meta.env.PUBLIC_API_URL || 'http://localhost:3001';
+  const API = '/api/v1';
 
   interface Alert { id: string; product: string; target_price: number; direction: string; web_push: boolean; }
 

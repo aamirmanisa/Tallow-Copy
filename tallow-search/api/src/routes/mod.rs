@@ -13,6 +13,7 @@ mod presets;
 mod execute;
 mod results;
 mod sse;
+mod stubs;
 
 pub fn router(state: AppState) -> Router<AppState> {
     // Authenticated routes
@@ -35,5 +36,6 @@ pub fn router(state: AppState) -> Router<AppState> {
         .merge(search::routes())
         .merge(presets::routes())
         .merge(sse::routes())
+        .merge(stubs::routes())
         .merge(authed)
 }

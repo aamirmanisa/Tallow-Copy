@@ -19,6 +19,10 @@ pub struct SearchQuery {
 pub struct SearchResponse {
     pub total: i64,
     pub results: Vec<SearchResult>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub took_ms: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -43,9 +47,55 @@ async fn search(
 ) -> Result<Json<SearchResponse>, StatusCode> {
     let limit = params.limit.unwrap_or(50).min(200);
     let offset = params.offset.unwrap_or(0);
+
+    // Try Meilisearch first
+    if let Some(ref meili) = state.meili {
+        let index = meili.index("scrape_results");
+        let results = index.search()
+            .with_query(&params.q)
+            .with_limit(limit as usize)
+            .with_offset(offset as usize)
+            .with_attributes_to_highlight(meilisearch_sdk::search::Selectors::Some(&["url", "extracted_text", "title"]))
+            .execute::<serde_json::Value>()
+            .await;
+
+        match results {
+            Ok(res) => {
+                let hits: Vec<SearchResult> = res.hits.iter().filter_map(|h| {
+                    let r = &h.result;
+                    Some(SearchResult {
+                        id: r.get("id").and_then(|v| v.as_str()).and_then(|s| s.parse().ok())?,
+                        job_id: r.get("job_id").and_then(|v| v.as_str()).and_then(|s| s.parse().ok())?,
+                        url: r.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                        status_code: r.get("status_code").and_then(|v| v.as_i64()).map(|v| v as i32),
+                        vendor: r.get("vendor").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                        extracted: r.get("extracted_text").cloned(),
+                        latency_ms: r.get("latency_ms").and_then(|v| v.as_i64()),
+                        created_at: r.get("created_at")
+                            .and_then(|v| v.as_str())
+                            .and_then(|s| s.parse().ok())
+                            .unwrap_or_default(),
+                    })
+                }).collect();
+
+                let total = res.estimated_total_hits.unwrap_or(hits.len());
+
+                return Ok(Json(SearchResponse {
+                    total: total as i64,
+                    results: hits,
+                    took_ms: Some(res.processing_time_ms),
+                    source: Some("meilisearch".to_string()),
+                }));
+            }
+            Err(e) => {
+                tracing::warn!("Meilisearch query failed, falling back to Postgres: {e}");
+            }
+        }
+    }
+
+    // Fallback: Postgres ILIKE
     let pattern = format!("%{}%", params.q);
 
-    // Count total matches
     let count_row = query(
         "SELECT COUNT(*) as cnt FROM scrape_results WHERE url ILIKE $1 OR extracted::text ILIKE $1"
     )
@@ -83,5 +133,5 @@ async fn search(
         }
     }).collect();
 
-    Ok(Json(SearchResponse { total, results }))
+    Ok(Json(SearchResponse { total, results, took_ms: None, source: Some("postgres".to_string()) }))
 }

@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { toast } from '../stores/toast';
 
-  const API = import.meta.env.PUBLIC_API_URL || 'http://localhost:3001';
+  const API = '/api/v1';
 
   let url = $state('');
   let events = $state({ job_complete: false, price_change: false, export_ready: false });

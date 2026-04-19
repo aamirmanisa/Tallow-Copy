@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { analyzeAdaptive } from '../lib/api';
+  import { analyzeAdaptive, createJob, startJob } from '../lib/api';
   import type { AdaptiveAnalysis } from '../lib/types';
 
   interface Props {
@@ -78,6 +78,21 @@
   let difficultyInfo = $derived(
     analysis ? (DIFFICULTY_LABELS[analysis.difficulty] || { label: analysis.difficulty, bars: 2 }) : { label: '', bars: 0 }
   );
+
+  async function startScrape() {
+    if (!analysis) return;
+    try {
+      const job = await createJob({
+        name: `Scrape ${analysis.domain}`,
+        urls: [url],
+        level: analysis.recommended_level,
+      });
+      await startJob(job.id);
+      window.location.href = `/jobs/${job.id}`;
+    } catch (e: any) {
+      alert('Failed to start job: ' + (e.message || 'Unknown error'));
+    }
+  }
 </script>
 
 <section class="analysis">
@@ -220,7 +235,7 @@
       <!-- Recommendation -->
       <div class="rec">
         <span class="rec-text">Recommended: <strong>{analysis.recommended_level}</strong> extraction level for {analysis.domain}</span>
-        <button class="rec-btn">Start</button>
+        <button class="rec-btn" onclick={startScrape}>Start</button>
       </div>
     {/if}
   </div>

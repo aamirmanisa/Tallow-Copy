@@ -1,17 +1,6 @@
 ---
 import Layout from '../../layouts/Layout.astro';
 import JobCard from '../../components/JobCard.svelte';
-
-// Fetch jobs from API (SSR)
-let jobs: any[] = [];
-try {
-  const res = await fetch('http://localhost:3001/api/v1/jobs');
-  if (res.ok) {
-    jobs = await res.json();
-  }
-} catch {
-  // API unavailable — show empty state
-}
 ---
 
 <Layout title="Jobs - Tallow" showNavSearch={true}>
@@ -21,20 +10,51 @@ try {
       <a href="/jobs/new" class="new-job-btn">New Job</a>
     </div>
 
-    <div class="jobs-list">
-      {jobs.length > 0 ? (
-        jobs.map((job: any) => (
-          <JobCard client:load job={job} />
-        ))
-      ) : (
-        <div class="empty-state">
-          <p class="empty-title">No jobs yet</p>
-          <p class="empty-desc">Create a new job to start scraping.</p>
-        </div>
-      )}
+    <div id="jobs-list" class="jobs-list">
+      <div class="empty-state">
+        <p class="empty-title">Loading...</p>
+      </div>
     </div>
   </main>
 </Layout>
+
+<script>
+  import { listJobs } from '../../lib/api';
+
+  async function loadJobs() {
+    const container = document.getElementById('jobs-list');
+    if (!container) return;
+    try {
+      const jobs = await listJobs();
+      if (jobs.length === 0) {
+        container.innerHTML = `<div class="empty-state"><p class="empty-title">No jobs yet</p><p class="empty-desc">Create a new job to start scraping.</p></div>`;
+        return;
+      }
+      container.innerHTML = '';
+      for (const job of jobs) {
+        const progress = job.total_urls > 0 ? Math.round((job.completed_urls / job.total_urls) * 100) : 0;
+        const card = document.createElement('div');
+        card.className = 'job-card-simple';
+        card.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+            <span style="font-size:15px;font-weight:500;color:var(--text)">${job.name}</span>
+            <span style="font-family:var(--mono);font-size:11px;font-weight:500;letter-spacing:0.04em;padding:3px 8px;border-radius:4px;background:var(--faint);color:var(--text-2)">${job.status.toUpperCase()}</span>
+          </div>
+          <div style="width:100%;height:4px;background:var(--faint);border-radius:2px;overflow:hidden;margin-bottom:8px">
+            <div style="height:100%;width:${progress}%;background:var(--accent);border-radius:2px"></div>
+          </div>
+          <span style="font-family:var(--mono);font-size:12px;color:var(--text-2)">${job.completed_urls} of ${job.total_urls} URLs</span>
+        `;
+        card.style.cssText = 'padding:24px 0;border-bottom:1px solid var(--border);cursor:pointer';
+        card.addEventListener('click', () => { window.location.href = '/jobs/' + job.id; });
+        container.appendChild(card);
+      }
+    } catch {
+      container.innerHTML = `<div class="empty-state"><p class="empty-title">Failed to load jobs</p><p class="empty-desc">Check your connection and try again.</p></div>`;
+    }
+  }
+  loadJobs();
+</script>
 
 <style>
   .jobs-wrap {

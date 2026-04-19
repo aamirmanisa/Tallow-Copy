@@ -18,7 +18,7 @@
     { section: 'Actions', label: 'New Search', shortcut: 'S', icon: 'search', action: () => go('/') },
     { section: 'Actions', label: 'New Scrape', shortcut: 'C', icon: 'globe', action: () => go('/jobs/new') },
     { section: 'Actions', label: 'Export', shortcut: 'E', icon: 'download', action: () => go('/export') },
-    { section: 'Actions', label: 'Analyze URL', shortcut: 'A', icon: 'zap', action: () => go('/') },
+    { section: 'Actions', label: 'Analyze URL', shortcut: 'A', icon: 'zap', action: () => go('/analyze') },
     { section: 'Navigate', label: 'Jobs', shortcut: 'G J', icon: 'list', action: () => go('/jobs') },
     { section: 'Navigate', label: 'Settings', shortcut: 'G S', icon: 'settings', action: () => go('/settings') },
     { section: 'Navigate', label: 'Export', shortcut: 'G E', icon: 'download', action: () => go('/export') },
@@ -27,7 +27,7 @@
   // Recent searches from localStorage
   function getRecent(): CmdItem[] {
     try {
-      const raw = localStorage.getItem('tallow_recent_searches');
+      const raw = localStorage.getItem('tallow-recent');
       if (!raw) return [];
       const items: string[] = JSON.parse(raw);
       return items.slice(0, 5).map(q => ({
