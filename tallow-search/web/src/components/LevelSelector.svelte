@@ -363,16 +363,29 @@
                 {#each current.dataSources as source}
                   <li class="source-item" class:inaccessible={!source.accessible}>
                     <div class="source-header">
-                      <span class="source-name">{source.name}</span>
-                      <span class="source-count">{source.item_count.toLocaleString()} items</span>
+                      <span class="source-name">
+                        {#if source.accessible}
+                          <span class="api-badge api-available">AVAILABLE</span>
+                        {:else}
+                          <span class="api-badge api-blocked">BLOCKED</span>
+                        {/if}
+                        {source.name}
+                      </span>
+                      {#if source.accessible}
+                        <span class="source-count">{source.item_count.toLocaleString()} items</span>
+                      {:else}
+                        <span class="source-count blocked-count">0 items</span>
+                      {/if}
                     </div>
                     <div class="source-url">{source.url}</div>
-                    {#if source.fields.length > 0}
+                    {#if source.accessible && source.fields.length > 0}
                       <div class="source-fields">
                         {source.fields.slice(0, 8).join(', ')}{source.fields.length > 8 ? ` +${source.fields.length - 8} more` : ''}
                       </div>
                     {/if}
-                    {#if source.sample_value}
+                    {#if !source.accessible && source.sample_value}
+                      <div class="source-blocked-msg">{source.sample_value}</div>
+                    {:else if source.sample_value}
                       <div class="source-sample">{source.sample_value}</div>
                     {/if}
                   </li>
@@ -728,7 +741,48 @@
   }
 
   .source-item.inaccessible {
-    opacity: 0.5;
+    opacity: 0.7;
+    border-color: rgba(220, 53, 69, 0.25);
+    background: rgba(220, 53, 69, 0.03);
+  }
+
+  /* ── API badges ── */
+  .api-badge {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    padding: 1px 5px;
+    border-radius: 3px;
+    margin-right: 6px;
+    vertical-align: middle;
+  }
+
+  .api-available {
+    color: var(--green, #28a745);
+    background: rgba(40, 167, 69, 0.1);
+    border: 0.5px solid rgba(40, 167, 69, 0.25);
+  }
+
+  .api-blocked {
+    color: #dc3545;
+    background: rgba(220, 53, 69, 0.1);
+    border: 0.5px solid rgba(220, 53, 69, 0.25);
+  }
+
+  .blocked-count {
+    color: var(--text-3);
+    opacity: 0.6;
+  }
+
+  .source-blocked-msg {
+    font-family: var(--sans);
+    font-size: 11px;
+    color: #dc3545;
+    font-weight: 400;
+    margin-top: 4px;
+    line-height: 1.4;
   }
 
   .source-header {

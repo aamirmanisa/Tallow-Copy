@@ -22,6 +22,7 @@ pub struct DiscoveryResult {
     pub robots_txt: Option<RobotsDiscovery>,
     pub wordpress: Option<WordPressDiscovery>,
     pub api_hints: Vec<String>,
+    pub known_api_sources: Vec<DataSource>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -69,6 +70,7 @@ impl Default for DiscoveryResult {
             robots_txt: None,
             wordpress: None,
             api_hints: Vec::new(),
+            known_api_sources: Vec::new(),
         }
     }
 }
@@ -84,8 +86,21 @@ pub async fn run_discovery(
     let is_wordpress = frameworks.iter().any(|f| f.contains("WordPress") || f.contains("WooCommerce"));
     let is_woocommerce = frameworks.iter().any(|f| f.contains("WooCommerce"));
 
-    // Run all probes concurrently
-    let (robots, sitemap, shopify, wordpress) = tokio::join!(
+    // Extract the domain for known-API matching
+    let domain = {
+        let without_scheme = origin
+            .strip_prefix("https://")
+            .or_else(|| origin.strip_prefix("http://"))
+            .unwrap_or(&origin);
+        without_scheme
+            .split(&['/', ':'][..])
+            .next()
+            .unwrap_or("")
+            .to_string()
+    };
+
+    // Run all probes concurrently (including known API probes)
+    let (robots, sitemap, shopify, wordpress, known_api_sources) = tokio::join!(
         probe_robots(client, &origin),
         probe_sitemap(client, &origin),
         async {
@@ -103,6 +118,7 @@ pub async fn run_discovery(
                 None
             }
         },
+        probe_known_apis(&domain, client),
     );
 
     let mut sources = Vec::new();
@@ -240,6 +256,11 @@ pub async fn run_discovery(
         }
     }
 
+    // Known API sources
+    for src in &known_api_sources {
+        sources.push(src.clone());
+    }
+
     // Extra sitemap URLs from robots.txt
     let mut api_hints = Vec::new();
     if let Some(ref r) = robots {
@@ -260,6 +281,7 @@ pub async fn run_discovery(
         robots_txt: robots,
         wordpress,
         api_hints,
+        known_api_sources,
     }
 }
 
@@ -600,6 +622,478 @@ fn extract_json_keys(value: &serde_json::Value, prefix: &str) -> Vec<String> {
         }
     }
     keys
+}
+
+// ─── Known API Database ─────────────────────────────────────────────────────
+
+#[derive(Debug, Clone)]
+pub enum ApiType {
+    GraphQL,
+    RestApi,
+    WebSocket,
+    RssFeed,
+    PublicJson,
+    Blocked,
+}
+
+#[derive(Debug, Clone)]
+pub struct ApiEndpoint {
+    pub url_template: &'static str,
+    pub method: &'static str,
+    pub data_type: &'static str,
+    pub needs_auth: bool,
+    pub min_level: &'static str,
+}
+
+#[derive(Debug, Clone)]
+pub struct KnownApi {
+    pub domain_patterns: Vec<&'static str>,
+    pub name: &'static str,
+    pub api_type: ApiType,
+    pub endpoints: Vec<ApiEndpoint>,
+    pub auth_required: bool,
+    pub notes: &'static str,
+    pub antibot: Option<&'static str>,
+    pub fallback_message: Option<&'static str>,
+}
+
+fn get_known_apis() -> Vec<KnownApi> {
+    vec![
+        // ── H-E-B ──
+        KnownApi {
+            domain_patterns: vec!["heb.com", "heb-ecom-api"],
+            name: "H-E-B GraphQL",
+            api_type: ApiType::GraphQL,
+            endpoints: vec![
+                ApiEndpoint {
+                    url_template: "https://api-edge.heb-ecom-api.hebdigital-prd.com/graphql",
+                    method: "POST",
+                    data_type: "products",
+                    needs_auth: false,
+                    min_level: "L1",
+                },
+            ],
+            auth_required: false,
+            notes: "Bypasses Incapsula WAF. 44K+ products with store-specific pricing.",
+            antibot: Some("Incapsula (bypassed via API)"),
+            fallback_message: None,
+        },
+
+        // ── Kroger ──
+        KnownApi {
+            domain_patterns: vec!["kroger.com", "kroger.co"],
+            name: "Kroger API",
+            api_type: ApiType::Blocked,
+            endpoints: vec![
+                ApiEndpoint {
+                    url_template: "https://www.kroger.com/atlas/v1/product/v2/products",
+                    method: "GET",
+                    data_type: "products",
+                    needs_auth: true,
+                    min_level: "L3",
+                },
+            ],
+            auth_required: true,
+            notes: "Developer portal requires partnership application.",
+            antibot: Some("Akamai"),
+            fallback_message: Some("Kroger blocks API access. Use L3 Deep with Akamai cookie farm."),
+        },
+
+        // ── Target ──
+        KnownApi {
+            domain_patterns: vec!["target.com"],
+            name: "Target Redsky",
+            api_type: ApiType::RestApi,
+            endpoints: vec![
+                ApiEndpoint {
+                    url_template: "https://redsky.target.com/redsky_aggregations/v1/web/plp_search_v2?key=9f36aeafbe60771e321a5cc55a267d38e2578b93&channel=WEB&count=24&default_purchasability_filter=true&keyword=grocery&offset=0&page=%2Fs%2Fgrocery&pricing_store_id=2868&scheduled_delivery_store_id=2868&store_ids=2868",
+                    method: "GET",
+                    data_type: "products",
+                    needs_auth: false,
+                    min_level: "L1",
+                },
+            ],
+            auth_required: false,
+            notes: "API key is public (embedded in frontend JS). Full product catalog with prices.",
+            antibot: None,
+            fallback_message: None,
+        },
+
+        // ── Walmart ──
+        KnownApi {
+            domain_patterns: vec!["walmart.com"],
+            name: "Walmart",
+            api_type: ApiType::Blocked,
+            endpoints: vec![
+                ApiEndpoint {
+                    url_template: "https://www.walmart.com/orchestra/home/graphql/search",
+                    method: "POST",
+                    data_type: "products",
+                    needs_auth: true,
+                    min_level: "L4",
+                },
+            ],
+            auth_required: true,
+            notes: "Affiliate API limited to 5K/day. Main site heavily protected.",
+            antibot: Some("PerimeterX"),
+            fallback_message: Some("Walmart uses PerimeterX. Use L4 Full with residential proxy."),
+        },
+
+        // ── Costco ──
+        KnownApi {
+            domain_patterns: vec!["costco.com"],
+            name: "Costco",
+            api_type: ApiType::Blocked,
+            endpoints: vec![
+                ApiEndpoint {
+                    url_template: "https://www.costco.com/CatalogSearch?keyword=grocery&dept=All",
+                    method: "GET",
+                    data_type: "products",
+                    needs_auth: false,
+                    min_level: "L3",
+                },
+            ],
+            auth_required: false,
+            notes: "Cloudflare protected. Requires warmup + cookie farm.",
+            antibot: Some("Cloudflare"),
+            fallback_message: Some("Costco uses Cloudflare. Use L3 Deep with warmup + cookie farm."),
+        },
+
+        // ── TradingView ──
+        KnownApi {
+            domain_patterns: vec!["tradingview.com"],
+            name: "TradingView",
+            api_type: ApiType::RestApi,
+            endpoints: vec![
+                ApiEndpoint {
+                    url_template: "https://scanner.tradingview.com/america/scan",
+                    method: "POST",
+                    data_type: "stocks",
+                    needs_auth: false,
+                    min_level: "L1",
+                },
+            ],
+            auth_required: false,
+            notes: "Scanner API is unauthenticated POST. WebSocket requires free account for L3.",
+            antibot: None,
+            fallback_message: None,
+        },
+
+        // ── Yahoo Finance ──
+        KnownApi {
+            domain_patterns: vec!["finance.yahoo.com", "yahoo.com/finance"],
+            name: "Yahoo Finance",
+            api_type: ApiType::PublicJson,
+            endpoints: vec![
+                ApiEndpoint {
+                    url_template: "https://query1.finance.yahoo.com/v8/finance/chart/AAPL?interval=1d&range=1mo",
+                    method: "GET",
+                    data_type: "stock_chart",
+                    needs_auth: false,
+                    min_level: "L1",
+                },
+            ],
+            auth_required: false,
+            notes: "Public JSON API. Replace AAPL with any ticker symbol.",
+            antibot: None,
+            fallback_message: None,
+        },
+
+        // ── Zillow ──
+        KnownApi {
+            domain_patterns: vec!["zillow.com"],
+            name: "Zillow",
+            api_type: ApiType::Blocked,
+            endpoints: vec![
+                ApiEndpoint {
+                    url_template: "https://www.zillow.com/search/GetSearchPageState.htm",
+                    method: "GET",
+                    data_type: "listings",
+                    needs_auth: false,
+                    min_level: "L3",
+                },
+            ],
+            auth_required: false,
+            notes: "Cloudflare protected. Zestimate data available via unofficial endpoints.",
+            antibot: Some("Cloudflare"),
+            fallback_message: Some("Zillow uses Cloudflare. Use L3+ with cookie farm for listing data."),
+        },
+
+        // ── Reddit ──
+        KnownApi {
+            domain_patterns: vec!["reddit.com"],
+            name: "Reddit",
+            api_type: ApiType::PublicJson,
+            endpoints: vec![
+                ApiEndpoint {
+                    url_template: "https://www.reddit.com/r/all.json?limit=25",
+                    method: "GET",
+                    data_type: "posts",
+                    needs_auth: false,
+                    min_level: "L1",
+                },
+            ],
+            auth_required: false,
+            notes: "Append .json to any Reddit URL. OAuth API at oauth.reddit.com for 100 req/min.",
+            antibot: None,
+            fallback_message: None,
+        },
+
+        // ── Amazon / Whole Foods ──
+        KnownApi {
+            domain_patterns: vec!["amazon.com", "wholefoodsmarket.com"],
+            name: "Amazon",
+            api_type: ApiType::Blocked,
+            endpoints: vec![
+                ApiEndpoint {
+                    url_template: "https://www.amazon.com/s?k=grocery",
+                    method: "GET",
+                    data_type: "products",
+                    needs_auth: false,
+                    min_level: "L4",
+                },
+            ],
+            auth_required: false,
+            notes: "Heavy anti-bot. wholefoodsmarket.com 301s to Amazon.",
+            antibot: Some("Amazon WAF"),
+            fallback_message: Some("Amazon uses advanced WAF. Use L4 Full with residential proxy + browser."),
+        },
+    ]
+}
+
+/// Probe known APIs for a domain. Called during discovery alongside Shopify/sitemap probes.
+pub async fn probe_known_apis(domain: &str, client: &Client) -> Vec<DataSource> {
+    let known = get_known_apis();
+    let mut sources = Vec::new();
+
+    for api in &known {
+        if !api.domain_patterns.iter().any(|p| domain.contains(p)) {
+            continue;
+        }
+
+        // For blocked APIs, immediately report them without probing
+        if matches!(api.api_type, ApiType::Blocked) {
+            for endpoint in &api.endpoints {
+                let msg = api.fallback_message.unwrap_or("API access blocked at this level.");
+                sources.push(DataSource {
+                    name: format!("{} -- BLOCKED", api.name),
+                    url: endpoint.url_template.to_string(),
+                    item_count: 0,
+                    fields: vec![],
+                    accessible: false,
+                    sample_value: Some(format!(
+                        "Requires {}. {}{}",
+                        endpoint.min_level,
+                        msg,
+                        api.antibot.map(|a| format!(" Anti-bot: {a}.")).unwrap_or_default()
+                    )),
+                });
+            }
+            continue;
+        }
+
+        // For non-blocked APIs, try probing each endpoint
+        for endpoint in &api.endpoints {
+            let url = endpoint.url_template.to_string();
+
+            let result = if endpoint.method == "POST" {
+                // For POST endpoints (GraphQL, TradingView scanner), send a minimal body
+                let body = match api.name {
+                    "H-E-B GraphQL" => {
+                        r#"{"operationName":"ProductSearch","variables":{"query":"milk","store":"166","limit":1},"query":"query ProductSearch($query:String!,$store:String!,$limit:Int){searchProducts(query:$query,storeId:$store,limit:$limit){products{name upc price{regular}}}}"}"#
+                    }
+                    "TradingView" => {
+                        r#"{"filter":[{"left":"market_cap_basic","operation":"nempty"}],"symbols":{"query":{"types":["stock"]}},"columns":["name","close","market_cap_basic"],"range":[0,1]}"#
+                    }
+                    _ => "{}",
+                };
+                client
+                    .post(&url)
+                    .header("Content-Type", "application/json")
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+                    .body(body.to_string())
+                    .timeout(std::time::Duration::from_secs(10))
+                    .send()
+                    .await
+            } else {
+                client
+                    .get(&url)
+                    .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+                    .timeout(std::time::Duration::from_secs(10))
+                    .send()
+                    .await
+            };
+
+            match result {
+                Ok(resp) if resp.status().is_success() => {
+                    // API works -- try to extract item count and fields
+                    let (item_count, fields, sample) = match resp.json::<serde_json::Value>().await {
+                        Ok(json) => parse_api_response(&json, endpoint.data_type, api.name),
+                        Err(_) => (0, vec![], None),
+                    };
+
+                    sources.push(DataSource {
+                        name: format!("{} ({})", api.name, endpoint.data_type),
+                        url: url.clone(),
+                        item_count: if item_count > 0 { item_count } else { 1 },
+                        fields,
+                        accessible: true,
+                        sample_value: sample.or_else(|| Some(format!(
+                            "API Available at {}. {}",
+                            endpoint.min_level,
+                            api.notes
+                        ))),
+                    });
+                }
+                Ok(resp) => {
+                    let status = resp.status();
+                    let msg = api.fallback_message.unwrap_or("API returned non-success status.");
+                    sources.push(DataSource {
+                        name: format!("{} -- BLOCKED ({})", api.name, status.as_u16()),
+                        url: url.clone(),
+                        item_count: 0,
+                        fields: vec![],
+                        accessible: false,
+                        sample_value: Some(format!(
+                            "Try {} for access. {}{}",
+                            endpoint.min_level,
+                            msg,
+                            api.antibot.map(|a| format!(" Anti-bot: {a}.")).unwrap_or_default()
+                        )),
+                    });
+                }
+                Err(e) => {
+                    tracing::debug!("Known API probe failed for {}: {e}", api.name);
+                    // Network error -- report as blocked
+                    sources.push(DataSource {
+                        name: format!("{} -- UNREACHABLE", api.name),
+                        url: url.clone(),
+                        item_count: 0,
+                        fields: vec![],
+                        accessible: false,
+                        sample_value: Some(format!(
+                            "Connection failed. Try {} with proxy.{}",
+                            endpoint.min_level,
+                            api.antibot.map(|a| format!(" Anti-bot: {a}.")).unwrap_or_default()
+                        )),
+                    });
+                }
+            }
+        }
+    }
+
+    sources
+}
+
+/// Parse an API response to extract item count, field names, and a sample value.
+fn parse_api_response(
+    json: &serde_json::Value,
+    data_type: &str,
+    api_name: &str,
+) -> (usize, Vec<String>, Option<String>) {
+    // Try common response structures
+
+    // H-E-B GraphQL: data.searchProducts.products[]
+    if api_name.contains("H-E-B") {
+        if let Some(products) = json
+            .pointer("/data/searchProducts/products")
+            .and_then(|v| v.as_array())
+        {
+            let count = products.len();
+            let fields = products.first()
+                .map(|p| extract_json_keys(p, ""))
+                .unwrap_or_default();
+            let sample = products.first()
+                .and_then(|p| p.get("name"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            return (count, fields, sample);
+        }
+    }
+
+    // Target Redsky: data.search.products[]
+    if api_name.contains("Target") {
+        if let Some(products) = json
+            .pointer("/data/search/products")
+            .and_then(|v| v.as_array())
+        {
+            let count = json.pointer("/data/search/search_response/typed_metadata/total_num_results")
+                .and_then(|v| v.as_u64())
+                .map(|n| n as usize)
+                .unwrap_or(products.len());
+            let fields = products.first()
+                .map(|p| extract_json_keys(p, ""))
+                .unwrap_or_default();
+            let sample = products.first()
+                .and_then(|p| p.pointer("/item/product_description/title"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            return (count, fields, sample);
+        }
+    }
+
+    // TradingView scanner: data[]
+    if api_name.contains("TradingView") {
+        if let Some(data) = json.get("data").and_then(|v| v.as_array()) {
+            let total = json.get("totalCount").and_then(|v| v.as_u64()).unwrap_or(data.len() as u64) as usize;
+            let sample = data.first()
+                .and_then(|d| d.get("d"))
+                .and_then(|d| d.as_array())
+                .and_then(|arr| arr.first())
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            return (total, vec!["name".into(), "close".into(), "market_cap".into()], sample);
+        }
+    }
+
+    // Yahoo Finance: chart.result[]
+    if api_name.contains("Yahoo") {
+        if let Some(result) = json.pointer("/chart/result") .and_then(|v| v.as_array()) {
+            let count = result.len();
+            let fields = vec!["timestamp".into(), "open".into(), "high".into(), "low".into(), "close".into(), "volume".into()];
+            let sample = result.first()
+                .and_then(|r| r.pointer("/meta/symbol"))
+                .and_then(|v| v.as_str())
+                .map(|s| format!("Chart data for {s}"));
+            return (count, fields, sample);
+        }
+    }
+
+    // Reddit: data.children[]
+    if api_name.contains("Reddit") {
+        if let Some(children) = json.pointer("/data/children").and_then(|v| v.as_array()) {
+            let count = children.len();
+            let total = json.pointer("/data/dist").and_then(|v| v.as_u64()).unwrap_or(count as u64) as usize;
+            let fields = vec!["title".into(), "author".into(), "score".into(), "num_comments".into(), "url".into(), "subreddit".into()];
+            let sample = children.first()
+                .and_then(|c| c.pointer("/data/title"))
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            return (total, fields, sample);
+        }
+    }
+
+    // Generic: try to find an array in the top-level response
+    if let Some(obj) = json.as_object() {
+        for (key, val) in obj {
+            if let Some(arr) = val.as_array() {
+                if !arr.is_empty() {
+                    let fields = arr.first()
+                        .map(|item| extract_json_keys(item, ""))
+                        .unwrap_or_default();
+                    return (arr.len(), fields, Some(format!("{} items in '{key}'", arr.len())));
+                }
+            }
+        }
+    }
+
+    // Single object response
+    if json.is_object() {
+        let fields = extract_json_keys(json, "");
+        return (1, fields, None);
+    }
+
+    (0, vec![], None)
 }
 
 fn extract_origin(url: &str) -> String {
