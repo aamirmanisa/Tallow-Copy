@@ -105,6 +105,30 @@ fn expand_shopify_urls(base_domain: &str) -> Vec<String> {
     urls
 }
 
+/// Extract domain from URL for retry intelligence tracking.
+fn domain_from_url(url: &str) -> String {
+    let without_scheme = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .unwrap_or(url);
+    without_scheme
+        .split('/')
+        .next()
+        .unwrap_or(without_scheme)
+        .split(':')
+        .next()
+        .unwrap_or(without_scheme)
+        .to_string()
+}
+
+/// Helper: get current epoch seconds for DeadLetter timestamps.
+fn epoch_now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
 /// Build a request with stealth headers appropriate for the given level.
 fn build_stealth_request(
     client: &reqwest::Client,
@@ -380,6 +404,13 @@ async fn run_job(state: AppState, job_id: Uuid, user_id: Uuid, config: serde_jso
                                 continue;
                             }
 
+                            // Tallow Engine: record success for the Shopify API page fetch
+                            retry_intel.record_success(
+                                &domain_from_url(&url), &proxy_tag,
+                                latency_ms as u64, &level,
+                                Some(pick_ua(req_index.saturating_sub(1))),
+                            );
+
                             for product in products {
                                 let product_title = product.get("title")
                                     .and_then(|t| t.as_str())
@@ -524,6 +555,13 @@ async fn run_job(state: AppState, job_id: Uuid, user_id: Uuid, config: serde_jso
 
                         // Shopify collections.json response
                         if let Some(collections) = json.get("collections").and_then(|c| c.as_array()) {
+                            // Tallow Engine: record success for the collections page fetch
+                            retry_intel.record_success(
+                                &domain_from_url(&url), &proxy_tag,
+                                latency_ms as u64, &level,
+                                Some(pick_ua(req_index.saturating_sub(1))),
+                            );
+
                             for collection in collections {
                                 let coll_title = collection.get("title")
                                     .and_then(|t| t.as_str())
@@ -700,9 +738,107 @@ async fn run_job(state: AppState, job_id: Uuid, user_id: Uuid, config: serde_jso
                 completed += 1;
                 cur_vendor = vendor.clone();
                 cur_extraction_fields = extraction_fields;
+
+                // Tallow Engine: record success for retry intelligence learning
+                retry_intel.record_success(
+                    &domain_from_url(&url), &proxy_tag,
+                    latency_ms as u64, &level,
+                    Some(pick_ua(req_index.saturating_sub(1))),
+                );
             }
             Err(e) => {
-                tracing::warn!("job {job_id} fetch error for {url}: {e}");
+                let err_str = e.to_string();
+                tracing::warn!("job {job_id} fetch error for {url}: {err_str}");
+
+                // Tallow Engine: classify failure + intelligent retry
+                let failure_type = retry_intel.classify_failure(
+                    None, &HashMap::new(), "", &err_str,
+                );
+                let dl = DeadLetter {
+                    id: format!("{job_id}-{url_idx}"),
+                    job_type: "scrape".to_string(),
+                    target: domain_from_url(&url),
+                    url: url.clone(),
+                    attempts: 1,
+                    final_error: err_str.clone(),
+                    last_http_status: None,
+                    response_body_snippet: String::new(),
+                    response_headers: HashMap::new(),
+                    failed_at: epoch_now(),
+                    reason_category: FailureCategory::NetworkError,
+                };
+                retry_intel.record_failure(&dl);
+                let rec = retry_intel.recommend_retry(&dl);
+
+                let retry_log = format!(
+                    "RETRY_INTEL: {} | retry={} delay={}ms change_proxy={} escalate={} confidence={:.0}%%  --  {}",
+                    failure_type.as_str(), rec.should_retry, rec.delay_ms,
+                    rec.change_proxy, rec.upgrade_tier,
+                    rec.confidence * 100.0, rec.reason,
+                );
+                tracing::info!("{retry_log}");
+
+                // If retryable, wait the recommended delay and retry once
+                if rec.should_retry && rec.suggested_max_retries > 0 {
+                    tokio::time::sleep(std::time::Duration::from_millis(rec.delay_ms)).await;
+                    let retry_result = build_stealth_request(&client, &url, &level, req_index)
+                        .send()
+                        .await;
+                    req_index += 1;
+
+                    if let Ok(retry_resp) = retry_result {
+                        if retry_resp.status().is_success() {
+                            let retry_latency = fetch_start.elapsed().as_millis() as i64;
+                            let retry_body = retry_resp.text().await.unwrap_or_default();
+                            let bh = hash_data(retry_body.as_bytes());
+                            let enc = encrypt_data(retry_body.as_bytes());
+
+                            query(
+                                "INSERT INTO scrape_results (job_id, url, status_code, body_hash, latency_ms, proxy_used, level, encrypted_data) \
+                                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)"
+                            )
+                                .bind(job_id).bind(&url).bind(200i32).bind(&bh)
+                                .bind(retry_latency).bind(&state.config.proxy_url)
+                                .bind(&level).bind(&enc)
+                                .execute(&state.pg).await?;
+
+                            retry_intel.record_success(
+                                &domain_from_url(&url), &proxy_tag,
+                                retry_latency as u64, &level,
+                                Some(pick_ua(req_index.saturating_sub(1))),
+                            );
+                            completed += 1;
+                            tracing::info!("job {job_id} retry SUCCESS for {url}");
+
+                            let elapsed_secs = start_time.elapsed().as_secs_f64().max(0.001);
+                            let done = completed + failed;
+                            let rate = done as f64 / elapsed_secs;
+                            let remaining = total - done;
+                            let eta = if rate > 0.0 { Some((remaining as f64 / rate) as i64) } else { None };
+                            let _ = state.progress_tx.send(JobProgress {
+                                job_id, status: "running".to_string(),
+                                total, completed, failed,
+                                percent: if total > 0 { done as f64 / total as f64 * 100.0 } else { 0.0 },
+                                current_url: Some(url.clone()), vendor: cur_vendor.clone(),
+                                rate_per_sec: rate, eta_seconds: eta,
+                                log_line: Some(format!("RETRY OK: {url} | {retry_log}")),
+                            });
+
+                            query("UPDATE jobs SET completed_urls = $1, failed_urls = $2 WHERE id = $3")
+                                .bind(completed as i32).bind(failed as i32).bind(job_id)
+                                .execute(&state.pg).await?;
+
+                            if rate_delay_ms > 0 {
+                                let delay = if level.starts_with("L3") || level.starts_with("L4") || level.starts_with("L5") {
+                                    stealth_delay_ms(rate_delay_ms)
+                                } else { rate_delay_ms };
+                                tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
+                            }
+                            continue;
+                        }
+                    }
+                    tracing::warn!("job {job_id} retry also failed for {url}");
+                }
 
                 query(
                     "INSERT INTO scrape_results (job_id, url, status_code, latency_ms) \
@@ -771,6 +907,8 @@ async fn run_job(state: AppState, job_id: Uuid, user_id: Uuid, config: serde_jso
         .await?;
 
     // Final progress broadcast
+    let dedup_count = url_dedup.count();
+    let intel_domains = retry_intel.known_domain_count();
     let _ = state.progress_tx.send(JobProgress {
         job_id,
         status: "completed".to_string(),
@@ -782,10 +920,14 @@ async fn run_job(state: AppState, job_id: Uuid, user_id: Uuid, config: serde_jso
         vendor: None,
         rate_per_sec: 0.0,
         eta_seconds: Some(0),
-        log_line: Some("job completed".to_string()),
+        log_line: Some(format!(
+            "job completed | dedup_urls={dedup_count} intel_domains={intel_domains}"
+        )),
     });
 
-    tracing::info!("job {job_id} completed: {completed} ok, {failed} failed");
+    tracing::info!(
+        "job {job_id} completed: {completed} ok, {failed} failed, {dedup_count} unique URLs, {intel_domains} domains tracked"
+    );
 
     // Fire webhook on job completion
     fire_completion_webhook(&state, user_id, job_id, &job_name, completed, failed).await;
