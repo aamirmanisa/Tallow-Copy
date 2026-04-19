@@ -1,0 +1,52 @@
+---
+export const prerender = false;
+import Layout from '../layouts/Layout.astro';
+import ChangeLog from '../components/ChangeLog.svelte';
+---
+
+<Layout title="Changes - Tallow" showNavSearch={true}>
+  <main class="changes-wrap">
+    <p class="section-label">CHANGE LOG</p>
+    <h1 class="changes-heading">Recent Changes</h1>
+    <p class="changes-sub">Real-time change detection across all monitored URLs. Price drops, increases, and content updates.</p>
+
+    <ChangeLog client:load limit={50} />
+  </main>
+</Layout>
+
+<style>
+  .changes-wrap {
+    max-width: 700px;
+    margin: 0 auto;
+    padding: 40px clamp(24px, 5vw, 40px);
+  }
+
+  .section-label {
+    font-family: var(--sans);
+    font-size: 11px;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.25em;
+    color: var(--ink-30);
+    margin-bottom: 8px;
+  }
+
+  .changes-heading {
+    font-family: var(--serif);
+    font-size: 36px;
+    font-weight: 400;
+    letter-spacing: -0.02em;
+    color: var(--text);
+    line-height: 1.1;
+    margin-bottom: 8px;
+  }
+
+  .changes-sub {
+    font-family: var(--sans);
+    font-size: 15px;
+    font-weight: 300;
+    color: var(--ink-30);
+    line-height: 1.5;
+    margin-bottom: 36px;
+  }
+</style>

@@ -40,6 +40,8 @@ export interface SearchResultItem {
   extracted?: Record<string, any> | null;
   latency_ms?: number | null;
   created_at: string;
+  /** Semantic similarity score from hybrid vector search (0.0-1.0) */
+  semantic_score?: number | null;
 }
 
 export interface SearchResponse {

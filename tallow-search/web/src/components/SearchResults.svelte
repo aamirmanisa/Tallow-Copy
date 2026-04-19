@@ -80,8 +80,10 @@
     const vendor = r.metadata?.vendor || r.metadata?.anti_bot || '';
     const hasDirectApi = r.metadata?.direct_api === 'true';
     const noAntiBot = r.metadata?.no_anti_bot === 'true';
+    const semanticScore = r.semantic_score ?? null;
+    const isSemanticMatch = semanticScore != null && semanticScore > 0;
 
-    return { store, title, desc, price, unit, category, isSnap, isOrganic, isBestPrice, vendor, hasDirectApi, noAntiBot, raw: r };
+    return { store, title, desc, price, unit, category, isSnap, isOrganic, isBestPrice, vendor, hasDirectApi, noAntiBot, semanticScore, isSemanticMatch, raw: r };
   }
 
   async function doSearch(append = false) {
@@ -252,6 +254,9 @@
               {/if}
               {#if item.noAntiBot}
                 <span class="tag tag-green">No anti-bot</span>
+              {/if}
+              {#if item.isSemanticMatch}
+                <span class="tag tag-semantic" title="Matched via semantic similarity ({(item.semanticScore * 100).toFixed(0)}%)">Semantic match</span>
               {/if}
             </div>
           </div>
@@ -491,6 +496,12 @@
   .tag-amber {
     color: var(--amber);
     border: 0.5px solid var(--amber);
+    background: transparent;
+  }
+
+  .tag-semantic {
+    color: #7C3AED;
+    border: 0.5px solid #7C3AED;
     background: transparent;
   }
 

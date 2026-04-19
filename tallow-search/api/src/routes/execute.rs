@@ -660,23 +660,32 @@ async fn run_job(state: AppState, job_id: Uuid, user_id: Uuid, config: serde_jso
                     }
                 }
 
-                // Index into Meilisearch
+                // Index into Meilisearch (with vector embedding for hybrid search)
                 if let Some(ref meili) = state.meili {
                     let result_id: Uuid = insert_row.try_get("id").unwrap_or_default();
                     let title = extracted.get("title")
                         .and_then(|t| t.as_str())
                         .unwrap_or("");
+                    let extracted_text = serde_json::to_string(&extracted).unwrap_or_default();
+
+                    // Build embedding text from title + description + extracted
+                    let embed_text = format!("{} {}", title, extracted_text);
+                    let embedding = pseudo_embedding(&embed_text);
+
                     let doc = serde_json::json!({
                         "id": result_id.to_string(),
                         "job_id": job_id.to_string(),
                         "url": url,
                         "title": title,
-                        "extracted_text": serde_json::to_string(&extracted).unwrap_or_default(),
+                        "extracted_text": extracted_text,
                         "vendor": vendor.clone().unwrap_or_default(),
                         "status_code": status_code,
                         "level": level,
                         "latency_ms": latency_ms,
                         "created_at": chrono::Utc::now().to_rfc3339(),
+                        "_vectors": {
+                            "default": embedding
+                        }
                     });
                     let index = meili.index("scrape_results");
                     index.add_documents(&[doc], Some("id")).await.ok();
