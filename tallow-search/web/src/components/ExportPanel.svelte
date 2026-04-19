@@ -3,8 +3,8 @@
   import { toast } from '../stores/toast';
   import { listJobs, exportJob } from '../lib/api';
 
-  interface Job { id: string; query: string; status: string; created_at: string; }
-  interface RecentExport { id: string; format: string; url: string; created_at: string; title?: string; }
+  interface Job { id: string; name: string; status: string; created_at: string; }
+  interface RecentExport { id: string; format: string; file_path: string; created_at: string; file_size: number; }
 
   let jobs: Job[] = $state([]);
   let selectedJob = $state('');
@@ -17,7 +17,7 @@
   let cronExpr = $state('0 9 * * *');
   let recentExports: RecentExport[] = $state([]);
 
-  const formats = ['CSV', 'XLSX', 'PDF', 'DOCX', 'PPTX', 'JSON'];
+  const formats = ['CSV', 'JSON'];
   const presets: Record<string, string> = {
     daily: '0 9 * * *',
     weekly: '0 9 * * 1',
@@ -57,8 +57,8 @@
     downloadUrl = '';
     try {
       for (const fmt of selectedFormats) {
-        const fmtLower = fmt.toLowerCase() as 'json' | 'csv' | 'jsonl' | 'parquet';
-        const result = await exportJob(selectedJob, fmtLower);
+        const fmtLower = fmt.toLowerCase() as 'json' | 'csv';
+        const result = await exportJob(selectedJob, fmtLower, title || undefined);
         if (result.id) {
           downloadUrl = `/api/v1/exports/${result.id}/download`;
         }
@@ -83,7 +83,7 @@
   <select class="select" bind:value={selectedJob}>
     <option value="">Select a job...</option>
     {#each jobs as job}
-      <option value={job.id}>{job.query} — {job.status}</option>
+      <option value={job.id}>{job.name} — {job.status}</option>
     {/each}
   </select>
 
@@ -152,7 +152,7 @@
         <div class="recent-item">
           <span class="recent-fmt">{exp.format}</span>
           <span class="recent-date">{new Date(exp.created_at).toLocaleDateString()}</span>
-          <a class="recent-dl" href={exp.url} target="_blank" rel="noopener noreferrer">Download</a>
+          <a class="recent-dl" href="/api/v1/exports/{exp.id}/download" target="_blank" rel="noopener noreferrer">Download</a>
         </div>
       {/each}
     </div>

@@ -3,12 +3,16 @@ import type {
   Job,
   JobProgress,
   ScrapeResult,
+  ResultsResponse,
+  SearchResponse,
   SiteAnalysis,
   AdaptiveAnalysis,
   Export,
   ProxyEntry,
-  Preset,
-  LevelConfig,
+  ProxyListResponse,
+  PresetSummary,
+  PresetDetailResponse,
+  LevelSummary,
 } from './types';
 
 const BASE = '/api/v1';
@@ -58,7 +62,7 @@ export function login(username: string): Promise<AuthResponse> {
 }
 
 // Search
-export function search(query: string, options?: { offset?: number; limit?: number; filters?: string }): Promise<{ results: ScrapeResult[]; total: number }> {
+export function search(query: string, options?: { offset?: number; limit?: number; filters?: string }): Promise<SearchResponse> {
   const params = new URLSearchParams({ q: query });
   if (options?.offset) params.set('offset', String(options.offset));
   if (options?.limit) params.set('limit', String(options.limit));
@@ -88,11 +92,10 @@ export function listJobs(status?: string): Promise<Job[]> {
   return request(`/jobs${params}`);
 }
 
-export function createJob(data: { name: string; urls: string[]; preset_id?: string; [key: string]: any }): Promise<Job> {
-  const { name, urls, ...rest } = data;
+export function createJob(data: { name: string; config: Record<string, any> }): Promise<Job> {
   return request('/jobs', {
     method: 'POST',
-    body: JSON.stringify({ name, config: { urls, ...rest } }),
+    body: JSON.stringify(data),
   });
 }
 
@@ -112,7 +115,8 @@ export function stopJob(id: string): Promise<Job> {
   return request(`/jobs/${id}/stop`, { method: 'POST' });
 }
 
-export function jobResults(id: string, options?: { offset?: number; limit?: number }): Promise<{ results: ScrapeResult[]; total: number }> {
+// Job results
+export function jobResults(id: string, options?: { offset?: number; limit?: number }): Promise<ResultsResponse> {
   const params = new URLSearchParams();
   if (options?.offset) params.set('offset', String(options.offset));
   if (options?.limit) params.set('limit', String(options.limit));
@@ -121,10 +125,10 @@ export function jobResults(id: string, options?: { offset?: number; limit?: numb
 }
 
 // Exports
-export function exportJob(id: string, format: 'json' | 'csv' | 'jsonl' | 'parquet'): Promise<Export> {
+export function exportJob(id: string, format: 'json' | 'csv', title?: string): Promise<Export> {
   return request(`/jobs/${id}/export`, {
     method: 'POST',
-    body: JSON.stringify({ format }),
+    body: JSON.stringify({ format, title }),
   });
 }
 
@@ -133,14 +137,14 @@ export function downloadExport(exportId: string): string {
 }
 
 // Proxies
-export function listProxies(): Promise<ProxyEntry[]> {
+export function listProxies(): Promise<ProxyListResponse> {
   return request('/proxies');
 }
 
-export function addProxy(proxy: Omit<ProxyEntry, 'id' | 'alive' | 'last_checked' | 'latency_ms'>): Promise<ProxyEntry> {
+export function addProxy(data: { url: string; proxy_type?: string }): Promise<ProxyEntry> {
   return request('/proxies', {
     method: 'POST',
-    body: JSON.stringify(proxy),
+    body: JSON.stringify(data),
   });
 }
 
@@ -149,22 +153,22 @@ export function removeProxy(id: string): Promise<void> {
 }
 
 // Presets
-export function listPresets(): Promise<Preset[]> {
+export function listPresets(): Promise<PresetSummary[]> {
   return request('/presets');
 }
 
-export function getPreset(id: string): Promise<Preset> {
-  return request(`/presets/${id}`);
+export function getPreset(domain: string): Promise<PresetDetailResponse> {
+  return request(`/presets/${encodeURIComponent(domain)}`);
 }
 
 // Levels
-export function getLevels(): Promise<LevelConfig[]> {
+export function getLevels(): Promise<LevelSummary[]> {
   return request('/presets/levels');
 }
 
 // SSE progress stream
 export function progressStream(jobId: string): EventSource {
   const token = getToken();
-  const url = `/api/v1/sse/jobs/${jobId}${token ? '?token=' + encodeURIComponent(token) : ''}`;
+  const url = `${BASE}/sse/jobs/${jobId}${token ? '?token=' + encodeURIComponent(token) : ''}`;
   return new EventSource(url);
 }

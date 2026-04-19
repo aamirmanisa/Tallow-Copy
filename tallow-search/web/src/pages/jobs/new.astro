@@ -52,10 +52,10 @@ import Layout from '../../layouts/Layout.astro';
     }
 
     try {
-      const data: any = { name, urls };
-      if (level) data.level = level;
+      const config: any = { urls };
+      if (level) config.level = level;
 
-      const job = await createJob(data);
+      const job = await createJob({ name, config });
       await startJob(job.id);
       window.location.href = `/jobs/${job.id}`;
     } catch (err: any) {

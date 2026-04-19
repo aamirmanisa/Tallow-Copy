@@ -101,9 +101,9 @@
       elapsed = Math.round(performance.now() - start);
 
       if (append) {
-        results = [...results, ...res.hits];
+        results = [...results, ...res.results];
       } else {
-        results = res.hits;
+        results = res.results;
       }
       total = res.total;
 

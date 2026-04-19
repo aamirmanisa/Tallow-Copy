@@ -1,43 +1,86 @@
+// ─── Job ────────────────────────────────────────────────────────────────────
 export interface Job {
   id: string;
   name: string;
-  status: 'pending' | 'running' | 'paused' | 'completed' | 'failed' | 'cancelled';
-  preset_id?: string;
-  urls: string[];
-  created_at: string;
-  started_at?: string;
-  completed_at?: string;
+  status: string;
+  config: Record<string, any>;
   total_urls: number;
   completed_urls: number;
   failed_urls: number;
-  error?: string;
+  created_at: string;
+  started_at?: string | null;
+  completed_at?: string | null;
 }
 
+// ─── Scrape Results ─────────────────────────────────────────────────────────
 export interface ScrapeResult {
+  id: string;
+  url: string;
+  status_code?: number | null;
+  body_hash?: string | null;
+  vendor?: string | null;
+  extracted?: Record<string, any> | null;
+  proxy_used?: string | null;
+  latency_ms?: number | null;
+  created_at: string;
+}
+
+export interface ResultsResponse {
+  total: number;
+  results: ScrapeResult[];
+}
+
+// ─── Search ─────────────────────────────────────────────────────────────────
+export interface SearchResultItem {
   id: string;
   job_id: string;
   url: string;
-  status_code: number;
-  vendor?: string;
-  extracted?: Record<string, any>;
-  latency_ms?: number;
+  status_code?: number | null;
+  vendor?: string | null;
+  extracted?: Record<string, any> | null;
+  latency_ms?: number | null;
   created_at: string;
+}
+
+export interface SearchResponse {
+  total: number;
+  results: SearchResultItem[];
+  took_ms?: number | null;
+  source?: string | null;
+}
+
+// ─── Site Analysis ──────────────────────────────────────────────────────────
+export interface StrategySummary {
+  min_proxy_tier: string;
+  requires_browser: boolean;
+}
+
+export interface VendorSummary {
+  name: string;
+  confidence: number;
+  signals: string[];
+  strategy: StrategySummary;
+}
+
+export interface ImagePriceSummary {
+  detected: boolean;
+  confidence: number;
+  image_count: number;
+  signals: string[];
+  recommended_action: string;
 }
 
 export interface SiteAnalysis {
   url: string;
-  title: string;
-  description?: string;
-  technologies: string[];
-  headers: Record<string, string>;
-  robots_txt?: string;
-  sitemap_urls: string[];
-  page_count_estimate: number;
-  has_api: boolean;
-  anti_bot: string[];
-  recommended_preset?: string;
+  status_code: number;
+  vendors: VendorSummary[];
+  recommended_level: string;
+  recommended_level_rank: number;
+  image_prices: ImagePriceSummary;
+  headers_sampled: Record<string, string>;
 }
 
+// ─── Adaptive Analysis ──────────────────────────────────────────────────────
 export interface DetectedField {
   name: string;
   selector: string;
@@ -86,96 +129,84 @@ export interface AdaptiveAnalysis {
   crypto_layers: number;
 }
 
-export interface JobProgress {
-  job_id: string;
-  status: Job['status'];
-  total: number;
-  completed: number;
-  failed: number;
-  rate_per_second: number;
-  eta_seconds?: number;
-  current_url?: string;
-}
-
+// ─── Export ──────────────────────────────────────────────────────────────────
 export interface Export {
   id: string;
-  job_id: string;
-  format: 'json' | 'csv' | 'jsonl' | 'parquet';
-  status: 'pending' | 'ready' | 'expired';
-  url?: string;
-  size_bytes?: number;
+  format: string;
+  file_size: number;
+  file_path: string;
   created_at: string;
-  expires_at?: string;
 }
 
+// ─── Proxies ────────────────────────────────────────────────────────────────
 export interface ProxyEntry {
   id: string;
-  protocol: 'http' | 'https' | 'socks5';
-  host: string;
-  port: number;
-  username?: string;
-  password?: string;
-  country?: string;
-  latency_ms?: number;
-  alive: boolean;
-  last_checked?: string;
-}
-
-export interface Preset {
-  id: string;
-  name: string;
-  description?: string;
-  config: {
-    concurrency: number;
-    delay_ms: number;
-    timeout_ms: number;
-    max_retries: number;
-    rotate_ip: boolean;
-    render_js: boolean;
-    respect_robots: boolean;
-    user_agent?: string;
-    headers?: Record<string, string>;
-    selectors?: Record<string, string>;
-  };
-  builtin: boolean;
-}
-
-export interface LevelConfig {
-  name: string;
-  max_concurrent_jobs: number;
-  max_urls_per_job: number;
-  max_requests_per_minute: number;
-  storage_limit_mb: number;
-  proxy_access: boolean;
-  js_rendering: boolean;
-}
-
-export interface WebhookConfig {
-  id: string;
   url: string;
-  events: string[];
-  secret?: string;
-  active: boolean;
+  proxy_type: string;
+  is_active: boolean;
+  created_at: string;
 }
 
-export interface AlertConfig {
-  id: string;
-  type: 'job_complete' | 'job_failed' | 'rate_limit' | 'proxy_down';
-  channel: 'webhook' | 'push' | 'email';
-  enabled: boolean;
+export interface ProxyListResponse {
+  proxies: ProxyEntry[];
+  default_proxy: string;
 }
 
+// ─── Presets ────────────────────────────────────────────────────────────────
+export interface PresetSummary {
+  domain: string;
+  display_name: string;
+  brand_color: string;
+  default_level: string;
+  default_level_rank: number;
+}
+
+export interface LevelSummary {
+  rank: number;
+  name: string;
+  description: string;
+}
+
+export interface SiteLevelSummary {
+  description: string;
+  data_fields: string[];
+  endpoints: string[];
+  requires_auth: boolean;
+  estimated_items: string;
+  estimated_time: string;
+}
+
+export interface PresetLevelDetail {
+  rank: number;
+  name: string;
+  description: string;
+  config: Record<string, any>;
+  site_data?: SiteLevelSummary | null;
+}
+
+export interface PresetDetailResponse {
+  domain: string;
+  display_name: string;
+  brand_color: string;
+  default_level: string;
+  levels: PresetLevelDetail[];
+}
+
+// ─── Auth ───────────────────────────────────────────────────────────────────
 export interface AuthResponse {
   token: string;
   user_id: string;
   username: string;
 }
 
-export interface SearchResult<T = ScrapeResult> {
-  hits: T[];
-  query: string;
-  processing_time_ms: number;
-  estimated_total_hits: number;
-  offset: number;
-  limit: number;
+// ─── Job Progress (SSE) ────────────────────────────────────────────────────
+export interface JobProgress {
+  job_id: string;
+  status: string;
+  total: number;
+  completed: number;
+  failed: number;
+  rate_per_second: number;
+  eta_seconds?: number;
+  current_url?: string;
 }
