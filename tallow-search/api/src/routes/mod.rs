@@ -6,9 +6,21 @@ mod health;
 pub mod auth;
 pub mod export;
 mod proxies;
+mod search;
+mod analyze;
+mod jobs;
+mod presets;
+mod execute;
+mod results;
+mod sse;
 
 pub fn router(state: AppState) -> Router<AppState> {
+    // Authenticated routes
     let authed = Router::new()
+        .merge(jobs::routes())
+        .merge(analyze::routes())
+        .merge(execute::routes())
+        .merge(results::routes())
         .merge(export::routes())
         .merge(proxies::routes())
         .route_layer(middleware::from_fn_with_state(
@@ -16,8 +28,12 @@ pub fn router(state: AppState) -> Router<AppState> {
             crate::auth::auth_middleware,
         ));
 
+    // Public routes (no auth)
     Router::new()
         .merge(health::routes())
         .merge(auth::routes())
+        .merge(search::routes())
+        .merge(presets::routes())
+        .merge(sse::routes())
         .merge(authed)
 }
