@@ -125,7 +125,8 @@ export function jobResults(id: string, options?: { offset?: number; limit?: numb
 }
 
 // Exports
-export function exportJob(id: string, format: 'json' | 'csv', title?: string): Promise<Export> {
+export type ExportFormat = 'csv' | 'json' | 'xlsx' | 'pdf' | 'docx' | 'pptx';
+export function exportJob(id: string, format: ExportFormat, title?: string): Promise<Export> {
   return request(`/jobs/${id}/export`, {
     method: 'POST',
     body: JSON.stringify({ format, title }),
@@ -185,6 +186,32 @@ export function testWebhook(url: string): Promise<any> {
   });
 }
 
+// Integrations (Discord / Telegram)
+export function getIntegrations(): Promise<any> {
+  return request('/integrations');
+}
+
+export function saveIntegrations(data: { discord_webhook_url: string; telegram_bot_token: string; telegram_chat_id: string }): Promise<any> {
+  return request('/integrations', {
+    method: 'PUT',
+    body: JSON.stringify(data),
+  });
+}
+
+export function testDiscordWebhook(webhook_url: string): Promise<any> {
+  return request('/integrations/discord-test', {
+    method: 'POST',
+    body: JSON.stringify({ webhook_url }),
+  });
+}
+
+export function testTelegramWebhook(bot_token: string, chat_id: string): Promise<any> {
+  return request('/integrations/telegram-test', {
+    method: 'POST',
+    body: JSON.stringify({ bot_token, chat_id }),
+  });
+}
+
 // Alerts
 export function listAlerts(): Promise<any[]> {
   return request('/alerts');
@@ -199,6 +226,46 @@ export function createAlert(data: { name: string; condition: string; threshold: 
 
 export function deleteAlert(index: number): Promise<void> {
   return request(`/alerts/${index}`, { method: 'DELETE' });
+}
+
+// Price history
+export interface PricePoint {
+  date: string;
+  price: number;
+  store: string | null;
+}
+
+export interface PriceHistoryResponse {
+  url: string;
+  points: PricePoint[];
+}
+
+export function getPriceHistory(url: string, days: number = 90): Promise<PriceHistoryResponse> {
+  const params = new URLSearchParams({ url, days: String(days) });
+  return request(`/price-history?${params}`);
+}
+
+// Change detection
+export interface ChangeEvent {
+  id: string;
+  url: string;
+  change_type: string;
+  old_value: string | null;
+  new_value: string | null;
+  detected_at: string;
+}
+
+export function getChanges(url?: string, limit: number = 20): Promise<ChangeEvent[]> {
+  const params = new URLSearchParams();
+  if (url) params.set('url', url);
+  if (limit) params.set('limit', String(limit));
+  const qs = params.toString();
+  return request(`/changes${qs ? '?' + qs : ''}`);
+}
+
+export function getRecentChanges(limit: number = 50): Promise<ChangeEvent[]> {
+  const params = new URLSearchParams({ limit: String(limit) });
+  return request(`/changes/recent?${params}`);
 }
 
 // SSE progress stream

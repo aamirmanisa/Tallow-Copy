@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { toast } from '../stores/toast';
-  import { listJobs, exportJob, request } from '../lib/api';
+  import { listJobs, exportJob, request, type ExportFormat } from '../lib/api';
 
   interface Job { id: string; name: string; status: string; created_at: string; }
   interface RecentExport { id: string; format: string; file_path: string; created_at: string; file_size: number; }
@@ -17,7 +17,7 @@
   let cronExpr = $state('0 9 * * *');
   let recentExports: RecentExport[] = $state([]);
 
-  const formats = ['CSV', 'JSON'];
+  const formats = ['CSV', 'JSON', 'XLSX', 'PDF', 'DOCX', 'PPTX'];
   const presets: Record<string, string> = {
     daily: '0 9 * * *',
     weekly: '0 9 * * 1',
@@ -56,7 +56,7 @@
     downloadUrl = '';
     try {
       for (const fmt of selectedFormats) {
-        const fmtLower = fmt.toLowerCase() as 'json' | 'csv';
+        const fmtLower = fmt.toLowerCase() as ExportFormat;
         const result = await exportJob(selectedJob, fmtLower, title || undefined);
         if (result.id) {
           downloadUrl = `/api/v1/exports/${result.id}/download`;
