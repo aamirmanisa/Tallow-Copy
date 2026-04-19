@@ -1,0 +1,106 @@
+---
+import Layout from '../../layouts/Layout.astro';
+import JobCard from '../../components/JobCard.svelte';
+
+// Fetch jobs from API (SSR)
+let jobs: any[] = [];
+try {
+  const res = await fetch('http://localhost:3001/api/v1/jobs');
+  if (res.ok) {
+    jobs = await res.json();
+  }
+} catch {
+  // API unavailable — show empty state
+}
+---
+
+<Layout title="Jobs - Tallow" showNavSearch={true}>
+  <main class="jobs-wrap">
+    <div class="jobs-header">
+      <h1 class="jobs-heading">Jobs</h1>
+      <a href="/jobs/new" class="new-job-btn">New Job</a>
+    </div>
+
+    <div class="jobs-list">
+      {jobs.length > 0 ? (
+        jobs.map((job: any) => (
+          <JobCard client:load job={job} />
+        ))
+      ) : (
+        <div class="empty-state">
+          <p class="empty-title">No jobs yet</p>
+          <p class="empty-desc">Create a new job to start scraping.</p>
+        </div>
+      )}
+    </div>
+  </main>
+</Layout>
+
+<style>
+  .jobs-wrap {
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 40px clamp(24px, 5vw, 40px);
+  }
+
+  .jobs-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 40px;
+  }
+
+  .jobs-heading {
+    font-family: var(--serif);
+    font-size: clamp(1.8rem, 3vw, 2.5rem);
+    font-weight: 400;
+    letter-spacing: -0.02em;
+    color: var(--text);
+  }
+
+  .new-job-btn {
+    height: 36px;
+    padding: 0 20px;
+    font-size: 13px;
+    font-weight: 500;
+    font-family: var(--sans);
+    background: var(--text);
+    color: var(--bg);
+    border: none;
+    border-radius: 10px;
+    cursor: pointer;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    transition: all 0.3s var(--ease);
+    letter-spacing: -0.01em;
+  }
+
+  .new-job-btn:hover {
+    opacity: 0.85;
+    text-decoration: none;
+    transform: scale(1.02);
+  }
+
+  .jobs-list {
+    /* no extra styling — JobCard handles border-bottom */
+  }
+
+  .empty-state {
+    text-align: center;
+    padding: 80px 0;
+  }
+
+  .empty-title {
+    font-family: var(--serif);
+    font-size: 22px;
+    color: var(--text);
+    margin-bottom: 8px;
+  }
+
+  .empty-desc {
+    font-size: 14px;
+    font-weight: 300;
+    color: var(--text-2);
+  }
+</style>

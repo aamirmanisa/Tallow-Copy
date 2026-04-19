@@ -1,0 +1,322 @@
+---
+export const prerender = false;
+import Layout from '../../layouts/Layout.astro';
+import JobProgress from '../../components/JobProgress.svelte';
+
+const { id } = Astro.params;
+
+// Fetch job details (SSR)
+let job: any = null;
+let results: any[] = [];
+try {
+  const res = await fetch(`http://localhost:3001/api/v1/jobs/${id}`);
+  if (res.ok) {
+    job = await res.json();
+  }
+  const resResults = await fetch(`http://localhost:3001/api/v1/jobs/${id}/results`);
+  if (resResults.ok) {
+    results = await resResults.json();
+  }
+} catch {
+  // API unavailable
+}
+
+const statusConfig: Record<string, { label: string; className: string }> = {
+  running:   { label: 'RUNNING',   className: 'status-running' },
+  completed: { label: 'COMPLETED', className: 'status-completed' },
+  failed:    { label: 'FAILED',    className: 'status-failed' },
+  pending:   { label: 'PENDING',   className: 'status-pending' },
+};
+
+const sc = job ? statusConfig[job.status] || statusConfig.pending : statusConfig.pending;
+---
+
+<Layout title={job ? `${job.name} - Tallow` : 'Job - Tallow'} showNavSearch={true}>
+  <main class="job-detail-wrap">
+    {job ? (
+      <>
+        <!-- Header -->
+        <div class="job-header">
+          <div>
+            <a href="/jobs" class="back-link">&larr; Jobs</a>
+            <h1 class="job-name">{job.name}</h1>
+          </div>
+          <span class={`job-status ${sc.className}`}>
+            {job.status === 'running' && <span class="pulse-dot"></span>}
+            {sc.label}
+          </span>
+        </div>
+
+        <!-- Progress -->
+        <section class="progress-section">
+          <JobProgress client:load jobId={id!} />
+        </section>
+
+        <!-- Export buttons -->
+        <div class="export-bar">
+          <span class="export-label">Export</span>
+          <a href={`/api/v1/jobs/${id}/export?format=csv`} class="export-chip">CSV</a>
+          <a href={`/api/v1/jobs/${id}/export?format=json`} class="export-chip">JSON</a>
+          <a href={`/api/v1/jobs/${id}/export?format=xlsx`} class="export-chip">XLSX</a>
+        </div>
+
+        <!-- Results table -->
+        {results.length > 0 && (
+          <section class="results-section">
+            <h2 class="results-heading">Results</h2>
+            <div class="table-wrap">
+              <table class="results-table">
+                <thead>
+                  <tr>
+                    <th>URL</th>
+                    <th>Status</th>
+                    <th>Latency</th>
+                    <th>Items</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {results.map((r: any) => (
+                    <tr>
+                      <td class="td-url">{r.url}</td>
+                      <td>
+                        <span class={`td-status ${r.status >= 200 && r.status < 300 ? 'td-ok' : r.status >= 300 && r.status < 400 ? 'td-redirect' : 'td-error'}`}>
+                          {r.status}
+                        </span>
+                      </td>
+                      <td class="td-latency">{r.latency}</td>
+                      <td class="td-items">{r.items ?? '-'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+      </>
+    ) : (
+      <div class="not-found">
+        <p class="nf-title">Job not found</p>
+        <a href="/jobs" class="back-link">&larr; Back to jobs</a>
+      </div>
+    )}
+  </main>
+</Layout>
+
+<style>
+  .job-detail-wrap {
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 40px clamp(24px, 5vw, 40px);
+  }
+
+  .back-link {
+    font-size: 13px;
+    font-weight: 400;
+    color: var(--text-2);
+    text-decoration: none;
+    display: inline-block;
+    margin-bottom: 8px;
+    transition: color 0.2s ease;
+  }
+
+  .back-link:hover {
+    color: var(--text);
+    text-decoration: none;
+  }
+
+  .job-header {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    margin-bottom: 32px;
+  }
+
+  .job-name {
+    font-family: var(--serif);
+    font-size: clamp(1.5rem, 3vw, 2rem);
+    font-weight: 400;
+    letter-spacing: -0.02em;
+    color: var(--text);
+  }
+
+  .job-status {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.04em;
+    padding: 4px 10px;
+    border-radius: 4px;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    margin-top: 8px;
+  }
+
+  .status-running {
+    background: rgba(94, 106, 210, 0.1);
+    color: #5E6AD2;
+  }
+
+  .status-completed {
+    background: rgba(40, 167, 69, 0.08);
+    color: var(--green);
+  }
+
+  .status-failed {
+    background: rgba(215, 58, 73, 0.08);
+    color: var(--red);
+  }
+
+  .status-pending {
+    background: var(--faint);
+    color: var(--text-2);
+  }
+
+  .pulse-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #5E6AD2;
+    animation: pulse 2s ease-in-out infinite;
+  }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.3; }
+  }
+
+  .progress-section {
+    margin-bottom: 32px;
+  }
+
+  /* Export bar */
+  .export-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 20px 0;
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 32px;
+  }
+
+  .export-label {
+    font-size: 11px;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-3);
+    margin-right: 8px;
+  }
+
+  .export-chip {
+    padding: 6px 14px;
+    font-size: 12px;
+    font-weight: 500;
+    font-family: var(--mono);
+    color: var(--text-2);
+    background: var(--faint);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    letter-spacing: 0.02em;
+    text-decoration: none;
+    transition: all 0.2s ease;
+  }
+
+  .export-chip:hover {
+    color: var(--text);
+    border-color: var(--text-3);
+    text-decoration: none;
+    transform: translateY(-1px);
+  }
+
+  /* Results table */
+  .results-heading {
+    font-family: var(--serif);
+    font-size: 20px;
+    font-weight: 400;
+    color: var(--text);
+    margin-bottom: 16px;
+  }
+
+  .table-wrap {
+    overflow-x: auto;
+  }
+
+  .results-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+
+  .results-table th {
+    text-align: left;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-3);
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .results-table td {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    color: var(--text-2);
+  }
+
+  .td-url {
+    font-family: var(--mono);
+    font-size: 12px;
+    max-width: 300px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .td-status {
+    font-family: var(--mono);
+    font-weight: 500;
+    font-size: 12px;
+  }
+
+  .td-ok { color: var(--green); }
+  .td-redirect { color: var(--amber); }
+  .td-error { color: var(--red); }
+
+  .td-latency {
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+
+  .td-items {
+    font-family: var(--mono);
+    font-size: 12px;
+  }
+
+  /* Not found */
+  .not-found {
+    text-align: center;
+    padding: 80px 0;
+  }
+
+  .nf-title {
+    font-family: var(--serif);
+    font-size: 22px;
+    color: var(--text);
+    margin-bottom: 12px;
+  }
+
+  @media (max-width: 640px) {
+    .job-header {
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .export-bar {
+      flex-wrap: wrap;
+    }
+  }
+</style>
