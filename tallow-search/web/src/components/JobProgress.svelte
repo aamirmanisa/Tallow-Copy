@@ -12,6 +12,7 @@
 
   let progress = $state(0);
   let eta = $state('');
+  let currentUrl = $state('');
   let completed = $state(false);
   let failed = $state(false);
   let vendors = $state<string[]>([]);
@@ -36,37 +37,62 @@
     return 'var(--red)';
   }
 
+  function formatEta(seconds: number): string {
+    if (!seconds || seconds <= 0) return '';
+    const m = Math.floor(seconds / 60);
+    const s = Math.round(seconds % 60);
+    if (m > 0) return `${m}m ${s}s`;
+    return `${s}s`;
+  }
+
   function connect() {
     eventSource = new EventSource(`/api/v1/sse/jobs/${jobId}`);
 
     eventSource.addEventListener('progress', (e: MessageEvent) => {
       try {
         const data = JSON.parse(e.data);
-        progress = data.progress ?? progress;
-        eta = data.eta ?? eta;
-        if (data.vendors) vendors = data.vendors;
-      } catch {}
-    });
 
-    eventSource.addEventListener('log', (e: MessageEvent) => {
-      try {
-        const line: LogLine = JSON.parse(e.data);
-        logLines = [...logLines.slice(-499), line];
-        // Auto-scroll
-        requestAnimationFrame(() => {
-          if (logEl) logEl.scrollTop = logEl.scrollHeight;
-        });
-      } catch {}
-    });
+        // Map percent to progress bar
+        if (data.percent != null) progress = data.percent;
 
-    eventSource.addEventListener('complete', () => {
-      completed = true;
-      progress = 100;
-      eventSource?.close();
+        // Map eta_seconds to formatted ETA string
+        if (data.eta_seconds != null) eta = formatEta(data.eta_seconds);
+
+        // Map current_url for display
+        if (data.current_url) currentUrl = data.current_url;
+
+        // Map vendor for vendor badges
+        if (data.vendor && !vendors.includes(data.vendor)) {
+          vendors = [...vendors, data.vendor];
+        }
+
+        // Map log_line to live log
+        if (data.log_line) {
+          const line: LogLine = {
+            timestamp: new Date().toISOString().slice(11, 19),
+            status: data.status_code ?? 0,
+            url: data.current_url ?? '',
+            latency: data.latency ?? '',
+          };
+          logLines = [...logLines.slice(-499), line];
+          requestAnimationFrame(() => {
+            if (logEl) logEl.scrollTop = logEl.scrollHeight;
+          });
+        }
+
+        // Detect completion or failure via status field
+        if (data.status === 'completed') {
+          completed = true;
+          progress = 100;
+          eventSource?.close();
+        } else if (data.status === 'failed') {
+          failed = true;
+          eventSource?.close();
+        }
+      } catch {}
     });
 
     eventSource.addEventListener('error', (e: Event) => {
-      // If the server sent a terminal error, mark failed
       if (eventSource?.readyState === EventSource.CLOSED) {
         failed = true;
       }
@@ -122,6 +148,9 @@
       <span class="progress-pct">{progress.toFixed(1)}%</span>
       {#if eta}
         <span class="progress-eta">ETA {eta}</span>
+      {/if}
+      {#if currentUrl}
+        <span class="progress-url" title={currentUrl}>{currentUrl}</span>
       {/if}
       <button class="stop-btn" onclick={stopJob}>Stop</button>
     </div>
@@ -206,6 +235,16 @@
     font-family: var(--mono);
     font-size: 12px;
     color: var(--text-2);
+  }
+
+  .progress-url {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-3);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 300px;
   }
 
   .stop-btn {

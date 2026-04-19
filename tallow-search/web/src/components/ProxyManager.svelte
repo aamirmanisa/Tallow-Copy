@@ -1,7 +1,6 @@
 <script lang="ts">
   import { toast } from '../stores/toast';
-
-  const API = import.meta.env.PUBLIC_API_URL || 'http://localhost:3001';
+  import { listProxies, addProxy as apiAddProxy, removeProxy } from '../lib/api';
 
   interface Proxy { id: string; url: string; type: string; active: boolean; }
 
@@ -18,8 +17,8 @@
 
   async function fetchProxies() {
     try {
-      const res = await fetch(`${API}/api/proxies`);
-      if (res.ok) proxies = await res.json();
+      const res = await listProxies();
+      proxies = (res as any).proxies ?? (res as any) ?? [];
     } catch { /* offline */ }
   }
 
@@ -28,12 +27,7 @@
     if (!url) return;
     adding = true;
     try {
-      const res = await fetch(`${API}/api/proxies`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url, type: detectType(url) }),
-      });
-      if (!res.ok) throw new Error('Failed to add proxy');
+      await apiAddProxy({ url, proxy_type: detectType(url) });
       toast.success('Proxy added');
       newUrl = '';
       fetchProxies();
@@ -46,7 +40,7 @@
 
   async function deleteProxy(id: string) {
     try {
-      await fetch(`${API}/api/proxies/${id}`, { method: 'DELETE' });
+      await removeProxy(id);
       toast.info('Proxy removed');
       fetchProxies();
     } catch {

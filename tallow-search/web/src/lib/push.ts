@@ -37,8 +37,8 @@ export async function subscribe(): Promise<PushSubscription | null> {
   });
 
   // Send subscription to backend
-  const token = localStorage.getItem('token');
-  await fetch('/api/push/subscribe', {
+  const token = localStorage.getItem('tallow_token');
+  await fetch('/api/v1/push/subscribe', {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -61,8 +61,8 @@ export async function unsubscribe(): Promise<boolean> {
   const success = await subscription.unsubscribe();
 
   if (success) {
-    const token = localStorage.getItem('token');
-    await fetch('/api/push/unsubscribe', {
+    const token = localStorage.getItem('tallow_token');
+    await fetch('/api/v1/push/unsubscribe', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',

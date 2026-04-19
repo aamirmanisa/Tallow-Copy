@@ -22,7 +22,7 @@ function getToken(): string | null {
   return localStorage.getItem('tallow_token');
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   const token = getToken();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -164,6 +164,41 @@ export function getPreset(domain: string): Promise<PresetDetailResponse> {
 // Levels
 export function getLevels(): Promise<LevelSummary[]> {
   return request('/presets/levels');
+}
+
+// Webhooks
+export function getWebhookConfig(): Promise<any> {
+  return request('/webhooks');
+}
+
+export function saveWebhookConfig(data: { url: string; events: Record<string, boolean> }): Promise<any> {
+  return request('/webhooks', {
+    method: 'PUT',
+    body: JSON.stringify(data),
+  });
+}
+
+export function testWebhook(url: string): Promise<any> {
+  return request('/webhooks/test', {
+    method: 'POST',
+    body: JSON.stringify({ url }),
+  });
+}
+
+// Alerts
+export function listAlerts(): Promise<any[]> {
+  return request('/alerts');
+}
+
+export function createAlert(data: { name: string; condition: string; threshold: number; enabled: boolean }): Promise<any> {
+  return request('/alerts', {
+    method: 'POST',
+    body: JSON.stringify(data),
+  });
+}
+
+export function deleteAlert(index: number): Promise<void> {
+  return request(`/alerts/${index}`, { method: 'DELETE' });
 }
 
 // SSE progress stream

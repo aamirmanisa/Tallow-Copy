@@ -35,7 +35,7 @@
         label: q,
         shortcut: '',
         icon: 'clock',
-        action: () => { window.location.href = `/?q=${encodeURIComponent(q)}`; },
+        action: () => { window.location.href = `/search?q=${encodeURIComponent(q)}`; },
       }));
     } catch { return []; }
   }

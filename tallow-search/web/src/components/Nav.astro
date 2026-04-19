@@ -22,9 +22,20 @@ const { showSearch = false } = Astro.props;
 
   <div class="nav-right">
     <ThemeToggle client:load />
-    <a href="/auth" class="nav-btn nav-btn-ghost">Log in</a>
+    <a href="/auth" class="nav-btn nav-btn-ghost" id="nav-auth-btn">Log in</a>
   </div>
 </nav>
+
+<script is:inline>
+  (function() {
+    var token = localStorage.getItem('tallow_token');
+    var btn = document.getElementById('nav-auth-btn');
+    if (token && btn) {
+      btn.textContent = 'Dashboard';
+      btn.setAttribute('href', '/jobs');
+    }
+  })();
+</script>
 
 <style>
   .nav {

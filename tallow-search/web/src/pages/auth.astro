@@ -30,7 +30,7 @@ import Layout from '../layouts/Layout.astro';
 </Layout>
 
 <script>
-  const API = (import.meta as any).env?.PUBLIC_API_URL || 'http://localhost:3001';
+  import { register, login } from '../lib/api';
 
   async function submit(action: 'register' | 'login') {
     const form = document.getElementById('auth-form') as HTMLFormElement;
@@ -39,16 +39,8 @@ import Layout from '../layouts/Layout.astro';
     if (!username) return;
 
     try {
-      const res = await fetch(`${API}/api/v1/auth/${action}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username }),
-      });
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({ error: 'Request failed' }));
-        throw new Error(data.error || 'Request failed');
-      }
-      const data = await res.json();
+      const fn = action === 'register' ? register : login;
+      const data = await fn(username);
       if (data.token) {
         localStorage.setItem('tallow_token', data.token);
       }

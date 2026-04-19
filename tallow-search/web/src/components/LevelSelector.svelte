@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, onDestroy } from 'svelte';
   import type { AdaptiveAnalysis, LevelPreview, DetectedField } from '../lib/types';
 
   interface Props {
@@ -10,6 +10,27 @@
   let { domain, analysis = null }: Props = $props();
 
   let currentLevel = $state(3);
+
+  function handleAnalysisEvent(e: Event) {
+    const detail = (e as CustomEvent<AdaptiveAnalysis>).detail;
+    if (detail) {
+      analysis = detail;
+      if (detail.recommended_level) {
+        const info = LEVEL_NAMES[detail.recommended_level];
+        if (info) currentLevel = info.index;
+      }
+    }
+  }
+
+  onMount(() => {
+    window.addEventListener('tallow:analysis', handleAnalysisEvent);
+  });
+
+  onDestroy(() => {
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('tallow:analysis', handleAnalysisEvent);
+    }
+  });
 
   interface LevelField {
     name: string;
@@ -262,7 +283,7 @@
     {#key currentLevel}
       <div class="level-detail">
         <div class="level-detail-left">
-          <div class="level-detail-site">{domain || 'example.com'}</div>
+          <div class="level-detail-site">{domain || 'Select a site'}</div>
           <div class="level-detail-level">
             {current.code} {current.name.toUpperCase()}
             {#if isAdaptive}

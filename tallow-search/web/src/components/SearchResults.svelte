@@ -112,27 +112,14 @@
     } catch (e: any) {
       error = e.message || 'Search failed';
       if (!append) {
-        results = getMockResults();
-        total = results.length;
-        storeCount = 8;
-        elapsed = 38;
+        results = [];
+        total = 0;
+        storeCount = 0;
       }
     } finally {
       loading = false;
       loadingMore = false;
     }
-  }
-
-  function getMockResults() {
-    return [
-      { id: '1', title: 'Kirkland Organic Chicken Breast', body_text: 'Boneless skinless, USDA organic. Air chilled, no antibiotics. 6.5 lb value pack.', metadata: { store: 'Costco', price: '4.49', unit: 'per lb', snap: 'false', best_price: 'true', vendor: 'Cloudflare' }, url: '', links: [], images: [], scraped_at: '', duration_ms: 0, byte_size: 0, status_code: 200, job_id: '' },
-      { id: '2', title: 'Simply Nature Organic Chicken Breast', body_text: 'No added solutions. Raised without antibiotics. 1.25 lb package.', metadata: { store: 'Aldi', price: '4.79', unit: 'per lb', snap: 'true' }, url: '', links: [], images: [], scraped_at: '', duration_ms: 0, byte_size: 0, status_code: 200, job_id: '' },
-      { id: '3', title: 'H-E-B Natural Organic Chicken Breast', body_text: 'Air chilled, hand trimmed. 1.5 lb average. Texas raised.', metadata: { store: 'H-E-B', price: '4.99', unit: 'per lb', snap: 'true', direct_api: 'true' }, url: '', links: [], images: [], scraped_at: '', duration_ms: 0, byte_size: 0, status_code: 200, job_id: '' },
-      { id: '4', title: 'Great Value Organic Chicken Breast', body_text: 'Hand-trimmed, no added solutions. 1.25 lb tray. Pickup and delivery.', metadata: { store: 'Walmart', price: '5.47', unit: 'per lb', snap: 'true', vendor: 'PerimeterX' }, url: '', links: [], images: [], scraped_at: '', duration_ms: 0, byte_size: 0, status_code: 200, job_id: '' },
-      { id: '5', title: 'Simple Truth Organic Chicken Breast', body_text: 'Free from 101+ artificial preservatives. 1.0 lb package.', metadata: { store: 'Kroger', price: '5.99', unit: 'per lb', vendor: 'Akamai' }, url: '', links: [], images: [], scraped_at: '', duration_ms: 0, byte_size: 0, status_code: 200, job_id: '' },
-      { id: '6', title: 'Good & Gather Organic Chicken Breast', body_text: 'All natural, USDA organic. 1.0 lb. Same-day delivery.', metadata: { store: 'Target', price: '6.29', unit: 'per lb', snap: 'true', no_anti_bot: 'true' }, url: '', links: [], images: [], scraped_at: '', duration_ms: 0, byte_size: 0, status_code: 200, job_id: '' },
-      { id: '7', title: '365 by Whole Foods Organic Chicken Breast', body_text: 'Whole Foods quality standards. Air chilled. 1.0 lb. Prime eligible.', metadata: { store: 'Amazon Fresh', price: '7.49', unit: 'per lb', vendor: 'DataDome' }, url: '', links: [], images: [], scraped_at: '', duration_ms: 0, byte_size: 0, status_code: 200, job_id: '' },
-    ];
   }
 
   function loadMore() {
@@ -180,7 +167,7 @@
       </div>
     {:else if error && results.length === 0}
       <div class="error-state">
-        <p class="error-text">{error}</p>
+        <p class="error-text">Search unavailable. Please try again.</p>
       </div>
     {:else}
       <!-- Meta bar -->

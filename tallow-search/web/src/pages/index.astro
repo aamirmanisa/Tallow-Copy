@@ -2,6 +2,8 @@
 import '../styles/global.css';
 import SearchBox from '../components/SearchBox.svelte';
 import ThemeToggle from '../components/ThemeToggle.svelte';
+import CommandPalette from '../components/CommandPalette.svelte';
+import Toast from '../components/Toast.svelte';
 ---
 
 <!DOCTYPE html>
@@ -44,6 +46,8 @@ import ThemeToggle from '../components/ThemeToggle.svelte';
     <div class="accent-line"></div>
     <div class="landing-foot">encrypted &middot; adaptive &middot; undetectable</div>
   </section>
+  <Toast client:load />
+  <CommandPalette client:load />
 </body>
 </html>
 

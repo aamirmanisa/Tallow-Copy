@@ -1,8 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { toast } from '../stores/toast';
-
-  const API = '/api/v1';
+  import { listAlerts, createAlert, deleteAlert as apiDeleteAlert } from '../lib/api';
 
   interface Alert { id: string; product: string; target_price: number; direction: string; web_push: boolean; }
 
@@ -15,8 +14,8 @@
 
   async function fetchAlerts() {
     try {
-      const res = await fetch(`${API}/api/alerts`);
-      if (res.ok) alerts = await res.json();
+      const res = await listAlerts();
+      alerts = res ?? [];
     } catch { /* offline */ }
   }
 
@@ -26,12 +25,7 @@
     if (!p || isNaN(price)) { toast.warning('Enter product and valid price'); return; }
     adding = true;
     try {
-      const res = await fetch(`${API}/api/alerts`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ product: p, target_price: price, direction, web_push: webPush }),
-      });
-      if (!res.ok) throw new Error('Failed to create alert');
+      await createAlert({ name: p, condition: direction, threshold: price, enabled: true });
       toast.success('Alert created');
       product = '';
       targetPrice = '';
@@ -43,9 +37,9 @@
     }
   }
 
-  async function deleteAlert(id: string) {
+  async function deleteAlertByIndex(index: number) {
     try {
-      await fetch(`${API}/api/alerts/${id}`, { method: 'DELETE' });
+      await apiDeleteAlert(index);
       toast.info('Alert removed');
       fetchAlerts();
     } catch {
@@ -110,7 +104,7 @@
     {#if alerts.length === 0}
       <p class="empty">No alerts yet. Create one to get notified when prices change.</p>
     {:else}
-      {#each alerts as alert}
+      {#each alerts as alert, i}
         <div class="alert-row">
           <div class="alert-info">
             <span class="alert-product">{alert.product}</span>
@@ -122,7 +116,7 @@
           {#if alert.web_push}
             <span class="alert-badge">Push</span>
           {/if}
-          <button class="del-btn" onclick={() => deleteAlert(alert.id)} aria-label="Delete alert">&times;</button>
+          <button class="del-btn" onclick={() => deleteAlertByIndex(i)} aria-label="Delete alert">&times;</button>
         </div>
       {/each}
     {/if}

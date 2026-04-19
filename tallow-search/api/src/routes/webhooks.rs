@@ -109,7 +109,7 @@ async fn test_webhook(
     });
 
     // Build a client using the configured proxy
-    let client = build_proxied_client(&state.config.proxy_url);
+    let client = crate::proxy::build_proxied_client(&state.config);
 
     match client.post(&url)
         .json(&payload)
@@ -133,15 +133,3 @@ async fn test_webhook(
     }
 }
 
-fn build_proxied_client(proxy_url: &str) -> reqwest::Client {
-    let mut builder = reqwest::Client::builder()
-        .danger_accept_invalid_certs(false);
-
-    if !proxy_url.is_empty() {
-        if let Ok(proxy) = reqwest::Proxy::all(proxy_url) {
-            builder = builder.proxy(proxy);
-        }
-    }
-
-    builder.build().unwrap_or_else(|_| reqwest::Client::new())
-}

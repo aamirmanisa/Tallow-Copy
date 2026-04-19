@@ -1,8 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { toast } from '../stores/toast';
-
-  const API = '/api/v1';
+  import { getWebhookConfig, saveWebhookConfig, testWebhook as apiTestWebhook } from '../lib/api';
 
   let url = $state('');
   let events = $state({ job_complete: false, price_change: false, export_ready: false });
@@ -12,25 +11,17 @@
 
   async function loadConfig() {
     try {
-      const res = await fetch(`${API}/api/webhooks`);
-      if (res.ok) {
-        const data = await res.json();
-        if (data.url) url = data.url;
-        if (data.events) events = { ...events, ...data.events };
-        if (data.last_delivery) lastDelivery = data.last_delivery;
-      }
+      const data = await getWebhookConfig();
+      if (data.url) url = data.url;
+      if (data.events) events = { ...events, ...data.events };
+      if (data.last_delivery) lastDelivery = data.last_delivery;
     } catch { /* offline */ }
   }
 
   async function save() {
     saving = true;
     try {
-      const res = await fetch(`${API}/api/webhooks`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url, events }),
-      });
-      if (!res.ok) throw new Error('Save failed');
+      await saveWebhookConfig({ url, events });
       toast.success('Webhook saved');
     } catch (e: any) {
       toast.error(e.message || 'Save failed');
@@ -43,13 +34,7 @@
     if (!url.trim()) { toast.warning('Enter a webhook URL first'); return; }
     testing = true;
     try {
-      const res = await fetch(`${API}/api/webhooks/test`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url }),
-      });
-      if (!res.ok) throw new Error('Test failed');
-      const data = await res.json();
+      const data = await apiTestWebhook(url);
       lastDelivery = { success: data.success !== false, at: new Date().toISOString() };
       if (data.success !== false) toast.success('Test webhook sent');
       else toast.error('Test webhook failed');

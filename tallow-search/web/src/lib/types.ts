@@ -206,7 +206,10 @@ export interface JobProgress {
   total: number;
   completed: number;
   failed: number;
-  rate_per_second: number;
-  eta_seconds?: number;
+  percent: number;
   current_url?: string;
+  vendor?: string | null;
+  rate_per_sec: number;
+  eta_seconds?: number;
+  log_line?: string | null;
 }
