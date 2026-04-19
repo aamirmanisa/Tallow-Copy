@@ -24,8 +24,11 @@ async fn main() {
     let state = state::AppState::new(cfg).await.expect("Failed to initialize");
     db::postgres::run_migrations(&state.pg).await.expect("Postgres migrations failed");
 
+    // Start scheduled export background task
+    scheduler::start(state.clone());
+
     let app = Router::new()
-        .nest("/api/v1", routes::router())
+        .nest("/api/v1", routes::router(state.clone()))
         .layer(CorsLayer::permissive())
         .with_state(state);
 
