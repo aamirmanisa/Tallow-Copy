@@ -3,6 +3,8 @@ use tower_http::cors::CorsLayer;
 use tracing_subscriber::EnvFilter;
 
 mod config;
+mod discovery;
+mod meili;
 mod models;
 mod state;
 mod auth;

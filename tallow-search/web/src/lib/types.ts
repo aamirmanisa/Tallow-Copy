@@ -106,10 +106,23 @@ export interface SiteStats {
   structured_data_types: string[];
 }
 
+export interface DataSource {
+  name: string;
+  url: string;
+  item_count: number;
+  fields: string[];
+  sample_value: string | null;
+  accessible: boolean;
+}
+
 export interface LevelPreview {
   level: string;
   level_name: string;
   fields: DetectedField[];
+  data_sources: DataSource[];
+  total_items: number;
+  total_fields_per_item: number;
+  example_item: Record<string, any> | null;
   estimated_items: number;
   estimated_time: string;
   method: string;
@@ -127,6 +140,7 @@ export interface AdaptiveAnalysis {
   levels: LevelPreview[];
   recommended_level: string;
   crypto_layers: number;
+  discovery_sources: DataSource[];
 }
 
 // ─── Export ──────────────────────────────────────────────────────────────────

@@ -309,10 +309,24 @@ pub struct SiteStats {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DataSource {
+    pub name: String,
+    pub url: String,
+    pub item_count: usize,
+    pub fields: Vec<String>,
+    pub sample_value: Option<String>,
+    pub accessible: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LevelPreview {
     pub level: String,
     pub level_name: String,
     pub fields: Vec<DetectedField>,
+    pub data_sources: Vec<DataSource>,
+    pub total_items: usize,
+    pub total_fields_per_item: usize,
+    pub example_item: Option<serde_json::Value>,
     pub estimated_items: usize,
     pub estimated_time: String,
     pub method: String,
@@ -331,6 +345,7 @@ pub struct AdaptiveAnalysis {
     pub levels: Vec<LevelPreview>,
     pub recommended_level: String,
     pub crypto_layers: u8,
+    pub discovery_sources: Vec<DataSource>,
 }
 
 lazy_static! {
@@ -883,16 +898,58 @@ fn estimate_items_on_page(html: &str, lower: &str) -> usize {
     std::cmp::max(max_count, price_count / 2).max(1)
 }
 
-fn build_level_previews(fields: &[DetectedField], stats: &SiteStats, _page_type: &str, has_js_framework: bool) -> Vec<LevelPreview> {
+fn build_level_previews(
+    fields: &[DetectedField],
+    stats: &SiteStats,
+    _page_type: &str,
+    has_js_framework: bool,
+    discovery: Option<&crate::discovery::DiscoveryResult>,
+) -> Vec<LevelPreview> {
     let items_per_page = std::cmp::max(stats.estimated_items, 1);
     let total_estimated = items_per_page * stats.estimated_pages;
 
+    // Determine real item counts from discovery
+    let shopify_count = discovery
+        .and_then(|d| d.shopify_products.as_ref())
+        .map(|s| s.product_count)
+        .unwrap_or(0);
+    let sitemap_count = discovery
+        .and_then(|d| d.sitemap.as_ref())
+        .map(|s| s.total_urls)
+        .unwrap_or(0);
+    let wp_count = discovery
+        .and_then(|d| d.wordpress.as_ref())
+        .and_then(|w| w.post_count)
+        .unwrap_or(0);
+    let woo_count = discovery
+        .and_then(|d| d.wordpress.as_ref())
+        .and_then(|w| w.woo_product_count)
+        .unwrap_or(0);
+
+    // Best known total from discovery
+    let discovered_total = [shopify_count, sitemap_count, wp_count, woo_count]
+        .iter()
+        .copied()
+        .max()
+        .unwrap_or(0);
+
+    // Example item from Shopify discovery
+    let shopify_example = discovery
+        .and_then(|d| d.shopify_products.as_ref())
+        .and_then(|s| s.example_product.clone());
+
+    // Shopify product fields
+    let shopify_fields = discovery
+        .and_then(|d| d.shopify_products.as_ref())
+        .map(|s| s.product_fields.clone())
+        .unwrap_or_default();
+
     let levels = vec![
         ("L1", "Scout", "HTTP only", "Fast surface scan. Grabs plain-text data visible in raw HTML source without rendering."),
-        ("L2", "Standard", "Stealth HTTP", "Extracts structured data from JSON-LD, OpenGraph, and meta tags. No browser needed."),
-        ("L3", "Deep", "Headless browser", "CSS selector extraction across the full DOM. Handles basic JS rendering and pagination."),
-        ("L4", "Full", "Stealth browser", "Handles JavaScript-rendered content, interactive elements, and paginated datasets."),
-        ("L5", "Maximum", "Multi-node farm", "Full site crawl with authentication, session persistence, and deep graph traversal."),
+        ("L2", "Standard", "Stealth HTTP", "Extracts structured data from JSON-LD, OpenGraph, and meta tags plus any open API endpoints."),
+        ("L3", "Deep", "Headless browser", "Full API extraction plus sitemap crawl. CSS selector extraction across the full DOM."),
+        ("L4", "Full", "Stealth browser", "Everything from L3 plus JavaScript-rendered content, dynamic pricing, reviews, and stock status."),
+        ("L5", "Maximum", "Multi-node farm", "Complete site archive with all images, full HTML, HAR capture, and deep graph traversal."),
     ];
 
     levels.iter().map(|(code, name, method, desc)| {
@@ -908,21 +965,236 @@ fn build_level_previews(fields: &[DetectedField], stats: &SiteStats, _page_type:
             .cloned()
             .collect();
 
-        let est_items = match *code {
-            "L1" => items_per_page,
-            "L2" => items_per_page,
-            "L3" => if stats.has_pagination { total_estimated } else { items_per_page },
-            "L4" => total_estimated,
-            "L5" => total_estimated,
-            _ => items_per_page,
-        };
+        // Build per-level data sources
+        let mut level_sources: Vec<DataSource> = Vec::new();
+        let total_items: usize;
+        let mut total_fields_per_item: usize = level_fields.len();
+        let mut example_item: Option<serde_json::Value> = None;
+
+        match *code {
+            "L1" => {
+                // Just the HTML page
+                level_sources.push(DataSource {
+                    name: "HTML Page".into(),
+                    url: "(analyzed URL)".into(),
+                    item_count: 1,
+                    fields: level_fields.iter().map(|f| f.name.clone()).collect(),
+                    sample_value: level_fields.first().map(|f| f.sample_value.clone()),
+                    accessible: true,
+                });
+                total_items = items_per_page;
+            }
+            "L2" => {
+                // HTML + structured data + open APIs
+                level_sources.push(DataSource {
+                    name: "HTML + Structured Data".into(),
+                    url: "(analyzed URL)".into(),
+                    item_count: items_per_page,
+                    fields: level_fields.iter()
+                        .filter(|f| f.min_level == "L1" || f.min_level == "L2")
+                        .map(|f| f.name.clone())
+                        .collect(),
+                    sample_value: None,
+                    accessible: true,
+                });
+
+                // Add Shopify API if discovered
+                if shopify_count > 0 {
+                    level_sources.push(DataSource {
+                        name: "Shopify Products API".into(),
+                        url: "products.json".into(),
+                        item_count: shopify_count,
+                        fields: shopify_fields.clone(),
+                        sample_value: shopify_example.as_ref()
+                            .and_then(|p| p.get("title"))
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.to_string()),
+                        accessible: true,
+                    });
+                    total_fields_per_item = shopify_fields.len().max(total_fields_per_item);
+                    example_item = shopify_example.clone();
+                }
+
+                // Add WP REST API if discovered
+                if wp_count > 0 {
+                    level_sources.push(DataSource {
+                        name: "WordPress REST API".into(),
+                        url: "wp-json/wp/v2/posts".into(),
+                        item_count: wp_count,
+                        fields: vec!["id".into(), "title".into(), "content".into(), "excerpt".into(), "date".into(), "author".into()],
+                        sample_value: None,
+                        accessible: true,
+                    });
+                }
+
+                total_items = if shopify_count > 0 {
+                    shopify_count
+                } else if wp_count > 0 {
+                    wp_count
+                } else {
+                    items_per_page
+                };
+            }
+            "L3" => {
+                // Full API + sitemap crawl
+                level_sources.push(DataSource {
+                    name: "HTML DOM Extraction".into(),
+                    url: "(full page rendering)".into(),
+                    item_count: items_per_page,
+                    fields: level_fields.iter().map(|f| f.name.clone()).collect(),
+                    sample_value: None,
+                    accessible: true,
+                });
+
+                if shopify_count > 0 {
+                    level_sources.push(DataSource {
+                        name: "Shopify Products API (all pages)".into(),
+                        url: "products.json?limit=250".into(),
+                        item_count: shopify_count,
+                        fields: shopify_fields.clone(),
+                        sample_value: shopify_example.as_ref()
+                            .and_then(|p| p.get("title"))
+                            .and_then(|v| v.as_str())
+                            .map(|s| s.to_string()),
+                        accessible: true,
+                    });
+                    example_item = shopify_example.clone();
+                    total_fields_per_item = shopify_fields.len().max(total_fields_per_item);
+                }
+
+                if let Some(disc) = discovery {
+                    if let Some(ref sm) = disc.sitemap {
+                        if sm.total_urls > 0 {
+                            level_sources.push(DataSource {
+                                name: "Sitemap XML".into(),
+                                url: "sitemap.xml".into(),
+                                item_count: sm.total_urls,
+                                fields: vec!["url".into(), "lastmod".into(), "priority".into()],
+                                sample_value: Some(format!("{} product, {} collection, {} blog URLs",
+                                    sm.product_urls, sm.collection_urls, sm.blog_urls)),
+                                accessible: true,
+                            });
+                        }
+                    }
+
+                    if let Some(ref sh) = disc.shopify_products {
+                        if sh.collection_count > 0 {
+                            level_sources.push(DataSource {
+                                name: "Shopify Collections API".into(),
+                                url: "collections.json".into(),
+                                item_count: sh.collection_count,
+                                fields: vec!["id".into(), "handle".into(), "title".into(), "body_html".into(), "image".into()],
+                                sample_value: None,
+                                accessible: true,
+                            });
+                        }
+                    }
+                }
+
+                if woo_count > 0 {
+                    level_sources.push(DataSource {
+                        name: "WooCommerce Products API".into(),
+                        url: "wp-json/wc/v3/products".into(),
+                        item_count: woo_count,
+                        fields: vec!["id".into(), "name".into(), "price".into(), "regular_price".into(), "sale_price".into(),
+                            "description".into(), "categories".into(), "images".into(), "sku".into()],
+                        sample_value: None,
+                        accessible: true,
+                    });
+                }
+
+                total_items = if discovered_total > 0 {
+                    discovered_total
+                } else if stats.has_pagination {
+                    total_estimated
+                } else {
+                    items_per_page
+                };
+            }
+            "L4" => {
+                // Everything from L3 + browser rendering
+                level_sources.push(DataSource {
+                    name: "Browser-rendered pages".into(),
+                    url: "(each product page)".into(),
+                    item_count: if discovered_total > 0 { discovered_total } else { total_estimated },
+                    fields: level_fields.iter().map(|f| f.name.clone()).collect(),
+                    sample_value: Some("JS-rendered: dynamic pricing, reviews, stock".into()),
+                    accessible: true,
+                });
+
+                if shopify_count > 0 {
+                    level_sources.push(DataSource {
+                        name: "Shopify Products API (full)".into(),
+                        url: "products.json".into(),
+                        item_count: shopify_count,
+                        fields: shopify_fields.clone(),
+                        sample_value: None,
+                        accessible: true,
+                    });
+                    example_item = shopify_example.clone();
+                    total_fields_per_item = shopify_fields.len().max(total_fields_per_item);
+                }
+
+                if let Some(disc) = discovery {
+                    if let Some(ref sm) = disc.sitemap {
+                        if sm.total_urls > 0 {
+                            level_sources.push(DataSource {
+                                name: "Sitemap crawl".into(),
+                                url: "sitemap.xml".into(),
+                                item_count: sm.total_urls,
+                                fields: vec!["url".into(), "full_page_html".into()],
+                                sample_value: None,
+                                accessible: true,
+                            });
+                        }
+                    }
+                }
+
+                total_items = if discovered_total > 0 { discovered_total } else { total_estimated };
+            }
+            "L5" | _ => {
+                // Complete archive
+                level_sources.push(DataSource {
+                    name: "Complete site archive".into(),
+                    url: "(all pages + assets)".into(),
+                    item_count: if discovered_total > 0 { discovered_total } else { total_estimated },
+                    fields: {
+                        let mut f: Vec<String> = level_fields.iter().map(|fld| fld.name.clone()).collect();
+                        f.extend(["full_html".into(), "images_downloaded".into(), "har_capture".into(), "related_products".into()]);
+                        f
+                    },
+                    sample_value: Some("Full HTML + all assets + HAR network log".into()),
+                    accessible: true,
+                });
+
+                // Include all discovered sources
+                if let Some(disc) = discovery {
+                    for src in &disc.sources {
+                        if src.name != "HTML Page" {
+                            level_sources.push(DataSource {
+                                name: src.name.clone(),
+                                url: src.url.clone(),
+                                item_count: src.item_count,
+                                fields: src.fields.clone(),
+                                sample_value: src.sample_value.clone(),
+                                accessible: src.accessible,
+                            });
+                        }
+                    }
+                }
+
+                example_item = shopify_example.clone();
+                total_fields_per_item = level_fields.len() + 4; // +4 for archive extras
+                total_items = if discovered_total > 0 { discovered_total } else { total_estimated };
+            }
+        }
 
         let est_time = match *code {
-            "L1" => if est_items < 100 { "~5s".into() } else { format!("~{}s", est_items / 20) },
-            "L2" => if est_items < 100 { "~10s".into() } else { format!("~{}s", est_items / 10) },
-            "L3" => if est_items < 500 { "~1 min".into() } else { format!("~{} min", est_items / 500 + 1) },
-            "L4" => if est_items < 200 { "~3 min".into() } else { format!("~{} min", est_items / 200 + 3) },
-            "L5" => if est_items < 200 { "~10 min".into() } else { format!("~{} min", est_items / 100 + 10) },
+            "L1" => if total_items < 100 { "~5s".into() } else { format!("~{}s", total_items / 20) },
+            "L2" => if total_items < 100 { "~10s".into() } else { format!("~{}s", total_items / 10) },
+            "L3" => if total_items < 500 { "~1 min".into() } else { format!("~{} min", total_items / 500 + 1) },
+            "L4" => if total_items < 200 { "~3 min".into() } else { format!("~{} min", total_items / 200 + 3) },
+            "L5" => if total_items < 200 { "~10 min".into() } else { format!("~{} min", total_items / 100 + 10) },
             _ => "unknown".into(),
         };
 
@@ -937,7 +1209,11 @@ fn build_level_previews(fields: &[DetectedField], stats: &SiteStats, _page_type:
             level: code.to_string(),
             level_name: name.to_string(),
             fields: level_fields,
-            estimated_items: est_items,
+            data_sources: level_sources,
+            total_items,
+            total_fields_per_item,
+            example_item,
+            estimated_items: total_items,
             estimated_time: est_time,
             method: actual_method,
             description: desc.to_string(),
@@ -947,11 +1223,13 @@ fn build_level_previews(fields: &[DetectedField], stats: &SiteStats, _page_type:
 
 /// Main adaptive analysis function. Analyzes actual HTML content and returns
 /// site-specific extraction capabilities at each level.
+/// Accepts optional discovery results from async deep probing.
 pub fn adaptive_analyze(
     url: &str,
     status: u16,
     headers: &HashMap<String, String>,
     body: &str,
+    discovery: Option<&crate::discovery::DiscoveryResult>,
 ) -> AdaptiveAnalysis {
     let lower = body.to_lowercase();
     let domain = extract_domain(url);
@@ -1009,9 +1287,13 @@ pub fn adaptive_analyze(
     };
     let estimated_items = items_on_page * estimated_pages;
 
-    // Sitemap (we can't fetch it here, but we note whether the link appears)
-    let has_sitemap = lower.contains("sitemap.xml") || lower.contains("sitemap-index");
-    let sitemap_url_count = None; // Would require separate fetch
+    // Sitemap — use discovery data if available, otherwise check HTML hints
+    let has_sitemap = discovery
+        .map(|d| d.sitemap.is_some())
+        .unwrap_or_else(|| lower.contains("sitemap.xml") || lower.contains("sitemap-index"));
+    let sitemap_url_count = discovery
+        .and_then(|d| d.sitemap.as_ref())
+        .map(|s| s.total_urls);
 
     let stats = SiteStats {
         page_type: page_type.clone(),
@@ -1038,8 +1320,8 @@ pub fn adaptive_analyze(
         _ => detect_fields_generic(body, &lower),
     };
 
-    // Build per-level previews
-    let levels = build_level_previews(&fields, &stats, &page_type, has_js_framework);
+    // Build per-level previews with discovery data
+    let levels = build_level_previews(&fields, &stats, &page_type, has_js_framework, discovery);
 
     // Difficulty string
     let difficulty = match rec_level.rank() {
@@ -1049,6 +1331,17 @@ pub fn adaptive_analyze(
         4 => "very_hard",
         _ => "extreme",
     };
+
+    let discovery_sources = discovery
+        .map(|d| d.sources.iter().map(|s| DataSource {
+            name: s.name.clone(),
+            url: s.url.clone(),
+            item_count: s.item_count,
+            fields: s.fields.clone(),
+            sample_value: s.sample_value.clone(),
+            accessible: s.accessible,
+        }).collect())
+        .unwrap_or_default();
 
     AdaptiveAnalysis {
         url: url.to_string(),
@@ -1061,5 +1354,6 @@ pub fn adaptive_analyze(
         levels,
         recommended_level: rec_level.to_string(),
         crypto_layers: 5,
+        discovery_sources,
     }
 }

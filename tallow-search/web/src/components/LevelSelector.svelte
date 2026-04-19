@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, onDestroy } from 'svelte';
-  import type { AdaptiveAnalysis, LevelPreview, DetectedField } from '../lib/types';
+  import type { AdaptiveAnalysis, LevelPreview, DetectedField, DataSource } from '../lib/types';
 
   interface Props {
     domain: string;
@@ -51,6 +51,10 @@
     timeNote: string;
     method: string;
     fields: LevelField[];
+    dataSources: DataSource[];
+    totalItems: number;
+    fieldsPerItem: number;
+    exampleItem: Record<string, any> | null;
   }
 
   const defaultLevelData: Record<number, LevelInfo> = {
@@ -60,6 +64,7 @@
       items: '~12,000', itemsNote: 'titles + prices only',
       time: '~2 min', timeNote: 'direct HTTP, no rendering',
       method: 'HTTP fetch + stealth headers',
+      dataSources: [], totalItems: 12000, fieldsPerItem: 3, exampleItem: null,
       fields: [
         { name: 'Product name', included: true },
         { name: 'Price', included: true },
@@ -81,6 +86,7 @@
       items: '32,400', itemsNote: 'with descriptions + images',
       time: '~8 min', timeNote: 'lightweight browser mode',
       method: 'Headless browser + proxy pool',
+      dataSources: [], totalItems: 32400, fieldsPerItem: 6, exampleItem: null,
       fields: [
         { name: 'Product name', included: true },
         { name: 'Price', included: true },
@@ -102,6 +108,7 @@
       items: '~48,000', itemsNote: 'across all categories',
       time: '~18 min', timeNote: 'at 2 req/s with rotation',
       method: 'Full browser + cookie farm',
+      dataSources: [], totalItems: 48000, fieldsPerItem: 8, exampleItem: null,
       fields: [
         { name: 'Product name', included: true },
         { name: 'Price', included: true },
@@ -123,6 +130,7 @@
       items: '~48,000', itemsNote: '+ reviews + price history',
       time: '~45 min', timeNote: 'multi-pass with session persistence',
       method: 'Distributed browser farm',
+      dataSources: [], totalItems: 48000, fieldsPerItem: 10, exampleItem: null,
       fields: [
         { name: 'Product name', included: true },
         { name: 'Price', included: true },
@@ -144,6 +152,7 @@
       items: '~48,000', itemsNote: '+ sellers + related graph + full history',
       time: '~90 min', timeNote: 'full anti-detection suite active',
       method: 'Multi-node + DPDK bypass',
+      dataSources: [], totalItems: 48000, fieldsPerItem: 12, exampleItem: null,
       fields: [
         { name: 'Product name', included: true },
         { name: 'Price', included: true },
@@ -208,16 +217,24 @@
         return a.name.localeCompare(b.name);
       });
 
+      const sourceNote = lp.data_sources?.length
+        ? lp.data_sources.map(s => `${s.name} (${s.item_count.toLocaleString()})`).join(' + ')
+        : `from ${a.stats.estimated_pages} page${a.stats.estimated_pages !== 1 ? 's' : ''}`;
+
       result[info.index] = {
         name: lp.level_name,
         code: lp.level,
         desc: `<strong>${lp.level_name}</strong> -- ${lp.description}`,
-        items: lp.estimated_items.toLocaleString(),
-        itemsNote: `from ${a.stats.estimated_pages} page${a.stats.estimated_pages !== 1 ? 's' : ''}`,
+        items: (lp.total_items || lp.estimated_items).toLocaleString(),
+        itemsNote: sourceNote,
         time: lp.estimated_time,
         timeNote: lp.method,
         method: lp.method,
         fields,
+        dataSources: lp.data_sources || [],
+        totalItems: lp.total_items || lp.estimated_items,
+        fieldsPerItem: lp.total_fields_per_item || fields.filter(f => f.included).length,
+        exampleItem: lp.example_item || null,
       };
     }
 
@@ -238,8 +255,15 @@
   let fillPct = $derived(((currentLevel - 1) / 4) * 100);
   let isAdaptive = $derived(!!analysis);
 
+  let showExample = $state(false);
+
   function selectLevel(level: number) {
     currentLevel = level;
+    showExample = false;
+  }
+
+  function toggleExample() {
+    showExample = !showExample;
   }
 </script>
 
@@ -312,10 +336,18 @@
             <div class="desc-text">{@html current.desc}</div>
           </div>
 
-          <div class="stat-block">
-            <div class="stat-label">Items</div>
-            <div class="stat-value">{current.items}</div>
-            <div class="stat-note">{current.itemsNote}</div>
+          <div class="stat-row">
+            <div class="stat-block">
+              <div class="stat-label">Items</div>
+              <div class="stat-value">{current.items}</div>
+              <div class="stat-note">{current.itemsNote}</div>
+            </div>
+
+            <div class="stat-block">
+              <div class="stat-label">Fields / Item</div>
+              <div class="stat-value">{current.fieldsPerItem}</div>
+              <div class="stat-note">data points per record</div>
+            </div>
           </div>
 
           <div class="stat-block">
@@ -323,6 +355,43 @@
             <div class="stat-value">{current.time}</div>
             <div class="stat-note">{current.timeNote}</div>
           </div>
+
+          {#if isAdaptive && current.dataSources.length > 0}
+            <div class="sources-block">
+              <div class="stat-label">Data Sources</div>
+              <ul class="sources-list">
+                {#each current.dataSources as source}
+                  <li class="source-item" class:inaccessible={!source.accessible}>
+                    <div class="source-header">
+                      <span class="source-name">{source.name}</span>
+                      <span class="source-count">{source.item_count.toLocaleString()} items</span>
+                    </div>
+                    <div class="source-url">{source.url}</div>
+                    {#if source.fields.length > 0}
+                      <div class="source-fields">
+                        {source.fields.slice(0, 8).join(', ')}{source.fields.length > 8 ? ` +${source.fields.length - 8} more` : ''}
+                      </div>
+                    {/if}
+                    {#if source.sample_value}
+                      <div class="source-sample">{source.sample_value}</div>
+                    {/if}
+                  </li>
+                {/each}
+              </ul>
+            </div>
+          {/if}
+
+          {#if current.exampleItem}
+            <div class="example-block">
+              <button class="example-toggle" onclick={toggleExample}>
+                {showExample ? 'Hide' : 'Show'} example item
+                <span class="toggle-arrow">{showExample ? '\u25B2' : '\u25BC'}</span>
+              </button>
+              {#if showExample}
+                <pre class="example-json">{JSON.stringify(current.exampleItem, null, 2)}</pre>
+              {/if}
+            </div>
+          {/if}
 
           <div class="stat-block last">
             <div class="stat-label">Method</div>
@@ -618,6 +687,143 @@
   }
 
   .stat-block.last { border-bottom: none; }
+
+  /* ── Stat row (side by side) ── */
+  .stat-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0;
+    border-bottom: 0.5px solid var(--border-subtle);
+  }
+
+  .stat-row .stat-block {
+    border-bottom: none;
+  }
+
+  /* ── Data sources ── */
+  .sources-block {
+    padding: 20px 0;
+    border-bottom: 0.5px solid var(--border-subtle);
+  }
+
+  .sources-list {
+    list-style: none;
+    padding: 0;
+    margin: 8px 0 0 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .source-item {
+    background: var(--bg-alt, rgba(0,0,0,0.02));
+    border: 0.5px solid var(--border-subtle);
+    border-radius: 6px;
+    padding: 10px 12px;
+    transition: border-color 0.2s;
+  }
+
+  .source-item:hover {
+    border-color: var(--border);
+  }
+
+  .source-item.inaccessible {
+    opacity: 0.5;
+  }
+
+  .source-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 4px;
+  }
+
+  .source-name {
+    font-family: var(--sans);
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text);
+  }
+
+  .source-count {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-2);
+    white-space: nowrap;
+  }
+
+  .source-url {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-3);
+    margin-bottom: 4px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .source-fields {
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--text-3);
+    line-height: 1.4;
+  }
+
+  .source-sample {
+    font-family: var(--sans);
+    font-size: 11px;
+    color: var(--text-2);
+    font-style: italic;
+    margin-top: 4px;
+  }
+
+  /* ── Example item ── */
+  .example-block {
+    padding: 16px 0;
+    border-bottom: 0.5px solid var(--border-subtle);
+  }
+
+  .example-toggle {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--text-2);
+    background: none;
+    border: 0.5px solid var(--border);
+    border-radius: 4px;
+    padding: 6px 12px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    transition: all 0.2s;
+  }
+
+  .example-toggle:hover {
+    color: var(--text);
+    border-color: var(--text-2);
+  }
+
+  .toggle-arrow {
+    font-size: 9px;
+  }
+
+  .example-json {
+    font-family: var(--mono);
+    font-size: 11px;
+    line-height: 1.5;
+    color: var(--text-2);
+    background: var(--bg-alt, rgba(0,0,0,0.02));
+    border: 0.5px solid var(--border-subtle);
+    border-radius: 6px;
+    padding: 12px;
+    margin-top: 10px;
+    overflow-x: auto;
+    max-height: 300px;
+    overflow-y: auto;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
 
   .stat-label {
     font-family: var(--sans);

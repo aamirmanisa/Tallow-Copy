@@ -3,6 +3,7 @@ use axum::http::StatusCode;
 use serde::Deserialize;
 use std::collections::HashMap;
 
+use crate::discovery;
 use crate::engine::{analyze_response, adaptive_analyze, SiteAnalysis, AdaptiveAnalysis};
 use crate::proxy::build_proxied_client;
 use crate::state::AppState;
@@ -79,7 +80,23 @@ async fn analyze_adaptive(
         StatusCode::BAD_GATEWAY
     })?;
 
-    let analysis = adaptive_analyze(&body.url, status, &headers, &body_text);
+    // Detect frameworks from HTML for discovery routing
+    let lower = body_text.to_lowercase();
+    let mut frameworks = Vec::new();
+    if lower.contains("shopify") || lower.contains("cdn.shopify.com") {
+        frameworks.push("Shopify".to_string());
+    }
+    if lower.contains("wp-content") || lower.contains("wp-includes") {
+        frameworks.push("WordPress".to_string());
+    }
+    if lower.contains("woocommerce") {
+        frameworks.push("WooCommerce".to_string());
+    }
+
+    // Run deep discovery probes in parallel against the site
+    let disc = discovery::run_discovery(&client, &body.url, &frameworks).await;
+
+    let analysis = adaptive_analyze(&body.url, status, &headers, &body_text, Some(&disc));
 
     Ok(Json(analysis))
 }
