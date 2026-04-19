@@ -24,7 +24,6 @@
     { section: 'Navigate', label: 'Export', shortcut: 'G E', icon: 'download', action: () => go('/export') },
   ];
 
-  // Recent searches from localStorage
   function getRecent(): CmdItem[] {
     try {
       const raw = localStorage.getItem('tallow-recent');
@@ -77,7 +76,6 @@
   }
 
   function handleKey(e: KeyboardEvent) {
-    // Open
     if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
       e.preventDefault();
       open = !open;
@@ -174,20 +172,19 @@
     align-items: flex-start;
     justify-content: center;
     padding-top: 20vh;
-    background: rgba(0, 0, 0, 0.5);
+    background: rgba(0, 0, 0, 0.3);
   }
 
-  :global([data-theme="light"]) .backdrop {
-    background: rgba(0, 0, 0, 0.08);
+  :global([data-theme="dark"]) .backdrop {
+    background: rgba(0, 0, 0, 0.6);
   }
 
   .modal {
     width: 520px;
     max-width: calc(100vw - 32px);
-    background: var(--bg-surface);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    box-shadow: 0 24px 80px rgba(0, 0, 0, 0.2);
+    background: var(--bg);
+    border: 0.5px solid var(--border);
+    border-radius: 16px;
     overflow: hidden;
   }
 
@@ -197,16 +194,17 @@
     padding: 0 20px;
     font-size: 15px;
     font-family: var(--sans);
-    font-weight: 400;
+    font-weight: 300;
     color: var(--text);
     background: transparent;
     border: none;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 0.5px solid var(--faint);
     outline: none;
   }
 
   .cmd-input::placeholder {
     color: var(--text-3);
+    font-weight: 300;
   }
 
   .results {
@@ -216,12 +214,13 @@
   }
 
   .section-label {
+    font-family: var(--mono);
     font-size: 10px;
-    font-weight: 500;
+    font-weight: 400;
     text-transform: uppercase;
-    letter-spacing: 0.08em;
+    letter-spacing: 0.1em;
     color: var(--text-3);
-    padding: 8px 12px 4px;
+    padding: 10px 12px 4px;
   }
 
   .cmd-item {
@@ -240,11 +239,12 @@
 
   .cmd-icon {
     flex-shrink: 0;
-    color: var(--text-2);
+    color: var(--text-3);
   }
 
   .cmd-label {
     flex: 1;
+    font-family: var(--sans);
     font-size: 14px;
     font-weight: 400;
     color: var(--text);
@@ -255,15 +255,17 @@
     font-size: 11px;
     color: var(--text-3);
     background: var(--faint);
-    border: 1px solid var(--border);
+    border: none;
     border-radius: 4px;
-    padding: 1px 6px;
+    padding: 2px 6px;
     line-height: 1.4;
   }
 
   .no-results {
     padding: 16px 12px;
+    font-family: var(--sans);
     font-size: 13px;
+    font-weight: 300;
     color: var(--text-3);
     text-align: center;
   }

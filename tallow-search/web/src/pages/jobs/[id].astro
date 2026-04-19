@@ -10,7 +10,7 @@ const { id } = Astro.params;
 <Layout title="Job - Tallow" showNavSearch={true}>
   <main class="job-detail-wrap">
     <div id="job-content">
-      <p style="color:var(--text-2)">Loading...</p>
+      <p style="color:var(--text-3);font-family:var(--sans);font-size:14px;font-weight:300">Loading...</p>
     </div>
 
     <!-- Progress (client-side Svelte component) -->
@@ -25,7 +25,7 @@ const { id } = Astro.params;
 
     <!-- Export bar (filled client-side) -->
     <div id="export-bar" class="export-bar" style="display:none">
-      <span class="export-label">Export</span>
+      <span class="export-label">EXPORT</span>
       <button class="export-chip" data-fmt="csv">CSV</button>
       <button class="export-chip" data-fmt="json">JSON</button>
     </div>
@@ -44,11 +44,11 @@ const { id } = Astro.params;
 
   const jobId = (window as any).__jobId;
 
-  const statusConfig = {
-    running:   { label: 'RUNNING',   className: 'status-running' },
-    completed: { label: 'COMPLETED', className: 'status-completed' },
-    failed:    { label: 'FAILED',    className: 'status-failed' },
-    pending:   { label: 'PENDING',   className: 'status-pending' },
+  const statusConfig: Record<string, { label: string; color: string }> = {
+    running:   { label: 'RUNNING',   color: '#5E6AD2' },
+    completed: { label: 'COMPLETED', color: 'var(--green)' },
+    failed:    { label: 'FAILED',    color: 'var(--red)' },
+    pending:   { label: 'PENDING',   color: 'var(--text-3)' },
   };
 
   async function loadJob() {
@@ -57,17 +57,15 @@ const { id } = Astro.params;
 
     try {
       const job = await getJob(jobId);
-      const sc = (statusConfig as any)[job.status] || statusConfig.pending;
+      const sc = statusConfig[job.status] || statusConfig.pending;
 
       document.title = `${job.name} - Tallow`;
       content.innerHTML = `
+        <a href="/jobs" class="back-link">&larr; Jobs</a>
         <div class="job-header">
-          <div>
-            <a href="/jobs" class="back-link">&larr; Jobs</a>
-            <h1 class="job-name">${job.name}</h1>
-          </div>
-          <span class="job-status ${sc.className}">
-            ${job.status === 'running' ? '<span class="pulse-dot"></span>' : ''}
+          <h1 class="job-name">${job.name}</h1>
+          <span class="status-pill">
+            <span class="status-dot" style="background:${sc.color}"></span>
             ${sc.label}
           </span>
         </div>
@@ -82,21 +80,24 @@ const { id } = Astro.params;
       const results = res.results || [];
       const section = document.getElementById('results-section');
       if (section && results.length > 0) {
-        const rows = results.map((r: any) => {
+        const rows = results.map((r: any, i: number) => {
           const sc = r.status_code;
           const cls = sc >= 200 && sc < 300 ? 'td-ok' : sc >= 300 && sc < 400 ? 'td-redirect' : 'td-error';
-          return `<tr>
+          const rowBg = i % 2 === 1 ? 'background:var(--faint)' : '';
+          return `<tr style="${rowBg}">
             <td class="td-url">${r.url || ''}</td>
             <td><span class="td-status ${cls}">${sc || '-'}</span></td>
             <td class="td-latency">${r.latency_ms ? r.latency_ms + 'ms' : '-'}</td>
           </tr>`;
         }).join('');
         section.innerHTML = `
-          <section><h2 class="results-heading">Results</h2>
-          <div class="table-wrap"><table class="results-table">
-            <thead><tr><th>URL</th><th>Status</th><th>Latency</th></tr></thead>
-            <tbody>${rows}</tbody>
-          </table></div></section>`;
+          <section class="results-section">
+            <p class="results-label">RESULTS</p>
+            <div class="table-wrap"><table class="results-table">
+              <thead><tr><th>URL</th><th>Status</th><th>Latency</th></tr></thead>
+              <tbody>${rows}</tbody>
+            </table></div>
+          </section>`;
       }
     } catch {
       content.innerHTML = `<div class="not-found"><p class="nf-title">Job not found</p><a href="/jobs" class="back-link">&larr; Back to jobs</a></div>`;
@@ -130,12 +131,13 @@ const { id } = Astro.params;
   }
 
   .back-link {
+    font-family: var(--sans);
     font-size: 13px;
     font-weight: 400;
-    color: var(--text-2);
+    color: var(--text-3);
     text-decoration: none;
     display: inline-block;
-    margin-bottom: 8px;
+    margin-bottom: 16px;
     transition: color 0.2s ease;
   }
 
@@ -146,63 +148,41 @@ const { id } = Astro.params;
 
   .job-header {
     display: flex;
-    align-items: flex-start;
+    align-items: center;
     justify-content: space-between;
     margin-bottom: 32px;
+    gap: 16px;
   }
 
   .job-name {
     font-family: var(--serif);
-    font-size: clamp(1.5rem, 3vw, 2rem);
+    font-size: 28px;
     font-weight: 400;
     letter-spacing: -0.02em;
     color: var(--text);
+    line-height: 1.1;
   }
 
-  .job-status {
-    font-family: var(--mono);
-    font-size: 11px;
-    font-weight: 500;
-    letter-spacing: 0.04em;
-    padding: 4px 10px;
-    border-radius: 4px;
+  .status-pill {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    margin-top: 8px;
-  }
-
-  .status-running {
-    background: rgba(94, 106, 210, 0.1);
-    color: #5E6AD2;
-  }
-
-  .status-completed {
-    background: rgba(40, 167, 69, 0.08);
-    color: var(--green);
-  }
-
-  .status-failed {
-    background: rgba(215, 58, 73, 0.08);
-    color: var(--red);
-  }
-
-  .status-pending {
-    background: var(--faint);
+    gap: 6px;
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 400;
+    letter-spacing: 0.06em;
     color: var(--text-2);
+    padding: 4px 12px;
+    border: 0.5px solid var(--faint);
+    border-radius: 100px;
+    flex-shrink: 0;
   }
 
-  .pulse-dot {
+  .status-dot {
     width: 6px;
     height: 6px;
     border-radius: 50%;
-    background: #5E6AD2;
-    animation: pulse 2s ease-in-out infinite;
-  }
-
-  @keyframes pulse {
-    0%, 100% { opacity: 1; }
-    50% { opacity: 0.3; }
+    flex-shrink: 0;
   }
 
   .progress-section {
@@ -215,47 +195,52 @@ const { id } = Astro.params;
     align-items: center;
     gap: 8px;
     padding: 20px 0;
-    border-top: 1px solid var(--border);
-    border-bottom: 1px solid var(--border);
+    border-top: 0.5px solid var(--faint);
+    border-bottom: 0.5px solid var(--faint);
     margin-bottom: 32px;
   }
 
   .export-label {
+    font-family: var(--sans);
     font-size: 11px;
     font-weight: 500;
     text-transform: uppercase;
-    letter-spacing: 0.06em;
+    letter-spacing: 0.25em;
     color: var(--text-3);
     margin-right: 8px;
   }
 
   .export-chip {
-    padding: 6px 14px;
-    font-size: 12px;
-    font-weight: 500;
+    padding: 6px 16px;
+    font-size: 11px;
+    font-weight: 400;
     font-family: var(--mono);
     color: var(--text-2);
-    background: var(--faint);
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    letter-spacing: 0.02em;
-    text-decoration: none;
+    background: none;
+    border: 0.5px solid var(--border);
+    border-radius: 100px;
+    letter-spacing: 0.04em;
+    cursor: pointer;
     transition: all 0.2s ease;
   }
 
   .export-chip:hover {
     color: var(--text);
-    border-color: var(--text-3);
-    text-decoration: none;
-    transform: translateY(-1px);
+    border-color: var(--text-2);
   }
 
   /* Results table */
-  .results-heading {
-    font-family: var(--serif);
-    font-size: 20px;
-    font-weight: 400;
-    color: var(--text);
+  .results-section {
+    margin-top: 32px;
+  }
+
+  .results-label {
+    font-family: var(--sans);
+    font-size: 11px;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.25em;
+    color: var(--text-3);
     margin-bottom: 16px;
   }
 
@@ -272,19 +257,21 @@ const { id } = Astro.params;
   .results-table th {
     text-align: left;
     font-family: var(--mono);
-    font-size: 11px;
-    font-weight: 500;
+    font-size: 10px;
+    font-weight: 400;
     text-transform: uppercase;
-    letter-spacing: 0.06em;
+    letter-spacing: 0.1em;
     color: var(--text-3);
-    padding: 8px 12px;
-    border-bottom: 1px solid var(--border);
+    padding: 10px 12px;
+    border-bottom: 0.5px solid var(--faint);
   }
 
   .results-table td {
     padding: 10px 12px;
-    border-bottom: 1px solid var(--border);
     color: var(--text-2);
+    font-family: var(--sans);
+    font-size: 13px;
+    font-weight: 300;
   }
 
   .td-url {
@@ -298,7 +285,7 @@ const { id } = Astro.params;
 
   .td-status {
     font-family: var(--mono);
-    font-weight: 500;
+    font-weight: 400;
     font-size: 12px;
   }
 
@@ -309,11 +296,7 @@ const { id } = Astro.params;
   .td-latency {
     font-family: var(--mono);
     font-size: 12px;
-  }
-
-  .td-items {
-    font-family: var(--mono);
-    font-size: 12px;
+    color: var(--text-3);
   }
 
   /* Not found */
@@ -323,15 +306,17 @@ const { id } = Astro.params;
   }
 
   .nf-title {
-    font-family: var(--serif);
-    font-size: 22px;
-    color: var(--text);
+    font-family: var(--sans);
+    font-size: 15px;
+    font-weight: 400;
+    color: var(--text-3);
     margin-bottom: 12px;
   }
 
   @media (max-width: 640px) {
     .job-header {
       flex-direction: column;
+      align-items: flex-start;
       gap: 8px;
     }
 

@@ -48,12 +48,12 @@
     padding: 12px 16px;
     min-width: 280px;
     max-width: 400px;
-    background: var(--bg-surface);
-    border: 1px solid var(--border);
+    background: var(--bg);
+    border: 0.5px solid var(--border);
     border-left: 3px solid var(--border);
-    border-radius: 8px;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
-    animation: slideIn 200ms ease-out;
+    border-radius: 12px;
+    animation: toastSlideIn 0.9s cubic-bezier(0.16, 1, 0.3, 1);
+    font-family: var(--sans);
     font-size: 13px;
     font-weight: 400;
     color: var(--text);
@@ -67,26 +67,27 @@
   .toast-close {
     background: none;
     border: none;
-    color: var(--text-2);
+    color: var(--text-3);
     font-size: 18px;
     cursor: pointer;
     padding: 0 2px;
     line-height: 1;
     flex-shrink: 0;
+    transition: color 0.2s ease;
   }
 
   .toast-close:hover {
     color: var(--text);
   }
 
-  @keyframes slideIn {
+  @keyframes toastSlideIn {
     from {
       opacity: 0;
-      transform: translateX(60px);
+      transform: translateY(16px) translateX(60px);
     }
     to {
       opacity: 1;
-      transform: translateX(0);
+      transform: translateY(0) translateX(0);
     }
   }
 </style>

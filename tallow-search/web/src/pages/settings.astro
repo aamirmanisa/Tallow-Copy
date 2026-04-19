@@ -7,6 +7,7 @@ import AlertConfig from '../components/AlertConfig.svelte';
 
 <Layout title="Settings — Tallow" showNavSearch={true}>
   <main class="page-wrap">
+    <p class="section-label">CONFIGURATION</p>
     <h1 class="page-title">Settings</h1>
 
     <section class="section">
@@ -30,18 +31,29 @@ import AlertConfig from '../components/AlertConfig.svelte';
     padding: 48px clamp(24px, 5vw, 40px);
   }
 
+  .section-label {
+    font-family: var(--sans);
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.25em;
+    text-transform: uppercase;
+    color: var(--text-3);
+    margin-bottom: 8px;
+  }
+
   .page-title {
     font-family: var(--serif);
-    font-size: 32px;
+    font-size: 36px;
     font-weight: 400;
     letter-spacing: -0.02em;
-    margin-bottom: 40px;
+    margin-bottom: 48px;
     color: var(--text);
+    line-height: 1;
   }
 
   .section {
     padding: 32px 0;
-    border-bottom: 1px solid var(--border);
+    border-bottom: 0.5px solid var(--faint);
   }
 
   .section:last-child {

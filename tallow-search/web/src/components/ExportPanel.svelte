@@ -62,7 +62,6 @@
           downloadUrl = `/api/v1/exports/${result.id}/download`;
         }
       }
-      // If scheduling is enabled, register the scheduled export
       if (scheduleEnabled) {
         try {
           await fetch('/api/v1/scheduled-exports', {
@@ -75,7 +74,7 @@
             }),
           });
         } catch {
-          // Route may not exist yet — fail gracefully
+          // Route may not exist yet
         }
       }
 
@@ -92,6 +91,7 @@
 </script>
 
 <div class="export-panel">
+  <p class="section-label">EXPORT</p>
   <h2 class="heading">Export Data</h2>
 
   <!-- Job selector -->
@@ -99,7 +99,7 @@
   <select class="select" bind:value={selectedJob}>
     <option value="">Select a job...</option>
     {#each jobs as job}
-      <option value={job.id}>{job.name} — {job.status}</option>
+      <option value={job.id}>{job.name} -- {job.status}</option>
     {/each}
   </select>
 
@@ -123,13 +123,14 @@
 
   <!-- Schedule -->
   <div class="schedule-row">
-    <label class="label" style="margin-bottom: 0">Schedule</label>
+    <label class="label" style="margin-bottom: 0; margin-top: 0">Schedule</label>
     <button
       class="toggle-btn"
       class:on={scheduleEnabled}
       onclick={() => scheduleEnabled = !scheduleEnabled}
       aria-label="Toggle schedule"
     >
+      <span class="toggle-track"></span>
       <span class="toggle-knob"></span>
     </button>
   </div>
@@ -163,7 +164,7 @@
   <!-- Recent exports -->
   {#if recentExports.length > 0}
     <div class="recent">
-      <h3 class="sub-heading">Recent Exports</h3>
+      <p class="recent-label">RECENT EXPORTS</p>
       {#each recentExports as exp}
         <div class="recent-item">
           <span class="recent-fmt">{exp.format}</span>
@@ -180,34 +181,36 @@
     max-width: 560px;
   }
 
-  .heading {
-    font-family: var(--serif);
-    font-size: 28px;
-    font-weight: 400;
-    letter-spacing: -0.02em;
-    margin-bottom: 32px;
-    color: var(--text);
+  .section-label {
+    font-family: var(--sans);
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.25em;
+    text-transform: uppercase;
+    color: var(--text-3);
+    margin-bottom: 8px;
   }
 
-  .sub-heading {
-    font-family: var(--sans);
-    font-size: 13px;
-    font-weight: 500;
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--text-2);
-    margin-bottom: 12px;
+  .heading {
+    font-family: var(--serif);
+    font-size: 36px;
+    font-weight: 400;
+    letter-spacing: -0.02em;
+    margin-bottom: 40px;
+    color: var(--text);
+    line-height: 1.1;
   }
 
   .label {
     display: block;
-    font-size: 12px;
+    font-family: var(--sans);
+    font-size: 11px;
     font-weight: 500;
     text-transform: uppercase;
-    letter-spacing: 0.06em;
-    color: var(--text-2);
+    letter-spacing: 0.25em;
+    color: var(--text-3);
     margin-bottom: 8px;
-    margin-top: 20px;
+    margin-top: 24px;
   }
 
   .optional {
@@ -218,17 +221,19 @@
 
   .select {
     width: 100%;
-    height: 42px;
-    padding: 0 14px;
+    height: 44px;
+    padding: 0 16px;
     font-size: 14px;
     font-family: var(--sans);
+    font-weight: 300;
     color: var(--text);
-    background: var(--bg-surface);
-    border: 1px solid var(--border);
-    border-radius: 10px;
+    background: transparent;
+    border: 0.5px solid var(--border);
+    border-radius: 12px;
     outline: none;
     appearance: none;
     cursor: pointer;
+    transition: border-color 0.3s ease;
   }
 
   .select:focus {
@@ -237,15 +242,17 @@
 
   .input {
     width: 100%;
-    height: 42px;
-    padding: 0 14px;
+    height: 44px;
+    padding: 0 16px;
     font-size: 14px;
     font-family: var(--sans);
+    font-weight: 300;
     color: var(--text);
-    background: var(--bg-surface);
-    border: 1px solid var(--border);
-    border-radius: 10px;
+    background: transparent;
+    border: 0.5px solid var(--border);
+    border-radius: 20px;
     outline: none;
+    transition: border-color 0.3s ease;
   }
 
   .input:focus {
@@ -254,6 +261,7 @@
 
   .input::placeholder {
     color: var(--text-3);
+    font-weight: 300;
   }
 
   .mono {
@@ -268,29 +276,28 @@
   }
 
   .pill {
-    padding: 8px 16px;
+    padding: 8px 18px;
     font-size: 12px;
-    font-weight: 500;
+    font-weight: 400;
     font-family: var(--mono);
     color: var(--text-2);
-    background: var(--bg-surface);
-    border: 1px solid var(--border);
-    border-radius: 8px;
+    background: transparent;
+    border: 0.5px solid var(--border);
+    border-radius: 100px;
     cursor: pointer;
-    letter-spacing: 0.02em;
+    letter-spacing: 0.04em;
     transition: all 0.2s var(--ease);
   }
 
   .pill:hover {
     color: var(--text);
-    border-color: var(--text-3);
-    transform: translateY(-1px);
+    border-color: var(--text-2);
   }
 
   .pill.active {
-    color: var(--accent);
-    border-color: var(--accent);
-    background: rgba(var(--bg-rgb), 0.5);
+    color: var(--bg);
+    background: var(--text);
+    border-color: var(--text);
   }
 
   .schedule-row {
@@ -302,33 +309,44 @@
   }
 
   .toggle-btn {
-    width: 40px;
-    height: 22px;
-    border-radius: 11px;
-    background: var(--border);
+    width: 36px;
+    height: 18px;
+    border-radius: 9px;
+    background: none;
     border: none;
     cursor: pointer;
     position: relative;
+    padding: 0;
+  }
+
+  .toggle-track {
+    position: absolute;
+    inset: 0;
+    border-radius: 9px;
+    background: var(--border);
     transition: background 0.2s ease;
   }
 
-  .toggle-btn.on {
-    background: var(--accent);
+  .toggle-btn.on .toggle-track {
+    background: var(--text);
   }
 
   .toggle-knob {
     position: absolute;
     top: 2px;
     left: 2px;
-    width: 18px;
-    height: 18px;
+    width: 14px;
+    height: 14px;
     border-radius: 50%;
-    background: white;
+    background: var(--bg);
     transition: transform 0.2s ease;
+    z-index: 1;
+    border: 0.5px solid var(--border);
   }
 
   .toggle-btn.on .toggle-knob {
     transform: translateX(18px);
+    border-color: transparent;
   }
 
   .schedule-opts {
@@ -342,47 +360,52 @@
   }
 
   .preset {
-    padding: 4px 12px;
+    padding: 5px 14px;
     font-size: 11px;
-    font-weight: 500;
-    font-family: var(--sans);
-    color: var(--text-2);
-    background: var(--faint);
-    border: 1px solid var(--border);
-    border-radius: 6px;
+    font-weight: 400;
+    font-family: var(--mono);
+    color: var(--text-3);
+    background: none;
+    border: 0.5px solid var(--border);
+    border-radius: 100px;
     cursor: pointer;
     text-transform: capitalize;
     transition: all 0.15s ease;
   }
 
+  .preset:hover {
+    color: var(--text-2);
+    border-color: var(--text-3);
+  }
+
   .preset.active {
-    color: var(--accent);
-    border-color: var(--accent);
+    color: var(--bg);
+    background: var(--text);
+    border-color: var(--text);
   }
 
   .export-btn {
-    margin-top: 24px;
+    margin-top: 32px;
     width: 100%;
-    height: 44px;
+    height: 48px;
     font-size: 14px;
     font-weight: 500;
     font-family: var(--sans);
-    color: #fff;
+    color: var(--bg);
     background: var(--text);
     border: none;
-    border-radius: 12px;
+    border-radius: 100px;
     cursor: pointer;
     transition: all 0.3s var(--ease);
-    letter-spacing: -0.01em;
+    letter-spacing: 0.01em;
   }
 
   .export-btn:hover:not(:disabled) {
     opacity: 0.85;
-    transform: scale(1.01);
   }
 
   .export-btn:disabled {
-    opacity: 0.5;
+    opacity: 0.4;
     cursor: not-allowed;
   }
 
@@ -390,15 +413,26 @@
     display: block;
     text-align: center;
     margin-top: 12px;
-    font-size: 13px;
-    font-weight: 500;
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 400;
     color: var(--green);
   }
 
   .recent {
-    margin-top: 40px;
+    margin-top: 48px;
     padding-top: 24px;
-    border-top: 1px solid var(--border);
+    border-top: 0.5px solid var(--faint);
+  }
+
+  .recent-label {
+    font-family: var(--sans);
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.25em;
+    text-transform: uppercase;
+    color: var(--text-3);
+    margin-bottom: 16px;
   }
 
   .recent-item {
@@ -406,33 +440,39 @@
     align-items: center;
     gap: 12px;
     padding: 10px 0;
-    border-bottom: 1px solid var(--border);
     font-size: 13px;
   }
 
-  .recent-item:last-child {
-    border-bottom: none;
+  .recent-item + .recent-item {
+    border-top: 0.5px solid var(--faint);
   }
 
   .recent-fmt {
     font-family: var(--mono);
     font-size: 11px;
-    font-weight: 500;
+    font-weight: 400;
     color: var(--text-2);
-    background: var(--faint);
-    padding: 2px 8px;
-    border-radius: 4px;
-    letter-spacing: 0.02em;
+    letter-spacing: 0.04em;
   }
 
   .recent-date {
+    font-family: var(--mono);
+    font-size: 11px;
     color: var(--text-3);
     flex: 1;
   }
 
   .recent-dl {
-    font-size: 12px;
-    font-weight: 500;
-    color: var(--accent);
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--text-2);
+    text-decoration: none;
+    transition: color 0.2s ease;
+  }
+
+  .recent-dl:hover {
+    color: var(--text);
+    text-decoration: none;
   }
 </style>

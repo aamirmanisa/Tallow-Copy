@@ -5,7 +5,10 @@ import Layout from '../../layouts/Layout.astro';
 <Layout title="Jobs - Tallow" showNavSearch={true}>
   <main class="jobs-wrap">
     <div class="jobs-header">
-      <h1 class="jobs-heading">Jobs</h1>
+      <div>
+        <p class="section-label">YOUR JOBS</p>
+        <h1 class="jobs-heading">Jobs</h1>
+      </div>
       <a href="/jobs/new" class="new-job-btn">New Job</a>
     </div>
 
@@ -20,6 +23,21 @@ import Layout from '../../layouts/Layout.astro';
 <script>
   import { listJobs } from '../../lib/api';
 
+  const statusColors: Record<string, string> = {
+    running:   '#5E6AD2',
+    completed: 'var(--green)',
+    failed:    'var(--red)',
+    pending:   'var(--text-3)',
+  };
+
+  const storeColors: Record<string, string> = {
+    heb:     '#E31837',
+    kroger:  '#0058A3',
+    target:  '#CC0000',
+    walmart: '#0071CE',
+    costco:  '#E31837',
+  };
+
   async function loadJobs() {
     const container = document.getElementById('jobs-list');
     if (!container) return;
@@ -32,19 +50,35 @@ import Layout from '../../layouts/Layout.astro';
       container.innerHTML = '';
       for (const job of jobs) {
         const progress = job.total_urls > 0 ? Math.round((job.completed_urls / job.total_urls) * 100) : 0;
+        const dotColor = statusColors[job.status] || 'var(--text-3)';
+
+        // Build store dots if available
+        const storeDots = (job.stores || []).map((s: string) => {
+          const c = storeColors[s.toLowerCase()] || 'var(--text-3)';
+          return `<span class="store-dot" style="background:${c}" title="${s}"></span>`;
+        }).join('');
+
         const card = document.createElement('div');
-        card.className = 'job-card-simple';
+        card.className = 'job-card';
         card.innerHTML = `
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
-            <span style="font-size:15px;font-weight:500;color:var(--text)">${job.name}</span>
-            <span style="font-family:var(--mono);font-size:11px;font-weight:500;letter-spacing:0.04em;padding:3px 8px;border-radius:4px;background:var(--faint);color:var(--text-2)">${job.status.toUpperCase()}</span>
+          <div class="job-card-top">
+            <span class="job-card-name">${job.name}</span>
+            <span class="status-pill">
+              <span class="status-dot" style="background:${dotColor}"></span>
+              ${job.status.toUpperCase()}
+            </span>
           </div>
-          <div style="width:100%;height:4px;background:var(--faint);border-radius:2px;overflow:hidden;margin-bottom:8px">
-            <div style="height:100%;width:${progress}%;background:var(--accent);border-radius:2px"></div>
+          <div class="job-card-bar-track">
+            <div class="job-card-bar-fill" style="width:${progress}%;background:${dotColor}"></div>
           </div>
-          <span style="font-family:var(--mono);font-size:12px;color:var(--text-2)">${job.completed_urls} of ${job.total_urls} URLs</span>
+          <div class="job-card-bottom">
+            <span class="job-card-stat">${job.completed_urls} / ${job.total_urls} URLs</span>
+            ${storeDots ? `<div class="store-dots">${storeDots}</div>` : ''}
+            <span class="job-card-actions">
+              <a href="/jobs/${job.id}" class="action-view" onclick="event.stopPropagation()">View</a>
+            </span>
+          </div>
         `;
-        card.style.cssText = 'padding:24px 0;border-bottom:1px solid var(--border);cursor:pointer';
         card.addEventListener('click', () => { window.location.href = '/jobs/' + job.id; });
         container.appendChild(card);
       }
@@ -64,62 +98,181 @@ import Layout from '../../layouts/Layout.astro';
 
   .jobs-header {
     display: flex;
-    align-items: center;
+    align-items: flex-end;
     justify-content: space-between;
-    margin-bottom: 40px;
+    margin-bottom: 48px;
+  }
+
+  .section-label {
+    font-family: var(--sans);
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.25em;
+    text-transform: uppercase;
+    color: var(--text-3);
+    margin-bottom: 8px;
   }
 
   .jobs-heading {
     font-family: var(--serif);
-    font-size: clamp(1.8rem, 3vw, 2.5rem);
+    font-size: 36px;
     font-weight: 400;
     letter-spacing: -0.02em;
     color: var(--text);
+    line-height: 1;
   }
 
   .new-job-btn {
-    height: 36px;
-    padding: 0 20px;
+    font-family: var(--sans);
     font-size: 13px;
     font-weight: 500;
-    font-family: var(--sans);
-    background: var(--text);
-    color: var(--bg);
-    border: none;
-    border-radius: 10px;
+    padding: 10px 24px;
+    color: var(--text);
+    background: none;
+    border: 0.5px solid var(--border);
+    border-radius: 100px;
     cursor: pointer;
     text-decoration: none;
     display: inline-flex;
     align-items: center;
     transition: all 0.3s var(--ease);
-    letter-spacing: -0.01em;
+    letter-spacing: 0.01em;
   }
 
   .new-job-btn:hover {
-    opacity: 0.85;
+    background: var(--text);
+    color: var(--bg);
     text-decoration: none;
-    transform: scale(1.02);
   }
 
-  .jobs-list {
-    /* no extra styling — JobCard handles border-bottom */
+  /* Job cards */
+  .job-card {
+    padding: 24px 0;
+    border-bottom: 0.5px solid var(--faint);
+    cursor: pointer;
+    transition: background 0.3s var(--ease);
   }
 
+  .job-card:hover {
+    background: var(--faint);
+    margin: 0 -16px;
+    padding: 24px 16px;
+  }
+
+  .job-card-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 12px;
+  }
+
+  .job-card-name {
+    font-family: var(--sans);
+    font-size: 17px;
+    font-weight: 500;
+    color: var(--text);
+  }
+
+  .status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 400;
+    letter-spacing: 0.06em;
+    color: var(--text-2);
+    padding: 4px 12px;
+    border: 0.5px solid var(--faint);
+    border-radius: 100px;
+  }
+
+  .status-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  .job-card-bar-track {
+    width: 100%;
+    height: 2px;
+    background: var(--faint);
+    border-radius: 1px;
+    overflow: hidden;
+    margin-bottom: 10px;
+  }
+
+  .job-card-bar-fill {
+    height: 100%;
+    border-radius: 1px;
+    transition: width 0.5s var(--ease);
+  }
+
+  .job-card-bottom {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .job-card-stat {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--text-3);
+  }
+
+  .store-dots {
+    display: flex;
+    gap: 4px;
+    align-items: center;
+  }
+
+  .store-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+
+  .job-card-actions {
+    margin-left: auto;
+    display: flex;
+    gap: 12px;
+    align-items: center;
+  }
+
+  .action-view {
+    font-family: var(--sans);
+    font-size: 13px;
+    font-weight: 400;
+    color: var(--text-2);
+    text-decoration: none;
+    transition: color 0.2s ease;
+  }
+
+  .action-view:hover {
+    color: var(--text);
+    text-decoration: none;
+  }
+
+  /* Empty state */
   .empty-state {
     text-align: center;
     padding: 80px 0;
   }
 
   .empty-title {
-    font-family: var(--serif);
-    font-size: 22px;
-    color: var(--text);
-    margin-bottom: 8px;
+    font-family: var(--sans);
+    font-size: 15px;
+    font-weight: 400;
+    color: var(--text-3);
+    margin-bottom: 4px;
   }
 
   .empty-desc {
+    font-family: var(--sans);
     font-size: 14px;
     font-weight: 300;
-    color: var(--text-2);
+    color: var(--text-3);
   }
 </style>

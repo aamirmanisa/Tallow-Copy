@@ -33,6 +33,7 @@
 
   function statusColor(code: number): string {
     if (code >= 200 && code < 300) return 'var(--green)';
+    if (code === 429) return 'var(--amber)';
     if (code >= 300 && code < 400) return 'var(--amber)';
     return 'var(--red)';
   }
@@ -52,21 +53,14 @@
       try {
         const data = JSON.parse(e.data);
 
-        // Map percent to progress bar
         if (data.percent != null) progress = data.percent;
-
-        // Map eta_seconds to formatted ETA string
         if (data.eta_seconds != null) eta = formatEta(data.eta_seconds);
-
-        // Map current_url for display
         if (data.current_url) currentUrl = data.current_url;
 
-        // Map vendor for vendor badges
         if (data.vendor && !vendors.includes(data.vendor)) {
           vendors = [...vendors, data.vendor];
         }
 
-        // Map log_line to live log
         if (data.log_line) {
           const line: LogLine = {
             timestamp: new Date().toISOString().slice(11, 19),
@@ -80,7 +74,6 @@
           });
         }
 
-        // Detect completion or failure via status field
         if (data.status === 'completed') {
           completed = true;
           progress = 100;
@@ -122,20 +115,13 @@
 
 <div class="job-progress-wrap">
   {#if completed}
-    <!-- Completed state -->
     <div class="completed-banner">
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-        <circle cx="8" cy="8" r="7" stroke="var(--green)" stroke-width="1.5"/>
-        <path d="M5 8l2 2 4-4" stroke="var(--green)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>
+      <span class="banner-dot" style="background:var(--green)"></span>
       <span>Completed</span>
     </div>
   {:else if failed}
     <div class="failed-banner">
-      <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-        <circle cx="8" cy="8" r="7" stroke="var(--red)" stroke-width="1.5"/>
-        <path d="M6 6l4 4M10 6l-4 4" stroke="var(--red)" stroke-width="1.5" stroke-linecap="round"/>
-      </svg>
+      <span class="banner-dot" style="background:var(--red)"></span>
       <span>Stopped</span>
     </div>
   {:else}
@@ -160,7 +146,7 @@
   {#if vendors.length > 0}
     <div class="vendor-badges">
       {#each vendors as vendor}
-        <span class="vendor-badge" style="color: {vendorColors[vendor] || 'var(--text-2)'}">
+        <span class="vendor-badge" style="border-color: {vendorColors[vendor] || 'var(--border)'}; color: {vendorColors[vendor] || 'var(--text-2)'}">
           {vendor}
         </span>
       {/each}
@@ -204,16 +190,16 @@
   /* Progress bar */
   .progress-track {
     width: 100%;
-    height: 4px;
+    height: 3px;
     background: var(--faint);
-    border-radius: 2px;
+    border-radius: 1.5px;
     overflow: hidden;
   }
 
   .progress-fill {
     height: 100%;
-    border-radius: 2px;
-    background: var(--accent);
+    border-radius: 1.5px;
+    background: var(--text);
     transition: width 0.5s var(--ease);
   }
 
@@ -221,26 +207,28 @@
     display: flex;
     align-items: center;
     gap: 12px;
-    margin-top: 8px;
+    margin-top: 10px;
   }
 
   .progress-pct {
     font-family: var(--mono);
     font-size: 13px;
-    font-weight: 500;
+    font-weight: 400;
     color: var(--text);
+    opacity: 0.8;
   }
 
   .progress-eta {
     font-family: var(--mono);
-    font-size: 12px;
-    color: var(--text-2);
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--text-3);
   }
 
   .progress-url {
     font-family: var(--mono);
     font-size: 11px;
-    color: var(--text-3);
+    color: var(--text-2);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -249,15 +237,14 @@
 
   .stop-btn {
     margin-left: auto;
-    height: 28px;
-    padding: 0 14px;
+    padding: 5px 16px;
     font-size: 12px;
-    font-weight: 500;
+    font-weight: 400;
     font-family: var(--sans);
     color: var(--red);
     background: none;
-    border: 1px solid var(--red);
-    border-radius: 6px;
+    border: 0.5px solid var(--red);
+    border-radius: 100px;
     cursor: pointer;
     transition: all 0.2s ease;
   }
@@ -275,8 +262,15 @@
     gap: 8px;
     font-family: var(--mono);
     font-size: 13px;
-    font-weight: 500;
+    font-weight: 400;
     padding: 10px 0;
+  }
+
+  .banner-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex-shrink: 0;
   }
 
   .completed-banner {
@@ -298,11 +292,12 @@
   .vendor-badge {
     font-family: var(--mono);
     font-size: 10px;
-    font-weight: 500;
+    font-weight: 300;
     letter-spacing: 0.02em;
-    padding: 3px 7px;
-    border-radius: 4px;
-    background: var(--faint);
+    padding: 3px 8px;
+    border-radius: 3px;
+    border: 0.5px solid var(--faint);
+    background: none;
   }
 
   /* Log toggle */
@@ -313,17 +308,19 @@
     margin-top: 16px;
     font-family: var(--sans);
     font-size: 12px;
-    font-weight: 500;
-    color: var(--text-2);
+    font-weight: 400;
+    color: var(--text-3);
     background: none;
     border: none;
     cursor: pointer;
     padding: 0;
     transition: color 0.2s ease;
+    text-decoration: none;
   }
 
   .log-toggle:hover {
     color: var(--text);
+    text-decoration: underline;
   }
 
   /* Log container */
@@ -331,9 +328,9 @@
     margin-top: 8px;
     max-height: 300px;
     overflow-y: auto;
-    background: var(--faint);
-    border-radius: 8px;
-    padding: 12px;
+    background: var(--warm-gray);
+    border-radius: 12px;
+    padding: 16px;
     font-family: var(--mono);
     font-size: 11px;
   }
@@ -353,7 +350,7 @@
 
   .log-status {
     flex-shrink: 0;
-    font-weight: 500;
+    font-weight: 400;
     min-width: 28px;
   }
 
