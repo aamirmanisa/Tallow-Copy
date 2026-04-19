@@ -9,6 +9,7 @@ pub mod middleware;
 pub mod models;
 pub mod observability;
 pub mod openapi;
+pub mod query_parser;
 pub mod routes;
 pub mod seed;
 pub mod state;
@@ -93,6 +94,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             get(routes::typeahead::typeahead),
         )
         .route("/products/{id}", get(routes::products::get_product))
+        .route("/product/{slug}", get(routes::search::product_detail))
         .route("/prime/{id}", post(routes::prime::prime))
         .route("/products/{id}/prices", get(routes::prices::current_prices))
         .route("/products/{id}/history", get(routes::prices::price_history))
@@ -106,6 +108,10 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route(
             "/stores/{chain}/{zip}",
             get(routes::store_profile::store_profile_zip),
+        )
+        .route(
+            "/product-search",
+            get(routes::product_search::product_search),
         )
         .route("/equivalents/{id}", get(routes::equivalents::equivalents))
         .route("/typeahead", get(routes::typeahead::typeahead))
@@ -241,7 +247,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .with_state(state)
         // Outer layers: compression, default rate-limit, CORS, tracing, request-id, metrics.
         .layer(CompressionLayer::new().br(true))
-        .layer(governor_layer(100, 20))
+        .layer(governor_layer(500, 100))
         .layer(cors)
         .layer(prometheus_layer)
         .layer(PropagateRequestIdLayer::new(X_REQUEST_ID.clone()))

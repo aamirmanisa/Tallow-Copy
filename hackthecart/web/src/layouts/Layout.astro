@@ -45,6 +45,8 @@ const today = new Date().toLocaleDateString("en-US", {
 
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="preconnect" href="https://www.kroger.com" crossorigin />
+  <link rel="preconnect" href="https://i5.walmartimages.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display:ital@0;1&family=Outfit:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet" />
 
   <slot name="head" />
@@ -109,14 +111,38 @@ const today = new Date().toLocaleDateString("en-US", {
 
   *,*::before,*::after { box-sizing: border-box; margin: 0; padding: 0; }
 
+  /* ===== ACCESSIBILITY ===== */
+  .skip-link { position:absolute; top:-100%; left:0; z-index:9999; padding:clamp(6px, 1vw, 8px) clamp(12px, 2vw, 16px); background:#000; color:#fff; font-family:var(--sans); font-size:clamp(12px, 1.2vw, 14px); text-decoration:none; }
+  .skip-link:focus { top:0; }
+
+  :focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+  :focus:not(:focus-visible) { outline: none; }
+
+  .visually-hidden { clip:rect(0 0 0 0); clip-path:inset(50%); height:1px; overflow:hidden; position:absolute; white-space:nowrap; width:1px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  }
+
+  /* ===== NATIVE APP FEEL ===== */
+  html { overscroll-behavior: none; }
+
   body {
     font-family: var(--sans);
     background: var(--paper);
     color: var(--ink);
-    font-size: 15px;
+    font-size: clamp(14px, 1.2vw + 10px, 18px);
     line-height: 1.55;
     -webkit-font-smoothing: antialiased;
+    overscroll-behavior-y: contain;
+    -webkit-overflow-scrolling: touch;
   }
+
+  nav, .bottom-tabs, button, .badge, .chip { -webkit-user-select: none; user-select: none; }
+  img { -webkit-touch-callout: none; }
+  input, select, textarea { font-size: 16px; border-radius: 9999px !important; }
+  button { border-radius: 9999px; }
+  .bottom-tabs, nav { touch-action: manipulation; }
 
   /* Subtle grain — like newsprint under a loupe */
   body::before {
@@ -130,7 +156,7 @@ const today = new Date().toLocaleDateString("en-US", {
 
   /* ===== MASTHEAD (newspaper style) ===== */
   .masthead {
-    padding: 12px 48px;
+    padding: clamp(8px, 1.5vw, 12px) clamp(12px, 4vw, 48px);
     display: flex; align-items: center; justify-content: space-between;
     border-bottom: 1px solid var(--ink-08);
     position: sticky; top: 0; z-index: 50;
@@ -138,33 +164,34 @@ const today = new Date().toLocaleDateString("en-US", {
   }
   .masthead-logo {
     font-family: var(--serif);
-    font-size: 22px; font-weight: 400;
+    font-size: clamp(16px, 2.5vw, 24px); font-weight: 400;
     letter-spacing: -0.02em; color: var(--ink);
-    text-decoration: none;
+    text-decoration: none; white-space: nowrap;
   }
   .masthead-logo b { font-weight: 400; color: var(--teal); }
-  .masthead-nav { display: flex; gap: 28px; }
+  .masthead-nav { display: flex; gap: clamp(12px, 2vw, 28px); }
   .masthead-nav a {
-    font-size: 13px; font-weight: 500; color: var(--ink-50);
+    font-size: clamp(11px, 1.2vw, 14px); font-weight: 500; color: var(--ink-50);
     text-decoration: none; text-transform: uppercase;
     letter-spacing: 0.06em;
     transition: color 120ms;
   }
   .masthead-nav a:hover { color: var(--ink); }
-  .masthead-right { display: flex; align-items: center; gap: 12px; }
+  .masthead-right { display: flex; align-items: center; gap: clamp(6px, 1vw, 12px); }
   .lang-toggle {
-    font-size: 12px; font-weight: 600; color: var(--ink-30);
-    border: 1px solid var(--ink-08); border-radius: 4px;
+    font-size: clamp(10px, 1vw, 12px); font-weight: 600; color: var(--ink-30);
+    border: 1px solid var(--ink-08); border-radius: 9999px;
     padding: 3px; display: flex;
   }
   .lang-toggle span {
-    padding: 2px 8px; cursor: pointer; border-radius: 3px;
+    padding: 2px clamp(6px, 0.8vw, 8px); cursor: pointer; border-radius: 9999px;
     transition: all 120ms;
   }
   .lang-toggle .on { background: var(--ink); color: var(--paper); }
+  /* Auth buttons removed */
   .m-btn {
-    font-family: var(--sans); font-size: 12px; font-weight: 600;
-    padding: 6px 16px; border-radius: 4px; cursor: pointer;
+    font-family: var(--sans); font-size: clamp(11px, 1vw, 13px); font-weight: 600;
+    padding: clamp(5px, 0.8vw, 8px) clamp(10px, 1.5vw, 18px); border-radius: 9999px; cursor: pointer;
     text-transform: uppercase; letter-spacing: 0.04em;
     transition: all 120ms;
   }
@@ -175,14 +202,14 @@ const today = new Date().toLocaleDateString("en-US", {
   /* ===== EDITION LINE — teal accent strip ===== */
   .edition {
     background: var(--teal);
-    padding: 7px 48px;
+    padding: clamp(4px, 1vw, 8px) clamp(12px, 4vw, 48px);
     display: flex; justify-content: space-between;
-    font-size: 11px; color: rgba(255,255,255,0.75);
+    font-size: clamp(9px, 1vw, 12px); color: rgba(255,255,255,0.75);
     font-weight: 500; text-transform: uppercase;
     letter-spacing: 0.08em;
   }
   .edition-trust {
-    display: flex; gap: 20px;
+    display: flex; gap: clamp(10px, 1.5vw, 20px);
   }
   .edition-trust span { color: #fff; }
   .edition-trust span::before {
@@ -192,17 +219,17 @@ const today = new Date().toLocaleDateString("en-US", {
   }
 
   /* ===== RULE LINE ===== */
-  .rule { border: 0; border-top: 1px solid var(--ink-08); margin: 0 48px; }
+  .rule { border: 0; border-top: 1px solid var(--ink-08); margin: 0 clamp(12px, 4vw, 48px); }
   .rule-heavy { border-top: 2px solid var(--ink); }
 
   /* ===== HERO — BROADSHEET ABOVE THE FOLD ===== */
   .above-fold {
-    padding: 48px 48px 40px;
-    max-width: 1320px; margin: 0 auto;
+    padding: clamp(24px, 4vw, 48px) clamp(12px, 4vw, 48px) clamp(20px, 3.5vw, 40px);
+    max-width: min(1320px, 95vw); margin: 0 auto;
     display: grid;
-    grid-template-columns: 1fr 380px;
+    grid-template-columns: 1fr minmax(0, 380px);
     grid-template-rows: auto auto;
-    gap: 0 56px;
+    gap: 0 clamp(20px, 4vw, 56px);
   }
 
   .headline {
@@ -210,35 +237,36 @@ const today = new Date().toLocaleDateString("en-US", {
   }
   .headline h1 {
     font-family: var(--serif);
-    font-size: 64px; line-height: 1.0;
+    font-size: clamp(28px, 5vw + 8px, 64px); line-height: 1.0;
     font-weight: 400; letter-spacing: -0.03em;
-    margin-bottom: 16px;
+    margin-bottom: clamp(10px, 1.5vw, 16px);
   }
   .headline h1 em {
     font-style: italic;
     color: var(--teal);
   }
   .headline-deck {
-    font-size: 18px; color: var(--ink-50);
-    line-height: 1.55; max-width: 520px;
-    margin-bottom: 24px;
+    font-size: clamp(15px, 1.4vw + 4px, 18px); color: var(--ink-50);
+    line-height: 1.55; max-width: min(520px, 100%);
+    margin-bottom: clamp(16px, 2vw, 24px);
     border-left: 4px solid var(--teal);
-    padding-left: 16px;
+    padding-left: clamp(10px, 1.5vw, 16px);
   }
 
   .kicker-stats {
-    display: flex; gap: 36px;
-    padding-top: 16px;
+    display: flex; gap: clamp(16px, 3vw, 36px);
+    padding-top: clamp(10px, 1.5vw, 16px);
     border-top: 1px solid var(--ink-08);
+    flex-wrap: wrap;
   }
   .kicker-stat { display: flex; flex-direction: column; }
   .ks-val {
     font-family: var(--mono); font-weight: 700;
-    font-size: 28px; line-height: 1; color: var(--ink);
+    font-size: clamp(20px, 2.5vw + 4px, 28px); line-height: 1; color: var(--ink);
     font-variant-numeric: tabular-nums;
   }
   .ks-lbl {
-    font-size: 10px; text-transform: uppercase;
+    font-size: clamp(9px, 1vw + 2px, 12px); text-transform: uppercase;
     letter-spacing: 0.1em; color: var(--ink-30);
     font-weight: 600; margin-top: 3px;
   }
@@ -248,7 +276,7 @@ const today = new Date().toLocaleDateString("en-US", {
     grid-column: 2; grid-row: 1 / 3;
     background: var(--paper);
     border: 1px solid var(--ink-15);
-    padding: 24px;
+    padding: clamp(16px, 2vw, 24px);
     position: relative;
     align-self: start;
   }
@@ -258,23 +286,23 @@ const today = new Date().toLocaleDateString("en-US", {
     position: absolute; top: -9px; left: 20px;
     background: var(--paper);
     padding: 0 8px;
-    font-size: 9px; font-weight: 700;
+    font-size: 12px; font-weight: 700;
     letter-spacing: 0.12em;
     color: var(--ink-30); text-transform: uppercase;
   }
   .sp-input {
-    width: 100%; padding: 12px 14px;
+    width: 100%; padding: clamp(10px, 1.2vw, 12px) clamp(12px, 1.5vw, 14px);
     background: var(--ink-04);
     border: 1px solid var(--ink-08);
-    font-family: var(--sans); font-size: 15px;
+    font-family: var(--sans); font-size: clamp(14px, 1.2vw + 4px, 16px);
     color: var(--ink); outline: none;
-    border-radius: 0;
+    border-radius: 9999px;
     transition: border-color 150ms;
   }
   .sp-input:focus { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(13,115,119,0.1); }
   .sp-input::placeholder { color: var(--ink-30); }
   .sp-divider {
-    text-align: center; font-size: 10px; color: var(--ink-30);
+    text-align: center; font-size: 12px; color: var(--ink-30);
     text-transform: uppercase; letter-spacing: 0.1em;
     margin: 10px 0; position: relative;
   }
@@ -291,14 +319,15 @@ const today = new Date().toLocaleDateString("en-US", {
     border: 1px dashed var(--ink-15);
     font-family: var(--mono); font-size: 12px;
     color: var(--ink-50); outline: none;
-    border-radius: 0;
+    border-radius: 9999px;
   }
   .sp-recipe::placeholder { color: var(--ink-30); }
   .sp-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 12px; }
   .sp-chip {
-    padding: 4px 10px; font-size: 11px; font-weight: 500;
+    padding: 4px 10px; font-size: 12px; font-weight: 500;
     background: transparent; border: 1px solid var(--ink-15);
     color: var(--ink-50); cursor: pointer;
+    border-radius: 9999px;
     transition: all 120ms;
   }
   .sp-chip:hover { background: var(--teal-light); border-color: var(--teal); color: var(--teal); }
@@ -307,7 +336,8 @@ const today = new Date().toLocaleDateString("en-US", {
     border: 1px solid var(--ink-08); display: flex;
     align-items: center; justify-content: center;
     cursor: pointer; color: var(--ink-50);
-    position: absolute; top: 56px; right: 24px;
+    border-radius: 9999px;
+    position: absolute; top: 56px; right: clamp(16px, 2vw, 24px);
     transition: all 120ms;
   }
   .sp-mic:hover { background: var(--ink-08); color: var(--ink); }
@@ -321,29 +351,30 @@ const today = new Date().toLocaleDateString("en-US", {
 
   /* ===== MARKET REPORT (trending) ===== */
   .market {
-    max-width: 1320px; margin: 0 auto;
-    padding: 32px 48px;
+    max-width: min(1320px, 95vw); margin: 0 auto;
+    padding: clamp(20px, 3vw, 32px) clamp(12px, 4vw, 48px);
   }
   .market-head {
     display: flex; justify-content: space-between; align-items: baseline;
-    margin-bottom: 20px;
+    margin-bottom: clamp(12px, 2vw, 20px);
+    flex-wrap: wrap; gap: clamp(6px, 1vw, 10px);
   }
   .market-title {
-    font-family: var(--serif); font-size: 28px; font-weight: 400;
+    font-family: var(--serif); font-size: clamp(22px, 2.5vw + 4px, 28px); font-weight: 400;
     letter-spacing: -0.01em;
   }
   .market-sub {
-    font-size: 12px; color: var(--ink-30); text-transform: uppercase;
+    font-size: clamp(10px, 1vw, 12px); color: var(--ink-30); text-transform: uppercase;
     letter-spacing: 0.06em; font-weight: 500;
   }
   .market-link {
-    font-size: 12px; color: var(--teal); font-weight: 600;
+    font-size: clamp(10px, 1vw, 12px); color: var(--teal); font-weight: 600;
     text-decoration: none; text-transform: uppercase;
     letter-spacing: 0.04em;
   }
   .market-link:hover { text-decoration: underline; }
 
-  /* Broadsheet grid — 5 columns, asymmetric heights */
+  /* Broadsheet grid — 5 columns desktop, responsive smaller */
   .market-grid {
     display: grid;
     grid-template-columns: 2fr 1fr 1fr 1fr 1fr;
@@ -353,7 +384,7 @@ const today = new Date().toLocaleDateString("en-US", {
     border-bottom: 2px solid var(--ink);
   }
   .mg-cell {
-    padding: 18px 16px;
+    padding: clamp(12px, 1.5vw, 18px) clamp(10px, 1.3vw, 16px);
     border-right: 1px solid var(--ink-08);
     border-bottom: 1px solid var(--ink-08);
     transition: background 120ms;
@@ -364,38 +395,38 @@ const today = new Date().toLocaleDateString("en-US", {
   .mg-hero {
     grid-row: 1 / 3;
     border-right: 2px solid var(--ink);
-    padding: 24px 22px;
+    padding: clamp(16px, 2vw, 24px) clamp(14px, 1.8vw, 22px);
   }
   .mg-cat {
-    font-size: 9px; font-weight: 700; text-transform: uppercase;
+    font-size: clamp(10px, 1vw + 1px, 12px); font-weight: 700; text-transform: uppercase;
     letter-spacing: 0.1em; color: var(--ink-30);
     margin-bottom: 4px;
   }
   .mg-name {
-    font-family: var(--serif); font-size: 15px;
+    font-family: var(--serif); font-size: clamp(13px, 1.2vw + 2px, 15px);
     font-weight: 400; line-height: 1.2;
     margin-bottom: 6px;
   }
-  .mg-hero .mg-name { font-size: 22px; margin-bottom: 8px; }
-  .mg-price-row { display: flex; align-items: baseline; gap: 8px; }
+  .mg-hero .mg-name { font-size: clamp(17px, 2vw + 2px, 22px); margin-bottom: 8px; }
+  .mg-price-row { display: flex; align-items: baseline; gap: clamp(4px, 0.6vw, 8px); }
   .mg-price {
     font-family: var(--mono); font-weight: 700;
-    font-size: 22px; font-variant-numeric: tabular-nums;
+    font-size: clamp(17px, 2vw + 2px, 22px); font-variant-numeric: tabular-nums;
     line-height: 1;
   }
-  .mg-hero .mg-price { font-size: 36px; }
+  .mg-hero .mg-price { font-size: clamp(24px, 3vw + 4px, 36px); }
   .mg-delta {
-    font-family: var(--mono); font-size: 11px; font-weight: 700;
+    font-family: var(--mono); font-size: 12px; font-weight: 700;
     padding: 1px 6px; display: inline-block;
   }
   .mg-delta.dn { background: var(--green-light); color: var(--green); border-left: 2px solid var(--green); }
   .mg-delta.up { background: var(--red-light); color: var(--red); border-left: 2px solid var(--red); }
   .mg-store {
-    font-size: 11px; color: var(--ink-50); margin-top: 4px; font-weight: 500;
+    font-size: 12px; color: var(--ink-50); margin-top: 4px; font-weight: 500;
   }
   .mg-badges { display: flex; gap: 3px; margin-top: 6px; flex-wrap: wrap; }
   .mg-b {
-    font-size: 8px; font-weight: 700; text-transform: uppercase;
+    font-size: 12px; font-weight: 700; text-transform: uppercase;
     letter-spacing: 0.06em; padding: 2px 5px;
   }
   .mg-b-snap { background: var(--green); color: #fff; }
@@ -403,11 +434,12 @@ const today = new Date().toLocaleDateString("en-US", {
   .mg-b-sale { background: var(--coral); color: #fff; }
   .mg-b-notx { background: var(--gold-vivid); color: #fff; }
   /* Store price line */
-  .mg-stores { display: flex; gap: 0; margin-top: 10px; }
+  .mg-stores { display: flex; gap: 0; margin-top: 10px; flex-wrap: wrap; }
   .mg-st {
-    flex: 1; padding: 5px 8px;
+    flex: 1; padding: clamp(3px, 0.5vw, 5px) clamp(4px, 0.8vw, 8px);
     border-right: 1px solid var(--ink-08);
-    font-size: 10px;
+    font-size: clamp(10px, 1vw + 1px, 12px);
+    min-width: 50px;
   }
   .mg-st:last-child { border-right: none; }
   .mg-st-n { color: var(--ink-30); font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }
@@ -417,8 +449,9 @@ const today = new Date().toLocaleDateString("en-US", {
   .mg-st-best .mg-st-p { color: #fff; }
   /* Econ line */
   .mg-econ {
-    display: flex; gap: 14px; margin-top: 8px; padding-top: 8px;
-    border-top: 1px solid var(--ink-08); font-size: 11px;
+    display: flex; gap: clamp(8px, 1.2vw, 14px); margin-top: 8px; padding-top: 8px;
+    border-top: 1px solid var(--ink-08); font-size: clamp(10px, 1vw + 1px, 12px);
+    flex-wrap: wrap;
   }
   .mg-econ-v { font-family: var(--mono); font-weight: 600; }
   .mg-econ-l { color: var(--ink-30); }
@@ -446,75 +479,76 @@ const today = new Date().toLocaleDateString("en-US", {
     background: var(--teal);
   }
   .mg-meta {
-    font-size: 10px; color: var(--ink-30); margin-top: 8px;
+    font-size: 12px; color: var(--ink-30); margin-top: 8px;
     display: flex; justify-content: space-between;
   }
 
   /* ===== HOW IT WORKS — horizontal steps ===== */
   .how {
-    max-width: 1320px; margin: 0 auto;
-    padding: 40px 48px;
+    max-width: min(1320px, 95vw); margin: 0 auto;
+    padding: clamp(24px, 3.5vw, 40px) clamp(12px, 4vw, 48px);
   }
   .how-title {
-    font-family: var(--serif); font-size: 28px;
-    text-align: center; margin-bottom: 28px;
+    font-family: var(--serif); font-size: clamp(22px, 2.5vw + 4px, 28px);
+    text-align: center; margin-bottom: clamp(18px, 2.5vw, 28px);
   }
   .how-steps {
-    display: grid; grid-template-columns: repeat(4, 1fr);
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
     gap: 0;
     border-top: 3px solid var(--teal);
     border-bottom: 1px solid var(--ink-08);
   }
   .how-step {
-    padding: 24px 20px;
+    padding: clamp(16px, 2vw, 24px) clamp(12px, 1.8vw, 20px);
     border-right: 1px solid var(--ink-08);
+    border-bottom: 1px solid var(--ink-08);
   }
   .how-step:last-child { border-right: none; }
   .how-n {
-    font-family: var(--mono); font-size: 32px; font-weight: 700;
+    font-family: var(--mono); font-size: clamp(24px, 2.8vw + 4px, 32px); font-weight: 700;
     color: var(--teal); opacity: 0.35;
-    line-height: 1; margin-bottom: 10px;
+    line-height: 1; margin-bottom: clamp(6px, 1vw, 10px);
   }
   .how-step h3 {
-    font-family: var(--serif); font-size: 18px; font-weight: 400;
+    font-family: var(--serif); font-size: clamp(15px, 1.5vw + 2px, 18px); font-weight: 400;
     margin-bottom: 6px;
   }
-  .how-step p { font-size: 13px; color: var(--ink-50); line-height: 1.5; }
+  .how-step p { font-size: clamp(12px, 1vw + 2px, 13px); color: var(--ink-50); line-height: 1.5; }
 
   /* ===== RECIPE CTA — editorial spread ===== */
   .recipe-spread {
-    max-width: 1320px; margin: 0 auto;
-    padding: 40px 48px;
-    display: grid; grid-template-columns: 1fr 1fr;
-    gap: 48px; align-items: start;
+    max-width: min(1320px, 95vw); margin: 0 auto;
+    padding: clamp(24px, 3.5vw, 40px) clamp(12px, 4vw, 48px);
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+    gap: clamp(24px, 4vw, 48px); align-items: start;
   }
   .recipe-kicker {
-    font-size: 10px; font-weight: 700; text-transform: uppercase;
+    font-size: clamp(10px, 1vw, 12px); font-weight: 700; text-transform: uppercase;
     letter-spacing: 0.12em; color: var(--teal);
     margin-bottom: 8px;
     background: var(--teal-light);
     display: inline-block;
-    padding: 3px 10px;
+    padding: 3px clamp(6px, 1vw, 10px);
   }
   .recipe-spread h2 {
-    font-family: var(--serif); font-size: 36px;
+    font-family: var(--serif); font-size: clamp(26px, 3vw + 6px, 36px);
     font-weight: 400; line-height: 1.1; letter-spacing: -0.02em;
-    margin-bottom: 12px;
+    margin-bottom: clamp(8px, 1.2vw, 12px);
   }
   .recipe-spread h2 em { font-style: italic; color: var(--teal); }
   .recipe-spread p {
-    font-size: 15px; color: var(--ink-50); line-height: 1.6;
-    margin-bottom: 20px; max-width: 420px;
+    font-size: clamp(14px, 1.2vw + 3px, 15px); color: var(--ink-50); line-height: 1.6;
+    margin-bottom: clamp(14px, 2vw, 20px); max-width: min(420px, 100%);
   }
   .recipe-cta-btn {
-    display: inline-flex; align-items: center; gap: 8px;
-    padding: 10px 24px; background: var(--teal);
-    color: #fff; font-size: 13px; font-weight: 600;
+    display: inline-flex; align-items: center; gap: clamp(6px, 0.8vw, 8px);
+    padding: clamp(8px, 1vw, 10px) clamp(16px, 2vw, 24px); background: var(--teal);
+    color: #fff; font-size: clamp(12px, 1vw + 2px, 13px); font-weight: 600;
     text-decoration: none; transition: background 120ms;
-    letter-spacing: 0.02em;
+    letter-spacing: 0.02em; border-radius: 9999px;
   }
   .recipe-cta-btn:hover { background: var(--teal-dark); }
-  .recipe-cta-btn::after { content: "\2192"; font-size: 16px; }
+  .recipe-cta-btn::after { content: "\2192"; font-size: clamp(14px, 1.3vw, 16px); }
 
   /* Recipe data card */
   .recipe-card {
@@ -526,24 +560,24 @@ const today = new Date().toLocaleDateString("en-US", {
     content: "RECIPE \2192 BASKET";
     position: absolute; top: -9px; left: 16px;
     background: var(--paper); padding: 0 8px;
-    font-size: 9px; font-weight: 700;
+    font-size: 12px; font-weight: 700;
     letter-spacing: 0.12em; color: var(--ink-30);
   }
   .rc-url {
-    padding: 10px 16px; border-bottom: 1px solid var(--ink-08);
-    font-family: var(--mono); font-size: 11px; color: var(--ink-30);
+    padding: clamp(8px, 1vw, 10px) clamp(12px, 1.5vw, 16px); border-bottom: 1px solid var(--ink-08);
+    font-family: var(--mono); font-size: clamp(10px, 1vw + 1px, 12px); color: var(--ink-30);
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   }
   .rc-arrow {
-    padding: 8px 16px; font-size: 11px; color: var(--green);
+    padding: clamp(6px, 0.8vw, 8px) clamp(12px, 1.5vw, 16px); font-size: clamp(10px, 1vw + 1px, 12px); color: var(--green);
     text-align: center; font-weight: 600;
     border-bottom: 1px solid var(--ink-08);
     letter-spacing: 0.04em;
   }
   .rc-row {
     display: flex; justify-content: space-between; align-items: center;
-    padding: 10px 16px; border-bottom: 1px solid var(--ink-08);
-    font-size: 14px;
+    padding: clamp(8px, 1vw, 10px) clamp(12px, 1.5vw, 16px); border-bottom: 1px solid var(--ink-08);
+    font-size: clamp(13px, 1.1vw + 2px, 14px);
     transition: background 80ms;
   }
   .rc-row:last-of-type { border-bottom: none; }
@@ -552,35 +586,37 @@ const today = new Date().toLocaleDateString("en-US", {
   .rc-price { font-family: var(--mono); font-weight: 700; font-variant-numeric: tabular-nums; }
   .rc-best { color: var(--teal); font-weight: 700; }
   .rc-split {
-    padding: 12px 16px; background: var(--teal-light);
+    padding: clamp(8px, 1.2vw, 12px) clamp(12px, 1.5vw, 16px); background: var(--teal-light);
     border-top: 2px solid var(--teal);
-    font-size: 12px; color: var(--teal-dark);
+    font-size: clamp(10px, 1vw + 1px, 12px); color: var(--teal-dark);
   }
   .rc-split strong {
-    font-family: var(--mono); font-size: 18px; font-weight: 700;
+    font-family: var(--mono); font-size: clamp(15px, 1.5vw + 2px, 18px); font-weight: 700;
   }
 
   /* ===== SAVINGS CTA ===== */
   .savings-cta {
-    max-width: 1320px; margin: 0 auto;
-    padding: 0 48px 40px;
+    max-width: min(1320px, 95vw); margin: 0 auto;
+    padding: 0 clamp(12px, 4vw, 48px) clamp(24px, 3.5vw, 40px);
   }
   .savings-inner {
     border: 2px solid var(--gold-vivid);
-    padding: 28px 32px;
+    padding: clamp(16px, 2.5vw, 28px) clamp(16px, 2.8vw, 32px);
     display: flex; justify-content: space-between; align-items: center;
+    flex-wrap: wrap; gap: clamp(12px, 2vw, 16px);
     background: linear-gradient(135deg, var(--gold-light) 0%, #fef9ed 100%);
   }
   .savings-inner h3 {
-    font-family: var(--serif); font-size: 22px; font-weight: 400;
+    font-family: var(--serif); font-size: clamp(18px, 2vw + 2px, 22px); font-weight: 400;
     color: var(--ink);
   }
-  .savings-inner p { font-size: 13px; color: var(--ink-50); margin-top: 2px; }
+  .savings-inner p { font-size: clamp(12px, 1vw + 2px, 13px); color: var(--ink-50); margin-top: 2px; }
   .savings-btn {
-    padding: 10px 22px; background: var(--gold-vivid);
-    color: #fff; font-size: 12px; font-weight: 700;
+    padding: clamp(8px, 1vw, 10px) clamp(14px, 2vw, 22px); background: var(--gold-vivid);
+    color: #fff; font-size: clamp(11px, 1vw, 12px); font-weight: 700;
     text-transform: uppercase; letter-spacing: 0.06em;
     border: none; cursor: pointer; font-family: var(--sans);
+    border-radius: 9999px;
     transition: all 120ms;
   }
   .savings-btn:hover { background: var(--gold); transform: translateY(-1px); box-shadow: 0 4px 12px rgba(198,144,8,0.25); }
@@ -588,57 +624,58 @@ const today = new Date().toLocaleDateString("en-US", {
   /* ===== STORES TICKER ===== */
   .stores-section {
     border-top: 1px solid var(--ink-08); border-bottom: 1px solid var(--ink-08);
-    padding: 24px 48px; text-align: center;
-    max-width: 1320px; margin: 0 auto;
+    padding: clamp(16px, 2vw, 24px) clamp(12px, 4vw, 48px); text-align: center;
+    max-width: min(1320px, 95vw); margin: 0 auto;
   }
   .stores-label {
-    font-size: 10px; font-weight: 700; text-transform: uppercase;
-    letter-spacing: 0.12em; color: var(--ink-30); margin-bottom: 12px;
+    font-size: clamp(10px, 1vw, 12px); font-weight: 700; text-transform: uppercase;
+    letter-spacing: 0.12em; color: var(--ink-30); margin-bottom: clamp(8px, 1.2vw, 12px);
   }
-  .stores-row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: center; }
+  .stores-row { display: flex; gap: clamp(4px, 0.8vw, 8px); flex-wrap: wrap; justify-content: center; }
   .store-tag {
-    padding: 6px 14px; font-size: 12px; font-weight: 600;
+    padding: clamp(4px, 0.6vw, 6px) clamp(8px, 1.2vw, 14px); font-size: clamp(10px, 1vw, 12px); font-weight: 600;
     color: var(--ink-50); border: 1px solid var(--ink-08);
-    transition: all 120ms; cursor: default;
+    border-radius: 9999px; text-decoration: none;
+    transition: all 120ms; cursor: pointer;
   }
   .store-tag:hover { background: var(--teal-light); color: var(--teal); border-color: var(--teal); }
 
   /* ===== HONESTY BLOCK ===== */
   .honesty-block {
-    max-width: 1320px; margin: 0 auto;
-    padding: 32px 48px;
-    display: grid; grid-template-columns: auto 1fr; gap: 16px;
+    max-width: min(1320px, 95vw); margin: 0 auto;
+    padding: clamp(20px, 3vw, 32px) clamp(12px, 4vw, 48px);
+    display: grid; grid-template-columns: auto 1fr; gap: clamp(10px, 1.5vw, 16px);
     align-items: start;
   }
   .honesty-mark {
-    font-family: var(--serif); font-size: 48px;
+    font-family: var(--serif); font-size: clamp(32px, 4vw + 4px, 48px);
     color: var(--teal); line-height: 1;
   }
-  .honesty-text { font-size: 14px; color: var(--ink-50); line-height: 1.6; }
+  .honesty-text { font-size: clamp(13px, 1.1vw + 2px, 14px); color: var(--ink-50); line-height: 1.6; }
   .honesty-text strong { color: var(--ink); font-weight: 600; }
   .honesty-text a { color: var(--teal); font-weight: 600; }
-  .honesty-snap { font-size: 11px; color: var(--ink-30); margin-top: 4px; display: block; }
+  .honesty-snap { font-size: 12px; color: var(--ink-30); margin-top: 4px; display: block; }
 
   /* ===== FOOTER ===== */
   .footer {
     background: var(--ink);
     color: var(--ink-30);
-    padding: 40px 48px 24px;
+    padding: clamp(24px, 3.5vw, 40px) clamp(12px, 4vw, 48px) clamp(16px, 2vw, 24px);
   }
   .footer-inner {
-    max-width: 1320px; margin: 0 auto;
-    display: grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap: 40px;
-    font-size: 13px;
+    max-width: min(1320px, 95vw); margin: 0 auto;
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: clamp(20px, 3.5vw, 40px);
+    font-size: clamp(12px, 1vw + 2px, 13px);
   }
   .footer-brand {
-    font-family: var(--serif); font-size: 20px;
+    font-family: var(--serif); font-size: clamp(17px, 1.8vw + 2px, 20px);
     color: var(--paper); font-weight: 400; margin-bottom: 8px;
   }
   .footer-brand b { color: var(--teal-glow); font-weight: 400; }
-  .footer-tagline { line-height: 1.5; max-width: 260px; color: var(--ink-50); }
+  .footer-tagline { line-height: 1.5; max-width: min(260px, 100%); color: var(--ink-50); }
   .footer h4 {
-    font-size: 10px; font-weight: 700; text-transform: uppercase;
-    letter-spacing: 0.1em; color: var(--ink-30); margin-bottom: 10px;
+    font-size: clamp(10px, 1vw, 12px); font-weight: 700; text-transform: uppercase;
+    letter-spacing: 0.1em; color: var(--ink-30); margin-bottom: clamp(6px, 1vw, 10px);
   }
   .footer a {
     color: var(--ink-50); text-decoration: none;
@@ -646,18 +683,18 @@ const today = new Date().toLocaleDateString("en-US", {
   }
   .footer a:hover { color: var(--paper); }
   .footer-bottom {
-    max-width: 1320px; margin: 20px auto 0;
-    padding-top: 16px; border-top: 1px solid #2a261f;
-    display: flex; justify-content: space-between;
-    font-size: 11px; color: var(--ink-50);
+    max-width: min(1320px, 95vw); margin: clamp(12px, 1.8vw, 20px) auto 0;
+    padding-top: clamp(10px, 1.4vw, 16px); border-top: 1px solid #2a261f;
+    display: flex; justify-content: space-between; flex-wrap: wrap; gap: clamp(4px, 0.8vw, 8px);
+    font-size: clamp(10px, 1vw, 12px); color: var(--ink-50);
   }
 
   /* ===== HONESTY STRIP (bottom disclaimer) ===== */
   .honesty-strip {
     background: var(--ink);
     border-top: 1px solid #2a261f;
-    padding: 12px 48px;
-    font-size: 10px; color: var(--ink-50);
+    padding: clamp(8px, 1.5vw, 12px) clamp(12px, 4vw, 48px);
+    font-size: clamp(10px, 1vw + 1px, 12px); color: var(--ink-50);
     text-align: center;
     letter-spacing: 0.02em;
     line-height: 1.5;
@@ -668,70 +705,234 @@ const today = new Date().toLocaleDateString("en-US", {
   /* ===== UTILITY ===== */
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0,0,0,0); }
 
+  /* ===== BOTTOM TABS — NATIVE FEEL ===== */
+
+  /* ===== HAMBURGER MENU (mobile) ===== */
+  .hamburger-btn {
+    display: none;
+    background: none;
+    border: none;
+    cursor: pointer;
+    padding: 8px;
+    z-index: 102;
+    color: var(--ink);
+    border-radius: 9999px;
+  }
+  .hamburger-btn svg { display: block; }
+  .mobile-menu-overlay {
+    display: none;
+    position: fixed; inset: 0; z-index: 100;
+    background: #fff;
+    flex-direction: column;
+    padding: clamp(60px, 10vw, 80px) clamp(16px, 4vw, 24px) clamp(16px, 4vw, 24px);
+  }
+  .mobile-menu-overlay.open { display: flex; }
+  .mobile-menu-overlay a {
+    display: flex; align-items: center;
+    height: 56px;
+    font-family: var(--sans);
+    font-size: 18px; font-weight: 500;
+    color: var(--ink);
+    text-decoration: none;
+    border-bottom: 1px solid var(--ink-08);
+    border-radius: 12px;
+  }
+  .mobile-menu-overlay a:hover { color: var(--teal); }
+  .mobile-menu-close {
+    position: absolute; top: 16px; right: 16px;
+    background: none; border: none; cursor: pointer;
+    padding: 8px; color: var(--ink);
+  }
+
+  /* ===== BOTTOM TAB BAR (mobile) ===== */
+  .bottom-tabs {
+    display: none;
+    position: fixed; bottom: 0; left: 0; right: 0;
+    z-index: 90;
+    height: calc(56px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    backdrop-filter: blur(12px) saturate(180%);
+    -webkit-backdrop-filter: blur(12px) saturate(180%);
+    background: rgba(250,248,244,0.85);
+    border-top: 1px solid var(--ink-08);
+    border-radius: 20px 20px 0 0;
+    box-shadow: 0 -2px 8px rgba(0,0,0,0.06);
+  }
+  .bottom-tabs nav {
+    display: flex; height: 56px;
+  }
+  .bottom-tabs a {
+    flex: 1;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    gap: 2px;
+    text-decoration: none;
+    font-family: var(--sans);
+    font-size: 12px; font-weight: 500;
+    color: var(--ink-50);
+    transition: color 120ms, transform 100ms;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .bottom-tabs a.active,
+  .bottom-tabs a:hover { color: var(--teal); }
+  .bottom-tabs a:active { transform: scale(0.92); }
+  .bottom-tabs a svg { width: clamp(20px, 2.5vw + 10px, 24px); height: clamp(20px, 2.5vw + 10px, 24px); }
+  .bottom-tabs .tab-label { font-size: clamp(10px, 1.2vw + 4px, 12px); line-height: 1; }
+
   /* ===== RESPONSIVE ===== */
+
+  /* Ultra-wide screens (2560px+) — cap content, boost readability */
+  @media (min-width: 2560px) {
+    .above-fold, .market, .how, .recipe-spread, .savings-cta,
+    .stores-section, .honesty-block { max-width: 1600px; }
+    .footer-inner, .footer-bottom { max-width: 1600px; }
+    body { font-size: 18px; }
+    .headline h1 { font-size: 72px; }
+    .headline-deck { font-size: 20px; }
+    .market-title, .how-title { font-size: 32px; }
+    .recipe-spread h2 { font-size: 40px; }
+    .ks-val { font-size: 32px; }
+    .mg-hero .mg-price { font-size: 40px; }
+    .masthead { padding: 14px 60px; }
+    .edition { padding: 8px 60px; }
+  }
+
+  /* Large desktop (1920px) — slightly wider breathing room */
+  @media (min-width: 1920px) and (max-width: 2559px) {
+    .above-fold, .market, .how, .recipe-spread, .savings-cta,
+    .stores-section, .honesty-block { max-width: min(1440px, 92vw); }
+    .footer-inner, .footer-bottom { max-width: min(1440px, 92vw); }
+  }
+
+  /* Tablet landscape / small laptop (1024px) */
+  @media (max-width: 1024px) {
+    .above-fold { grid-template-columns: 1fr; gap: 24px 0; }
+    .search-panel { grid-column: 1; grid-row: auto; }
+    .sub-head { grid-column: 1; }
+    .market-grid { grid-template-columns: 1fr 1fr 1fr; }
+    .mg-hero { grid-row: auto; }
+    .recipe-spread { grid-template-columns: 1fr; }
+  }
+
+  /* Tablet portrait (768px) */
   @media (max-width: 768px) {
-    .masthead { padding: 10px 16px; flex-wrap: wrap; gap: 8px; }
-    .masthead-nav { gap: 14px; }
-    .masthead-nav a { font-size: 11px; }
-    .masthead-right { gap: 8px; }
-    .edition { padding: 7px 16px; flex-wrap: wrap; gap: 4px; }
-    .footer { padding: 32px 16px 20px; }
-    .footer-inner { grid-template-columns: 1fr; gap: 24px; }
+    body { padding-bottom: calc(56px + env(safe-area-inset-bottom, 0px)); }
+    .masthead-nav { display: none; }
+    .masthead-right .lang-toggle { display: none; }
+    .hamburger-btn { display: block; }
+    .bottom-tabs { display: block; }
+    .edition-trust { display: none; }
+    .footer-inner { grid-template-columns: repeat(2, 1fr); }
     .footer-bottom { flex-direction: column; gap: 4px; }
-    .honesty-strip { padding: 12px 16px; }
-    .honesty-block { padding: 24px 16px; }
-    .stores-section { padding: 20px 16px; }
+    .market-grid { grid-template-columns: 1fr 1fr; }
+    .mg-hero { grid-column: 1 / -1; }
+    .how-steps { grid-template-columns: repeat(2, 1fr); }
+  }
+
+  /* Large phone (428px) — iPhone Pro Max range */
+  @media (max-width: 480px) {
+    .market-grid { grid-template-columns: 1fr; }
+    .mg-hero { grid-row: auto; border-right: none; border-bottom: 2px solid var(--ink); }
+    .how-steps { grid-template-columns: 1fr; }
+    .kicker-stats { gap: 14px; }
+    .footer-inner { grid-template-columns: 1fr; gap: 20px; }
+    .savings-inner { flex-direction: column; text-align: center; }
+    .savings-btn { width: 100%; }
+  }
+
+  /* Small phone (375px and below) — iPhone SE, compact */
+  @media (max-width: 375px) {
+    .masthead-right .m-btn-o { display: none; }
+    .sp-chips { gap: 4px; }
+    .sp-chip { padding: 3px 7px; font-size: 11px; }
+    .bottom-tabs a { gap: 1px; min-height: 44px; }
+  }
+
+  /* Tiny phone (320px) — absolute minimum */
+  @media (max-width: 320px) {
+    .masthead-right .m-btn-f { padding: 4px 8px; font-size: 10px; }
+    .kicker-stats { flex-direction: column; gap: 10px; }
+    .edition { justify-content: center; text-align: center; }
+    .honesty-block { grid-template-columns: 1fr; }
+    .honesty-mark { font-size: 28px; }
   }
   </style>
 </head>
 <body>
+  <a href="#main-content" class="skip-link">Skip to main content</a>
 
   <!-- MASTHEAD -->
   <header class="masthead">
     <a class="masthead-logo" href="/">hack<b>the</b>cart</a>
     <nav class="masthead-nav">
-      <a href="/">Home</a>
-      <a href="/search">Search</a>
-      <a href="/recipe">Recipes</a>
-      <a href="/stores">Stores</a>
-      <a href="/about">About</a>
+      <a href="/" data-en="Home" data-es="Inicio" data-i18n>Home</a>
+      <a href="/search" data-en="Search" data-es="Buscar" data-i18n>Search</a>
+      <a href="/recipe" data-en="Recipes" data-es="Recetas" data-i18n>Recipes</a>
+      <a href="/compare" data-en="Compare" data-es="Comparar" data-i18n>Compare</a>
+      <a href="/stores" data-en="Stores" data-es="Tiendas" data-i18n>Stores</a>
+      <a href="/about" data-en="About" data-es="Acerca de" data-i18n>About</a>
     </nav>
     <div class="masthead-right">
-      <div class="lang-toggle"><span class="on">EN</span><span>ES</span></div>
-      <button class="m-btn m-btn-o">Sign in</button>
-      <button class="m-btn m-btn-f">Get started</button>
+      <div class="lang-toggle" id="lang-toggle"><span id="lang-en" class="on">EN</span><span id="lang-es">ES</span></div>
+      <button class="hamburger-btn" id="hamburger-btn" aria-label="Open menu" aria-expanded="false">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <line x1="3" y1="6" x2="21" y2="6"/>
+          <line x1="3" y1="12" x2="21" y2="12"/>
+          <line x1="3" y1="18" x2="21" y2="18"/>
+        </svg>
+      </button>
     </div>
   </header>
 
+  <!-- MOBILE MENU OVERLAY -->
+  <div class="mobile-menu-overlay" id="mobile-menu">
+    <button class="mobile-menu-close" id="mobile-menu-close" aria-label="Close menu">
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+        <line x1="18" y1="6" x2="6" y2="18"/>
+        <line x1="6" y1="6" x2="18" y2="18"/>
+      </svg>
+    </button>
+    <a href="/" data-en="Home" data-es="Inicio" data-i18n>Home</a>
+    <a href="/browse" data-en="Browse" data-es="Explorar" data-i18n>Browse</a>
+    <a href="/search" data-en="Search" data-es="Buscar" data-i18n>Search</a>
+    <a href="/recipe" data-en="Recipes" data-es="Recetas" data-i18n>Recipes</a>
+    <a href="/compare" data-en="Compare" data-es="Comparar" data-i18n>Compare</a>
+    <a href="/stores" data-en="Stores" data-es="Tiendas" data-i18n>Stores</a>
+    <a href="/about" data-en="About" data-es="Acerca de" data-i18n>About</a>
+    <a href="/scan">Scan</a>
+  </div>
+
   <!-- EDITION LINE -->
   <div class="edition">
-    <span>Houston Edition &middot; {today}</span>
+    <span data-en={`Houston Edition · ${today}`} data-es={`Edición Houston · ${today}`} data-i18n>Houston Edition &middot; {today}</span>
     <div class="edition-trust">
-      <span>Prices never personalized</span>
-      <span>Real shelf prices only</span>
-      <span>Public audit log</span>
+      <span data-en="Prices never personalized" data-es="Precios nunca personalizados" data-i18n>Prices never personalized</span>
+      <span data-en="Real shelf prices only" data-es="Solo precios reales" data-i18n>Real shelf prices only</span>
+      <span data-en="Public audit log" data-es="Registro público" data-i18n>Public audit log</span>
     </div>
   </div>
 
   <!-- PAGE CONTENT -->
+  <main id="main-content">
   <slot />
+  </main>
 
   <!-- STORE LOGOS ROW -->
   <section class="stores-section">
-    <div class="stores-label">13 Houston stores, one search</div>
+    <div class="stores-label" data-en="12 Houston stores, one search" data-es="12 tiendas en Houston, una búsqueda" data-i18n>12 Houston stores, one search</div>
     <div class="stores-row">
-      <span class="store-tag">H-E-B</span>
-      <span class="store-tag">Kroger</span>
-      <span class="store-tag">Walmart</span>
-      <span class="store-tag">Target</span>
-      <span class="store-tag">Aldi</span>
-      <span class="store-tag">Sam's Club</span>
-      <span class="store-tag">Costco</span>
-      <span class="store-tag">Whole Foods</span>
-      <span class="store-tag">Sprouts</span>
-      <span class="store-tag">Trader Joe's</span>
-      <span class="store-tag">Fiesta Mart</span>
-      <span class="store-tag">H Mart</span>
+      <a class="store-tag" href="/store/heb">H-E-B</a>
+      <a class="store-tag" href="/store/kroger">Kroger</a>
+      <a class="store-tag" href="/store/walmart">Walmart</a>
+      <a class="store-tag" href="/store/target">Target</a>
+      <a class="store-tag" href="/store/aldi">Aldi</a>
+      <a class="store-tag" href="/store/sams">Sam's Club</a>
+      <a class="store-tag" href="/store/costco">Costco</a>
+      <a class="store-tag" href="/store/wholefoods">Whole Foods</a>
+      <a class="store-tag" href="/store/sprouts">Sprouts</a>
+      <a class="store-tag" href="/store/traderjoes">Trader Joe's</a>
+      <a class="store-tag" href="/store/fiesta">Fiesta Mart</a>
+      <a class="store-tag" href="/store/hmart">H Mart</a>
     </div>
   </section>
 
@@ -740,28 +941,29 @@ const today = new Date().toLocaleDateString("en-US", {
     <div class="footer-inner">
       <div>
         <div class="footer-brand">hack<b>the</b>cart</div>
-        <p class="footer-tagline">The honest grocery comparison for Houston. Real shelf prices. No markups. Public audit log.</p>
+        <p class="footer-tagline" data-en="The honest grocery comparison for Houston. Real shelf prices. No markups. Public audit log." data-es="La comparación honesta de precios en Houston. Precios reales. Sin sobrecargos. Registro público." data-i18n>The honest grocery comparison for Houston. Real shelf prices. No markups. Public audit log.</p>
       </div>
       <div>
-        <h4>Product</h4>
-        <a href="/search">Search</a>
-        <a href="/recipe">Recipe &rarr; Basket</a>
-        <a href="/calculator">Savings Calculator</a>
-        <a href="/download">Install PWA</a>
+        <h4 data-en="Product" data-es="Producto" data-i18n>Product</h4>
+        <a href="/search" data-en="Search" data-es="Buscar" data-i18n>Search</a>
+        <a href="/recipe" data-en="Recipe → Basket" data-es="Receta → Canasta" data-i18n>Recipe &rarr; Basket</a>
+        <a href="/compare" data-en="Compare Prices" data-es="Comparar Precios" data-i18n>Compare Prices</a>
+        <a href="/calculator" data-en="Savings Calculator" data-es="Calculadora de Ahorro" data-i18n>Savings Calculator</a>
+        <!-- <a href="/download" data-en="Install PWA" data-es="Instalar App" data-i18n>Install PWA</a> -->
       </div>
       <div>
-        <h4>Company</h4>
-        <a href="/about">About</a>
-        <a href="/press">Press Kit</a>
-        <a href="/blog">Blog</a>
+        <h4 data-en="Company" data-es="Empresa" data-i18n>Company</h4>
+        <a href="/about" data-en="About" data-es="Acerca de" data-i18n>About</a>
+        <!-- <a href="/press" data-en="Press Kit" data-es="Prensa" data-i18n>Press Kit</a> -->
+        <!-- <a href="/blog" data-en="Blog" data-es="Blog" data-i18n>Blog</a> -->
         <a href="https://github.com/hackthecart">GitHub</a>
       </div>
       <div>
-        <h4>Legal</h4>
-        <a href="/privacy">Privacy</a>
-        <a href="/terms">Terms</a>
-        <a href="/honesty-audit.json">Audit Log</a>
-        <a href="/data/dump">Open Data</a>
+        <h4 data-en="Legal" data-es="Legal" data-i18n>Legal</h4>
+        <a href="/privacy" data-en="Privacy" data-es="Privacidad" data-i18n>Privacy</a>
+        <a href="/terms" data-en="Terms" data-es="Términos" data-i18n>Terms</a>
+        <a href="/honesty-audit.json" data-en="Audit Log" data-es="Registro de Auditoría" data-i18n>Audit Log</a>
+        <!-- <a href="/data/dump" data-en="Open Data" data-es="Datos Abiertos" data-i18n>Open Data</a> -->
       </div>
     </div>
     <div class="footer-bottom">
@@ -776,11 +978,246 @@ const today = new Date().toLocaleDateString("en-US", {
   <!-- HONESTY STRIP -->
   <div class="honesty-strip">
     <strong>We never personalize prices.</strong> Every user sees the exact same results.
-    Every scrape is annotated with <code style="font-family:var(--mono);font-size:10px;">@legal</code> at compile time.
+    Every scrape is annotated with <code style="font-family:var(--mono);font-size:12px;">@legal</code> at compile time.
     <a href="/honesty-audit.json">Verify the public audit log &rarr;</a>
     &nbsp;&middot;&nbsp;
     SNAP/EBT: As of April 1, 2026, Texas restricts EBT for candy + sweetened drinks (SB 379). Verify at checkout.
   </div>
+
+  <!-- BOTTOM TAB BAR (mobile) -->
+  <div class="bottom-tabs">
+    <nav>
+      <a href="/" id="tab-home" aria-label="Home">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+        <span class="tab-label" data-en="Home" data-es="Inicio" data-i18n>Home</span>
+      </a>
+      <a href="/browse" id="tab-browse" aria-label="Browse products">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
+        <span class="tab-label" data-en="Browse" data-es="Explorar" data-i18n>Browse</span>
+      </a>
+      <a href="/search" id="tab-search" aria-label="Search products">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        <span class="tab-label" data-en="Search" data-es="Buscar" data-i18n>Search</span>
+      </a>
+      <a href="/scan" id="tab-scan" aria-label="Scan barcode">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7V4h3M20 7V4h-3M4 17v3h3M20 17v3h-3"/><line x1="7" y1="9" x2="17" y2="9"/><line x1="7" y1="12" x2="17" y2="12"/><line x1="7" y1="15" x2="13" y2="15"/></svg>
+        <span class="tab-label" data-en="Scan" data-es="Escanear" data-i18n>Scan</span>
+      </a>
+      <a href="/stores" id="tab-stores" aria-label="View stores">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3h18l-2 13H5L3 3z"/><path d="M1 1h2"/><circle cx="9" cy="21" r="1"/><circle cx="19" cy="21" r="1"/></svg>
+        <span class="tab-label" data-en="Stores" data-es="Tiendas" data-i18n>Stores</span>
+      </a>
+    </nav>
+  </div>
+
+  <!-- LANGUAGE TOGGLE SCRIPT -->
+  <script is:inline>
+    (function() {
+      var LOCALE_KEY = 'htc.locale';
+      var toggle = document.getElementById('lang-toggle');
+      var enSpan = document.getElementById('lang-en');
+      var esSpan = document.getElementById('lang-es');
+
+      function getLocale() {
+        if (typeof localStorage !== 'undefined') return localStorage.getItem(LOCALE_KEY) || 'en';
+        return 'en';
+      }
+
+      function setLocale(loc) {
+        localStorage.setItem(LOCALE_KEY, loc);
+        // Update toggle UI
+        if (loc === 'es') {
+          enSpan.classList.remove('on');
+          esSpan.classList.add('on');
+          document.documentElement.lang = 'es';
+        } else {
+          esSpan.classList.remove('on');
+          enSpan.classList.add('on');
+          document.documentElement.lang = 'en';
+        }
+        // Translate ALL [data-i18n] elements on the page
+        document.querySelectorAll('[data-i18n]').forEach(function(el) {
+          var text = el.getAttribute('data-' + loc);
+          if (text) el.innerHTML = text;
+        });
+        // Dispatch event so Svelte components can react
+        window.dispatchEvent(new CustomEvent('htc:locale', { detail: loc }));
+        // Update URL
+        var url = new URL(window.location.href);
+        if (loc === 'es') url.searchParams.set('lang', 'es');
+        else url.searchParams.delete('lang');
+        window.history.replaceState({}, '', url);
+      }
+
+      // Init — run after DOM is fully loaded so all [data-i18n] elements exist
+      function initLocale() {
+        var urlLang = new URLSearchParams(window.location.search).get('lang');
+        var savedLang = urlLang || getLocale();
+        if (savedLang === 'es') setLocale('es');
+      }
+
+      // Run now if DOM ready, otherwise wait
+      if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', initLocale);
+      } else {
+        initLocale();
+      }
+      // Also run after Astro page transitions (for SPA navigation)
+      document.addEventListener('astro:page-load', initLocale);
+
+      // Click handler — on both parent and individual spans
+      if (toggle) {
+        toggle.addEventListener('click', function(e) {
+          var current = getLocale();
+          setLocale(current === 'es' ? 'en' : 'es');
+        });
+      }
+      if (enSpan) enSpan.addEventListener('click', function() { setLocale('en'); });
+      if (esSpan) esSpan.addEventListener('click', function() { setLocale('es'); });
+
+      // Global helper
+      window.htcGetLocale = getLocale;
+      window.htcSetLocale = setLocale;
+
+      // ── GLOBAL TEXT TRANSLATOR ──
+      // Walks ALL text nodes and translates using /translations.json
+      var translations = null;
+      fetch('/translations.json').then(function(r){return r.json()}).then(function(data){
+        translations = data;
+        // If ES was already set, translate now
+        if (getLocale() === 'es') translateAllText('es');
+      });
+
+      function translateAllText(loc) {
+        if (!translations || !translations[loc]) return;
+        var map = translations[loc];
+        // Translate [data-i18n] elements first (exact match)
+        document.querySelectorAll('[data-i18n]').forEach(function(el) {
+          var text = el.getAttribute('data-' + loc);
+          if (text) el.innerHTML = text;
+        });
+        // Walk text nodes for remaining untranslated text
+        var enMap = translations.en;
+        var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, null, false);
+        var node;
+        while (node = walker.nextNode()) {
+          var text = node.textContent.trim();
+          if (!text || text.length < 2) continue;
+          // Check exact match
+          if (map[text] && map[text] !== text) {
+            node.textContent = node.textContent.replace(text, map[text]);
+          }
+        }
+      }
+
+      // Override setLocale to also translate text nodes
+      var origSetLocale = setLocale;
+      setLocale = function(loc) {
+        origSetLocale(loc);
+        if (translations) translateAllText(loc);
+      };
+      window.htcSetLocale = setLocale;
+
+      // MutationObserver — translate dynamically added content
+      var observer = new MutationObserver(function(mutations) {
+        if (getLocale() !== 'es' || !translations) return;
+        mutations.forEach(function(m) {
+          m.addedNodes.forEach(function(node) {
+            if (node.nodeType === 1) {
+              // Element node — check for data-i18n and text nodes
+              node.querySelectorAll && node.querySelectorAll('[data-i18n]').forEach(function(el) {
+                var text = el.getAttribute('data-es');
+                if (text) el.innerHTML = text;
+              });
+            }
+          });
+        });
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    })();
+  </script>
+
+  <!-- MOBILE MENU + TAB BAR SCRIPT -->
+  <script is:inline>
+    (function() {
+      // Hamburger menu toggle
+      var btn = document.getElementById('hamburger-btn');
+      var menu = document.getElementById('mobile-menu');
+      var closeBtn = document.getElementById('mobile-menu-close');
+      function openMenu() {
+        menu.classList.add('open');
+        btn.setAttribute('aria-expanded', 'true');
+        btn.setAttribute('aria-label', 'Close menu');
+      }
+      function closeMenu() {
+        menu.classList.remove('open');
+        btn.setAttribute('aria-expanded', 'false');
+        btn.setAttribute('aria-label', 'Open menu');
+      }
+      if (btn && menu) {
+        btn.addEventListener('click', openMenu);
+        if (closeBtn) closeBtn.addEventListener('click', closeMenu);
+        // Close on link click
+        menu.querySelectorAll('a').forEach(function(a) {
+          a.addEventListener('click', closeMenu);
+        });
+      }
+      // Highlight active bottom tab + aria-current
+      var path = window.location.pathname;
+      var tabs = document.querySelectorAll('.bottom-tabs a');
+      tabs.forEach(function(tab) {
+        var href = tab.getAttribute('href');
+        var isActive = (href === '/' && path === '/') || (href !== '/' && path.startsWith(href));
+        if (isActive) {
+          tab.classList.add('active');
+          tab.setAttribute('aria-current', 'page');
+        }
+      });
+    })();
+
+    // ── Global Ctrl+K / Cmd+K search shortcut ──
+    // Blocks ALL browser shortcuts and opens HackTheCart search modal
+    document.addEventListener('keydown', function(e) {
+      // Ctrl+K or Cmd+K → open search modal
+      if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        window.dispatchEvent(new CustomEvent('htc:open-search'));
+        return false;
+      }
+      // Ctrl+L (address bar) → block and open search
+      if ((e.ctrlKey || e.metaKey) && e.key === 'l') {
+        e.preventDefault();
+        e.stopPropagation();
+        window.dispatchEvent(new CustomEvent('htc:open-search'));
+        return false;
+      }
+      // F3 (browser find) → block and open search
+      if (e.key === 'F3') {
+        e.preventDefault();
+        e.stopPropagation();
+        window.dispatchEvent(new CustomEvent('htc:open-search'));
+        return false;
+      }
+      // Ctrl+F (browser find) → block and open search
+      if ((e.ctrlKey || e.metaKey) && e.key === 'f') {
+        e.preventDefault();
+        e.stopPropagation();
+        window.dispatchEvent(new CustomEvent('htc:open-search'));
+        return false;
+      }
+      // / key (quick search, like GitHub) → open search if not in input
+      if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        var tag = document.activeElement?.tagName;
+        if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT' && !document.activeElement?.isContentEditable) {
+          e.preventDefault();
+          window.dispatchEvent(new CustomEvent('htc:open-search'));
+          return false;
+        }
+      }
+    }, { capture: true });
+  </script>
 
 </body>
 </html>

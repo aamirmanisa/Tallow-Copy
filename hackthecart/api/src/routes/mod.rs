@@ -20,4 +20,5 @@ pub mod typeahead;
 pub mod stores;
 pub mod store_profile;
 pub mod recipe_to_basket;
+pub mod product_search;
 pub mod watchlist;
