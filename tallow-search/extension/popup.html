@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Tallow</title>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Outfit:wght@400;500;600&family=JetBrains+Mono:wght@400&display=swap');
+
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body {
+      width: 340px;
+      font-family: 'Outfit', sans-serif;
+      font-weight: 400;
+      font-size: 13px;
+      color: #1a1a1a;
+      background: #faf8f5;
+    }
+
+    .header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 16px 18px 12px;
+      border-bottom: 1px solid #e0dcd6;
+    }
+
+    .header-icon {
+      width: 28px;
+      height: 28px;
+      background: #1a1a1a;
+      border-radius: 6px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #faf8f5;
+      font-family: 'DM Serif Display', serif;
+      font-size: 16px;
+      line-height: 1;
+    }
+
+    .header h1 {
+      font-family: 'DM Serif Display', serif;
+      font-size: 18px;
+      font-weight: 400;
+      letter-spacing: 0.02em;
+    }
+
+    .status {
+      margin-left: auto;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      color: #888;
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #ccc;
+    }
+
+    .status-dot.connected {
+      background: #3a9a5c;
+    }
+
+    .status-dot.error {
+      background: #c44;
+    }
+
+    .content {
+      padding: 14px 18px;
+    }
+
+    .field {
+      margin-bottom: 12px;
+    }
+
+    .field label {
+      display: block;
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: #666;
+      margin-bottom: 5px;
+    }
+
+    .field input {
+      width: 100%;
+      padding: 8px 10px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 12px;
+      border: 1px solid #d6d1ca;
+      border-radius: 4px;
+      background: #fff;
+      color: #1a1a1a;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+
+    .field input:focus {
+      border-color: #1a1a1a;
+    }
+
+    .field input::placeholder {
+      color: #b0aaa0;
+    }
+
+    .btn-row {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    button {
+      flex: 1;
+      padding: 9px 12px;
+      font-family: 'Outfit', sans-serif;
+      font-size: 12px;
+      font-weight: 500;
+      border-radius: 4px;
+      cursor: pointer;
+      transition: all 0.15s;
+      border: 1px solid #d6d1ca;
+      background: #fff;
+      color: #1a1a1a;
+    }
+
+    button:hover {
+      background: #f0ece6;
+      border-color: #1a1a1a;
+    }
+
+    button:active {
+      transform: scale(0.98);
+    }
+
+    button.primary {
+      background: #1a1a1a;
+      color: #faf8f5;
+      border-color: #1a1a1a;
+    }
+
+    button.primary:hover {
+      background: #333;
+    }
+
+    .save-row {
+      margin-top: 4px;
+      margin-bottom: 14px;
+    }
+
+    .divider {
+      height: 1px;
+      background: #e0dcd6;
+      margin: 14px 0;
+    }
+
+    .section-label {
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: #666;
+      margin-bottom: 10px;
+    }
+
+    .toast {
+      position: fixed;
+      bottom: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #1a1a1a;
+      color: #faf8f5;
+      padding: 6px 14px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 500;
+      opacity: 0;
+      transition: opacity 0.2s;
+      pointer-events: none;
+    }
+
+    .toast.show {
+      opacity: 1;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div class="header-icon">T</div>
+    <h1>Tallow</h1>
+    <div class="status">
+      <div class="status-dot" id="statusDot"></div>
+      <span id="statusText">checking...</span>
+    </div>
+  </div>
+
+  <div class="content">
+    <div class="field">
+      <label>API Endpoint</label>
+      <input type="text" id="apiUrl" placeholder="http://localhost:3001/api/v1">
+    </div>
+
+    <div class="field">
+      <label>Auth Token</label>
+      <input type="password" id="token" placeholder="Paste token from auth page">
+    </div>
+
+    <div class="btn-row save-row">
+      <button class="primary" id="saveBtn">Save Settings</button>
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="section-label">Current Page</div>
+
+    <div class="btn-row">
+      <button id="analyzeBtn">Analyze</button>
+      <button id="scrapeBtn">Scrape</button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
