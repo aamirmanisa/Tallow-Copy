@@ -6,8 +6,55 @@ const query = Astro.url.searchParams.get('q') || '';
 ---
 
 <Layout title={query ? `${query} — Tallow` : 'Search — Tallow'} showNavSearch={true}>
-  <SearchResults client:load query={query} />
+  <section class="search-page">
+    <div class="search-header">
+      <p class="section-label">Search Results</p>
+      <h1 class="section-title">{query || 'Search'}</h1>
+    </div>
+    <SearchResults client:load query={query} />
+  </section>
 </Layout>
+
+<style>
+  .search-page {
+    padding-top: 120px;
+  }
+
+  .search-header {
+    max-width: 900px;
+    margin: 0 auto;
+    padding: 0 clamp(24px, 5vw, 48px) 48px;
+  }
+
+  .section-label {
+    font-family: var(--sans);
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.25em;
+    text-transform: uppercase;
+    color: var(--text-3);
+    margin: 0 0 12px 0;
+  }
+
+  .section-title {
+    font-family: var(--serif);
+    font-size: clamp(32px, 4vw, 56px);
+    line-height: 1.1;
+    letter-spacing: -0.02em;
+    margin: 0;
+    color: var(--text);
+  }
+
+  @media (max-width: 768px) {
+    .search-page {
+      padding-top: 80px;
+    }
+
+    .search-header {
+      padding: 0 24px 32px;
+    }
+  }
+</style>
 
 <script>
   // Sync nav search field with query param

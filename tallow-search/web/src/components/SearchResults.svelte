@@ -32,7 +32,7 @@
     'h-e-b': '#E31837',
     'heb': '#E31837',
     'walmart': '#0071CE',
-    'kroger': '#003B73',
+    'kroger': '#0058A3',
     'target': '#CC0000',
     'amazon': '#FF9900',
     'amazon fresh': '#FF9900',
@@ -46,6 +46,15 @@
   function getStoreColor(name: string): string {
     const key = name.toLowerCase().trim();
     return STORE_COLORS[key] || '#86868B';
+  }
+
+  function getStoreSlug(name: string): string {
+    const key = name.toLowerCase().trim();
+    if (key === 'h-e-b' || key === 'heb') return 'heb';
+    if (key === 'whole foods') return 'wholefoods';
+    if (key === 'trader joes') return 'traderjoes';
+    if (key === 'amazon fresh') return 'amazonfresh';
+    return key;
   }
 
   function getPriceClass(price: number, prices: number[]): string {
@@ -158,158 +167,163 @@
   });
 </script>
 
-<section class="results-page">
-  <div class="results-wrap">
-    {#if loading}
-      <div class="loading-state">
-        <div class="loading-spinner"></div>
-        <p class="loading-text">Searching encrypted index...</p>
-      </div>
-    {:else if error && results.length === 0}
-      <div class="error-state">
-        <p class="error-text">Search unavailable. Please try again.</p>
-      </div>
-    {:else}
-      <!-- Meta bar -->
-      <p class="results-meta">
-        <b>{total.toLocaleString()}</b> results
-        {#if storeCount > 0}<span class="meta-sep">&middot;</span><b>{storeCount}</b> stores{/if}
-        <span class="meta-sep">&middot;</span>{elapsed}ms<span class="meta-sep">&middot;</span>encrypted
-      </p>
+<section class="results-section">
+  {#if loading}
+    <div class="loading-state">
+      <div class="loading-spinner"></div>
+      <p class="loading-text">Searching encrypted index...</p>
+    </div>
+  {:else if error && results.length === 0}
+    <div class="error-state">
+      <p class="error-text">Search unavailable. Please try again.</p>
+    </div>
+  {:else}
+    <!-- Results meta -->
+    <div class="results-meta">
+      <span class="results-meta-item"><strong>{total.toLocaleString()}</strong> results</span>
+      {#if storeCount > 0}
+        <span class="results-meta-item">across <strong>{storeCount}</strong> stores</span>
+      {/if}
+      <span class="results-meta-item"><strong>{elapsed}ms</strong></span>
+      <span class="results-meta-item"><strong>ML-KEM-768</strong> encrypted</span>
+    </div>
 
-      <!-- Filter pills -->
-      <div class="filter-bar">
-        <div class="filter-pills">
-          {#each stores as store}
-            <button
-              class="filter-pill"
-              class:active={activeStore === store}
-              onclick={() => activeStore = activeStore === store ? null : store}
-            >
-              <span class="filter-dot" style="background:{getStoreColor(store)}"></span>
-              {store}
-            </button>
-          {/each}
+    <!-- Filter pills -->
+    <div class="filter-bar">
+      <div class="filter-pills">
+        {#each stores as store}
           <button
             class="filter-pill"
-            class:active={snapOnly}
-            onclick={() => snapOnly = !snapOnly}
+            class:active={activeStore === store}
+            onclick={() => activeStore = activeStore === store ? null : store}
           >
-            SNAP
+            <span class="filter-dot" style="background:{getStoreColor(store)}"></span>
+            {store}
           </button>
-        </div>
-        <select
-          class="sort-select"
-          bind:value={sortBy}
+        {/each}
+        <button
+          class="filter-pill"
+          class:active={snapOnly}
+          onclick={() => snapOnly = !snapOnly}
         >
-          <option value="relevance">Relevance</option>
-          <option value="price_asc">Price: Low to High</option>
-          <option value="price_desc">Price: High to Low</option>
-          <option value="freshness">Freshness</option>
-        </select>
+          SNAP
+        </button>
       </div>
+      <select
+        class="sort-select"
+        bind:value={sortBy}
+      >
+        <option value="relevance">Relevance</option>
+        <option value="price_asc">Price: Low to High</option>
+        <option value="price_desc">Price: High to Low</option>
+        <option value="freshness">Freshness</option>
+      </select>
+    </div>
 
-      <!-- Results list -->
-      {#each displayResults as item (item.raw.id)}
-        <div class="r">
-          <div class="r-left">
-            <div class="r-store">
-              <span class="r-dot" style="background:{getStoreColor(item.store)}"></span>
-              <span class="r-store-name">{item.store}</span>
-            </div>
-            <div class="r-title">{item.title}</div>
+    <!-- Result cards -->
+    {#each displayResults as item, i (item.raw.id)}
+      <article
+        class="result-card"
+        data-store={getStoreSlug(item.store)}
+        style="--store-color: {getStoreColor(item.store)}"
+      >
+        <div class="card-body">
+          <div class="card-content">
+            <span class="result-store">{item.store}</span>
+            <h3 class="result-title">{item.title}</h3>
             {#if item.desc}
-              <div class="r-desc">{item.desc}</div>
+              <p class="result-desc">{item.desc}</p>
             {/if}
-            <div class="r-pills">
+            <div class="result-tags">
               {#if item.isBestPrice}
-                <span class="pill p-green">Best price</span>
+                <span class="tag tag-green">Best price</span>
               {/if}
               {#if item.isSnap}
-                <span class="pill p-green">SNAP</span>
+                <span class="tag tag-green">SNAP</span>
               {/if}
               {#if item.isOrganic}
-                <span class="pill p-gray">Organic</span>
+                <span class="tag tag-ink">Organic</span>
               {/if}
               {#if item.vendor}
-                <span class="pill p-amber">{item.vendor}</span>
+                <span class="tag tag-amber">{item.vendor}</span>
               {/if}
               {#if item.hasDirectApi}
-                <span class="pill p-blue">Direct API</span>
+                <span class="tag tag-green">Direct API</span>
               {/if}
               {#if item.noAntiBot}
-                <span class="pill p-blue">No anti-bot</span>
+                <span class="tag tag-green">No anti-bot</span>
               {/if}
             </div>
           </div>
-          <div class="r-price-col">
+          <div class="card-price-col">
             {#if item.price > 0}
-              <div class="r-price {getPriceClass(item.price, allPrices)}">
+              <div class="result-price {getPriceClass(item.price, allPrices)}">
                 ${item.price.toFixed(2)}
               </div>
               {#if item.unit}
-                <div class="r-unit">{item.unit}</div>
+                <div class="result-unit">{item.unit}</div>
               {/if}
             {/if}
-            <div class="r-secure">
-              <svg viewBox="0 0 16 16" fill="currentColor"><path d="M8 1a4 4 0 00-4 4v2H3a1 1 0 00-1 1v6a1 1 0 001 1h10a1 1 0 001-1V8a1 1 0 00-1-1h-1V5a4 4 0 00-4-4zm2 6H6V5a2 2 0 114 0v2z"/></svg>
-              5-layer
+            <div class="result-encrypted">
+              <svg viewBox="0 0 16 16" fill="currentColor" width="10" height="10"><path d="M8 1a4 4 0 00-4 4v2H3a1 1 0 00-1 1v6a1 1 0 001 1h10a1 1 0 001-1V8a1 1 0 00-1-1h-1V5a4 4 0 00-4-4zm2 6H6V5a2 2 0 114 0v2z"/></svg>
+              5-LAYER ENCRYPTED
             </div>
           </div>
         </div>
-      {/each}
+      </article>
+    {/each}
 
-      {#if displayResults.length === 0 && !loading}
-        <div class="empty-state">
-          <p>No results match your filters.</p>
-        </div>
-      {/if}
-
-      {#if loadingMore}
-        <div class="loading-more">
-          <div class="loading-spinner small"></div>
-        </div>
-      {/if}
+    {#if displayResults.length === 0 && !loading}
+      <div class="empty-state">
+        <p>No results match your filters.</p>
+      </div>
     {/if}
-  </div>
+
+    {#if loadingMore}
+      <div class="loading-more">
+        <div class="loading-spinner small"></div>
+      </div>
+    {/if}
+  {/if}
 </section>
 
 <style>
-  .results-page {
-    min-height: calc(100vh - 52px);
-  }
-
-  .results-wrap {
-    max-width: 760px;
+  /* ── RESULTS SECTION (editorial layout) ── */
+  .results-section {
+    max-width: 900px;
     margin: 0 auto;
-    padding: 40px clamp(24px, 5vw, 40px);
+    padding: 0 clamp(24px, 5vw, 48px) 120px;
+    min-height: calc(100vh - 200px);
   }
 
-  /* Meta bar */
+  /* ── RESULTS META ── */
   .results-meta {
-    font-size: 12px;
-    font-weight: 400;
-    color: var(--text-3);
+    display: flex;
+    align-items: center;
+    gap: 32px;
+    margin-bottom: 48px;
+    padding-bottom: 24px;
+    border-bottom: 0.5px solid var(--border-subtle);
+  }
+
+  .results-meta-item {
     font-family: var(--mono);
-    margin-bottom: 24px;
-    letter-spacing: 0.02em;
+    font-size: 12px;
+    font-weight: 300;
+    color: var(--text-3);
   }
 
-  .results-meta b {
-    color: var(--text-2);
+  .results-meta-item strong {
     font-weight: 500;
+    color: var(--text-2);
   }
 
-  .meta-sep {
-    margin: 0 4px;
-  }
-
-  /* Filter bar */
+  /* ── FILTER BAR ── */
   .filter-bar {
     display: flex;
     align-items: center;
     gap: 12px;
-    margin-bottom: 32px;
+    margin-bottom: 48px;
     flex-wrap: wrap;
   }
 
@@ -325,21 +339,21 @@
     align-items: center;
     gap: 5px;
     padding: 4px 10px;
-    font-size: 11px;
-    font-weight: 500;
+    font-size: 10px;
+    font-weight: 400;
     font-family: var(--mono);
-    color: var(--text-2);
-    background: var(--faint);
-    border: 1px solid transparent;
-    border-radius: 6px;
+    color: var(--text-3);
+    background: transparent;
+    border: 0.5px solid var(--border-subtle);
+    border-radius: 100px;
     cursor: pointer;
-    transition: all 0.2s cubic-bezier(0.25, 0.1, 0.25, 1.0);
+    transition: all 0.3s;
     letter-spacing: 0.02em;
   }
 
   .filter-pill:hover {
     border-color: var(--border);
-    color: var(--text);
+    color: var(--text-2);
   }
 
   .filter-pill.active {
@@ -358,13 +372,13 @@
   .sort-select {
     height: 28px;
     padding: 0 24px 0 8px;
-    font-size: 11px;
+    font-size: 10px;
     font-family: var(--mono);
-    font-weight: 400;
-    color: var(--text-2);
-    background: var(--faint);
-    border: 1px solid var(--border);
-    border-radius: 6px;
+    font-weight: 300;
+    color: var(--text-3);
+    background: transparent;
+    border: 0.5px solid var(--border-subtle);
+    border-radius: 100px;
     outline: none;
     cursor: pointer;
     letter-spacing: 0.02em;
@@ -373,130 +387,134 @@
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 24 24' fill='none' stroke='%2386868B' stroke-width='2'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
     background-position: right 8px center;
+    transition: all 0.3s;
   }
 
-  /* Single result */
-  .r {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    gap: 24px;
-    padding: 32px 0;
-    border-bottom: 1px solid var(--border);
-    align-items: start;
+  .sort-select:hover {
+    border-color: var(--border);
+    color: var(--text-2);
   }
 
-  .r:last-of-type {
+  /* ── RESULT CARD (editorial) ── */
+  .result-card {
+    background: transparent;
+    padding: 32px;
+    padding-left: 32px;
+    border-bottom: 0.5px solid var(--border-subtle);
+    border-left: 3px solid var(--store-color, var(--border));
+    position: relative;
+    cursor: pointer;
+    transition: background 0.4s;
+  }
+
+  .result-card:hover {
+    background: var(--faint);
+  }
+
+  .result-card:last-of-type {
     border-bottom: none;
   }
 
-  .r-store {
+  .card-body {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 24px;
+    align-items: start;
+  }
+
+  .card-content {
     display: flex;
-    align-items: center;
-    gap: 7px;
-    margin-bottom: 6px;
+    flex-direction: column;
+    gap: 8px;
   }
 
-  .r-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    flex-shrink: 0;
-  }
-
-  .r-store-name {
+  /* ── STORE NAME ── */
+  .result-store {
+    font-family: var(--sans);
     font-size: 11px;
     font-weight: 500;
+    letter-spacing: 0.1em;
     text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: var(--text-2);
+    color: var(--text-3);
   }
 
-  .r-title {
+  /* ── PRODUCT TITLE ── */
+  .result-title {
     font-family: var(--serif);
-    font-size: 22px;
-    font-weight: 400;
-    letter-spacing: -0.015em;
-    line-height: 1.2;
+    font-size: 28px;
+    line-height: 1.15;
+    letter-spacing: -0.02em;
     color: var(--text);
-    margin-bottom: 8px;
+    margin: 0;
   }
 
-  .r-desc {
-    font-size: 14px;
+  /* ── DESCRIPTION ── */
+  .result-desc {
+    font-family: var(--sans);
+    font-size: 15px;
     font-weight: 300;
-    line-height: 1.6;
+    line-height: 1.7;
     color: var(--text-2);
-    max-width: 50ch;
+    max-width: 56ch;
+    margin: 0;
   }
 
-  .r-pills {
+  /* ── TAGS ── */
+  .result-tags {
     display: flex;
-    gap: 5px;
-    margin-top: 12px;
+    gap: 6px;
     flex-wrap: wrap;
+    margin-top: 4px;
   }
 
-  .pill {
-    font-size: 10px;
-    font-weight: 500;
+  .tag {
     font-family: var(--mono);
-    padding: 3px 7px;
-    border-radius: 4px;
+    font-size: 10px;
+    font-weight: 300;
+    padding: 4px 10px;
+    border-radius: 100px;
     letter-spacing: 0.02em;
   }
 
-  .p-green {
-    background: rgba(40, 167, 69, 0.08);
+  .tag-green {
     color: var(--green);
+    border: 0.5px solid var(--green);
+    background: transparent;
   }
 
-  .p-gray {
-    background: var(--faint);
-    color: var(--text-2);
+  .tag-ink {
+    color: var(--text-3);
+    border: 0.5px solid var(--border);
+    background: transparent;
   }
 
-  .p-amber {
-    background: rgba(196, 127, 23, 0.08);
+  .tag-amber {
     color: var(--amber);
+    border: 0.5px solid var(--amber);
+    background: transparent;
   }
 
-  .p-blue {
-    background: rgba(0, 102, 204, 0.06);
-    color: var(--accent);
-  }
-
-  :global([data-theme="dark"]) .p-green {
-    background: rgba(63, 178, 127, 0.12);
-  }
-
-  :global([data-theme="dark"]) .p-amber {
-    background: rgba(212, 153, 61, 0.12);
-  }
-
-  :global([data-theme="dark"]) .p-blue {
-    background: rgba(94, 106, 210, 0.1);
-  }
-
-  /* Price column */
-  .r-price-col {
+  /* ── PRICE COLUMN ── */
+  .card-price-col {
     text-align: right;
-    padding-top: 28px;
+    padding-top: 20px;
   }
 
-  .r-price {
+  .result-price {
     font-family: var(--mono);
-    font-size: 28px;
-    font-weight: 500;
+    font-size: 32px;
+    font-weight: 400;
     font-variant-numeric: tabular-nums;
     letter-spacing: -0.02em;
     line-height: 1;
   }
 
-  .r-unit {
-    font-size: 12px;
-    font-weight: 400;
+  .result-unit {
+    font-family: var(--mono);
+    font-size: 13px;
+    font-weight: 300;
     color: var(--text-3);
-    margin-top: 2px;
+    margin-top: 4px;
   }
 
   .price-low {
@@ -511,51 +529,56 @@
     color: var(--red);
   }
 
-  .r-secure {
+  /* ── ENCRYPTED BADGE ── */
+  .result-encrypted {
     display: flex;
     align-items: center;
     justify-content: flex-end;
     gap: 4px;
-    margin-top: 10px;
-    font-size: 10px;
+    margin-top: 12px;
+    font-size: 9px;
     font-family: var(--mono);
+    font-weight: 400;
+    letter-spacing: 0.05em;
     color: var(--text-3);
   }
 
-  .r-secure svg {
+  .result-encrypted svg {
     width: 10px;
     height: 10px;
+    opacity: 0.5;
   }
 
-  /* Loading states */
+  /* ── LOADING / ERROR / EMPTY ── */
   .loading-state {
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    padding: 120px 24px;
+    padding: 160px 24px;
     gap: 16px;
   }
 
   .loading-text {
-    font-size: 13px;
+    font-size: 11px;
     font-family: var(--mono);
+    font-weight: 300;
     color: var(--text-3);
-    letter-spacing: 0.02em;
+    letter-spacing: 0.05em;
   }
 
   .loading-spinner {
-    width: 24px;
-    height: 24px;
-    border: 2px solid var(--border);
-    border-top-color: var(--text-2);
+    width: 20px;
+    height: 20px;
+    border: 1.5px solid var(--border-subtle);
+    border-top-color: var(--text-3);
     border-radius: 50%;
     animation: spin 0.8s linear infinite;
   }
 
   .loading-spinner.small {
-    width: 16px;
-    height: 16px;
+    width: 14px;
+    height: 14px;
   }
 
   @keyframes spin {
@@ -565,44 +588,66 @@
   .loading-more {
     display: flex;
     justify-content: center;
-    padding: 32px 0;
+    padding: 48px 0;
   }
 
   .error-state {
     text-align: center;
-    padding: 120px 24px;
+    padding: 160px 24px;
   }
 
   .error-text {
-    font-size: 14px;
+    font-size: 13px;
     color: var(--red);
     font-family: var(--mono);
+    font-weight: 300;
   }
 
   .empty-state {
     text-align: center;
     padding: 80px 24px;
     font-size: 14px;
+    font-weight: 300;
     color: var(--text-3);
   }
 
-  /* Responsive */
-  @media (max-width: 640px) {
-    .r {
-      grid-template-columns: 1fr;
-      gap: 12px;
+  /* ── RESPONSIVE ── */
+  @media (max-width: 768px) {
+    .results-section {
+      padding: 0 24px 80px;
     }
 
-    .r-price-col {
+    .results-meta {
+      flex-wrap: wrap;
+      gap: 16px;
+    }
+
+    .result-card {
+      padding: 24px;
+      padding-left: 24px;
+    }
+
+    .result-title {
+      font-size: 22px;
+    }
+
+    .result-price {
+      font-size: 24px;
+    }
+  }
+
+  @media (max-width: 640px) {
+    .card-body {
+      grid-template-columns: 1fr;
+      gap: 16px;
+    }
+
+    .card-price-col {
       text-align: left;
       padding-top: 0;
     }
 
-    .r-price {
-      font-size: 22px;
-    }
-
-    .r-secure {
+    .result-encrypted {
       justify-content: flex-start;
     }
 
