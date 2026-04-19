@@ -11,10 +11,11 @@
   }
 
   let progress = $state(0);
+  let total = $state(0);
+  let completed = $state(0);
   let eta = $state('');
   let currentUrl = $state('');
-  let completed = $state(false);
-  let failed = $state(false);
+  let jobStatus = $state('running');
   let vendors = $state<string[]>([]);
   let logLines = $state<LogLine[]>([]);
   let showLog = $state(false);
@@ -46,14 +47,24 @@
     return `${s}s`;
   }
 
+  function dispatchProgress(data: any) {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('job-progress', { detail: data }));
+    }
+  }
+
   function connect() {
-    eventSource = new EventSource(`/api/v1/sse/jobs/${jobId}`);
+    const token = typeof localStorage !== 'undefined' ? localStorage.getItem('tallow_token') : null;
+    const url = `/api/v1/sse/jobs/${jobId}${token ? '?token=' + encodeURIComponent(token) : ''}`;
+    eventSource = new EventSource(url);
 
     eventSource.addEventListener('progress', (e: MessageEvent) => {
       try {
         const data = JSON.parse(e.data);
 
         if (data.percent != null) progress = data.percent;
+        if (data.total != null) total = data.total;
+        if (data.completed != null) completed = data.completed;
         if (data.eta_seconds != null) eta = formatEta(data.eta_seconds);
         if (data.current_url) currentUrl = data.current_url;
 
@@ -61,7 +72,7 @@
           vendors = [...vendors, data.vendor];
         }
 
-        if (data.log_line) {
+        if (data.log_line || data.current_url) {
           const line: LogLine = {
             timestamp: new Date().toISOString().slice(11, 19),
             status: data.status_code ?? 0,
@@ -75,29 +86,23 @@
         }
 
         if (data.status === 'completed') {
-          completed = true;
+          jobStatus = 'completed';
           progress = 100;
           eventSource?.close();
         } else if (data.status === 'failed') {
-          failed = true;
+          jobStatus = 'failed';
           eventSource?.close();
         }
+
+        dispatchProgress({ ...data, percent: progress });
       } catch {}
     });
 
-    eventSource.addEventListener('error', (e: Event) => {
+    eventSource.addEventListener('error', () => {
       if (eventSource?.readyState === EventSource.CLOSED) {
-        failed = true;
+        // Connection closed -- don't assume failure, job may be done
       }
     });
-  }
-
-  async function stopJob() {
-    try {
-      await fetch(`/api/v1/jobs/${jobId}/stop`, { method: 'POST' });
-      failed = true;
-      eventSource?.close();
-    } catch {}
   }
 
   function toggleLog() {
@@ -113,172 +118,86 @@
   });
 </script>
 
-<div class="job-progress-wrap">
-  {#if completed}
-    <div class="completed-banner">
-      <span class="banner-dot" style="background:var(--green)"></span>
-      <span>Completed</span>
-    </div>
-  {:else if failed}
-    <div class="failed-banner">
-      <span class="banner-dot" style="background:var(--red)"></span>
-      <span>Stopped</span>
-    </div>
-  {:else}
-    <!-- Progress bar -->
-    <div class="progress-track">
-      <div class="progress-fill" style="width: {progress}%"></div>
-    </div>
-
+{#if jobStatus === 'running' || jobStatus === 'pending'}
+  <div class="progress-wrap">
+    <!-- Running status line -->
     <div class="progress-meta">
-      <span class="progress-pct">{progress.toFixed(1)}%</span>
-      {#if eta}
-        <span class="progress-eta">ETA {eta}</span>
-      {/if}
-      {#if currentUrl}
-        <span class="progress-url" title={currentUrl}>{currentUrl}</span>
-      {/if}
-      <button class="stop-btn" onclick={stopJob}>Stop</button>
+      <span class="progress-detail">
+        {#if total > 0}
+          {completed.toLocaleString()} of {total.toLocaleString()} URLs
+          &middot; {progress.toFixed(0)}%
+          {#if eta}
+            &middot; ETA: {eta}
+          {/if}
+        {:else}
+          {progress.toFixed(1)}%
+          {#if eta}
+            &middot; ETA: {eta}
+          {/if}
+        {/if}
+      </span>
     </div>
-  {/if}
 
-  <!-- Vendor badges -->
-  {#if vendors.length > 0}
-    <div class="vendor-badges">
-      {#each vendors as vendor}
-        <span class="vendor-badge" style="border-color: {vendorColors[vendor] || 'var(--border)'}; color: {vendorColors[vendor] || 'var(--text-2)'}">
-          {vendor}
-        </span>
-      {/each}
-    </div>
-  {/if}
+    <!-- Vendor badges inline -->
+    {#if vendors.length > 0}
+      <div class="vendor-badges">
+        {#each vendors as vendor}
+          <span class="vendor-badge" style="border-color: {vendorColors[vendor] || 'var(--border)'}; color: {vendorColors[vendor] || 'var(--text-2)'}">
+            {vendor}
+          </span>
+        {/each}
+      </div>
+    {/if}
 
-  <!-- Live log toggle -->
-  <button class="log-toggle" onclick={toggleLog}>
-    {showLog ? 'Hide Log' : 'Show Log'}
-    <svg
-      width="12" height="12" viewBox="0 0 12 12" fill="none"
-      style="transform: rotate({showLog ? 180 : 0}deg); transition: transform 0.2s ease"
-    >
-      <path d="M3 5l3 3 3-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-    </svg>
-  </button>
+    <!-- Log toggle -->
+    <button class="log-toggle" onclick={toggleLog}>
+      {showLog ? 'Hide Log' : 'Show Log'}
+      <svg
+        width="12" height="12" viewBox="0 0 12 12" fill="none"
+        style="transform: rotate({showLog ? 180 : 0}deg); transition: transform 0.2s ease"
+      >
+        <path d="M3 5l3 3 3-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+    </button>
 
-  <!-- Expandable log -->
-  {#if showLog}
-    <div class="log-container" bind:this={logEl}>
-      {#each logLines as line}
-        <div class="log-line">
-          <span class="log-ts">{line.timestamp}</span>
-          <span class="log-status" style="color: {statusColor(line.status)}">{line.status}</span>
-          <span class="log-url">{line.url}</span>
-          <span class="log-latency">{line.latency}</span>
-        </div>
-      {/each}
-      {#if logLines.length === 0}
-        <div class="log-empty">Waiting for log data...</div>
-      {/if}
-    </div>
-  {/if}
-</div>
+    <!-- Expandable log -->
+    {#if showLog}
+      <div class="log-container" bind:this={logEl}>
+        {#each logLines as line}
+          <div class="log-line">
+            <span class="log-ts">{line.timestamp}</span>
+            <span class="log-status" style="color: {statusColor(line.status)}">{line.status || ''}</span>
+            <span class="log-url">{line.url}</span>
+            <span class="log-latency">{line.latency}</span>
+          </div>
+        {/each}
+        {#if logLines.length === 0}
+          <div class="log-empty">Waiting for log data...</div>
+        {/if}
+      </div>
+    {/if}
+  </div>
+{/if}
 
 <style>
-  .job-progress-wrap {
+  .progress-wrap {
     width: 100%;
-  }
-
-  /* Progress bar */
-  .progress-track {
-    width: 100%;
-    height: 3px;
-    background: var(--faint);
-    border-radius: 1.5px;
-    overflow: hidden;
-  }
-
-  .progress-fill {
-    height: 100%;
-    border-radius: 1.5px;
-    background: var(--text);
-    transition: width 0.5s var(--ease);
+    margin-bottom: 24px;
   }
 
   .progress-meta {
     display: flex;
     align-items: center;
     gap: 12px;
-    margin-top: 10px;
+    margin-bottom: 12px;
   }
 
-  .progress-pct {
+  .progress-detail {
     font-family: var(--mono);
-    font-size: 13px;
-    font-weight: 400;
-    color: var(--text);
-    opacity: 0.8;
-  }
-
-  .progress-eta {
-    font-family: var(--mono);
-    font-size: 11px;
-    font-weight: 400;
-    color: var(--text-3);
-  }
-
-  .progress-url {
-    font-family: var(--mono);
-    font-size: 11px;
-    color: var(--text-2);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    max-width: 300px;
-  }
-
-  .stop-btn {
-    margin-left: auto;
-    padding: 5px 16px;
     font-size: 12px;
-    font-weight: 400;
-    font-family: var(--sans);
-    color: var(--red);
-    background: none;
-    border: 0.5px solid var(--red);
-    border-radius: 100px;
-    cursor: pointer;
-    transition: all 0.2s ease;
-  }
-
-  .stop-btn:hover {
-    background: var(--red);
-    color: #fff;
-  }
-
-  /* Completed / Failed banners */
-  .completed-banner,
-  .failed-banner {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-family: var(--mono);
-    font-size: 13px;
-    font-weight: 400;
-    padding: 10px 0;
-  }
-
-  .banner-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    flex-shrink: 0;
-  }
-
-  .completed-banner {
-    color: var(--green);
-  }
-
-  .failed-banner {
-    color: var(--red);
+    font-weight: 300;
+    color: var(--text-2);
+    line-height: 1.5;
   }
 
   /* Vendor badges */
@@ -286,7 +205,7 @@
     display: flex;
     gap: 6px;
     flex-wrap: wrap;
-    margin-top: 12px;
+    margin-bottom: 12px;
   }
 
   .vendor-badge {
@@ -305,7 +224,6 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    margin-top: 16px;
     font-family: var(--sans);
     font-size: 12px;
     font-weight: 400;
@@ -316,29 +234,29 @@
     padding: 0;
     transition: color 0.2s ease;
     text-decoration: none;
+    margin-bottom: 8px;
   }
 
   .log-toggle:hover {
     color: var(--text);
-    text-decoration: underline;
   }
 
   /* Log container */
   .log-container {
-    margin-top: 8px;
-    max-height: 300px;
+    max-height: 280px;
     overflow-y: auto;
     background: var(--warm-gray);
-    border-radius: 12px;
-    padding: 16px;
+    border-radius: 8px;
+    padding: 14px 16px;
     font-family: var(--mono);
     font-size: 11px;
+    border: 0.5px solid var(--faint);
   }
 
   .log-line {
     display: flex;
     gap: 10px;
-    padding: 3px 0;
+    padding: 2px 0;
     line-height: 1.5;
     white-space: nowrap;
   }
@@ -370,22 +288,13 @@
   .log-empty {
     color: var(--text-3);
     text-align: center;
-    padding: 20px;
+    padding: 16px;
   }
 
-  /* Scrollbar styling */
-  .log-container::-webkit-scrollbar {
-    width: 4px;
-  }
-
-  .log-container::-webkit-scrollbar-track {
-    background: transparent;
-  }
-
-  .log-container::-webkit-scrollbar-thumb {
-    background: var(--border);
-    border-radius: 2px;
-  }
+  /* Scrollbar */
+  .log-container::-webkit-scrollbar { width: 4px; }
+  .log-container::-webkit-scrollbar-track { background: transparent; }
+  .log-container::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
 
   @media (max-width: 640px) {
     .log-line {

@@ -2,36 +2,53 @@
 export const prerender = false;
 import Layout from '../../layouts/Layout.astro';
 import JobProgress from '../../components/JobProgress.svelte';
-import PriceChart from '../../components/PriceChart.svelte';
 
 const { id } = Astro.params;
 ---
 
 <Layout title="Job - Tallow" showNavSearch={true}>
+  <!-- Top progress bar (thin YouTube-style, hidden when not running) -->
+  <div id="top-progress-bar" class="top-progress-bar" style="display:none">
+    <div class="top-progress-fill" id="top-progress-fill"></div>
+  </div>
+
   <main class="job-detail-wrap">
     <div id="job-content">
-      <p style="color:var(--text-3);font-family:var(--sans);font-size:14px;font-weight:300">Loading...</p>
+      <p class="loading-text">Loading...</p>
     </div>
 
-    <!-- Progress (client-side Svelte component) -->
-    <section class="progress-section">
+    <!-- Progress component (only renders when running) -->
+    <div id="progress-mount" style="display:none">
       <JobProgress client:load jobId={id!} />
-    </section>
+    </div>
 
-    <!-- Price history chart -->
-    <section class="price-section">
-      <PriceChart client:load productId={id!} data={[]} />
-    </section>
+    <!-- Stats row -->
+    <div id="stats-row" class="stats-row" style="display:none"></div>
 
-    <!-- Export bar (filled client-side) -->
+    <!-- Vendor + Encryption badges -->
+    <div id="badge-row" class="badge-row" style="display:none"></div>
+
+    <!-- Price chart placeholder -->
+    <div id="price-chart-section" style="display:none">
+      <p class="section-label">PRICE HISTORY</p>
+      <p class="chart-placeholder">Price history available after 2+ scrape runs</p>
+    </div>
+
+    <!-- Export bar -->
     <div id="export-bar" class="export-bar" style="display:none">
       <span class="export-label">EXPORT</span>
       <button class="export-chip" data-fmt="csv">CSV</button>
       <button class="export-chip" data-fmt="json">JSON</button>
+      <span id="export-feedback" class="export-feedback"></span>
     </div>
 
-    <!-- Results table (filled client-side) -->
+    <!-- Results section -->
     <div id="results-section"></div>
+
+    <!-- No data state -->
+    <div id="no-data" class="no-data" style="display:none">
+      <p class="no-data-text">No data extracted yet. Job may still be processing.</p>
+    </div>
   </main>
 </Layout>
 
@@ -40,82 +57,324 @@ const { id } = Astro.params;
 </script>
 
 <script>
-  import { getJob, jobResults, exportJob } from '../../lib/api';
+  import { getJob, jobResults, exportJob, progressStream } from '../../lib/api';
+  import type { Job, ScrapeResult, ResultsResponse } from '../../lib/types';
 
   const jobId = (window as any).__jobId;
+  let currentPage = 0;
+  const pageSize = 20;
+  let totalResults = 0;
+  let allLoadedResults: ScrapeResult[] = [];
+  let job: Job | null = null;
 
-  const statusConfig: Record<string, { label: string; color: string }> = {
-    running:   { label: 'RUNNING',   color: '#5E6AD2' },
-    completed: { label: 'COMPLETED', color: 'var(--green)' },
-    failed:    { label: 'FAILED',    color: 'var(--red)' },
-    pending:   { label: 'PENDING',   color: 'var(--text-3)' },
+  const statusConfig: Record<string, { label: string; color: string; dotClass: string }> = {
+    running:   { label: 'Running',   color: 'var(--accent)',  dotClass: 'dot-running' },
+    completed: { label: 'Completed', color: 'var(--green)',   dotClass: 'dot-completed' },
+    failed:    { label: 'Failed',    color: 'var(--red)',     dotClass: 'dot-failed' },
+    pending:   { label: 'Pending',   color: 'var(--text-3)',  dotClass: 'dot-pending' },
   };
+
+  function formatDuration(startedAt: string | null | undefined, completedAt: string | null | undefined): string {
+    if (!startedAt) return '';
+    const start = new Date(startedAt).getTime();
+    const end = completedAt ? new Date(completedAt).getTime() : Date.now();
+    const diff = Math.max(0, end - start);
+    const totalSeconds = Math.floor(diff / 1000);
+    const minutes = Math.floor(totalSeconds / 60);
+    const seconds = totalSeconds % 60;
+    if (minutes > 0) return `${minutes}m ${seconds}s`;
+    return `${seconds}s`;
+  }
+
+  function formatNumber(n: number): string {
+    return n.toLocaleString();
+  }
+
+  function escapeHtml(str: string): string {
+    const div = document.createElement('div');
+    div.textContent = str;
+    return div.innerHTML;
+  }
+
+  function renderHeader(job: Job) {
+    const content = document.getElementById('job-content');
+    if (!content) return;
+
+    const sc = statusConfig[job.status] || statusConfig.pending;
+    const isRunning = job.status === 'running';
+    const isFinished = job.status === 'completed' || job.status === 'failed';
+    const duration = formatDuration(job.started_at, job.completed_at);
+
+    let durationLabel = '';
+    if (job.status === 'completed' && duration) {
+      durationLabel = `Completed in ${duration}`;
+    } else if (job.status === 'failed' && duration) {
+      durationLabel = `Failed after ${duration}`;
+    } else if (isRunning && duration) {
+      durationLabel = `Running for ${duration}`;
+    }
+
+    document.title = `${job.name} - Tallow`;
+
+    content.innerHTML = `
+      <a href="/jobs" class="back-link">&larr; Jobs</a>
+      <div class="job-header">
+        <div class="job-header-left">
+          <h1 class="job-name">${escapeHtml(job.name)}</h1>
+          <span class="status-badge" style="--status-color: ${sc.color}">
+            <span class="status-dot ${sc.dotClass}"></span>
+            <span class="status-text">${sc.label}</span>
+          </span>
+        </div>
+        ${!isFinished ? `<button class="stop-btn" id="stop-job-btn">Stop</button>` : ''}
+      </div>
+      ${durationLabel ? `<p class="duration-label">${durationLabel}</p>` : ''}
+    `;
+
+    // Bind stop button
+    const stopBtn = document.getElementById('stop-job-btn');
+    if (stopBtn) {
+      stopBtn.addEventListener('click', async () => {
+        try {
+          await fetch(`/api/v1/jobs/${jobId}/stop`, { method: 'POST' });
+          location.reload();
+        } catch {}
+      });
+    }
+  }
+
+  function renderStats(job: Job, results: ScrapeResult[]) {
+    const row = document.getElementById('stats-row');
+    if (!row) return;
+
+    const totalItems = job.completed_urls + job.failed_urls;
+    const successRate = totalItems > 0 ? Math.round(((totalItems - job.failed_urls) / totalItems) * 100) : 0;
+
+    // Calculate average latency
+    const latencies = results.filter(r => r.latency_ms && r.latency_ms > 0).map(r => r.latency_ms!);
+    const avgLatency = latencies.length > 0 ? (latencies.reduce((a, b) => a + b, 0) / latencies.length / 1000).toFixed(1) : '-';
+
+    // Detect method from config
+    const method = job.config?.proxy_type || job.config?.method || '';
+    const methodLabel = method.toLowerCase().includes('tor') ? 'through Tor' :
+                        method.toLowerCase().includes('socks') ? 'via SOCKS5' :
+                        method ? `via ${method}` : '';
+
+    const sourceLabel = job.config?.preset_domain || job.config?.source || '';
+
+    row.innerHTML = `
+      <div class="stat-card">
+        <span class="stat-number">${formatNumber(job.completed_urls)}</span>
+        <span class="stat-label">ITEMS SCRAPED</span>
+        ${sourceLabel ? `<span class="stat-sub">from ${escapeHtml(sourceLabel)}</span>` : ''}
+      </div>
+      <div class="stat-card">
+        <span class="stat-number">${successRate}%</span>
+        <span class="stat-label">SUCCESS RATE</span>
+        <span class="stat-sub">${formatNumber(job.failed_urls)} failed</span>
+      </div>
+      <div class="stat-card">
+        <span class="stat-number">${avgLatency === '-' ? '-' : avgLatency + 's'}</span>
+        <span class="stat-label">AVG LATENCY</span>
+        ${methodLabel ? `<span class="stat-sub">${escapeHtml(methodLabel)}</span>` : ''}
+      </div>
+    `;
+    row.style.display = 'grid';
+  }
+
+  function renderBadges(job: Job, results: ScrapeResult[]) {
+    const row = document.getElementById('badge-row');
+    if (!row) return;
+
+    const badges: string[] = [];
+
+    // Vendor detection from results
+    const vendors = new Set<string>();
+    results.forEach(r => { if (r.vendor) vendors.add(r.vendor); });
+    vendors.forEach(v => {
+      badges.push(`<span class="vendor-pill">${escapeHtml(v)}</span>`);
+    });
+
+    // Encryption badge
+    const cryptoLayers = job.config?.crypto_layers || job.config?.encryption_layers;
+    if (cryptoLayers) {
+      badges.push(`<span class="crypto-pill"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg> ${cryptoLayers}-LAYER ENCRYPTED</span>`);
+    }
+
+    // Level badge
+    const level = job.config?.level || job.config?.level_name;
+    if (level) {
+      badges.push(`<span class="level-pill">${escapeHtml(level)}</span>`);
+    }
+
+    if (badges.length > 0) {
+      row.innerHTML = badges.join('');
+      row.style.display = 'flex';
+    }
+  }
+
+  function renderResultCard(r: ScrapeResult, index: number): string {
+    const extracted = r.extracted || {};
+    const title = extracted.title || extracted.name || extracted.product_title || r.url || '';
+    const price = extracted.price || extracted.sale_price || '';
+    const vendor = extracted.vendor || extracted.brand || '';
+    const productType = extracted.product_type || extracted.category || '';
+    const statusCode = r.status_code || 0;
+    const statusClass = statusCode >= 200 && statusCode < 300 ? 'status-ok' :
+                        statusCode >= 300 && statusCode < 400 ? 'status-redirect' : 'status-error';
+
+    // Build tags
+    const tags: string[] = [];
+    if (vendor) tags.push(vendor);
+    if (productType) tags.push(productType);
+    if (statusCode) tags.push(`${statusCode}`);
+    if (r.latency_ms) tags.push(`${r.latency_ms}ms`);
+
+    // Determine store color from URL or extracted data
+    let storeColor = 'var(--ink-12)';
+    const url = r.url?.toLowerCase() || '';
+    if (url.includes('heb.com') || url.includes('h-e-b')) storeColor = 'var(--heb-red)';
+    else if (url.includes('kroger')) storeColor = 'var(--kroger-blue)';
+    else if (url.includes('target')) storeColor = 'var(--target-red)';
+    else if (url.includes('walmart')) storeColor = 'var(--walmart-blue)';
+    else if (url.includes('costco')) storeColor = 'var(--costco-red)';
+    else if (url.includes('amazon')) storeColor = 'var(--amazon-orange)';
+    else if (url.includes('shopify')) storeColor = '#95BF47';
+
+    const priceDisplay = typeof price === 'number' ? `$${price.toFixed(2)}` :
+                         typeof price === 'string' && price.length > 0 ? (price.startsWith('$') ? price : `$${price}`) : '';
+
+    return `
+      <div class="result-card" style="--store-color: ${storeColor}">
+        <div class="result-card-inner">
+          <h3 class="result-title">${escapeHtml(String(title))}</h3>
+          ${priceDisplay ? `<span class="result-price">${escapeHtml(priceDisplay)}</span>` : ''}
+        </div>
+        <div class="result-tags">
+          ${tags.map(t => `<span class="result-tag">${escapeHtml(t)}</span>`).join('')}
+        </div>
+        <span class="result-url" title="${escapeHtml(r.url || '')}">${escapeHtml(r.url || '')}</span>
+      </div>
+    `;
+  }
+
+  function renderResults(results: ScrapeResult[], total: number, offset: number) {
+    const section = document.getElementById('results-section');
+    const noData = document.getElementById('no-data');
+    if (!section) return;
+
+    if (total === 0 || results.length === 0) {
+      section.innerHTML = '';
+      if (noData) noData.style.display = 'block';
+      return;
+    }
+    if (noData) noData.style.display = 'none';
+
+    const showing = Math.min(offset + pageSize, total);
+    const cards = allLoadedResults.map((r, i) => renderResultCard(r, i)).join('');
+
+    section.innerHTML = `
+      <p class="section-label">EXTRACTED DATA</p>
+      <p class="results-count">Showing ${formatNumber(allLoadedResults.length)} of ${formatNumber(total)}</p>
+      <div class="results-grid">${cards}</div>
+      ${allLoadedResults.length < total ? `<button class="load-more-btn" id="load-more-btn">Load More</button>` : ''}
+    `;
+
+    const loadMoreBtn = document.getElementById('load-more-btn');
+    if (loadMoreBtn) {
+      loadMoreBtn.addEventListener('click', () => loadMoreResults());
+    }
+  }
+
+  async function loadMoreResults() {
+    currentPage++;
+    try {
+      const res = await jobResults(jobId, { offset: currentPage * pageSize, limit: pageSize });
+      allLoadedResults = [...allLoadedResults, ...res.results];
+      renderResults(res.results, totalResults, currentPage * pageSize);
+    } catch {}
+  }
+
+  function setupProgressStream(job: Job) {
+    if (job.status !== 'running' && job.status !== 'pending') return;
+
+    const progressMount = document.getElementById('progress-mount');
+    const topBar = document.getElementById('top-progress-bar');
+    if (progressMount) progressMount.style.display = 'block';
+    if (topBar) topBar.style.display = 'block';
+
+    // Listen for progress events from the Svelte component via custom events
+    window.addEventListener('job-progress', ((e: CustomEvent) => {
+      const data = e.detail;
+      const fill = document.getElementById('top-progress-fill');
+      if (fill && data.percent != null) {
+        fill.style.width = `${data.percent}%`;
+      }
+      if (data.status === 'completed' || data.status === 'failed') {
+        // Reload page to show final state
+        setTimeout(() => location.reload(), 500);
+      }
+    }) as EventListener);
+  }
 
   async function loadJob() {
     const content = document.getElementById('job-content');
     if (!content) return;
 
     try {
-      const job = await getJob(jobId);
-      const sc = statusConfig[job.status] || statusConfig.pending;
-
-      document.title = `${job.name} - Tallow`;
-      content.innerHTML = `
-        <a href="/jobs" class="back-link">&larr; Jobs</a>
-        <div class="job-header">
-          <h1 class="job-name">${job.name}</h1>
-          <span class="status-pill">
-            <span class="status-dot" style="background:${sc.color}"></span>
-            ${sc.label}
-          </span>
-        </div>
-      `;
-
-      // Show export bar
-      const exportBar = document.getElementById('export-bar');
-      if (exportBar) exportBar.style.display = 'flex';
+      job = await getJob(jobId);
+      renderHeader(job);
+      setupProgressStream(job);
 
       // Load results
-      const res = await jobResults(jobId);
-      const results = res.results || [];
-      const section = document.getElementById('results-section');
-      if (section && results.length > 0) {
-        const rows = results.map((r: any, i: number) => {
-          const sc = r.status_code;
-          const cls = sc >= 200 && sc < 300 ? 'td-ok' : sc >= 300 && sc < 400 ? 'td-redirect' : 'td-error';
-          const rowBg = i % 2 === 1 ? 'background:var(--faint)' : '';
-          return `<tr style="${rowBg}">
-            <td class="td-url">${r.url || ''}</td>
-            <td><span class="td-status ${cls}">${sc || '-'}</span></td>
-            <td class="td-latency">${r.latency_ms ? r.latency_ms + 'ms' : '-'}</td>
-          </tr>`;
-        }).join('');
-        section.innerHTML = `
-          <section class="results-section">
-            <p class="results-label">RESULTS</p>
-            <div class="table-wrap"><table class="results-table">
-              <thead><tr><th>URL</th><th>Status</th><th>Latency</th></tr></thead>
-              <tbody>${rows}</tbody>
-            </table></div>
-          </section>`;
-      }
+      const res = await jobResults(jobId, { offset: 0, limit: pageSize });
+      totalResults = res.total;
+      allLoadedResults = res.results;
+
+      // Render stats
+      renderStats(job, res.results);
+
+      // Render badges
+      renderBadges(job, res.results);
+
+      // Render results
+      renderResults(res.results, res.total, 0);
+
+      // Show export bar if we have results
+      const exportBar = document.getElementById('export-bar');
+      if (exportBar && res.total > 0) exportBar.style.display = 'flex';
+
     } catch {
-      content.innerHTML = `<div class="not-found"><p class="nf-title">Job not found</p><a href="/jobs" class="back-link">&larr; Back to jobs</a></div>`;
+      content.innerHTML = `
+        <div class="not-found">
+          <p class="nf-title">Job not found</p>
+          <a href="/jobs" class="back-link">&larr; Back to jobs</a>
+        </div>
+      `;
     }
   }
 
-  // Export button handlers
+  // Export handlers
   document.querySelectorAll('.export-chip[data-fmt]').forEach(btn => {
     btn.addEventListener('click', async (e) => {
       e.preventDefault();
       const fmt = (btn as HTMLElement).dataset.fmt as 'csv' | 'json';
+      const feedback = document.getElementById('export-feedback');
       try {
         const result = await exportJob(jobId, fmt);
         if (result.file_path) {
+          const sizeKB = result.file_size ? (result.file_size / 1024).toFixed(1) + ' KB' : '';
+          if (feedback) {
+            feedback.textContent = `${fmt.toUpperCase()} ready ${sizeKB ? '(' + sizeKB + ')' : ''}`;
+            feedback.style.opacity = '1';
+          }
           window.open(`/api/v1/exports/${result.id}/download`, '_blank');
         }
       } catch (err: any) {
-        alert('Export failed: ' + (err.message || 'Unknown error'));
+        if (feedback) {
+          feedback.textContent = 'Export failed';
+          feedback.style.opacity = '1';
+        }
       }
     });
   });
@@ -124,72 +383,257 @@ const { id } = Astro.params;
 </script>
 
 <style>
+  /* ── Top progress bar (YouTube-style) ── */
+  .top-progress-bar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 3px;
+    z-index: 200;
+    background: var(--faint);
+  }
+
+  .top-progress-fill {
+    height: 100%;
+    width: 0%;
+    background: var(--accent);
+    transition: width 0.5s var(--ease);
+    border-radius: 0 1.5px 1.5px 0;
+  }
+
+  /* ── Page layout ── */
   .job-detail-wrap {
     max-width: 760px;
     margin: 0 auto;
     padding: 40px clamp(24px, 5vw, 40px);
   }
 
-  .back-link {
+  .loading-text {
+    color: var(--text-3);
+    font-family: var(--sans);
+    font-size: 14px;
+    font-weight: 300;
+  }
+
+  /* ── Back link ── */
+  :global(.back-link) {
     font-family: var(--sans);
     font-size: 13px;
     font-weight: 400;
-    color: var(--text-3);
+    color: var(--ink-30);
     text-decoration: none;
     display: inline-block;
-    margin-bottom: 16px;
+    margin-bottom: 20px;
     transition: color 0.2s ease;
   }
 
-  .back-link:hover {
+  :global(.back-link:hover) {
     color: var(--text);
-    text-decoration: none;
   }
 
-  .job-header {
+  /* ── Header ── */
+  :global(.job-header) {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 8px;
+  }
+
+  :global(.job-header-left) {
     display: flex;
     align-items: center;
-    justify-content: space-between;
-    margin-bottom: 32px;
-    gap: 16px;
+    gap: 14px;
+    flex-wrap: wrap;
   }
 
-  .job-name {
+  :global(.job-name) {
     font-family: var(--serif);
-    font-size: 28px;
+    font-size: 32px;
     font-weight: 400;
     letter-spacing: -0.02em;
     color: var(--text);
     line-height: 1.1;
   }
 
-  .status-pill {
+  /* ── Status badge ── */
+  :global(.status-badge) {
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    font-family: var(--sans);
+    font-size: 13px;
+    font-weight: 400;
+    color: var(--status-color);
+    flex-shrink: 0;
+  }
+
+  :global(.status-dot) {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--status-color);
+    flex-shrink: 0;
+  }
+
+  :global(.dot-running) {
+    animation: pulse-dot 1.8s ease-in-out infinite;
+  }
+
+  @keyframes pulse-dot {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.4; transform: scale(0.85); }
+  }
+
+  /* ── Duration ── */
+  :global(.duration-label) {
+    font-family: var(--mono);
+    font-size: 12px;
+    font-weight: 300;
+    color: var(--ink-30);
+    margin-bottom: 32px;
+  }
+
+  /* ── Stop button ── */
+  :global(.stop-btn) {
+    padding: 6px 18px;
+    font-size: 12px;
+    font-weight: 400;
+    font-family: var(--sans);
+    color: var(--red);
+    background: none;
+    border: 0.5px solid var(--red);
+    border-radius: 100px;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    flex-shrink: 0;
+  }
+
+  :global(.stop-btn:hover) {
+    background: var(--red);
+    color: #fff;
+  }
+
+  /* ── Stats row ── */
+  .stats-row {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 0;
+    padding: 32px 0;
+    border-top: 0.5px solid var(--faint);
+    border-bottom: 0.5px solid var(--faint);
+    margin-bottom: 24px;
+  }
+
+  :global(.stat-card) {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    gap: 4px;
+  }
+
+  :global(.stat-card:not(:last-child)) {
+    border-right: 0.5px solid var(--faint);
+  }
+
+  :global(.stat-number) {
+    font-family: var(--mono);
+    font-size: 32px;
+    font-weight: 400;
+    color: var(--text);
+    letter-spacing: -0.02em;
+    line-height: 1;
+  }
+
+  :global(.stat-label) {
+    font-family: var(--sans);
+    font-size: 10px;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.2em;
+    color: var(--ink-30);
+    margin-top: 6px;
+  }
+
+  :global(.stat-sub) {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 300;
+    color: var(--ink-30);
+  }
+
+  /* ── Badge row ── */
+  .badge-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 32px;
+  }
+
+  :global(.vendor-pill) {
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 400;
+    letter-spacing: 0.02em;
+    padding: 4px 10px;
+    border-radius: 100px;
+    border: 0.5px solid var(--amber);
+    color: var(--amber);
+    background: none;
+  }
+
+  :global(.crypto-pill) {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
     font-family: var(--mono);
     font-size: 10px;
     font-weight: 400;
     letter-spacing: 0.06em;
-    color: var(--text-2);
-    padding: 4px 12px;
-    border: 0.5px solid var(--faint);
+    padding: 4px 10px;
     border-radius: 100px;
-    flex-shrink: 0;
+    border: 0.5px solid var(--green);
+    color: var(--green);
+    background: none;
   }
 
-  .status-dot {
-    width: 6px;
-    height: 6px;
-    border-radius: 50%;
-    flex-shrink: 0;
+  :global(.level-pill) {
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 400;
+    letter-spacing: 0.02em;
+    padding: 4px 10px;
+    border-radius: 100px;
+    border: 0.5px solid var(--blue);
+    color: var(--blue);
+    background: none;
   }
 
-  .progress-section {
-    margin-bottom: 32px;
+  /* ── Price chart placeholder ── */
+  .chart-placeholder {
+    font-family: var(--sans);
+    font-size: 14px;
+    font-weight: 300;
+    color: var(--ink-30);
+    padding: 32px 0;
+    text-align: center;
   }
 
-  /* Export bar */
+  /* ── Section label ── */
+  .section-label {
+    font-family: var(--sans);
+    font-size: 11px;
+    font-weight: 500;
+    text-transform: uppercase;
+    letter-spacing: 0.25em;
+    color: var(--ink-30);
+    margin-bottom: 12px;
+  }
+
+  /* ── Export bar ── */
   .export-bar {
     display: flex;
     align-items: center;
@@ -229,83 +673,146 @@ const { id } = Astro.params;
     border-color: var(--text-2);
   }
 
-  /* Results table */
-  .results-section {
-    margin-top: 32px;
-  }
-
-  .results-label {
-    font-family: var(--sans);
-    font-size: 11px;
-    font-weight: 500;
-    text-transform: uppercase;
-    letter-spacing: 0.25em;
-    color: var(--text-3);
-    margin-bottom: 16px;
-  }
-
-  .table-wrap {
-    overflow-x: auto;
-  }
-
-  .results-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 13px;
-  }
-
-  .results-table th {
-    text-align: left;
+  .export-feedback {
     font-family: var(--mono);
-    font-size: 10px;
-    font-weight: 400;
-    text-transform: uppercase;
-    letter-spacing: 0.1em;
-    color: var(--text-3);
-    padding: 10px 12px;
-    border-bottom: 0.5px solid var(--faint);
-  }
-
-  .results-table td {
-    padding: 10px 12px;
-    color: var(--text-2);
-    font-family: var(--sans);
-    font-size: 13px;
+    font-size: 11px;
     font-weight: 300;
+    color: var(--green);
+    margin-left: 8px;
+    opacity: 0;
+    transition: opacity 0.3s ease;
   }
 
-  .td-url {
+  /* ── Results grid ── */
+  :global(.results-count) {
     font-family: var(--mono);
     font-size: 12px;
-    max-width: 300px;
+    font-weight: 300;
+    color: var(--ink-30);
+    margin-bottom: 20px;
+  }
+
+  :global(.results-grid) {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 1px;
+    background: var(--ink-04);
+    border: 0.5px solid var(--ink-04);
+    border-radius: 2px;
+    margin-bottom: 24px;
+  }
+
+  :global(.result-card) {
+    background: var(--bg);
+    padding: 24px 28px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    position: relative;
+    cursor: default;
+    transition: background 0.3s;
+    border-left: 3px solid var(--store-color);
+  }
+
+  :global(.result-card:hover) {
+    background: var(--warm-gray);
+  }
+
+  :global(.result-card-inner) {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  :global(.result-title) {
+    font-family: var(--serif);
+    font-size: 18px;
+    font-weight: 400;
+    line-height: 1.25;
+    letter-spacing: -0.01em;
+    color: var(--text);
+    flex: 1;
+    min-width: 0;
+  }
+
+  :global(.result-price) {
+    font-family: var(--mono);
+    font-size: 18px;
+    font-weight: 500;
+    letter-spacing: -0.02em;
+    color: var(--text);
+    flex-shrink: 0;
+  }
+
+  :global(.result-tags) {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  :global(.result-tag) {
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 300;
+    color: var(--ink-30);
+    padding: 2px 8px;
+    border: 0.5px solid var(--ink-04);
+    border-radius: 3px;
+  }
+
+  :global(.result-url) {
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 300;
+    color: var(--ink-12);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
   }
 
-  .td-status {
-    font-family: var(--mono);
+  /* ── Load more ── */
+  :global(.load-more-btn) {
+    display: block;
+    margin: 0 auto;
+    padding: 10px 32px;
+    font-family: var(--sans);
+    font-size: 13px;
     font-weight: 400;
-    font-size: 12px;
+    color: var(--text-2);
+    background: none;
+    border: 0.5px solid var(--border);
+    border-radius: 100px;
+    cursor: pointer;
+    transition: all 0.2s ease;
+    letter-spacing: 0.02em;
   }
 
-  .td-ok { color: var(--green); }
-  .td-redirect { color: var(--amber); }
-  .td-error { color: var(--red); }
-
-  .td-latency {
-    font-family: var(--mono);
-    font-size: 12px;
-    color: var(--text-3);
+  :global(.load-more-btn:hover) {
+    color: var(--text);
+    border-color: var(--text-2);
   }
 
-  /* Not found */
-  .not-found {
+  /* ── No data ── */
+  .no-data {
     text-align: center;
     padding: 80px 0;
   }
 
-  .nf-title {
+  .no-data-text {
+    font-family: var(--sans);
+    font-size: 15px;
+    font-weight: 300;
+    color: var(--ink-30);
+  }
+
+  /* ── Not found ── */
+  :global(.not-found) {
+    text-align: center;
+    padding: 80px 0;
+  }
+
+  :global(.nf-title) {
     font-family: var(--sans);
     font-size: 15px;
     font-weight: 400;
@@ -313,15 +820,46 @@ const { id } = Astro.params;
     margin-bottom: 12px;
   }
 
+  /* ── Responsive ── */
   @media (max-width: 640px) {
-    .job-header {
+    :global(.job-header) {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 12px;
+    }
+
+    :global(.job-header-left) {
       flex-direction: column;
       align-items: flex-start;
       gap: 8px;
     }
 
+    :global(.job-name) {
+      font-size: 26px;
+    }
+
+    .stats-row {
+      grid-template-columns: 1fr;
+      gap: 24px;
+    }
+
+    :global(.stat-card:not(:last-child)) {
+      border-right: none;
+      padding-bottom: 24px;
+      border-bottom: 0.5px solid var(--faint);
+    }
+
+    :global(.stat-number) {
+      font-size: 28px;
+    }
+
     .export-bar {
       flex-wrap: wrap;
+    }
+
+    :global(.result-card-inner) {
+      flex-direction: column;
+      gap: 8px;
     }
   }
 </style>
