@@ -1,0 +1,34 @@
+---
+import Layout from '../layouts/Layout.astro';
+import SiteAnalysis from '../components/SiteAnalysis.svelte';
+import LevelSelector from '../components/LevelSelector.svelte';
+
+const url = Astro.url.searchParams.get('url') || '';
+---
+
+<Layout title={url ? `${new URL(url).hostname} — Tallow` : 'Analyze — Tallow'} showNavSearch={true}>
+  <SiteAnalysis client:load url={url} />
+  <LevelSelector client:load domain={url ? new URL(url).hostname : ''} />
+</Layout>
+
+<script>
+  // Sync nav search field with URL
+  const params = new URLSearchParams(window.location.search);
+  const url = params.get('url') || '';
+  const navField = document.getElementById('nav-search') as HTMLInputElement | null;
+  if (navField && url) {
+    navField.value = url;
+    navField.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.key === 'Enter' && navField.value.trim()) {
+        const val = navField.value.trim();
+        const isUrl = /^(https?:\/\/|www\.)[^\s]+$|^[a-zA-Z0-9-]+\.[a-zA-Z]{2,}/.test(val);
+        if (isUrl) {
+          const normalized = val.startsWith('http') ? val : `https://${val}`;
+          window.location.href = `/analyze?url=${encodeURIComponent(normalized)}`;
+        } else {
+          window.location.href = `/search?q=${encodeURIComponent(val)}`;
+        }
+      }
+    });
+  }
+</script>

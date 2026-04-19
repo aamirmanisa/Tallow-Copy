@@ -1,0 +1,25 @@
+---
+import Layout from '../layouts/Layout.astro';
+import SearchResults from '../components/SearchResults.svelte';
+
+const query = Astro.url.searchParams.get('q') || '';
+---
+
+<Layout title={query ? `${query} — Tallow` : 'Search — Tallow'} showNavSearch={true}>
+  <SearchResults client:load query={query} />
+</Layout>
+
+<script>
+  // Sync nav search field with query param
+  const params = new URLSearchParams(window.location.search);
+  const q = params.get('q') || '';
+  const navField = document.getElementById('nav-search') as HTMLInputElement | null;
+  if (navField && q) {
+    navField.value = q;
+    navField.addEventListener('keydown', (e: KeyboardEvent) => {
+      if (e.key === 'Enter' && navField.value.trim()) {
+        window.location.href = `/search?q=${encodeURIComponent(navField.value.trim())}`;
+      }
+    });
+  }
+</script>
