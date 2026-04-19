@@ -1,5 +1,7 @@
 ---
 import Nav from '../components/Nav.astro';
+import Toast from '../components/Toast.svelte';
+import CommandPalette from '../components/CommandPalette.svelte';
 import '../styles/global.css';
 
 interface Props {
@@ -35,5 +37,7 @@ const { title = 'Tallow', showNavSearch = false } = Astro.props;
 <body>
   <Nav showSearch={showNavSearch} />
   <slot />
+  <Toast client:load />
+  <CommandPalette client:load />
 </body>
 </html>

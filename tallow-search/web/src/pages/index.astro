@@ -1,15 +1,136 @@
 ---
+import '../styles/global.css';
+import SearchBox from '../components/SearchBox.svelte';
+import ThemeToggle from '../components/ThemeToggle.svelte';
 ---
+
+<!DOCTYPE html>
 <html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Tallow Search</title>
-    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  </head>
-  <body>
-    <main style="display:flex;align-items:center;justify-content:center;min-height:100vh;">
-      <h1>Tallow Search</h1>
-    </main>
-  </body>
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Tallow — privacy-first search engine" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Outfit:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <title>Tallow</title>
+
+  <script is:inline>
+    (function() {
+      var theme = localStorage.getItem('theme');
+      if (!theme) {
+        theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      }
+      document.documentElement.setAttribute('data-theme', theme);
+    })();
+  </script>
+</head>
+<body>
+  <!-- Theme toggle floating top-right -->
+  <div class="landing-toggle">
+    <ThemeToggle client:load />
+  </div>
+
+  <section class="scene-landing">
+    <h1 class="brand">Tallow</h1>
+
+    <div class="input-wrap">
+      <SearchBox client:load />
+      <p class="input-hint">
+        Press <kbd>/</kbd> to search &nbsp;&middot;&nbsp; <kbd>Cmd</kbd> <kbd>K</kbd> for commands
+      </p>
+    </div>
+
+    <div class="accent-line"></div>
+    <div class="landing-foot">encrypted &middot; adaptive &middot; undetectable</div>
+  </section>
+</body>
 </html>
+
+<style>
+  .landing-toggle {
+    position: fixed;
+    top: 14px;
+    right: clamp(16px, 4vw, 80px);
+    z-index: 100;
+  }
+
+  .scene-landing {
+    min-height: 100dvh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+    position: relative;
+    overflow: hidden;
+    background: var(--bg);
+  }
+
+  .brand {
+    font-family: var(--serif);
+    font-size: clamp(2.5rem, 5vw, 3.5rem);
+    font-weight: 400;
+    letter-spacing: -0.02em;
+    color: var(--text);
+    margin-bottom: 48px;
+    opacity: 0;
+    animation: breatheIn 1.2s var(--ease) 0.2s forwards;
+    line-height: 1.2;
+  }
+
+  @keyframes breatheIn {
+    from { opacity: 0; transform: translateY(8px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+
+  .input-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    opacity: 0;
+    animation: breatheIn 1s var(--ease) 0.6s forwards;
+  }
+
+  .input-hint {
+    text-align: center;
+    margin-top: 16px;
+    font-size: 13px;
+    font-weight: 300;
+    color: var(--text-3);
+    letter-spacing: 0.01em;
+    opacity: 0;
+    animation: breatheIn 0.8s var(--ease) 1s forwards;
+  }
+
+  .input-hint :global(kbd) {
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--text-2);
+    background: var(--faint);
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    padding: 1px 5px;
+  }
+
+  .accent-line {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    height: 1px;
+    background: linear-gradient(90deg, transparent 0%, var(--border) 20%, var(--border) 80%, transparent 100%);
+  }
+
+  .landing-foot {
+    position: absolute;
+    bottom: 24px;
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--text-3);
+    font-family: var(--mono);
+    letter-spacing: 0.03em;
+    opacity: 0;
+    animation: breatheIn 0.6s var(--ease) 1.4s forwards;
+  }
+</style>
