@@ -1,6 +1,7 @@
 ---
 import Layout from "../layouts/Layout.astro";
 import SearchResults from "../components/SearchResults.svelte";
+import WeeklyDeals from "../components/WeeklyDeals.svelte";
 ---
 
 <Layout title="Today's Deals — HackTheCart">
@@ -10,6 +11,7 @@ import SearchResults from "../components/SearchResults.svelte";
       <p>Today's best deals across Houston grocery stores. Updated every few hours from real shelf prices.</p>
     </header>
     <SearchResults client:only="svelte" />
+    <WeeklyDeals client:only="svelte" />
   </main>
 </Layout>
 

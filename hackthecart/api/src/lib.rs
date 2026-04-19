@@ -228,6 +228,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .merge(routes::facet_search::router())
         .merge(crate::routes::nutrition::router())
         .merge(crate::routes::novel_filters::router())
+        .merge(crate::routes::flipp::router())
         .merge(authed_api_v1);
 
     let (prometheus_layer, prometheus_handle) =

@@ -232,6 +232,23 @@ export class HackTheCartApi {
     return this.request(`/api/v1/receipts`);
   }
 
+  // ----- flipp (weekly deals) ----------------------------------------------
+  // GET /api/v1/flipp/search?q=&postal_code=
+  flippSearch(
+    q: string,
+    postalCode?: string,
+  ): Promise<{
+    query: string;
+    postal_code: string;
+    total_deals: number;
+    deals: FlippDeal[];
+    source: string;
+  }> {
+    const u = new URLSearchParams({ q });
+    if (postalCode) u.set('postal_code', postalCode);
+    return this.request(`/api/v1/flipp/search?${u}`);
+  }
+
   // ----- auth -------------------------------------------------------------
   // POST /auth/magic-link/request
   requestMagicLink(email: string): Promise<{ sent: boolean }> {
@@ -274,3 +291,17 @@ export class HackTheCartApiError extends Error {
 
 // Re-export the generated path types for callers who want fully-typed `fetch`.
 export type { paths };
+
+/** Flipp weekly circular deal. */
+export interface FlippDeal {
+  store: string;
+  product: string;
+  sale_price: string | null;
+  original_price: string | null;
+  discount: string | null;
+  valid_from: string | null;
+  valid_to: string | null;
+  image_url: string | null;
+  flyer_name: string | null;
+  description: string | null;
+}
