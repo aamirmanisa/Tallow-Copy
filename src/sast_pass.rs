@@ -77,10 +77,18 @@ impl SinkKind {
     /// CWE name for SARIF output.
     fn cwe_name(&self) -> &'static str {
         match self {
-            SinkKind::Sql => "Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection')",
-            SinkKind::Command => "Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')",
-            SinkKind::Html => "Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting')",
-            SinkKind::FilePath => "Improper Limitation of a Pathname to a Restricted Directory ('Path Traversal')",
+            SinkKind::Sql => {
+                "Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection')"
+            }
+            SinkKind::Command => {
+                "Improper Neutralization of Special Elements used in an OS Command ('OS Command Injection')"
+            }
+            SinkKind::Html => {
+                "Improper Neutralization of Input During Web Page Generation ('Cross-site Scripting')"
+            }
+            SinkKind::FilePath => {
+                "Improper Limitation of a Pathname to a Restricted Directory ('Path Traversal')"
+            }
             SinkKind::Deserialize => "Deserialization of Untrusted Data",
         }
     }
@@ -171,10 +179,7 @@ fn is_http_handler(f: &FnDecl) -> bool {
 
     // Functions whose name suggests HTTP handling
     let lower = f.name.to_lowercase();
-    if lower.starts_with("handle_")
-        || lower.starts_with("api_")
-        || lower.starts_with("endpoint_")
-    {
+    if lower.starts_with("handle_") || lower.starts_with("api_") || lower.starts_with("endpoint_") {
         return true;
     }
 
@@ -182,10 +187,7 @@ fn is_http_handler(f: &FnDecl) -> bool {
     for p in &f.params {
         if let TypeExprKind::Named(ref ty_name) = p.ty.kind {
             let lower_ty = ty_name.to_lowercase();
-            if lower_ty == "request"
-                || lower_ty == "httprequest"
-                || lower_ty == "req"
-            {
+            if lower_ty == "request" || lower_ty == "httprequest" || lower_ty == "req" {
                 return true;
             }
         }
@@ -356,8 +358,7 @@ impl<'a> SastPass<'a> {
 
         // Check for @sink
         if has_sink_annotation(f) {
-            self.sink_fns
-                .insert(f.name.clone(), get_sink_annotation(f));
+            self.sink_fns.insert(f.name.clone(), get_sink_annotation(f));
         }
     }
 
@@ -644,7 +645,10 @@ impl<'a> SastPass<'a> {
             }
 
             StmtKind::For {
-                binding, iter, body, ..
+                binding,
+                iter,
+                body,
+                ..
             } => {
                 // If iterator is tainted, binding variable is tainted
                 if let Some(source) = self.expr_is_tainted(iter, tainted, fn_map, impl_fn_map) {
@@ -704,10 +708,9 @@ impl<'a> SastPass<'a> {
         match &expr.kind {
             ExprKind::Ident(name) => tainted.get(name).cloned(),
 
-            ExprKind::Binary { left, right, .. } => {
-                self.expr_is_tainted(left, tainted, fn_map, impl_fn_map)
-                    .or_else(|| self.expr_is_tainted(right, tainted, fn_map, impl_fn_map))
-            }
+            ExprKind::Binary { left, right, .. } => self
+                .expr_is_tainted(left, tainted, fn_map, impl_fn_map)
+                .or_else(|| self.expr_is_tainted(right, tainted, fn_map, impl_fn_map)),
 
             ExprKind::Unary { operand, .. } => {
                 self.expr_is_tainted(operand, tainted, fn_map, impl_fn_map)
@@ -781,10 +784,9 @@ impl<'a> SastPass<'a> {
                 self.expr_is_tainted(object, tainted, fn_map, impl_fn_map)
             }
 
-            ExprKind::Index { object, index } => {
-                self.expr_is_tainted(object, tainted, fn_map, impl_fn_map)
-                    .or_else(|| self.expr_is_tainted(index, tainted, fn_map, impl_fn_map))
-            }
+            ExprKind::Index { object, index } => self
+                .expr_is_tainted(object, tainted, fn_map, impl_fn_map)
+                .or_else(|| self.expr_is_tainted(index, tainted, fn_map, impl_fn_map)),
 
             ExprKind::Try(inner) => self.expr_is_tainted(inner, tainted, fn_map, impl_fn_map),
 
@@ -815,9 +817,7 @@ impl<'a> SastPass<'a> {
                 then_block,
                 else_branch,
             } => {
-                if let Some(src) =
-                    self.expr_is_tainted(condition, tainted, fn_map, impl_fn_map)
-                {
+                if let Some(src) = self.expr_is_tainted(condition, tainted, fn_map, impl_fn_map) {
                     return Some(src);
                 }
                 for s in &then_block.stmts {
@@ -830,8 +830,7 @@ impl<'a> SastPass<'a> {
                 if let Some(ElseBranch::Block(block)) = else_branch {
                     for s in &block.stmts {
                         if let StmtKind::Expr { expr: e } = &s.kind {
-                            if let Some(src) =
-                                self.expr_is_tainted(e, tainted, fn_map, impl_fn_map)
+                            if let Some(src) = self.expr_is_tainted(e, tainted, fn_map, impl_fn_map)
                             {
                                 return Some(src);
                             }
@@ -931,14 +930,21 @@ impl<'a> SastPass<'a> {
                     if self.sanitizers.contains(name) {
                         // Recurse into arguments only (they might contain nested sink calls)
                         for arg in args {
-                            self.check_expr_sinks(&arg.value, tainted, fn_name, fn_map, impl_fn_map, depth);
+                            self.check_expr_sinks(
+                                &arg.value,
+                                tainted,
+                                fn_name,
+                                fn_map,
+                                impl_fn_map,
+                                depth,
+                            );
                         }
                         return;
                     }
 
                     // Determine if this is a sink (by name or annotation)
-                    let sink = classify_sink(name)
-                        .or_else(|| self.sink_fns.get(name).cloned().flatten());
+                    let sink =
+                        classify_sink(name).or_else(|| self.sink_fns.get(name).cloned().flatten());
 
                     if let Some(sink_kind) = sink {
                         // Check if any argument is tainted
@@ -960,15 +966,14 @@ impl<'a> SastPass<'a> {
 
                     // Interprocedural: check if tainted args flow into another function
                     if depth < self.max_depth {
-                        if let Some(callee_fn) =
-                            fn_map.get(name).or_else(|| impl_fn_map.get(name))
+                        if let Some(callee_fn) = fn_map.get(name).or_else(|| impl_fn_map.get(name))
                         {
                             // Build a taint map for the callee based on which args are tainted
                             let mut callee_taint: HashMap<String, TaintSource> = HashMap::new();
                             for (i, arg) in args.iter().enumerate() {
-                                if let Some(source) = self.expr_is_tainted(
-                                    &arg.value, tainted, fn_map, impl_fn_map,
-                                ) {
+                                if let Some(source) =
+                                    self.expr_is_tainted(&arg.value, tainted, fn_map, impl_fn_map)
+                                {
                                     if let Some(param) = callee_fn.params.get(i) {
                                         callee_taint.insert(
                                             param.name.clone(),
@@ -1039,8 +1044,7 @@ impl<'a> SastPass<'a> {
                 // Check if method is a sink
                 if let Some(sink_kind) = classify_sink(method) {
                     // Check if object or any arg is tainted
-                    if let Some(source) =
-                        self.expr_is_tainted(object, tainted, fn_map, impl_fn_map)
+                    if let Some(source) = self.expr_is_tainted(object, tainted, fn_map, impl_fn_map)
                     {
                         self.emit_sink_error(
                             sink_kind,
@@ -1070,8 +1074,7 @@ impl<'a> SastPass<'a> {
                 // Also check if annotated as @sink
                 if let Some(Some(sink_kind)) = self.sink_fns.get(method.as_str()) {
                     let sink_kind = *sink_kind;
-                    if let Some(source) =
-                        self.expr_is_tainted(object, tainted, fn_map, impl_fn_map)
+                    if let Some(source) = self.expr_is_tainted(object, tainted, fn_map, impl_fn_map)
                     {
                         self.emit_sink_error(
                             sink_kind,
@@ -1108,8 +1111,7 @@ impl<'a> SastPass<'a> {
             ExprKind::Assign { target, value } => {
                 // Track taint through assignment
                 if let ExprKind::Ident(ref _name) = target.kind {
-                    if let Some(_source) =
-                        self.expr_is_tainted(value, tainted, fn_map, impl_fn_map)
+                    if let Some(_source) = self.expr_is_tainted(value, tainted, fn_map, impl_fn_map)
                     {
                         // This is a mutation — we can't easily modify the borrowed tainted map
                         // but we check the assignment value for sinks
@@ -1160,7 +1162,9 @@ impl<'a> SastPass<'a> {
                 }
             }
 
-            ExprKind::Try(inner) | ExprKind::Await(inner) | ExprKind::Unary { operand: inner, .. } => {
+            ExprKind::Try(inner)
+            | ExprKind::Await(inner)
+            | ExprKind::Unary { operand: inner, .. } => {
                 self.check_expr_sinks(inner, tainted, fn_name, fn_map, impl_fn_map, depth);
             }
 
@@ -1229,7 +1233,15 @@ impl<'a> SastPass<'a> {
                 self.check_expr_sinks(inner, tainted, fn_name, fn_map, impl_fn_map, depth);
             }
 
-            ExprKind::IfLet { expr, then_block, else_branch, .. } => {
+            // ── Concurrency (Phase 1) — nothing to check yet ─────────────
+            ExprKind::Spawn { .. } | ExprKind::Select { .. } => {}
+
+            ExprKind::IfLet {
+                expr,
+                then_block,
+                else_branch,
+                ..
+            } => {
                 self.check_expr_sinks(expr, tainted, fn_name, fn_map, impl_fn_map, depth);
                 for s in &then_block.stmts {
                     self.analyze_stmt(s, &mut tainted.clone(), fn_name, fn_map, impl_fn_map, depth);
@@ -1679,7 +1691,10 @@ fn handle_search(input: String) -> String {
         );
         assert!(!findings.is_empty(), "should have findings");
         let sarif = generate_sarif(&findings);
-        assert!(sarif.contains("\"version\": \"2.1.0\""), "should be SARIF 2.1.0");
+        assert!(
+            sarif.contains("\"version\": \"2.1.0\""),
+            "should be SARIF 2.1.0"
+        );
         assert!(sarif.contains("tallow-sast"), "should contain tool name");
         assert!(sarif.contains("E2200"), "should contain rule ID");
         assert!(sarif.contains("CWE-89"), "should contain CWE mapping");
@@ -1869,11 +1884,23 @@ fn handle_all(input: String) -> String {
         );
 
         let sarif = generate_sarif(&findings);
-        assert!(sarif.contains("CWE-89"), "should contain CWE-89 (SQL injection)");
-        assert!(sarif.contains("CWE-78"), "should contain CWE-78 (command injection)");
+        assert!(
+            sarif.contains("CWE-89"),
+            "should contain CWE-89 (SQL injection)"
+        );
+        assert!(
+            sarif.contains("CWE-78"),
+            "should contain CWE-78 (command injection)"
+        );
         assert!(sarif.contains("CWE-79"), "should contain CWE-79 (XSS)");
-        assert!(sarif.contains("CWE-22"), "should contain CWE-22 (path traversal)");
-        assert!(sarif.contains("CWE-502"), "should contain CWE-502 (deserialization)");
+        assert!(
+            sarif.contains("CWE-22"),
+            "should contain CWE-22 (path traversal)"
+        );
+        assert!(
+            sarif.contains("CWE-502"),
+            "should contain CWE-502 (deserialization)"
+        );
     }
 
     // ── Test 19: Sanitizer in method position ────────────────────────────

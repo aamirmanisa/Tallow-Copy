@@ -227,7 +227,9 @@ impl Formatter {
         if !t.type_params.is_empty() {
             self.write("<");
             for (i, tp) in t.type_params.iter().enumerate() {
-                if i > 0 { self.write(", "); }
+                if i > 0 {
+                    self.write(", ");
+                }
                 self.write(tp);
             }
             self.write(">");
@@ -235,13 +237,17 @@ impl Formatter {
         self.write(" {\n");
         self.indent += 1;
         for (idx, method) in t.methods.iter().enumerate() {
-            if idx > 0 { self.newline(); }
+            if idx > 0 {
+                self.newline();
+            }
             self.write_indent();
             self.write("fn ");
             self.write(&method.name);
             self.write("(");
             for (i, p) in method.params.iter().enumerate() {
-                if i > 0 { self.write(", "); }
+                if i > 0 {
+                    self.write(", ");
+                }
                 self.write(&p.name);
                 self.write(": ");
                 self.format_type_expr(&p.ty);
@@ -380,7 +386,11 @@ impl Formatter {
                 self.indent -= 1;
                 self.writeln("}");
             }
-            StmtKind::WhileLet { pattern, expr, body } => {
+            StmtKind::WhileLet {
+                pattern,
+                expr,
+                body,
+            } => {
                 self.write_indent();
                 self.write("while let ");
                 self.format_pattern(pattern);
@@ -645,7 +655,9 @@ impl Formatter {
             ExprKind::Closure { params, body } => {
                 self.write("{ ");
                 for (i, p) in params.iter().enumerate() {
-                    if i > 0 { self.write(", "); }
+                    if i > 0 {
+                        self.write(", ");
+                    }
                     self.write(&p.name);
                     if let Some(ty) = &p.ty {
                         self.write(": ");
@@ -661,6 +673,13 @@ impl Formatter {
             ExprKind::Bail(e) => {
                 self.write("bail ");
                 self.format_expr(e);
+            }
+            // ── Concurrency (Phase 1) — minimal formatting ───────────────
+            ExprKind::Spawn { .. } => {
+                self.write("spawn (concurrency placeholder)");
+            }
+            ExprKind::Select { .. } => {
+                self.write("select (concurrency placeholder)");
             }
         }
     }
@@ -822,38 +841,56 @@ mod tests {
     #[test]
     fn fmt_generic_function() {
         let result = fmt("fn first<T>(items: []T) -> T { items[0] }");
-        assert!(result.contains("fn first<T>("), "should contain generic params: {result}");
+        assert!(
+            result.contains("fn first<T>("),
+            "should contain generic params: {result}"
+        );
     }
 
     #[test]
     fn fmt_generic_multi_params() {
         let result = fmt("fn transform<K, V>(key: K, val: V) -> K { key }");
-        assert!(result.contains("fn transform<K, V>("), "should contain multiple generic params: {result}");
+        assert!(
+            result.contains("fn transform<K, V>("),
+            "should contain multiple generic params: {result}"
+        );
     }
 
     #[test]
     fn fmt_non_generic_no_brackets() {
         let result = fmt("fn add(a: i32, b: i32) -> i32 { a }");
-        assert!(result.contains("fn add("), "should not have angle brackets: {result}");
+        assert!(
+            result.contains("fn add("),
+            "should not have angle brackets: {result}"
+        );
         assert!(!result.contains("<"), "should not contain <: {result}");
     }
 
     #[test]
     fn fmt_generic_struct() {
         let result = fmt("struct Cache<K, V> { data: Map<K, V> }");
-        assert!(result.contains("struct Cache<K, V>"), "should contain generic struct params: {result}");
+        assert!(
+            result.contains("struct Cache<K, V>"),
+            "should contain generic struct params: {result}"
+        );
     }
 
     #[test]
     fn fmt_generic_enum() {
         let result = fmt("enum Result<T> { Ok(value: T), Err(msg: String) }");
-        assert!(result.contains("enum Result<T>"), "should contain generic enum params: {result}");
+        assert!(
+            result.contains("enum Result<T>"),
+            "should contain generic enum params: {result}"
+        );
     }
 
     #[test]
     fn fmt_struct_with_defaults() {
         let result = fmt("struct Config { host: String, port: i32 = 8080 }");
-        assert!(result.contains("port: i32 = 8080"), "should contain default value: {result}");
+        assert!(
+            result.contains("port: i32 = 8080"),
+            "should contain default value: {result}"
+        );
     }
 
     #[test]
@@ -862,13 +899,19 @@ mod tests {
             @legal(basis: .public_data, purpose: "research")
             fn scrape(url: String) -> String { url }
         "#);
-        assert!(result.contains("@legal("), "should contain legal annotation: {result}");
+        assert!(
+            result.contains("@legal("),
+            "should contain legal annotation: {result}"
+        );
     }
 
     #[test]
     fn fmt_async_function() {
         let result = fmt("async fn fetch_data(url: String) -> String { url }");
-        assert!(result.contains("async fn"), "should contain async keyword: {result}");
+        assert!(
+            result.contains("async fn"),
+            "should contain async keyword: {result}"
+        );
     }
 
     #[test]
@@ -879,7 +922,10 @@ mod tests {
                 fn sum(self) -> i32 { self.x + self.y }
             }
         "#);
-        assert!(result.contains("impl Point"), "should contain impl block: {result}");
+        assert!(
+            result.contains("impl Point"),
+            "should contain impl block: {result}"
+        );
     }
 
     #[test]
@@ -905,26 +951,41 @@ mod tests {
                 Pending(reason: String)
             }
         "#);
-        assert!(result.contains("Active"), "should contain variant: {result}");
-        assert!(result.contains("Pending"), "should contain variant with fields: {result}");
+        assert!(
+            result.contains("Active"),
+            "should contain variant: {result}"
+        );
+        assert!(
+            result.contains("Pending"),
+            "should contain variant with fields: {result}"
+        );
     }
 
     #[test]
     fn fmt_const_declaration() {
         let result = fmt("const MAX_CONN: u32 = 100000");
-        assert!(result.contains("const MAX_CONN"), "should contain const: {result}");
+        assert!(
+            result.contains("const MAX_CONN"),
+            "should contain const: {result}"
+        );
     }
 
     #[test]
     fn fmt_type_alias() {
         let result = fmt("type Email = private String");
-        assert!(result.contains("type Email"), "should contain type alias: {result}");
+        assert!(
+            result.contains("type Email"),
+            "should contain type alias: {result}"
+        );
     }
 
     #[test]
     fn fmt_for_loop() {
         let result = fmt("fn main() { for item in items { print(item) } }");
-        assert!(result.contains("for item in items"), "should contain for loop: {result}");
+        assert!(
+            result.contains("for item in items"),
+            "should contain for loop: {result}"
+        );
     }
 
     #[test]
@@ -942,7 +1003,10 @@ mod tests {
     #[test]
     fn fmt_import() {
         let result = fmt("import tallow.http");
-        assert!(result.contains("import tallow.http"), "should contain import: {result}");
+        assert!(
+            result.contains("import tallow.http"),
+            "should contain import: {result}"
+        );
     }
 
     // ── Additional formatter tests ────────────────────────────────────────
@@ -950,13 +1014,19 @@ mod tests {
     #[test]
     fn fmt_var_declaration() {
         let result = fmt("fn main() { var count = 0 }");
-        assert!(result.contains("var count = 0"), "should contain var: {result}");
+        assert!(
+            result.contains("var count = 0"),
+            "should contain var: {result}"
+        );
     }
 
     #[test]
     fn fmt_return_statement() {
         let result = fmt("fn f() -> i32 { return 42 }");
-        assert!(result.contains("return 42"), "should contain return: {result}");
+        assert!(
+            result.contains("return 42"),
+            "should contain return: {result}"
+        );
     }
 
     #[test]
@@ -968,13 +1038,19 @@ mod tests {
     #[test]
     fn fmt_binary_expression() {
         let result = fmt("fn main() { let x = 1 + 2 * 3 }");
-        assert!(result.contains("1 + 2 * 3"), "should contain binary expr: {result}");
+        assert!(
+            result.contains("1 + 2 * 3"),
+            "should contain binary expr: {result}"
+        );
     }
 
     #[test]
     fn fmt_string_literal() {
         let result = fmt(r#"fn main() { let s = "hello world" }"#);
-        assert!(result.contains(r#""hello world""#), "should contain string: {result}");
+        assert!(
+            result.contains(r#""hello world""#),
+            "should contain string: {result}"
+        );
     }
 
     #[test]
@@ -993,13 +1069,19 @@ mod tests {
     #[test]
     fn fmt_array_literal() {
         let result = fmt("fn main() { let a = [1, 2, 3] }");
-        assert!(result.contains("[1, 2, 3]"), "should contain array: {result}");
+        assert!(
+            result.contains("[1, 2, 3]"),
+            "should contain array: {result}"
+        );
     }
 
     #[test]
     fn fmt_struct_literal() {
         let result = fmt(r#"fn main() { let p = Point { x: 1, y: 2 } }"#);
-        assert!(result.contains("Point"), "should contain struct name: {result}");
+        assert!(
+            result.contains("Point"),
+            "should contain struct name: {result}"
+        );
         assert!(result.contains("x: 1"), "should contain field: {result}");
     }
 
@@ -1013,15 +1095,27 @@ mod tests {
     #[test]
     fn fmt_continue_statement() {
         let result = fmt("fn main() { for i in 0..10 { continue } }");
-        assert!(result.contains("continue"), "should contain continue: {result}");
+        assert!(
+            result.contains("continue"),
+            "should contain continue: {result}"
+        );
     }
 
     #[test]
     fn fmt_multiple_imports() {
         let result = fmt("import tallow.http\nimport tallow.crypto\nimport tallow.json");
-        assert!(result.contains("import tallow.http"), "should contain http: {result}");
-        assert!(result.contains("import tallow.crypto"), "should contain crypto: {result}");
-        assert!(result.contains("import tallow.json"), "should contain json: {result}");
+        assert!(
+            result.contains("import tallow.http"),
+            "should contain http: {result}"
+        );
+        assert!(
+            result.contains("import tallow.crypto"),
+            "should contain crypto: {result}"
+        );
+        assert!(
+            result.contains("import tallow.json"),
+            "should contain json: {result}"
+        );
     }
 
     #[test]
@@ -1034,13 +1128,19 @@ mod tests {
             }
         "#);
         // Formatter should produce consistent indentation
-        assert!(result.contains("    if true"), "should have 4-space indent: {result}");
+        assert!(
+            result.contains("    if true"),
+            "should have 4-space indent: {result}"
+        );
     }
 
     #[test]
     fn fmt_method_call() {
         let result = fmt(r#"fn main() { let x = "hello".upper() }"#);
-        assert!(result.contains(".upper()"), "should contain method call: {result}");
+        assert!(
+            result.contains(".upper()"),
+            "should contain method call: {result}"
+        );
     }
 
     #[test]
@@ -1054,53 +1154,83 @@ mod tests {
     #[test]
     fn fmt_for_range_loop() {
         let result = fmt("fn main() { for i in 0..10 { print(i) } }");
-        assert!(result.contains("for i in 0") && result.contains("10"), "should contain for range: {result}");
+        assert!(
+            result.contains("for i in 0") && result.contains("10"),
+            "should contain for range: {result}"
+        );
     }
 
     #[test]
     fn fmt_for_in_array() {
         let result = fmt("fn main() { for item in items { print(item) } }");
-        assert!(result.contains("for item in items"), "should contain for-in: {result}");
+        assert!(
+            result.contains("for item in items"),
+            "should contain for-in: {result}"
+        );
     }
 
     #[test]
     fn fmt_while_true_break() {
         let result = fmt("fn main() { while true { break } }");
-        assert!(result.contains("while true"), "should contain while: {result}");
+        assert!(
+            result.contains("while true"),
+            "should contain while: {result}"
+        );
     }
 
     #[test]
     fn fmt_if_else_chain() {
-        let result = fmt("fn main() { if x > 0 { print(1) } else if x < 0 { print(-1) } else { print(0) } }");
+        let result = fmt(
+            "fn main() { if x > 0 { print(1) } else if x < 0 { print(-1) } else { print(0) } }",
+        );
         assert!(result.contains("if x > 0"), "should contain if: {result}");
-        assert!(result.contains("else if x < 0") || result.contains("} else if"), "should contain else if: {result}");
-        assert!(result.contains("else {") || result.contains("} else"), "should contain else: {result}");
+        assert!(
+            result.contains("else if x < 0") || result.contains("} else if"),
+            "should contain else if: {result}"
+        );
+        assert!(
+            result.contains("else {") || result.contains("} else"),
+            "should contain else: {result}"
+        );
     }
 
     #[test]
     fn fmt_match_with_arms() {
-        let result = fmt("fn main() { let x = 1\n x match { 1 -> print(\"one\") _ -> print(\"other\") } }");
+        let result =
+            fmt("fn main() { let x = 1\n x match { 1 -> print(\"one\") _ -> print(\"other\") } }");
         assert!(result.contains("match"), "should contain match: {result}");
     }
 
     #[test]
     fn fmt_struct_config_fields() {
         let result = fmt("struct Config { host: String, port: u16 = 8080 }");
-        assert!(result.contains("struct Config"), "should contain struct: {result}");
-        assert!(result.contains("port"), "should contain port field: {result}");
+        assert!(
+            result.contains("struct Config"),
+            "should contain struct: {result}"
+        );
+        assert!(
+            result.contains("port"),
+            "should contain port field: {result}"
+        );
     }
 
     #[test]
     fn fmt_enum_with_variants() {
         let result = fmt("enum Color { Red, Green, Blue }");
-        assert!(result.contains("enum Color"), "should contain enum: {result}");
+        assert!(
+            result.contains("enum Color"),
+            "should contain enum: {result}"
+        );
         assert!(result.contains("Red"), "should contain Red: {result}");
     }
 
     #[test]
     fn fmt_type_alias_private_string() {
         let result = fmt("type Email = private String");
-        assert!(result.contains("type Email = private String"), "should contain type alias: {result}");
+        assert!(
+            result.contains("type Email = private String"),
+            "should contain type alias: {result}"
+        );
     }
 
     #[test]
@@ -1113,7 +1243,10 @@ mod tests {
     #[test]
     fn fmt_const_decl_max() {
         let result = fmt("const MAX = 100");
-        assert!(result.contains("const MAX = 100"), "should contain const: {result}");
+        assert!(
+            result.contains("const MAX = 100"),
+            "should contain const: {result}"
+        );
     }
 
     #[test]
@@ -1139,39 +1272,57 @@ mod tests {
     #[test]
     fn fmt_cast_expression() {
         let result = fmt(r#"fn main() { let x = "hello" as String }"#);
-        assert!(result.contains("as String") || result.contains("as"), "should contain cast: {result}");
+        assert!(
+            result.contains("as String") || result.contains("as"),
+            "should contain cast: {result}"
+        );
     }
 
     #[test]
     fn fmt_annotation_legal() {
         let result = fmt(r#"@legal(basis: .public_data, purpose: "test")
 fn scrape() { }"#);
-        assert!(result.contains("@legal"), "should contain annotation: {result}");
+        assert!(
+            result.contains("@legal"),
+            "should contain annotation: {result}"
+        );
     }
 
     #[test]
     fn fmt_string_interpolation() {
         let result = fmt(r#"fn main() { let msg = "hello {name}" }"#);
-        assert!(result.contains("hello") || result.contains("name"), "should contain interpolation: {result}");
+        assert!(
+            result.contains("hello") || result.contains("name"),
+            "should contain interpolation: {result}"
+        );
     }
 
     #[test]
     fn fmt_empty_function() {
         let result = fmt("fn noop() { }");
-        assert!(result.contains("fn noop()"), "should contain fn noop: {result}");
+        assert!(
+            result.contains("fn noop()"),
+            "should contain fn noop: {result}"
+        );
     }
 
     #[test]
     fn fmt_function_with_return_type() {
         let result = fmt("fn greet() -> String { \"hello\" }");
-        assert!(result.contains("-> String"), "should contain return type: {result}");
+        assert!(
+            result.contains("-> String"),
+            "should contain return type: {result}"
+        );
     }
 
     #[test]
     fn fmt_bail_statement() {
         let result = fmt(r#"fn check() { bail "error" }"#);
         // bail desugars to return Err, so check for return
-        assert!(result.contains("return") || result.contains("bail"), "should contain bail/return: {result}");
+        assert!(
+            result.contains("return") || result.contains("bail"),
+            "should contain bail/return: {result}"
+        );
     }
 
     #[test]
@@ -1186,7 +1337,10 @@ fn scrape() { }"#);
     #[test]
     fn fmt_let_simple() {
         let result = fmt(r#"fn main() { let name = "tallow" }"#);
-        assert!(result.contains("let name ="), "should contain let decl: {result}");
+        assert!(
+            result.contains("let name ="),
+            "should contain let decl: {result}"
+        );
         assert!(result.contains("tallow"), "should contain value: {result}");
     }
 
@@ -1194,43 +1348,84 @@ fn scrape() { }"#);
     #[test]
     fn fmt_var_with_type() {
         let result = fmt("fn main() { var count: i64 = 0 }");
-        assert!(result.contains("var count: i64 = 0"), "should contain typed var: {result}");
+        assert!(
+            result.contains("var count: i64 = 0"),
+            "should contain typed var: {result}"
+        );
     }
 
     /// 3. Function with three or more parameters.
     #[test]
     fn fmt_multiple_params() {
         let result = fmt("fn sum(a: i32, b: i32, c: i32) -> i32 { a + b + c }");
-        assert!(result.contains("fn sum(a: i32, b: i32, c: i32)"), "should list all params: {result}");
-        assert!(result.contains("-> i32"), "should contain return type: {result}");
+        assert!(
+            result.contains("fn sum(a: i32, b: i32, c: i32)"),
+            "should list all params: {result}"
+        );
+        assert!(
+            result.contains("-> i32"),
+            "should contain return type: {result}"
+        );
     }
 
     /// 4. Struct declaration with multiple default-valued fields.
     #[test]
     fn fmt_struct_multiple_defaults() {
-        let result = fmt("struct Server { host: String = \"localhost\", port: u16 = 8080, workers: u32 = 4 }");
-        assert!(result.contains("struct Server"), "should contain struct name: {result}");
-        assert!(result.contains("= \"localhost\""), "should contain string default: {result}");
-        assert!(result.contains("port: u16 = 8080"), "should contain port default: {result}");
-        assert!(result.contains("workers: u32 = 4"), "should contain workers default: {result}");
+        let result = fmt(
+            "struct Server { host: String = \"localhost\", port: u16 = 8080, workers: u32 = 4 }",
+        );
+        assert!(
+            result.contains("struct Server"),
+            "should contain struct name: {result}"
+        );
+        assert!(
+            result.contains("= \"localhost\""),
+            "should contain string default: {result}"
+        );
+        assert!(
+            result.contains("port: u16 = 8080"),
+            "should contain port default: {result}"
+        );
+        assert!(
+            result.contains("workers: u32 = 4"),
+            "should contain workers default: {result}"
+        );
     }
 
     /// 5. Struct literal with multiple named fields.
     #[test]
     fn fmt_struct_literal_fields() {
         let result = fmt(r#"fn main() { let p = Config { host: "localhost", port: 9000 } }"#);
-        assert!(result.contains("Config"), "should contain struct name: {result}");
-        assert!(result.contains("host:"), "should contain host field: {result}");
-        assert!(result.contains("port:"), "should contain port field: {result}");
-        assert!(result.contains("9000"), "should contain port value: {result}");
+        assert!(
+            result.contains("Config"),
+            "should contain struct name: {result}"
+        );
+        assert!(
+            result.contains("host:"),
+            "should contain host field: {result}"
+        );
+        assert!(
+            result.contains("port:"),
+            "should contain port field: {result}"
+        );
+        assert!(
+            result.contains("9000"),
+            "should contain port value: {result}"
+        );
     }
 
     /// 6. Struct literal with spread syntax (`...base`).
     #[test]
     fn fmt_struct_literal_spread() {
         let result = fmt("fn main() { let cfg2 = Config { port: 9090, ...cfg } }");
-        assert!(result.contains("Config"), "should contain struct name: {result}");
-        assert!(result.contains("port: 9090"), "should contain overridden field: {result}");
+        assert!(
+            result.contains("Config"),
+            "should contain struct name: {result}"
+        );
+        assert!(
+            result.contains("port: 9090"),
+            "should contain overridden field: {result}"
+        );
         assert!(result.contains("...cfg"), "should contain spread: {result}");
     }
 
@@ -1238,123 +1433,215 @@ fn scrape() { }"#);
     #[test]
     fn fmt_array_elements_preserved() {
         let result = fmt("fn main() { let xs = [10, 20, 30, 40, 50] }");
-        assert!(result.contains("[10, 20, 30, 40, 50]"), "should preserve all elements: {result}");
+        assert!(
+            result.contains("[10, 20, 30, 40, 50]"),
+            "should preserve all elements: {result}"
+        );
     }
 
     /// 8. Map literal with string keys and integer values.
     #[test]
     fn fmt_map_literal() {
         let result = fmt(r#"fn main() { let m = {"a": 1, "b": 2} }"#);
-        assert!(result.contains("{"), "should contain map open brace: {result}");
-        assert!(result.contains("\"a\": 1"), "should contain first entry: {result}");
-        assert!(result.contains("\"b\": 2"), "should contain second entry: {result}");
+        assert!(
+            result.contains("{"),
+            "should contain map open brace: {result}"
+        );
+        assert!(
+            result.contains("\"a\": 1"),
+            "should contain first entry: {result}"
+        );
+        assert!(
+            result.contains("\"b\": 2"),
+            "should contain second entry: {result}"
+        );
     }
 
     /// 9. For loop over a slice binding with body statement.
     #[test]
     fn fmt_for_loop_body() {
         let result = fmt(r#"fn main() { for url in urls { fetch(url) } }"#);
-        assert!(result.contains("for url in urls"), "should contain for binding: {result}");
-        assert!(result.contains("fetch(url)"), "should contain body call: {result}");
+        assert!(
+            result.contains("for url in urls"),
+            "should contain for binding: {result}"
+        );
+        assert!(
+            result.contains("fetch(url)"),
+            "should contain body call: {result}"
+        );
     }
 
     /// 10. While loop with compound condition.
     #[test]
     fn fmt_while_compound_condition() {
         let result = fmt("fn main() { var n = 10\n while n > 0 { n = n - 1 } }");
-        assert!(result.contains("while n > 0"), "should contain while condition: {result}");
-        assert!(result.contains("n = n - 1"), "should contain body assignment: {result}");
+        assert!(
+            result.contains("while n > 0"),
+            "should contain while condition: {result}"
+        );
+        assert!(
+            result.contains("n = n - 1"),
+            "should contain body assignment: {result}"
+        );
     }
 
     /// 11. `loop` keyword with break inside body.
     #[test]
     fn fmt_loop_keyword() {
         let result = fmt("fn main() { loop { if done { break } } }");
-        assert!(result.contains("loop {"), "should contain loop keyword: {result}");
+        assert!(
+            result.contains("loop {"),
+            "should contain loop keyword: {result}"
+        );
         assert!(result.contains("break"), "should contain break: {result}");
     }
 
     /// 12. Nested if/else with three branches.
     #[test]
     fn fmt_nested_if_else() {
-        let result = fmt(r#"fn main() { if x > 10 { print("big") } else if x > 5 { print("mid") } else { print("small") } }"#);
-        assert!(result.contains("if x > 10"), "should contain outer if: {result}");
-        assert!(result.contains("else if x > 5") || result.contains("} else if"), "should contain else-if: {result}");
-        assert!(result.contains(r#"print("small")"#), "should contain else body: {result}");
+        let result = fmt(
+            r#"fn main() { if x > 10 { print("big") } else if x > 5 { print("mid") } else { print("small") } }"#,
+        );
+        assert!(
+            result.contains("if x > 10"),
+            "should contain outer if: {result}"
+        );
+        assert!(
+            result.contains("else if x > 5") || result.contains("} else if"),
+            "should contain else-if: {result}"
+        );
+        assert!(
+            result.contains(r#"print("small")"#),
+            "should contain else body: {result}"
+        );
     }
 
     /// 13. Match expression with wildcard arm.
     #[test]
     fn fmt_match_wildcard_arm() {
         let result = fmt(r#"fn main() { match code { 200 -> print("ok") _ -> print("other") } }"#);
-        assert!(result.contains("match code"), "should contain match subject: {result}");
-        assert!(result.contains("200 ->"), "should contain literal arm: {result}");
-        assert!(result.contains("_ ->"), "should contain wildcard arm: {result}");
+        assert!(
+            result.contains("match code"),
+            "should contain match subject: {result}"
+        );
+        assert!(
+            result.contains("200 ->"),
+            "should contain literal arm: {result}"
+        );
+        assert!(
+            result.contains("_ ->"),
+            "should contain wildcard arm: {result}"
+        );
     }
 
     /// 14. String interpolation preserves literal text and expression slots.
     #[test]
     fn fmt_string_interp_expr() {
         let result = fmt(r#"fn main() { let msg = "Hello {name}, you have {count} messages" }"#);
-        assert!(result.contains("Hello"), "should contain literal part: {result}");
-        assert!(result.contains("{name}"), "should contain name interpolation: {result}");
-        assert!(result.contains("{count}"), "should contain count interpolation: {result}");
+        assert!(
+            result.contains("Hello"),
+            "should contain literal part: {result}"
+        );
+        assert!(
+            result.contains("{name}"),
+            "should contain name interpolation: {result}"
+        );
+        assert!(
+            result.contains("{count}"),
+            "should contain count interpolation: {result}"
+        );
     }
 
     /// 15. Method call chain (two chained calls on the same receiver).
     #[test]
     fn fmt_method_call_chain() {
         let result = fmt(r#"fn main() { let s = text.trim().upper() }"#);
-        assert!(result.contains(".trim()"), "should contain first method: {result}");
-        assert!(result.contains(".upper()"), "should contain second method: {result}");
+        assert!(
+            result.contains(".trim()"),
+            "should contain first method: {result}"
+        );
+        assert!(
+            result.contains(".upper()"),
+            "should contain second method: {result}"
+        );
     }
 
     /// 16. Field access on a struct instance.
     #[test]
     fn fmt_field_access() {
         let result = fmt("fn main() { let p = cfg.port }");
-        assert!(result.contains("cfg.port"), "should contain field access: {result}");
+        assert!(
+            result.contains("cfg.port"),
+            "should contain field access: {result}"
+        );
     }
 
     /// 17. Try (`?`) operator applied to a function call.
     #[test]
     fn fmt_try_operator() {
         let result = fmt("fn run() { let data = read_file(path)? }");
-        assert!(result.contains("read_file(path)?"), "should contain try operator: {result}");
+        assert!(
+            result.contains("read_file(path)?"),
+            "should contain try operator: {result}"
+        );
     }
 
     /// 18. Tuple destructuring in let statement.
     #[test]
     fn fmt_let_destructure_tuple() {
         let result = fmt("fn main() { let (data, err) = parse(raw) }");
-        assert!(result.contains("let (data, err) ="), "should contain destructure: {result}");
-        assert!(result.contains("parse(raw)"), "should contain rhs call: {result}");
+        assert!(
+            result.contains("let (data, err) ="),
+            "should contain destructure: {result}"
+        );
+        assert!(
+            result.contains("parse(raw)"),
+            "should contain rhs call: {result}"
+        );
     }
 
     /// 19. Named arguments in a function call.
     #[test]
     fn fmt_named_args() {
-        let result = fmt(r#"fn main() { fetch("https://x.com", timeout: 10, follow_redirects: true) }"#);
-        assert!(result.contains("timeout: 10"), "should contain named arg: {result}");
-        assert!(result.contains("follow_redirects: true"), "should contain second named arg: {result}");
+        let result =
+            fmt(r#"fn main() { fetch("https://x.com", timeout: 10, follow_redirects: true) }"#);
+        assert!(
+            result.contains("timeout: 10"),
+            "should contain named arg: {result}"
+        );
+        assert!(
+            result.contains("follow_redirects: true"),
+            "should contain second named arg: {result}"
+        );
     }
 
     /// 20. Multiple top-level items (struct + function) separated by blank line.
     #[test]
     fn fmt_struct_and_fn_toplevel() {
-        let result = fmt("struct Point { x: i32, y: i32 }\nfn origin() -> Point { Point { x: 0, y: 0 } }");
-        assert!(result.contains("struct Point"), "should contain struct: {result}");
-        assert!(result.contains("fn origin()"), "should contain function: {result}");
+        let result =
+            fmt("struct Point { x: i32, y: i32 }\nfn origin() -> Point { Point { x: 0, y: 0 } }");
+        assert!(
+            result.contains("struct Point"),
+            "should contain struct: {result}"
+        );
+        assert!(
+            result.contains("fn origin()"),
+            "should contain function: {result}"
+        );
         // The formatter inserts a blank line between top-level items.
         let struct_pos = result.find("struct Point").unwrap();
         let fn_pos = result.find("fn origin").unwrap();
-        assert!(fn_pos > struct_pos, "fn should appear after struct: {result}");
+        assert!(
+            fn_pos > struct_pos,
+            "fn should appear after struct: {result}"
+        );
     }
 
     /// 21. Comparison operators (==, !=, <, >, <=, >=) are rendered with spaces.
     #[test]
     fn fmt_comparison_operators() {
-        let result = fmt("fn main() { let a = x == y\n let b = x != y\n let c = x <= y\n let d = x >= y }");
+        let result =
+            fmt("fn main() { let a = x == y\n let b = x != y\n let c = x <= y\n let d = x >= y }");
         assert!(result.contains("x == y"), "should contain ==: {result}");
         assert!(result.contains("x != y"), "should contain !=: {result}");
         assert!(result.contains("x <= y"), "should contain <=: {result}");
@@ -1374,21 +1661,30 @@ fn scrape() { }"#);
     fn fmt_unary_operators() {
         let result = fmt("fn main() { let neg = -42\n let inv = !flag }");
         assert!(result.contains("-42"), "should contain unary neg: {result}");
-        assert!(result.contains("!flag"), "should contain unary not: {result}");
+        assert!(
+            result.contains("!flag"),
+            "should contain unary not: {result}"
+        );
     }
 
     /// 24. Index expression with a literal subscript.
     #[test]
     fn fmt_index_expression() {
         let result = fmt("fn main() { let first = items[0] }");
-        assert!(result.contains("items[0]"), "should contain index expr: {result}");
+        assert!(
+            result.contains("items[0]"),
+            "should contain index expr: {result}"
+        );
     }
 
     /// 25. Cast expression (`as` keyword) with a named type.
     #[test]
     fn fmt_cast_as_type() {
         let result = fmt("fn main() { let n = value as i64 }");
-        assert!(result.contains("value as i64"), "should contain cast: {result}");
+        assert!(
+            result.contains("value as i64"),
+            "should contain cast: {result}"
+        );
     }
 
     // ── Batch: additional formatter coverage ─────────────────────────
@@ -1403,7 +1699,10 @@ fn scrape() { }"#);
     fn fmt_for_range_numeric() {
         let result = fmt("fn main() { for i in 0..10 { print(i) } }");
         assert!(result.contains("for i in"), "should contain for: {result}");
-        assert!(result.contains("0..10") || result.contains("0 .. 10"), "should contain range: {result}");
+        assert!(
+            result.contains("0..10") || result.contains("0 .. 10"),
+            "should contain range: {result}"
+        );
     }
 
     #[test]
@@ -1414,9 +1713,13 @@ fn scrape() { }"#);
 
     #[test]
     fn fmt_break_continue_in_for() {
-        let result = fmt("fn main() { for i in items { if i == 0 { break } \n if i < 0 { continue } } }");
+        let result =
+            fmt("fn main() { for i in items { if i == 0 { break } \n if i < 0 { continue } } }");
         assert!(result.contains("break"), "should contain break: {result}");
-        assert!(result.contains("continue"), "should contain continue: {result}");
+        assert!(
+            result.contains("continue"),
+            "should contain continue: {result}"
+        );
     }
 
     #[test]
@@ -1429,21 +1732,36 @@ fn scrape() { }"#);
     fn fmt_bail_desugars_to_return_err() {
         // bail desugars to return Err(...) during parsing
         let result = fmt(r#"fn main() { bail "error" }"#);
-        assert!(result.contains("return Err("), "bail should desugar to return Err: {result}");
+        assert!(
+            result.contains("return Err("),
+            "bail should desugar to return Err: {result}"
+        );
     }
 
     #[test]
     fn fmt_string_interp_variable() {
         let result = fmt(r#"fn main() { let msg = "hello {name}" }"#);
-        assert!(result.contains("hello {name}"), "should contain interpolation: {result}");
+        assert!(
+            result.contains("hello {name}"),
+            "should contain interpolation: {result}"
+        );
     }
 
     #[test]
     fn fmt_three_params() {
         let result = fmt("fn process(a: i32, b: String, c: bool) -> i32 { a }");
-        assert!(result.contains("a: i32"), "should contain a param: {result}");
-        assert!(result.contains("b: String"), "should contain b param: {result}");
-        assert!(result.contains("c: bool"), "should contain c param: {result}");
+        assert!(
+            result.contains("a: i32"),
+            "should contain a param: {result}"
+        );
+        assert!(
+            result.contains("b: String"),
+            "should contain b param: {result}"
+        );
+        assert!(
+            result.contains("c: bool"),
+            "should contain c param: {result}"
+        );
     }
 
     #[test]
@@ -1455,21 +1773,33 @@ fn scrape() { }"#);
     #[test]
     fn fmt_try_suffix() {
         let result = fmt("fn main() { let x = get_value()? }");
-        assert!(result.contains("?"), "should contain try operator: {result}");
+        assert!(
+            result.contains("?"),
+            "should contain try operator: {result}"
+        );
     }
 
     #[test]
     fn fmt_chained_methods() {
         let result = fmt(r#"fn main() { let x = "hello".upper().trim() }"#);
-        assert!(result.contains(".upper()"), "should contain upper: {result}");
+        assert!(
+            result.contains(".upper()"),
+            "should contain upper: {result}"
+        );
         assert!(result.contains(".trim()"), "should contain trim: {result}");
     }
 
     #[test]
     fn fmt_struct_default_value() {
         let result = fmt("struct Config { port: u16, timeout: i32 = 30 }");
-        assert!(result.contains("port: u16"), "should contain port field: {result}");
-        assert!(result.contains("timeout: i32"), "should contain timeout field: {result}");
+        assert!(
+            result.contains("port: u16"),
+            "should contain port field: {result}"
+        );
+        assert!(
+            result.contains("timeout: i32"),
+            "should contain timeout field: {result}"
+        );
     }
 
     #[test]
@@ -1481,7 +1811,10 @@ fn scrape() { }"#);
     #[test]
     fn fmt_array_five_elements() {
         let result = fmt("fn main() { let arr = [1, 2, 3, 4, 5] }");
-        assert!(result.contains("[1, 2, 3, 4, 5]"), "should contain array: {result}");
+        assert!(
+            result.contains("[1, 2, 3, 4, 5]"),
+            "should contain array: {result}"
+        );
     }
 
     #[test]
@@ -1495,7 +1828,10 @@ fn scrape() { }"#);
     fn fmt_enum_variant_with_field() {
         let result = fmt("enum Status { Active, Pending(reason: String) }");
         assert!(result.contains("Active"), "should contain Active: {result}");
-        assert!(result.contains("Pending"), "should contain Pending: {result}");
+        assert!(
+            result.contains("Pending"),
+            "should contain Pending: {result}"
+        );
     }
 
     #[test]
@@ -1507,25 +1843,37 @@ fn scrape() { }"#);
     #[test]
     fn fmt_let_typed_i64() {
         let result = fmt("fn main() { let x: i64 = 42 }");
-        assert!(result.contains("let x: i64"), "should contain typed let: {result}");
+        assert!(
+            result.contains("let x: i64"),
+            "should contain typed let: {result}"
+        );
     }
 
     #[test]
     fn fmt_optional_return_type() {
         let result = fmt("fn find(name: String) -> String? { nil }");
-        assert!(result.contains("String?"), "should contain optional type: {result}");
+        assert!(
+            result.contains("String?"),
+            "should contain optional type: {result}"
+        );
     }
 
     #[test]
     fn fmt_slice_type_param() {
         let result = fmt("fn sum(items: []i32) -> i32 { 0 }");
-        assert!(result.contains("[]i32"), "should contain slice type: {result}");
+        assert!(
+            result.contains("[]i32"),
+            "should contain slice type: {result}"
+        );
     }
 
     #[test]
     fn fmt_result_return_type() {
         let result = fmt(r#"fn parse(s: String) -> Result<i32> { Ok(42) }"#);
-        assert!(result.contains("Result<i32>"), "should contain result type: {result}");
+        assert!(
+            result.contains("Result<i32>"),
+            "should contain result type: {result}"
+        );
     }
 
     #[test]
@@ -1576,8 +1924,14 @@ fn scrape() { }"#);
     #[test]
     fn fmt_for_range() {
         let result = fmt("fn main() { for i in 0..10 { print(i) } }");
-        assert!(result.contains("for i in"), "should contain for-in: {result}");
-        assert!(result.contains("0..10") || result.contains("0 .. 10"), "should contain range: {result}");
+        assert!(
+            result.contains("for i in"),
+            "should contain for-in: {result}"
+        );
+        assert!(
+            result.contains("0..10") || result.contains("0 .. 10"),
+            "should contain range: {result}"
+        );
     }
 
     #[test]

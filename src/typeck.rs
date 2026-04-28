@@ -44,15 +44,15 @@ pub enum Type {
     },
 
     // Consent wrapper (GDPR consent chain)
-    Consent(Box<Type>),      // Data accessible only via .with_consent {} block
+    Consent(Box<Type>), // Data accessible only via .with_consent {} block
 
     // Erasable wrapper (GDPR right-to-erasure)
-    Erasable(Box<Type>),     // Data tracked for complete deletion via purge()
+    Erasable(Box<Type>), // Data tracked for complete deletion via purge()
 
     // Trust wrappers (agent data provenance)
-    Trusted(Box<Type>),      // Data verified via explicit .verify() call
-    Unverified(Box<Type>),   // Data from untrusted source, requires verification
-    Fresh(Box<Type>, u64),   // Data with TTL in milliseconds — compiler checks staleness patterns
+    Trusted(Box<Type>),    // Data verified via explicit .verify() call
+    Unverified(Box<Type>), // Data from untrusted source, requires verification
+    Fresh(Box<Type>, u64), // Data with TTL in milliseconds — compiler checks staleness patterns
 
     // Heap-indirected type: Box<T> — enables recursive data types
     Boxed(Box<Type>),
@@ -174,22 +174,10 @@ pub enum FloatSize {
 // ── Built-in Privacy Types ───────────────────────────────────────────────────
 
 /// Types that are implicitly `private` (GDPR personal data).
-const PRIVATE_TYPES: &[&str] = &[
-    "Email",
-    "IPAddress",
-    "Name",
-    "Phone",
-    "Location",
-    "SSN",
-];
+const PRIVATE_TYPES: &[&str] = &["Email", "IPAddress", "Name", "Phone", "Location", "SSN"];
 
 /// Types that are implicitly `secret` (credentials).
-const SECRET_TYPES: &[&str] = &[
-    "Password",
-    "APIKey",
-    "PrivateKey",
-    "Token",
-];
+const SECRET_TYPES: &[&str] = &["Password", "APIKey", "PrivateKey", "Token"];
 
 // ── Agent Function Info ──────────────────────────────────────────────────────
 
@@ -381,24 +369,30 @@ impl<'a> TypeChecker<'a> {
         for item in &self.program.items {
             match item {
                 Item::Struct(s) => {
-                    let fields: Vec<(String, Type)> = s.fields.iter()
+                    let fields: Vec<(String, Type)> = s
+                        .fields
+                        .iter()
                         .map(|f| (f.name.clone(), self.resolve_type_expr(&f.ty)))
                         .collect();
-                    self.env.structs.insert(s.name.clone(), StructInfo {
-                        name: s.name.clone(),
-                        fields,
-                        span: s.span,
-                    });
+                    self.env.structs.insert(
+                        s.name.clone(),
+                        StructInfo {
+                            name: s.name.clone(),
+                            fields,
+                            span: s.span,
+                        },
+                    );
                 }
                 Item::Enum(e) => {
-                    let variants: Vec<String> = e.variants.iter()
-                        .map(|v| v.name.clone())
-                        .collect();
-                    self.env.enums.insert(e.name.clone(), EnumInfo {
-                        name: e.name.clone(),
-                        variants,
-                        span: e.span,
-                    });
+                    let variants: Vec<String> = e.variants.iter().map(|v| v.name.clone()).collect();
+                    self.env.enums.insert(
+                        e.name.clone(),
+                        EnumInfo {
+                            name: e.name.clone(),
+                            variants,
+                            span: e.span,
+                        },
+                    );
                 }
                 _ => {}
             }
@@ -410,11 +404,15 @@ impl<'a> TypeChecker<'a> {
             if let Item::Impl(imp) = item {
                 let mut sigs = Vec::new();
                 for method in &imp.methods {
-                    let params: Vec<(String, Type)> = method.params.iter()
+                    let params: Vec<(String, Type)> = method
+                        .params
+                        .iter()
                         .filter(|p| p.name != "self")
                         .map(|p| (p.name.clone(), self.resolve_param_type(p)))
                         .collect();
-                    let return_type = method.return_type.as_ref()
+                    let return_type = method
+                        .return_type
+                        .as_ref()
                         .map(|t| self.resolve_type_expr(t))
                         .unwrap_or(Type::Void);
                     sigs.push(FnSignature {
@@ -424,7 +422,8 @@ impl<'a> TypeChecker<'a> {
                         span: method.span,
                     });
                 }
-                self.env.methods
+                self.env
+                    .methods
                     .entry(imp.target.clone())
                     .or_insert_with(Vec::new)
                     .extend(sigs);
@@ -444,10 +443,9 @@ impl<'a> TypeChecker<'a> {
         for item in &self.program.items {
             if let Item::Impl(imp) = item {
                 if let Some(ref trait_name) = imp.trait_name {
-                    self.env.trait_impls.insert(
-                        (trait_name.clone(), imp.target.clone()),
-                        imp.clone(),
-                    );
+                    self.env
+                        .trait_impls
+                        .insert((trait_name.clone(), imp.target.clone()), imp.clone());
                 }
             }
         }
@@ -455,7 +453,10 @@ impl<'a> TypeChecker<'a> {
 
     fn validate_trait_impls(&mut self) {
         // For each trait impl, verify all trait methods are implemented with matching signatures
-        let trait_impls: Vec<_> = self.env.trait_impls.iter()
+        let trait_impls: Vec<_> = self
+            .env
+            .trait_impls
+            .iter()
             .map(|((tn, ty), imp)| (tn.clone(), ty.clone(), imp.clone()))
             .collect();
 
@@ -477,7 +478,9 @@ impl<'a> TypeChecker<'a> {
                 if trait_method.has_default {
                     continue; // default methods don't need to be implemented
                 }
-                let impl_method = impl_block.methods.iter()
+                let impl_method = impl_block
+                    .methods
+                    .iter()
                     .find(|m| m.name == trait_method.name);
                 match impl_method {
                     None => {
@@ -492,12 +495,13 @@ impl<'a> TypeChecker<'a> {
                     }
                     Some(method) => {
                         // Validate parameter count matches (excluding self)
-                        let trait_param_count = trait_method.params.iter()
+                        let trait_param_count = trait_method
+                            .params
+                            .iter()
                             .filter(|p| p.name != "self")
                             .count();
-                        let impl_param_count = method.params.iter()
-                            .filter(|p| p.name != "self")
-                            .count();
+                        let impl_param_count =
+                            method.params.iter().filter(|p| p.name != "self").count();
                         if trait_param_count != impl_param_count {
                             self.diags.error(
                                 "E0402",
@@ -516,7 +520,8 @@ impl<'a> TypeChecker<'a> {
 
     /// Check if a type implements a given trait.
     pub fn type_implements_trait(env: &TypeEnv, type_name: &str, trait_name: &str) -> bool {
-        env.trait_impls.contains_key(&(trait_name.to_string(), type_name.to_string()))
+        env.trait_impls
+            .contains_key(&(trait_name.to_string(), type_name.to_string()))
     }
 
     // ── Pass 1c: Recursive Enum Validation ─────────────────────────────
@@ -552,14 +557,22 @@ impl<'a> TypeChecker<'a> {
                 if gname == "Box" {
                     return false;
                 }
-                args.iter().any(|a| self.type_references_name_unboxed(a, name))
+                args.iter()
+                    .any(|a| self.type_references_name_unboxed(a, name))
             }
             TypeExprKind::Boxed(_) => false, // Box<T> provides indirection
             TypeExprKind::Slice(inner) => self.type_references_name_unboxed(inner, name),
             TypeExprKind::Optional(inner) => self.type_references_name_unboxed(inner, name),
-            TypeExprKind::Tuple(types) => types.iter().any(|t| self.type_references_name_unboxed(t, name)),
-            TypeExprKind::Function { params, return_type } => {
-                params.iter().any(|p| self.type_references_name_unboxed(p, name))
+            TypeExprKind::Tuple(types) => types
+                .iter()
+                .any(|t| self.type_references_name_unboxed(t, name)),
+            TypeExprKind::Function {
+                params,
+                return_type,
+            } => {
+                params
+                    .iter()
+                    .any(|p| self.type_references_name_unboxed(p, name))
                     || self.type_references_name_unboxed(return_type, name)
             }
             TypeExprKind::ImplTrait(_) | TypeExprKind::DynTrait(_) => false,
@@ -575,9 +588,7 @@ impl<'a> TypeChecker<'a> {
     fn resolve_type_expr(&self, ty: &TypeExpr) -> Type {
         match &ty.kind {
             TypeExprKind::Named(name) => self.resolve_named_type(name),
-            TypeExprKind::Boxed(inner) => {
-                Type::Boxed(Box::new(self.resolve_type_expr(inner)))
-            }
+            TypeExprKind::Boxed(inner) => Type::Boxed(Box::new(self.resolve_type_expr(inner))),
             TypeExprKind::Generic { name, args } => {
                 match name.as_str() {
                     "Box" => {
@@ -653,21 +664,22 @@ impl<'a> TypeChecker<'a> {
                             .map(|a| self.resolve_type_expr(a))
                             .unwrap_or(Type::Unknown);
                         // Second arg is duration in milliseconds (as a Named type containing digits)
-                        let ttl_ms = args.get(1).and_then(|a| {
-                            if let TypeExprKind::Named(s) = &a.kind {
-                                s.parse::<u64>().ok()
-                            } else {
-                                None
-                            }
-                        }).unwrap_or(0);
+                        let ttl_ms = args
+                            .get(1)
+                            .and_then(|a| {
+                                if let TypeExprKind::Named(s) = &a.kind {
+                                    s.parse::<u64>().ok()
+                                } else {
+                                    None
+                                }
+                            })
+                            .unwrap_or(0);
                         Type::Fresh(Box::new(inner), ttl_ms)
                     }
                     _ => Type::Named(name.clone()),
                 }
             }
-            TypeExprKind::Slice(inner) => {
-                Type::Array(Box::new(self.resolve_type_expr(inner)))
-            }
+            TypeExprKind::Slice(inner) => Type::Array(Box::new(self.resolve_type_expr(inner))),
             TypeExprKind::Optional(inner) => {
                 Type::Optional(Box::new(self.resolve_type_expr(inner)))
             }
@@ -775,7 +787,9 @@ impl<'a> TypeChecker<'a> {
         }
 
         // Check return type matches body
-        let declared_return = f.return_type.as_ref()
+        let declared_return = f
+            .return_type
+            .as_ref()
             .map(|t| self.resolve_type_expr(t))
             .unwrap_or(Type::Void);
         if declared_return != Type::Void {
@@ -787,10 +801,13 @@ impl<'a> TypeChecker<'a> {
     fn check_impl_method(&mut self, method: &FnDecl, target: &str) {
         let mut locals: HashMap<String, VarInfo> = HashMap::new();
         // Add `self` as the target type (immutable by default)
-        locals.insert("self".to_string(), VarInfo {
-            ty: Type::Named(target.to_string()),
-            mutable: false,
-        });
+        locals.insert(
+            "self".to_string(),
+            VarInfo {
+                ty: Type::Named(target.to_string()),
+                mutable: false,
+            },
+        );
         for p in &method.params {
             if p.name != "self" {
                 let ty = self.resolve_param_type(p);
@@ -901,7 +918,11 @@ impl<'a> TypeChecker<'a> {
     /// Check if an expression contains a return statement.
     fn expr_has_return(&self, expr: &Expr) -> bool {
         match &expr.kind {
-            ExprKind::If { then_block, else_branch, .. } => {
+            ExprKind::If {
+                then_block,
+                else_branch,
+                ..
+            } => {
                 let then_returns = self.body_has_return(then_block);
                 let else_returns = match else_branch {
                     Some(ElseBranch::Block(b)) => self.body_has_return(b),
@@ -1028,7 +1049,13 @@ impl<'a> TypeChecker<'a> {
                     self.infer_expr_type(value, locals)
                 };
                 self.check_expr(value, locals);
-                locals.insert(name.clone(), VarInfo { ty: resolved, mutable: false });
+                locals.insert(
+                    name.clone(),
+                    VarInfo {
+                        ty: resolved,
+                        mutable: false,
+                    },
+                );
             }
             StmtKind::Var { name, ty, value } => {
                 let resolved = if let Some(ty_expr) = ty {
@@ -1037,13 +1064,25 @@ impl<'a> TypeChecker<'a> {
                     self.infer_expr_type(value, locals)
                 };
                 self.check_expr(value, locals);
-                locals.insert(name.clone(), VarInfo { ty: resolved, mutable: true });
+                locals.insert(
+                    name.clone(),
+                    VarInfo {
+                        ty: resolved,
+                        mutable: true,
+                    },
+                );
             }
             StmtKind::LetDestructure { names, value } => {
                 let _val_ty = self.infer_expr_type(value, locals);
                 self.check_expr(value, locals);
                 for name in names {
-                    locals.insert(name.clone(), VarInfo { ty: Type::Unknown, mutable: false });
+                    locals.insert(
+                        name.clone(),
+                        VarInfo {
+                            ty: Type::Unknown,
+                            mutable: false,
+                        },
+                    );
                 }
             }
             StmtKind::Expr { expr } => {
@@ -1053,7 +1092,11 @@ impl<'a> TypeChecker<'a> {
                 self.check_expr(expr, locals);
             }
             StmtKind::Return(None) => {}
-            StmtKind::For { binding, iter, body } => {
+            StmtKind::For {
+                binding,
+                iter,
+                body,
+            } => {
                 self.check_expr(iter, locals);
                 let iter_ty = self.infer_expr_type(iter, locals);
                 let elem_ty = match iter_ty {
@@ -1061,7 +1104,13 @@ impl<'a> TypeChecker<'a> {
                     _ => Type::Unknown,
                 };
                 let mut inner_locals = locals.clone();
-                inner_locals.insert(binding.clone(), VarInfo { ty: elem_ty, mutable: false });
+                inner_locals.insert(
+                    binding.clone(),
+                    VarInfo {
+                        ty: elem_ty,
+                        mutable: false,
+                    },
+                );
                 for s in &body.stmts {
                     self.check_stmt(s, &mut inner_locals);
                 }
@@ -1158,7 +1207,10 @@ impl<'a> TypeChecker<'a> {
 
             // ── Method calls: verify method exists, check arg count ─────
             ExprKind::MethodCall {
-                object, method, args, ..
+                object,
+                method,
+                args,
+                ..
             } => {
                 self.check_expr(object, locals);
                 for arg in args {
@@ -1230,7 +1282,10 @@ impl<'a> TypeChecker<'a> {
                 if cond_ty != Type::Bool && cond_ty != Type::Unknown {
                     self.diags.warning(
                         "W0103",
-                        format!("condition in `if` should be bool, got {}", self.type_display(&cond_ty)),
+                        format!(
+                            "condition in `if` should be bool, got {}",
+                            self.type_display(&cond_ty)
+                        ),
                         condition.span,
                     );
                 }
@@ -1354,7 +1409,11 @@ impl<'a> TypeChecker<'a> {
             ExprKind::Cast { expr, .. } => {
                 self.check_expr(expr, locals);
             }
-            ExprKind::StructLit { name, fields, spread } => {
+            ExprKind::StructLit {
+                name,
+                fields,
+                spread,
+            } => {
                 for f in fields {
                     self.check_expr(&f.value, locals);
                 }
@@ -1401,7 +1460,9 @@ impl<'a> TypeChecker<'a> {
             ExprKind::Closure { params, body } => {
                 let mut inner_locals = locals.clone();
                 for cp in params {
-                    let ty = cp.ty.as_ref()
+                    let ty = cp
+                        .ty
+                        .as_ref()
                         .map(|t| self.resolve_type_expr(t))
                         .unwrap_or(Type::Unknown);
                     inner_locals.insert(cp.name.clone(), VarInfo { ty, mutable: false });
@@ -1413,6 +1474,8 @@ impl<'a> TypeChecker<'a> {
             ExprKind::Bail(e) => {
                 self.check_expr(e, locals);
             }
+            // ── Concurrency (Phase 1) — nothing to check yet ─────────────
+            ExprKind::Spawn { .. } | ExprKind::Select { .. } => {}
             // Leaf nodes — nothing to check
             ExprKind::IntLit(_)
             | ExprKind::FloatLit(_)
@@ -1491,16 +1554,22 @@ impl<'a> TypeChecker<'a> {
                 if self.is_concrete_type(left) && *left != Type::Bool {
                     self.diags.warning(
                         "W0110",
-                        format!("left operand of logical `{}` should be bool, got {}",
-                            self.binop_str(op), self.type_display(left)),
+                        format!(
+                            "left operand of logical `{}` should be bool, got {}",
+                            self.binop_str(op),
+                            self.type_display(left)
+                        ),
                         span,
                     );
                 }
                 if self.is_concrete_type(right) && *right != Type::Bool {
                     self.diags.warning(
                         "W0110",
-                        format!("right operand of logical `{}` should be bool, got {}",
-                            self.binop_str(op), self.type_display(right)),
+                        format!(
+                            "right operand of logical `{}` should be bool, got {}",
+                            self.binop_str(op),
+                            self.type_display(right)
+                        ),
                         span,
                     );
                 }
@@ -1522,13 +1591,25 @@ impl<'a> TypeChecker<'a> {
 
     fn binop_str(&self, op: BinOp) -> &'static str {
         match op {
-            BinOp::Add => "+", BinOp::Sub => "-", BinOp::Mul => "*",
-            BinOp::Div => "/", BinOp::Mod => "%", BinOp::Pow => "**",
-            BinOp::Eq => "==", BinOp::Neq => "!=",
-            BinOp::Lt => "<", BinOp::Gt => ">", BinOp::Lte => "<=", BinOp::Gte => ">=",
-            BinOp::And => "&&", BinOp::Or => "||",
-            BinOp::BitAnd => "&", BinOp::BitOr => "|", BinOp::BitXor => "^",
-            BinOp::Shl => "<<", BinOp::Shr => ">>",
+            BinOp::Add => "+",
+            BinOp::Sub => "-",
+            BinOp::Mul => "*",
+            BinOp::Div => "/",
+            BinOp::Mod => "%",
+            BinOp::Pow => "**",
+            BinOp::Eq => "==",
+            BinOp::Neq => "!=",
+            BinOp::Lt => "<",
+            BinOp::Gt => ">",
+            BinOp::Lte => "<=",
+            BinOp::Gte => ">=",
+            BinOp::And => "&&",
+            BinOp::Or => "||",
+            BinOp::BitAnd => "&",
+            BinOp::BitOr => "|",
+            BinOp::BitXor => "^",
+            BinOp::Shl => "<<",
+            BinOp::Shr => ">>",
             BinOp::Range => "..",
         }
     }
@@ -1568,14 +1649,42 @@ impl<'a> TypeChecker<'a> {
 
     /// Check if a name is a builtin (not requiring declaration).
     fn is_builtin_name(&self, name: &str) -> bool {
-        matches!(name,
-            "print" | "log" | "fetch" | "exit" | "panic" |
-            "now" | "sleep" | "spawn" | "Ok" | "Err" | "Some" | "None" |
-            "true" | "false" | "nil" | "self" |
-            "db" | "http" | "net" | "tallow" |
-            "KeyPair" | "SymKey" | "Random" | "TLSConn" | "IPPool" |
-            "Scanner" | "ScanScope" | "Browser" | "browser" | "page" | "conn" |
-            "config" | "MAX" | "VERSION"
+        matches!(
+            name,
+            "print"
+                | "log"
+                | "fetch"
+                | "exit"
+                | "panic"
+                | "now"
+                | "sleep"
+                | "spawn"
+                | "Ok"
+                | "Err"
+                | "Some"
+                | "None"
+                | "true"
+                | "false"
+                | "nil"
+                | "self"
+                | "db"
+                | "http"
+                | "net"
+                | "tallow"
+                | "KeyPair"
+                | "SymKey"
+                | "Random"
+                | "TLSConn"
+                | "IPPool"
+                | "Scanner"
+                | "ScanScope"
+                | "Browser"
+                | "browser"
+                | "page"
+                | "conn"
+                | "config"
+                | "MAX"
+                | "VERSION"
         )
     }
 
@@ -1583,9 +1692,9 @@ impl<'a> TypeChecker<'a> {
 
     fn check_match_exhaustiveness(&mut self, subject_ty: &Type, arms: &[MatchArm], span: Span) {
         // Check if there's a wildcard pattern
-        let has_wildcard = arms.iter().any(|arm| {
-            matches!(&arm.pattern, Pattern::Wildcard)
-        });
+        let has_wildcard = arms
+            .iter()
+            .any(|arm| matches!(&arm.pattern, Pattern::Wildcard));
         if has_wildcard {
             return; // Exhaustive by wildcard
         }
@@ -1626,7 +1735,9 @@ impl<'a> TypeChecker<'a> {
                     return; // A non-variant ident acts as catchall
                 }
 
-                let missing: Vec<&String> = info.variants.iter()
+                let missing: Vec<&String> = info
+                    .variants
+                    .iter()
                     .filter(|v| !covered.contains(v))
                     .collect();
                 if !missing.is_empty() {
@@ -1649,7 +1760,13 @@ impl<'a> TypeChecker<'a> {
         match pattern {
             Pattern::Ident(name) => {
                 if name != "_" {
-                    locals.insert(name.clone(), VarInfo { ty: Type::Unknown, mutable: false });
+                    locals.insert(
+                        name.clone(),
+                        VarInfo {
+                            ty: Type::Unknown,
+                            mutable: false,
+                        },
+                    );
                 }
             }
             Pattern::Variant { fields, .. } => {
@@ -1674,12 +1791,10 @@ impl<'a> TypeChecker<'a> {
             ExprKind::StringLit(_) | ExprKind::Interpolation(_) => Type::String,
             ExprKind::BoolLit(_) => Type::Bool,
             ExprKind::Nil => Type::Void,
-            ExprKind::Ident(name) => {
-                locals
-                    .get(name)
-                    .map(|vi| vi.ty.clone())
-                    .unwrap_or(Type::Unknown)
-            }
+            ExprKind::Ident(name) => locals
+                .get(name)
+                .map(|vi| vi.ty.clone())
+                .unwrap_or(Type::Unknown),
             ExprKind::Call { callee, .. } => {
                 if let ExprKind::Ident(name) = &callee.kind {
                     if let Some(sig) = self.env.functions.get(name) {
@@ -1735,12 +1850,10 @@ impl<'a> TypeChecker<'a> {
                     }
                 }
             }
-            ExprKind::Try(inner) => {
-                match self.infer_expr_type(inner, locals) {
-                    Type::Result(inner) => *inner,
-                    other => other,
-                }
-            }
+            ExprKind::Try(inner) => match self.infer_expr_type(inner, locals) {
+                Type::Result(inner) => *inner,
+                other => other,
+            },
             ExprKind::Await(inner) => self.infer_expr_type(inner, locals),
             ExprKind::If { then_block, .. } | ExprKind::IfLet { then_block, .. } => {
                 if let Some(last) = then_block.stmts.last() {
@@ -1752,8 +1865,14 @@ impl<'a> TypeChecker<'a> {
             }
             ExprKind::Binary { op, left, right } => {
                 match op {
-                    BinOp::Eq | BinOp::Neq | BinOp::Lt | BinOp::Gt
-                    | BinOp::Lte | BinOp::Gte | BinOp::And | BinOp::Or => Type::Bool,
+                    BinOp::Eq
+                    | BinOp::Neq
+                    | BinOp::Lt
+                    | BinOp::Gt
+                    | BinOp::Lte
+                    | BinOp::Gte
+                    | BinOp::And
+                    | BinOp::Or => Type::Bool,
                     BinOp::Div => {
                         let lt = self.infer_expr_type(left, locals);
                         let rt = self.infer_expr_type(right, locals);
@@ -1803,9 +1922,9 @@ impl<'a> TypeChecker<'a> {
     fn stmt_touches_network(&self, stmt: &Stmt) -> bool {
         match &stmt.kind {
             StmtKind::Expr { expr } => self.expr_touches_network(expr),
-            StmtKind::Let { value, .. } | StmtKind::Var { value, .. } | StmtKind::LetDestructure { value, .. } => {
-                self.expr_touches_network(value)
-            }
+            StmtKind::Let { value, .. }
+            | StmtKind::Var { value, .. }
+            | StmtKind::LetDestructure { value, .. } => self.expr_touches_network(value),
             StmtKind::Return(Some(expr)) => self.expr_touches_network(expr),
             StmtKind::For { iter, body, .. } => {
                 self.expr_touches_network(iter) || self.body_touches_network(body)
@@ -1842,10 +1961,7 @@ impl<'a> TypeChecker<'a> {
                 // pool.map_ratelimited(), conn.send(), conn.connect()
                 // Note: .map() is too general (arrays use it); only flag
                 // explicitly network methods here.
-                if method == "map_ratelimited"
-                    || method == "send"
-                    || method == "connect"
-                {
+                if method == "map_ratelimited" || method == "send" || method == "connect" {
                     return true;
                 }
                 // pool.map() — only flag if receiver looks like a pool variable
@@ -1858,8 +1974,14 @@ impl<'a> TypeChecker<'a> {
                 }
                 // Browser operations that touch the network
                 let browser_network_methods = [
-                    "goto", "navigate", "new_page", "new_context",
-                    "reload", "go_back", "go_forward", "launch",
+                    "goto",
+                    "navigate",
+                    "new_page",
+                    "new_context",
+                    "reload",
+                    "go_back",
+                    "go_forward",
+                    "launch",
                 ];
                 if browser_network_methods.contains(&method.as_str()) {
                     return true;
@@ -1877,8 +1999,7 @@ impl<'a> TypeChecker<'a> {
                             method.as_str(),
                             "get" | "post" | "put" | "delete" | "request" | "server"
                         ))
-                        || (obj_name == "net"
-                            && matches!(method.as_str(), "connect" | "listen"))
+                        || (obj_name == "net" && matches!(method.as_str(), "connect" | "listen"))
                     {
                         return true;
                     }
@@ -1898,12 +2019,10 @@ impl<'a> TypeChecker<'a> {
             } => {
                 self.expr_touches_network(condition)
                     || self.body_touches_network(then_block)
-                    || else_branch
-                        .as_ref()
-                        .is_some_and(|eb| match eb {
-                            ElseBranch::Block(b) => self.body_touches_network(b),
-                            ElseBranch::ElseIf(e) => self.expr_touches_network(e),
-                        })
+                    || else_branch.as_ref().is_some_and(|eb| match eb {
+                        ElseBranch::Block(b) => self.body_touches_network(b),
+                        ElseBranch::ElseIf(e) => self.expr_touches_network(e),
+                    })
             }
             ExprKind::IfLet {
                 expr: matched_expr,
@@ -1913,12 +2032,10 @@ impl<'a> TypeChecker<'a> {
             } => {
                 self.expr_touches_network(matched_expr)
                     || self.body_touches_network(then_block)
-                    || else_branch
-                        .as_ref()
-                        .is_some_and(|eb| match eb {
-                            ElseBranch::Block(b) => self.body_touches_network(b),
-                            ElseBranch::ElseIf(e) => self.expr_touches_network(e),
-                        })
+                    || else_branch.as_ref().is_some_and(|eb| match eb {
+                        ElseBranch::Block(b) => self.body_touches_network(b),
+                        ElseBranch::ElseIf(e) => self.expr_touches_network(e),
+                    })
             }
             _ => false,
         }
@@ -1927,9 +2044,8 @@ impl<'a> TypeChecker<'a> {
     // ── Browser Navigation Detection (static, for stealth_pass) ─────────
 
     /// Browser navigation method names that require @stealth annotation.
-    const BROWSER_NAV_METHODS: &'static [&'static str] = &[
-        "goto", "navigate", "new_page", "new_context", "launch",
-    ];
+    const BROWSER_NAV_METHODS: &'static [&'static str] =
+        &["goto", "navigate", "new_page", "new_context", "launch"];
 
     /// Check if a function body calls browser navigation methods.
     ///
@@ -1967,7 +2083,12 @@ impl<'a> TypeChecker<'a> {
 
     fn expr_uses_browser_nav(expr: &Expr) -> bool {
         match &expr.kind {
-            ExprKind::MethodCall { method, object, args, .. } => {
+            ExprKind::MethodCall {
+                method,
+                object,
+                args,
+                ..
+            } => {
                 if Self::BROWSER_NAV_METHODS.contains(&method.as_str()) {
                     return true;
                 }
@@ -1983,7 +2104,11 @@ impl<'a> TypeChecker<'a> {
                 Self::expr_uses_browser_nav(left) || Self::expr_uses_browser_nav(right)
             }
             ExprKind::Block(block) => Self::body_uses_browser_navigation(block),
-            ExprKind::If { condition, then_block, else_branch } => {
+            ExprKind::If {
+                condition,
+                then_block,
+                else_branch,
+            } => {
                 Self::expr_uses_browser_nav(condition)
                     || Self::body_uses_browser_navigation(then_block)
                     || else_branch.as_ref().is_some_and(|eb| match eb {
@@ -1991,7 +2116,12 @@ impl<'a> TypeChecker<'a> {
                         ElseBranch::ElseIf(e) => Self::expr_uses_browser_nav(e),
                     })
             }
-            ExprKind::IfLet { expr: matched_expr, then_block, else_branch, .. } => {
+            ExprKind::IfLet {
+                expr: matched_expr,
+                then_block,
+                else_branch,
+                ..
+            } => {
                 Self::expr_uses_browser_nav(matched_expr)
                     || Self::body_uses_browser_navigation(then_block)
                     || else_branch.as_ref().is_some_and(|eb| match eb {
@@ -2035,9 +2165,7 @@ mod tests {
 
     #[test]
     fn detects_network_functions() {
-        let (env, _) = check(
-            r#"fn get_data(url: String) -> String { fetch(url) }"#,
-        );
+        let (env, _) = check(r#"fn get_data(url: String) -> String { fetch(url) }"#);
         assert!(env.network_functions.contains(&"get_data".to_string()));
     }
 
@@ -2070,11 +2198,13 @@ mod tests {
 
     #[test]
     fn registers_multiple_functions() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             fn add(a: i32, b: i32) -> i32 { a + b }
             fn sub(a: i32, b: i32) -> i32 { a - b }
             fn mul(a: i32, b: i32) -> i32 { a * b }
-        "#);
+        "#,
+        );
         assert!(env.functions.contains_key("add"));
         assert!(env.functions.contains_key("sub"));
         assert!(env.functions.contains_key("mul"));
@@ -2096,12 +2226,14 @@ mod tests {
 
     #[test]
     fn detects_fetch_in_nested_call() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             fn process(url: String) -> String {
                 let resp = fetch(url)
                 resp
             }
-        "#);
+        "#,
+        );
         assert!(env.network_functions.contains(&"process".to_string()));
     }
 
@@ -2162,9 +2294,11 @@ mod tests {
 
     #[test]
     fn builtin_private_types_resolved() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             fn log_all(email: Email, name: Name, phone: Phone, ip: IPAddress, loc: Location, ssn: SSN) { 0 }
-        "#);
+        "#,
+        );
         let sig = env.functions.get("log_all").unwrap();
         for (_, ty) in &sig.params {
             assert!(ty.is_private(), "Expected private type");
@@ -2173,9 +2307,11 @@ mod tests {
 
     #[test]
     fn builtin_secret_types_resolved() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             fn auth(pass: Password, key: APIKey, pk: PrivateKey, tok: Token) { 0 }
-        "#);
+        "#,
+        );
         let sig = env.functions.get("auth").unwrap();
         for (_, ty) in &sig.params {
             assert!(ty.is_secret(), "Expected secret type");
@@ -2198,67 +2334,79 @@ mod tests {
 
     #[test]
     fn detects_pool_map_as_network() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             fn scrape(pool: String, urls: []String) -> String {
                 pool.map(urls)
             }
-        "#);
+        "#,
+        );
         assert!(env.network_functions.contains(&"scrape".to_string()));
     }
 
     #[test]
     fn detects_send_as_network() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             fn send_data(conn: String) -> String {
                 conn.send("data")
             }
-        "#);
+        "#,
+        );
         assert!(env.network_functions.contains(&"send_data".to_string()));
     }
 
     #[test]
     fn detects_connect_as_network() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             fn open(url: String) -> String {
                 url.connect()
             }
-        "#);
+        "#,
+        );
         assert!(env.network_functions.contains(&"open".to_string()));
     }
 
     #[test]
     fn detects_map_ratelimited_as_network() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             fn rate_scrape(p: String) -> String {
                 p.map_ratelimited()
             }
-        "#);
+        "#,
+        );
         assert!(env.network_functions.contains(&"rate_scrape".to_string()));
     }
 
     #[test]
     fn fetch_in_for_loop_detected() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             fn scrape_all(urls: []String) -> String {
                 for url in urls {
                     fetch(url)
                 }
                 "done"
             }
-        "#);
+        "#,
+        );
         assert!(env.network_functions.contains(&"scrape_all".to_string()));
     }
 
     #[test]
     fn fetch_in_while_loop_detected() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             fn poll(url: String) -> String {
                 while true {
                     fetch(url)
                 }
                 "done"
             }
-        "#);
+        "#,
+        );
         assert!(env.network_functions.contains(&"poll".to_string()));
     }
 
@@ -2349,11 +2497,13 @@ mod tests {
 
     #[test]
     fn detects_network_in_pool_map_closure() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             fn process() {
                 let data = pool.map(urls) { url -> fetch(url) }
             }
-        "#);
+        "#,
+        );
         assert!(env.network_functions.contains(&"process".to_string()));
     }
 
@@ -2376,20 +2526,24 @@ mod tests {
 
     #[test]
     fn resolves_private_email_alias() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             type Email = private String
             fn send(to: Email) { }
-        "#);
+        "#,
+        );
         let sig = env.functions.get("send").unwrap();
         assert!(sig.params[0].1.is_private());
     }
 
     #[test]
     fn resolves_secret_apikey_alias() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             type APIKey = secret String
             fn auth(key: APIKey) { }
-        "#);
+        "#,
+        );
         let sig = env.functions.get("auth").unwrap();
         assert!(sig.params[0].1.is_secret());
     }
@@ -2397,12 +2551,14 @@ mod tests {
     #[test]
     fn struct_with_impl_no_crash() {
         // Type checker should not crash on impl blocks
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             struct Foo { x: i64 }
             impl Foo {
                 fn get_x(self) -> i64 { self.x }
             }
-        "#);
+        "#,
+        );
         // At minimum, it shouldn't crash
         let _ = env;
     }
@@ -2415,13 +2571,15 @@ mod tests {
 
     #[test]
     fn detects_fetch_in_if_block() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             fn scrape() {
                 if true {
                     fetch("https://example.com")
                 }
             }
-        "#);
+        "#,
+        );
         assert!(env.network_functions.contains(&"scrape".to_string()));
     }
 
@@ -2445,9 +2603,11 @@ mod tests {
     //    be returned intact.
     #[test]
     fn struct_declaration_does_not_crash() {
-        let (env, diags) = check(r#"
+        let (env, diags) = check(
+            r#"
             struct Point { x: f64, y: f64 }
-        "#);
+        "#,
+        );
         assert!(diags.items.is_empty());
         // Struct items are not registered in `functions` — just confirm no panic.
         let _ = env;
@@ -2456,7 +2616,8 @@ mod tests {
     // 2. Struct with many typed fields: checker must survive all field types.
     #[test]
     fn struct_with_multiple_field_types_survives() {
-        let (env, diags) = check(r#"
+        let (env, diags) = check(
+            r#"
             struct Record {
                 id:     u64,
                 name:   String,
@@ -2464,7 +2625,8 @@ mod tests {
                 active: bool,
                 data:   Bytes
             }
-        "#);
+        "#,
+        );
         assert!(diags.items.is_empty());
         let _ = env;
     }
@@ -2472,9 +2634,11 @@ mod tests {
     // 3. Enum declaration — no crash, no spurious diagnostics.
     #[test]
     fn enum_declaration_does_not_crash() {
-        let (env, diags) = check(r#"
+        let (env, diags) = check(
+            r#"
             enum Color { Red, Green, Blue }
-        "#);
+        "#,
+        );
         assert!(diags.items.is_empty());
         let _ = env;
     }
@@ -2482,13 +2646,15 @@ mod tests {
     // 4. Enum with payload variants — variant fields are typed expressions.
     #[test]
     fn enum_with_payload_variants_does_not_crash() {
-        let (env, diags) = check(r#"
+        let (env, diags) = check(
+            r#"
             enum Status {
                 Active,
                 Inactive,
                 Pending(reason: String)
             }
-        "#);
+        "#,
+        );
         assert!(diags.items.is_empty());
         let _ = env;
     }
@@ -2496,13 +2662,15 @@ mod tests {
     // 5. Multiple functions in sequence — all must appear in env.functions.
     #[test]
     fn five_functions_all_registered() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             fn a() -> i32 { 1 }
             fn b() -> i64 { 2 }
             fn c() -> f64 { 3.0 }
             fn d() -> bool { true }
             fn e() -> String { "hi" }
-        "#);
+        "#,
+        );
         for name in ["a", "b", "c", "d", "e"] {
             assert!(env.functions.contains_key(name), "missing fn {name}");
         }
@@ -2512,13 +2680,15 @@ mod tests {
     //    in the top-level functions map by the current pass-1 registration.
     #[test]
     fn impl_block_does_not_crash() {
-        let (env, diags) = check(r#"
+        let (env, diags) = check(
+            r#"
             struct Counter { value: i64 }
             impl Counter {
                 fn increment(self) -> i64 { self.value + 1 }
                 fn reset(self) -> Counter { Counter { value: 0 } }
             }
-        "#);
+        "#,
+        );
         assert!(diags.items.is_empty());
         let _ = env;
     }
@@ -2526,10 +2696,12 @@ mod tests {
     // 7. Const declaration — no crash, no diagnostics.
     #[test]
     fn const_declaration_does_not_crash() {
-        let (env, diags) = check(r#"
+        let (env, diags) = check(
+            r#"
             const MAX: u32 = 100_000
             const VERSION = "0.1.0"
-        "#);
+        "#,
+        );
         assert!(diags.items.is_empty());
         let _ = env;
     }
@@ -2537,10 +2709,12 @@ mod tests {
     // 8. Private type alias — qualifier propagates to function params.
     #[test]
     fn private_alias_propagates_to_param() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             type PhoneNumber = private String
             fn call(number: PhoneNumber) -> String { "" }
-        "#);
+        "#,
+        );
         let sig = env.functions.get("call").unwrap();
         assert!(
             sig.params[0].1.is_private(),
@@ -2551,10 +2725,12 @@ mod tests {
     // 9. Secret type alias — qualifier propagates to function params.
     #[test]
     fn secret_alias_propagates_to_param() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             type BearerToken = secret String
             fn attach(tok: BearerToken) -> String { "" }
-        "#);
+        "#,
+        );
         let sig = env.functions.get("attach").unwrap();
         assert!(
             sig.params[0].1.is_secret(),
@@ -2565,18 +2741,22 @@ mod tests {
     // 10. Generic function — type_params on FnDecl must not cause a crash.
     #[test]
     fn generic_function_signature_registered() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             fn identity<T>(x: T) -> T { x }
-        "#);
+        "#,
+        );
         assert!(env.functions.contains_key("identity"));
     }
 
     // 11. Generic function with multiple type params.
     #[test]
     fn generic_function_two_type_params_registered() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             fn zip<A, B>(a: A, b: B) -> (A, B) { (a, b) }
-        "#);
+        "#,
+        );
         let sig = env.functions.get("zip").unwrap();
         // Return type is a Tuple of two Named types (A and B).
         assert!(
@@ -2588,7 +2768,8 @@ mod tests {
     // 12. Network detection — fetch used inside an if-let expression.
     #[test]
     fn detects_fetch_in_if_let_block() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             fn conditional_fetch(maybe_url: String) -> String {
                 if let Ok(resp) = fetch(maybe_url) {
                     resp
@@ -2596,29 +2777,37 @@ mod tests {
                     ""
                 }
             }
-        "#);
-        assert!(env.network_functions.contains(&"conditional_fetch".to_string()));
+        "#,
+        );
+        assert!(
+            env.network_functions
+                .contains(&"conditional_fetch".to_string())
+        );
     }
 
     // 13. Network detection — fetch used inside a return statement.
     #[test]
     fn detects_fetch_in_return_stmt() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             fn load(url: String) -> String {
                 return fetch(url)
             }
-        "#);
+        "#,
+        );
         assert!(env.network_functions.contains(&"load".to_string()));
     }
 
     // 14. Network detection — .connect() called directly in function body.
     #[test]
     fn detects_connect_in_function_body() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             fn dial(host: String) {
                 host.connect()
             }
-        "#);
+        "#,
+        );
         // connect() on any receiver is flagged regardless of variable name
         assert!(env.network_functions.contains(&"dial".to_string()));
     }
@@ -2651,7 +2840,10 @@ mod tests {
         let (env, _) = check("fn list_names() -> Result<[]String> { Ok([]) }");
         let sig = env.functions.get("list_names").unwrap();
         if let Type::Result(inner) = &sig.return_type {
-            assert!(matches!(inner.as_ref(), Type::Array(_)), "inner should be Array");
+            assert!(
+                matches!(inner.as_ref(), Type::Array(_)),
+                "inner should be Array"
+            );
         } else {
             panic!("expected Result<Array<String>>");
         }
@@ -2689,11 +2881,13 @@ mod tests {
     // 21. Async function — is_async flag must not prevent registration.
     #[test]
     fn async_function_with_network_call_registered_as_network() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             async fn download(url: String) -> String {
                 fetch(url)
             }
-        "#);
+        "#,
+        );
         assert!(env.functions.contains_key("download"));
         assert!(env.network_functions.contains(&"download".to_string()));
     }
@@ -2719,25 +2913,27 @@ mod tests {
     // 24. All integer sizes resolve correctly from named types.
     #[test]
     fn all_integer_sizes_resolve() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             fn ints(
                 a: i8, b: i16, c: i32, d: i64, e: i128,
                 f: u8, g: u16, h: u32, i: u64, j: u128,
                 k: isize, l: usize
             ) { }
-        "#);
+        "#,
+        );
         let sig = env.functions.get("ints").unwrap();
         let expected: &[(usize, Type)] = &[
-            (0,  Type::Int(IntSize::I8)),
-            (1,  Type::Int(IntSize::I16)),
-            (2,  Type::Int(IntSize::I32)),
-            (3,  Type::Int(IntSize::I64)),
-            (4,  Type::Int(IntSize::I128)),
-            (5,  Type::Int(IntSize::U8)),
-            (6,  Type::Int(IntSize::U16)),
-            (7,  Type::Int(IntSize::U32)),
-            (8,  Type::Int(IntSize::U64)),
-            (9,  Type::Int(IntSize::U128)),
+            (0, Type::Int(IntSize::I8)),
+            (1, Type::Int(IntSize::I16)),
+            (2, Type::Int(IntSize::I32)),
+            (3, Type::Int(IntSize::I64)),
+            (4, Type::Int(IntSize::I128)),
+            (5, Type::Int(IntSize::U8)),
+            (6, Type::Int(IntSize::U16)),
+            (7, Type::Int(IntSize::U32)),
+            (8, Type::Int(IntSize::U64)),
+            (9, Type::Int(IntSize::U128)),
             (10, Type::Int(IntSize::Isize)),
             (11, Type::Int(IntSize::Usize)),
         ];
@@ -2776,10 +2972,12 @@ mod tests {
 
     #[test]
     fn private_type_in_array_param() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             type Email = private String
             fn batch(emails: []Email) { }
-        "#);
+        "#,
+        );
         let sig = env.functions.get("batch").unwrap();
         // Array of private should still be recognized
         assert!(matches!(&sig.params[0].1, Type::Array(_)));
@@ -2787,77 +2985,103 @@ mod tests {
 
     #[test]
     fn multiple_return_types_across_functions() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             fn ret_string() -> String { "" }
             fn ret_int() -> i64 { 0 }
             fn ret_bool() -> bool { true }
             fn ret_void() { }
-        "#);
-        assert_eq!(env.functions.get("ret_string").unwrap().return_type, Type::String);
-        assert_eq!(env.functions.get("ret_int").unwrap().return_type, Type::Int(IntSize::I64));
-        assert_eq!(env.functions.get("ret_bool").unwrap().return_type, Type::Bool);
-        assert_eq!(env.functions.get("ret_void").unwrap().return_type, Type::Void);
+        "#,
+        );
+        assert_eq!(
+            env.functions.get("ret_string").unwrap().return_type,
+            Type::String
+        );
+        assert_eq!(
+            env.functions.get("ret_int").unwrap().return_type,
+            Type::Int(IntSize::I64)
+        );
+        assert_eq!(
+            env.functions.get("ret_bool").unwrap().return_type,
+            Type::Bool
+        );
+        assert_eq!(
+            env.functions.get("ret_void").unwrap().return_type,
+            Type::Void
+        );
     }
 
     #[test]
     fn detects_connect_method_as_network() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             fn api_call() -> String {
                 conn.connect("https://api.example.com")
             }
-        "#);
+        "#,
+        );
         assert!(env.network_functions.contains(&"api_call".to_string()));
     }
 
     #[test]
     fn detects_send_method_as_network() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             fn send_data() -> String {
                 conn.send("data")
             }
-        "#);
+        "#,
+        );
         assert!(env.network_functions.contains(&"send_data".to_string()));
     }
 
     #[test]
     fn const_decl_no_crash() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             const MAX = 100
             const NAME = "tallow"
             fn use_const() -> i64 { MAX }
-        "#);
+        "#,
+        );
         assert!(!diags.has_errors());
     }
 
     #[test]
     fn import_decl_no_crash() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             import tallow.http
             import tallow.crypto
             fn main() { }
-        "#);
+        "#,
+        );
         assert!(!diags.has_errors());
     }
 
     #[test]
     fn enum_decl_no_crash() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             enum Color { Red, Green, Blue }
             fn pick() -> i32 { 0 }
-        "#);
+        "#,
+        );
         assert!(!diags.has_errors());
     }
 
     #[test]
     fn multiple_structs_and_impls() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             struct Point { x: f64, y: f64 }
             struct Line { start: Point, end: Point }
             impl Point {
                 fn origin() -> Point { Point { x: 0.0, y: 0.0 } }
             }
             fn main() { }
-        "#);
+        "#,
+        );
         assert!(!diags.has_errors());
     }
 
@@ -2870,11 +3094,13 @@ mod tests {
 
     #[test]
     fn detects_tls_connect_as_network() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             fn secure_conn() -> String {
                 TLSConn.connect("example.com:443")
             }
-        "#);
+        "#,
+        );
         assert!(env.network_functions.contains(&"secure_conn".to_string()));
     }
 
@@ -2887,10 +3113,12 @@ mod tests {
 
     #[test]
     fn secret_in_optional_param() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             type Token = secret String
             fn maybe_auth(tok: Token?) { }
-        "#);
+        "#,
+        );
         let sig = env.functions.get("maybe_auth").unwrap();
         assert!(matches!(&sig.params[0].1, Type::Optional(_)));
     }
@@ -2959,20 +3187,24 @@ mod tests {
 
     #[test]
     fn private_type_alias_tracked() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             type SSN = private String
             fn log_ssn(ssn: SSN) { }
-        "#);
+        "#,
+        );
         let sig = env.functions.get("log_ssn").unwrap();
         assert!(matches!(&sig.params[0].1, Type::Private(_)));
     }
 
     #[test]
     fn secret_type_alias_tracked() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             type APIKey = secret String
             fn use_key(key: APIKey) { }
-        "#);
+        "#,
+        );
         let sig = env.functions.get("use_key").unwrap();
         assert!(matches!(&sig.params[0].1, Type::Secret(_)));
     }
@@ -3143,7 +3375,10 @@ mod tests {
     #[test]
     fn does_not_detect_non_browser_goto() {
         let (env, _) = check("fn navigate_helper() { let x = 1 + 2 }");
-        assert!(!env.network_functions.contains(&"navigate_helper".to_string()));
+        assert!(
+            !env.network_functions
+                .contains(&"navigate_helper".to_string())
+        );
     }
 
     // ── Trust Type Tests ─────────────────────────────────────────────────
@@ -3159,7 +3394,9 @@ mod tests {
     fn unverified_f64_resolves() {
         let (env, _) = check("fn handle(val: Unverified<f64>) -> f64 { 0.0 }");
         let sig = env.functions.get("handle").unwrap();
-        assert!(matches!(&sig.params[0].1, Type::Unverified(inner) if **inner == Type::Float(FloatSize::F64)));
+        assert!(
+            matches!(&sig.params[0].1, Type::Unverified(inner) if **inner == Type::Float(FloatSize::F64))
+        );
     }
 
     #[test]
@@ -3231,24 +3468,28 @@ mod tests {
     #[test]
     fn verify_on_unverified_returns_trusted() {
         // Test infer_expr_type for .verify() method resolution
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             fn validate(raw: Unverified<String>) -> String {
                 let verified = raw.verify()
                 verified
             }
-        "#);
+        "#,
+        );
         let sig = env.functions.get("validate").unwrap();
         assert!(sig.return_type != Type::Void); // function registered
     }
 
     #[test]
     fn value_on_trusted_returns_inner() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             fn extract(data: Trusted<f64>) -> f64 {
                 let val = data.value()
                 val
             }
-        "#);
+        "#,
+        );
         let sig = env.functions.get("extract").unwrap();
         assert!(sig.return_type != Type::Void);
     }
@@ -3272,45 +3513,64 @@ mod tests {
     #[test]
     fn scan_scope_typeck_scanner_scan_without_scope_emits_e0950() {
         // Scanner.scan called with a plain string -- should emit E0950
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             fn do_scan() {
                 let result = Scanner.scan("not_a_scope", [80], 1000)
             }
-        "#);
+        "#,
+        );
         let has_e0950 = diags.items.iter().any(|e| e.code == "E0950");
-        assert!(has_e0950, "Scanner.scan without ScanScope arg should emit E0950, got: {:?}", diags.items);
+        assert!(
+            has_e0950,
+            "Scanner.scan without ScanScope arg should emit E0950, got: {:?}",
+            diags.items
+        );
     }
 
     #[test]
     fn scan_scope_typeck_scanner_scan_with_scope_passes() {
         // Scanner.scan called with ScanScope-typed variable -- should NOT emit E0950
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             fn do_scan() {
                 let scope: ScanScope = ScanScope.authorize("10.0.0.0/24")
                 let result = Scanner.scan(scope, [80], 1000)
             }
-        "#);
+        "#,
+        );
         let has_e0950 = diags.items.iter().any(|e| e.code == "E0950");
-        assert!(!has_e0950, "Scanner.scan with ScanScope arg should not emit E0950, got: {:?}", diags.items);
+        assert!(
+            !has_e0950,
+            "Scanner.scan with ScanScope arg should not emit E0950, got: {:?}",
+            diags.items
+        );
     }
 
     #[test]
     fn scan_scope_typeck_scanner_scan_no_args_emits_e0950() {
         // Scanner.scan called with zero arguments
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             fn do_scan() {
                 let result = Scanner.scan()
             }
-        "#);
+        "#,
+        );
         let has_e0950 = diags.items.iter().any(|e| e.code == "E0950");
-        assert!(has_e0950, "Scanner.scan with no args should emit E0950, got: {:?}", diags.items);
+        assert!(
+            has_e0950,
+            "Scanner.scan with no args should emit E0950, got: {:?}",
+            diags.items
+        );
     }
 
     // ── Trait System Type Checker Tests ────────────────────────────────
 
     #[test]
     fn trait_system_valid_impl_passes() {
-        let (env, diags) = check(r#"
+        let (env, diags) = check(
+            r#"
             trait Display {
                 fn to_string(self) -> String
             }
@@ -3319,15 +3579,25 @@ mod tests {
                 fn to_string(self) -> String { "point" }
             }
             fn main() {}
-        "#);
-        assert_eq!(diags.error_count(), 0, "valid trait impl should pass, got: {:?}", diags.items);
+        "#,
+        );
+        assert_eq!(
+            diags.error_count(),
+            0,
+            "valid trait impl should pass, got: {:?}",
+            diags.items
+        );
         assert!(env.traits.contains_key("Display"));
-        assert!(env.trait_impls.contains_key(&("Display".to_string(), "Point".to_string())));
+        assert!(
+            env.trait_impls
+                .contains_key(&("Display".to_string(), "Point".to_string()))
+        );
     }
 
     #[test]
     fn trait_system_missing_method_error() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             trait Serializable {
                 fn serialize(self) -> String
                 fn size(self) -> i64
@@ -3337,27 +3607,39 @@ mod tests {
                 fn serialize(self) -> String { "foo" }
             }
             fn main() {}
-        "#);
+        "#,
+        );
         let has_e0401 = diags.items.iter().any(|e| e.code == "E0401");
-        assert!(has_e0401, "missing trait method should emit E0401, got: {:?}", diags.items);
+        assert!(
+            has_e0401,
+            "missing trait method should emit E0401, got: {:?}",
+            diags.items
+        );
     }
 
     #[test]
     fn trait_system_unknown_trait_error() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             struct Bar { x: i32 }
             impl NonExistent for Bar {
                 fn foo(self) -> i32 { 0 }
             }
             fn main() {}
-        "#);
+        "#,
+        );
         let has_e0400 = diags.items.iter().any(|e| e.code == "E0400");
-        assert!(has_e0400, "unknown trait should emit E0400, got: {:?}", diags.items);
+        assert!(
+            has_e0400,
+            "unknown trait should emit E0400, got: {:?}",
+            diags.items
+        );
     }
 
     #[test]
     fn trait_system_param_count_mismatch_error() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             trait Hasher {
                 fn hash(self, seed: i64) -> i64
             }
@@ -3366,9 +3648,14 @@ mod tests {
                 fn hash(self) -> i64 { 0 }
             }
             fn main() {}
-        "#);
+        "#,
+        );
         let has_e0402 = diags.items.iter().any(|e| e.code == "E0402");
-        assert!(has_e0402, "param count mismatch should emit E0402, got: {:?}", diags.items);
+        assert!(
+            has_e0402,
+            "param count mismatch should emit E0402, got: {:?}",
+            diags.items
+        );
     }
 
     // ═══════════════════════════════════════════════════════════════════
@@ -3381,150 +3668,226 @@ mod tests {
     fn empty_body_with_return_type_errors() {
         let (_, diags) = check("fn get_value() -> i32 { }");
         let has_e0100 = diags.items.iter().any(|e| e.code == "E0100");
-        assert!(has_e0100, "empty body with return type should emit E0100, got: {:?}", diags.items);
+        assert!(
+            has_e0100,
+            "empty body with return type should emit E0100, got: {:?}",
+            diags.items
+        );
     }
 
     #[test]
     fn body_with_expression_does_not_warn() {
         let (_, diags) = check("fn get_value() -> i32 { 42 }");
         let has_w0101 = diags.items.iter().any(|e| e.code == "W0101");
-        assert!(!has_w0101, "expression body should not warn about missing return, got: {:?}", diags.items);
+        assert!(
+            !has_w0101,
+            "expression body should not warn about missing return, got: {:?}",
+            diags.items
+        );
     }
 
     #[test]
     fn body_with_explicit_return_does_not_warn() {
         let (_, diags) = check("fn get_value() -> i32 { return 42 }");
         let has_w0101 = diags.items.iter().any(|e| e.code == "W0101");
-        assert!(!has_w0101, "explicit return should not warn, got: {:?}", diags.items);
+        assert!(
+            !has_w0101,
+            "explicit return should not warn, got: {:?}",
+            diags.items
+        );
     }
 
     #[test]
     fn void_function_with_empty_body_no_error() {
         let (_, diags) = check("fn do_nothing() { }");
         let has_e0100 = diags.items.iter().any(|e| e.code == "E0100");
-        assert!(!has_e0100, "void function with empty body should not error, got: {:?}", diags.items);
+        assert!(
+            !has_e0100,
+            "void function with empty body should not error, got: {:?}",
+            diags.items
+        );
     }
 
     #[test]
     fn let_only_body_warns_missing_return() {
         let (_, diags) = check("fn get_value() -> i32 { let x = 42 }");
         let has_w0101 = diags.items.iter().any(|e| e.code == "W0101");
-        assert!(has_w0101, "let-only body should warn about missing return, got: {:?}", diags.items);
+        assert!(
+            has_w0101,
+            "let-only body should warn about missing return, got: {:?}",
+            diags.items
+        );
     }
 
     // ── Immutability checking ───────────────────────────────────────────
 
     #[test]
     fn assign_to_let_binding_errors() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             fn mutate() {
                 let x = 10
                 x = 20
             }
-        "#);
+        "#,
+        );
         let has_e0105 = diags.items.iter().any(|e| e.code == "E0105");
-        assert!(has_e0105, "assignment to let binding should emit E0105, got: {:?}", diags.items);
+        assert!(
+            has_e0105,
+            "assignment to let binding should emit E0105, got: {:?}",
+            diags.items
+        );
     }
 
     #[test]
     fn assign_to_var_binding_ok() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             fn mutate() {
                 var x = 10
                 x = 20
             }
-        "#);
+        "#,
+        );
         let has_e0105 = diags.items.iter().any(|e| e.code == "E0105");
-        assert!(!has_e0105, "assignment to var binding should not error, got: {:?}", diags.items);
+        assert!(
+            !has_e0105,
+            "assignment to var binding should not error, got: {:?}",
+            diags.items
+        );
     }
 
     // ── Function call argument count ────────────────────────────────────
 
     #[test]
     fn call_with_wrong_arg_count_errors() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             fn add(a: i32, b: i32) -> i32 { a + b }
             fn main() { add(1) }
-        "#);
+        "#,
+        );
         let has_e0103 = diags.items.iter().any(|e| e.code == "E0103");
-        assert!(has_e0103, "wrong arg count should emit E0103, got: {:?}", diags.items);
+        assert!(
+            has_e0103,
+            "wrong arg count should emit E0103, got: {:?}",
+            diags.items
+        );
     }
 
     #[test]
     fn call_with_correct_arg_count_ok() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             fn add(a: i32, b: i32) -> i32 { a + b }
             fn main() { add(1, 2) }
-        "#);
+        "#,
+        );
         let has_e0103 = diags.items.iter().any(|e| e.code == "E0103");
-        assert!(!has_e0103, "correct arg count should not error, got: {:?}", diags.items);
+        assert!(
+            !has_e0103,
+            "correct arg count should not error, got: {:?}",
+            diags.items
+        );
     }
 
     #[test]
     fn call_with_too_many_args_errors() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             fn add(a: i32, b: i32) -> i32 { a + b }
             fn main() { add(1, 2, 3) }
-        "#);
+        "#,
+        );
         let has_e0103 = diags.items.iter().any(|e| e.code == "E0103");
-        assert!(has_e0103, "too many args should emit E0103, got: {:?}", diags.items);
+        assert!(
+            has_e0103,
+            "too many args should emit E0103, got: {:?}",
+            diags.items
+        );
     }
 
     // ── Binary operation type checking ──────────────────────────────────
 
     #[test]
     fn add_string_plus_bool_errors() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             fn bad() {
                 let x = "hello" + true
             }
-        "#);
+        "#,
+        );
         let has_e0110 = diags.items.iter().any(|e| e.code == "E0110");
-        assert!(has_e0110, "String + bool should emit E0110, got: {:?}", diags.items);
+        assert!(
+            has_e0110,
+            "String + bool should emit E0110, got: {:?}",
+            diags.items
+        );
     }
 
     #[test]
     fn add_int_plus_int_ok() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             fn good() {
                 let x = 1 + 2
             }
-        "#);
+        "#,
+        );
         let has_e0110 = diags.items.iter().any(|e| e.code == "E0110");
-        assert!(!has_e0110, "int + int should not error, got: {:?}", diags.items);
+        assert!(
+            !has_e0110,
+            "int + int should not error, got: {:?}",
+            diags.items
+        );
     }
 
     #[test]
     fn add_string_plus_string_ok() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             fn concat() {
                 let x = "hello" + " world"
             }
-        "#);
+        "#,
+        );
         let has_e0110 = diags.items.iter().any(|e| e.code == "E0110");
-        assert!(!has_e0110, "String + String should not error, got: {:?}", diags.items);
+        assert!(
+            !has_e0110,
+            "String + String should not error, got: {:?}",
+            diags.items
+        );
     }
 
     #[test]
     fn multiply_bool_by_string_errors() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             fn bad() {
                 let x = true * "hello"
             }
-        "#);
+        "#,
+        );
         let has_e0110 = diags.items.iter().any(|e| e.code == "E0110");
-        assert!(has_e0110, "bool * String should emit E0110, got: {:?}", diags.items);
+        assert!(
+            has_e0110,
+            "bool * String should emit E0110, got: {:?}",
+            diags.items
+        );
     }
 
     #[test]
     fn division_float_returns_float_type() {
         // Verifies inference: float / int = float
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             fn div() -> f64 {
                 let x = 3.14 / 2
                 x
             }
-        "#);
+        "#,
+        );
         assert!(env.functions.contains_key("div"));
     }
 
@@ -3532,7 +3895,8 @@ mod tests {
 
     #[test]
     fn match_with_wildcard_no_warning() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             enum Color { Red, Green, Blue }
             fn describe(c: Color) -> String {
                 c match {
@@ -3540,28 +3904,40 @@ mod tests {
                     _ -> "other"
                 }
             }
-        "#);
+        "#,
+        );
         let has_w0120 = diags.items.iter().any(|e| e.code == "W0120");
-        assert!(!has_w0120, "wildcard should suppress exhaustiveness warning, got: {:?}", diags.items);
+        assert!(
+            !has_w0120,
+            "wildcard should suppress exhaustiveness warning, got: {:?}",
+            diags.items
+        );
     }
 
     #[test]
     fn match_missing_enum_variants_warns() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             enum Color { Red, Green, Blue }
             fn describe(c: Color) -> String {
                 c match {
                     Red -> "red"
                 }
             }
-        "#);
+        "#,
+        );
         let has_w0120 = diags.items.iter().any(|e| e.code == "W0120");
-        assert!(has_w0120, "missing enum variants should warn W0120, got: {:?}", diags.items);
+        assert!(
+            has_w0120,
+            "missing enum variants should warn W0120, got: {:?}",
+            diags.items
+        );
     }
 
     #[test]
     fn match_all_enum_variants_no_warning() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             enum Color { Red, Green, Blue }
             fn describe(c: Color) -> String {
                 c match {
@@ -3570,92 +3946,141 @@ mod tests {
                     Blue -> "blue"
                 }
             }
-        "#);
+        "#,
+        );
         let has_w0120 = diags.items.iter().any(|e| e.code == "W0120");
-        assert!(!has_w0120, "all variants covered should not warn, got: {:?}", diags.items);
+        assert!(
+            !has_w0120,
+            "all variants covered should not warn, got: {:?}",
+            diags.items
+        );
     }
 
     // ── Privacy type tracking in typeck ─────────────────────────────────
 
     #[test]
     fn print_private_type_errors() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             type Email = private String
             fn bad(email: Email) {
                 print(email)
             }
-        "#);
+        "#,
+        );
         let has_e0201 = diags.items.iter().any(|e| e.code == "E0201");
-        assert!(has_e0201, "print(private) should emit E0201, got: {:?}", diags.items);
+        assert!(
+            has_e0201,
+            "print(private) should emit E0201, got: {:?}",
+            diags.items
+        );
     }
 
     #[test]
     fn print_secret_type_errors() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             type Token = secret String
             fn bad(tok: Token) {
                 print(tok)
             }
-        "#);
+        "#,
+        );
         let has_e0200 = diags.items.iter().any(|e| e.code == "E0200");
-        assert!(has_e0200, "print(secret) should emit E0200, got: {:?}", diags.items);
+        assert!(
+            has_e0200,
+            "print(secret) should emit E0200, got: {:?}",
+            diags.items
+        );
     }
 
     #[test]
     fn print_redacted_private_ok() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             type Email = private String
             fn good(email: Email) {
                 print(email.redact())
             }
-        "#);
-        let has_privacy_error = diags.items.iter().any(|e| e.code == "E0200" || e.code == "E0201");
-        assert!(!has_privacy_error, "print(email.redact()) should not error, got: {:?}", diags.items);
+        "#,
+        );
+        let has_privacy_error = diags
+            .items
+            .iter()
+            .any(|e| e.code == "E0200" || e.code == "E0201");
+        assert!(
+            !has_privacy_error,
+            "print(email.redact()) should not error, got: {:?}",
+            diags.items
+        );
     }
 
     #[test]
     fn interpolate_secret_type_errors() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             type APIKey = secret String
             fn bad(key: APIKey) -> String {
                 "key is: {key}"
             }
-        "#);
+        "#,
+        );
         let has_e0202 = diags.items.iter().any(|e| e.code == "E0202");
-        assert!(has_e0202, "interpolating secret should emit E0202, got: {:?}", diags.items);
+        assert!(
+            has_e0202,
+            "interpolating secret should emit E0202, got: {:?}",
+            diags.items
+        );
     }
 
     #[test]
     fn interpolate_private_type_errors() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             type Email = private String
             fn bad(email: Email) -> String {
                 "contact: {email}"
             }
-        "#);
+        "#,
+        );
         let has_e0203 = diags.items.iter().any(|e| e.code == "E0203");
-        assert!(has_e0203, "interpolating private should emit E0203, got: {:?}", diags.items);
+        assert!(
+            has_e0203,
+            "interpolating private should emit E0203, got: {:?}",
+            diags.items
+        );
     }
 
     #[test]
     fn interpolate_redacted_private_ok() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             type Email = private String
             fn good(email: Email) -> String {
                 "contact: {email.redact()}"
             }
-        "#);
-        let has_privacy_error = diags.items.iter().any(|e| e.code == "E0202" || e.code == "E0203");
-        assert!(!has_privacy_error, "interpolating redacted should not error, got: {:?}", diags.items);
+        "#,
+        );
+        let has_privacy_error = diags
+            .items
+            .iter()
+            .any(|e| e.code == "E0202" || e.code == "E0203");
+        assert!(
+            !has_privacy_error,
+            "interpolating redacted should not error, got: {:?}",
+            diags.items
+        );
     }
 
     // ── Struct and enum registration ────────────────────────────────────
 
     #[test]
     fn struct_fields_registered() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             struct Point { x: f64, y: f64 }
-        "#);
+        "#,
+        );
         let sinfo = env.structs.get("Point").unwrap();
         assert_eq!(sinfo.fields.len(), 2);
         assert_eq!(sinfo.fields[0].0, "x");
@@ -3664,9 +4089,11 @@ mod tests {
 
     #[test]
     fn enum_variants_registered() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             enum Direction { North, South, East, West }
-        "#);
+        "#,
+        );
         let einfo = env.enums.get("Direction").unwrap();
         assert_eq!(einfo.variants.len(), 4);
         assert!(einfo.variants.contains(&"North".to_string()));
@@ -3675,13 +4102,15 @@ mod tests {
 
     #[test]
     fn impl_methods_registered() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             struct Counter { value: i64 }
             impl Counter {
                 fn increment(self) -> i64 { self.value + 1 }
                 fn reset(self) -> Counter { Counter { value: 0 } }
             }
-        "#);
+        "#,
+        );
         let methods = env.methods.get("Counter").unwrap();
         assert_eq!(methods.len(), 2);
         assert!(methods.iter().any(|m| m.name == "increment"));
@@ -3692,132 +4121,192 @@ mod tests {
 
     #[test]
     fn struct_lit_nonexistent_field_errors() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             struct Point { x: f64, y: f64 }
             fn make() -> Point {
                 Point { x: 1.0, y: 2.0, z: 3.0 }
             }
-        "#);
+        "#,
+        );
         let has_e0106 = diags.items.iter().any(|e| e.code == "E0106");
-        assert!(has_e0106, "nonexistent struct field should emit E0106, got: {:?}", diags.items);
+        assert!(
+            has_e0106,
+            "nonexistent struct field should emit E0106, got: {:?}",
+            diags.items
+        );
     }
 
     #[test]
     fn struct_lit_valid_fields_ok() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             struct Point { x: f64, y: f64 }
             fn make() -> Point {
                 Point { x: 1.0, y: 2.0 }
             }
-        "#);
+        "#,
+        );
         let has_e0106 = diags.items.iter().any(|e| e.code == "E0106");
-        assert!(!has_e0106, "valid struct fields should not error, got: {:?}", diags.items);
+        assert!(
+            !has_e0106,
+            "valid struct fields should not error, got: {:?}",
+            diags.items
+        );
     }
 
     // ── Field access checking ───────────────────────────────────────────
 
     #[test]
     fn field_access_nonexistent_warns() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             struct Point { x: f64, y: f64 }
             fn bad(p: Point) -> f64 {
                 p.z
             }
-        "#);
+        "#,
+        );
         let has_w0104 = diags.items.iter().any(|e| e.code == "W0104");
-        assert!(has_w0104, "accessing nonexistent field should warn W0104, got: {:?}", diags.items);
+        assert!(
+            has_w0104,
+            "accessing nonexistent field should warn W0104, got: {:?}",
+            diags.items
+        );
     }
 
     #[test]
     fn field_access_valid_no_warning() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             struct Point { x: f64, y: f64 }
             fn good(p: Point) -> f64 {
                 p.x
             }
-        "#);
+        "#,
+        );
         let has_w0104 = diags.items.iter().any(|e| e.code == "W0104");
-        assert!(!has_w0104, "valid field access should not warn, got: {:?}", diags.items);
+        assert!(
+            !has_w0104,
+            "valid field access should not warn, got: {:?}",
+            diags.items
+        );
     }
 
     // ── If condition type checking ──────────────────────────────────────
 
     #[test]
     fn if_condition_non_bool_warns() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             fn bad() {
                 if 42 {
                     print("yes")
                 }
             }
-        "#);
+        "#,
+        );
         let has_w0103 = diags.items.iter().any(|e| e.code == "W0103");
-        assert!(has_w0103, "non-bool if condition should warn W0103, got: {:?}", diags.items);
+        assert!(
+            has_w0103,
+            "non-bool if condition should warn W0103, got: {:?}",
+            diags.items
+        );
     }
 
     #[test]
     fn if_condition_bool_no_warning() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             fn good() {
                 if true {
                     print("yes")
                 }
             }
-        "#);
+        "#,
+        );
         let has_w0103 = diags.items.iter().any(|e| e.code == "W0103");
-        assert!(!has_w0103, "bool if condition should not warn, got: {:?}", diags.items);
+        assert!(
+            !has_w0103,
+            "bool if condition should not warn, got: {:?}",
+            diags.items
+        );
     }
 
     // ── Logical operator type checking ──────────────────────────────────
 
     #[test]
     fn logical_and_with_non_bool_warns() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             fn bad() {
                 let x = 1 && 2
             }
-        "#);
+        "#,
+        );
         let has_w0110 = diags.items.iter().any(|e| e.code == "W0110");
-        assert!(has_w0110, "int && int should warn W0110, got: {:?}", diags.items);
+        assert!(
+            has_w0110,
+            "int && int should warn W0110, got: {:?}",
+            diags.items
+        );
     }
 
     #[test]
     fn logical_and_with_bools_ok() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             fn good() {
                 let x = true && false
             }
-        "#);
+        "#,
+        );
         let has_w0110 = diags.items.iter().any(|e| e.code == "W0110");
-        assert!(!has_w0110, "bool && bool should not warn, got: {:?}", diags.items);
+        assert!(
+            !has_w0110,
+            "bool && bool should not warn, got: {:?}",
+            diags.items
+        );
     }
 
     // ── Privacy tracking through variable assignment ────────────────────
 
     #[test]
     fn privacy_propagates_through_let() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             type Email = private String
             fn bad(email: Email) {
                 let e = email
                 print(e)
             }
-        "#);
+        "#,
+        );
         let has_privacy = diags.items.iter().any(|e| e.code == "E0201");
-        assert!(has_privacy, "privacy should propagate through let binding, got: {:?}", diags.items);
+        assert!(
+            has_privacy,
+            "privacy should propagate through let binding, got: {:?}",
+            diags.items
+        );
     }
 
     #[test]
     fn secret_propagates_through_let() {
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             type Password = secret String
             fn bad(pw: Password) {
                 let p = pw
                 print(p)
             }
-        "#);
+        "#,
+        );
         let has_secret = diags.items.iter().any(|e| e.code == "E0200");
-        assert!(has_secret, "secret should propagate through let binding, got: {:?}", diags.items);
+        assert!(
+            has_secret,
+            "secret should propagate through let binding, got: {:?}",
+            diags.items
+        );
     }
 
     // ── Infer binary op result types ────────────────────────────────────
@@ -3825,26 +4314,34 @@ mod tests {
     #[test]
     fn comparison_infers_bool() {
         // x > 5 should infer to Bool
-        let (_, diags) = check(r#"
+        let (_, diags) = check(
+            r#"
             fn check(x: i32) -> bool {
                 x > 5
             }
-        "#);
+        "#,
+        );
         // Should not warn about missing return (expression returns bool)
         let has_w0101 = diags.items.iter().any(|e| e.code == "W0101");
-        assert!(!has_w0101, "comparison should infer bool, got: {:?}", diags.items);
+        assert!(
+            !has_w0101,
+            "comparison should infer bool, got: {:?}",
+            diags.items
+        );
     }
 
     // ── Field access type inference ─────────────────────────────────────
 
     #[test]
     fn infers_struct_field_type() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             struct Config { port: u16 }
             fn get_port(cfg: Config) -> u16 {
                 cfg.port
             }
-        "#);
+        "#,
+        );
         // Function should register without crashing
         assert!(env.functions.contains_key("get_port"));
     }
@@ -3853,7 +4350,8 @@ mod tests {
 
     #[test]
     fn infers_impl_method_return_type() {
-        let (env, _) = check(r#"
+        let (env, _) = check(
+            r#"
             struct Counter { value: i64 }
             impl Counter {
                 fn get(self) -> i64 { self.value }
@@ -3862,7 +4360,8 @@ mod tests {
                 let val = c.get()
                 val
             }
-        "#);
+        "#,
+        );
         let methods = env.methods.get("Counter").unwrap();
         let get_sig = methods.iter().find(|m| m.name == "get").unwrap();
         assert_eq!(get_sig.return_type, Type::Int(IntSize::I64));

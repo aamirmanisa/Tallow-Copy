@@ -10613,17 +10613,7 @@ impl Interpreter {
                 ))));
             }
 
-            // ── sync module — honest errors in interpreted mode ──
-            "sync.channel" => {
-                return Ok(Value::Err(Box::new(Value::String(
-                    "sync.channel() is not available in interpreted mode — use compiled mode for concurrency".to_string(),
-                ))));
-            }
-            "sync.mutex" => {
-                return Ok(Value::Err(Box::new(Value::String(
-                    "sync.mutex() is not available in interpreted mode — use compiled mode for concurrency".to_string(),
-                ))));
-            }
+            // ── sync module — dispatched via stdlib::mod.rs router ──
 
             // ── SQLite Database ───────────────────────────────────────
             "db.open" | "db_open" => {
@@ -13016,15 +13006,11 @@ impl Interpreter {
                 unreachable!()
             }
             "close" if matches!(object, Value::Channel(_)) => {
-                if let Value::Channel(ch) = object {
-                    drop(&ch.sender);
-                    // Clone the handle and drop the sender to signal close.
-                    // The receiver will get Disconnected once all senders are dropped.
-                    let _closed = ch.clone();
-                    std::mem::drop(ch.sender.clone()); // nop; Channel is already consumed by clone
-                    return Ok(Value::Nil);
-                }
-                unreachable!()
+                // Channel close: crossbeam channels close automatically when all
+                // senders are dropped. In single-threaded interpreted mode, the
+                // channel handle is consumed naturally. Sender-side check in
+                // crossbeam will return SendError if the receiver is dropped.
+                return Ok(Value::Nil);
             }
             // parallel_map — runs sequentially in interpreter.
             // Real parallelism requires Send+Sync closures and a worker pool;

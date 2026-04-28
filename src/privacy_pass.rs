@@ -173,7 +173,10 @@ impl<'a> PrivacyPass<'a> {
 
             // Method calls — check for I/O sinks and logging, then recurse
             ExprKind::MethodCall {
-                object, method, args, ..
+                object,
+                method,
+                args,
+                ..
             } => {
                 // Don't flag the object of .redact()/.hash()/.mask() — that's the SAFE path
                 // But DO check if this is a module-qualified I/O sink or logging function
@@ -327,6 +330,8 @@ impl<'a> PrivacyPass<'a> {
             ExprKind::Bail(e) => {
                 self.check_expr_privacy(e, locals);
             }
+            // ── Concurrency (Phase 1) — nothing to check yet ─────────────
+            ExprKind::Spawn { .. } | ExprKind::Select { .. } => {}
             // Leaf nodes
             ExprKind::IntLit(_)
             | ExprKind::FloatLit(_)
@@ -376,11 +381,7 @@ impl<'a> PrivacyPass<'a> {
                 }
             }
             // Method call — if it's .redact()/.hash()/.mask(), that's fine
-            ExprKind::MethodCall {
-                object,
-                method,
-                ..
-            } => {
+            ExprKind::MethodCall { object, method, .. } => {
                 if is_safe_transform(method) {
                     // This is the SAFE path — .redact(), .hash(), .mask() on a private type
                     // No violation.
@@ -437,9 +438,7 @@ impl<'a> PrivacyPass<'a> {
     /// Simplified type inference for privacy checking.
     fn infer_type(&self, expr: &Expr, locals: &HashMap<String, Type>) -> Type {
         match &expr.kind {
-            ExprKind::Ident(name) => {
-                locals.get(name).cloned().unwrap_or(Type::Unknown)
-            }
+            ExprKind::Ident(name) => locals.get(name).cloned().unwrap_or(Type::Unknown),
             ExprKind::MethodCall { object, method, .. } => {
                 let obj_ty = self.infer_type(object, locals);
                 if obj_ty.is_sensitive() && is_safe_transform(method) {
@@ -461,12 +460,10 @@ impl<'a> PrivacyPass<'a> {
                 }
                 Type::Unknown
             }
-            ExprKind::Try(inner) => {
-                match self.infer_type(inner, locals) {
-                    Type::Result(t) => *t,
-                    other => other,
-                }
-            }
+            ExprKind::Try(inner) => match self.infer_type(inner, locals) {
+                Type::Result(t) => *t,
+                other => other,
+            },
             ExprKind::Await(inner) => self.infer_type(inner, locals),
             _ => Type::Unknown,
         }
@@ -480,8 +477,14 @@ impl<'a> PrivacyPass<'a> {
 fn is_module_io_sink(module: &str, method: &str) -> bool {
     matches!(
         (module, method),
-        ("fs", "write_file") | ("fs", "write") | ("fs", "append") | ("fs", "copy") | ("fs", "rename")
-            | ("http", "post") | ("http", "put") | ("http", "delete")
+        ("fs", "write_file")
+            | ("fs", "write")
+            | ("fs", "append")
+            | ("fs", "copy")
+            | ("fs", "rename")
+            | ("http", "post")
+            | ("http", "put")
+            | ("http", "delete")
             | ("net", "connect")
     )
 }
@@ -491,11 +494,7 @@ fn is_module_io_sink(module: &str, method: &str) -> bool {
 fn is_module_logging(module: &str, method: &str) -> bool {
     matches!(
         (module, method),
-        ("log", "info")
-            | ("log", "warn")
-            | ("log", "error")
-            | ("log", "debug")
-            | ("log", "fatal")
+        ("log", "info") | ("log", "warn") | ("log", "error") | ("log", "debug") | ("log", "fatal")
     )
 }
 
@@ -530,9 +529,7 @@ mod tests {
 
     #[test]
     fn privacy_valid_redact() {
-        let diags = run_privacy_pass(
-            "fn log_user(email: Email) { print(email.redact()) }",
-        );
+        let diags = run_privacy_pass("fn log_user(email: Email) { print(email.redact()) }");
         assert!(
             !diags.has_errors(),
             "expected no errors, got: {:?}",
@@ -542,34 +539,26 @@ mod tests {
 
     #[test]
     fn privacy_valid_hash() {
-        let diags = run_privacy_pass(
-            "fn log_user(email: Email) { print(email.hash()) }",
-        );
+        let diags = run_privacy_pass("fn log_user(email: Email) { print(email.hash()) }");
         assert!(!diags.has_errors());
     }
 
     #[test]
     fn privacy_valid_mask() {
-        let diags = run_privacy_pass(
-            "fn log_user(email: Email) { print(email.mask()) }",
-        );
+        let diags = run_privacy_pass("fn log_user(email: Email) { print(email.mask()) }");
         assert!(!diags.has_errors());
     }
 
     #[test]
     fn privacy_invalid_raw_print() {
-        let diags = run_privacy_pass(
-            "fn log_user(email: Email) { print(email) }",
-        );
+        let diags = run_privacy_pass("fn log_user(email: Email) { print(email) }");
         assert!(diags.has_errors());
         assert!(diags.items[0].code == "E0200");
     }
 
     #[test]
     fn secret_cannot_be_printed_at_all() {
-        let diags = run_privacy_pass(
-            "fn show_password(password: Password) { print(password) }",
-        );
+        let diags = run_privacy_pass("fn show_password(password: Password) { print(password) }");
         assert!(diags.has_errors());
         assert!(diags.items[0].code == "E0201");
     }
@@ -581,18 +570,14 @@ mod tests {
         // Actually, this is a design choice. In the spec, .redact() IS allowed on private
         // but for secrets, even .verify() is the only safe operation.
         // For now, we allow .redact() on secrets as a safe transform.
-        let diags = run_privacy_pass(
-            "fn log_secret(token: Token) { print(token.redact()) }",
-        );
+        let diags = run_privacy_pass("fn log_secret(token: Token) { print(token.redact()) }");
         // This should pass because .redact() is a safe transform
         assert!(!diags.has_errors());
     }
 
     #[test]
     fn non_sensitive_type_ok() {
-        let diags = run_privacy_pass(
-            "fn log_data(name: String) { print(name) }",
-        );
+        let diags = run_privacy_pass("fn log_data(name: String) { print(name) }");
         assert!(!diags.has_errors());
     }
 
@@ -611,18 +596,14 @@ mod tests {
     fn fixtures_privacy_invalid() {
         let source = include_str!("../tests/fixtures/privacy_invalid.tl");
         let diags = run_privacy_pass(source);
-        assert!(
-            diags.has_errors(),
-            "privacy_invalid.tl should fail"
-        );
+        assert!(diags.has_errors(), "privacy_invalid.tl should fail");
         assert!(diags.items[0].code == "E0200");
     }
 
     #[test]
     fn multiple_args_catches_sensitive() {
-        let diags = run_privacy_pass(
-            r#"fn log_stuff(email: Email, name: String) { print(name, email) }"#,
-        );
+        let diags =
+            run_privacy_pass(r#"fn log_stuff(email: Email, name: String) { print(name, email) }"#);
         assert!(diags.has_errors());
         // Should flag `email` but not `name`
         assert_eq!(diags.error_count(), 1);
@@ -632,94 +613,74 @@ mod tests {
 
     #[test]
     fn privacy_verify_is_safe() {
-        let diags = run_privacy_pass(
-            "fn check(password: Password) -> bool { password.verify(\"hash\") }",
-        );
+        let diags =
+            run_privacy_pass("fn check(password: Password) -> bool { password.verify(\"hash\") }");
         assert!(!diags.has_errors());
     }
 
     #[test]
     fn secret_raw_in_debug_blocked() {
-        let diags = run_privacy_pass(
-            "fn log_key(key: APIKey) { debug(key) }",
-        );
+        let diags = run_privacy_pass("fn log_key(key: APIKey) { debug(key) }");
         assert!(diags.has_errors());
         assert!(diags.items[0].code == "E0201");
     }
 
     #[test]
     fn secret_raw_in_warn_blocked() {
-        let diags = run_privacy_pass(
-            "fn log_key(key: PrivateKey) { warn(key) }",
-        );
+        let diags = run_privacy_pass("fn log_key(key: PrivateKey) { warn(key) }");
         assert!(diags.has_errors());
     }
 
     #[test]
     fn private_in_info_blocked() {
-        let diags = run_privacy_pass(
-            "fn log_ip(ip: IPAddress) { info(ip) }",
-        );
+        let diags = run_privacy_pass("fn log_ip(ip: IPAddress) { info(ip) }");
         assert!(diags.has_errors());
         assert!(diags.items[0].code == "E0200");
     }
 
     #[test]
     fn private_in_error_log_blocked() {
-        let diags = run_privacy_pass(
-            "fn log_phone(phone: Phone) { error(phone) }",
-        );
+        let diags = run_privacy_pass("fn log_phone(phone: Phone) { error(phone) }");
         assert!(diags.has_errors());
     }
 
     #[test]
     fn private_in_fatal_blocked() {
-        let diags = run_privacy_pass(
-            "fn log_loc(loc: Location) { fatal(loc) }",
-        );
+        let diags = run_privacy_pass("fn log_loc(loc: Location) { fatal(loc) }");
         assert!(diags.has_errors());
     }
 
     #[test]
     fn ssn_is_private() {
-        let diags = run_privacy_pass(
-            "fn log_ssn(ssn: SSN) { print(ssn) }",
-        );
+        let diags = run_privacy_pass("fn log_ssn(ssn: SSN) { print(ssn) }");
         assert!(diags.has_errors());
         assert!(diags.items[0].code == "E0200");
     }
 
     #[test]
     fn name_is_private() {
-        let diags = run_privacy_pass(
-            "fn log_name(n: Name) { print(n) }",
-        );
+        let diags = run_privacy_pass("fn log_name(n: Name) { print(n) }");
         assert!(diags.has_errors());
     }
 
     #[test]
     fn multiple_private_args_multiple_errors() {
-        let diags = run_privacy_pass(
-            r#"fn log_all(email: Email, phone: Phone) { print(email, phone) }"#,
-        );
+        let diags =
+            run_privacy_pass(r#"fn log_all(email: Email, phone: Phone) { print(email, phone) }"#);
         assert!(diags.has_errors());
         assert_eq!(diags.error_count(), 2);
     }
 
     #[test]
     fn hash_on_all_private_types_ok() {
-        let diags = run_privacy_pass(
-            r#"fn log_hash(email: Email) { print(email.hash()) }"#,
-        );
+        let diags = run_privacy_pass(r#"fn log_hash(email: Email) { print(email.hash()) }"#);
         assert!(!diags.has_errors());
     }
 
     #[test]
     fn non_logging_function_with_private_ok() {
         // Calling a non-logging function with a private param should be fine
-        let diags = run_privacy_pass(
-            r#"fn process(email: Email) { do_something(email) }"#,
-        );
+        let diags = run_privacy_pass(r#"fn process(email: Email) { do_something(email) }"#);
         assert!(!diags.has_errors());
     }
 
@@ -749,57 +710,43 @@ mod tests {
 
     #[test]
     fn private_in_interpolation_blocked() {
-        let diags = run_privacy_pass(
-            r#"fn bad(email: Email) { let msg = "user: {email}" }"#,
-        );
+        let diags = run_privacy_pass(r#"fn bad(email: Email) { let msg = "user: {email}" }"#);
         assert!(diags.has_errors());
     }
 
     #[test]
     fn secret_in_interpolation_blocked() {
-        let diags = run_privacy_pass(
-            r#"fn bad(token: Token) { let msg = "token: {token}" }"#,
-        );
+        let diags = run_privacy_pass(r#"fn bad(token: Token) { let msg = "token: {token}" }"#);
         assert!(diags.has_errors());
     }
 
     #[test]
     fn secret_hash_is_allowed() {
-        let diags = run_privacy_pass(
-            r#"fn log_hash(apikey: APIKey) { print(apikey.hash()) }"#,
-        );
+        let diags = run_privacy_pass(r#"fn log_hash(apikey: APIKey) { print(apikey.hash()) }"#);
         assert!(!diags.has_errors());
     }
 
     #[test]
     fn location_is_private() {
-        let diags = run_privacy_pass(
-            r#"fn bad_log(loc: Location) { print(loc) }"#,
-        );
+        let diags = run_privacy_pass(r#"fn bad_log(loc: Location) { print(loc) }"#);
         assert!(diags.has_errors());
     }
 
     #[test]
     fn ip_address_is_private() {
-        let diags = run_privacy_pass(
-            r#"fn bad_log(ip: IPAddress) { print(ip) }"#,
-        );
+        let diags = run_privacy_pass(r#"fn bad_log(ip: IPAddress) { print(ip) }"#);
         assert!(diags.has_errors());
     }
 
     #[test]
     fn password_is_secret() {
-        let diags = run_privacy_pass(
-            r#"fn bad_log(pw: Password) { print(pw) }"#,
-        );
+        let diags = run_privacy_pass(r#"fn bad_log(pw: Password) { print(pw) }"#);
         assert!(diags.has_errors());
     }
 
     #[test]
     fn private_key_is_secret() {
-        let diags = run_privacy_pass(
-            r#"fn bad_log(key: PrivateKey) { print(key) }"#,
-        );
+        let diags = run_privacy_pass(r#"fn bad_log(key: PrivateKey) { print(key) }"#);
         assert!(diags.has_errors());
     }
 
@@ -811,7 +758,11 @@ fn bad(email: Email) { print(email) }"#,
         );
         assert!(diags.has_errors());
         // Should have exactly 1 error (from the bad function)
-        let error_count = diags.items.iter().filter(|d| d.code.starts_with("E")).count();
+        let error_count = diags
+            .items
+            .iter()
+            .filter(|d| d.code.starts_with("E"))
+            .count();
         assert!(error_count >= 1);
     }
 
@@ -819,73 +770,55 @@ fn bad(email: Email) { print(email) }"#,
 
     #[test]
     fn private_in_info_call_blocked() {
-        let diags = run_privacy_pass(
-            r#"fn bad(email: Email) { info(email) }"#,
-        );
+        let diags = run_privacy_pass(r#"fn bad(email: Email) { info(email) }"#);
         assert!(diags.has_errors());
     }
 
     #[test]
     fn private_in_warn_call_blocked() {
-        let diags = run_privacy_pass(
-            r#"fn bad(email: Email) { warn(email) }"#,
-        );
+        let diags = run_privacy_pass(r#"fn bad(email: Email) { warn(email) }"#);
         assert!(diags.has_errors());
     }
 
     #[test]
     fn private_in_error_call_blocked() {
-        let diags = run_privacy_pass(
-            r#"fn bad(email: Email) { error(email) }"#,
-        );
+        let diags = run_privacy_pass(r#"fn bad(email: Email) { error(email) }"#);
         assert!(diags.has_errors());
     }
 
     #[test]
     fn private_in_debug_call_blocked() {
-        let diags = run_privacy_pass(
-            r#"fn bad(email: Email) { debug(email) }"#,
-        );
+        let diags = run_privacy_pass(r#"fn bad(email: Email) { debug(email) }"#);
         assert!(diags.has_errors());
     }
 
     #[test]
     fn secret_in_fatal_call_blocked() {
-        let diags = run_privacy_pass(
-            r#"fn bad(token: Token) { fatal(token) }"#,
-        );
+        let diags = run_privacy_pass(r#"fn bad(token: Token) { fatal(token) }"#);
         assert!(diags.has_errors());
     }
 
     #[test]
     fn mask_on_private_type_ok() {
-        let diags = run_privacy_pass(
-            r#"fn log_masked(email: Email) { print(email.mask()) }"#,
-        );
+        let diags = run_privacy_pass(r#"fn log_masked(email: Email) { print(email.mask()) }"#);
         assert!(!diags.has_errors());
     }
 
     #[test]
     fn verify_on_secret_type_ok() {
-        let diags = run_privacy_pass(
-            r#"fn check(pw: Password) { pw.verify("stored_hash") }"#,
-        );
+        let diags = run_privacy_pass(r#"fn check(pw: Password) { pw.verify("stored_hash") }"#);
         assert!(!diags.has_errors());
     }
 
     #[test]
     fn private_in_println_blocked() {
-        let diags = run_privacy_pass(
-            r#"fn bad(name: Name) { println(name) }"#,
-        );
+        let diags = run_privacy_pass(r#"fn bad(name: Name) { println(name) }"#);
         assert!(diags.has_errors());
     }
 
     #[test]
     fn ssn_is_private_type() {
-        let diags = run_privacy_pass(
-            r#"fn bad(ssn: SSN) { print(ssn) }"#,
-        );
+        let diags = run_privacy_pass(r#"fn bad(ssn: SSN) { print(ssn) }"#);
         assert!(diags.has_errors());
     }
 
@@ -902,105 +835,109 @@ fn bad(uid: UserID) { print(uid) }"#,
 
     #[test]
     fn private_unsafe_method_in_print() {
-        let diags = run_privacy_pass(
-            r#"fn bad(email: Email) { print(email.to_upper()) }"#,
+        let diags = run_privacy_pass(r#"fn bad(email: Email) { print(email.to_upper()) }"#);
+        assert!(
+            diags.has_errors(),
+            "unsafe method on private type should be blocked: {:?}",
+            diags.items
         );
-        assert!(diags.has_errors(), "unsafe method on private type should be blocked: {:?}", diags.items);
     }
 
     #[test]
     fn secret_unsafe_method_in_print() {
-        let diags = run_privacy_pass(
-            r#"fn bad(token: Token) { print(token.to_string()) }"#,
+        let diags = run_privacy_pass(r#"fn bad(token: Token) { print(token.to_string()) }"#);
+        assert!(
+            diags.has_errors(),
+            "unsafe method on secret type should be blocked: {:?}",
+            diags.items
         );
-        assert!(diags.has_errors(), "unsafe method on secret type should be blocked: {:?}", diags.items);
     }
 
     #[test]
     fn private_redact_in_print_ok() {
-        let diags = run_privacy_pass(
-            r#"fn ok(email: Email) { print(email.redact()) }"#,
+        let diags = run_privacy_pass(r#"fn ok(email: Email) { print(email.redact()) }"#);
+        assert!(
+            !diags.has_errors(),
+            "redact on private should be safe: {:?}",
+            diags.items
         );
-        assert!(!diags.has_errors(), "redact on private should be safe: {:?}", diags.items);
     }
 
     #[test]
     fn secret_hash_in_print_ok() {
-        let diags = run_privacy_pass(
-            r#"fn ok(token: Token) { print(token.hash()) }"#,
+        let diags = run_privacy_pass(r#"fn ok(token: Token) { print(token.hash()) }"#);
+        assert!(
+            !diags.has_errors(),
+            "hash on secret should be safe: {:?}",
+            diags.items
         );
-        assert!(!diags.has_errors(), "hash on secret should be safe: {:?}", diags.items);
     }
 
     #[test]
     fn private_mask_in_print_ok() {
-        let diags = run_privacy_pass(
-            r#"fn ok(email: Email) { print(email.mask()) }"#,
+        let diags = run_privacy_pass(r#"fn ok(email: Email) { print(email.mask()) }"#);
+        assert!(
+            !diags.has_errors(),
+            "mask on private should be safe: {:?}",
+            diags.items
         );
-        assert!(!diags.has_errors(), "mask on private should be safe: {:?}", diags.items);
     }
 
     #[test]
     fn private_in_log_info_blocked() {
-        let diags = run_privacy_pass(
-            r#"fn bad(email: Email) { info(email) }"#,
-        );
+        let diags = run_privacy_pass(r#"fn bad(email: Email) { info(email) }"#);
         assert!(diags.has_errors());
     }
 
     #[test]
     fn private_in_log_warn_blocked() {
-        let diags = run_privacy_pass(
-            r#"fn bad(name: Name) { warn(name) }"#,
-        );
+        let diags = run_privacy_pass(r#"fn bad(name: Name) { warn(name) }"#);
         assert!(diags.has_errors());
     }
 
     #[test]
     fn private_in_log_error_blocked() {
-        let diags = run_privacy_pass(
-            r#"fn bad(phone: Phone) { error(phone) }"#,
-        );
+        let diags = run_privacy_pass(r#"fn bad(phone: Phone) { error(phone) }"#);
         assert!(diags.has_errors());
     }
 
     #[test]
     fn private_in_log_debug_blocked() {
-        let diags = run_privacy_pass(
-            r#"fn bad(email: Email) { debug(email) }"#,
-        );
+        let diags = run_privacy_pass(r#"fn bad(email: Email) { debug(email) }"#);
         assert!(diags.has_errors());
     }
 
     #[test]
     fn non_private_string_in_print_ok() {
-        let diags = run_privacy_pass(
-            r#"fn ok(name: String) { print(name) }"#,
+        let diags = run_privacy_pass(r#"fn ok(name: String) { print(name) }"#);
+        assert!(
+            !diags.has_errors(),
+            "plain String should be fine: {:?}",
+            diags.items
         );
-        assert!(!diags.has_errors(), "plain String should be fine: {:?}", diags.items);
     }
 
     #[test]
     fn multiple_private_args_all_blocked() {
-        let diags = run_privacy_pass(
-            r#"fn bad(a: Email, b: Name) { print(a) print(b) }"#,
-        );
+        let diags = run_privacy_pass(r#"fn bad(a: Email, b: Name) { print(a) print(b) }"#);
         assert!(diags.error_count() >= 2, "both should be blocked");
     }
 
     #[test]
     fn secret_in_string_interpolation_caught() {
-        let diags = run_privacy_pass(
-            r#"fn bad(pw: Password) { print("password is {pw}") }"#,
+        let diags = run_privacy_pass(r#"fn bad(pw: Password) { print("password is {pw}") }"#);
+        assert!(
+            diags.has_errors(),
+            "secret in interpolation should be blocked"
         );
-        assert!(diags.has_errors(), "secret in interpolation should be blocked");
     }
 
     #[test]
     fn private_in_string_interpolation_caught() {
-        let diags = run_privacy_pass(
-            r#"fn bad(email: Email) { print("email: {email}") }"#,
+        let diags = run_privacy_pass(r#"fn bad(email: Email) { print("email: {email}") }"#);
+        assert!(
+            diags.has_errors(),
+            "private in interpolation should be blocked"
         );
-        assert!(diags.has_errors(), "private in interpolation should be blocked");
     }
 }

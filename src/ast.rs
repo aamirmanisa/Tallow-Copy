@@ -354,7 +354,7 @@ pub enum ExprKind {
     MapLit(Vec<(Expr, Expr)>),
 
     // Postfix
-    Try(Box<Expr>), // expr?
+    Try(Box<Expr>),   // expr?
     Await(Box<Expr>), // expr.await
 
     // Assignment
@@ -387,6 +387,21 @@ pub enum ExprKind {
 
     // Bail: bail "error message"
     Bail(Box<Expr>),
+
+    // ── Concurrency (Phase 1) ──
+
+    /// Spawn a goroutine: `spawn func(args)`
+    /// `func` is the callable expression, `args` are the evaluated arguments.
+    Spawn {
+        func: Box<Expr>,
+        args: Vec<Expr>,
+    },
+
+    /// Select across channel operations: `select { recv(ch) -> x { ... } send(ch, v) -> s { ... } default { ... } }`
+    Select {
+        cases: Vec<SelectCase>,
+        default: Option<Box<Expr>>,
+    },
 }
 
 /// A segment of an interpolated string.
@@ -396,6 +411,33 @@ pub enum StringPart {
     Lit(String),
     /// An embedded expression: `{expr}`
     Expr(Box<Expr>),
+}
+
+/// A case arm in a `select` expression.
+///
+/// Each case specifies a channel operation (recv or send) and a body
+/// to execute when that operation is ready. An optional variable name
+/// binds the received or sent value.
+#[derive(Debug, Clone)]
+pub struct SelectCase {
+    /// The channel operation for this case.
+    pub op: SelectOp,
+    /// Optional variable name to bind the received/sent value.
+    pub variable: Option<String>,
+    /// The body expression to execute when this case is selected.
+    pub body: Box<Expr>,
+}
+
+/// Channel operation within a `select` case.
+#[derive(Debug, Clone)]
+pub enum SelectOp {
+    /// Receive from a channel: `recv(ch)`
+    Recv(Box<Expr>),
+    /// Send to a channel: `send(ch, value)`
+    Send {
+        ch: Box<Expr>,
+        val: Box<Expr>,
+    },
 }
 
 /// A closure parameter: `x` or `x: i32`
@@ -505,10 +547,7 @@ pub enum TypeExprKind {
     /// Simple named type: `i32`, `String`, `Email`
     Named(String),
     /// Generic: `Result<T>`, `Map<K, V>`
-    Generic {
-        name: String,
-        args: Vec<TypeExpr>,
-    },
+    Generic { name: String, args: Vec<TypeExpr> },
     /// Slice: `[]T`
     Slice(Box<TypeExpr>),
     /// Optional: `T?`
