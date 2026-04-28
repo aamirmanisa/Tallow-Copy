@@ -2775,10 +2775,85 @@ impl Interpreter {
                 // 8. Parent continues immediately (fire-and-forget goroutine semantics)
                 Ok(Value::Nil)
             }
-            ExprKind::Select { .. } => {
-                Err(RuntimeError::Error(
-                    "select: not yet implemented (pending Plan 03)".into(),
-                ))
+            ExprKind::Select { cases, default } => {
+                use crossbeam::channel::Select;
+
+                if cases.is_empty() {
+                    if let Some(default_expr) = default {
+                        return self.eval_expr(default_expr, env);
+                    }
+                    return Ok(Value::Nil);
+                }
+
+                // Collect all channel receivers and case metadata
+                let mut receivers: Vec<crossbeam::channel::Receiver<Value>> = Vec::new();
+                let mut case_data: Vec<(&SelectOp, &Option<String>, &Expr)> = Vec::new();
+
+                for case in cases {
+                    let ch_val = match &case.op {
+                        SelectOp::Recv(ch_expr) => self.eval_expr(ch_expr, env)?,
+                        SelectOp::Send {
+                            ch: ch_expr,
+                            val: _,
+                        } => self.eval_expr(ch_expr, env)?,
+                    };
+                    match ch_val {
+                        Value::Channel(handle) => {
+                            receivers.push(handle.receiver.clone());
+                            case_data.push((&case.op, &case.variable, &case.body));
+                        }
+                        _ => {
+                            return Err(RuntimeError::Error(
+                                "select: all cases must be channel operations".into(),
+                            ));
+                        }
+                    }
+                }
+
+                // Build the crossbeam::Select
+                let mut sel = Select::new();
+                for r in &receivers {
+                    sel.recv(r);
+                }
+
+                // Perform selection
+                let selected_op = if default.is_some() {
+                    match sel.try_select() {
+                        Ok(op) => Some(op),
+                        Err(_) => None,
+                    }
+                } else {
+                    Some(sel.select())
+                };
+
+                match selected_op {
+                    Some(oper) => {
+                        let idx = oper.index();
+                        if idx < case_data.len() {
+                            let (_op, var, body) = &case_data[idx];
+
+                            // Receive the value from the winning receiver
+                            let val = oper.recv(&receivers[idx]).unwrap_or(Value::Nil);
+
+                        // Bind to variable if named
+                        if let Some(var_name) = var {
+                            env.define(var_name.clone(), val);
+                        }
+
+                            // Execute the case body
+                            return self.eval_expr(body, env);
+                        }
+                        Ok(Value::Nil)
+                    }
+                    None => {
+                        // No operation ready — execute default
+                        if let Some(default_expr) = default {
+                            self.eval_expr(default_expr, env)
+                        } else {
+                            Ok(Value::Nil)
+                        }
+                    }
+                }
             }
         }
     }
