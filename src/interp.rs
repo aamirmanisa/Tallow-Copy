@@ -282,6 +282,49 @@ impl ChannelHandle {
     }
 }
 
+// ── Concurrency helpers ──────────────────────────────────────────────────
+
+/// Check whether a Value variant is safe to send across thread boundaries.
+/// Returns Ok(()) if Send-safe, Err(message) if not.
+fn validate_send(value: &Value) -> Result<(), String> {
+    match value {
+        Value::Nil
+        | Value::Bool(_)
+        | Value::Int(_)
+        | Value::Float(_)
+        | Value::String(_)
+        | Value::Bytes(_)
+        | Value::Array(_)
+        | Value::Map(_)
+        | Value::Function { .. }
+        | Value::Channel(_)
+        | Value::Break
+        | Value::Continue
+        | Value::Return(_)
+        | Value::Boxed(_)
+        | Value::Struct { .. }
+        | Value::Enum { .. }
+        | Value::KeyPair { .. }
+        | Value::Err(_)
+        | Value::Ok(_) => Ok(()),
+
+        Value::DbConnection(_) => {
+            Err("spawn: cannot pass DbConnection across goroutine boundary — DbConnection is not thread-safe".into())
+        }
+        Value::Brain(_) => {
+            Err("spawn: cannot pass Brain across goroutine boundary — Brain is not thread-safe".into())
+        }
+        Value::BrowserObject(_) => {
+            Err("spawn: cannot pass BrowserObject across goroutine boundary".into())
+        }
+        Value::Range { .. } => Ok(()),
+        Value::Consent { .. } => Ok(()),
+        Value::Erasable { .. } => Ok(()),
+        Value::Provenance(inner, _) => validate_send(inner),
+        Value::Private(inner) | Value::Secret(inner) => validate_send(inner),
+    }
+}
+
 impl Value {
     /// Unwrap provenance wrapper to get the inner value.
     /// Returns self if not a Provenance value.
@@ -668,6 +711,17 @@ pub struct Interpreter {
     pub contracts_enabled: bool,
     /// Current function call depth — prevents stack overflow on unbounded recursion.
     call_depth: usize,
+    /// Handles for spawned goroutines. Waited on at program exit.
+    thread_handles: Vec<std::thread::JoinHandle<()>>,
+}
+
+/// Minimal interpreter state for spawned goroutines.
+/// Only contains Send-safe data — functions and methods (AST types) and program args.
+/// Value-typed data (constants, args) is serialized to bytes for thread crossing.
+struct InterpreterCore {
+    functions: HashMap<String, FnDecl>,
+    methods: HashMap<String, FnDecl>,
+    program_args: Vec<String>,
 }
 
 impl Interpreter {
@@ -697,6 +751,7 @@ impl Interpreter {
             trait_impls: HashMap::new(),
             contracts_enabled: true,
             call_depth: 0,
+            thread_handles: Vec::new(),
         }
     }
 
@@ -708,6 +763,15 @@ impl Interpreter {
     /// big match blocks. With RUST_MIN_STACK=8MB, ~30 frames is safe.
     /// In release builds with smaller frames, this could be increased.
     const MAX_CALL_DEPTH: usize = 100;
+
+    /// Extract a lightweight, Send-safe core for spawned threads.
+    fn extract_core(&self) -> InterpreterCore {
+        InterpreterCore {
+            functions: self.functions.clone(),
+            methods: self.methods.clone(),
+            program_args: self.program_args.clone(),
+        }
+    }
 
     /// Enable function-level coverage tracking.
     pub fn enable_coverage(&mut self) {
@@ -905,7 +969,16 @@ impl Interpreter {
             for (name, val) in &self.constants {
                 env.define(name.clone(), val.clone());
             }
-            self.exec_block(&main_fn.body, &mut env)
+            let result = self.exec_block(&main_fn.body, &mut env);
+
+            // Phase 1: Wait for all spawned goroutines to complete.
+            // Takes ownership of handles so spawned threads are joined exactly once.
+            let handles = std::mem::take(&mut self.thread_handles);
+            for handle in handles {
+                let _ = handle.join(); // ignore join errors
+            }
+
+            result
         } else {
             Err(RuntimeError::UndefinedFn("main".to_string()))
         }
@@ -2584,11 +2657,123 @@ impl Interpreter {
                 Ok(Value::Return(Box::new(Value::Err(Box::new(val)))))
             }
 
-            // ── Concurrency placeholders (Plan 03 replaces these) ──
-            ExprKind::Spawn { .. } => {
-                Err(RuntimeError::Error(
-                    "spawn: not yet implemented (pending Plan 03)".into(),
-                ))
+            // ── Concurrency (Plan 03) ──
+            ExprKind::Spawn { func, args } => {
+                // ── Spawn goroutine evaluation ──
+                // 1. Evaluate all arguments in the CURRENT environment
+                let evaluated_args: Vec<Value> = args
+                    .iter()
+                    .map(|a| self.eval_expr(a, env))
+                    .collect::<Result<Vec<_>, RuntimeError>>()?;
+
+                // 2. Validate all arguments are Send-safe
+                for (i, arg) in evaluated_args.iter().enumerate() {
+                    if let Err(msg) = validate_send(arg) {
+                        return Err(RuntimeError::Error(format!(
+                            "spawn: argument {}: {}",
+                            i + 1,
+                            msg
+                        )));
+                    }
+                }
+
+                // 3. Resolve the function name
+                let fn_name = match &func.kind {
+                    ExprKind::Ident(name) => name.clone(),
+                    _ => {
+                        return Err(RuntimeError::Error(
+                            "spawn: first argument must be a function name".into(),
+                        ))
+                    }
+                };
+
+                // 4. Look up the function and capture its body + params
+                let fn_decl = self
+                    .functions
+                    .get(&fn_name)
+                    .cloned()
+                    .ok_or_else(|| RuntimeError::UndefinedFn(fn_name.clone()))?;
+
+                let fn_name_for_spawn = fn_name.clone();
+                let fn_params: Vec<String> = fn_decl.params.iter().map(|p| p.name.clone()).collect();
+                let fn_body = fn_decl.body.clone();
+
+                // Serialize args to bytes for thread-safe transfer.
+                // Value is !Send (contains Rc), but Vec<u8> is Send.
+                let mut args_bytes: Vec<Vec<u8>> = Vec::new();
+                for arg in &evaluated_args {
+                    let bytes = crate::agent_comm::value_to_channel_bytes(arg).map_err(|e| {
+                        RuntimeError::Error(format!(
+                            "spawn: failed to serialize argument: {}",
+                            e
+                        ))
+                    })?;
+                    args_bytes.push(bytes);
+                }
+
+                // 5. Extract lightweight core for the spawned thread
+                let core = self.extract_core();
+
+                // 6. Spawn the thread
+                let handle = std::thread::spawn(move || {
+                    // Deserialize args from bytes
+                    let evaluated_args: Vec<Value> = args_bytes
+                        .iter()
+                        .map(|b| {
+                            crate::agent_comm::channel_bytes_to_value(b)
+                                .unwrap_or(Value::Nil)
+                        })
+                        .collect();
+
+                    // Wrapped in catch_unwind to prevent panic propagation
+                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        // Create a temporary interpreter just for this goroutine
+                        let mut thread_interp = Interpreter::new();
+
+                        // Restore the core state (functions, methods)
+                        thread_interp.functions = core.functions.clone();
+                        thread_interp.methods = core.methods.clone();
+                        thread_interp.program_args = core.program_args.clone();
+
+                        // Build the call environment
+                        let mut call_env = Env::new();
+                        for (i, param_name) in fn_params.iter().enumerate() {
+                            let val = evaluated_args.get(i).cloned().unwrap_or(Value::Nil);
+                            call_env.define(param_name.clone(), val);
+                        }
+
+                        // Execute the function body
+                        match thread_interp.exec_block(&fn_body, &mut call_env) {
+                            Ok(_) => {}
+                            Err(e) => {
+                                eprintln!(
+                                    "[tallow runtime] goroutine '{}' error: {:?}",
+                                    fn_name_for_spawn, e
+                                );
+                            }
+                        }
+                    }));
+
+                    if let Err(panic_info) = result {
+                        let msg = if let Some(s) = panic_info.downcast_ref::<String>() {
+                            s.clone()
+                        } else if let Some(s) = panic_info.downcast_ref::<&str>() {
+                            s.to_string()
+                        } else {
+                            "unknown panic".to_string()
+                        };
+                        eprintln!(
+                            "[tallow runtime] goroutine '{}' panicked: {}",
+                            fn_name_for_spawn, msg
+                        );
+                    }
+                });
+
+                // 7. Track the handle for program exit join
+                self.thread_handles.push(handle);
+
+                // 8. Parent continues immediately (fire-and-forget goroutine semantics)
+                Ok(Value::Nil)
             }
             ExprKind::Select { .. } => {
                 Err(RuntimeError::Error(
