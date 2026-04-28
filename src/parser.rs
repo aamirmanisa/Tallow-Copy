@@ -244,17 +244,22 @@ impl Parser {
         }
 
         // Positional numeric/string/bool/array args (e.g., @epsilon(0.1), @purpose("analytics"))
-        match self.peek_kind().clone() {
-            TokenKind::IntLit(_) | TokenKind::FloatLit(_) | TokenKind::StringLit(_)
-            | TokenKind::True | TokenKind::False | TokenKind::LBracket | TokenKind::Minus => {
-                let value = self.parse_annotation_value()?;
-                return Ok(AnnotationArg {
-                    name: String::new(),
-                    value,
-                    span: Span::new(start.start, self.prev_span().end),
-                });
-            }
-            _ => {}
+        if matches!(
+            self.peek_kind(),
+            TokenKind::IntLit(_)
+                | TokenKind::FloatLit(_)
+                | TokenKind::StringLit(_)
+                | TokenKind::True
+                | TokenKind::False
+                | TokenKind::LBracket
+                | TokenKind::Minus
+        ) {
+            let value = self.parse_annotation_value()?;
+            return Ok(AnnotationArg {
+                name: String::new(),
+                value,
+                span: Span::new(start.start, self.prev_span().end),
+            });
         }
 
         let name = self.expect_ident()?;
@@ -265,12 +270,21 @@ impl Parser {
             // If so, backtrack and parse as full expression for contract annotations
             let is_expr_continuation = matches!(
                 self.peek_kind(),
-                TokenKind::Plus | TokenKind::Minus | TokenKind::Star | TokenKind::Slash
-                | TokenKind::Percent | TokenKind::Gt | TokenKind::Lt
-                | TokenKind::GtEq | TokenKind::LtEq
-                | TokenKind::EqEq | TokenKind::BangEq
-                | TokenKind::AmpAmp | TokenKind::PipePipe | TokenKind::Dot
-                | TokenKind::LParen
+                TokenKind::Plus
+                    | TokenKind::Minus
+                    | TokenKind::Star
+                    | TokenKind::Slash
+                    | TokenKind::Percent
+                    | TokenKind::Gt
+                    | TokenKind::Lt
+                    | TokenKind::GtEq
+                    | TokenKind::LtEq
+                    | TokenKind::EqEq
+                    | TokenKind::BangEq
+                    | TokenKind::AmpAmp
+                    | TokenKind::PipePipe
+                    | TokenKind::Dot
+                    | TokenKind::LParen
             );
             if is_expr_continuation {
                 // Backtrack: restore position to before ident, then parse full expression
@@ -329,7 +343,10 @@ impl Parser {
         // String literal
         if let TokenKind::StringLit(s) = self.peek_kind().clone() {
             self.advance();
-            let mut expr = Expr::new(ExprKind::StringLit(s), Span::new(start.start, self.prev_span().end));
+            let mut expr = Expr::new(
+                ExprKind::StringLit(s),
+                Span::new(start.start, self.prev_span().end),
+            );
             // Allow method chains on strings
             expr = self.parse_postfix(expr)?;
             return Ok(expr);
@@ -338,11 +355,17 @@ impl Parser {
         // Bool
         if self.check(TokenKind::True) {
             self.advance();
-            return Ok(Expr::new(ExprKind::BoolLit(true), Span::new(start.start, self.prev_span().end)));
+            return Ok(Expr::new(
+                ExprKind::BoolLit(true),
+                Span::new(start.start, self.prev_span().end),
+            ));
         }
         if self.check(TokenKind::False) {
             self.advance();
-            return Ok(Expr::new(ExprKind::BoolLit(false), Span::new(start.start, self.prev_span().end)));
+            return Ok(Expr::new(
+                ExprKind::BoolLit(false),
+                Span::new(start.start, self.prev_span().end),
+            ));
         }
 
         // Negative number: -0.5, -1
@@ -350,17 +373,29 @@ impl Parser {
             self.advance();
             if let TokenKind::FloatLit(n) = self.peek_kind().clone() {
                 self.advance();
-                let inner = Expr::new(ExprKind::FloatLit(n), Span::new(start.start, self.prev_span().end));
+                let inner = Expr::new(
+                    ExprKind::FloatLit(n),
+                    Span::new(start.start, self.prev_span().end),
+                );
                 return Ok(Expr::new(
-                    ExprKind::Unary { op: UnOp::Neg, operand: Box::new(inner) },
+                    ExprKind::Unary {
+                        op: UnOp::Neg,
+                        operand: Box::new(inner),
+                    },
                     Span::new(start.start, self.prev_span().end),
                 ));
             }
             if let TokenKind::IntLit(n) = self.peek_kind().clone() {
                 self.advance();
-                let inner = Expr::new(ExprKind::IntLit(n), Span::new(start.start, self.prev_span().end));
+                let inner = Expr::new(
+                    ExprKind::IntLit(n),
+                    Span::new(start.start, self.prev_span().end),
+                );
                 return Ok(Expr::new(
-                    ExprKind::Unary { op: UnOp::Neg, operand: Box::new(inner) },
+                    ExprKind::Unary {
+                        op: UnOp::Neg,
+                        operand: Box::new(inner),
+                    },
                     Span::new(start.start, self.prev_span().end),
                 ));
             }
@@ -370,7 +405,10 @@ impl Parser {
         // Number — might be followed by .ident (method call like 7.days)
         if let TokenKind::IntLit(n) = self.peek_kind().clone() {
             self.advance();
-            let mut expr = Expr::new(ExprKind::IntLit(n), Span::new(start.start, self.prev_span().end));
+            let mut expr = Expr::new(
+                ExprKind::IntLit(n),
+                Span::new(start.start, self.prev_span().end),
+            );
             // Check for .method (e.g., 7.days, 2.per_second)
             expr = self.parse_postfix(expr)?;
             return Ok(expr);
@@ -378,13 +416,19 @@ impl Parser {
 
         if let TokenKind::FloatLit(n) = self.peek_kind().clone() {
             self.advance();
-            return Ok(Expr::new(ExprKind::FloatLit(n), Span::new(start.start, self.prev_span().end)));
+            return Ok(Expr::new(
+                ExprKind::FloatLit(n),
+                Span::new(start.start, self.prev_span().end),
+            ));
         }
 
         // Identifier (could be a reference)
         if let TokenKind::Ident(_) = self.peek_kind() {
             let name = self.expect_ident()?;
-            return Ok(Expr::new(ExprKind::Ident(name), Span::new(start.start, self.prev_span().end)));
+            return Ok(Expr::new(
+                ExprKind::Ident(name),
+                Span::new(start.start, self.prev_span().end),
+            ));
         }
 
         Err(self.error("expected annotation value"))
@@ -786,9 +830,14 @@ impl Parser {
             } else {
                 // Try to consume keyword as ident for path purposes
                 let name = format!("{}", self.peek_kind());
-                if matches!(self.peek_kind(),
-                    TokenKind::Import | TokenKind::Type | TokenKind::Match
-                    | TokenKind::Return | TokenKind::For | TokenKind::If
+                if matches!(
+                    self.peek_kind(),
+                    TokenKind::Import
+                        | TokenKind::Type
+                        | TokenKind::Match
+                        | TokenKind::Return
+                        | TokenKind::For
+                        | TokenKind::If
                 ) {
                     self.advance();
                     path.push(name);
@@ -968,9 +1017,7 @@ impl Parser {
     fn parse_return_stmt(&mut self) -> Result<Stmt, ParseError> {
         let start = self.span();
         self.expect(TokenKind::Return)?;
-        let value = if self.check(TokenKind::RBrace)
-            || self.check(TokenKind::Semi)
-            || self.at_eof()
+        let value = if self.check(TokenKind::RBrace) || self.check(TokenKind::Semi) || self.at_eof()
         {
             None
         } else {
@@ -1108,7 +1155,10 @@ impl Parser {
             span: Span::new(start.start, self.prev_span().end),
         };
 
-        let then_block = Block { stmts: vec![return_stmt], span: Span::new(start.start, self.prev_span().end) };
+        let then_block = Block {
+            stmts: vec![return_stmt],
+            span: Span::new(start.start, self.prev_span().end),
+        };
         let span = Span::new(start.start, self.prev_span().end);
 
         Ok(Stmt {
@@ -1141,11 +1191,8 @@ impl Parser {
             // Postfix operations: call, field access, method call, index, try
             lhs = self.parse_postfix(lhs)?;
 
-            // Check for infix operator
-            let op_kind = self.peek_kind().clone();
-
             // Assignment
-            if op_kind == TokenKind::Eq && min_bp == 0 {
+            if min_bp == 0 && matches!(self.peek_kind(), TokenKind::Eq) {
                 // Only allow assignment at the top level (bp=0)
                 // Make sure LHS is an assignable target
                 self.advance();
@@ -1162,8 +1209,8 @@ impl Parser {
             }
 
             // Compound assignment (+=, -=, *=, /=, %=) — desugar to x = x op expr
-            if let Some(binop) = compound_assign_op(&op_kind) {
-                if min_bp == 0 {
+            if min_bp == 0 {
+                if let Some(binop) = compound_assign_op(self.peek_kind()) {
                     self.advance();
                     let rhs = self.parse_expr_bp(0)?;
                     let span = Span::new(lhs.span.start, rhs.span.end);
@@ -1188,12 +1235,12 @@ impl Parser {
             }
 
             // Infix binary operators
-            if let Some((l_bp, r_bp)) = infix_binding_power(&op_kind) {
+            if let Some((l_bp, r_bp)) = infix_binding_power(self.peek_kind()) {
                 if l_bp < min_bp {
                     break;
                 }
 
-                let op = match &op_kind {
+                let op = match self.peek_kind() {
                     TokenKind::Plus => BinOp::Add,
                     TokenKind::Minus => BinOp::Sub,
                     TokenKind::Star => BinOp::Mul,
@@ -1220,10 +1267,17 @@ impl Parser {
                 self.advance(); // consume operator
 
                 // For range operator `..`, the right side is optional (half-open range: `start..`)
-                if op == BinOp::Range && (self.check(TokenKind::RBracket) || self.check(TokenKind::RParen) || self.check(TokenKind::RBrace) || self.check(TokenKind::Comma) || self.at_eof()) {
+                if op == BinOp::Range
+                    && (self.check(TokenKind::RBracket)
+                        || self.check(TokenKind::RParen)
+                        || self.check(TokenKind::RBrace)
+                        || self.check(TokenKind::Comma)
+                        || self.at_eof())
+                {
                     let span = Span::new(lhs.span.start, self.prev_span().end);
                     // Use a sentinel "None" value for the missing end
-                    let none_expr = Expr::new(ExprKind::Ident("__range_open".into()), self.prev_span());
+                    let none_expr =
+                        Expr::new(ExprKind::Ident("__range_open".into()), self.prev_span());
                     lhs = Expr::new(
                         ExprKind::Binary {
                             op,
@@ -1249,7 +1303,7 @@ impl Parser {
             }
 
             // `as` type cast (infix-like)
-            if op_kind == TokenKind::As {
+            if matches!(self.peek_kind(), TokenKind::As) {
                 if 23 < min_bp {
                     break;
                 }
@@ -1268,8 +1322,8 @@ impl Parser {
 
             // `match` postfix: `expr match { ... }`
             // Only if `{` follows `match` immediately — otherwise it's keyword form
-            if op_kind == TokenKind::Match
-                && self.peek_ahead(1).map(|t| &t.kind) == Some(&TokenKind::LBrace)
+            if matches!(self.peek_kind(), TokenKind::Match)
+                && matches!(self.peek_kind_ahead(1), Some(TokenKind::LBrace))
             {
                 self.advance();
                 self.expect(TokenKind::LBrace)?;
@@ -1354,9 +1408,10 @@ impl Parser {
     fn parse_primary(&mut self) -> Result<Expr, ParseError> {
         let start = self.span();
 
-        match self.peek_kind().clone() {
+        match self.peek_kind() {
             // Integer literal
             TokenKind::IntLit(n) => {
+                let n = *n;
                 self.advance();
                 Ok(Expr::new(
                     ExprKind::IntLit(n),
@@ -1366,6 +1421,7 @@ impl Parser {
 
             // Float literal
             TokenKind::FloatLit(n) => {
+                let n = *n;
                 self.advance();
                 Ok(Expr::new(
                     ExprKind::FloatLit(n),
@@ -1374,25 +1430,30 @@ impl Parser {
             }
 
             // String literal (no interpolation)
-            TokenKind::StringLit(s) => {
+            TokenKind::StringLit(_) => {
+                let mut combined = match self.peek_kind() {
+                    TokenKind::StringLit(s) => s.clone(),
+                    _ => unreachable!(),
+                };
                 self.advance();
+
                 // Adjacent string concatenation: "foo" "bar" → "foobar"
                 // Don't concat if the next string is followed by -> (match arm pattern)
-                let mut combined = s;
                 loop {
-                    match self.peek_kind().clone() {
+                    match self.peek_kind() {
                         TokenKind::StringLit(s2) => {
                             // Check: if the string AFTER this one is `->`, it's a match arm,
                             // not concatenation. Don't consume.
-                            if self.peek_ahead(1).map(|t| &t.kind) == Some(&TokenKind::Arrow) {
+                            if matches!(self.peek_kind_ahead(1), Some(TokenKind::Arrow)) {
                                 break;
                             }
+                            combined.push_str(s2);
                             self.advance();
-                            combined.push_str(&s2);
                         }
                         TokenKind::StringStart(s2) => {
+                            let mut prefix = combined;
+                            prefix.push_str(s2);
                             self.advance();
-                            let prefix = format!("{}{}", combined, s2);
                             return self.parse_interpolated_string(prefix, start);
                         }
                         _ => break,
@@ -1406,6 +1467,7 @@ impl Parser {
 
             // Interpolated string: "hello {name}!"
             TokenKind::StringStart(s) => {
+                let s = s.clone();
                 self.advance();
                 self.parse_interpolated_string(s, start)
             }
@@ -1450,8 +1512,27 @@ impl Parser {
                 ))
             }
 
-            // Identifier (or struct literal)
+            // Identifier (or struct literal, or contextual keywords)
             TokenKind::Ident(name) => {
+                let name = name.clone();
+
+                // Phase 1: contextual keywords `spawn` and `select`
+                // `spawn("x")` is a function call, `spawn my_func(x)` is a spawn expression
+                if name == "spawn" {
+                    // Only treat as spawn keyword if NOT immediately followed by `(`
+                    if !matches!(self.peek_kind_ahead(1), Some(TokenKind::LParen)) {
+                        self.advance();
+                        return self.parse_spawn_expr(name, start);
+                    }
+                }
+                // `select { ... }` is select expression, `select.field` is field access
+                if name == "select" {
+                    if matches!(self.peek_kind_ahead(1), Some(TokenKind::LBrace)) {
+                        self.advance();
+                        return self.parse_select_expr(start);
+                    }
+                }
+
                 self.advance();
                 // Check for struct literal: Name { field: val, ... }
                 if self.check(TokenKind::LBrace) && self.looks_like_struct_lit() {
@@ -1541,10 +1622,7 @@ impl Parser {
                 }
             }
 
-            _ => Err(self.error(format!(
-                "expected expression, found {}",
-                self.peek_kind()
-            ))),
+            _ => Err(self.error(format!("expected expression, found {}", self.peek_kind()))),
         }
     }
 
@@ -1570,7 +1648,7 @@ impl Parser {
                 // Field access or method call: expr.name or expr.name(args)
                 TokenKind::Dot => {
                     // Don't consume DotDot as field access
-                    if self.peek_ahead(1).map(|t| &t.kind) == Some(&TokenKind::Dot) {
+                    if matches!(self.peek_kind_ahead(1), Some(TokenKind::Dot)) {
                         break; // It's `..` (range), not field access
                     }
                     self.advance(); // consume '.'
@@ -1587,7 +1665,7 @@ impl Parser {
 
                     // Optional turbofish: `.parse::<T>(...)` or `.parse::<Map<String, Any>>()`
                     if self.check(TokenKind::ColonColon)
-                        && self.peek_ahead(1).map(|t| &t.kind) == Some(&TokenKind::Lt)
+                        && matches!(self.peek_kind_ahead(1), Some(TokenKind::Lt))
                     {
                         self.advance(); // ::
                         self.advance(); // <
@@ -1596,18 +1674,40 @@ impl Parser {
                         let mut depth = 1;
                         let mut type_str = String::new();
                         while depth > 0 && !self.at_eof() {
-                            match self.peek_kind().clone() {
-                                TokenKind::Lt => { depth += 1; type_str.push('<'); self.advance(); }
-                                TokenKind::Gt => { depth -= 1; if depth > 0 { type_str.push('>'); } self.advance(); }
+                            match self.peek_kind() {
+                                TokenKind::Lt => {
+                                    depth += 1;
+                                    type_str.push('<');
+                                    self.advance();
+                                }
+                                TokenKind::Gt => {
+                                    depth -= 1;
+                                    if depth > 0 {
+                                        type_str.push('>');
+                                    }
+                                    self.advance();
+                                }
                                 TokenKind::Shr => {
                                     // >> = two closing >
                                     depth -= 2;
-                                    if depth >= 0 { type_str.push('>'); }
+                                    if depth >= 0 {
+                                        type_str.push('>');
+                                    }
                                     self.advance();
                                 }
-                                TokenKind::Comma => { type_str.push_str(", "); self.advance(); }
-                                TokenKind::Ident(n) => { type_str.push_str(&n); self.advance(); }
-                                _ => { type_str.push_str(&format!("{}", self.peek_kind())); self.advance(); }
+                                TokenKind::Comma => {
+                                    type_str.push_str(", ");
+                                    self.advance();
+                                }
+                                TokenKind::Ident(n) => {
+                                    type_str.push_str(n);
+                                    self.advance();
+                                }
+                                _ => {
+                                    let token_text = self.peek_kind().to_string();
+                                    type_str.push_str(&token_text);
+                                    self.advance();
+                                }
                             }
                         }
                         field = format!("{}::<{}>", field, type_str);
@@ -1639,7 +1739,9 @@ impl Parser {
                             },
                             span,
                         );
-                    } else if self.check(TokenKind::LBrace) && (self.looks_like_closure() || self.looks_like_trailing_block()) {
+                    } else if self.check(TokenKind::LBrace)
+                        && (self.looks_like_closure() || self.looks_like_trailing_block())
+                    {
                         // Trailing closure/block as sole argument: expr.name { x -> body } or expr.name { expr }
                         let closure = if self.looks_like_closure() {
                             self.parse_closure()?
@@ -1678,10 +1780,8 @@ impl Parser {
                 // Index: expr[index] or expr[start..end] or expr[start..] or expr[..end]
                 TokenKind::LBracket => {
                     // Don't treat `[]` as index — it's a new empty array expression
-                    if let Some(next) = self.peek_ahead(1) {
-                        if next.kind == TokenKind::RBracket {
-                            break;
-                        }
+                    if matches!(self.peek_kind_ahead(1), Some(TokenKind::RBracket)) {
+                        break;
                     }
                     self.advance();
                     let index = self.parse_expr()?;
@@ -1764,12 +1864,8 @@ impl Parser {
 
     /// Heuristic: is the current position `ident : expr`?
     fn is_named_arg(&self) -> bool {
-        if let TokenKind::Ident(_) = self.peek_kind() {
-            if let Some(next) = self.peek_ahead(1) {
-                return next.kind == TokenKind::Colon;
-            }
-        }
-        false
+        matches!(self.peek_kind(), TokenKind::Ident(_))
+            && matches!(self.peek_kind_ahead(1), Some(TokenKind::Colon))
     }
 
     fn parse_array_expr(&mut self) -> Result<Expr, ParseError> {
@@ -1911,6 +2007,127 @@ impl Parser {
         Ok(arms)
     }
 
+    // ── Concurrency (Phase 1) ───────────────────────────────────────────────
+
+    /// Parse a spawn expression: `spawn func(arg1, arg2, ...)`
+    ///
+    /// Called after consuming the `spawn` keyword token.
+    /// Produces `ExprKind::Spawn { func, args }`.
+    fn parse_spawn_expr(&mut self, _keyword: String, start: Span) -> Result<Expr, ParseError> {
+        // Parse the function expression (can be an Ident or a dotted path)
+        let func = self.parse_expr()?;
+
+        // Expect parenthesized argument list
+        if !self.eat(TokenKind::LParen) {
+            return Err(self.error("expected '(' after spawn function"));
+        }
+
+        let mut args = Vec::new();
+        if !self.check(TokenKind::RParen) {
+            loop {
+                args.push(self.parse_expr()?);
+                if !self.eat(TokenKind::Comma) {
+                    break;
+                }
+            }
+        }
+        self.expect(TokenKind::RParen)?;
+
+        Ok(Expr::new(
+            ExprKind::Spawn {
+                func: Box::new(func),
+                args,
+            },
+            Span::new(start.start, self.prev_span().end),
+        ))
+    }
+
+    /// Parse a select expression: `select { recv(ch) -> x { body } send(ch, v) -> s { body } default { body } }`
+    ///
+    /// Called after consuming the `select` keyword token.
+    /// Produces `ExprKind::Select { cases, default }`.
+    fn parse_select_expr(&mut self, start: Span) -> Result<Expr, ParseError> {
+        self.expect(TokenKind::LBrace)?;
+
+        let mut cases = Vec::new();
+        let mut default = None;
+
+        while !self.check(TokenKind::RBrace) && !self.at_eof() {
+            // Check for the `default` keyword
+            if let TokenKind::Ident(name) = self.peek_kind() {
+                if name == "default" {
+                    self.advance(); // consume 'default'
+                    self.expect(TokenKind::LBrace)?;
+
+                    // Parse the default body
+                    let body = self.parse_expr()?;
+                    self.expect(TokenKind::RBrace)?;
+
+                    default = Some(Box::new(body));
+                    break; // default must be last
+                }
+            }
+
+            // Parse a select case: `recv(ch) -> var { body }` or `send(ch, val) -> var { body }`
+            let case = self.parse_select_case()?;
+            cases.push(case);
+        }
+
+        self.expect(TokenKind::RBrace)?;
+
+        Ok(Expr::new(
+            ExprKind::Select { cases, default },
+            Span::new(start.start, self.prev_span().end),
+        ))
+    }
+
+    /// Parse a single select case: `recv(ch) -> var { body }` or `send(ch, val) -> var { body }`
+    fn parse_select_case(&mut self) -> Result<SelectCase, ParseError> {
+        // Expect: recv(expr) or send(expr, expr)
+        let op = match self.expect_ident()?.as_str() {
+            "recv" => {
+                self.expect(TokenKind::LParen)?;
+                let ch = self.parse_expr()?;
+                self.expect(TokenKind::RParen)?;
+                SelectOp::Recv(Box::new(ch))
+            }
+            "send" => {
+                self.expect(TokenKind::LParen)?;
+                let ch = self.parse_expr()?;
+                self.expect(TokenKind::Comma)?;
+                let val = self.parse_expr()?;
+                self.expect(TokenKind::RParen)?;
+                SelectOp::Send {
+                    ch: Box::new(ch),
+                    val: Box::new(val),
+                }
+            }
+            other => {
+                return Err(self.error(&format!(
+                    "expected recv or send in select case, got '{other}'"
+                )))
+            }
+        };
+
+        // Optional variable binding: `-> var`
+        let variable = if self.eat(TokenKind::Arrow) {
+            Some(self.expect_ident()?)
+        } else {
+            None
+        };
+
+        // Body in braces
+        self.expect(TokenKind::LBrace)?;
+        let body = self.parse_expr()?;
+        self.expect(TokenKind::RBrace)?;
+
+        Ok(SelectCase {
+            op,
+            variable,
+            body: Box::new(body),
+        })
+    }
+
     fn parse_struct_literal(&mut self, name: String, start: Span) -> Result<Expr, ParseError> {
         self.expect(TokenKind::LBrace)?;
         let mut fields = Vec::new();
@@ -1978,7 +2195,11 @@ impl Parser {
 
     /// Parse an interpolated string. We've already consumed StringStart(first_text).
     /// Tokens alternate: [expr tokens] StringMid [expr tokens] ... StringEnd
-    fn parse_interpolated_string(&mut self, first_text: String, start: Span) -> Result<Expr, ParseError> {
+    fn parse_interpolated_string(
+        &mut self,
+        first_text: String,
+        start: Span,
+    ) -> Result<Expr, ParseError> {
         let mut parts: Vec<StringPart> = Vec::new();
 
         if !first_text.is_empty() {
@@ -1995,14 +2216,19 @@ impl Parser {
             if self.check(TokenKind::Colon) {
                 self.advance(); // consume :
                 // Consume format tokens until we hit StringMid or StringEnd
-                while !matches!(self.peek_kind(), TokenKind::StringMid(_) | TokenKind::StringEnd(_)) && !self.at_eof() {
+                while !matches!(
+                    self.peek_kind(),
+                    TokenKind::StringMid(_) | TokenKind::StringEnd(_)
+                ) && !self.at_eof()
+                {
                     self.advance();
                 }
             }
 
             // Next token must be StringMid or StringEnd
-            match self.peek_kind().clone() {
+            match self.peek_kind() {
                 TokenKind::StringMid(text) => {
+                    let text = text.clone();
                     self.advance();
                     if !text.is_empty() {
                         parts.push(StringPart::Lit(text));
@@ -2010,6 +2236,7 @@ impl Parser {
                     // Loop to parse next expression
                 }
                 TokenKind::StringEnd(text) => {
+                    let text = text.clone();
                     self.advance();
                     if !text.is_empty() {
                         parts.push(StringPart::Lit(text));
@@ -2027,15 +2254,20 @@ impl Parser {
 
         // Adjacent string concatenation after interpolation end
         // e.g., "hello {name}" "more text" → join the text parts
-        while matches!(self.peek_kind(), TokenKind::StringLit(_) | TokenKind::StringStart(_)) {
-            match self.peek_kind().clone() {
+        while matches!(
+            self.peek_kind(),
+            TokenKind::StringLit(_) | TokenKind::StringStart(_)
+        ) {
+            match self.peek_kind() {
                 TokenKind::StringLit(s2) => {
+                    let s2 = s2.clone();
                     self.advance();
                     if !s2.is_empty() {
                         parts.push(StringPart::Lit(s2));
                     }
                 }
                 TokenKind::StringStart(s2) => {
+                    let s2 = s2.clone();
                     self.advance();
                     if !s2.is_empty() {
                         parts.push(StringPart::Lit(s2));
@@ -2047,18 +2279,28 @@ impl Parser {
                         // Skip format specifier: {expr:.1}, {expr:>10}
                         if self.check(TokenKind::Colon) {
                             self.advance();
-                            while !matches!(self.peek_kind(), TokenKind::StringMid(_) | TokenKind::StringEnd(_)) && !self.at_eof() {
+                            while !matches!(
+                                self.peek_kind(),
+                                TokenKind::StringMid(_) | TokenKind::StringEnd(_)
+                            ) && !self.at_eof()
+                            {
                                 self.advance();
                             }
                         }
-                        match self.peek_kind().clone() {
+                        match self.peek_kind() {
                             TokenKind::StringMid(text) => {
+                                let text = text.clone();
                                 self.advance();
-                                if !text.is_empty() { parts.push(StringPart::Lit(text)); }
+                                if !text.is_empty() {
+                                    parts.push(StringPart::Lit(text));
+                                }
                             }
                             TokenKind::StringEnd(text) => {
+                                let text = text.clone();
                                 self.advance();
-                                if !text.is_empty() { parts.push(StringPart::Lit(text)); }
+                                if !text.is_empty() {
+                                    parts.push(StringPart::Lit(text));
+                                }
                                 break;
                             }
                             _ => break,
@@ -2098,15 +2340,27 @@ impl Parser {
                     if let Some(t) = self.peek_ahead(i) {
                         match &t.kind {
                             TokenKind::LParen => depth += 1,
-                            TokenKind::RParen => { depth -= 1; if depth == 0 { i += 1; break; } }
+                            TokenKind::RParen => {
+                                depth -= 1;
+                                if depth == 0 {
+                                    i += 1;
+                                    break;
+                                }
+                            }
                             _ => {}
                         }
                         i += 1;
-                        if i > 20 { break; }
-                    } else { break; }
+                        if i > 20 {
+                            break;
+                        }
+                    } else {
+                        break;
+                    }
                 }
                 if let Some(t) = self.peek_ahead(i) {
-                    if t.kind == TokenKind::Arrow { return true; }
+                    if t.kind == TokenKind::Arrow {
+                        return true;
+                    }
                 }
             }
             // { ident -> ... } or { ident: type -> ... }
@@ -2152,7 +2406,9 @@ impl Parser {
     /// Returns true if `{ ... }` is followed by `.` (method chain) or `,` or `)` (end of args).
     fn looks_like_trailing_block(&self) -> bool {
         // Scan ahead to find matching }, then check what follows
-        if !self.check(TokenKind::LBrace) { return false; }
+        if !self.check(TokenKind::LBrace) {
+            return false;
+        }
         let mut depth = 0;
         let mut i = 0;
         loop {
@@ -2164,9 +2420,13 @@ impl Parser {
                         if depth == 0 {
                             // Check what follows the closing }
                             if let Some(after) = self.peek_ahead(i + 1) {
-                                return matches!(after.kind,
-                                    TokenKind::Dot | TokenKind::Comma | TokenKind::RParen
-                                    | TokenKind::Question | TokenKind::Semi
+                                return matches!(
+                                    after.kind,
+                                    TokenKind::Dot
+                                        | TokenKind::Comma
+                                        | TokenKind::RParen
+                                        | TokenKind::Question
+                                        | TokenKind::Semi
                                 );
                             }
                             return false;
@@ -2175,7 +2435,9 @@ impl Parser {
                     _ => {}
                 }
                 i += 1;
-                if i > 50 { return false; } // safety limit
+                if i > 50 {
+                    return false;
+                } // safety limit
             } else {
                 return false;
             }
@@ -2201,15 +2463,32 @@ impl Parser {
         }
         // { ident : expr , ... } — map literal (not closure, because closures use ->)
         // Heuristic: { ident : ident , } or { ident : ident . } is a map
+        // BUT: { ident : type , ident : type -> } is a closure with typed params, not a map.
+        // So if we see the map-like pattern, scan ahead to check for -> before }.
         if let Some(t1) = self.peek_ahead(1) {
             if let TokenKind::Ident(_) = &t1.kind {
                 if let Some(t2) = self.peek_ahead(2) {
                     if t2.kind == TokenKind::Colon {
-                        // Check t3: if it's followed by an ident then comma, it's a map
+                        // Check t3: if it's followed by an ident then comma/rbrace/dot, it COULD be a map
                         if let Some(t3) = self.peek_ahead(3) {
                             if let TokenKind::Ident(_) = &t3.kind {
                                 if let Some(t4) = self.peek_ahead(4) {
-                                    if t4.kind == TokenKind::Comma || t4.kind == TokenKind::RBrace || t4.kind == TokenKind::Dot {
+                                    if t4.kind == TokenKind::Comma
+                                        || t4.kind == TokenKind::RBrace
+                                        || t4.kind == TokenKind::Dot
+                                    {
+                                        // Before committing to map, scan ahead for -> which would indicate a closure
+                                        let mut i = 4;
+                                        while let Some(t) = self.peek_ahead(i) {
+                                            match &t.kind {
+                                                TokenKind::Arrow => return false, // it's a closure, not a map
+                                                TokenKind::RBrace | TokenKind::Eof => break,
+                                                _ => i += 1,
+                                            }
+                                            if i > 50 {
+                                                break;
+                                            } // safety limit
+                                        }
                                         return true;
                                     }
                                 }
@@ -2301,7 +2580,10 @@ impl Parser {
         self.expect(TokenKind::RBrace)?;
 
         Ok(Expr::new(
-            ExprKind::Closure { params, body: stmts },
+            ExprKind::Closure {
+                params,
+                body: stmts,
+            },
             Span::new(start.start, self.prev_span().end),
         ))
     }
@@ -2427,10 +2709,7 @@ impl Parser {
                     Ok(Pattern::Ident(name))
                 }
             }
-            _ => Err(self.error(format!(
-                "expected pattern, found {}",
-                self.peek_kind()
-            ))),
+            _ => Err(self.error(format!("expected pattern, found {}", self.peek_kind()))),
         }
     }
 
@@ -2593,6 +2872,10 @@ impl Parser {
         self.tokens.get(self.pos + n)
     }
 
+    fn peek_kind_ahead(&self, n: usize) -> Option<&TokenKind> {
+        self.tokens.get(self.pos + n).map(|tok| &tok.kind)
+    }
+
     fn at_eof(&self) -> bool {
         matches!(self.peek_kind(), TokenKind::Eof)
     }
@@ -2623,11 +2906,7 @@ impl Parser {
         if *self.peek_kind() == kind {
             Ok(self.advance())
         } else {
-            Err(self.error(format!(
-                "expected '{}', found '{}'",
-                kind,
-                self.peek_kind()
-            )))
+            Err(self.error(format!("expected '{}', found '{}'", kind, self.peek_kind())))
         }
     }
 
@@ -2653,20 +2932,17 @@ impl Parser {
             // Don't advance — the remaining Gt will be consumed by the caller
             Ok(())
         } else {
-            Err(self.error(format!(
-                "expected '>', found '{}'",
-                self.peek_kind()
-            )))
+            Err(self.error(format!("expected '>', found '{}'", self.peek_kind())))
         }
     }
 
     fn expect_ident(&mut self) -> Result<String, ParseError> {
-        match self.peek_kind().clone() {
-            TokenKind::Ident(name) => {
-                self.advance();
-                Ok(name)
-            }
-            other => Err(self.error(format!("expected identifier, found '{}'", other))),
+        if let TokenKind::Ident(name) = self.peek_kind() {
+            let name = name.clone();
+            self.advance();
+            Ok(name)
+        } else {
+            Err(self.error(format!("expected identifier, found '{}'", self.peek_kind())))
         }
     }
 
@@ -2918,9 +3194,8 @@ mod tests {
 
     #[test]
     fn match_expr() {
-        let program = parse(
-            "fn main() { match status { 200 -> ok() 404 -> not_found() _ -> unknown() } }",
-        );
+        let program =
+            parse("fn main() { match status { 200 -> ok() 404 -> not_found() _ -> unknown() } }");
         let Item::Fn(ref f) = program.items[0] else {
             panic!();
         };
@@ -2955,9 +3230,7 @@ mod tests {
 
     #[test]
     fn struct_decl() {
-        let program = parse(
-            "struct Config { host: String, port: u16, max_conn: u32 = 1000 }",
-        );
+        let program = parse("struct Config { host: String, port: u16, max_conn: u32 = 1000 }");
         let Item::Struct(ref s) = program.items[0] else {
             panic!();
         };
@@ -3040,8 +3313,12 @@ mod tests {
     #[test]
     fn string_interpolation() {
         let program = parse(r#"fn main() { let msg = "hello {name}" }"#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
-        let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
+        let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind else {
+            panic!()
+        };
         assert!(matches!(value.kind, ExprKind::Interpolation(_)));
         if let ExprKind::Interpolation(ref parts) = value.kind {
             assert_eq!(parts.len(), 2); // "hello " + {name}
@@ -3053,8 +3330,12 @@ mod tests {
     #[test]
     fn closure_single_param() {
         let program = parse("fn main() { let f = { x -> x } }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
-        let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
+        let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind else {
+            panic!()
+        };
         assert!(matches!(value.kind, ExprKind::Closure { .. }));
         if let ExprKind::Closure { ref params, .. } = value.kind {
             assert_eq!(params.len(), 1);
@@ -3065,8 +3346,12 @@ mod tests {
     #[test]
     fn closure_typed_param() {
         let program = parse("fn main() { let f = { x: i32 -> x + 1 } }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
-        let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
+        let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind else {
+            panic!()
+        };
         if let ExprKind::Closure { ref params, .. } = value.kind {
             assert_eq!(params[0].name, "x");
             assert!(params[0].ty.is_some());
@@ -3078,7 +3363,9 @@ mod tests {
     #[test]
     fn let_destructure() {
         let program = parse("fn main() { let (a, b, c) = some_fn() }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         let StmtKind::LetDestructure { ref names, .. } = f.body.stmts[0].kind else {
             panic!("expected LetDestructure");
         };
@@ -3087,16 +3374,20 @@ mod tests {
 
     #[test]
     fn self_in_impl_method() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             struct Foo { x: i32 }
             impl Foo {
                 fn get_x(self) -> i32 {
                     self.x
                 }
             }
-        "#);
+        "#,
+        );
         assert_eq!(program.items.len(), 2);
-        let Item::Impl(ref imp) = program.items[1] else { panic!() };
+        let Item::Impl(ref imp) = program.items[1] else {
+            panic!()
+        };
         assert_eq!(imp.target, "Foo");
         assert_eq!(imp.methods[0].name, "get_x");
         assert_eq!(imp.methods[0].params[0].name, "self");
@@ -3104,7 +3395,8 @@ mod tests {
 
     #[test]
     fn compound_assign_desugar() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             fn main() {
                 var x = 0
                 x += 1
@@ -3113,8 +3405,11 @@ mod tests {
                 x /= 4
                 x %= 5
             }
-        "#);
-        let Item::Fn(ref func) = program.items[0] else { panic!() };
+        "#,
+        );
+        let Item::Fn(ref func) = program.items[0] else {
+            panic!()
+        };
         // Each compound assign desugars to Assign(x, Binary(x, op, rhs))
         // So we should have 6 statements: 1 var + 5 assigns
         assert_eq!(func.body.stmts.len(), 6);
@@ -3122,40 +3417,58 @@ mod tests {
 
     #[test]
     fn while_let_parse() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             fn main() {
                 while let Ok(v) = get() {
                     print(v)
                 }
             }
-        "#);
-        let Item::Fn(ref func) = program.items[0] else { panic!() };
-        assert!(matches!(&func.body.stmts[0].kind, StmtKind::WhileLet { .. }));
+        "#,
+        );
+        let Item::Fn(ref func) = program.items[0] else {
+            panic!()
+        };
+        assert!(matches!(
+            &func.body.stmts[0].kind,
+            StmtKind::WhileLet { .. }
+        ));
     }
 
     #[test]
     fn bail_if_parse() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             fn check(x: i32) -> Result<i32> {
                 bail_if x < 0, "negative"
                 Ok(x)
             }
-        "#);
-        let Item::Fn(ref func) = program.items[0] else { panic!() };
+        "#,
+        );
+        let Item::Fn(ref func) = program.items[0] else {
+            panic!()
+        };
         // bail_if desugars to an if/return, so first stmt is Expr(If {...})
         assert!(matches!(&func.body.stmts[0].kind, StmtKind::Expr { .. }));
     }
 
     #[test]
     fn power_operator_parse() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             fn main() {
                 let x = 2 ** 10
             }
-        "#);
-        let Item::Fn(ref func) = program.items[0] else { panic!() };
+        "#,
+        );
+        let Item::Fn(ref func) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { value, .. } = &func.body.stmts[0].kind {
-            assert!(matches!(&value.kind, ExprKind::Binary { op: BinOp::Pow, .. }));
+            assert!(matches!(
+                &value.kind,
+                ExprKind::Binary { op: BinOp::Pow, .. }
+            ));
         } else {
             panic!("expected let");
         }
@@ -3163,20 +3476,30 @@ mod tests {
 
     #[test]
     fn shift_operators_parse() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             fn main() {
                 let a = 1 << 8
                 let b = 256 >> 4
             }
-        "#);
-        let Item::Fn(ref func) = program.items[0] else { panic!() };
+        "#,
+        );
+        let Item::Fn(ref func) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { value, .. } = &func.body.stmts[0].kind {
-            assert!(matches!(&value.kind, ExprKind::Binary { op: BinOp::Shl, .. }));
+            assert!(matches!(
+                &value.kind,
+                ExprKind::Binary { op: BinOp::Shl, .. }
+            ));
         } else {
             panic!("expected let with shl");
         }
         if let StmtKind::Let { value, .. } = &func.body.stmts[1].kind {
-            assert!(matches!(&value.kind, ExprKind::Binary { op: BinOp::Shr, .. }));
+            assert!(matches!(
+                &value.kind,
+                ExprKind::Binary { op: BinOp::Shr, .. }
+            ));
         } else {
             panic!("expected let with shr");
         }
@@ -3184,7 +3507,8 @@ mod tests {
 
     #[test]
     fn negative_pattern_parse() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             fn main() {
                 match x {
                     -1 -> print("neg one")
@@ -3192,20 +3516,27 @@ mod tests {
                     _  -> print("other")
                 }
             }
-        "#);
-        let Item::Fn(ref func) = program.items[0] else { panic!() };
+        "#,
+        );
+        let Item::Fn(ref func) = program.items[0] else {
+            panic!()
+        };
         // Just verify it parses without error
         assert_eq!(func.body.stmts.len(), 1);
     }
 
     #[test]
     fn generic_function_parse() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             fn first<T>(items: []T) -> T {
                 items[0]
             }
-        "#);
-        let Item::Fn(ref func) = program.items[0] else { panic!() };
+        "#,
+        );
+        let Item::Fn(ref func) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(func.name, "first");
         assert_eq!(func.type_params, vec!["T"]);
         assert_eq!(func.params.len(), 1);
@@ -3213,35 +3544,47 @@ mod tests {
 
     #[test]
     fn generic_function_multiple_params() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             fn transform<K, V>(key: K, val: V) -> Map<K, V> {
                 Map()
             }
-        "#);
-        let Item::Fn(ref func) = program.items[0] else { panic!() };
+        "#,
+        );
+        let Item::Fn(ref func) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(func.type_params, vec!["K", "V"]);
         assert_eq!(func.params.len(), 2);
     }
 
     #[test]
     fn non_generic_function_no_type_params() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             fn add(a: i32, b: i32) -> i32 {
                 a + b
             }
-        "#);
-        let Item::Fn(ref func) = program.items[0] else { panic!() };
+        "#,
+        );
+        let Item::Fn(ref func) = program.items[0] else {
+            panic!()
+        };
         assert!(func.type_params.is_empty());
     }
 
     #[test]
     fn generic_struct_parse() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             struct Cache<K, V> {
                 data: Map<K, V>
             }
-        "#);
-        let Item::Struct(ref s) = program.items[0] else { panic!() };
+        "#,
+        );
+        let Item::Struct(ref s) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(s.name, "Cache");
         assert_eq!(s.type_params, vec!["K", "V"]);
         assert_eq!(s.fields.len(), 1);
@@ -3249,14 +3592,18 @@ mod tests {
 
     #[test]
     fn struct_default_value_parse() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             struct Config {
                 host: String,
                 port: u16,
                 max_conn: u32 = 1000
             }
-        "#);
-        let Item::Struct(ref s) = program.items[0] else { panic!() };
+        "#,
+        );
+        let Item::Struct(ref s) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(s.fields.len(), 3);
         assert!(s.fields[0].default.is_none());
         assert!(s.fields[1].default.is_none());
@@ -3265,13 +3612,17 @@ mod tests {
 
     #[test]
     fn generic_enum_parse() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             enum Result<T> {
                 Ok(value: T),
                 Err(msg: String)
             }
-        "#);
-        let Item::Enum(ref e) = program.items[0] else { panic!() };
+        "#,
+        );
+        let Item::Enum(ref e) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(e.name, "Result");
         assert_eq!(e.type_params, vec!["T"]);
         assert_eq!(e.variants.len(), 2);
@@ -3281,14 +3632,18 @@ mod tests {
     fn parse_import() {
         let program = parse("import tallow.http");
         assert!(matches!(program.items[0], Item::Import(_)));
-        let Item::Import(ref i) = program.items[0] else { panic!() };
+        let Item::Import(ref i) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(i.path, vec!["tallow", "http"]);
     }
 
     #[test]
     fn parse_type_alias_private() {
         let program = parse("type Email = private String");
-        let Item::TypeAlias(ref ta) = program.items[0] else { panic!() };
+        let Item::TypeAlias(ref ta) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(ta.name, "Email");
         assert_eq!(ta.qualifier, Some(crate::ast::TypeQualifier::Private));
     }
@@ -3296,7 +3651,9 @@ mod tests {
     #[test]
     fn parse_type_alias_secret() {
         let program = parse("type Password = secret String");
-        let Item::TypeAlias(ref ta) = program.items[0] else { panic!() };
+        let Item::TypeAlias(ref ta) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(ta.name, "Password");
         assert_eq!(ta.qualifier, Some(crate::ast::TypeQualifier::Secret));
     }
@@ -3304,22 +3661,28 @@ mod tests {
     #[test]
     fn parse_const_decl() {
         let program = parse(r#"const MAX: u32 = 100"#);
-        let Item::Const(ref c) = program.items[0] else { panic!() };
+        let Item::Const(ref c) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(c.name, "MAX");
         assert!(c.ty.is_some());
     }
 
     #[test]
     fn parse_impl_block() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             struct Foo { x: i32 }
             impl Foo {
                 fn get_x(self) -> i32 { self.x }
                 fn double(self) -> i32 { self.x * 2 }
             }
-        "#);
+        "#,
+        );
         assert!(matches!(program.items[1], Item::Impl(_)));
-        let Item::Impl(ref imp) = program.items[1] else { panic!() };
+        let Item::Impl(ref imp) = program.items[1] else {
+            panic!()
+        };
         assert_eq!(imp.target, "Foo");
         assert_eq!(imp.methods.len(), 2);
     }
@@ -3327,28 +3690,35 @@ mod tests {
     #[test]
     fn parse_async_function() {
         let program = parse(r#"async fn fetch_data(url: String) -> String { url }"#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert!(f.is_async);
         assert_eq!(f.name, "fetch_data");
     }
 
     #[test]
     fn parse_while_let() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             fn main() {
                 while let Ok(v) = get_next() {
                     print(v)
                 }
             }
-        "#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        "#,
+        );
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         let stmt = &f.body.stmts[0];
         assert!(matches!(stmt.kind, StmtKind::WhileLet { .. }));
     }
 
     #[test]
     fn parse_match_with_patterns() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             fn main() {
                 match x {
                     0 -> print("zero")
@@ -3356,8 +3726,11 @@ mod tests {
                     _ -> print("other")
                 }
             }
-        "#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        "#,
+        );
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         let stmt = &f.body.stmts[0];
         if let StmtKind::Expr { expr } = &stmt.kind {
             if let ExprKind::Match { arms, .. } = &expr.kind {
@@ -3372,12 +3745,16 @@ mod tests {
 
     #[test]
     fn parse_closure() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             fn main() {
                 let f = { x: i32, y: i32 -> x + y }
             }
-        "#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        "#,
+        );
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         let stmt = &f.body.stmts[0];
         if let StmtKind::Let { value, .. } = &stmt.kind {
             assert!(matches!(value.kind, ExprKind::Closure { .. }));
@@ -3388,12 +3765,16 @@ mod tests {
 
     #[test]
     fn parse_bail_desugars_to_return_err() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             fn main() {
                 bail "error message"
             }
-        "#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        "#,
+        );
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         // bail desugars to return Err(...)
         assert!(matches!(f.body.stmts[0].kind, StmtKind::Return(Some(_))));
     }
@@ -3403,7 +3784,9 @@ mod tests {
     #[test]
     fn parse_map_literal() {
         let program = parse(r#"fn main() { let m = {"a": 1, "b": 2} }"#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind {
             assert!(matches!(value.kind, ExprKind::MapLit(_)));
         } else {
@@ -3414,7 +3797,9 @@ mod tests {
     #[test]
     fn parse_empty_array() {
         let program = parse("fn main() { let a = [] }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind {
             if let ExprKind::Array(ref elems) = value.kind {
                 assert_eq!(elems.len(), 0);
@@ -3427,7 +3812,9 @@ mod tests {
     #[test]
     fn parse_nested_field_access() {
         let program = parse("fn main() { let x = a.b.c }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind {
             assert!(matches!(value.kind, ExprKind::FieldAccess { .. }));
         } else {
@@ -3438,7 +3825,9 @@ mod tests {
     #[test]
     fn parse_index_expression() {
         let program = parse("fn main() { let x = arr[0] }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind {
             assert!(matches!(value.kind, ExprKind::Index { .. }));
         } else {
@@ -3449,7 +3838,9 @@ mod tests {
     #[test]
     fn parse_method_call_chain() {
         let program = parse(r#"fn main() { let x = "hello".trim().upper() }"#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind {
             assert!(matches!(value.kind, ExprKind::MethodCall { .. }));
         } else {
@@ -3459,14 +3850,22 @@ mod tests {
 
     #[test]
     fn parse_if_else_if_else() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             fn main() {
                 if true { 1 } else if false { 2 } else { 3 }
             }
-        "#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        "#,
+        );
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Expr { ref expr } = f.body.stmts[0].kind {
-            if let ExprKind::If { else_branch: Some(ElseBranch::ElseIf(_)), .. } = expr.kind {
+            if let ExprKind::If {
+                else_branch: Some(ElseBranch::ElseIf(_)),
+                ..
+            } = expr.kind
+            {
                 // Good — else if parsed correctly
             } else {
                 panic!("expected if with else-if branch");
@@ -3477,42 +3876,54 @@ mod tests {
     #[test]
     fn parse_for_range() {
         let program = parse("fn main() { for i in 0..10 { print(i) } }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert!(matches!(f.body.stmts[0].kind, StmtKind::For { .. }));
     }
 
     #[test]
     fn parse_while_loop() {
         let program = parse("fn main() { while true { break } }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert!(matches!(f.body.stmts[0].kind, StmtKind::While { .. }));
     }
 
     #[test]
     fn parse_loop_stmt() {
         let program = parse("fn main() { loop { break } }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert!(matches!(f.body.stmts[0].kind, StmtKind::Loop { .. }));
     }
 
     #[test]
     fn parse_return_with_value() {
         let program = parse("fn f() -> i32 { return 42 }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert!(matches!(f.body.stmts[0].kind, StmtKind::Return(Some(_))));
     }
 
     #[test]
     fn parse_return_without_value() {
         let program = parse("fn f() { return }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert!(matches!(f.body.stmts[0].kind, StmtKind::Return(None)));
     }
 
     #[test]
     fn parse_cast_expression() {
         let program = parse("fn main() { let x = 42 as f64 }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind {
             assert!(matches!(value.kind, ExprKind::Cast { .. }));
         }
@@ -3521,7 +3932,9 @@ mod tests {
     #[test]
     fn parse_try_expression() {
         let program = parse("fn f() -> Result<i32> { let x = something()?\n x }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind {
             assert!(matches!(value.kind, ExprKind::Try(_)));
         }
@@ -3530,7 +3943,9 @@ mod tests {
     #[test]
     fn parse_string_interpolation() {
         let program = parse(r#"fn main() { let s = "hello {name}" }"#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind {
             assert!(matches!(value.kind, ExprKind::Interpolation(_)));
         }
@@ -3539,7 +3954,9 @@ mod tests {
     #[test]
     fn parse_unary_not() {
         let program = parse("fn main() { let x = !true }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind {
             if let ExprKind::Unary { op, .. } = value.kind {
                 assert_eq!(op, UnOp::Not);
@@ -3552,7 +3969,9 @@ mod tests {
     #[test]
     fn parse_unary_neg() {
         let program = parse("fn main() { let x = -42 }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind {
             // -42 might parse as IntLit(-42) or Unary(Neg, IntLit(42))
             match &value.kind {
@@ -3566,9 +3985,16 @@ mod tests {
     #[test]
     fn parse_struct_literal() {
         let program = parse(r#"fn main() { let p = Point { x: 1, y: 2 } }"#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind {
-            if let ExprKind::StructLit { ref name, ref fields, .. } = value.kind {
+            if let ExprKind::StructLit {
+                ref name,
+                ref fields,
+                ..
+            } = value.kind
+            {
                 assert_eq!(name, "Point");
                 assert_eq!(fields.len(), 2);
             } else {
@@ -3580,7 +4006,9 @@ mod tests {
     #[test]
     fn parse_struct_spread() {
         let program = parse("fn main() { let p = Point { ...other, x: 1 } }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind {
             if let ExprKind::StructLit { spread, .. } = &value.kind {
                 assert!(spread.is_some());
@@ -3593,7 +4021,9 @@ mod tests {
     #[test]
     fn parse_assign_statement() {
         let program = parse("fn main() { var x = 0\n x = 42 }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Expr { ref expr } = f.body.stmts[1].kind {
             assert!(matches!(expr.kind, ExprKind::Assign { .. }));
         }
@@ -3602,7 +4032,9 @@ mod tests {
     #[test]
     fn parse_named_call_args() {
         let program = parse(r#"fn main() { fetch("url", timeout: 5) }"#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Expr { ref expr } = f.body.stmts[0].kind {
             if let ExprKind::Call { ref args, .. } = expr.kind {
                 assert_eq!(args.len(), 2);
@@ -3614,7 +4046,9 @@ mod tests {
     #[test]
     fn parse_block_expression() {
         let program = parse("fn main() { let x = { let a = 1\n a + 2 } }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind {
             assert!(matches!(value.kind, ExprKind::Block(_)));
         }
@@ -3623,7 +4057,9 @@ mod tests {
     #[test]
     fn parse_continue_stmt() {
         let program = parse("fn main() { for i in 0..10 { continue } }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::For { ref body, .. } = f.body.stmts[0].kind {
             assert!(matches!(body.stmts[0].kind, StmtKind::Continue));
         }
@@ -3632,7 +4068,9 @@ mod tests {
     #[test]
     fn parse_break_stmt() {
         let program = parse("fn main() { loop { break } }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Loop { ref body } = f.body.stmts[0].kind {
             assert!(matches!(body.stmts[0].kind, StmtKind::Break));
         }
@@ -3654,10 +4092,12 @@ mod tests {
 
     #[test]
     fn parse_impl_with_method() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             struct Foo { x: i64 }
             impl Foo { fn get_x(self) -> i64 { self.x } }
-        "#);
+        "#,
+        );
         assert!(program.items.iter().any(|i| matches!(i, Item::Impl(_))));
     }
 
@@ -3675,35 +4115,47 @@ mod tests {
 
     #[test]
     fn parse_legal_annotation() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             @legal(basis: .public_data, purpose: "test")
             fn scrape() { }
-        "#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        "#,
+        );
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert!(!f.annotations.is_empty());
     }
 
     #[test]
     fn parse_agent_task_annotation() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             @agent_task(id: task_id, timeout: 60, can_write: false)
             fn research() { }
-        "#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        "#,
+        );
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert!(f.annotations.iter().any(|a| a.name == "agent_task"));
     }
 
     #[test]
     fn parse_async_fn_decl() {
         let program = parse("async fn fetch_data() { }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert!(f.is_async);
     }
 
     #[test]
     fn parse_generic_function() {
         let program = parse("fn first<T>(items: []T) -> T { items[0] }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.type_params.len(), 1);
         assert_eq!(f.type_params[0], "T");
     }
@@ -3711,27 +4163,34 @@ mod tests {
     #[test]
     fn parse_generic_struct() {
         let program = parse("struct Pair<A, B> { first: A, second: B }");
-        let Item::Struct(ref s) = program.items[0] else { panic!() };
+        let Item::Struct(ref s) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(s.type_params.len(), 2);
     }
 
     #[test]
     fn parse_if_let_expression() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             fn main() {
                 if let Ok(val) = compute() {
                     print(val)
                 }
             }
-        "#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        "#,
+        );
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         // The first statement should be an expression statement containing IfLet
         assert!(!f.body.stmts.is_empty());
     }
 
     #[test]
     fn parse_match_expression() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             fn main() {
                 let x = 1
                 x match {
@@ -3740,39 +4199,52 @@ mod tests {
                     _ -> print("other")
                 }
             }
-        "#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        "#,
+        );
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert!(f.body.stmts.len() >= 2);
     }
 
     #[test]
     fn parse_bail_if_statement() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             fn check(n: i64) {
                 bail_if n < 0, "negative"
             }
-        "#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        "#,
+        );
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert!(!f.body.stmts.is_empty());
     }
 
     #[test]
     fn parse_while_let_pattern() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             fn main() {
                 while let Ok(val) = next() {
                     print(val)
                 }
             }
-        "#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        "#,
+        );
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert!(!f.body.stmts.is_empty());
     }
 
     #[test]
     fn parse_struct_with_defaults() {
         let program = parse("struct Config { port: u16 = 8080, debug: bool = false }");
-        let Item::Struct(ref s) = program.items[0] else { panic!() };
+        let Item::Struct(ref s) = program.items[0] else {
+            panic!()
+        };
         assert!(s.fields[0].default.is_some());
         assert!(s.fields[1].default.is_some());
     }
@@ -3780,39 +4252,51 @@ mod tests {
     #[test]
     fn parse_enum_with_data_variants() {
         let program = parse("enum Result { Ok(value: i64), Err(msg: String) }");
-        let Item::Enum(ref e) = program.items[0] else { panic!() };
+        let Item::Enum(ref e) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(e.variants.len(), 2);
     }
 
     #[test]
     fn parse_multiple_annotations() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             @agent_task(id: task_id, timeout: 60)
             @legal(basis: .research, purpose: "test")
             fn research() { }
-        "#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        "#,
+        );
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.annotations.len(), 2);
     }
 
     #[test]
     fn parse_nested_generics() {
         let program = parse("fn process(items: []Result<i64>) { }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert!(!f.params.is_empty());
     }
 
     #[test]
     fn parse_closure_expression() {
         let program = parse("fn main() { let f = { x: i64 -> x * 2 } }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert!(!f.body.stmts.is_empty());
     }
 
     #[test]
     fn parse_return_expression() {
         let program = parse("fn add(a: i64, b: i64) -> i64 { return a + b }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert!(matches!(&f.body.stmts[0].kind, StmtKind::Return(Some(_))));
     }
 
@@ -3821,34 +4305,51 @@ mod tests {
     // 1. Struct with four fields, two having defaults
     #[test]
     fn parse_struct_multiple_fields_with_defaults() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             struct Server {
                 host:     String,
                 port:     u16 = 8080,
                 tls:      bool = false,
                 max_conn: u32 = 1000
             }
-        "#);
-        let Item::Struct(ref s) = program.items[0] else { panic!("expected struct") };
+        "#,
+        );
+        let Item::Struct(ref s) = program.items[0] else {
+            panic!("expected struct")
+        };
         assert_eq!(s.name, "Server");
         assert_eq!(s.fields.len(), 4);
         assert!(s.fields[0].default.is_none(), "host should have no default");
-        assert!(s.fields[1].default.is_some(), "port should have default 8080");
-        assert!(s.fields[2].default.is_some(), "tls should have default false");
-        assert!(s.fields[3].default.is_some(), "max_conn should have default 1000");
+        assert!(
+            s.fields[1].default.is_some(),
+            "port should have default 8080"
+        );
+        assert!(
+            s.fields[2].default.is_some(),
+            "tls should have default false"
+        );
+        assert!(
+            s.fields[3].default.is_some(),
+            "max_conn should have default 1000"
+        );
     }
 
     // 2. Enum with three variants: two unit, one with a data field
     #[test]
     fn parse_enum_mixed_variants() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             enum Status {
                 Active,
                 Inactive,
                 Pending(reason: String)
             }
-        "#);
-        let Item::Enum(ref e) = program.items[0] else { panic!("expected enum") };
+        "#,
+        );
+        let Item::Enum(ref e) = program.items[0] else {
+            panic!("expected enum")
+        };
         assert_eq!(e.name, "Status");
         assert_eq!(e.variants.len(), 3);
         assert_eq!(e.variants[0].name, "Active");
@@ -3863,15 +4364,19 @@ mod tests {
     // 3. Impl block with three methods
     #[test]
     fn parse_impl_multiple_methods() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             struct Point { x: f64, y: f64 }
             impl Point {
                 fn new(x: f64, y: f64) -> Point { Point { x: x, y: y } }
                 fn scale(self, factor: f64) -> Point { Point { x: self.x * factor, y: self.y * factor } }
                 fn magnitude(self) -> f64 { self.x }
             }
-        "#);
-        let Item::Impl(ref imp) = program.items[1] else { panic!("expected impl") };
+        "#,
+        );
+        let Item::Impl(ref imp) = program.items[1] else {
+            panic!("expected impl")
+        };
         assert_eq!(imp.target, "Point");
         assert_eq!(imp.methods.len(), 3);
         assert_eq!(imp.methods[0].name, "new");
@@ -3883,7 +4388,9 @@ mod tests {
     #[test]
     fn parse_const_with_explicit_type() {
         let program = parse("const MAX_CONNECTIONS: u32 = 100_000");
-        let Item::Const(ref c) = program.items[0] else { panic!("expected const") };
+        let Item::Const(ref c) = program.items[0] else {
+            panic!("expected const")
+        };
         assert_eq!(c.name, "MAX_CONNECTIONS");
         assert!(c.ty.is_some());
         let ty = c.ty.as_ref().unwrap();
@@ -3895,7 +4402,9 @@ mod tests {
     #[test]
     fn parse_type_alias_private_qualifier() {
         let program = parse("type Phone = private String");
-        let Item::TypeAlias(ref ta) = program.items[0] else { panic!("expected type alias") };
+        let Item::TypeAlias(ref ta) = program.items[0] else {
+            panic!("expected type alias")
+        };
         assert_eq!(ta.name, "Phone");
         assert_eq!(ta.qualifier, Some(TypeQualifier::Private));
         assert!(matches!(ta.ty.kind, TypeExprKind::Named(ref n) if n == "String"));
@@ -3905,7 +4414,9 @@ mod tests {
     #[test]
     fn parse_type_alias_secret_qualifier() {
         let program = parse("type APIKey = secret String");
-        let Item::TypeAlias(ref ta) = program.items[0] else { panic!("expected type alias") };
+        let Item::TypeAlias(ref ta) = program.items[0] else {
+            panic!("expected type alias")
+        };
         assert_eq!(ta.name, "APIKey");
         assert_eq!(ta.qualifier, Some(TypeQualifier::Secret));
     }
@@ -3914,7 +4425,9 @@ mod tests {
     #[test]
     fn parse_import_three_segment_path() {
         let program = parse("import tallow.crypto.pqc");
-        let Item::Import(ref i) = program.items[0] else { panic!("expected import") };
+        let Item::Import(ref i) = program.items[0] else {
+            panic!("expected import")
+        };
         assert_eq!(i.path, vec!["tallow", "crypto", "pqc"]);
     }
 
@@ -3923,9 +4436,15 @@ mod tests {
     fn parse_multiple_imports() {
         let program = parse("import tallow.http\nimport tallow.crypto\nimport tallow.log");
         assert_eq!(program.items.len(), 3);
-        let Item::Import(ref a) = program.items[0] else { panic!() };
-        let Item::Import(ref b) = program.items[1] else { panic!() };
-        let Item::Import(ref c) = program.items[2] else { panic!() };
+        let Item::Import(ref a) = program.items[0] else {
+            panic!()
+        };
+        let Item::Import(ref b) = program.items[1] else {
+            panic!()
+        };
+        let Item::Import(ref c) = program.items[2] else {
+            panic!()
+        };
         assert_eq!(a.path, vec!["tallow", "http"]);
         assert_eq!(b.path, vec!["tallow", "crypto"]);
         assert_eq!(c.path, vec!["tallow", "log"]);
@@ -3934,7 +4453,8 @@ mod tests {
     // 9. @legal annotation with all common fields
     #[test]
     fn parse_legal_annotation_full_args() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             @legal(
                 basis: .public_data,
                 purpose: "price monitoring",
@@ -3943,8 +4463,11 @@ mod tests {
                 robots_txt: .respect
             )
             fn scrape_prices() { }
-        "#);
-        let Item::Fn(ref f) = program.items[0] else { panic!("expected fn") };
+        "#,
+        );
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!("expected fn")
+        };
         assert_eq!(f.annotations.len(), 1);
         let ann = &f.annotations[0];
         assert_eq!(ann.name, "legal");
@@ -3961,13 +4484,21 @@ mod tests {
     // 10. @agent_task with permission flags
     #[test]
     fn parse_agent_task_permission_flags() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             @agent_task(id: task_id, timeout: 120, can_write: false, can_spawn: false, memory_limit: 256)
             async fn run_agent() { }
-        "#);
-        let Item::Fn(ref f) = program.items[0] else { panic!("expected fn") };
+        "#,
+        );
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!("expected fn")
+        };
         assert!(f.is_async);
-        let ann = f.annotations.iter().find(|a| a.name == "agent_task").unwrap();
+        let ann = f
+            .annotations
+            .iter()
+            .find(|a| a.name == "agent_task")
+            .unwrap();
         let arg_names: Vec<&str> = ann.args.iter().map(|a| a.name.as_str()).collect();
         assert!(arg_names.contains(&"can_write"));
         assert!(arg_names.contains(&"can_spawn"));
@@ -3978,7 +4509,9 @@ mod tests {
     #[test]
     fn parse_let_destructure_tuple() {
         let program = parse("fn main() { let (data, err) = parse(raw) }");
-        let Item::Fn(ref f) = program.items[0] else { panic!("expected fn") };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!("expected fn")
+        };
         let stmt = &f.body.stmts[0];
         if let StmtKind::LetDestructure { ref names, .. } = stmt.kind {
             assert_eq!(names.len(), 2);
@@ -3993,7 +4526,9 @@ mod tests {
     #[test]
     fn parse_let_destructure_three_names() {
         let program = parse("fn main() { let (a, b, c) = triple() }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         let stmt = &f.body.stmts[0];
         if let StmtKind::LetDestructure { ref names, .. } = stmt.kind {
             assert_eq!(names.len(), 3);
@@ -4006,29 +4541,37 @@ mod tests {
     // 13. While-let with Err pattern
     #[test]
     fn parse_while_let_err_pattern() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             fn drain() {
                 while let Err(msg) = try_pop() {
                     log(msg)
                 }
             }
-        "#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        "#,
+        );
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert!(matches!(f.body.stmts[0].kind, StmtKind::WhileLet { .. }));
     }
 
     // 14. Loop with break carrying a value (break is just a stmt here)
     #[test]
     fn parse_loop_with_break_and_continue() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             fn main() {
                 loop {
                     if done { break }
                     continue
                 }
             }
-        "#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        "#,
+        );
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         let StmtKind::Loop { ref body } = f.body.stmts[0].kind else {
             panic!("expected loop");
         };
@@ -4040,13 +4583,17 @@ mod tests {
     // 15. bail statement desugars to Return(Err(...))
     #[test]
     fn parse_bail_statement() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             fn validate(n: i64) -> Result<i64> {
                 bail "too small"
                 Ok(n)
             }
-        "#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        "#,
+        );
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         // bail desugars to return Err(...)
         assert!(matches!(f.body.stmts[0].kind, StmtKind::Return(Some(_))));
     }
@@ -4054,13 +4601,17 @@ mod tests {
     // 16. bail_if with condition and message
     #[test]
     fn parse_bail_if_with_condition() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             fn check_range(n: i64) -> Result<i64> {
                 bail_if n > 1000, "value exceeds maximum"
                 Ok(n)
             }
-        "#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        "#,
+        );
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         // bail_if desugars to if { return Err(...) }
         assert!(matches!(f.body.stmts[0].kind, StmtKind::Expr { .. }));
     }
@@ -4068,12 +4619,19 @@ mod tests {
     // 17. String interpolation with multiple expressions
     #[test]
     fn parse_string_interpolation_multiple_exprs() {
-        let program = parse(r#"fn main() { let s = "fetched {count} items from {domain} in {ms}ms" }"#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let program =
+            parse(r#"fn main() { let s = "fetched {count} items from {domain} in {ms}ms" }"#);
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind {
             if let ExprKind::Interpolation(ref parts) = value.kind {
                 // Should have literal and expr segments totaling >= 4 parts
-                assert!(parts.len() >= 4, "expected multiple interpolation parts, got {}", parts.len());
+                assert!(
+                    parts.len() >= 4,
+                    "expected multiple interpolation parts, got {}",
+                    parts.len()
+                );
             } else {
                 panic!("expected interpolation");
             }
@@ -4085,8 +4643,12 @@ mod tests {
     // 18. Map literal with multiple key-value pairs
     #[test]
     fn parse_map_literal_multiple_pairs() {
-        let program = parse(r#"fn main() { let h = {"Content-Type": "application/json", "Accept": "text/html", "X-Key": "v"} }"#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let program = parse(
+            r#"fn main() { let h = {"Content-Type": "application/json", "Accept": "text/html", "X-Key": "v"} }"#,
+        );
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind {
             if let ExprKind::MapLit(ref pairs) = value.kind {
                 assert_eq!(pairs.len(), 3);
@@ -4102,9 +4664,16 @@ mod tests {
     #[test]
     fn parse_struct_literal_self_spread() {
         let program = parse("fn main() { let p2 = Config { ...self, port: 9090 } }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind {
-            if let ExprKind::StructLit { ref spread, ref fields, .. } = value.kind {
+            if let ExprKind::StructLit {
+                ref spread,
+                ref fields,
+                ..
+            } = value.kind
+            {
                 assert!(spread.is_some(), "expected spread");
                 assert_eq!(fields.len(), 1);
                 assert_eq!(fields[0].name, "port");
@@ -4120,7 +4689,9 @@ mod tests {
     #[test]
     fn parse_cast_to_u8() {
         let program = parse("fn main() { let b = value as u8 }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind {
             if let ExprKind::Cast { ref ty, .. } = value.kind {
                 assert!(matches!(ty.kind, TypeExprKind::Named(ref n) if n == "u8"));
@@ -4136,7 +4707,9 @@ mod tests {
     #[test]
     fn parse_try_on_method_call() {
         let program = parse(r#"fn f() -> Result<String> { let s = resp.text()? s }"#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind {
             assert!(matches!(value.kind, ExprKind::Try(_)));
         } else {
@@ -4148,7 +4721,9 @@ mod tests {
     #[test]
     fn parse_await_on_async_call() {
         let program = parse("async fn main() { let r = fetch_data().await }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind {
             assert!(matches!(value.kind, ExprKind::Await(_)));
         } else {
@@ -4160,7 +4735,9 @@ mod tests {
     #[test]
     fn parse_index_nonzero() {
         let program = parse("fn main() { let x = items[42] }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind {
             if let ExprKind::Index { ref index, .. } = value.kind {
                 assert!(matches!(index.kind, ExprKind::IntLit(42)));
@@ -4176,7 +4753,9 @@ mod tests {
     #[test]
     fn parse_unary_bitnot() {
         let program = parse("fn main() { let x = ~flags }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind {
             if let ExprKind::Unary { op, .. } = value.kind {
                 assert_eq!(op, UnOp::BitNot);
@@ -4191,16 +4770,26 @@ mod tests {
     // 25. Nested if/else-if/else with three branches
     #[test]
     fn parse_triple_branch_if() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             fn classify(n: i64) -> String {
                 if n > 100 { "big" } else if n > 10 { "medium" } else { "small" }
             }
-        "#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        "#,
+        );
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Expr { ref expr } = f.body.stmts[0].kind {
             // Top-level if should have an else-if branch
             assert!(
-                matches!(expr.kind, ExprKind::If { else_branch: Some(ElseBranch::ElseIf(_)), .. }),
+                matches!(
+                    expr.kind,
+                    ExprKind::If {
+                        else_branch: Some(ElseBranch::ElseIf(_)),
+                        ..
+                    }
+                ),
                 "expected if with else-if branch"
             );
         } else {
@@ -4211,7 +4800,8 @@ mod tests {
     // 26. Match with variant pattern binding
     #[test]
     fn parse_match_variant_binding() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             fn describe(s: Status) {
                 s match {
                     Active          -> print("active")
@@ -4219,8 +4809,11 @@ mod tests {
                     _               -> print("other")
                 }
             }
-        "#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        "#,
+        );
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Expr { ref expr } = f.body.stmts[0].kind {
             if let ExprKind::Match { ref arms, .. } = expr.kind {
                 assert_eq!(arms.len(), 3);
@@ -4238,8 +4831,15 @@ mod tests {
     #[test]
     fn parse_for_loop_over_collection() {
         let program = parse("fn main() { for item in items { process(item) } }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
-        if let StmtKind::For { ref binding, ref iter, .. } = f.body.stmts[0].kind {
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
+        if let StmtKind::For {
+            ref binding,
+            ref iter,
+            ..
+        } = f.body.stmts[0].kind
+        {
             assert_eq!(binding, "item");
             assert!(matches!(iter.kind, ExprKind::Ident(ref n) if n == "items"));
         } else {
@@ -4251,7 +4851,9 @@ mod tests {
     #[test]
     fn parse_closure_multiple_typed_params() {
         let program = parse(r#"fn main() { let f = { a: i64, b: i64, c: i64 -> a + b + c } }"#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind {
             if let ExprKind::Closure { ref params, .. } = value.kind {
                 assert_eq!(params.len(), 3);
@@ -4272,7 +4874,9 @@ mod tests {
     #[test]
     fn parse_method_chain_deep() {
         let program = parse(r#"fn main() { let r = data.filter().map().flatten().collect() }"#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind {
             assert!(matches!(value.kind, ExprKind::MethodCall { .. }));
         } else {
@@ -4284,7 +4888,9 @@ mod tests {
     #[test]
     fn parse_field_chain_three_levels() {
         let program = parse("fn main() { let x = server.config.tls.enabled }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind {
             // Outermost should be FieldAccess
             if let ExprKind::FieldAccess { ref field, .. } = value.kind {
@@ -4300,8 +4906,11 @@ mod tests {
     // 31. Array literal containing struct literals
     #[test]
     fn parse_array_of_struct_literals() {
-        let program = parse(r#"fn main() { let pts = [Point { x: 0, y: 0 }, Point { x: 1, y: 1 }] }"#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let program =
+            parse(r#"fn main() { let pts = [Point { x: 0, y: 0 }, Point { x: 1, y: 1 }] }"#);
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind {
             if let ExprKind::Array(ref elems) = value.kind {
                 assert_eq!(elems.len(), 2);
@@ -4318,8 +4927,11 @@ mod tests {
     // 32. Named function arguments with mixed named and positional
     #[test]
     fn parse_named_args_mixed() {
-        let program = parse(r#"fn main() { fetch("https://example.com", timeout: 10, rotate_ip: true) }"#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let program =
+            parse(r#"fn main() { fetch("https://example.com", timeout: 10, rotate_ip: true) }"#);
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Expr { ref expr } = f.body.stmts[0].kind {
             if let ExprKind::Call { ref args, .. } = expr.kind {
                 assert_eq!(args.len(), 3);
@@ -4341,7 +4953,9 @@ mod tests {
     #[test]
     fn parse_async_fn_with_return_type() {
         let program = parse("async fn connect(host: String) -> Result<Conn> { }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert!(f.is_async);
         assert_eq!(f.name, "connect");
         assert_eq!(f.params.len(), 1);
@@ -4351,13 +4965,17 @@ mod tests {
     // 34. Generic struct with single type param and methods
     #[test]
     fn parse_generic_struct_single_param() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             struct Queue<T> {
                 items: []T,
                 cap:   u32 = 256
             }
-        "#);
-        let Item::Struct(ref s) = program.items[0] else { panic!("expected struct") };
+        "#,
+        );
+        let Item::Struct(ref s) = program.items[0] else {
+            panic!("expected struct")
+        };
         assert_eq!(s.name, "Queue");
         assert_eq!(s.type_params.len(), 1);
         assert_eq!(s.type_params[0], "T");
@@ -4369,12 +4987,15 @@ mod tests {
     #[test]
     fn parse_fn_returning_optional() {
         let program = parse("fn find(id: u64) -> User? { nil }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.name, "find");
         let ret = f.return_type.as_ref().expect("expected return type");
         assert!(
             matches!(ret.kind, TypeExprKind::Optional(_)),
-            "expected Optional return type, got {:?}", ret.kind
+            "expected Optional return type, got {:?}",
+            ret.kind
         );
     }
 
@@ -4382,7 +5003,9 @@ mod tests {
     #[test]
     fn parse_fn_no_params_no_return() {
         let program = parse("fn init() { }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.name, "init");
         assert!(f.params.is_empty());
         assert!(f.return_type.is_none());
@@ -4393,8 +5016,15 @@ mod tests {
     #[test]
     fn parse_var_declaration() {
         let program = parse("fn main() { var count: i64 = 0 }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
-        if let StmtKind::Var { ref name, ref ty, ref value } = f.body.stmts[0].kind {
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
+        if let StmtKind::Var {
+            ref name,
+            ref ty,
+            ref value,
+        } = f.body.stmts[0].kind
+        {
             assert_eq!(name, "count");
             assert!(ty.is_some());
             assert!(matches!(value.kind, ExprKind::IntLit(0)));
@@ -4407,9 +5037,14 @@ mod tests {
     #[test]
     fn parse_logical_and_or() {
         let program = parse("fn main() { let x = a && b\n let y = c || d }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind {
-            assert!(matches!(value.kind, ExprKind::Binary { op: BinOp::And, .. }));
+            assert!(matches!(
+                value.kind,
+                ExprKind::Binary { op: BinOp::And, .. }
+            ));
         } else {
             panic!("expected let");
         }
@@ -4424,7 +5059,9 @@ mod tests {
     #[test]
     fn parse_nil_literal() {
         let program = parse("fn main() { let x = nil }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind {
             assert!(matches!(value.kind, ExprKind::Nil));
         } else {
@@ -4436,7 +5073,9 @@ mod tests {
     #[test]
     fn parse_bool_literals() {
         let program = parse("fn main() { let a = true\n let b = false }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind {
             assert!(matches!(value.kind, ExprKind::BoolLit(true)));
         }
@@ -4449,7 +5088,9 @@ mod tests {
     #[test]
     fn parse_float_literal() {
         let program = parse("fn main() { let rate: f64 = 3.14 }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind {
             assert!(matches!(value.kind, ExprKind::FloatLit(_)));
         } else {
@@ -4461,7 +5102,9 @@ mod tests {
     #[test]
     fn parse_nested_call_as_arg() {
         let program = parse(r#"fn main() { process(parse(read_file("path"))) }"#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Expr { ref expr } = f.body.stmts[0].kind {
             if let ExprKind::Call { ref args, .. } = expr.kind {
                 assert_eq!(args.len(), 1);
@@ -4476,21 +5119,29 @@ mod tests {
     // 43. Dot-ident annotation value (e.g. .public_data)
     #[test]
     fn parse_dot_ident_annotation_value() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             @legal(basis: .legitimate_interest, purpose: "analytics")
             fn collect() { }
-        "#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        "#,
+        );
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         let ann = &f.annotations[0];
         let basis_arg = ann.args.iter().find(|a| a.name == "basis").unwrap();
-        assert!(matches!(basis_arg.value.kind, ExprKind::DotIdent(ref s) if s == "legitimate_interest"));
+        assert!(
+            matches!(basis_arg.value.kind, ExprKind::DotIdent(ref s) if s == "legitimate_interest")
+        );
     }
 
     // 44. Compound assignment operators desugar to Assign(Binary)
     #[test]
     fn parse_compound_assign_add() {
         let program = parse("fn main() { var x = 0\n x += 5 }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         // x += 5 desugars to x = x + 5, which is Assign { target: x, value: Binary(Add, x, 5) }
         if let StmtKind::Expr { ref expr } = f.body.stmts[1].kind {
             assert!(matches!(expr.kind, ExprKind::Assign { .. }));
@@ -4503,12 +5154,17 @@ mod tests {
     #[test]
     fn parse_eq_neq_operators() {
         let program = parse("fn main() { let a = x == 0\n let b = y != 0 }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind {
             assert!(matches!(value.kind, ExprKind::Binary { op: BinOp::Eq, .. }));
         }
         if let StmtKind::Let { ref value, .. } = f.body.stmts[1].kind {
-            assert!(matches!(value.kind, ExprKind::Binary { op: BinOp::Neq, .. }));
+            assert!(matches!(
+                value.kind,
+                ExprKind::Binary { op: BinOp::Neq, .. }
+            ));
         }
     }
 
@@ -4516,7 +5172,9 @@ mod tests {
     #[test]
     fn parse_generic_function_three_params() {
         let program = parse("fn triple<A, B, C>(a: A, b: B, c: C) -> A { a }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.type_params.len(), 3);
         assert_eq!(f.type_params, vec!["A", "B", "C"]);
         assert_eq!(f.params.len(), 3);
@@ -4526,7 +5184,9 @@ mod tests {
     #[test]
     fn parse_slice_type_param() {
         let program = parse("fn sum(values: []i64) -> i64 { 0 }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.params.len(), 1);
         assert!(matches!(f.params[0].ty.kind, TypeExprKind::Slice(_)));
     }
@@ -4535,7 +5195,9 @@ mod tests {
     #[test]
     fn parse_tuple_return_type() {
         let program = parse("fn split(s: String) -> (String, String) { }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         let ret = f.return_type.as_ref().expect("expected return type");
         if let TypeExprKind::Tuple(ref elems) = ret.kind {
             assert_eq!(elems.len(), 2);
@@ -4548,7 +5210,9 @@ mod tests {
     #[test]
     fn parse_string_literal_call_arg() {
         let program = parse(r#"fn main() { log("hello world") }"#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Expr { ref expr } = f.body.stmts[0].kind {
             if let ExprKind::Call { ref args, .. } = expr.kind {
                 assert_eq!(args.len(), 1);
@@ -4562,21 +5226,33 @@ mod tests {
     // 50. Trailing closure syntax on method call
     #[test]
     fn parse_trailing_closure_on_method() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             fn main() {
                 let results = items.map { x -> x * 2 }
             }
-        "#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        "#,
+        );
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind {
             // .map { ... } should produce a MethodCall with closure arg
-            if let ExprKind::MethodCall { ref method, ref args, .. } = value.kind {
+            if let ExprKind::MethodCall {
+                ref method,
+                ref args,
+                ..
+            } = value.kind
+            {
                 assert_eq!(method, "map");
                 // The trailing closure becomes the sole argument
                 assert_eq!(args.len(), 1);
                 assert!(matches!(args[0].value.kind, ExprKind::Closure { .. }));
             } else {
-                panic!("expected method call with trailing closure, got {:?}", value.kind);
+                panic!(
+                    "expected method call with trailing closure, got {:?}",
+                    value.kind
+                );
             }
         } else {
             panic!("expected let");
@@ -4587,10 +5263,17 @@ mod tests {
     #[test]
     fn parse_field_then_method_call() {
         let program = parse(r#"fn main() { let n = user.name.len() }"#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind {
             // user.name.len() — outermost is MethodCall(.len) on FieldAccess(.name)
-            if let ExprKind::MethodCall { ref method, ref object, .. } = value.kind {
+            if let ExprKind::MethodCall {
+                ref method,
+                ref object,
+                ..
+            } = value.kind
+            {
                 assert_eq!(method, "len");
                 assert!(matches!(object.kind, ExprKind::FieldAccess { .. }));
             } else {
@@ -4605,9 +5288,16 @@ mod tests {
     #[test]
     fn parse_index_then_method() {
         let program = parse(r#"fn main() { let v = items[0].value() }"#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::Let { ref value, .. } = f.body.stmts[0].kind {
-            if let ExprKind::MethodCall { ref method, ref object, .. } = value.kind {
+            if let ExprKind::MethodCall {
+                ref method,
+                ref object,
+                ..
+            } = value.kind
+            {
                 assert_eq!(method, "value");
                 assert!(matches!(object.kind, ExprKind::Index { .. }));
             } else {
@@ -4622,22 +5312,28 @@ mod tests {
     #[test]
     fn parse_deeply_nested_generic_type() {
         let program = parse("fn nested(m: Map<String, []Result<i64>>) { }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.params.len(), 1);
         // Top-level type should be Generic { name: "Map", ... }
-        assert!(matches!(f.params[0].ty.kind, TypeExprKind::Generic { ref name, .. } if name == "Map"));
+        assert!(
+            matches!(f.params[0].ty.kind, TypeExprKind::Generic { ref name, .. } if name == "Map")
+        );
     }
 
     // 54. Multiple top-level items parsed in order
     #[test]
     fn parse_multiple_top_level_items() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             const VERSION: String = "0.1.0"
             type Email = private String
             struct User { id: u64, email: Email }
             enum Role { Admin, Guest }
             fn main() { }
-        "#);
+        "#,
+        );
         assert_eq!(program.items.len(), 5);
         assert!(matches!(program.items[0], Item::Const(_)));
         assert!(matches!(program.items[1], Item::TypeAlias(_)));
@@ -4649,11 +5345,15 @@ mod tests {
     // 55. Custom annotation with a named arg (unknown annotations parse generically)
     #[test]
     fn parse_custom_annotation_named_arg() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             @requires_scale(level: .high)
             fn main() { }
-        "#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        "#,
+        );
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.annotations.len(), 1);
         let ann = &f.annotations[0];
         assert_eq!(ann.name, "requires_scale");
@@ -4668,14 +5368,18 @@ mod tests {
     fn parse_shr_split_in_nested_generic() {
         // >> should be split into > > when inside generic type args
         let program = parse("fn process(r: Result<Result<i64>>) { }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.params.len(), 1);
         // Outer type: Result<Result<i64>>
         if let TypeExprKind::Generic { ref name, ref args } = f.params[0].ty.kind {
             assert_eq!(name, "Result");
             assert_eq!(args.len(), 1);
             // Inner type: Result<i64>
-            assert!(matches!(args[0].kind, TypeExprKind::Generic { ref name, .. } if name == "Result"));
+            assert!(
+                matches!(args[0].kind, TypeExprKind::Generic { ref name, .. } if name == "Result")
+            );
         } else {
             panic!("expected Generic type");
         }
@@ -4684,15 +5388,21 @@ mod tests {
     #[test]
     fn parse_triple_nested_generic() {
         let program = parse("fn deep(x: Map<String, Result<Option<i64>>>) { }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.params.len(), 1);
-        assert!(matches!(f.params[0].ty.kind, TypeExprKind::Generic { ref name, .. } if name == "Map"));
+        assert!(
+            matches!(f.params[0].ty.kind, TypeExprKind::Generic { ref name, .. } if name == "Map")
+        );
     }
 
     #[test]
     fn parse_empty_fn_body() {
         let program = parse("fn noop() { }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.name, "noop");
         assert!(f.body.stmts.is_empty());
     }
@@ -4700,7 +5410,9 @@ mod tests {
     #[test]
     fn parse_fn_single_return() {
         let program = parse("fn answer() -> i32 { 42 }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.name, "answer");
         assert_eq!(f.body.stmts.len(), 1);
     }
@@ -4708,49 +5420,63 @@ mod tests {
     #[test]
     fn parse_let_with_explicit_type() {
         let program = parse("fn main() { let x: i64 = 42 }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.body.stmts.len(), 1);
     }
 
     #[test]
     fn parse_var_mutable_binding() {
         let program = parse("fn main() { var count = 0 }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.body.stmts.len(), 1);
     }
 
     #[test]
     fn parse_if_else_chain() {
         let program = parse("fn main() { if true { 1 } else if false { 2 } else { 3 } }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.body.stmts.len(), 1);
     }
 
     #[test]
     fn parse_match_with_wildcard() {
         let program = parse(r#"fn main() { match x { 1 -> "a" _ -> "b" } }"#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.body.stmts.len(), 1);
     }
 
     #[test]
     fn parse_for_range_loop() {
         let program = parse("fn main() { for i in 0..10 { print(i) } }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.body.stmts.len(), 1);
     }
 
     #[test]
     fn parse_for_in_array_loop() {
         let program = parse(r#"fn main() { for item in items { print(item) } }"#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.body.stmts.len(), 1);
     }
 
     #[test]
     fn parse_struct_two_fields_default() {
         let program = parse("struct Config { port: u16 = 8080, host: String }");
-        let Item::Struct(ref s) = program.items[0] else { panic!() };
+        let Item::Struct(ref s) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(s.name, "Config");
         assert_eq!(s.fields.len(), 2);
     }
@@ -4758,7 +5484,9 @@ mod tests {
     #[test]
     fn parse_enum_with_payload() {
         let program = parse(r#"enum Status { Active, Pending(reason: String) }"#);
-        let Item::Enum(ref e) = program.items[0] else { panic!() };
+        let Item::Enum(ref e) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(e.name, "Status");
         assert_eq!(e.variants.len(), 2);
     }
@@ -4772,154 +5500,198 @@ mod tests {
     #[test]
     fn parse_const_string_declaration() {
         let program = parse(r#"const VERSION = "0.1.0""#);
-        let Item::Const(ref c) = program.items[0] else { panic!() };
+        let Item::Const(ref c) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(c.name, "VERSION");
     }
 
     #[test]
     fn parse_private_type_alias_email() {
         let program = parse("type Email = private String");
-        let Item::TypeAlias(ref t) = program.items[0] else { panic!() };
+        let Item::TypeAlias(ref t) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(t.name, "Email");
     }
 
     #[test]
     fn parse_secret_type_alias_apikey() {
         let program = parse("type APIKey = secret String");
-        let Item::TypeAlias(ref t) = program.items[0] else { panic!() };
+        let Item::TypeAlias(ref t) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(t.name, "APIKey");
     }
 
     #[test]
     fn parse_fn_multiple_params() {
         let program = parse("fn add(a: i32, b: i32, c: i32) -> i32 { a + b + c }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.params.len(), 3);
     }
 
     #[test]
     fn parse_closure_no_params() {
         let program = parse("fn main() { let f = { 42 } }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.body.stmts.len(), 1);
     }
 
     #[test]
     fn parse_closure_two_params() {
         let program = parse("fn main() { let f = { a: i32, b: i32 -> a + b } }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.body.stmts.len(), 1);
     }
 
     #[test]
     fn parse_struct_instantiation() {
         let program = parse(r#"fn main() { let p = Point { x: 10, y: 20 } }"#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.body.stmts.len(), 1);
     }
 
     #[test]
     fn parse_method_chain_two() {
         let program = parse(r#"fn main() { let x = "hello".trim().len() }"#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.body.stmts.len(), 1);
     }
 
     #[test]
     fn parse_array_index_access() {
         let program = parse("fn main() { let x = arr[0] }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.body.stmts.len(), 1);
     }
 
     #[test]
     fn parse_string_interpolation_simple() {
         let program = parse(r#"fn main() { let msg = "hello {name}" }"#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.body.stmts.len(), 1);
     }
 
     #[test]
     fn parse_bail_if_with_message() {
         let program = parse(r#"fn check(x: i32) -> Result<i32> { bail_if x == 0, "zero" }"#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert!(!f.body.stmts.is_empty());
     }
 
     #[test]
     fn parse_try_operator() {
         let program = parse("fn process() -> Result<i32> { let x = compute()? }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.body.stmts.len(), 1);
     }
 
     #[test]
     fn parse_while_let_ok_pattern() {
         let program = parse("fn main() { while let Ok(val) = next() { print(val) } }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.body.stmts.len(), 1);
     }
 
     #[test]
     fn parse_async_fn_declaration() {
         let program = parse("async fn fetch_data(url: String) -> Result<String> { Ok(url) }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert!(f.is_async);
     }
 
     #[test]
     fn parse_compound_assign_plus_eq() {
         let program = parse("fn main() { var x = 0\n x += 1 }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.body.stmts.len(), 2);
     }
 
     #[test]
     fn parse_compound_assign_minus_eq() {
         let program = parse("fn main() { var x = 10\n x -= 3 }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.body.stmts.len(), 2);
     }
 
     #[test]
     fn parse_compound_assign_mul_eq() {
         let program = parse("fn main() { var x = 2\n x *= 5 }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.body.stmts.len(), 2);
     }
 
     #[test]
     fn parse_nested_match_arms() {
         let program = parse(r#"fn main() { match x { 1 -> "a" 2 -> "b" _ -> "c" } }"#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.body.stmts.len(), 1);
     }
 
     #[test]
     fn parse_map_literal_two_entries() {
         let program = parse(r#"fn main() { let m = {"a": 1, "b": 2} }"#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.body.stmts.len(), 1);
     }
 
     #[test]
     fn parse_array_literal_empty() {
         let program = parse("fn main() { let a = [] }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.body.stmts.len(), 1);
     }
 
     #[test]
     fn parse_method_chain_map_filter() {
         let program = parse(r#"fn main() { items.map { x -> x }.filter { y -> y > 0 } }"#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.body.stmts.len(), 1);
     }
 
     #[test]
     fn parse_struct_two_defaults() {
         let program = parse("struct Config { port: u16 = 8080, host: String = \"localhost\" }");
-        let Item::Struct(ref s) = program.items[0] else { panic!() };
+        let Item::Struct(ref s) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(s.fields.len(), 2);
         assert!(s.fields[0].default.is_some());
         assert!(s.fields[1].default.is_some());
@@ -4928,7 +5700,9 @@ mod tests {
     #[test]
     fn parse_enum_mixed_field_counts() {
         let program = parse("enum Shape { Circle(r: f64), Rect(w: f64, h: f64), Point }");
-        let Item::Enum(ref e) = program.items[0] else { panic!() };
+        let Item::Enum(ref e) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(e.variants.len(), 3);
         assert_eq!(e.variants[0].fields.len(), 1);
         assert_eq!(e.variants[1].fields.len(), 2);
@@ -4938,21 +5712,28 @@ mod tests {
     #[test]
     fn parse_for_range_0_to_10() {
         let program = parse("fn main() { for i in 0..10 { print(i) } }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.body.stmts.len(), 1);
     }
 
     #[test]
     fn parse_while_let_ok_binding() {
         let program = parse("fn main() { while let Ok(v) = try_get() { print(v) } }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.body.stmts.len(), 1);
     }
 
     #[test]
     fn parse_if_let_with_else_branch() {
-        let program = parse(r#"fn main() { if let Ok(v) = result { print(v) } else { print("err") } }"#);
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let program =
+            parse(r#"fn main() { if let Ok(v) = result { print(v) } else { print("err") } }"#);
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.body.stmts.len(), 1);
     }
 
@@ -4966,21 +5747,27 @@ mod tests {
     #[test]
     fn parse_type_alias_private_email() {
         let program = parse("type Email = private String");
-        let Item::TypeAlias(ref t) = program.items[0] else { panic!() };
+        let Item::TypeAlias(ref t) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(t.name, "Email");
     }
 
     #[test]
     fn parse_type_alias_secret_token() {
         let program = parse("type Token = secret String");
-        let Item::TypeAlias(ref t) = program.items[0] else { panic!() };
+        let Item::TypeAlias(ref t) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(t.name, "Token");
     }
 
     #[test]
     fn parse_let_destructure_two_names() {
         let program = parse("fn main() { let (a, b) = get_pair() }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         if let StmtKind::LetDestructure { names, .. } = &f.body.stmts[0].kind {
             assert_eq!(names.len(), 2);
         } else {
@@ -4991,14 +5778,18 @@ mod tests {
     #[test]
     fn parse_closure_two_typed_params() {
         let program = parse("fn main() { let f = { x: i32, y: i32 -> x + y } }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.body.stmts.len(), 1);
     }
 
     #[test]
     fn parse_try_operator_postfix() {
         let program = parse("fn get() -> i64 { fetch(url)? }");
-        let Item::Fn(ref f) = program.items[0] else { panic!() };
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!()
+        };
         assert_eq!(f.body.stmts.len(), 1);
     }
 
@@ -5006,12 +5797,16 @@ mod tests {
 
     #[test]
     fn trait_parse_basic() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             trait Display {
                 fn to_string(self) -> String
             }
-        "#);
-        let Item::Trait(ref t) = program.items[0] else { panic!("expected trait") };
+        "#,
+        );
+        let Item::Trait(ref t) = program.items[0] else {
+            panic!("expected trait")
+        };
         assert_eq!(t.name, "Display");
         assert_eq!(t.methods.len(), 1);
         assert_eq!(t.methods[0].name, "to_string");
@@ -5022,7 +5817,8 @@ mod tests {
 
     #[test]
     fn trait_parse_impl_for_type() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             struct Point { x: i32, y: i32 }
             trait Display {
                 fn to_string(self) -> String
@@ -5030,8 +5826,11 @@ mod tests {
             impl Display for Point {
                 fn to_string(self) -> String { "point" }
             }
-        "#);
-        let Item::Impl(ref imp) = program.items[2] else { panic!("expected impl") };
+        "#,
+        );
+        let Item::Impl(ref imp) = program.items[2] else {
+            panic!("expected impl")
+        };
         assert_eq!(imp.trait_name, Some("Display".to_string()));
         assert_eq!(imp.target, "Point");
         assert_eq!(imp.methods.len(), 1);
@@ -5040,14 +5839,18 @@ mod tests {
 
     #[test]
     fn trait_parse_multiple_methods() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             trait Serializable {
                 fn serialize(self) -> String
                 fn size(self) -> i64
                 fn name(self) -> String
             }
-        "#);
-        let Item::Trait(ref t) = program.items[0] else { panic!("expected trait") };
+        "#,
+        );
+        let Item::Trait(ref t) = program.items[0] else {
+            panic!("expected trait")
+        };
         assert_eq!(t.name, "Serializable");
         assert_eq!(t.methods.len(), 3);
         assert_eq!(t.methods[0].name, "serialize");
@@ -5057,13 +5860,17 @@ mod tests {
 
     #[test]
     fn trait_parse_with_type_params() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             trait Container<T> {
                 fn get(self, index: i64) -> T
                 fn len(self) -> i64
             }
-        "#);
-        let Item::Trait(ref t) = program.items[0] else { panic!("expected trait") };
+        "#,
+        );
+        let Item::Trait(ref t) = program.items[0] else {
+            panic!("expected trait")
+        };
         assert_eq!(t.name, "Container");
         assert_eq!(t.type_params, vec!["T".to_string()]);
         assert_eq!(t.methods.len(), 2);
@@ -5072,11 +5879,13 @@ mod tests {
     #[test]
     fn trait_ast_item_variant() {
         // Verify Item::Trait variant exists and has correct span
-        let program = parse(r#"
+        let program = parse(
+            r#"
             trait Hashable {
                 fn hash(self) -> i64
             }
-        "#);
+        "#,
+        );
         assert!(matches!(program.items[0], Item::Trait(_)));
         let span = program.items[0].span();
         assert!(span.start < span.end);
@@ -5085,26 +5894,34 @@ mod tests {
     #[test]
     fn trait_parse_inherent_impl_still_works() {
         // Ensure inherent impls (without trait) still work
-        let program = parse(r#"
+        let program = parse(
+            r#"
             struct Foo { x: i32 }
             impl Foo {
                 fn get_x(self) -> i32 { self.x }
             }
-        "#);
-        let Item::Impl(ref imp) = program.items[1] else { panic!("expected impl") };
+        "#,
+        );
+        let Item::Impl(ref imp) = program.items[1] else {
+            panic!("expected impl")
+        };
         assert_eq!(imp.trait_name, None);
         assert_eq!(imp.target, "Foo");
     }
 
     #[test]
     fn trait_parse_default_method_body() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             trait Greet {
                 fn greet(self) -> String { "hello" }
                 fn name(self) -> String
             }
-        "#);
-        let Item::Trait(ref t) = program.items[0] else { panic!("expected trait") };
+        "#,
+        );
+        let Item::Trait(ref t) = program.items[0] else {
+            panic!("expected trait")
+        };
         assert_eq!(t.methods.len(), 2);
         assert!(t.methods[0].has_default);
         assert!(t.methods[0].body.is_some());
@@ -5114,20 +5931,28 @@ mod tests {
 
     #[test]
     fn trait_parse_impl_trait_param_type() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             fn do_thing(s: impl Shape) -> i64 { 0 }
-        "#);
-        let Item::Fn(ref f) = program.items[0] else { panic!("expected fn") };
+        "#,
+        );
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!("expected fn")
+        };
         assert_eq!(f.params.len(), 1);
         assert!(matches!(f.params[0].ty.kind, TypeExprKind::ImplTrait(ref n) if n == "Shape"));
     }
 
     #[test]
     fn trait_parse_dyn_trait_param_type() {
-        let program = parse(r#"
+        let program = parse(
+            r#"
             fn do_thing(s: dyn Shape) -> i64 { 0 }
-        "#);
-        let Item::Fn(ref f) = program.items[0] else { panic!("expected fn") };
+        "#,
+        );
+        let Item::Fn(ref f) = program.items[0] else {
+            panic!("expected fn")
+        };
         assert_eq!(f.params.len(), 1);
         assert!(matches!(f.params[0].ty.kind, TypeExprKind::DynTrait(ref n) if n == "Shape"));
     }
