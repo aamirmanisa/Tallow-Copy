@@ -25,6 +25,7 @@ pub mod osint;
 pub mod process;
 pub mod rand;
 pub mod regex;
+pub mod sync;
 pub mod time;
 pub mod transfer;
 pub mod transfer_net;
@@ -53,15 +54,13 @@ pub fn dispatch(module: &str, function: &str, args: Vec<Value>) -> Option<Stdlib
         "net" => net::dispatch(function, args),
         "osint" => osint::dispatch(function, args),
         // Capitalized OSINT type namespaces route through osint dispatch with full name
-        "Target" | "TechStack" | "DomainIntel" | "ASNIntel" | "EmailIntel"
-        | "IntelGraph" | "IntelReport" | "Scanner" | "ScanScope"
-        | "IOCEnrichment" | "WebArchive" | "ScanDB" => {
+        "Target" | "TechStack" | "DomainIntel" | "ASNIntel" | "EmailIntel" | "IntelGraph"
+        | "IntelReport" | "Scanner" | "ScanScope" | "IOCEnrichment" | "WebArchive" | "ScanDB" => {
             osint::dispatch(&format!("{module}.{function}"), args)
         }
         // Phase 38: Digital Forensics & STIX type namespaces
-        "EvidenceChain" | "MemoryDump" | "DiskImage" | "FileCarver"
-        | "NetworkCapture" | "VolatileData" | "StixBundle"
-        | "AttackTechnique" => {
+        "EvidenceChain" | "MemoryDump" | "DiskImage" | "FileCarver" | "NetworkCapture"
+        | "VolatileData" | "StixBundle" | "AttackTechnique" => {
             forensics::dispatch(&format!("{module}.{function}"), args)
         }
         "process" => process::dispatch(function, args),
@@ -75,10 +74,8 @@ pub fn dispatch(module: &str, function: &str, args: Vec<Value>) -> Option<Stdlib
         // Phase 60: Code phrase, relay, resume
         "TransferCode" | "Relay" => transfer_net::dispatch(function, args),
         // Phase 61: Multi-file, folder, compression, parallel, bandwidth, watch
-        "MultiTransfer" | "TransferCompress" | "ParallelConfig"
-        | "BandwidthConfig" | "WatchSession" => {
-            transfer_net::dispatch(function, args)
-        }
+        "MultiTransfer" | "TransferCompress" | "ParallelConfig" | "BandwidthConfig"
+        | "WatchSession" => transfer_net::dispatch(function, args),
         // Phase 55: TallowTransfer type namespaces route through transfer dispatch
         "Transfer" | "FileCopy" | "FileVault" | "DeltaSync" | "Compress" => {
             transfer::dispatch(&format!("{module}.{function}"), args)
@@ -92,6 +89,7 @@ pub fn dispatch(module: &str, function: &str, args: Vec<Value>) -> Option<Stdlib
             transfer::dispatch(&format!("{module}.{function}"), args)
         }
         "url" => url::dispatch(function, args),
+        "sync" => sync::dispatch(function, args),
         _ => None,
     }
 }
@@ -117,53 +115,53 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
             "Regex" => regex::dispatch_method(object, method, args),
             "HttpListener" => http::dispatch_method(object, method, args),
             "ChildProcess" => process::dispatch_method(object, method, args),
-            "IntelGraph" | "IntelEntity" | "IntelEdge" | "IntelReport" | "Finding"
-            | "Target" | "SubdomainResult" | "TechStack" | "Technology" | "Provenance"
-            | "DomainIntel" | "ASNIntel" | "EmailIntel" | "DocumentMeta"
-            | "SpfResult" | "DmarcResult" | "BreachResult"
-            | "ScanScope" | "ScanResult"
-            | "IOCEnrichment" | "EnrichmentResult" | "WebArchive" | "Snapshot" | "ScanDB" | "ScanRecord" => {
+            "IntelGraph" | "IntelEntity" | "IntelEdge" | "IntelReport" | "Finding" | "Target"
+            | "SubdomainResult" | "TechStack" | "Technology" | "Provenance" | "DomainIntel"
+            | "ASNIntel" | "EmailIntel" | "DocumentMeta" | "SpfResult" | "DmarcResult"
+            | "BreachResult" | "ScanScope" | "ScanResult" | "IOCEnrichment"
+            | "EnrichmentResult" | "WebArchive" | "Snapshot" | "ScanDB" | "ScanRecord" => {
                 osint::dispatch_method(object, method, args)
             }
             // Phase 38: Digital Forensics struct types
-            "EvidenceChain" | "EvidenceEntry" | "MemoryDump" | "DiskImage"
-            | "CarvedFile" | "NetworkCapture" | "VolatileData" | "StixBundle"
-            | "StixObject" | "AttackTechnique" | "Connection" | "ProcessInfo" => {
+            "EvidenceChain" | "EvidenceEntry" | "MemoryDump" | "DiskImage" | "CarvedFile"
+            | "NetworkCapture" | "VolatileData" | "StixBundle" | "StixObject"
+            | "AttackTechnique" | "Connection" | "ProcessInfo" => {
                 forensics::dispatch_method(object, method, args)
             }
             // Phase 55: TallowTransfer struct types
-            "ChunkInfo" | "FileEntry" | "DeltaResult" | "CopyStats"
-            | "EncryptResult" | "DecryptResult" | "CompressibilityResult"
-            | "ManifestInfo" => {
-                transfer::dispatch_method(object, method, args)
-            }
+            "ChunkInfo"
+            | "FileEntry"
+            | "DeltaResult"
+            | "CopyStats"
+            | "EncryptResult"
+            | "DecryptResult"
+            | "CompressibilityResult"
+            | "ManifestInfo" => transfer::dispatch_method(object, method, args),
             // Phase 56: TallowTransfer Network struct types
-            "TransferSession" | "TransferStream" | "TransferProgress"
-            | "ErasureEncoded" | "ErasureDecoded" | "ErasureStatus"
-            | "NetworkPath" | "PathEstimate" => {
+            "TransferSession" | "TransferStream" | "TransferProgress" | "ErasureEncoded"
+            | "ErasureDecoded" | "ErasureStatus" | "NetworkPath" | "PathEstimate" => {
                 transfer::dispatch_method(object, method, args)
             }
             // Phase 57: Peer/Swarm/DHT struct types
-            "Peer" | "AnnounceResult" | "Swarm" | "SwarmStatus" | "Schedule"
-            | "Assignment" | "DhtNode" | "DhtAnnounce" | "DhtLookup" => {
+            "Peer" | "AnnounceResult" | "Swarm" | "SwarmStatus" | "Schedule" | "Assignment"
+            | "DhtNode" | "DhtAnnounce" | "DhtLookup" => {
                 transfer::dispatch_method(object, method, args)
             }
             // Phase 59: QuicTransfer struct types
-            "QuicServer" | "QuicConnection" | "QuicStatus"
-            | "TransferResult" | "ReceiveResult" | "SendResult" => {
-                transfer_net::dispatch_method(object, method, args)
-            }
+            "QuicServer" | "QuicConnection" | "QuicStatus" | "TransferResult" | "ReceiveResult"
+            | "SendResult" => transfer_net::dispatch_method(object, method, args),
             // Phase 60: Code phrase, relay, resume struct types
-            "TransferCode" | "CodeSession" | "RelayServer"
-            | "RelaySendResult" | "RelayReceiveResult" => {
-                transfer_net::dispatch_method(object, method, args)
-            }
+            "TransferCode" | "CodeSession" | "RelayServer" | "RelaySendResult"
+            | "RelayReceiveResult" => transfer_net::dispatch_method(object, method, args),
             // Phase 61: Multi-file, folder, compression, parallel, bandwidth, watch struct types
-            "MultiTransferResult" | "DirTransferResult" | "CompressedTransfer"
-            | "ParallelConfig" | "BandwidthConfig" | "WatchSession"
-            | "WatchChanges" | "WatchEntry" => {
-                transfer_net::dispatch_method(object, method, args)
-            }
+            "MultiTransferResult"
+            | "DirTransferResult"
+            | "CompressedTransfer"
+            | "ParallelConfig"
+            | "BandwidthConfig"
+            | "WatchSession"
+            | "WatchChanges"
+            | "WatchEntry" => transfer_net::dispatch_method(object, method, args),
             // Document generator struct types
             "ExcelWorkbook" | "ExcelSheet" | "WordDocument" | "DocElement" => {
                 docs::dispatch_method(object, method, args)
@@ -183,6 +181,10 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
             "TcpServer" => net::dispatch_method(object, method, args),
             "UdpServer" => net::dispatch_method(object, method, args),
             "TcpConnection" => net::dispatch_method(object, method, args),
+            // Sync concurrency primitives
+            "SyncMutex" | "SyncRwLock" | "SyncBarrier" | "SyncOnce" => {
+                sync::dispatch_method(object, method, args)
+            }
             _ => None,
         }
     } else {
@@ -199,7 +201,11 @@ mod tests {
     #[test]
     fn known_module_dispatch_returns_some() {
         // fs.read_file is now implemented — returns an error for missing file (not "not yet")
-        let result = dispatch("fs", "read_file", vec![Value::String("__nonexistent__.txt".into())]);
+        let result = dispatch(
+            "fs",
+            "read_file",
+            vec![Value::String("__nonexistent__.txt".into())],
+        );
         assert!(result.is_some(), "fs.read_file should be routable");
         let err = result.unwrap();
         assert!(err.is_err(), "reading nonexistent file should return Err");
@@ -232,7 +238,10 @@ mod tests {
         // net.connect with no args → Some(Err("missing argument"))
         let result = dispatch("net", "connect", vec![]);
         assert!(result.is_some(), "net.connect should be routable");
-        assert!(result.unwrap().is_err(), "net.connect with no args should return Err");
+        assert!(
+            result.unwrap().is_err(),
+            "net.connect with no args should return Err"
+        );
 
         // http.server is now routed to http_listen — verify it is routable.
         // Actual binding may fail in CI (port in use), but it should not return None.
@@ -265,12 +274,11 @@ mod tests {
 
     #[test]
     fn dispatch_method_returns_none_for_non_stdlib_types() {
-        let result = dispatch_method(
-            &Value::String("test".into()),
-            "method",
-            vec![],
+        let result = dispatch_method(&Value::String("test".into()), "method", vec![]);
+        assert!(
+            result.is_none(),
+            "dispatch_method should return None for String values"
         );
-        assert!(result.is_none(), "dispatch_method should return None for String values");
     }
 
     #[test]
@@ -283,6 +291,9 @@ mod tests {
             "method",
             vec![],
         );
-        assert!(result.is_none(), "dispatch_method should return None for unknown struct types");
+        assert!(
+            result.is_none(),
+            "dispatch_method should return None for unknown struct types"
+        );
     }
 }
