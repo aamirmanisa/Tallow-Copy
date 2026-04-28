@@ -2797,6 +2797,35 @@ impl Interpreter {
                             val: _,
                         } => self.eval_expr(ch_expr, env)?,
                     };
+                    // Unwrap channel from struct wrappers (e.g., sync.channel()
+                    // returns a SyncChannel struct with a handle field
+                    // containing Value::Channel).
+                    let ch_val = match &ch_val {
+                        Value::Channel(_) => ch_val.clone(),
+                        Value::Struct { name, fields } => {
+                            // Try handle field (sync.channel() returns SyncChannel)
+                            if let Some((_, Value::Channel(_))) =
+                                fields.iter().find(|(k, _)| k == "handle")
+                            {
+                                fields
+                                    .iter()
+                                    .find(|(k, _)| k == "handle")
+                                    .unwrap()
+                                    .1
+                                    .clone()
+                            } else {
+                                return Err(RuntimeError::Error(format!(
+                                    "select: struct '{}' is not a crossbeam channel. Use sync.channel() for select-compatible channels.",
+                                    name
+                                )));
+                            }
+                        }
+                        _ => {
+                            return Err(RuntimeError::Error(
+                                "select: all cases must be channel operations".into(),
+                            ));
+                        }
+                    };
                     match ch_val {
                         Value::Channel(handle) => {
                             receivers.push(handle.receiver.clone());
@@ -12147,6 +12176,44 @@ impl Interpreter {
                         })?;
 
                 return self.dispatch_channel(method, args, &channel_ref);
+            }
+
+            // SyncChannel (sync.channel()) — crossbeam-backed, no registry needed
+            if name == "SyncChannel" {
+                let handle = fields
+                    .iter()
+                    .find(|(k, _)| k == "handle")
+                    .and_then(|(_, v)| match v {
+                        Value::Channel(h) => Some(h.clone()),
+                        _ => None,
+                    })
+                    .ok_or_else(|| {
+                        RuntimeError::TypeError(
+                            "SyncChannel missing Channel handle".to_string(),
+                        )
+                    })?;
+
+                return match method {
+                    "send" => match handle.send(args.into_iter().next().unwrap_or(Value::Nil)) {
+                        Ok(()) => Ok(Value::Nil),
+                        Err(e) => {
+                            Ok(Value::Err(Box::new(Value::String(format!("send: {e}")))))
+                        }
+                    },
+                    "recv" => match handle.recv() {
+                        Ok(val) => Ok(val),
+                        Err(e) => {
+                            Ok(Value::Err(Box::new(Value::String(format!("recv: {e}")))))
+                        }
+                    },
+                    "try_recv" => match handle.try_recv() {
+                        Ok(val) => Ok(val),
+                        Err(_) => Ok(Value::Nil),
+                    },
+                    _ => Err(RuntimeError::TypeError(format!(
+                        "unknown method: .{method}() on SyncChannel"
+                    ))),
+                };
             }
         }
 
@@ -40379,14 +40446,16 @@ world
     }
 
     #[test]
-    fn sync_channel_returns_pair() {
+    fn sync_channel_returns_struct() {
         let (_, output) = run(r#"
             fn main() {
-                let pair = sync.channel(10)
-                print(pair.len())
+                let ch = sync.channel(10)
+                ch.send(42)
+                let val = ch.recv()
+                print(val)
             }
         "#);
-        assert_eq!(output, vec!["2"]);
+        assert_eq!(output, vec!["42"]);
     }
 
     #[test]
@@ -40395,10 +40464,9 @@ world
             fn main() {
                 let m = sync.mutex(42)
                 print(m.value)
-                print(m.locked)
             }
         "#);
-        assert_eq!(output, vec!["42", "false"]);
+        assert_eq!(output, vec!["42"]);
     }
 
     #[test]
@@ -43929,6 +43997,73 @@ world
             }
         "#);
         assert_eq!(output, vec!["1"]);
+    }
+
+    // ── Concurrency Primitives Tests (Phase 1) ──────────────────────────
+
+    #[test]
+    fn concurrency_spawn_smoke() {
+        let source = include_str!("../tests/fixtures/concurrency_spawn.tl");
+        let (_, output) = run(source);
+        // Main goroutine should print spawn-start and spawn-end
+        // Spawned goroutines print to their own interpreters (not captured)
+        assert_eq!(output.len(), 2, "expected 2 prints from main goroutine");
+        assert_eq!(output[0], "spawn-start");
+        assert_eq!(output[1], "spawn-end");
+    }
+
+    #[test]
+    fn concurrency_channel_communication() {
+        let source = include_str!("../tests/fixtures/concurrency_channel.tl");
+        let (_, output) = run(source);
+        assert_eq!(
+            output,
+            vec![
+                "hello-channel",
+                "first",
+                "second",
+                "third",
+                "nil",
+                "channel-test-done"
+            ]
+        );
+    }
+
+    #[test]
+    fn concurrency_select_multi_channel() {
+        let source = include_str!("../tests/fixtures/concurrency_select.tl");
+        let (_, output) = run(source);
+        // First select: should receive from-ch1 (ch1 has data, ch2 empty)
+        assert_eq!(output[0], "from-ch1");
+        // Second select: both empty, default fires
+        assert_eq!(output[1], "default-fired");
+        // Third select: both have data, picks one (A or B)
+        assert!(
+            output[2] == "A" || output[2] == "B",
+            "expected A or B, got: {}",
+            output[2]
+        );
+        assert_eq!(output[3], "select-test-done");
+        assert_eq!(output.len(), 4);
+    }
+
+    #[test]
+    fn concurrency_sync_primitives() {
+        let source = include_str!("../tests/fixtures/concurrency_sync.tl");
+        let (_, output) = run(source);
+        assert_eq!(
+            output,
+            vec![
+                "42",
+                "42",
+                "hello-rwlock",
+                "hello-rwlock",
+                "barrier-ok",
+                "false",
+                "true",
+                "sync-test-done"
+            ]
+        );
     }
 
     // ── Agent Snapshot/Rollback Integration Tests ─────────────────────────

@@ -2014,8 +2014,15 @@ impl Parser {
     /// Called after consuming the `spawn` keyword token.
     /// Produces `ExprKind::Spawn { func, args }`.
     fn parse_spawn_expr(&mut self, _keyword: String, start: Span) -> Result<Expr, ParseError> {
-        // Parse the function expression (can be an Ident or a dotted path)
-        let func = self.parse_expr()?;
+        // Parse only the function name (not a full call expression — parse_expr()
+        // would greedily consume the argument list as a function call).
+        // Use expect_ident to get the function name, then manually parse the args.
+        let func_name = self.expect_ident()?;
+
+        let func = Expr::new(
+            ExprKind::Ident(func_name),
+            Span::new(self.prev_span().start, self.prev_span().end),
+        );
 
         // Expect parenthesized argument list
         if !self.eat(TokenKind::LParen) {

@@ -11,6 +11,37 @@ use crate::stdlib::StdlibResult;
 pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
     match function {
         "channel" => Some(sync_channel(args)),
+        "mutex" => {
+            let val = args.into_iter().next().unwrap_or(Value::Nil);
+            Some(Ok(Value::Struct {
+                name: "SyncMutex".to_string(),
+                fields: vec![("value".to_string(), val)],
+            }))
+        }
+        "rwlock" => {
+            let val = args.into_iter().next().unwrap_or(Value::Nil);
+            Some(Ok(Value::Struct {
+                name: "SyncRwLock".to_string(),
+                fields: vec![("value".to_string(), val)],
+            }))
+        }
+        "barrier" => {
+            let count = args
+                .first()
+                .and_then(|v| match v {
+                    Value::Int(n) => Some(*n as usize),
+                    _ => None,
+                })
+                .unwrap_or(2);
+            Some(Ok(Value::Struct {
+                name: "SyncBarrier".to_string(),
+                fields: vec![("count".to_string(), Value::Int(count as i128))],
+            }))
+        }
+        "once" => Some(Ok(Value::Struct {
+            name: "SyncOnce".to_string(),
+            fields: vec![("called".to_string(), Value::Bool(false))],
+        })),
         _ => None,
     }
 }
@@ -54,7 +85,7 @@ fn sync_channel(args: Vec<Value>) -> StdlibResult {
     let ch = crate::interp::ChannelHandle::new(capacity);
     Ok(Value::Struct {
         name: "SyncChannel".to_string(),
-        fields: vec![("__handle".to_string(), Value::Channel(ch))],
+        fields: vec![("handle".to_string(), Value::Channel(ch))],
     })
 }
 
@@ -71,23 +102,23 @@ fn sync_mutex_method(
             let val = args.into_iter().next().unwrap_or(Value::Nil);
             Some(Ok(Value::Struct {
                 name: "SyncMutex".to_string(),
-                fields: vec![("__value".to_string(), val)],
+                fields: vec![("value".to_string(), val)],
             }))
         }
         "lock" => {
             let value = fields
                 .iter()
-                .find(|(k, _)| k == "__value")
+                .find(|(k, _)| k == "value")
                 .map(|(_, v)| v.clone());
             Some(Ok(Value::Struct {
                 name: "SyncGuard".to_string(),
-                fields: vec![("__value".to_string(), value.unwrap_or(Value::Nil))],
+                fields: vec![("value".to_string(), value.unwrap_or(Value::Nil))],
             }))
         }
         "value" => {
             let val = fields
                 .iter()
-                .find(|(k, _)| k == "__value")
+                .find(|(k, _)| k == "value")
                 .map(|(_, v)| v.clone());
             Some(Ok(val.unwrap_or(Value::Nil)))
         }
@@ -107,23 +138,23 @@ fn sync_rwlock_method(
             let val = args.into_iter().next().unwrap_or(Value::Nil);
             Some(Ok(Value::Struct {
                 name: "SyncRwLock".to_string(),
-                fields: vec![("__value".to_string(), val)],
+                fields: vec![("value".to_string(), val)],
             }))
         }
         "read" | "write" => {
             let value = fields
                 .iter()
-                .find(|(k, _)| k == "__value")
+                .find(|(k, _)| k == "value")
                 .map(|(_, v)| v.clone());
             Some(Ok(Value::Struct {
                 name: "SyncGuard".to_string(),
-                fields: vec![("__value".to_string(), value.unwrap_or(Value::Nil))],
+                fields: vec![("value".to_string(), value.unwrap_or(Value::Nil))],
             }))
         }
         "value" => {
             let val = fields
                 .iter()
-                .find(|(k, _)| k == "__value")
+                .find(|(k, _)| k == "value")
                 .map(|(_, v)| v.clone());
             Some(Ok(val.unwrap_or(Value::Nil)))
         }
@@ -149,7 +180,7 @@ fn sync_barrier_method(
                 .unwrap_or(2);
             Some(Ok(Value::Struct {
                 name: "SyncBarrier".to_string(),
-                fields: vec![("__count".to_string(), Value::Int(count as i128))],
+                fields: vec![("count".to_string(), Value::Int(count as i128))],
             }))
         }
         "wait" => {
@@ -171,7 +202,7 @@ fn sync_once_method(
         "new" => {
             Some(Ok(Value::Struct {
                 name: "SyncOnce".to_string(),
-                fields: vec![("__called".to_string(), Value::Bool(false))],
+                fields: vec![("called".to_string(), Value::Bool(false))],
             }))
         }
         "do" => {
