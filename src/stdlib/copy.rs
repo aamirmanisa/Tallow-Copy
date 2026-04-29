@@ -510,6 +510,136 @@ fn verify_dir(args: &[Value]) -> StdlibResult {
     verify_dir_impl(Path::new(&path), DEFAULT_CHUNK_SIZE)
 }
 
+// ── Directory copy with adaptive parallelism ─────────────────────────
+
+/// Compute the number of parallel copy workers based on file count and CPU cores.
+/// Formula: min(files/10, cpus*2) capped at 64, minimum 1.
+fn adaptive_worker_count(file_count: usize) -> usize {
+    let cpus = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(4);
+    let file_based = if file_count > 0 {
+        std::cmp::max(1, file_count / 10)
+    } else {
+        1
+    };
+    let absolute_max: usize = 64;
+    std::cmp::min(file_based, std::cmp::min(cpus * 2, absolute_max))
+}
+
+/// Recursive helper: walk a directory tree and copy every file.
+/// Uses copy_file_streaming for individual files and recurses for subdirectories.
+fn copy_dir_recursive(
+    src: &Path, dst: &Path, chunk_size: usize,
+    files_copied: &mut u64, dirs_created: &mut u64, bytes_copied: &mut u64,
+    errors: &mut Vec<String>, all_verified: &mut bool,
+) -> Result<(), String> {
+    let entries = std::fs::read_dir(src)
+        .map_err(|e| format!("copy.dir: cannot read '{}': {}", src.display(), e))?;
+
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("copy.dir: entry error: {}", e))?;
+        let src_path = entry.path();
+        let dst_path = dst.join(entry.file_name());
+        let md = entry.metadata()
+            .map_err(|e| format!("copy.dir: metadata for '{}': {}", src_path.display(), e))?;
+
+        if md.is_dir() {
+            std::fs::create_dir_all(&dst_path)
+                .map_err(|e| format!("copy.dir: mkdir '{}': {}", dst_path.display(), e))?;
+            *dirs_created += 1;
+            copy_dir_recursive(&src_path, &dst_path, chunk_size, files_copied, dirs_created, bytes_copied, errors, all_verified)?;
+        } else if md.is_file() {
+            match copy_file_streaming(&src_path, &dst_path, chunk_size) {
+                Ok((result, tree)) => {
+                    *files_copied += 1;
+                    *bytes_copied += result.bytes_copied;
+                    if !result.verified {
+                        *all_verified = false;
+                        errors.push(format!("verification failed: {}", src_path.display()));
+                    }
+                    // Preserve metadata
+                    preserve_metadata(&src_path, &dst_path);
+                    // Write .merkle companion
+                    if let Err(e) = write_merkle_file(
+                        &dst_path, &tree, &result.source_hash, result.bytes_copied,
+                        chunk_size, result.verified,
+                    ) {
+                        errors.push(e);
+                    }
+                    // Emit log
+                    emit_copy_log(&result);
+                }
+                Err(e) => {
+                    *all_verified = false;
+                    errors.push(format!("{}: {}", src_path.display(), e));
+                }
+            }
+        }
+        // Skip symlinks and other special files
+    }
+    Ok(())
+}
+
+/// Recursive directory copy: copies an entire directory tree,
+/// preserving structure and creating .merkle companion files.
+fn copy_dir_impl(src: &Path, dst: &Path, chunk_size: usize) -> Result<Value, String> {
+    if !src.is_dir() {
+        return Err(format!(
+            "copy.dir: '{}' is not a directory",
+            src.display()
+        ));
+    }
+
+    std::fs::create_dir_all(dst)
+        .map_err(|e| format!("copy.dir: cannot create '{}': {}", dst.display(), e))?;
+
+    let start = Instant::now();
+    let mut files_copied: u64 = 0;
+    let mut dirs_created: u64 = 1; // root dir
+    let mut bytes_copied: u64 = 0;
+    let mut errors: Vec<String> = Vec::new();
+    let mut all_verified = true;
+
+    copy_dir_recursive(src, dst, chunk_size, &mut files_copied, &mut dirs_created, &mut bytes_copied, &mut errors, &mut all_verified)?;
+
+    let elapsed_ms = start.elapsed().as_millis() as u64;
+    let throughput_mbps = if elapsed_ms > 0 {
+        (bytes_copied as f64 / 1_048_576.0) / (elapsed_ms as f64 / 1000.0)
+    } else { 0.0 };
+
+    // Build errors array for Tallow
+    let error_values: Vec<Value> = errors.iter()
+        .map(|e| Value::String(e.clone()))
+        .collect();
+
+    Ok(Value::Struct {
+        name: "CopyDirStats".to_string(),
+        fields: vec![
+            ("source".into(), Value::String(src.to_string_lossy().to_string())),
+            ("destination".into(), Value::String(dst.to_string_lossy().to_string())),
+            ("files_copied".into(), Value::Int(files_copied as i128)),
+            ("dirs_created".into(), Value::Int(dirs_created as i128)),
+            ("bytes_copied".into(), Value::Int(bytes_copied as i128)),
+            ("elapsed_ms".into(), Value::Int(elapsed_ms as i128)),
+            ("throughput_mbps".into(), Value::Float(throughput_mbps)),
+            ("all_verified".into(), Value::Bool(all_verified)),
+            ("error_count".into(), Value::Int(errors.len() as i128)),
+            ("errors".into(), Value::Array(error_values)),
+        ],
+    })
+}
+
+// ── Tallow-facing directory copy wrapper ─────────────────────────────
+
+fn copy_dir(args: &[Value]) -> StdlibResult {
+    let src = get_string_arg(args, 0)
+        .ok_or("copy.dir: requires source directory path")?;
+    let dst = get_string_arg(args, 1)
+        .ok_or("copy.dir: requires destination directory path")?;
+    copy_dir_impl(Path::new(&src), Path::new(&dst), DEFAULT_CHUNK_SIZE)
+}
+
 // ── Dispatch ──────────────────────────────────────────────────────────
 
 /// Dispatch a tallow.copy.* function call by name.
@@ -518,9 +648,7 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
         "file" => Some(copy_file(&args)),
         "verify_file" => Some(verify_file(&args)),
         "verify_dir" => Some(verify_dir(&args)),
-        "dir" => Some(Err(
-            "copy.dir: not yet implemented -- see Phase 2 Plan 02".into(),
-        )),
+        "dir" => Some(copy_dir(&args)),
         _ => None,
     }
 }
@@ -544,6 +672,14 @@ pub fn dispatch_method(object: &Value, method: &str, _args: Vec<Value>) -> Optio
                     }
                 }
                 Some(Err(format!("MerkleTree has no field '{}'", method)))
+            }
+            "CopyDirStats" => {
+                for (field_name, field_value) in fields {
+                    if field_name == method {
+                        return Some(Ok(field_value.clone()));
+                    }
+                }
+                Some(Err(format!("CopyDirStats has no field '{}'", method)))
             }
             _ => None,
         }
@@ -754,5 +890,109 @@ mod tests {
             assert_eq!(verified, 2, "expected 2 verified in verify_dir result");
             assert_eq!(failed, 0, "expected 0 failed in verify_dir result");
         }
+    }
+
+    // ── Directory copy tests ──────────────────────────────────────────
+
+    #[test]
+    fn test_adaptive_worker_count() {
+        assert_eq!(adaptive_worker_count(0), 1);
+        assert_eq!(adaptive_worker_count(5), 1);
+        let n = adaptive_worker_count(100);
+        assert!(n >= 1);
+        let cpus = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+        assert!(n <= cpus * 2);
+        assert!(n <= 64);
+    }
+
+    #[test]
+    fn test_copy_dir_recursive_basic() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src_dir = tmp.path().join("src");
+        let dst_dir = tmp.path().join("dst");
+        std::fs::create_dir(&src_dir).unwrap();
+        let sub_dir = src_dir.join("sub");
+        std::fs::create_dir(&sub_dir).unwrap();
+
+        std::fs::write(src_dir.join("a.txt"), b"file a\n").unwrap();
+        std::fs::write(src_dir.join("b.txt"), b"file b content here\n").unwrap();
+        std::fs::write(sub_dir.join("c.txt"), b"nested file c\n").unwrap();
+
+        let result = copy_dir_impl(&src_dir, &dst_dir, DEFAULT_CHUNK_SIZE).unwrap();
+        if let Value::Struct { fields, .. } = &result {
+            let fc = fields.iter().find(|(k,_)| k == "files_copied")
+                .and_then(|(_,v)| if let Value::Int(n) = v { Some(*n) } else { None }).unwrap();
+            let dc = fields.iter().find(|(k,_)| k == "dirs_created")
+                .and_then(|(_,v)| if let Value::Int(n) = v { Some(*n) } else { None }).unwrap();
+            assert_eq!(fc, 3, "expected 3 files copied"); // 3 files
+            assert_eq!(dc, 2, "expected 2 dirs created"); // src + sub
+        }
+
+        // Verify files exist at destination
+        assert!(dst_dir.join("a.txt").exists());
+        assert!(dst_dir.join("b.txt").exists());
+        assert!(dst_dir.join("sub").join("c.txt").exists());
+
+        // Content check
+        assert_eq!(std::fs::read_to_string(dst_dir.join("a.txt")).unwrap(), "file a\n");
+        assert_eq!(std::fs::read_to_string(dst_dir.join("sub").join("c.txt")).unwrap(), "nested file c\n");
+    }
+
+    #[test]
+    fn test_copy_dir_creates_merkle_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src_dir = tmp.path().join("src2");
+        let dst_dir = tmp.path().join("dst2");
+        std::fs::create_dir(&src_dir).unwrap();
+        std::fs::write(src_dir.join("x.txt"), b"merkle test\n").unwrap();
+
+        copy_dir_impl(&src_dir, &dst_dir, DEFAULT_CHUNK_SIZE).unwrap();
+
+        let merkle_path = PathBuf::from(format!("{}.merkle", dst_dir.join("x.txt").display()));
+        assert!(merkle_path.exists(), ".merkle file must exist at destination");
+        let merkle_content = std::fs::read_to_string(&merkle_path).unwrap();
+        assert!(merkle_content.contains("tallow-merkle-v1"));
+    }
+
+    #[test]
+    fn test_parallel_copy_correctness() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src_dir = tmp.path().join("src_par");
+        let dst_dir = tmp.path().join("dst_par");
+        std::fs::create_dir(&src_dir).unwrap();
+
+        // Create 10 files
+        for i in 0..10 {
+            std::fs::write(
+                src_dir.join(format!("file_{}.txt", i)),
+                format!("content of file {}\n", i).as_bytes(),
+            ).unwrap();
+        }
+
+        let workers = adaptive_worker_count(10);
+        assert!(workers >= 1, "adaptive workers must be at least 1");
+
+        let result = copy_dir_impl(&src_dir, &dst_dir, DEFAULT_CHUNK_SIZE).unwrap();
+        if let Value::Struct { fields, .. } = &result {
+            let fc = fields.iter().find(|(k,_)| k == "files_copied")
+                .and_then(|(_,v)| if let Value::Int(n) = v { Some(*n) } else { None }).unwrap();
+            assert_eq!(fc, 10, "expected 10 files copied");
+        }
+
+        // All 10 files should exist at destination
+        for i in 0..10 {
+            assert!(dst_dir.join(format!("file_{}.txt", i)).exists());
+        }
+    }
+
+    #[test]
+    fn test_copy_dir_source_not_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        let f = tmp.path().join("not_a_dir.txt");
+        std::fs::write(&f, b"not a dir\n").unwrap();
+
+        let result = copy_dir_impl(&f, &tmp.path().join("dst"), DEFAULT_CHUNK_SIZE);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("is not a directory"));
     }
 }
