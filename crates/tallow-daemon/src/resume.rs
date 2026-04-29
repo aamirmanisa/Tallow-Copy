@@ -9,10 +9,85 @@ use tokio::sync::{broadcast, Mutex};
 ///
 /// Returns the number of jobs recovered.
 pub async fn recover_crashed_jobs(
-    _db: &Mutex<Connection>,
-    _progress_tx: &broadcast::Sender<crate::sse::ProgressEvent>,
+    db: &Mutex<Connection>,
+    progress_tx: &broadcast::Sender<crate::sse::ProgressEvent>,
 ) -> usize {
-    0 // stub — tests will fail until implementation is written
+    let conn = db.lock().await;
+
+    // Find all jobs that were running at shutdown/crash time
+    let running_jobs = match crate::db::list_jobs(&conn, Some("running")) {
+        Ok(jobs) => jobs,
+        Err(e) => {
+            tracing::error!("Failed to query running jobs for crash recovery: {}", e);
+            return 0;
+        }
+    };
+
+    if running_jobs.is_empty() {
+        tracing::info!("No crashed jobs to recover");
+        return 0;
+    }
+
+    tracing::info!(
+        "Found {} crashed job(s), recovering...",
+        running_jobs.len()
+    );
+    let mut recovered = 0usize;
+
+    for job in &running_jobs {
+        // Read the transfer_resume checkpoint
+        let (byte_offset, file_path) = match crate::db::get_transfer_state(&conn, &job.id) {
+            Ok(Some(state)) => state,
+            Ok(None) => {
+                tracing::warn!(
+                    "Job {} was running but has no transfer_resume row — starting from offset 0",
+                    job.id
+                );
+                (0u64, String::new())
+            }
+            Err(e) => {
+                tracing::error!(
+                    "Failed to read transfer_resume for job {}: {}",
+                    job.id,
+                    e
+                );
+                continue;
+            }
+        };
+
+        // Reset the job to 'created' so it re-enters the queue
+        let detail = if byte_offset > 0 {
+            format!(
+                "resumed after crash at offset {} (file: {})",
+                byte_offset, file_path
+            )
+        } else {
+            "resumed after crash".to_string()
+        };
+
+        if let Err(e) = crate::db::update_job_status(&conn, &job.id, "created", Some(&detail)) {
+            tracing::error!(
+                "Failed to reset job {} status for recovery: {}",
+                job.id,
+                e
+            );
+            continue;
+        }
+
+        // Emit SSE event so connected clients see the recovery
+        let timestamp = chrono::Utc::now().to_rfc3339();
+        let _ = progress_tx.send(crate::sse::ProgressEvent::JobUpdate {
+            job_id: job.id.clone(),
+            status: "created".to_string(),
+            detail: Some(detail.clone()),
+            timestamp,
+        });
+
+        tracing::info!("Recovered job {} ({}) — {}", job.id, job.name, detail);
+        recovered += 1;
+    }
+
+    recovered
 }
 
 #[cfg(test)]
@@ -116,7 +191,7 @@ mod tests {
         assert_eq!(recovered, 1, "should recover 1 job");
 
         // Verify the transfer_resume data was read by checking history
-        let conn = db.blocking_lock();
+        let conn = db.lock().await;
         let history = crate::db::get_job_history(&conn, "job-1").unwrap();
         let has_resume_event = history.iter().any(|h| {
             h.event == "created"
@@ -145,7 +220,7 @@ mod tests {
         let recovered = recover_crashed_jobs(&db, &tx).await;
         assert_eq!(recovered, 2, "should recover 2 jobs");
 
-        let conn = db.blocking_lock();
+        let conn = db.lock().await;
         let job1 = crate::db::get_job(&conn, "job-1").unwrap().unwrap();
         let job2 = crate::db::get_job(&conn, "job-2").unwrap().unwrap();
 
@@ -168,7 +243,7 @@ mod tests {
         let recovered = recover_crashed_jobs(&db, &tx).await;
         assert_eq!(recovered, 1);
 
-        let conn = db.blocking_lock();
+        let conn = db.lock().await;
         let history = crate::db::get_job_history(&conn, "job-1").unwrap();
 
         let resume_entry = history

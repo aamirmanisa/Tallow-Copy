@@ -99,6 +99,12 @@ async fn run_daemon() -> anyhow::Result<()> {
         shutdown_tx: shutdown_tx.clone(),
     });
 
+    // Recover crashed jobs from previous run before starting the executor
+    let recovered = resume::recover_crashed_jobs(&shared_db, &progress_tx).await;
+    if recovered > 0 {
+        tracing::info!("Recovered {} job(s) from previous run", recovered);
+    }
+
     // Start the job executor (priority queue + retry engine)
     let executor_shutdown_rx = shutdown_tx.subscribe();
     let queue = Arc::new(queue::PriorityQueue::new(cfg.concurrency_limit));
