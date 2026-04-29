@@ -10,6 +10,7 @@ mod config;
 mod db;
 mod executor;
 mod queue;
+mod resume;
 mod routes;
 mod service;
 mod sse;
