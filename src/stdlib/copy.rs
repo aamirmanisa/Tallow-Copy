@@ -8,7 +8,7 @@
 use crate::interp::Value;
 use crate::stdlib::StdlibResult;
 use std::io::{BufReader, Read as IoRead, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 const DEFAULT_CHUNK_SIZE: usize = 262144; // 256KB
@@ -202,7 +202,7 @@ fn write_merkle_file(
     chunk_size: usize,
     verified: bool,
 ) -> Result<(), String> {
-    let merkle_path = file_path.with_extension("merkle");
+    let merkle_path = PathBuf::from(format!("{}.merkle", file_path.display()));
     let root_hash = tree
         .last()
         .and_then(|l| l.last())
@@ -312,18 +312,212 @@ fn copy_file(args: &[Value]) -> StdlibResult {
     Ok(result.to_value())
 }
 
+// ── Standalone verification ──────────────────────────────────────────
+
+/// Read and parse a .merkle companion file.
+fn read_merkle_file(file_path: &Path) -> Result<serde_json::Value, String> {
+    let merkle_path = PathBuf::from(format!("{}.merkle", file_path.display()));
+    if !merkle_path.exists() {
+        return Err(format!(
+            "verify: no .merkle file found for '{}' (expected at '{}')",
+            file_path.display(),
+            merkle_path.display()
+        ));
+    }
+    let content = std::fs::read_to_string(&merkle_path)
+        .map_err(|e| format!("verify: cannot read .merkle file: {}", e))?;
+    serde_json::from_str(&content)
+        .map_err(|e| format!("verify: invalid .merkle JSON: {}", e))
+}
+
+/// Verify a single file against its .merkle companion file.
+/// Recomputes chunk hashes from the file on disk and compares the Merkle root.
+fn verify_file_impl(file_path: &Path, chunk_size: usize) -> StdlibResult {
+    // Read .merkle companion
+    let merkle: serde_json::Value = match read_merkle_file(file_path) {
+        Ok(m) => m,
+        Err(e) => return Err(e),
+    };
+
+    let stored_root = merkle["root_hash"].as_str()
+        .ok_or("verify: .merkle file missing 'root_hash' field")?;
+    let stored_chunks: Vec<String> = merkle["chunk_hashes"]
+        .as_array()
+        .ok_or("verify: .merkle file missing 'chunk_hashes' array")?
+        .iter()
+        .map(|v| v.as_str().unwrap_or("").to_string())
+        .collect();
+    let stored_file_size = merkle["file_size"].as_u64().unwrap_or(0);
+
+    // Check current file exists and get size
+    let metadata = std::fs::metadata(file_path)
+        .map_err(|e| format!("verify: cannot stat '{}': {}", file_path.display(), e))?;
+    let current_size = metadata.len();
+
+    // Read file and recompute chunk hashes
+    let file = std::fs::File::open(file_path)
+        .map_err(|e| format!("verify: cannot open '{}': {}", file_path.display(), e))?;
+    let mut reader = BufReader::with_capacity(chunk_size, file);
+    let mut buf = vec![0u8; chunk_size];
+    let mut recomputed_chunks: Vec<String> = Vec::new();
+
+    loop {
+        let n = reader.read(&mut buf)
+            .map_err(|e| format!("verify: read error: {}", e))?;
+        if n == 0 { break; }
+        let chunk_hash = blake3::hash(&buf[..n]).to_hex().to_string();
+        recomputed_chunks.push(chunk_hash);
+    }
+
+    // Build Merkle root from recomputed chunks
+    let recomputed_root = build_merkle_root(&recomputed_chunks);
+    let verified = recomputed_root == stored_root;
+
+    // Check individual chunk matches
+    let chunk_count = recomputed_chunks.len();
+    let mut matching_chunks = 0usize;
+    let min_chunks = stored_chunks.len().min(recomputed_chunks.len());
+    for i in 0..min_chunks {
+        if recomputed_chunks[i] == stored_chunks[i] {
+            matching_chunks += 1;
+        }
+    }
+
+    Ok(Value::Struct {
+        name: "VerifyResult".to_string(),
+        fields: vec![
+            ("verified".into(), Value::Bool(verified)),
+            ("file".into(), Value::String(file_path.to_string_lossy().to_string())),
+            ("expected_root".into(), Value::String(stored_root.to_string())),
+            ("actual_root".into(), Value::String(recomputed_root)),
+            ("stored_chunks".into(), Value::Int(stored_chunks.len() as i128)),
+            ("recomputed_chunks".into(), Value::Int(chunk_count as i128)),
+            ("matching_chunks".into(), Value::Int(matching_chunks as i128)),
+            ("stored_file_size".into(), Value::Int(stored_file_size as i128)),
+            ("current_file_size".into(), Value::Int(current_size as i128)),
+            ("size_changed".into(), Value::Bool(stored_file_size != current_size)),
+        ],
+    })
+}
+
+/// Collect all .merkle files recursively in a directory.
+fn collect_merkle_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let mut result = Vec::new();
+    let entries = std::fs::read_dir(dir)
+        .map_err(|e| format!("verify_dir: cannot read '{}': {}", dir.display(), e))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("verify_dir: entry error: {}", e))?;
+        let path = entry.path();
+        if path.is_dir() {
+            result.extend(collect_merkle_files(&path)?);
+        } else if path.extension().map(|e| e == "merkle").unwrap_or(false) {
+            result.push(path);
+        }
+    }
+    Ok(result)
+}
+
+/// Verify an entire directory against .merkle companion files.
+fn verify_dir_impl(dir_path: &Path, chunk_size: usize) -> StdlibResult {
+    if !dir_path.is_dir() {
+        return Err(format!(
+            "verify_dir: '{}' is not a directory",
+            dir_path.display()
+        ));
+    }
+
+    let mut total_files: i128 = 0;
+    let mut verified_count: i128 = 0;
+    let mut failed_count: i128 = 0;
+    let mut missing_merkle: i128 = 0;
+    let mut mismatched: Vec<Value> = Vec::new();
+
+    // Collect all .merkle files
+    let merkle_files = collect_merkle_files(dir_path)?;
+
+    for merkle_path in &merkle_files {
+        let file_path = merkle_path.with_extension(""); // strip .merkle
+        if !file_path.exists() {
+            // .merkle exists but file doesn't
+            missing_merkle += 1;
+            mismatched.push(Value::Struct {
+                name: "MismatchEntry".to_string(),
+                fields: vec![
+                    ("path".into(), Value::String(merkle_path.to_string_lossy().to_string())),
+                    ("reason".into(), Value::String("file missing, only .merkle exists".into())),
+                ],
+            });
+            continue;
+        }
+        total_files += 1;
+        match verify_file_impl(&file_path, chunk_size) {
+            Ok(result) => {
+                if let Value::Struct { fields, .. } = &result {
+                    let is_verified = fields.iter()
+                        .find(|(k, _)| k == "verified")
+                        .map(|(_, v)| matches!(v, Value::Bool(true)))
+                        .unwrap_or(false);
+                    if is_verified {
+                        verified_count += 1;
+                    } else {
+                        failed_count += 1;
+                        mismatched.push(Value::Struct {
+                            name: "MismatchEntry".to_string(),
+                            fields: vec![
+                                ("path".into(), Value::String(file_path.to_string_lossy().to_string())),
+                                ("reason".into(), Value::String("Merkle root mismatch".into())),
+                            ],
+                        });
+                    }
+                }
+            }
+            Err(e) => {
+                failed_count += 1;
+                mismatched.push(Value::Struct {
+                    name: "MismatchEntry".to_string(),
+                    fields: vec![
+                        ("path".into(), Value::String(file_path.to_string_lossy().to_string())),
+                        ("reason".into(), Value::String(e)),
+                    ],
+                });
+            }
+        }
+    }
+
+    Ok(Value::Struct {
+        name: "VerifyDirResult".to_string(),
+        fields: vec![
+            ("total_files".into(), Value::Int(total_files)),
+            ("verified".into(), Value::Int(verified_count)),
+            ("failed".into(), Value::Int(failed_count)),
+            ("missing_merkle".into(), Value::Int(missing_merkle)),
+            ("mismatched".into(), Value::Array(mismatched)),
+        ],
+    })
+}
+
+// ── Tallow-facing verification wrappers ──────────────────────────────
+
+fn verify_file(args: &[Value]) -> StdlibResult {
+    let path = get_string_arg(args, 0)
+        .ok_or("copy.verify_file: requires file path (string)")?;
+    verify_file_impl(Path::new(&path), DEFAULT_CHUNK_SIZE)
+}
+
+fn verify_dir(args: &[Value]) -> StdlibResult {
+    let path = get_string_arg(args, 0)
+        .ok_or("copy.verify_dir: requires directory path (string)")?;
+    verify_dir_impl(Path::new(&path), DEFAULT_CHUNK_SIZE)
+}
+
 // ── Dispatch ──────────────────────────────────────────────────────────
 
 /// Dispatch a tallow.copy.* function call by name.
 pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
     match function {
         "file" => Some(copy_file(&args)),
-        "verify_file" => Some(Err(
-            "copy.verify_file: not yet implemented -- see Phase 2 Plan 02".into(),
-        )),
-        "verify_dir" => Some(Err(
-            "copy.verify_dir: not yet implemented -- see Phase 2 Plan 02".into(),
-        )),
+        "verify_file" => Some(verify_file(&args)),
+        "verify_dir" => Some(verify_dir(&args)),
         "dir" => Some(Err(
             "copy.dir: not yet implemented -- see Phase 2 Plan 02".into(),
         )),
@@ -448,7 +642,7 @@ mod tests {
         )
         .unwrap();
 
-        let merkle_path = dst.with_extension("merkle");
+        let merkle_path = PathBuf::from(format!("{}.merkle", dst.display()));
         assert!(merkle_path.exists(), ".merkle file must exist");
 
         let content = std::fs::read_to_string(&merkle_path).unwrap();
@@ -475,5 +669,90 @@ mod tests {
             src_meta.modified().unwrap(),
             dst_meta.modified().unwrap()
         );
+    }
+
+    // ── Verification tests ────────────────────────────────────────────
+
+    #[test]
+    fn test_standalone_verify_pass() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("verify_me.txt");
+        let data = b"verifiable content for standalone test\n";
+        std::fs::write(&src, data).unwrap();
+
+        // First copy to create .merkle
+        let (result, tree) = copy_file_streaming(&src, &src, DEFAULT_CHUNK_SIZE).unwrap();
+        assert!(result.verified);
+        write_merkle_file(&src, &tree, &result.source_hash, data.len() as u64, DEFAULT_CHUNK_SIZE, true).unwrap();
+
+        // Now verify
+        let verify_result = verify_file_impl(&src, DEFAULT_CHUNK_SIZE).unwrap();
+        if let Value::Struct { fields, .. } = &verify_result {
+            let verified = fields.iter().find(|(k,_)| k == "verified").map(|(_,v)| matches!(v, Value::Bool(true))).unwrap_or(false);
+            assert!(verified, "standalone verification must pass for unchanged file");
+        } else {
+            panic!("expected VerifyResult struct");
+        }
+    }
+
+    #[test]
+    fn test_standalone_verify_fail_on_modified_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("tamper_me.txt");
+        std::fs::write(&src, b"original content\n").unwrap();
+
+        let (result, tree) = copy_file_streaming(&src, &src, DEFAULT_CHUNK_SIZE).unwrap();
+        write_merkle_file(&src, &tree, &result.source_hash, 17, DEFAULT_CHUNK_SIZE, true).unwrap();
+
+        // Tamper with the file
+        std::fs::write(&src, b"tampered content - different!\n").unwrap();
+
+        let verify_result = verify_file_impl(&src, DEFAULT_CHUNK_SIZE).unwrap();
+        if let Value::Struct { fields, .. } = &verify_result {
+            let is_false = fields.iter().find(|(k,_)| k == "verified").map(|(_,v)| matches!(v, Value::Bool(false))).unwrap_or(false);
+            assert!(is_false, "verification must fail for tampered file");
+        }
+    }
+
+    #[test]
+    fn test_verify_file_missing_merkle() {
+        let tmp = tempfile::tempdir().unwrap();
+        let f = tmp.path().join("no_merkle.txt");
+        std::fs::write(&f, b"no companion\n").unwrap();
+
+        let result = verify_file_impl(&f, DEFAULT_CHUNK_SIZE);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("no .merkle file found"));
+    }
+
+    #[test]
+    fn test_verify_dir_multi_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let sub = tmp.path().join("subdir");
+        std::fs::create_dir(&sub).unwrap();
+
+        let f1 = tmp.path().join("a.txt");
+        let f2 = sub.join("b.txt");
+        std::fs::write(&f1, b"file a\n").unwrap();
+        std::fs::write(&f2, b"file b content\n").unwrap();
+
+        // Create .merkle for both
+        let (r1, t1) = copy_file_streaming(&f1, &f1, DEFAULT_CHUNK_SIZE).unwrap();
+        let (r2, t2) = copy_file_streaming(&f2, &f2, DEFAULT_CHUNK_SIZE).unwrap();
+        write_merkle_file(&f1, &t1, &r1.source_hash, 7, DEFAULT_CHUNK_SIZE, true).unwrap();
+        write_merkle_file(&f2, &t2, &r2.source_hash, 14, DEFAULT_CHUNK_SIZE, true).unwrap();
+
+        let dir_result = verify_dir_impl(tmp.path(), DEFAULT_CHUNK_SIZE).unwrap();
+        if let Value::Struct { fields, .. } = &dir_result {
+            let total = fields.iter().find(|(k,_)| k == "total_files")
+                .and_then(|(_,v)| if let Value::Int(n) = v { Some(*n) } else { None }).unwrap();
+            let verified = fields.iter().find(|(k,_)| k == "verified")
+                .and_then(|(_,v)| if let Value::Int(n) = v { Some(*n) } else { None }).unwrap();
+            let failed = fields.iter().find(|(k,_)| k == "failed")
+                .and_then(|(_,v)| if let Value::Int(n) = v { Some(*n) } else { None }).unwrap();
+            assert_eq!(total, 2, "expected 2 total files in verify_dir result");
+            assert_eq!(verified, 2, "expected 2 verified in verify_dir result");
+            assert_eq!(failed, 0, "expected 0 failed in verify_dir result");
+        }
     }
 }
