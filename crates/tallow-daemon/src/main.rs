@@ -8,6 +8,8 @@ use tracing_subscriber::EnvFilter;
 mod auth;
 mod config;
 mod db;
+mod executor;
+mod queue;
 mod routes;
 mod service;
 mod sse;
@@ -17,7 +19,7 @@ mod sse;
 pub struct AppState {
     pub config: config::Config,
     pub start_time: Instant,
-    pub db: tokio::sync::Mutex<rusqlite::Connection>,
+    pub db: Arc<tokio::sync::Mutex<rusqlite::Connection>>,
     pub progress_tx: tokio::sync::broadcast::Sender<sse::ProgressEvent>,
     pub shutdown_tx: tokio::sync::watch::Sender<bool>,
 }
@@ -77,20 +79,39 @@ async fn run_daemon() -> anyhow::Result<()> {
     let conn = db::open(&cfg.db_path)?;
     tracing::info!("Database opened at {:?} (WAL mode)", cfg.db_path);
 
+    // Wrap in Arc<Mutex<>> for shared access between API routes and executor
+    let shared_db: Arc<tokio::sync::Mutex<rusqlite::Connection>> =
+        Arc::new(tokio::sync::Mutex::new(conn));
+
     // Create broadcast channel for SSE progress events
     let (progress_tx, _) = tokio::sync::broadcast::channel::<sse::ProgressEvent>(256);
 
     // Create shutdown signal channel
     let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
 
-    // Build app state
+    // Build app state (clone DB Arc — same underlying connection)
     let state = Arc::new(AppState {
         config: cfg.clone(),
         start_time: Instant::now(),
-        db: tokio::sync::Mutex::new(conn),
-        progress_tx,
-        shutdown_tx,
+        db: shared_db.clone(),
+        progress_tx: progress_tx.clone(),
+        shutdown_tx: shutdown_tx.clone(),
     });
+
+    // Start the job executor (priority queue + retry engine)
+    let executor_shutdown_rx = shutdown_tx.subscribe();
+    let queue = Arc::new(queue::PriorityQueue::new(cfg.concurrency_limit));
+    executor::JobExecutor::spawn_executor(
+        queue,
+        shared_db.clone(),
+        progress_tx.clone(),
+        executor_shutdown_rx,
+        cfg.clone(),
+    );
+    tracing::info!(
+        "Job executor started (concurrency: {})",
+        cfg.concurrency_limit
+    );
 
     // Build router
     let app = routes::create_router(state);

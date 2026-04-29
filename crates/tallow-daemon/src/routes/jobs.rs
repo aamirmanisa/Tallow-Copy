@@ -18,6 +18,8 @@ use crate::AppState;
 pub struct CreateJobRequest {
     pub name: String,
     pub config: serde_json::Value,
+    #[serde(default)] // defaults to 0 if absent
+    pub priority: u32,
 }
 
 #[derive(Debug, Serialize)]
@@ -42,7 +44,8 @@ pub struct JobHistoryResponse {
 
 /// POST /jobs — Create a new job.
 ///
-/// Expects JSON body with `name` (1-200 chars) and `config` (any JSON value).
+/// Expects JSON body with `name` (1-200 chars), `config` (any JSON value),
+/// and optional `priority` (0-10, defaults to 0).
 /// Returns 201 with `{id, name, status, created_at}`.
 pub async fn create_job_handler(
     State(state): State<Arc<AppState>>,
@@ -53,6 +56,14 @@ pub async fn create_job_handler(
         return (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({"error": "name must be 1-200 characters"})),
+        );
+    }
+
+    // Validate priority (0-10)
+    if body.priority > 10 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error": "priority must be 0-10"})),
         );
     }
 
@@ -68,7 +79,7 @@ pub async fn create_job_handler(
     };
 
     let db_lock = state.db.lock().await;
-    match db::create_job(&db_lock, &body.name, &config_json) {
+    match db::create_job_with_priority(&db_lock, &body.name, &config_json, body.priority) {
         Ok(job) => (
             StatusCode::CREATED,
             Json(serde_json::json!(CreateJobResponse {
