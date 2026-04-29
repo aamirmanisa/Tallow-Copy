@@ -14,6 +14,7 @@ mod resume;
 mod routes;
 mod service;
 mod sse;
+mod throttle;
 
 /// Central application state shared across all request handlers.
 /// All fields wrapped in Arc to satisfy axum's State: Clone requirement.
