@@ -120,6 +120,7 @@ fast_rsync = "0.2.0"
 io-uring = { version = "0.7", optional = true }
 libc = { version = "0.2", optional = true }
 tallow-net = { path = "crates/tallow-net", default-features = false, features = ["onion"] }
+# tallow-daemon is a workspace member (binary crate, not a library dependency)
 mimalloc = { version = "0.1", default-features = false }
 simd-json = "0.14"
 dashmap = "6"
@@ -154,3 +155,11 @@ inherits = "release"
 codegen-units = 1     # Single unit for max speed binary
 lto = "fat"           # Full LTO for smallest/fastest binary
 incremental = false
+
+[workspace]
+members = [
+    "crates/tallow-crypto",
+    "crates/tallow-net",
+    "crates/tallow-protocol",
+    "crates/tallow-daemon",
+]
