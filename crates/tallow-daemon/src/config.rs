@@ -17,6 +17,8 @@ pub struct Config {
     pub retry_base_ms: u64,
     pub retry_max_ms: u64,
     pub retry_jitter_ms: u64,
+    pub bandwidth_limit_bytes_per_sec: u64,
+    pub bandwidth_schedule: Vec<(String, String, u64)>,
 }
 
 impl Config {
@@ -68,6 +70,8 @@ impl Config {
             retry_base_ms: 1000,
             retry_max_ms: 60000,
             retry_jitter_ms: 500,
+            bandwidth_limit_bytes_per_sec: 0,
+            bandwidth_schedule: Vec::new(),
         })
     }
 
@@ -105,5 +109,23 @@ mod tests {
     fn test_retry_jitter_ms_default() {
         let cfg = Config::load_or_create().expect("failed to load config");
         assert_eq!(cfg.retry_jitter_ms, 500, "default retry_jitter_ms should be 500");
+    }
+
+    #[test]
+    fn test_bandwidth_limit_default_is_zero() {
+        let cfg = Config::load_or_create().expect("failed to load config");
+        assert_eq!(
+            cfg.bandwidth_limit_bytes_per_sec, 0,
+            "default bandwidth_limit_bytes_per_sec should be 0 (unlimited)"
+        );
+    }
+
+    #[test]
+    fn test_bandwidth_schedule_default_is_empty() {
+        let cfg = Config::load_or_create().expect("failed to load config");
+        assert!(
+            cfg.bandwidth_schedule.is_empty(),
+            "default bandwidth_schedule should be empty"
+        );
     }
 }

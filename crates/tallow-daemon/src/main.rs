@@ -106,6 +106,23 @@ async fn run_daemon() -> anyhow::Result<()> {
         tracing::info!("Recovered {} job(s) from previous run", recovered);
     }
 
+    // Build throttle from config (bandwidth limit with optional time-of-day schedule)
+    let throttle: Option<Arc<throttle::ScheduledThrottle>> =
+        if cfg.bandwidth_limit_bytes_per_sec > 0 || !cfg.bandwidth_schedule.is_empty() {
+            let st = throttle::ScheduledThrottle::new(
+                cfg.bandwidth_limit_bytes_per_sec,
+                &cfg.bandwidth_schedule,
+            )?;
+            tracing::info!(
+                "Bandwidth throttle: {} bytes/sec default, {} schedule windows",
+                cfg.bandwidth_limit_bytes_per_sec,
+                cfg.bandwidth_schedule.len()
+            );
+            Some(Arc::new(st))
+        } else {
+            None
+        };
+
     // Start the job executor (priority queue + retry engine)
     let executor_shutdown_rx = shutdown_tx.subscribe();
     let queue = Arc::new(queue::PriorityQueue::new(cfg.concurrency_limit));
@@ -115,6 +132,7 @@ async fn run_daemon() -> anyhow::Result<()> {
         progress_tx.clone(),
         executor_shutdown_rx,
         cfg.clone(),
+        throttle,
     );
     tracing::info!(
         "Job executor started (concurrency: {})",

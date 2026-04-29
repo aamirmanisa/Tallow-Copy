@@ -9,6 +9,7 @@ use crate::config;
 use crate::db;
 use crate::queue::PriorityQueue;
 use crate::sse::ProgressEvent;
+use crate::throttle;
 
 // ---------------------------------------------------------------------------
 // Exponential backoff with jitter
@@ -36,14 +37,15 @@ pub fn backoff_delay(attempt: u32, cfg: &config::Config) -> u64 {
 // Job Executor
 // ---------------------------------------------------------------------------
 
-/// Executes jobs dequeued from the priority queue with retry logic and
-/// graceful shutdown support.
+/// Executes jobs dequeued from the priority queue with retry logic,
+/// bandwidth throttling, and graceful shutdown support.
 pub struct JobExecutor {
     queue: Arc<PriorityQueue>,
     db: Arc<Mutex<rusqlite::Connection>>,
     progress_tx: broadcast::Sender<ProgressEvent>,
     shutdown_rx: watch::Receiver<bool>,
     config: config::Config,
+    throttle: Option<Arc<throttle::ScheduledThrottle>>,
 }
 
 impl JobExecutor {
@@ -54,6 +56,7 @@ impl JobExecutor {
         progress_tx: broadcast::Sender<ProgressEvent>,
         shutdown_rx: watch::Receiver<bool>,
         cfg: config::Config,
+        throttle: Option<Arc<throttle::ScheduledThrottle>>,
     ) {
         let executor = Self {
             queue,
@@ -61,6 +64,7 @@ impl JobExecutor {
             progress_tx,
             shutdown_rx,
             config: cfg,
+            throttle,
         };
         tokio::spawn(async move {
             executor.run_loop().await;
@@ -172,6 +176,8 @@ impl JobExecutor {
         let _config: serde_json::Value =
             serde_json::from_str(&job.config_json).map_err(|e| format!("invalid config: {}", e))?;
 
+        // TODO: Wire throttle into actual file copy operations when copy engine is integrated
+
         // Simulate work
         std::thread::sleep(Duration::from_millis(10));
 
@@ -235,6 +241,8 @@ mod tests {
             retry_base_ms: 1000,
             retry_max_ms: 60000,
             retry_jitter_ms: 500,
+            bandwidth_limit_bytes_per_sec: 0,
+            bandwidth_schedule: Vec::new(),
         }
     }
 
