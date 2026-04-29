@@ -25,6 +25,7 @@ pub mod math;
 pub mod mesh;
 pub mod net;
 pub mod osint;
+pub mod platform;
 pub mod process;
 pub mod rand;
 pub mod regex;
