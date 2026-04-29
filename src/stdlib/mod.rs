@@ -13,6 +13,7 @@ pub mod copy;
 pub mod crypto;
 pub mod docs;
 pub mod env;
+pub mod filter;
 pub mod forensics;
 pub mod fs;
 pub mod html;
