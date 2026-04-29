@@ -18,6 +18,7 @@ pub mod forensics;
 pub mod fs;
 pub mod html;
 pub mod http;
+pub mod io_backend;
 pub mod json;
 pub mod log;
 pub mod math;
