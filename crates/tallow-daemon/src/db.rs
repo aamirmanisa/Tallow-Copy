@@ -72,12 +72,104 @@ fn run_migrations(conn: &Connection) -> SqliteResult<()> {
         );",
     )?;
 
+    // Phase 7 — Sync engine schema
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS sync_pairs (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            source_dir TEXT NOT NULL,
+            dest_dir TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'active',
+            device_id TEXT NOT NULL,
+            config_json TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_sync_pairs_status ON sync_pairs(status);
+        CREATE INDEX IF NOT EXISTS idx_sync_pairs_device_id ON sync_pairs(device_id);
+
+        CREATE TABLE IF NOT EXISTS device_states (
+            device_id TEXT NOT NULL,
+            sync_pair_id TEXT NOT NULL REFERENCES sync_pairs(id) ON DELETE CASCADE,
+            version INTEGER NOT NULL DEFAULT 0,
+            last_seen_at TEXT NOT NULL,
+            PRIMARY KEY (device_id, sync_pair_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS file_versions (
+            sync_pair_id TEXT NOT NULL REFERENCES sync_pairs(id) ON DELETE CASCADE,
+            relative_path TEXT NOT NULL,
+            device_id TEXT NOT NULL,
+            version INTEGER NOT NULL,
+            merkle_root TEXT,
+            size_bytes INTEGER NOT NULL,
+            modified_at TEXT NOT NULL,
+            PRIMARY KEY (sync_pair_id, relative_path, device_id)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_file_versions_pair_path ON file_versions(sync_pair_id, relative_path);
+
+        CREATE TABLE IF NOT EXISTS sync_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sync_pair_id TEXT NOT NULL REFERENCES sync_pairs(id) ON DELETE CASCADE,
+            event TEXT NOT NULL,
+            relative_path TEXT NOT NULL,
+            detail TEXT,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_sync_history_pair_created ON sync_history(sync_pair_id, created_at);",
+    )?;
+
     Ok(())
 }
 
 // ---------------------------------------------------------------------------
 // Data types
 // ---------------------------------------------------------------------------
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct SyncPair {
+    pub id: String,
+    pub name: String,
+    pub source_dir: String,
+    pub dest_dir: String,
+    pub status: String,
+    pub device_id: String,
+    pub config_json: Option<String>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct DeviceState {
+    pub device_id: String,
+    pub sync_pair_id: String,
+    pub version: i64,
+    pub last_seen_at: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct FileVersion {
+    pub sync_pair_id: String,
+    pub relative_path: String,
+    pub device_id: String,
+    pub version: i64,
+    pub merkle_root: Option<String>,
+    pub size_bytes: i64,
+    pub modified_at: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct SyncHistory {
+    pub id: i64,
+    pub sync_pair_id: String,
+    pub event: String,
+    pub relative_path: String,
+    pub detail: Option<String>,
+    pub created_at: String,
+}
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Job {
@@ -343,6 +435,312 @@ pub fn increment_retry_count(conn: &Connection, job_id: &str) -> SqliteResult<u3
         |row| row.get(0),
     )?;
     Ok(new_count as u32)
+}
+
+// ---------------------------------------------------------------------------
+// Phase 7 DAO: sync pairs, version vectors, file versions, audit trail
+// ---------------------------------------------------------------------------
+
+/// Create a new sync pair. Returns the created SyncPair.
+pub fn create_sync_pair(
+    conn: &Connection,
+    name: &str,
+    source_dir: &str,
+    dest_dir: &str,
+    device_id: &str,
+    config_json: Option<&str>,
+) -> SqliteResult<SyncPair> {
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+
+    conn.execute(
+        "INSERT INTO sync_pairs (id, name, source_dir, dest_dir, status, device_id, config_json, created_at, updated_at)
+         VALUES (?1, ?2, ?3, ?4, 'active', ?5, ?6, ?7, ?7)",
+        params![id, name, source_dir, dest_dir, device_id, config_json, now],
+    )?;
+
+    // Insert initial device state entry for local device with version 0
+    conn.execute(
+        "INSERT INTO device_states (device_id, sync_pair_id, version, last_seen_at) VALUES (?1, ?2, 0, ?3)",
+        params![device_id, id, now],
+    )?;
+
+    Ok(SyncPair {
+        id,
+        name: name.to_string(),
+        source_dir: source_dir.to_string(),
+        dest_dir: dest_dir.to_string(),
+        status: "active".to_string(),
+        device_id: device_id.to_string(),
+        config_json: config_json.map(|s| s.to_string()),
+        created_at: now.clone(),
+        updated_at: now,
+    })
+}
+
+/// Get a single sync pair by ID.
+pub fn get_sync_pair(conn: &Connection, id: &str) -> SqliteResult<Option<SyncPair>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, name, source_dir, dest_dir, status, device_id, config_json, created_at, updated_at
+         FROM sync_pairs WHERE id = ?1",
+    )?;
+    let mut rows = stmt.query_map(params![id], |row| {
+        Ok(SyncPair {
+            id: row.get(0)?,
+            name: row.get(1)?,
+            source_dir: row.get(2)?,
+            dest_dir: row.get(3)?,
+            status: row.get(4)?,
+            device_id: row.get(5)?,
+            config_json: row.get(6)?,
+            created_at: row.get(7)?,
+            updated_at: row.get(8)?,
+        })
+    })?;
+    match rows.next() {
+        Some(Ok(pair)) => Ok(Some(pair)),
+        Some(Err(e)) => Err(e),
+        None => Ok(None),
+    }
+}
+
+/// List sync pairs, newest first. Optional status filter.
+pub fn list_sync_pairs(
+    conn: &Connection,
+    status_filter: Option<&str>,
+) -> SqliteResult<Vec<SyncPair>> {
+    let pairs = if let Some(status) = status_filter {
+        let mut stmt = conn.prepare(
+            "SELECT id, name, source_dir, dest_dir, status, device_id, config_json, created_at, updated_at
+             FROM sync_pairs WHERE status = ?1 ORDER BY created_at DESC",
+        )?;
+        let rows = stmt.query_map(params![status], |row| {
+            Ok(SyncPair {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                source_dir: row.get(2)?,
+                dest_dir: row.get(3)?,
+                status: row.get(4)?,
+                device_id: row.get(5)?,
+                config_json: row.get(6)?,
+                created_at: row.get(7)?,
+                updated_at: row.get(8)?,
+            })
+        })?;
+        let mut vec = Vec::new();
+        for row in rows {
+            vec.push(row?);
+        }
+        vec
+    } else {
+        let mut stmt = conn.prepare(
+            "SELECT id, name, source_dir, dest_dir, status, device_id, config_json, created_at, updated_at
+             FROM sync_pairs ORDER BY created_at DESC",
+        )?;
+        let rows = stmt.query_map([], |row| {
+            Ok(SyncPair {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                source_dir: row.get(2)?,
+                dest_dir: row.get(3)?,
+                status: row.get(4)?,
+                device_id: row.get(5)?,
+                config_json: row.get(6)?,
+                created_at: row.get(7)?,
+                updated_at: row.get(8)?,
+            })
+        })?;
+        let mut vec = Vec::new();
+        for row in rows {
+            vec.push(row?);
+        }
+        vec
+    };
+    Ok(pairs)
+}
+
+/// Update sync pair status. Also inserts a sync_history entry.
+pub fn update_sync_pair_status(
+    conn: &Connection,
+    id: &str,
+    new_status: &str,
+) -> SqliteResult<()> {
+    let now = chrono::Utc::now().to_rfc3339();
+    conn.execute(
+        "UPDATE sync_pairs SET status = ?1, updated_at = ?2 WHERE id = ?3",
+        params![new_status, now, id],
+    )?;
+    conn.execute(
+        "INSERT INTO sync_history (sync_pair_id, event, relative_path, detail, created_at)
+         VALUES (?1, ?2, '', ?3, ?4)",
+        params![id, new_status, Some(new_status), now],
+    )?;
+    Ok(())
+}
+
+/// Delete a sync pair and all related rows (CASCADE).
+pub fn delete_sync_pair(conn: &Connection, id: &str) -> SqliteResult<()> {
+    conn.execute("DELETE FROM sync_pairs WHERE id = ?1", params![id])?;
+    Ok(())
+}
+
+/// Atomically increment the version counter for a device in a sync pair.
+/// Uses UPDATE ... RETURNING for atomic read-then-write (no race condition).
+/// Returns the new version value.
+pub fn increment_device_version(
+    conn: &Connection,
+    device_id: &str,
+    sync_pair_id: &str,
+) -> SqliteResult<u64> {
+    let now = chrono::Utc::now().to_rfc3339();
+    let new_version: i64 = conn.query_row(
+        "UPDATE device_states SET version = version + 1, last_seen_at = ?1
+         WHERE device_id = ?2 AND sync_pair_id = ?3
+         RETURNING version",
+        params![now, device_id, sync_pair_id],
+        |row| row.get(0),
+    )?;
+    Ok(new_version as u64)
+}
+
+/// Get all device version vectors for a sync pair.
+pub fn get_device_versions(
+    conn: &Connection,
+    sync_pair_id: &str,
+) -> SqliteResult<Vec<(String, i64)>> {
+    let mut stmt = conn.prepare(
+        "SELECT device_id, version FROM device_states WHERE sync_pair_id = ?1",
+    )?;
+    let rows = stmt.query_map(params![sync_pair_id], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+    })?;
+    let mut vec = Vec::new();
+    for row in rows {
+        vec.push(row?);
+    }
+    Ok(vec)
+}
+
+/// Insert or update a file version entry.
+pub fn upsert_file_version(
+    conn: &Connection,
+    sync_pair_id: &str,
+    relative_path: &str,
+    device_id: &str,
+    version: i64,
+    merkle_root: Option<&str>,
+    size_bytes: i64,
+    modified_at: &str,
+) -> SqliteResult<()> {
+    conn.execute(
+        "INSERT INTO file_versions (sync_pair_id, relative_path, device_id, version, merkle_root, size_bytes, modified_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT(sync_pair_id, relative_path, device_id)
+         DO UPDATE SET version = ?4, merkle_root = ?5, size_bytes = ?6, modified_at = ?7",
+        params![sync_pair_id, relative_path, device_id, version, merkle_root, size_bytes, modified_at],
+    )?;
+    Ok(())
+}
+
+/// Get all file version entries for a sync pair.
+pub fn get_file_versions_for_pair(
+    conn: &Connection,
+    sync_pair_id: &str,
+) -> SqliteResult<Vec<FileVersion>> {
+    let mut stmt = conn.prepare(
+        "SELECT sync_pair_id, relative_path, device_id, version, merkle_root, size_bytes, modified_at
+         FROM file_versions WHERE sync_pair_id = ?1 ORDER BY relative_path",
+    )?;
+    let rows = stmt.query_map(params![sync_pair_id], |row| {
+        Ok(FileVersion {
+            sync_pair_id: row.get(0)?,
+            relative_path: row.get(1)?,
+            device_id: row.get(2)?,
+            version: row.get(3)?,
+            merkle_root: row.get(4)?,
+            size_bytes: row.get(5)?,
+            modified_at: row.get(6)?,
+        })
+    })?;
+    let mut vec = Vec::new();
+    for row in rows {
+        vec.push(row?);
+    }
+    Ok(vec)
+}
+
+/// Get file version entries for a specific relative path within a sync pair.
+pub fn get_file_versions_for_path(
+    conn: &Connection,
+    sync_pair_id: &str,
+    relative_path: &str,
+) -> SqliteResult<Vec<FileVersion>> {
+    let mut stmt = conn.prepare(
+        "SELECT sync_pair_id, relative_path, device_id, version, merkle_root, size_bytes, modified_at
+         FROM file_versions WHERE sync_pair_id = ?1 AND relative_path = ?2",
+    )?;
+    let rows = stmt.query_map(params![sync_pair_id, relative_path], |row| {
+        Ok(FileVersion {
+            sync_pair_id: row.get(0)?,
+            relative_path: row.get(1)?,
+            device_id: row.get(2)?,
+            version: row.get(3)?,
+            merkle_root: row.get(4)?,
+            size_bytes: row.get(5)?,
+            modified_at: row.get(6)?,
+        })
+    })?;
+    let mut vec = Vec::new();
+    for row in rows {
+        vec.push(row?);
+    }
+    Ok(vec)
+}
+
+/// Insert an audit trail entry for a sync operation.
+pub fn insert_sync_history(
+    conn: &Connection,
+    sync_pair_id: &str,
+    event: &str,
+    relative_path: &str,
+    detail: Option<&str>,
+) -> SqliteResult<()> {
+    let now = chrono::Utc::now().to_rfc3339();
+    conn.execute(
+        "INSERT INTO sync_history (sync_pair_id, event, relative_path, detail, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![sync_pair_id, event, relative_path, detail, now],
+    )?;
+    Ok(())
+}
+
+/// Get audit trail for a sync pair, newest first. Optional limit (default 100).
+pub fn get_sync_history(
+    conn: &Connection,
+    sync_pair_id: &str,
+    limit: Option<u32>,
+) -> SqliteResult<Vec<SyncHistory>> {
+    let limit_val = limit.unwrap_or(100) as i64;
+    let mut stmt = conn.prepare(
+        "SELECT id, sync_pair_id, event, relative_path, detail, created_at
+         FROM sync_history WHERE sync_pair_id = ?1
+         ORDER BY id DESC LIMIT ?2",
+    )?;
+    let rows = stmt.query_map(params![sync_pair_id, limit_val], |row| {
+        Ok(SyncHistory {
+            id: row.get(0)?,
+            sync_pair_id: row.get(1)?,
+            event: row.get(2)?,
+            relative_path: row.get(3)?,
+            detail: row.get(4)?,
+            created_at: row.get(5)?,
+        })
+    })?;
+    let mut vec = Vec::new();
+    for row in rows {
+        vec.push(row?);
+    }
+    Ok(vec)
 }
 
 /// Create a job with a specific priority (0-10). Used by the REST handler.
@@ -676,17 +1074,12 @@ mod tests {
         let conn = setup_db();
         run_sync_migrations(&conn);
 
-        // Create a sync pair first
+        // Create a sync pair (this already inserts device_states with version=0)
         let pair = create_sync_pair(
             &conn, "test-sync", "/src", "/dst", "device-1", None,
         ).expect("create_sync_pair should succeed");
 
-        // Seed initial device state
-        let now = chrono::Utc::now().to_rfc3339();
-        conn.execute(
-            "INSERT INTO device_states (device_id, sync_pair_id, version, last_seen_at) VALUES (?1, ?2, 0, ?3)",
-            rusqlite::params!["device-1", pair.id, now],
-        ).expect("seed device state should succeed");
+        // create_sync_pair already seeded device_states with version=0
 
         // Increment version atomically
         let v1 = increment_device_version(&conn, "device-1", &pair.id).expect("increment should succeed");
