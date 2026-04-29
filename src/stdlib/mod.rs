@@ -9,6 +9,7 @@ use crate::interp::Value;
 pub type StdlibResult = Result<Value, String>;
 
 pub mod compress;
+pub mod copy;
 pub mod crypto;
 pub mod docs;
 pub mod env;
@@ -39,6 +40,7 @@ pub mod url;
 pub fn dispatch(module: &str, function: &str, args: Vec<Value>) -> Option<StdlibResult> {
     match module {
         "compress" => compress::dispatch(function, args),
+        "copy" => copy::dispatch(function, args),
         "crypto" => crypto::dispatch(function, args),
         "docs" => docs::dispatch(function, args),
         "env" => env::dispatch(function, args),
@@ -128,11 +130,12 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
             | "AttackTechnique" | "Connection" | "ProcessInfo" => {
                 forensics::dispatch_method(object, method, args)
             }
+            // Phase 02: Copy + Verification engine struct types
+            "CopyStats" | "MerkleTree" => copy::dispatch_method(object, method, args),
             // Phase 55: TallowTransfer struct types
             "ChunkInfo"
             | "FileEntry"
             | "DeltaResult"
-            | "CopyStats"
             | "EncryptResult"
             | "DecryptResult"
             | "CompressibilityResult"

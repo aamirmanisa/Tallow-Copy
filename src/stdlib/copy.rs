@@ -8,7 +8,7 @@
 use crate::interp::Value;
 use crate::stdlib::StdlibResult;
 use std::io::{BufReader, Read as IoRead, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Instant;
 
 const DEFAULT_CHUNK_SIZE: usize = 262144; // 256KB
@@ -16,6 +16,7 @@ const DEFAULT_CHUNK_SIZE: usize = 262144; // 256KB
 // ── CopyResult ──────────────────────────────────────────────────────────
 
 /// Holds all outcome data from a copy operation.
+#[derive(Debug)]
 struct CopyResult {
     source: String,
     destination: String,
