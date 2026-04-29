@@ -45,6 +45,7 @@ pub fn dispatch(module: &str, function: &str, args: Vec<Value>) -> Option<Stdlib
         "crypto" => crypto::dispatch(function, args),
         "docs" => docs::dispatch(function, args),
         "env" => env::dispatch(function, args),
+        "filter" => filter::dispatch(function, args),
         "forensics" => forensics::dispatch(function, args),
         "fs" => fs::dispatch(function, args),
         "html" => html::dispatch(function, args),
@@ -110,6 +111,9 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
     if let Value::Struct { name, .. } = object {
         match name.as_str() {
             "FileInfo" => fs::dispatch_method(object, method, args),
+            "FilterFileInfo" | "FilterProfile" | "FilterResult" | "FilterPredicate" => {
+                filter::dispatch_method(object, method, args)
+            },
             "FsWatcher" => fs::dispatch_method(object, method, args),
             "HtmlDocument" => html::dispatch_method(object, method, args),
             "HtmlElement" => html::dispatch_method(object, method, args),
