@@ -1,4 +1,8 @@
-use axum::{middleware, routing::get, Router};
+use axum::{
+    http::StatusCode,
+    middleware, routing::get,
+    Router,
+};
 use std::sync::Arc;
 use tower_http::trace::TraceLayer;
 
@@ -9,19 +13,27 @@ pub mod health;
 // pub mod jobs;   // Plan 03-02
 // pub mod sse;    // Plan 03-02
 
+/// Catch-all handler for unmatched routes.
+/// Returns 404; auth enforcement happens in the middleware layer
+/// which runs before this handler.
+async fn catch_all() -> (StatusCode, &'static str) {
+    (StatusCode::NOT_FOUND, "Not found")
+}
+
 /// Create the axum Router with all route handlers and middleware.
 ///
 /// Route layout:
 ///   - GET /health        → unauthenticated (exempted inside auth middleware)
-///   - All other routes   → authenticated via bearer token
+///   - GET /{*rest}       → catch-all (requires auth, returns 404)
 ///
-/// The auth middleware layer is applied via `route_layer` after /health is registered.
-/// In axum 0.7, the middleware runs for all routes but the auth_middleware
-/// function itself exempts `/health` by checking the request path.
+/// The auth middleware layer is applied via `route_layer` to all routes
+/// including the catch-all. The auth_middleware function exempts `/health`.
 pub fn create_router(state: Arc<AppState>) -> Router {
     Router::new()
         .route("/health", get(health::health_handler))
-        // Future routes (Plans 03-02, 03-03):
+        // Catch-all: auth middleware intercepts unauthenticated requests before this handler
+        .route("/*rest", get(catch_all))
+        // Future routes (Plans 03-02, 03-03) will be added before the route_layer:
         // .route("/jobs", get(jobs::list).post(jobs::create))
         // .route("/jobs/{id}", get(jobs::get))
         // .route("/jobs/{id}/history", get(jobs::history))
