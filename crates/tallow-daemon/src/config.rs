@@ -13,6 +13,10 @@ pub struct Config {
     pub token_path: PathBuf,
     pub port_file: PathBuf,
     pub db_path: PathBuf,
+    pub concurrency_limit: usize,
+    pub retry_base_ms: u64,
+    pub retry_max_ms: u64,
+    pub retry_jitter_ms: u64,
 }
 
 impl Config {
@@ -60,6 +64,10 @@ impl Config {
             token_path,
             port_file,
             db_path,
+            concurrency_limit: 4,
+            retry_base_ms: 1000,
+            retry_max_ms: 60000,
+            retry_jitter_ms: 500,
         })
     }
 
@@ -68,5 +76,34 @@ impl Config {
         let mut bytes = [0u8; 32];
         rand::rng().fill(&mut bytes);
         bytes.iter().map(|b| format!("{:02x}", b)).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_concurrency_limit_default() {
+        let cfg = Config::load_or_create().expect("failed to load config");
+        assert_eq!(cfg.concurrency_limit, 4, "default concurrency_limit should be 4");
+    }
+
+    #[test]
+    fn test_retry_base_ms_default() {
+        let cfg = Config::load_or_create().expect("failed to load config");
+        assert_eq!(cfg.retry_base_ms, 1000, "default retry_base_ms should be 1000");
+    }
+
+    #[test]
+    fn test_retry_max_ms_default() {
+        let cfg = Config::load_or_create().expect("failed to load config");
+        assert_eq!(cfg.retry_max_ms, 60000, "default retry_max_ms should be 60000");
+    }
+
+    #[test]
+    fn test_retry_jitter_ms_default() {
+        let cfg = Config::load_or_create().expect("failed to load config");
+        assert_eq!(cfg.retry_jitter_ms, 500, "default retry_jitter_ms should be 500");
     }
 }

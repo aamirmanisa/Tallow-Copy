@@ -20,6 +20,7 @@ pub fn open(db_path: &std::path::Path) -> SqliteResult<Connection> {
 
 /// Run schema migrations: create tables and indexes if they don't exist.
 fn run_migrations(conn: &Connection) -> SqliteResult<()> {
+    // Base schema: create tables if they don't exist yet
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS jobs (
             id TEXT PRIMARY KEY,
@@ -43,6 +44,34 @@ fn run_migrations(conn: &Connection) -> SqliteResult<()> {
         CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status);
         CREATE INDEX IF NOT EXISTS idx_jobs_created_at ON jobs(created_at);",
     )?;
+
+    // Migration: add priority column (Phase 4 — priority queue)
+    let cols: Vec<String> = {
+        let mut stmt = conn.prepare("PRAGMA table_info(jobs)")?;
+        stmt.query_map([], |row| row.get(1))?
+            .filter_map(|r| r.ok())
+            .collect()
+    };
+    if !cols.contains(&"priority".to_string()) {
+        conn.execute("ALTER TABLE jobs ADD COLUMN priority INTEGER NOT NULL DEFAULT 0", [])?;
+    }
+    if !cols.contains(&"retry_count".to_string()) {
+        conn.execute("ALTER TABLE jobs ADD COLUMN retry_count INTEGER NOT NULL DEFAULT 0", [])?;
+    }
+    if !cols.contains(&"max_retries".to_string()) {
+        conn.execute("ALTER TABLE jobs ADD COLUMN max_retries INTEGER NOT NULL DEFAULT 3", [])?;
+    }
+
+    // Create transfer_resume table (stores checkpoint state for crash recovery)
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS transfer_resume (
+            job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+            byte_offset INTEGER NOT NULL DEFAULT 0,
+            file_path TEXT NOT NULL DEFAULT '',
+            updated_at TEXT NOT NULL
+        );",
+    )?;
+
     Ok(())
 }
 
@@ -208,4 +237,368 @@ pub fn get_job_history(conn: &Connection, job_id: &str) -> SqliteResult<Vec<JobH
         vec.push(row?);
     }
     Ok(vec)
+}
+
+// ---------------------------------------------------------------------------
+// Phase 4 DAO: priority queue, transfer resume, retry tracking
+// ---------------------------------------------------------------------------
+
+/// Dequeue the highest-priority 'created' job (ties broken by oldest first),
+/// atomically marking it 'running'. Returns None if no jobs are ready.
+pub fn dequeue_by_priority(conn: &Connection) -> SqliteResult<Option<Job>> {
+    // SELECT the highest-priority 'created' job
+    let mut stmt = conn.prepare(
+        "SELECT id, name, status, config_json, error_message, created_at, updated_at
+         FROM jobs WHERE status = 'created'
+         ORDER BY priority DESC, created_at ASC
+         LIMIT 1",
+    )?;
+
+    let job_row: Option<Job> = {
+        let mut rows = stmt.query_map([], |row| {
+            Ok(Job {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                status: row.get(2)?,
+                config_json: row.get(3)?,
+                error_message: row.get(4)?,
+                created_at: row.get(5)?,
+                updated_at: row.get(6)?,
+            })
+        })?;
+        match rows.next() {
+            Some(Ok(job)) => Some(job),
+            Some(Err(e)) => return Err(e),
+            None => None,
+        }
+    };
+
+    let job = match job_row {
+        Some(j) => j,
+        None => return Ok(None),
+    };
+
+    // Atomically mark as 'running'
+    let now = chrono::Utc::now().to_rfc3339();
+    conn.execute(
+        "UPDATE jobs SET status = 'running', updated_at = ?1 WHERE id = ?2 AND status = 'created'",
+        params![now, job.id],
+    )?;
+
+    // Insert history entry
+    conn.execute(
+        "INSERT INTO job_history (job_id, event, detail, timestamp) VALUES (?1, 'running', ?2, ?3)",
+        params![job.id, Some("dequeued by priority"), now],
+    )?;
+
+    // Return the job with updated status
+    Ok(Some(Job {
+        status: "running".to_string(),
+        updated_at: now,
+        ..job
+    }))
+}
+
+/// Save transfer checkpoint state (upsert).
+pub fn save_transfer_state(
+    conn: &Connection,
+    job_id: &str,
+    byte_offset: u64,
+    file_path: &str,
+) -> SqliteResult<()> {
+    let now = chrono::Utc::now().to_rfc3339();
+    conn.execute(
+        "INSERT INTO transfer_resume (job_id, byte_offset, file_path, updated_at)
+         VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(job_id) DO UPDATE SET byte_offset = ?2, file_path = ?3, updated_at = ?4",
+        params![job_id, byte_offset as i64, file_path, now],
+    )?;
+    Ok(())
+}
+
+/// Retrieve transfer checkpoint state for a job. Returns (byte_offset, file_path).
+pub fn get_transfer_state(conn: &Connection, job_id: &str) -> SqliteResult<Option<(u64, String)>> {
+    let mut stmt = conn.prepare(
+        "SELECT byte_offset, file_path FROM transfer_resume WHERE job_id = ?1",
+    )?;
+    let mut rows = stmt.query_map(params![job_id], |row| {
+        Ok((row.get::<_, i64>(0)? as u64, row.get::<_, String>(1)?))
+    })?;
+    match rows.next() {
+        Some(Ok(val)) => Ok(Some(val)),
+        Some(Err(e)) => Err(e),
+        None => Ok(None),
+    }
+}
+
+/// Increment retry_count for a job, returning the new count.
+pub fn increment_retry_count(conn: &Connection, job_id: &str) -> SqliteResult<u32> {
+    conn.execute(
+        "UPDATE jobs SET retry_count = retry_count + 1, updated_at = ?1 WHERE id = ?2",
+        params![chrono::Utc::now().to_rfc3339(), job_id],
+    )?;
+    let new_count: i64 = conn.query_row(
+        "SELECT retry_count FROM jobs WHERE id = ?1",
+        params![job_id],
+        |row| row.get(0),
+    )?;
+    Ok(new_count as u32)
+}
+
+/// Create a job with a specific priority (0-10). Used by the REST handler.
+pub fn create_job_with_priority(
+    conn: &Connection,
+    name: &str,
+    config_json: &str,
+    priority: u32,
+) -> SqliteResult<Job> {
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = chrono::Utc::now().to_rfc3339();
+
+    conn.execute(
+        "INSERT INTO jobs (id, name, status, config_json, priority, retry_count, max_retries, created_at, updated_at)
+         VALUES (?1, ?2, 'created', ?3, ?4, 0, 3, ?5, ?5)",
+        params![id, name, config_json, priority, now],
+    )?;
+
+    conn.execute(
+        "INSERT INTO job_history (job_id, event, timestamp) VALUES (?1, 'created', ?2)",
+        params![id, now],
+    )?;
+
+    Ok(Job {
+        id,
+        name: name.to_string(),
+        status: "created".to_string(),
+        config_json: config_json.to_string(),
+        error_message: None,
+        created_at: now.clone(),
+        updated_at: now,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn setup_db() -> Connection {
+        Connection::open_in_memory().expect("failed to create in-memory DB")
+    }
+
+    fn run_test_migrations(conn: &Connection) {
+        // Recreate full migrations to ensure new columns/tables exist
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS jobs (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'created',
+                config_json TEXT NOT NULL,
+                error_message TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS job_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+                event TEXT NOT NULL,
+                detail TEXT,
+                timestamp TEXT NOT NULL
+            );
+            "
+        ).expect("failed to create initial tables");
+
+        // Now run the real migrations (which add priority, retry, transfer_resume)
+        run_migrations(conn).expect("migrations should succeed");
+    }
+
+    // =========================================================================
+    // Schema tests
+    // =========================================================================
+
+    #[test]
+    fn test_priority_column_exists() {
+        let conn = setup_db();
+        run_test_migrations(&conn);
+
+        let mut stmt = conn.prepare("PRAGMA table_info(jobs)").unwrap();
+        let columns: Vec<String> = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .unwrap()
+            .filter_map(|r| r.ok())
+            .collect();
+
+        eprintln!("All columns after migrations: {:?}", columns);
+
+        assert!(
+            columns.contains(&"priority".to_string()),
+            "jobs table must have priority column. Found: {:?}",
+            columns
+        );
+    }
+
+    #[test]
+    fn test_retry_count_column_exists() {
+        let conn = setup_db();
+        run_test_migrations(&conn);
+
+        let mut stmt = conn.prepare("PRAGMA table_info(jobs)").unwrap();
+        let columns: Vec<String> = stmt
+            .query_map([], |row| Ok(row.get::<_, String>(1)?))
+            .unwrap()
+            .filter_map(|r| r.ok())
+            .collect();
+
+        assert!(
+            columns.contains(&"retry_count".to_string()),
+            "jobs table must have retry_count column"
+        );
+    }
+
+    #[test]
+    fn test_max_retries_column_exists() {
+        let conn = setup_db();
+        run_test_migrations(&conn);
+
+        let mut stmt = conn.prepare("PRAGMA table_info(jobs)").unwrap();
+        let columns: Vec<String> = stmt
+            .query_map([], |row| Ok(row.get::<_, String>(1)?))
+            .unwrap()
+            .filter_map(|r| r.ok())
+            .collect();
+
+        assert!(
+            columns.contains(&"max_retries".to_string()),
+            "jobs table must have max_retries column"
+        );
+    }
+
+    #[test]
+    fn test_transfer_resume_table_exists() {
+        let conn = setup_db();
+        run_test_migrations(&conn);
+
+        let mut stmt = conn.prepare("PRAGMA table_info(transfer_resume)").unwrap();
+        let columns: Vec<String> = stmt
+            .query_map([], |row| Ok(row.get::<_, String>(1)?))
+            .unwrap()
+            .filter_map(|r| r.ok())
+            .collect();
+
+        assert!(
+            columns.contains(&"job_id".to_string()),
+            "transfer_resume must have job_id column"
+        );
+        assert!(
+            columns.contains(&"byte_offset".to_string()),
+            "transfer_resume must have byte_offset column"
+        );
+        assert!(
+            columns.contains(&"file_path".to_string()),
+            "transfer_resume must have file_path column"
+        );
+        assert!(
+            columns.contains(&"updated_at".to_string()),
+            "transfer_resume must have updated_at column"
+        );
+    }
+
+    // =========================================================================
+    // DAO function tests
+    // =========================================================================
+
+    fn insert_test_job(conn: &Connection, name: &str, status: &str, priority: u32) -> Job {
+        let id = format!("test-{}-{}", name, uuid::Uuid::new_v4().to_string().split('-').next().unwrap());
+        let now = chrono::Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO jobs (id, name, status, config_json, priority, retry_count, max_retries, created_at, updated_at) VALUES (?1, ?2, ?3, '{}', ?4, 0, 3, ?5, ?5)",
+            rusqlite::params![id, name, status, priority, now],
+        ).unwrap();
+        Job {
+            id,
+            name: name.to_string(),
+            status: status.to_string(),
+            config_json: "{}".to_string(),
+            error_message: None,
+            created_at: now.clone(),
+            updated_at: now,
+        }
+    }
+
+    #[test]
+    fn test_dequeue_by_priority_highest_first() {
+        let conn = setup_db();
+        run_test_migrations(&conn);
+
+        let _low = insert_test_job(&conn, "low", "created", 0);
+        let high = insert_test_job(&conn, "high", "created", 10);
+        let _mid = insert_test_job(&conn, "mid", "created", 5);
+
+        let dequeued = dequeue_by_priority(&conn).expect("dequeue failed");
+        assert!(dequeued.is_some(), "should dequeue the highest priority job");
+        let job = dequeued.unwrap();
+        assert_eq!(job.id, high.id, "highest priority (10) should dequeue before 5 and 0");
+        assert_eq!(job.status, "running", "dequeued job should be marked running");
+    }
+
+    #[test]
+    fn test_dequeue_by_priority_returns_none_when_empty() {
+        let conn = setup_db();
+        run_test_migrations(&conn);
+
+        // No 'created' jobs — should return None
+        let result = dequeue_by_priority(&conn).expect("dequeue failed");
+        assert!(result.is_none(), "empty queue should return None");
+    }
+
+    #[test]
+    fn test_save_transfer_state_insert_and_update() {
+        let conn = setup_db();
+        run_test_migrations(&conn);
+
+        // Create a job first to satisfy foreign key constraint
+        let job = insert_test_job(&conn, "transfer-test", "created", 5);
+
+        save_transfer_state(&conn, &job.id, 1024, "/tmp/test.txt").expect("save failed");
+
+        let result = get_transfer_state(&conn, &job.id).expect("get failed");
+        assert!(result.is_some());
+        let (offset, path) = result.unwrap();
+        assert_eq!(offset, 1024);
+        assert_eq!(path, "/tmp/test.txt");
+
+        // Update (upsert)
+        save_transfer_state(&conn, &job.id, 2048, "/tmp/test2.txt").expect("save failed");
+        let result2 = get_transfer_state(&conn, &job.id).expect("get failed");
+        assert!(result2.is_some());
+        let (offset2, path2) = result2.unwrap();
+        assert_eq!(offset2, 2048);
+        assert_eq!(path2, "/tmp/test2.txt");
+    }
+
+    #[test]
+    fn test_get_transfer_state_unknown_job() {
+        let conn = setup_db();
+        run_test_migrations(&conn);
+
+        let result = get_transfer_state(&conn, "nonexistent").expect("get failed");
+        assert!(result.is_none(), "unknown job_id should return None");
+    }
+
+    #[test]
+    fn test_increment_retry_count() {
+        let conn = setup_db();
+        run_test_migrations(&conn);
+
+        let job = insert_test_job(&conn, "retry-test", "created", 1);
+
+        let count1 = increment_retry_count(&conn, &job.id).expect("increment failed");
+        assert_eq!(count1, 1, "first increment should return 1");
+
+        let count2 = increment_retry_count(&conn, &job.id).expect("increment failed");
+        assert_eq!(count2, 2, "second increment should return 2");
+
+        let count3 = increment_retry_count(&conn, &job.id).expect("increment failed");
+        assert_eq!(count3, 3, "third increment should return 3");
+    }
 }
