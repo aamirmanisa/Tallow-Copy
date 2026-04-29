@@ -8,6 +8,7 @@ mod auth;
 mod config;
 mod db;
 mod routes;
+mod sse;
 
 /// Central application state shared across all request handlers.
 /// All fields wrapped in Arc to satisfy axum's State: Clone requirement.
@@ -15,7 +16,7 @@ pub struct AppState {
     pub config: config::Config,
     pub start_time: Instant,
     pub db: tokio::sync::Mutex<rusqlite::Connection>,
-    pub progress_tx: tokio::sync::broadcast::Sender<()>, // Placeholder — Task 05 replaces with ProgressEvent
+    pub progress_tx: tokio::sync::broadcast::Sender<sse::ProgressEvent>,
 }
 
 #[tokio::main]
@@ -36,8 +37,8 @@ async fn main() -> anyhow::Result<()> {
     let conn = db::open(&cfg.db_path)?;
     tracing::info!("Database opened at {:?} (WAL mode)", cfg.db_path);
 
-    // Create broadcast channel for SSE progress events (placeholder type for now)
-    let (progress_tx, _) = tokio::sync::broadcast::channel::<()>(256);
+    // Create broadcast channel for SSE progress events
+    let (progress_tx, _) = tokio::sync::broadcast::channel::<sse::ProgressEvent>(256);
 
     // Build app state
     let state = Arc::new(AppState {
