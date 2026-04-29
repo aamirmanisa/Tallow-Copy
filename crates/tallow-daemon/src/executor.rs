@@ -243,6 +243,10 @@ mod tests {
             retry_jitter_ms: 500,
             bandwidth_limit_bytes_per_sec: 0,
             bandwidth_schedule: Vec::new(),
+            watch_dirs: Vec::new(),
+            debounce_delay_ms: 2000,
+            debounce_large_file_ms: 10000,
+            large_file_threshold_bytes: 10485760,
         }
     }
 

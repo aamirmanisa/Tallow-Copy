@@ -601,4 +601,177 @@ mod tests {
         let count3 = increment_retry_count(&conn, &job.id).expect("increment failed");
         assert_eq!(count3, 3, "third increment should return 3");
     }
+
+    // =========================================================================
+    // Phase 7 — Sync schema + DAO tests
+    // =========================================================================
+
+    fn run_sync_migrations(conn: &Connection) {
+        // Run full migrations (includes existing tables + sync tables)
+        conn.execute_batch(
+            "CREATE TABLE IF NOT EXISTS jobs (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'created',
+                config_json TEXT NOT NULL,
+                error_message TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS job_history (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+                event TEXT NOT NULL,
+                detail TEXT,
+                timestamp TEXT NOT NULL
+            );"
+        ).expect("failed to create base tables");
+
+        run_migrations(conn).expect("migrations should succeed (including sync tables)");
+    }
+
+    #[test]
+    fn test_sync_schema_tables_exist() {
+        let conn = setup_db();
+        run_sync_migrations(&conn);
+
+        // Verify all 4 sync tables exist
+        for table in &["sync_pairs", "device_states", "file_versions", "sync_history"] {
+            let count: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?1",
+                rusqlite::params![table],
+                |row| row.get(0),
+            ).expect(&format!("failed to query existence of {}", table));
+            assert_eq!(count, 1, "table '{}' should exist after migrations", table);
+        }
+    }
+
+    #[test]
+    fn test_create_sync_pair_returns_valid_pair() {
+        let conn = setup_db();
+        run_sync_migrations(&conn);
+
+        let pair = create_sync_pair(
+            &conn,
+            "docs-sync",
+            "/home/user/docs",
+            "/backup/docs",
+            "laptop-01",
+            None,
+        ).expect("create_sync_pair should succeed");
+
+        assert!(!pair.id.is_empty(), "pair should have a UUID id");
+        assert_eq!(pair.name, "docs-sync");
+        assert_eq!(pair.source_dir, "/home/user/docs");
+        assert_eq!(pair.dest_dir, "/backup/docs");
+        assert_eq!(pair.device_id, "laptop-01");
+        assert_eq!(pair.status, "active");
+        assert!(pair.config_json.is_none());
+        assert!(!pair.created_at.is_empty());
+        assert!(!pair.updated_at.is_empty());
+    }
+
+    #[test]
+    fn test_increment_device_version_atomic() {
+        let conn = setup_db();
+        run_sync_migrations(&conn);
+
+        // Create a sync pair first
+        let pair = create_sync_pair(
+            &conn, "test-sync", "/src", "/dst", "device-1", None,
+        ).expect("create_sync_pair should succeed");
+
+        // Seed initial device state
+        let now = chrono::Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO device_states (device_id, sync_pair_id, version, last_seen_at) VALUES (?1, ?2, 0, ?3)",
+            rusqlite::params!["device-1", pair.id, now],
+        ).expect("seed device state should succeed");
+
+        // Increment version atomically
+        let v1 = increment_device_version(&conn, "device-1", &pair.id).expect("increment should succeed");
+        assert_eq!(v1, 1, "first increment should return 1");
+
+        let v2 = increment_device_version(&conn, "device-1", &pair.id).expect("second increment should succeed");
+        assert_eq!(v2, 2, "second increment should return 2");
+
+        let v3 = increment_device_version(&conn, "device-1", &pair.id).expect("third increment should succeed");
+        assert_eq!(v3, 3, "third increment should return 3");
+    }
+
+    #[test]
+    fn test_upsert_file_version_insert_and_update() {
+        let conn = setup_db();
+        run_sync_migrations(&conn);
+
+        let pair = create_sync_pair(
+            &conn, "test-sync", "/src", "/dst", "device-1", None,
+        ).expect("create_sync_pair should succeed");
+
+        // Insert a file version
+        upsert_file_version(
+            &conn, &pair.id, "notes.txt", "device-1", 1, Some("abc123"), 1024, "2025-01-01T00:00:00Z",
+        ).expect("upsert should succeed");
+
+        // Verify it was inserted
+        let versions = get_file_versions_for_pair(&conn, &pair.id).expect("get should succeed");
+        assert_eq!(versions.len(), 1);
+        assert_eq!(versions[0].relative_path, "notes.txt");
+        assert_eq!(versions[0].version, 1);
+        assert_eq!(versions[0].merkle_root.as_deref(), Some("abc123"));
+        assert_eq!(versions[0].size_bytes, 1024);
+
+        // Upsert with updated version
+        upsert_file_version(
+            &conn, &pair.id, "notes.txt", "device-1", 3, Some("def456"), 2048, "2025-01-02T00:00:00Z",
+        ).expect("upsert should succeed");
+
+        let versions2 = get_file_versions_for_pair(&conn, &pair.id).expect("get should succeed");
+        assert_eq!(versions2.len(), 1, "should still have 1 entry after upsert");
+        assert_eq!(versions2[0].version, 3, "version should be updated");
+        assert_eq!(versions2[0].size_bytes, 2048, "size should be updated");
+    }
+
+    #[test]
+    fn test_get_file_versions_for_pair_multiple_files() {
+        let conn = setup_db();
+        run_sync_migrations(&conn);
+
+        let pair = create_sync_pair(
+            &conn, "multi-sync", "/src", "/dst", "device-1", None,
+        ).expect("create_sync_pair should succeed");
+
+        upsert_file_version(&conn, &pair.id, "a.txt", "device-1", 1, None, 100, "2025-01-01T00:00:00Z").unwrap();
+        upsert_file_version(&conn, &pair.id, "b.txt", "device-1", 2, None, 200, "2025-01-01T00:00:00Z").unwrap();
+        upsert_file_version(&conn, &pair.id, "sub/c.txt", "device-2", 5, None, 300, "2025-01-01T00:00:00Z").unwrap();
+
+        let versions = get_file_versions_for_pair(&conn, &pair.id).expect("get should succeed");
+        assert_eq!(versions.len(), 3, "should have 3 file version entries");
+    }
+
+    #[test]
+    fn test_list_sync_pairs_with_status_filter() {
+        let conn = setup_db();
+        run_sync_migrations(&conn);
+
+        let _pair1 = create_sync_pair(&conn, "active-sync", "/src1", "/dst1", "dev-1", None).unwrap();
+
+        // Create a second pair and then pause it
+        let pair2 = create_sync_pair(&conn, "paused-sync", "/src2", "/dst2", "dev-1", None).unwrap();
+        update_sync_pair_status(&conn, &pair2.id, "paused").expect("pause should succeed");
+
+        // List all (no filter)
+        let all = list_sync_pairs(&conn, None).expect("list all should succeed");
+        assert_eq!(all.len(), 2, "should have 2 total pairs");
+
+        // List only active
+        let active = list_sync_pairs(&conn, Some("active")).expect("list active should succeed");
+        assert_eq!(active.len(), 1, "should have 1 active pair");
+        assert_eq!(active[0].status, "active");
+
+        // List only paused
+        let paused = list_sync_pairs(&conn, Some("paused")).expect("list paused should succeed");
+        assert_eq!(paused.len(), 1, "should have 1 paused pair");
+        assert_eq!(paused[0].status, "paused");
+    }
 }
