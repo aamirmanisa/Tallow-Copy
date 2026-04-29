@@ -6,6 +6,7 @@ use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
 mod auth;
+mod catchup;
 mod config;
 mod db;
 mod executor;
@@ -15,6 +16,7 @@ mod routes;
 mod service;
 mod sse;
 mod throttle;
+mod watcher;
 
 /// Central application state shared across all request handlers.
 /// All fields wrapped in Arc to satisfy axum's State: Clone requirement.
@@ -138,6 +140,22 @@ async fn run_daemon() -> anyhow::Result<()> {
         "Job executor started (concurrency: {})",
         cfg.concurrency_limit
     );
+
+    // --- Offline catch-up: detect changes while daemon was stopped ---
+    if !cfg.watch_dirs.is_empty() {
+        let caught_up = catchup::catch_up_changes(&cfg, &progress_tx).await;
+        if caught_up > 0 {
+            tracing::info!("Caught up {} offline change(s)", caught_up);
+        }
+
+        // --- Spawn real-time filesystem watcher ---
+        let watcher_shutdown_rx = shutdown_tx.subscribe();
+        watcher::spawn_watcher(&cfg, progress_tx.clone(), watcher_shutdown_rx);
+        tracing::info!(
+            "Filesystem watcher started for {} director(y|ies)",
+            cfg.watch_dirs.len()
+        );
+    }
 
     // Build router
     let app = routes::create_router(state);

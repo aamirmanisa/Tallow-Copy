@@ -6,11 +6,11 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use notify::RecursiveMode;
-use notify_debouncer_full::{new_debouncer, DebounceEventResult, DebouncedEvent, RecommendedCache};
+use notify_debouncer_full::{new_debouncer, DebouncedEvent};
 use tracing;
 
 use crate::config::Config;
@@ -27,7 +27,7 @@ use crate::sse::ProgressEvent;
 pub fn spawn_watcher(
     cfg: &Config,
     progress_tx: tokio::sync::broadcast::Sender<ProgressEvent>,
-    mut shutdown_rx: tokio::sync::watch::Receiver<bool>,
+    shutdown_rx: tokio::sync::watch::Receiver<bool>,
 ) {
     if cfg.watch_dirs.is_empty() {
         tracing::info!("No watch directories configured; watcher disabled");
@@ -41,7 +41,7 @@ pub fn spawn_watcher(
     // Create the debouncer with a blocking mpsc channel for event delivery.
     let (tx, rx) = mpsc::channel();
 
-    let mut debouncer = match new_debouncer::<RecommendedCache>(
+    let mut debouncer = match new_debouncer(
         debounce_timeout,
         None,
         tx,
@@ -54,10 +54,9 @@ pub fn spawn_watcher(
     };
 
     // Watch all configured directories recursively.
-    let watcher = debouncer.watcher();
     for dir in &cfg.watch_dirs {
         if dir.is_dir() {
-            match watcher.watch(dir, RecursiveMode::Recursive) {
+            match debouncer.watch(dir, RecursiveMode::Recursive) {
                 Ok(()) => tracing::info!("Watching directory: {}", dir.display()),
                 Err(e) => tracing::warn!("Failed to watch {}: {}", dir.display(), e),
             }
@@ -69,6 +68,9 @@ pub fn spawn_watcher(
     let large_threshold = cfg.large_file_threshold_bytes;
     let large_debounce = Duration::from_millis(cfg.debounce_large_file_ms);
     let small_debounce = debounce_timeout;
+
+    // Wrap receiver in Arc<Mutex<>> so it can be shared across spawn_blocking calls.
+    let rx = Arc::new(Mutex::new(rx));
 
     // Spawn a tokio task that polls the mpsc receiver for debounced events.
     tokio::spawn(async move {
@@ -83,32 +85,42 @@ pub fn spawn_watcher(
             }
 
             // Poll the blocking receiver with a short timeout using spawn_blocking.
-            let events_result = tokio::task::spawn_blocking(move || {
-                rx.recv_timeout(Duration::from_millis(250))
+            let rx_clone = rx.clone();
+            let recv_result = tokio::task::spawn_blocking(move || {
+                rx_clone.lock().unwrap().recv_timeout(Duration::from_millis(250))
             })
             .await;
 
-            match events_result {
-                Ok(Ok(events)) => {
-                    for event in &events {
-                        handle_event(
-                            event,
-                            &progress_tx,
-                            &mut last_emit_times,
-                            small_debounce,
-                            large_debounce,
-                            large_threshold,
-                        );
-                    }
-                }
-                Ok(Err(mpsc::RecvTimeoutError::Timeout)) => {
-                    // No events, loop back to check shutdown again.
+            // Unwrap spawn_blocking result, then handle recv result.
+            // Channel type is Result<Vec<DebouncedEvent>, Vec<notify::Error>>
+            // so we need three levels of unwrap: spawn_blocking → recv_timeout → debounce result.
+            let events: Vec<DebouncedEvent> = match recv_result {
+                Ok(Ok(Ok(events))) => events,
+                Ok(Ok(Err(errs))) => {
+                    tracing::warn!("Debounce errors ({} events dropped): {:?}", errs.len(), errs.first());
                     continue;
                 }
-                Ok(Err(mpsc::RecvTimeoutError::Disconnected)) | Err(_) => {
+                Ok(Err(mpsc::RecvTimeoutError::Timeout)) => continue,
+                Ok(Err(mpsc::RecvTimeoutError::Disconnected)) => {
                     tracing::debug!("Watcher event channel closed");
                     break;
                 }
+                Err(_) => {
+                    tracing::debug!("Watcher event channel closed (join error)");
+                    break;
+                }
+            };
+
+            // Process each debounced event.
+            for event in &events {
+                handle_event(
+                    event,
+                    &progress_tx,
+                    &mut last_emit_times,
+                    small_debounce,
+                    large_debounce,
+                    large_threshold,
+                );
             }
         }
 
@@ -126,7 +138,7 @@ fn kind_to_str(kind: &notify::EventKind) -> &'static str {
         EventKind::Modify(_) => "modify",
         EventKind::Remove(_) => "remove",
         EventKind::Access(_) => "access",
-        EventKind::Other(_) => "other",
+        EventKind::Other => "other",
         EventKind::Any => "any",
     }
 }
@@ -142,7 +154,7 @@ fn handle_event(
     event: &DebouncedEvent,
     progress_tx: &tokio::sync::broadcast::Sender<ProgressEvent>,
     last_emit_times: &mut HashMap<PathBuf, Instant>,
-    small_debounce: Duration,
+    _small_debounce: Duration,
     large_debounce: Duration,
     large_threshold: u64,
 ) {
