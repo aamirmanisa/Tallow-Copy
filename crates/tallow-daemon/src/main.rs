@@ -1,6 +1,7 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use clap::{Parser, Subcommand};
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
@@ -8,6 +9,7 @@ mod auth;
 mod config;
 mod db;
 mod routes;
+mod service;
 mod sse;
 
 /// Central application state shared across all request handlers.
@@ -17,10 +19,48 @@ pub struct AppState {
     pub start_time: Instant,
     pub db: tokio::sync::Mutex<rusqlite::Connection>,
     pub progress_tx: tokio::sync::broadcast::Sender<sse::ProgressEvent>,
+    pub shutdown_tx: tokio::sync::watch::Sender<bool>,
+}
+
+#[derive(Parser)]
+#[command(name = "tallow-daemon", version, about = "Tallow Copy background daemon")]
+struct Cli {
+    #[command(subcommand)]
+    command: Option<DaemonCommand>,
+}
+
+#[derive(Subcommand)]
+enum DaemonCommand {
+    /// Run the daemon in the foreground (default)
+    Run,
+    /// Install as a system service
+    Install,
+    /// Uninstall the system service
+    Uninstall,
+    /// Start the system service
+    Start,
+    /// Stop the system service
+    Stop,
+    /// Show service status
+    Status,
 }
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    let cli = Cli::parse();
+
+    match cli.command.unwrap_or(DaemonCommand::Run) {
+        DaemonCommand::Run => run_daemon().await?,
+        DaemonCommand::Install => service::install_service(),
+        DaemonCommand::Uninstall => service::uninstall_service(),
+        DaemonCommand::Start => service::start_service(),
+        DaemonCommand::Stop => service::stop_service(),
+        DaemonCommand::Status => service::service_status(),
+    }
+    Ok(())
+}
+
+async fn run_daemon() -> anyhow::Result<()> {
     // Initialize tracing subscriber (reads RUST_LOG env var)
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -40,12 +80,16 @@ async fn main() -> anyhow::Result<()> {
     // Create broadcast channel for SSE progress events
     let (progress_tx, _) = tokio::sync::broadcast::channel::<sse::ProgressEvent>(256);
 
+    // Create shutdown signal channel
+    let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
+
     // Build app state
     let state = Arc::new(AppState {
         config: cfg.clone(),
         start_time: Instant::now(),
         db: tokio::sync::Mutex::new(conn),
         progress_tx,
+        shutdown_tx,
     });
 
     // Build router
@@ -57,21 +101,24 @@ async fn main() -> anyhow::Result<()> {
     cfg.port = local_addr.port();
     cfg.bind_addr = format!("127.0.0.1:{}", cfg.port);
 
+    // Write port to file for CLI discovery
+    std::fs::write(&cfg.port_file, local_addr.port().to_string())?;
+    tracing::info!("Port {} written to {:?}", local_addr.port(), cfg.port_file);
+
     println!("tallow-daemon v{}", env!("CARGO_PKG_VERSION"));
     println!("Listening on http://{}", local_addr);
     println!("Token file: {}", cfg.token_path.display());
 
-    // Serve with graceful shutdown on Ctrl-C
+    // Serve with graceful shutdown (Ctrl-C or API shutdown)
     axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
+        .with_graceful_shutdown(async move {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {},
+                _ = shutdown_rx.changed() => {},
+            }
+            tracing::info!("Shutdown signal received, draining connections...");
+        })
         .await?;
 
     Ok(())
-}
-
-async fn shutdown_signal() {
-    tokio::signal::ctrl_c()
-        .await
-        .expect("failed to install Ctrl-C handler");
-    tracing::info!("Shutdown signal received, draining connections...");
 }

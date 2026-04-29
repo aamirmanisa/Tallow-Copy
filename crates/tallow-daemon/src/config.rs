@@ -11,6 +11,7 @@ pub struct Config {
     pub token: String,
     pub data_dir: PathBuf,
     pub token_path: PathBuf,
+    pub port_file: PathBuf,
     pub db_path: PathBuf,
 }
 
@@ -28,6 +29,7 @@ impl Config {
 
         let db_path = data_dir.join("daemon.db");
         let token_path = data_dir.join("token");
+        let port_file = data_dir.join("port");
         let token = if token_path.exists() {
             fs::read_to_string(&token_path)
                 .context("failed to read token file")?
@@ -56,6 +58,7 @@ impl Config {
             token,
             data_dir,
             token_path,
+            port_file,
             db_path,
         })
     }
