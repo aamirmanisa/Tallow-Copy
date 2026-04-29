@@ -193,6 +193,11 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
             "SyncMutex" | "SyncRwLock" | "SyncBarrier" | "SyncOnce" => {
                 sync::dispatch_method(object, method, args)
             }
+            // Phase 7 — Sync engine file sync structs
+            "SyncPair" | "SyncStatus" | "SyncFileEntry" | "MeshConfig"
+            | "Resolution" | "SyncHistoryEntry" => {
+                sync::dispatch_method(object, method, args)
+            }
             _ => None,
         }
     } else {

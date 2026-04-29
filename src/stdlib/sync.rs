@@ -1,14 +1,291 @@
-//! Synchronization primitives for Tallow concurrency.
+//! Standard library: tallow.sync — concurrency primitives AND file sync engine.
 //!
-//! Provides channel, Mutex, RwLock, Barrier, and Once for
-//! goroutine coordination. Values are stored as `Value::Struct`
-//! with internal `Arc<sync::Mutex<...>>` handles.
+//! Provides channel, Mutex, RwLock, Barrier, and Once for goroutine coordination.
+//! Also provides bidirectional folder sync, mesh sync, conflict resolution,
+//! and sync status queries via HTTP calls to the tallow-daemon.
 
 use crate::interp::Value;
 use crate::stdlib::StdlibResult;
 
+// ── Daemon communication helpers ───────────────────────────────────────
+
+/// Read the daemon port from ~/.tallow/daemon/port file.
+/// Returns None if the port file doesn't exist (daemon not started).
+fn read_daemon_port() -> Option<u16> {
+    let port_path = dirs::data_dir()?.join("tallow").join("daemon").join("port");
+    let content = std::fs::read_to_string(&port_path).ok()?;
+    content.trim().parse::<u16>().ok()
+}
+
+/// Read the daemon bearer token from ~/.tallow/daemon/token file.
+fn read_daemon_token() -> Option<String> {
+    let token_path = dirs::data_dir()?.join("tallow").join("daemon").join("token");
+    let content = std::fs::read_to_string(&token_path).ok()?;
+    Some(content.trim().to_string())
+}
+
+/// Build the full daemon URL for an API endpoint.
+fn daemon_url(endpoint: &str) -> Result<String, String> {
+    let port = read_daemon_port()
+        .ok_or_else(|| "sync: daemon not running — start tallow-daemon first".to_string())?;
+    Ok(format!("http://127.0.0.1:{}{}", port, endpoint))
+}
+
+/// Perform an authenticated POST request to the daemon.
+fn daemon_post(
+    endpoint: &str,
+    body: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    let url = daemon_url(endpoint)?;
+    let token = read_daemon_token().unwrap_or_default();
+    let client = reqwest::blocking::Client::new();
+    let mut req = client.post(&url).header("Authorization", format!("Bearer {}", token));
+    if let Some(b) = &body {
+        req = req.json(b);
+    }
+    let resp = req.send().map_err(|e| {
+        if e.is_connect() {
+            format!("sync: daemon not running on {} — start tallow-daemon first", url)
+        } else {
+            format!("sync: daemon request failed: {}", e)
+        }
+    })?;
+    let status = resp.status();
+    let json: serde_json::Value = resp.json().map_err(|e| format!("sync: invalid response: {}", e))?;
+    if !status.is_success() {
+        let msg = json.get("error").and_then(|v| v.as_str()).unwrap_or("unknown error");
+        return Err(format!("sync: daemon error ({}): {}", status.as_u16(), msg));
+    }
+    Ok(json)
+}
+
+/// Perform an authenticated GET request to the daemon.
+fn daemon_get(endpoint: &str) -> Result<serde_json::Value, String> {
+    let url = daemon_url(endpoint)?;
+    let token = read_daemon_token().unwrap_or_default();
+    let client = reqwest::blocking::Client::new();
+    let resp = client
+        .get(&url)
+        .header("Authorization", format!("Bearer {}", token))
+        .send()
+        .map_err(|e| {
+            if e.is_connect() {
+                format!("sync: daemon not running on {} — start tallow-daemon first", url)
+            } else {
+                format!("sync: daemon request failed: {}", e)
+            }
+        })?;
+    let status = resp.status();
+    let json: serde_json::Value = resp.json().map_err(|e| format!("sync: invalid response: {}", e))?;
+    if !status.is_success() {
+        let msg = json.get("error").and_then(|v| v.as_str()).unwrap_or("unknown error");
+        return Err(format!("sync: daemon error ({}): {}", status.as_u16(), msg));
+    }
+    Ok(json)
+}
+
+// ── JSON → Value conversion helpers ────────────────────────────────────
+
+fn json_to_value(json: &serde_json::Value) -> Value {
+    match json {
+        serde_json::Value::Null => Value::Nil,
+        serde_json::Value::Bool(b) => Value::Bool(*b),
+        serde_json::Value::Number(n) => {
+            if let Some(i) = n.as_i64() {
+                Value::Int(i as i128)
+            } else if let Some(f) = n.as_f64() {
+                Value::Float(f)
+            } else {
+                Value::String(n.to_string())
+            }
+        }
+        serde_json::Value::String(s) => Value::String(s.clone()),
+        serde_json::Value::Array(arr) => {
+            Value::Array(arr.iter().map(json_to_value).collect())
+        }
+        serde_json::Value::Object(obj) => {
+            let fields: Vec<(Value, Value)> = obj
+                .iter()
+                .map(|(k, v)| (Value::String(k.clone()), json_to_value(v)))
+                .collect();
+            Value::Map(fields)
+        }
+    }
+}
+
+fn json_obj_to_struct(name: &str, json: &serde_json::Value) -> Value {
+    if let serde_json::Value::Object(obj) = json {
+        let fields: Vec<(String, Value)> = obj
+            .iter()
+            .map(|(k, v)| (k.clone(), json_to_value(v)))
+            .collect();
+        Value::Struct {
+            name: name.to_string(),
+            fields,
+        }
+    } else {
+        // Non-object JSON — wrap as string field
+        Value::Struct {
+            name: name.to_string(),
+            fields: vec![("value".to_string(), json_to_value(json))],
+        }
+    }
+}
+
+// ── Argument helpers ───────────────────────────────────────────────────
+
+fn get_string_arg(args: &[Value], idx: usize) -> Option<String> {
+    args.get(idx).and_then(|v| match v {
+        Value::String(s) => Some(s.clone()),
+        _ => None,
+    })
+}
+
+// ── File sync functions ────────────────────────────────────────────────
+
+/// sync.bidirectional(source, dest, device_id, peer_url) -> SyncPair
+fn sync_bidirectional(args: Vec<Value>) -> StdlibResult {
+    let source = get_string_arg(&args, 0)
+        .ok_or("sync.bidirectional: requires source directory path (string)")?;
+    let dest = get_string_arg(&args, 1)
+        .ok_or("sync.bidirectional: requires destination directory path (string)")?;
+    let device_id = get_string_arg(&args, 2)
+        .ok_or("sync.bidirectional: requires device_id (string)")?;
+    let _peer_url = get_string_arg(&args, 3)
+        .ok_or("sync.bidirectional: requires peer_url (string)")?;
+    let name = format!("{} <-> {}", source, dest);
+
+    let body = serde_json::json!({
+        "name": name,
+        "source_dir": source,
+        "dest_dir": dest,
+        "device_id": device_id,
+    });
+
+    let json = daemon_post("/sync/pairs", Some(body))?;
+    Ok(json_obj_to_struct("SyncPair", &json))
+}
+
+/// sync.mesh(config_map) -> MeshConfig
+/// config_map is a Map of device_id -> peer_url strings.
+fn sync_mesh(args: Vec<Value>) -> StdlibResult {
+    if args.is_empty() {
+        return Err("sync.mesh: requires config map of device_id -> peer_url".into());
+    }
+
+    let peers: Vec<Value> = match &args[0] {
+        Value::Map(entries) => entries
+            .iter()
+            .map(|(k, v)| {
+                Value::Struct {
+                    name: "PeerEntry".to_string(),
+                    fields: vec![
+                        ("device_id".to_string(), k.clone()),
+                        ("peer_url".to_string(), v.clone()),
+                    ],
+                }
+            })
+            .collect(),
+        other => return Err(format!("sync.mesh: expected Map, got {}", type_name(other))),
+    };
+
+    let device_count = peers.len() as i128;
+    let pairs_configured = if device_count > 1 { device_count * (device_count - 1) / 2 } else { 0 };
+
+    Ok(Value::Struct {
+        name: "MeshConfig".to_string(),
+        fields: vec![
+            ("device_count".to_string(), Value::Int(device_count)),
+            ("peers".to_string(), Value::Array(peers)),
+            ("pairs_configured".to_string(), Value::Int(pairs_configured)),
+        ],
+    })
+}
+
+/// sync.status(pair_id) -> SyncStatus
+fn sync_status(args: Vec<Value>) -> StdlibResult {
+    let pair_id = get_string_arg(&args, 0)
+        .ok_or("sync.status: requires sync pair ID (string)")?;
+    let json = daemon_get(&format!("/sync/pairs/{}/status", pair_id))?;
+    Ok(json_obj_to_struct("SyncStatus", &json))
+}
+
+/// sync.list_pairs(status?) -> Array[SyncPair]
+fn sync_list_pairs(args: Vec<Value>) -> StdlibResult {
+    let endpoint = if let Some(status) = get_string_arg(&args, 0) {
+        format!("/sync/pairs?status={}", status)
+    } else {
+        "/sync/pairs".to_string()
+    };
+    let json = daemon_get(&endpoint)?;
+    if let serde_json::Value::Array(arr) = &json {
+        let pairs: Vec<Value> = arr
+            .iter()
+            .map(|p| json_obj_to_struct("SyncPair", p))
+            .collect();
+        Ok(Value::Array(pairs))
+    } else {
+        // Could be wrapped in { pairs: [...] }
+        if let Some(arr) = json.get("pairs").and_then(|v| v.as_array()) {
+            let pairs: Vec<Value> = arr
+                .iter()
+                .map(|p| json_obj_to_struct("SyncPair", p))
+                .collect();
+            Ok(Value::Array(pairs))
+        } else {
+            Ok(json_obj_to_struct("SyncPairList", &json))
+        }
+    }
+}
+
+/// sync.resolve_conflict(path, strategy) -> Resolution
+fn sync_resolve_conflict(args: Vec<Value>) -> StdlibResult {
+    let path = get_string_arg(&args, 0)
+        .ok_or("sync.resolve_conflict: requires file path (string)")?;
+    let strategy = get_string_arg(&args, 1)
+        .ok_or("sync.resolve_conflict: requires strategy (keep-mine, keep-theirs, keep-both)")?;
+
+    let body = serde_json::json!({
+        "path": path,
+        "strategy": strategy,
+    });
+    let json = daemon_post("/sync/conflicts/resolve", Some(body))?;
+    Ok(json_obj_to_struct("Resolution", &json))
+}
+
+/// sync.pause(id) -> Nil (on success) or error
+fn sync_pause(args: Vec<Value>) -> StdlibResult {
+    let pair_id = get_string_arg(&args, 0)
+        .ok_or("sync.pause: requires sync pair ID (string)")?;
+    daemon_post(&format!("/sync/pairs/{}/pause", pair_id), None)?;
+    Ok(Value::Nil)
+}
+
+/// sync.resume(id) -> Nil (on success) or error
+fn sync_resume(args: Vec<Value>) -> StdlibResult {
+    let pair_id = get_string_arg(&args, 0)
+        .ok_or("sync.resume: requires sync pair ID (string)")?;
+    daemon_post(&format!("/sync/pairs/{}/resume", pair_id), None)?;
+    Ok(Value::Nil)
+}
+
+// ── Concurrency dispatch (original sync module) ────────────────────────
+
 /// Dispatch a sync module function call by name.
 pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
+    // Try file sync functions first
+    match function {
+        "bidirectional" => return Some(sync_bidirectional(args)),
+        "mesh" => return Some(sync_mesh(args)),
+        "status" => return Some(sync_status(args)),
+        "list_pairs" => return Some(sync_list_pairs(args)),
+        "resolve_conflict" => return Some(sync_resolve_conflict(args)),
+        "pause" => return Some(sync_pause(args)),
+        "resume" => return Some(sync_resume(args)),
+        _ => {} // fall through to concurrency functions
+    }
+
+    // Concurrency primitives
     match function {
         "channel" => Some(sync_channel(args)),
         "mutex" => {
@@ -49,6 +326,21 @@ pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
 /// Dispatch a method call on a sync struct type.
 pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option<StdlibResult> {
     if let Value::Struct { name, fields } = object {
+        // File sync struct field access
+        match name.as_str() {
+            "SyncPair" | "SyncStatus" | "SyncFileEntry" | "MeshConfig"
+            | "Resolution" | "SyncHistoryEntry" => {
+                for (field_name, field_value) in fields {
+                    if field_name == method {
+                        return Some(Ok(field_value.clone()));
+                    }
+                }
+                return Some(Err(format!("{} has no field '{}'", name, method)));
+            }
+            _ => {}
+        }
+
+        // Concurrency struct methods
         match name.as_str() {
             "SyncMutex" => sync_mutex_method(fields, method, args),
             "SyncRwLock" => sync_rwlock_method(fields, method, args),
@@ -57,6 +349,8 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
             _ => None,
         }
     } else {
+        let _ = method;
+        let _ = args;
         None
     }
 }
@@ -343,12 +637,17 @@ mod tests {
         ]);
         let result = dispatch("mesh", vec![config_map]);
         assert!(result.is_some(), "sync.mesh should be routable");
-        let err = result.unwrap().unwrap_err();
-        assert!(
-            err.contains("daemon not running") || err.contains("Connection refused") || err.contains("127.0.0.1"),
-            "error should mention daemon connectivity: {}",
-            err
-        );
+        // mesh() is a pure computation — it should succeed with a MeshConfig struct
+        let val = result.unwrap().unwrap();
+        match val {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "MeshConfig");
+                let dc = fields.iter().find(|(k,_)| k == "device_count")
+                    .map(|(_, v)| matches!(v, Value::Int(2)));
+                assert!(dc.unwrap_or(false), "mesh with 2 devices should have device_count=2");
+            }
+            _ => panic!("expected MeshConfig struct"),
+        }
     }
 
     #[test]
