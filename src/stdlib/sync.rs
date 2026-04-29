@@ -167,39 +167,66 @@ fn sync_bidirectional(args: Vec<Value>) -> StdlibResult {
 }
 
 /// sync.mesh(config_map) -> MeshConfig
-/// config_map is a Map of device_id -> peer_url strings.
+/// config_map is a Tallow Map of device_id -> { peer_url, name } plus optional "folders" array.
 fn sync_mesh(args: Vec<Value>) -> StdlibResult {
     if args.is_empty() {
-        return Err("sync.mesh: requires config map of device_id -> peer_url".into());
+        return Err("sync.mesh: requires config map with devices and folders".into());
     }
 
-    let peers: Vec<Value> = match &args[0] {
-        Value::Map(entries) => entries
-            .iter()
-            .map(|(k, v)| {
-                Value::Struct {
-                    name: "PeerEntry".to_string(),
-                    fields: vec![
-                        ("device_id".to_string(), k.clone()),
-                        ("peer_url".to_string(), v.clone()),
-                    ],
+    // Extract devices and folders from the Tallow Map argument
+    let (devices_map, folders) = match &args[0] {
+        Value::Map(entries) => {
+            let mut devices = serde_json::Map::new();
+            let mut folders_val: Vec<serde_json::Value> = vec![];
+
+            for (k, v) in entries {
+                if let Value::String(key) = k {
+                    if key == "folders" {
+                        if let Value::Array(arr) = v {
+                            folders_val = arr
+                                .iter()
+                                .map(|item| match item {
+                                    Value::String(s) => serde_json::Value::String(s.clone()),
+                                    other => serde_json::Value::String(format!("{}", type_name(other))),
+                                })
+                                .collect();
+                        }
+                    } else {
+                        // Assume it's a device entry: value should be a Map { peer_url, name }
+                        if let Value::Map(dev_fields) = v {
+                            let mut dev_obj = serde_json::Map::new();
+                            for (dk, dv) in dev_fields {
+                                let field_name = match dk {
+                                    Value::String(s) => s.clone(),
+                                    other => format!("{}", type_name(other)),
+                                };
+                                let field_val = match dv {
+                                    Value::String(s) => serde_json::Value::String(s.clone()),
+                                    Value::Int(n) => serde_json::Value::Number((*n as i64).into()),
+                                    Value::Float(f) => serde_json::json!(*f),
+                                    Value::Bool(b) => serde_json::Value::Bool(*b),
+                                    other => serde_json::Value::String(format!("{}", type_name(other))),
+                                };
+                                dev_obj.insert(field_name, field_val);
+                            }
+                            devices.insert(key.clone(), serde_json::Value::Object(dev_obj));
+                        }
+                    }
                 }
-            })
-            .collect(),
+            }
+
+            (serde_json::Value::Object(devices), folders_val)
+        }
         other => return Err(format!("sync.mesh: expected Map, got {}", type_name(other))),
     };
 
-    let device_count = peers.len() as i128;
-    let pairs_configured = if device_count > 1 { device_count * (device_count - 1) / 2 } else { 0 };
+    let body = serde_json::json!({
+        "devices": devices_map,
+        "folders": folders,
+    });
 
-    Ok(Value::Struct {
-        name: "MeshConfig".to_string(),
-        fields: vec![
-            ("device_count".to_string(), Value::Int(device_count)),
-            ("peers".to_string(), Value::Array(peers)),
-            ("pairs_configured".to_string(), Value::Int(pairs_configured)),
-        ],
-    })
+    let json = daemon_post("/sync/mesh", Some(body))?;
+    Ok(json_obj_to_struct("MeshConfig", &json))
 }
 
 /// sync.status(pair_id) -> SyncStatus

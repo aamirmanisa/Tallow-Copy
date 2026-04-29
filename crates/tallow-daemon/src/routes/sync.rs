@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use crate::conflict;
 use crate::db;
+use crate::mesh;
 use crate::sse::ProgressEvent;
 use crate::AppState;
 
@@ -434,6 +435,114 @@ pub async fn resolve_conflict(
         }
         Err(e) => (
             StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error": e})),
+        ),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// POST /sync/mesh — Configure a new mesh
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+pub struct ConfigureMeshRequest {
+    pub devices: HashMap<String, MeshDeviceRequest>,
+    pub folders: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MeshDeviceRequest {
+    pub peer_url: String,
+    pub name: String,
+}
+
+pub async fn configure_mesh(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ConfigureMeshRequest>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    let mut devices: HashMap<String, mesh::MeshDevice> = HashMap::new();
+    for (id, dev) in &body.devices {
+        devices.insert(
+            id.clone(),
+            mesh::MeshDevice {
+                device_id: id.clone(),
+                peer_url: dev.peer_url.clone(),
+                name: dev.name.clone(),
+            },
+        );
+    }
+
+    let config = mesh::MeshConfig {
+        mesh_id: uuid::Uuid::new_v4().to_string(),
+        devices,
+        folders: body.folders.clone(),
+        created_at: chrono::Utc::now().to_rfc3339(),
+    };
+
+    let db_lock = state.db.lock().await;
+    match mesh::configure_mesh(&db_lock, &state, &config) {
+        Ok(result) => {
+            let _ = state.progress_tx.send(ProgressEvent::SyncPairCreated {
+                pair_id: result.mesh_id.clone(),
+                name: format!("mesh with {} devices", result.device_count),
+            });
+
+            (StatusCode::CREATED, Json(serde_json::json!({
+                "mesh_id": result.mesh_id,
+                "device_count": result.device_count,
+                "pairs_created": result.pairs_created,
+                "pair_ids": result.pair_ids,
+            })))
+        }
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error": e})),
+        ),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// GET /sync/mesh/:mesh_id/status — Get mesh convergence
+// ---------------------------------------------------------------------------
+
+pub async fn get_mesh_status(
+    State(state): State<Arc<AppState>>,
+    Path(mesh_id): Path<String>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    let db_lock = state.db.lock().await;
+    match mesh::resolve_mesh_state(&db_lock, &mesh_id) {
+        Ok(conv) => (StatusCode::OK, Json(serde_json::json!({
+            "mesh_id": conv.mesh_id,
+            "total_files": conv.total_files,
+            "converged_files": conv.converged_files,
+            "pending_files": conv.pending_files,
+            "conflict_files": conv.conflict_files,
+            "peers": conv.peers,
+            "file_states": conv.file_states,
+        }))),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({"error": e})),
+        ),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// GET /sync/mesh/:mesh_id/peers — Get peer reachability
+// ---------------------------------------------------------------------------
+
+pub async fn get_mesh_peers(
+    State(state): State<Arc<AppState>>,
+    Path(mesh_id): Path<String>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    let db_lock = state.db.lock().await;
+    match mesh::discover_peers(&db_lock, &mesh_id) {
+        Ok(peers) => (StatusCode::OK, Json(serde_json::json!({
+            "mesh_id": mesh_id,
+            "peers": peers,
+        }))),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({"error": e})),
         ),
     }

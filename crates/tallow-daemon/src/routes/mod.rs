@@ -54,6 +54,10 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         // Conflict detection and resolution
         .route("/sync/conflicts", get(sync::list_conflicts))
         .route("/sync/conflicts/resolve", post(sync::resolve_conflict))
+        // Mesh configuration
+        .route("/sync/mesh", post(sync::configure_mesh))
+        .route("/sync/mesh/{mesh_id}/status", get(sync::get_mesh_status))
+        .route("/sync/mesh/{mesh_id}/peers", get(sync::get_mesh_peers))
         // Shutdown endpoint
         .route("/shutdown", post(shutdown::shutdown_handler))
         // SSE streaming endpoint
