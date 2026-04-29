@@ -13,6 +13,7 @@ mod conflict;
 mod db;
 mod delta;
 mod executor;
+mod mesh;
 mod queue;
 mod resume;
 mod routes;
