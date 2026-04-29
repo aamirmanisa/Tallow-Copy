@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use clap::{Parser, Subcommand};
+use rand::Rng;
 use tokio::net::TcpListener;
 use tracing_subscriber::EnvFilter;
 
@@ -26,6 +27,7 @@ pub struct AppState {
     pub db: Arc<tokio::sync::Mutex<rusqlite::Connection>>,
     pub progress_tx: tokio::sync::broadcast::Sender<sse::ProgressEvent>,
     pub shutdown_tx: tokio::sync::watch::Sender<bool>,
+    pub device_id: String,
 }
 
 #[derive(Parser)]
@@ -79,6 +81,22 @@ async fn run_daemon() -> anyhow::Result<()> {
     let mut cfg = config::Config::load_or_create()?;
     tracing::info!("Config loaded. Data dir: {:?}", cfg.data_dir);
 
+    // Load or generate device_id (persisted to ~/.tallow/daemon/device_id)
+    let device_id_path = cfg.data_dir.join("device_id");
+    let device_id = if device_id_path.exists() {
+        std::fs::read_to_string(&device_id_path)
+            .unwrap_or_default()
+            .trim()
+            .to_string()
+    } else {
+        let mut bytes = [0u8; 8];
+        rand::rng().fill(&mut bytes);
+        let id = bytes.iter().map(|b| format!("{:02x}", b)).collect::<String>();
+        std::fs::write(&device_id_path, &id)?;
+        tracing::info!("Generated new device_id: {}", id);
+        id
+    };
+
     // Open SQLite database with WAL mode and run migrations
     let conn = db::open(&cfg.db_path)?;
     tracing::info!("Database opened at {:?} (WAL mode)", cfg.db_path);
@@ -100,6 +118,7 @@ async fn run_daemon() -> anyhow::Result<()> {
         db: shared_db.clone(),
         progress_tx: progress_tx.clone(),
         shutdown_tx: shutdown_tx.clone(),
+        device_id: device_id.clone(),
     });
 
     // Recover crashed jobs from previous run before starting the executor

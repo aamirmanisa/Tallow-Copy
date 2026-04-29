@@ -30,6 +30,15 @@ pub enum ProgressEvent {
         kind: String, // "create", "modify", "remove", "catchup"
         timestamp: String,
     },
+    #[serde(rename = "sync_pair_created")]
+    SyncPairCreated {
+        pair_id: String,
+        name: String,
+    },
+    #[serde(rename = "sync_pair_removed")]
+    SyncPairRemoved {
+        pair_id: String,
+    },
 }
 
 /// GET /events — SSE streaming endpoint.

@@ -13,6 +13,7 @@ use crate::AppState;
 pub mod health;
 pub mod jobs;
 pub mod shutdown;
+pub mod sync;
 // sse is a top-level module (not under routes/) — imported via crate::sse
 
 /// Catch-all handler for unmatched routes.
@@ -43,6 +44,13 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route("/jobs", get(jobs::list_jobs_handler).post(jobs::create_job_handler))
         .route("/jobs/{id}", get(jobs::get_job_handler))
         .route("/jobs/{id}/history", get(jobs::get_job_history_handler))
+        // Sync pair CRUD routes
+        .route("/sync/pairs", post(sync::create_pair).get(sync::list_pairs))
+        .route("/sync/pairs/{id}", get(sync::get_pair).delete(sync::delete_pair))
+        .route("/sync/pairs/{id}/status", get(sync::get_pair_status))
+        .route("/sync/pairs/{id}/pause", post(sync::pause_pair))
+        .route("/sync/pairs/{id}/resume", post(sync::resume_pair))
+        .route("/sync/pairs/{id}/history", get(sync::get_pair_history))
         // Shutdown endpoint
         .route("/shutdown", post(shutdown::shutdown_handler))
         // SSE streaming endpoint
