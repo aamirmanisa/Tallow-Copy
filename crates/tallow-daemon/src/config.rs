@@ -19,6 +19,10 @@ pub struct Config {
     pub retry_jitter_ms: u64,
     pub bandwidth_limit_bytes_per_sec: u64,
     pub bandwidth_schedule: Vec<(String, String, u64)>,
+    pub watch_dirs: Vec<PathBuf>,
+    pub debounce_delay_ms: u64,
+    pub debounce_large_file_ms: u64,
+    pub large_file_threshold_bytes: u64,
 }
 
 impl Config {
@@ -72,6 +76,10 @@ impl Config {
             retry_jitter_ms: 500,
             bandwidth_limit_bytes_per_sec: 0,
             bandwidth_schedule: Vec::new(),
+            watch_dirs: Vec::new(),
+            debounce_delay_ms: 2000,
+            debounce_large_file_ms: 10000,
+            large_file_threshold_bytes: 10485760,
         })
     }
 

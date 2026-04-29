@@ -27,3 +27,5 @@ tokio-stream = { version = "0.1", features = ["sync"] }
 rusqlite = { version = "0.34", features = ["bundled"] }
 uuid = { version = "1", features = ["v4"] }
 clap = { version = "4", features = ["derive"] }
+notify = "8"
+notify-debouncer-full = "0.5"

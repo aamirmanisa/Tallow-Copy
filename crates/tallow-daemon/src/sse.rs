@@ -24,6 +24,12 @@ pub enum ProgressEvent {
     },
     #[serde(rename = "heartbeat")]
     Heartbeat { timestamp: String },
+    #[serde(rename = "file_change")]
+    FileChange {
+        path: String,
+        kind: String, // "create", "modify", "remove", "catchup"
+        timestamp: String,
+    },
 }
 
 /// GET /events — SSE streaming endpoint.
