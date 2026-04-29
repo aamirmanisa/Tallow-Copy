@@ -310,4 +310,80 @@ mod tests {
         );
         assert!(result.is_some());
     }
+
+    // =========================================================================
+    // Phase 7 — File sync function tests
+    // =========================================================================
+
+    #[test]
+    fn sync_bidirectional_dispatch_routes() {
+        // Should return Some (dispatch routing exists), but will be Err
+        // because daemon is not running (circuit breaker).
+        let result = dispatch("bidirectional", vec![
+            Value::String("/home/docs".into()),
+            Value::String("/backup/docs".into()),
+            Value::String("laptop-01".into()),
+            Value::String("http://127.0.0.1:9999".into()),
+        ]);
+        assert!(result.is_some(), "sync.bidirectional should be routable");
+        // Circuit breaker: daemon not running should produce a clear error
+        let err = result.unwrap().unwrap_err();
+        assert!(
+            err.contains("daemon not running") || err.contains("Connection refused") || err.contains("127.0.0.1"),
+            "error should mention daemon connectivity: {}",
+            err
+        );
+    }
+
+    #[test]
+    fn sync_mesh_dispatch_routes() {
+        let config_map = Value::Map(vec![
+            (Value::String("laptop-01".into()), Value::String("http://127.0.0.1:9990".into())),
+            (Value::String("laptop-02".into()), Value::String("http://127.0.0.1:9991".into())),
+        ]);
+        let result = dispatch("mesh", vec![config_map]);
+        assert!(result.is_some(), "sync.mesh should be routable");
+        let err = result.unwrap().unwrap_err();
+        assert!(
+            err.contains("daemon not running") || err.contains("Connection refused") || err.contains("127.0.0.1"),
+            "error should mention daemon connectivity: {}",
+            err
+        );
+    }
+
+    #[test]
+    fn sync_status_dispatch_routes() {
+        let result = dispatch("status", vec![Value::String("fake-pair-id".into())]);
+        assert!(result.is_some(), "sync.status should be routable");
+    }
+
+    #[test]
+    fn sync_list_pairs_dispatch_routes() {
+        let result = dispatch("list_pairs", vec![]);
+        assert!(result.is_some(), "sync.list_pairs should be routable");
+    }
+
+    #[test]
+    fn sync_resolve_conflict_dispatch_routes() {
+        let result = dispatch("resolve_conflict", vec![
+            Value::String("notes.txt".into()),
+            Value::String("keep-mine".into()),
+        ]);
+        assert!(result.is_some(), "sync.resolve_conflict should be routable");
+    }
+
+    #[test]
+    fn sync_pause_resume_dispatch_routes() {
+        let result = dispatch("pause", vec![Value::String("fake-pair-id".into())]);
+        assert!(result.is_some(), "sync.pause should be routable");
+
+        let result = dispatch("resume", vec![Value::String("fake-pair-id".into())]);
+        assert!(result.is_some(), "sync.resume should be routable");
+    }
+
+    #[test]
+    fn sync_unknown_function_returns_none() {
+        let result = dispatch("nonexistent_sync_fn", vec![]);
+        assert!(result.is_none(), "unknown sync function should return None");
+    }
 }
