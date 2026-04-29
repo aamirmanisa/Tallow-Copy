@@ -9,6 +9,7 @@ use tracing_subscriber::EnvFilter;
 mod auth;
 mod catchup;
 mod config;
+mod conflict;
 mod db;
 mod executor;
 mod queue;
