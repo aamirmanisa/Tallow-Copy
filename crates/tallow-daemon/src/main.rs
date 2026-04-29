@@ -11,6 +11,7 @@ mod catchup;
 mod config;
 mod conflict;
 mod db;
+mod delta;
 mod executor;
 mod queue;
 mod resume;
