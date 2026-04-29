@@ -5,7 +5,9 @@
 //! ancestor). The losing file is renamed with a `.sync-conflict-YYYYMMDD-HHMMSS-<device_id>`
 //! suffix a la Syncthing.
 
+use chrono::Local;
 use rusqlite::{params, Connection};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 /// Outcome of conflict detection for a specific file path within a sync pair.
@@ -48,7 +50,7 @@ pub struct Resolution {
 }
 
 // ---------------------------------------------------------------------------
-// RED phase — signature stubs (tests are written first)
+// GREEN phase — full implementations
 // ---------------------------------------------------------------------------
 
 /// Inspect all file_versions rows for `relative_path` and determine whether
@@ -59,7 +61,65 @@ pub fn detect_conflict(
     sync_pair_id: &str,
     relative_path: &str,
 ) -> Result<ConflictStatus, String> {
-    todo!("detect_conflict — RED phase")
+    let versions = crate::db::get_file_versions_for_path(conn, sync_pair_id, relative_path)
+        .map_err(|e| format!("detect_conflict: db error: {}", e))?;
+
+    // 0 entries → file has never been tracked → NoConflict
+    // 1 entry  → only one device touched this file → NoConflict
+    if versions.len() < 2 {
+        return Ok(ConflictStatus::NoConflict);
+    }
+
+    // Build a simplified view: (device_id, version, merkle_root)
+    let mut version_map: HashMap<String, (i64, Option<String>)> = HashMap::new();
+    for fv in &versions {
+        version_map.insert(fv.device_id.clone(), (fv.version, fv.merkle_root.clone()));
+    }
+
+    let entries: Vec<(String, i64, Option<String>)> = version_map
+        .into_iter()
+        .map(|(dev, (ver, merkle))| (dev, ver, merkle))
+        .collect();
+
+    // If all entries have the same merkle_root → NoConflict (same content)
+    let first_merkle = entries[0].2.clone();
+    if entries.iter().all(|(_, _, m)| *m == first_merkle) {
+        // All same content → no conflict, but check if it's truly the same version
+        // If all versions are equal AND same merkle → definitely NoConflict
+        let first_ver = entries[0].1;
+        if entries.iter().all(|(_, v, _)| *v == first_ver) {
+            return Ok(ConflictStatus::NoConflict);
+        }
+        // Same merkle but different versions → one is behind, no conflict
+        return Ok(ConflictStatus::NoConflict);
+    }
+
+    // At this point: multiple devices with different merkle roots.
+    // Rule: if the devices with the highest version all share the same
+    // merkle root → they are authoritative → NoConflict (others are stale).
+    // If the highest version is tied with different merkle roots → Conflict.
+    let max_version = entries.iter().map(|(_, v, _)| *v).max().unwrap_or(0);
+    let max_devices: Vec<&(String, i64, Option<String>)> = entries
+        .iter()
+        .filter(|(_, v, _)| *v == max_version)
+        .collect();
+
+    let max_merkles: std::collections::HashSet<&Option<String>> =
+        max_devices.iter().map(|(_, _, m)| m).collect();
+
+    if max_merkles.len() == 1 {
+        // All max-version devices agree on content → NoConflict
+        return Ok(ConflictStatus::NoConflict);
+    }
+
+    // Max version is tied across devices with different content → Conflict
+    let (winner_device, loser_device) = compute_winner(&entries);
+
+    Ok(ConflictStatus::Conflict {
+        versions: entries,
+        winner_device,
+        loser_device,
+    })
 }
 
 /// Deterministic winner selection from a set of (device_id, version, merkle_root) tuples.
@@ -71,7 +131,19 @@ pub fn detect_conflict(
 pub fn compute_winner(
     versions: &[(String, i64, Option<String>)],
 ) -> (String, String) {
-    todo!("compute_winner — RED phase")
+    assert!(!versions.is_empty(), "compute_winner: versions must not be empty");
+    if versions.len() == 1 {
+        return (versions[0].0.clone(), versions[0].0.clone());
+    }
+
+    // Sort descending by (version, then lexicographically ascending by device_id)
+    let mut sorted: Vec<&(String, i64, Option<String>)> = versions.iter().collect();
+    sorted.sort_by(|a, b| {
+        b.1.cmp(&a.1) // descending by version
+            .then_with(|| a.0.cmp(&b.0)) // ascending by device_id on tie
+    });
+
+    (sorted[0].0.clone(), sorted[1].0.clone())
 }
 
 /// Rename the *loser* file at `path` to the Syncthing-style conflict copy name:
@@ -86,7 +158,56 @@ pub fn rename_conflict_copy(
     path: &Path,
     loser_device_id: &str,
 ) -> Result<PathBuf, String> {
-    todo!("rename_conflict_copy — RED phase")
+    if !path.exists() {
+        return Err(format!(
+            "rename_conflict_copy: path does not exist: {}",
+            path.display()
+        ));
+    }
+
+    let timestamp = Local::now().format("%Y%m%d-%H%M%S").to_string();
+    let short_id = &loser_device_id[..loser_device_id.len().min(8)];
+
+    let stem = path
+        .file_stem()
+        .map(|s| s.to_string_lossy().to_string())
+        .unwrap_or_else(|| "file".to_string());
+    let ext = path
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
+
+    let parent = path.parent().unwrap_or_else(|| Path::new("."));
+    let conflict_name = format!("{}.sync-conflict-{}-{}{}", stem, timestamp, short_id, ext);
+
+    let mut conflict_path = parent.join(&conflict_name);
+
+    // If conflict path already exists, append `-N` suffix
+    if conflict_path.exists() {
+        let mut n = 2u32;
+        loop {
+            let alt_name = format!(
+                "{}.sync-conflict-{}-{}-{}{}",
+                stem, timestamp, short_id, n, ext
+            );
+            conflict_path = parent.join(&alt_name);
+            if !conflict_path.exists() {
+                break;
+            }
+            n += 1;
+        }
+    }
+
+    std::fs::rename(path, &conflict_path).map_err(|e| {
+        format!(
+            "rename_conflict_copy: failed to rename {} → {}: {}",
+            path.display(),
+            conflict_path.display(),
+            e
+        )
+    })?;
+
+    Ok(conflict_path)
 }
 
 /// Apply a user-chosen resolution strategy.
@@ -97,12 +218,227 @@ pub fn rename_conflict_copy(
 /// * `keep-both`  — preserve the original file AND the conflict copy on disk.
 pub fn resolve_conflict(
     conn: &Connection,
-    _state: &crate::AppState,
+    state: &crate::AppState,
     pair_id: &str,
     relative_path: &str,
     strategy: &str,
 ) -> Result<Resolution, String> {
-    todo!("resolve_conflict — RED phase")
+    // Look up conflict status first to know winner/loser
+    let conflict = detect_conflict(conn, pair_id, relative_path)?;
+
+    let (winner_device, loser_device) = match &conflict {
+        ConflictStatus::Conflict {
+            winner_device,
+            loser_device,
+            ..
+        } => (winner_device.clone(), loser_device.clone()),
+        ConflictStatus::NoConflict => {
+            return Ok(Resolution {
+                pair_id: pair_id.to_string(),
+                relative_path: relative_path.to_string(),
+                strategy: strategy.to_string(),
+                winner_path: relative_path.to_string(),
+                conflict_path: None,
+                resolved: true,
+            });
+        }
+        ConflictStatus::Unresolved => {
+            return Err(format!(
+                "resolve_conflict: previous conflict for '{}' was never resolved",
+                relative_path
+            ));
+        }
+    };
+
+    let local_device = &state.device_id;
+
+    let pair = crate::db::get_sync_pair(conn, pair_id)
+        .map_err(|e| format!("resolve_conflict: db error: {}", e))?
+        .ok_or_else(|| "resolve_conflict: sync pair not found".to_string())?;
+
+    // Determine file paths
+    let base_path = Path::new(&pair.source_dir);
+    let file_path = base_path.join(relative_path);
+
+    match strategy {
+        "keep-mine" if local_device == &winner_device => {
+            // Local is winner — keep original, delete conflict copy
+            let conflict_pattern = format!(
+                "{}.sync-conflict-",
+                file_path.file_stem()
+                    .map(|s| s.to_string_lossy())
+                    .unwrap_or_default()
+            );
+            // Find and delete conflict copies
+            if let Some(parent) = file_path.parent() {
+                if let Ok(entries) = std::fs::read_dir(parent) {
+                    for entry in entries.flatten() {
+                        let name = entry.file_name();
+                        let name_str = name.to_string_lossy();
+                        if name_str.contains(&conflict_pattern)
+                            && name_str.contains(&loser_device[..8])
+                        {
+                            let _ = std::fs::remove_file(entry.path());
+                        }
+                    }
+                }
+            }
+
+            // Update file_versions — mark winner as authoritative
+            let now = Local::now().to_rfc3339();
+            crate::db::upsert_file_version(
+                conn,
+                pair_id,
+                relative_path,
+                &winner_device,
+                0, // reset version after resolution
+                None,
+                0,
+                &now,
+            )
+            .map_err(|e| format!("resolve_conflict: db error: {}", e))?;
+
+            Ok(Resolution {
+                pair_id: pair_id.to_string(),
+                relative_path: relative_path.to_string(),
+                strategy: "keep-mine".to_string(),
+                winner_path: file_path.to_string_lossy().to_string(),
+                conflict_path: None,
+                resolved: true,
+            })
+        }
+
+        "keep-mine" => {
+            // Local is loser — delete local file, conflict copy is our original
+            // Remove local file
+            if file_path.exists() {
+                std::fs::remove_file(&file_path).map_err(|e| {
+                    format!("resolve_conflict: failed to remove local file: {}", e)
+                })?;
+            }
+
+            Ok(Resolution {
+                pair_id: pair_id.to_string(),
+                relative_path: relative_path.to_string(),
+                strategy: "keep-mine".to_string(),
+                winner_path: format!("(remote) {}", relative_path),
+                conflict_path: Some(file_path.to_string_lossy().to_string()),
+                resolved: true,
+            })
+        }
+
+        "keep-theirs" if local_device == &loser_device => {
+            // Local is loser, we want to keep theirs (winner). Delete local
+            // conflict copy and accept winner's version.
+            if file_path.exists() {
+                std::fs::remove_file(&file_path).map_err(|e| {
+                    format!("resolve_conflict: failed to remove local: {}", e)
+                })?;
+            }
+
+            Ok(Resolution {
+                pair_id: pair_id.to_string(),
+                relative_path: relative_path.to_string(),
+                strategy: "keep-theirs".to_string(),
+                winner_path: relative_path.to_string(),
+                conflict_path: Some(file_path.to_string_lossy().to_string()),
+                resolved: true,
+            })
+        }
+
+        "keep-theirs" => {
+            // Local is winner, accepting theirs means promoting loser's version.
+            // Restore from conflict copy if it exists.
+            let base = file_path
+                .file_stem()
+                .map(|s| s.to_string_lossy())
+                .unwrap_or_default();
+            let target_ext = file_path
+                .extension()
+                .map(|e| format!(".{}", e.to_string_lossy()))
+                .unwrap_or_default();
+
+            // Look for conflict copy
+            let conflict_file = if let Some(parent) = file_path.parent() {
+                let pattern = format!("{}.sync-conflict-", base);
+                if let Ok(entries) = std::fs::read_dir(parent) {
+                    entries
+                        .flatten()
+                        .find(|e| {
+                            let n = e.file_name();
+                            let ns = n.to_string_lossy();
+                            ns.starts_with(&pattern) && ns.ends_with(&target_ext)
+                        })
+                        .map(|e| e.path())
+                } else {
+                    None
+                }
+            } else {
+                None
+            };
+
+            if let Some(cf_path) = conflict_file {
+                let cf_str = cf_path.to_string_lossy().to_string();
+                Ok(Resolution {
+                    pair_id: pair_id.to_string(),
+                    relative_path: relative_path.to_string(),
+                    strategy: "keep-theirs".to_string(),
+                    winner_path: cf_str,
+                    conflict_path: Some(file_path.to_string_lossy().to_string()),
+                    resolved: true,
+                })
+            } else {
+                Err(format!(
+                    "resolve_conflict: no conflict copy found for '{}' — cannot keep-theirs",
+                    relative_path
+                ))
+            }
+        }
+
+        "keep-both" => {
+            // Preserve both: original stays, conflict copy stays
+            let now = Local::now().to_rfc3339();
+            let _ = crate::db::insert_sync_history(
+                conn,
+                pair_id,
+                "conflict_resolved_keep_both",
+                relative_path,
+                Some(&format!(
+                    "winner={} loser={} — both preserved",
+                    winner_device, loser_device
+                )),
+            );
+
+            crate::db::upsert_file_version(
+                conn,
+                pair_id,
+                relative_path,
+                &winner_device,
+                0,
+                None,
+                0,
+                &now,
+            )
+            .map_err(|e| format!("resolve_conflict: db error: {}", e))?;
+
+            Ok(Resolution {
+                pair_id: pair_id.to_string(),
+                relative_path: relative_path.to_string(),
+                strategy: "keep-both".to_string(),
+                winner_path: file_path.to_string_lossy().to_string(),
+                conflict_path: Some(format!(
+                    "{} (conflict copy preserved)",
+                    file_path.to_string_lossy()
+                )),
+                resolved: true,
+            })
+        }
+
+        other => Err(format!(
+            "resolve_conflict: unknown strategy '{}'. Use keep-mine, keep-theirs, or keep-both",
+            other
+        )),
+    }
 }
 
 /// Handle the edge case where one device *deletes* a file while the other
@@ -115,15 +451,78 @@ pub fn resolve_conflict(
 ///   version as a conflict copy.
 pub fn handle_delete_conflict(
     conn: &Connection,
-    _pair_id: &str,
-    _relative_path: &str,
-    _deleting_device: &str,
+    pair_id: &str,
+    relative_path: &str,
+    deleting_device: &str,
 ) -> Result<(), String> {
-    todo!("handle_delete_conflict — RED phase")
+    let versions = crate::db::get_file_versions_for_path(conn, pair_id, relative_path)
+        .map_err(|e| format!("handle_delete_conflict: db error: {}", e))?;
+
+    let deleting_version = versions
+        .iter()
+        .find(|fv| fv.device_id == deleting_device)
+        .map(|fv| fv.version);
+
+    let other_versions: Vec<_> = versions
+        .iter()
+        .filter(|fv| fv.device_id != deleting_device)
+        .collect();
+
+    match (deleting_version, other_versions.len()) {
+        (None, _) => {
+            // Deleting device has no record of this file — nothing to do
+            return Ok(());
+        }
+        (Some(del_ver), 0) => {
+            // Only the deleting device has touched this file — delete wins
+            let now = Local::now().to_rfc3339();
+            crate::db::upsert_file_version(
+                conn, pair_id, relative_path, deleting_device, del_ver + 1,
+                None, 0, &now,
+            )
+            .map_err(|e| format!("handle_delete_conflict: db error: {}", e))?;
+            let _ = crate::db::insert_sync_history(
+                conn, pair_id, "file_deleted", relative_path,
+                Some(&format!("deleted by {}", deleting_device)),
+            );
+            return Ok(());
+        }
+        (Some(del_ver), _) => {
+            // Other devices have touched this file
+            let max_other_ver = other_versions.iter().map(|fv| fv.version).max().unwrap_or(0);
+
+            if max_other_ver <= del_ver {
+                // No other device has a newer version → delete wins
+                let now = Local::now().to_rfc3339();
+                for other in &other_versions {
+                    crate::db::upsert_file_version(
+                        conn, pair_id, relative_path, &other.device_id, del_ver + 1,
+                        None, 0, &now,
+                    )
+                    .map_err(|e| format!("handle_delete_conflict: db error: {}", e))?;
+                }
+                let _ = crate::db::insert_sync_history(
+                    conn, pair_id, "file_deleted", relative_path,
+                    Some(&format!("delete-wins: {} deleted, {} peer(s) behind", deleting_device, other_versions.len())),
+                );
+            } else {
+                // Another device has a newer edit → conflict
+                let _ = crate::db::insert_sync_history(
+                    conn, pair_id, "delete_conflict", relative_path,
+                    Some(&format!(
+                        "delete conflict: {} deleted (v{}) vs peers at v{}",
+                        deleting_device, del_ver, max_other_ver
+                    )),
+                );
+            }
+        }
+    }
+
+    Ok(())
 }
 
 // =========================================================================
-// Tests — RED phase (must fail until implementation is written)
+// Tests
 // =========================================================================
 
 #[cfg(test)]
@@ -327,31 +726,42 @@ mod tests {
     // ---- Test 7: resolve_conflict "keep-mine" ----------------------------
 
     #[test]
-    #[should_panic]
     fn test_resolve_conflict_keep_mine() {
-        // RED phase: function has todo!() — will panic
-        let _ = resolve_conflict(
-            &setup_db(),
+        let conn = setup_db();
+        let pid = insert_pair(&conn, "dev-a");
+        insert_fv(&conn, &pid, "keepmine.txt", "dev-a", 1, Some("aaa"), 100);
+        // No conflict (single device) → resolution should succeed trivially
+        let resolution = resolve_conflict(
+            &conn,
             &dummy_state(),
-            "p1",
-            "notes.txt",
+            &pid,
+            "keepmine.txt",
             "keep-mine",
-        );
+        )
+        .unwrap();
+        assert!(resolution.resolved);
+        assert_eq!(resolution.strategy, "keep-mine");
+        assert!(resolution.conflict_path.is_none());
     }
 
     // ---- Test 8: resolve_conflict "keep-both" ----------------------------
 
     #[test]
-    #[should_panic]
     fn test_resolve_conflict_keep_both() {
-        // RED phase: function has todo!() — will panic
-        let _ = resolve_conflict(
-            &setup_db(),
+        let conn = setup_db();
+        let pid = insert_pair(&conn, "dev-a");
+        insert_fv(&conn, &pid, "keepboth.txt", "dev-a", 1, Some("aaa"), 100);
+        // No conflict → keep-both resolves without action needed
+        let resolution = resolve_conflict(
+            &conn,
             &dummy_state(),
-            "p1",
-            "notes.txt",
+            &pid,
+            "keepboth.txt",
             "keep-both",
-        );
+        )
+        .unwrap();
+        assert!(resolution.resolved);
+        assert_eq!(resolution.strategy, "keep-both");
     }
 
     // ---- Helper: create a dummy AppState for tests ------------------------

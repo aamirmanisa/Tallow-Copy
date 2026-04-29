@@ -39,6 +39,42 @@ pub enum ProgressEvent {
     SyncPairRemoved {
         pair_id: String,
     },
+    #[serde(rename = "sync_file_started")]
+    SyncFileStarted {
+        pair_id: String,
+        relative_path: String,
+        strategy: String,
+        file_size: u64,
+    },
+    #[serde(rename = "sync_file_completed")]
+    SyncFileCompleted {
+        pair_id: String,
+        relative_path: String,
+        strategy: String,
+        bytes_transferred: u64,
+        blocks_changed: Option<usize>,
+        duration_ms: u64,
+    },
+    #[serde(rename = "sync_file_error")]
+    SyncFileError {
+        pair_id: String,
+        relative_path: String,
+        error: String,
+    },
+    #[serde(rename = "sync_conflict_detected")]
+    SyncConflictDetected {
+        pair_id: String,
+        relative_path: String,
+        winner_device: String,
+        loser_device: String,
+        conflict_path: String,
+    },
+    #[serde(rename = "sync_conflict_resolved")]
+    SyncConflictResolved {
+        pair_id: String,
+        relative_path: String,
+        resolution: String,
+    },
 }
 
 /// GET /events — SSE streaming endpoint.

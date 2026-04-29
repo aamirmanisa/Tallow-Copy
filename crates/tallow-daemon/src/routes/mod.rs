@@ -51,6 +51,9 @@ pub fn create_router(state: Arc<AppState>) -> Router {
         .route("/sync/pairs/{id}/pause", post(sync::pause_pair))
         .route("/sync/pairs/{id}/resume", post(sync::resume_pair))
         .route("/sync/pairs/{id}/history", get(sync::get_pair_history))
+        // Conflict detection and resolution
+        .route("/sync/conflicts", get(sync::list_conflicts))
+        .route("/sync/conflicts/resolve", post(sync::resolve_conflict))
         // Shutdown endpoint
         .route("/shutdown", post(shutdown::shutdown_handler))
         // SSE streaming endpoint

@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use crate::conflict;
 use crate::db;
 use crate::sse::ProgressEvent;
 use crate::AppState;
@@ -323,5 +324,117 @@ pub async fn get_pair_history(
             "sync_pair_id": id,
             "events": [],
         })),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// GET /sync/conflicts?pair_id={id} — List unresolved conflicts
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+pub struct ConflictQuery {
+    pub pair_id: String,
+}
+
+pub async fn list_conflicts(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<ConflictQuery>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    let db_lock = state.db.lock().await;
+
+    // Get all file versions for the pair, group by relative_path
+    let file_versions = match db::get_file_versions_for_pair(&db_lock, &params.pair_id) {
+        Ok(fv) => fv,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(serde_json::json!({"error": format!("db error: {}", e)})),
+            );
+        }
+    };
+
+    // Group by relative_path
+    let mut grouped: HashMap<String, Vec<&db::FileVersion>> = HashMap::new();
+    for fv in &file_versions {
+        grouped.entry(fv.relative_path.clone()).or_default().push(fv);
+    }
+
+    let mut conflicts: Vec<serde_json::Value> = Vec::new();
+
+    for (path, versions) in &grouped {
+        if versions.len() < 2 {
+            continue; // can't have conflict with single device
+        }
+        // Check for conflict
+        match conflict::detect_conflict(&db_lock, &params.pair_id, path) {
+            Ok(conflict::ConflictStatus::Conflict { versions: ver_list, winner_device, loser_device }) => {
+                let device_versions: Vec<serde_json::Value> = ver_list
+                    .iter()
+                    .map(|(dev, ver, merkle)| {
+                        serde_json::json!({
+                            "device_id": dev,
+                            "version": ver,
+                            "merkle_root": merkle,
+                        })
+                    })
+                    .collect();
+
+                conflicts.push(serde_json::json!({
+                    "relative_path": path,
+                    "device_versions": device_versions,
+                    "winner": winner_device,
+                    "loser": loser_device,
+                }));
+            }
+            _ => {} // NoConflict or error — skip
+        }
+    }
+
+    (StatusCode::OK, Json(serde_json::json!({
+        "pair_id": params.pair_id,
+        "conflicts": conflicts,
+        "total": conflicts.len(),
+    })))
+}
+
+// ---------------------------------------------------------------------------
+// POST /sync/conflicts/resolve — Resolve a conflict
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+pub struct ResolveConflictRequest {
+    pub pair_id: String,
+    pub relative_path: String,
+    pub strategy: String, // "keep-mine" | "keep-theirs" | "keep-both"
+}
+
+pub async fn resolve_conflict(
+    State(state): State<Arc<AppState>>,
+    Json(body): Json<ResolveConflictRequest>,
+) -> (StatusCode, Json<serde_json::Value>) {
+    let db_lock = state.db.lock().await;
+
+    match conflict::resolve_conflict(&db_lock, &state, &body.pair_id, &body.relative_path, &body.strategy) {
+        Ok(resolution) => {
+            // Emit SSE event
+            let _ = state.progress_tx.send(ProgressEvent::SyncConflictResolved {
+                pair_id: body.pair_id.clone(),
+                relative_path: body.relative_path.clone(),
+                resolution: body.strategy.clone(),
+            });
+
+            (StatusCode::OK, Json(serde_json::json!({
+                "pair_id": resolution.pair_id,
+                "relative_path": resolution.relative_path,
+                "strategy": resolution.strategy,
+                "winner_path": resolution.winner_path,
+                "conflict_path": resolution.conflict_path,
+                "resolved": resolution.resolved,
+            })))
+        }
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({"error": e})),
+        ),
     }
 }

@@ -18,6 +18,7 @@ mod resume;
 mod routes;
 mod service;
 mod sse;
+mod sync_executor;
 mod throttle;
 mod watcher;
 
@@ -176,6 +177,16 @@ async fn run_daemon() -> anyhow::Result<()> {
             "Filesystem watcher started for {} director(y|ies)",
             cfg.watch_dirs.len()
         );
+
+        // --- Spawn sync executor (reacts to FileChange events) ---
+        let sync_shutdown_rx = shutdown_tx.subscribe();
+        let sync_state = sync_executor::SyncState {
+            db: shared_db.clone(),
+            progress_tx: progress_tx.clone(),
+            device_id: device_id.clone(),
+        };
+        sync_executor::spawn_sync_executor(sync_state, sync_shutdown_rx);
+        tracing::info!("Sync executor started");
     }
 
     // Build router
