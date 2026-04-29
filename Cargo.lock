@@ -5166,6 +5166,7 @@ dependencies = [
  "chrono",
  "dirs",
  "rand 0.9.2",
+ "rusqlite",
  "serde",
  "serde_json",
  "thiserror 2.0.18",
@@ -5173,6 +5174,7 @@ dependencies = [
  "tower-http 0.5.2",
  "tracing",
  "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]

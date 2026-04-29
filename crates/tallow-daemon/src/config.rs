@@ -11,6 +11,7 @@ pub struct Config {
     pub token: String,
     pub data_dir: PathBuf,
     pub token_path: PathBuf,
+    pub db_path: PathBuf,
 }
 
 impl Config {
@@ -25,6 +26,7 @@ impl Config {
         fs::create_dir_all(&data_dir)
             .context("failed to create daemon data directory")?;
 
+        let db_path = data_dir.join("daemon.db");
         let token_path = data_dir.join("token");
         let token = if token_path.exists() {
             fs::read_to_string(&token_path)
@@ -54,6 +56,7 @@ impl Config {
             token,
             data_dir,
             token_path,
+            db_path,
         })
     }
 

@@ -6,6 +6,7 @@ use tracing_subscriber::EnvFilter;
 
 mod auth;
 mod config;
+mod db;
 mod routes;
 
 /// Central application state shared across all request handlers.
@@ -13,8 +14,8 @@ mod routes;
 pub struct AppState {
     pub config: config::Config,
     pub start_time: Instant,
-    // PLACEHOLDER (Plan 03-02): pub db: Option<Arc<tokio::sync::Mutex<rusqlite::Connection>>>,
-    // PLACEHOLDER (Plan 03-02): pub progress_tx: Option<tokio::sync::broadcast::Sender<ProgressEvent>>,
+    pub db: tokio::sync::Mutex<rusqlite::Connection>,
+    pub progress_tx: tokio::sync::broadcast::Sender<()>, // Placeholder — Task 05 replaces with ProgressEvent
 }
 
 #[tokio::main]
@@ -31,10 +32,19 @@ async fn main() -> anyhow::Result<()> {
     let mut cfg = config::Config::load_or_create()?;
     tracing::info!("Config loaded. Data dir: {:?}", cfg.data_dir);
 
+    // Open SQLite database with WAL mode and run migrations
+    let conn = db::open(&cfg.db_path)?;
+    tracing::info!("Database opened at {:?} (WAL mode)", cfg.db_path);
+
+    // Create broadcast channel for SSE progress events (placeholder type for now)
+    let (progress_tx, _) = tokio::sync::broadcast::channel::<()>(256);
+
     // Build app state
     let state = Arc::new(AppState {
         config: cfg.clone(),
         start_time: Instant::now(),
+        db: tokio::sync::Mutex::new(conn),
+        progress_tx,
     });
 
     // Build router
