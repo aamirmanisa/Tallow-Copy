@@ -6,8 +6,10 @@
 //! JSON log event.
 
 use crate::interp::Value;
+use crate::stdlib::io_backend::{self};
 use crate::stdlib::StdlibResult;
-use std::io::{BufReader, Read as IoRead, Write};
+use std::io::BufReader;
+use std::io::Read as IoRead;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -55,18 +57,16 @@ impl CopyResult {
 
 // ── Streaming dual-hasher copy ──────────────────────────────────────────
 
-/// Core engine: single-pass read, hash source, write, hash destination,
-/// collect chunk hashes. Returns CopyResult and full Merkle tree layers.
+/// Core engine: reads source file via platform I/O backend,
+/// hashes source and destination in memory, collects chunk hashes.
+/// Returns CopyResult and full Merkle tree layers.
 fn copy_file_streaming(
     src: &Path,
     dst: &Path,
     chunk_size: usize,
 ) -> Result<(CopyResult, Vec<Vec<String>>), String> {
     let start = Instant::now();
-
-    // Open source
-    let src_file = std::fs::File::open(src)
-        .map_err(|e| format!("copy: cannot open source '{}': {}", src.display(), e))?;
+    let backend = io_backend::detect_backend();
 
     // Ensure parent directory exists
     if let Some(parent) = dst.parent() {
@@ -74,54 +74,32 @@ fn copy_file_streaming(
             .map_err(|e| format!("copy: cannot create parent dir '{}': {}", parent.display(), e))?;
     }
 
-    // Open destination
-    let mut dst_file = std::fs::File::create(dst)
-        .map_err(|e| format!("copy: cannot create destination '{}': {}", dst.display(), e))?;
+    // Read entire source file using platform I/O backend
+    let file_data = io_backend::read_file_sync(src, backend)
+        .map_err(|e| format!("copy: cannot open source '{}': {}", src.display(), e))?;
+    let file_size = file_data.len() as u64;
 
-    let mut reader = BufReader::with_capacity(chunk_size, src_file);
-
+    // Hash source bytes
     let mut src_hasher = blake3::Hasher::new();
-    let mut dst_hasher = blake3::Hasher::new();
-    let mut chunk_hashes: Vec<String> = Vec::new();
-    let mut total_bytes: u64 = 0;
-
-    let mut buf = vec![0u8; chunk_size];
-
-    loop {
-        let n = reader
-            .read(&mut buf)
-            .map_err(|e| format!("copy: read error on '{}': {}", src.display(), e))?;
-        if n == 0 {
-            break;
-        }
-
-        let slice = &buf[..n];
-
-        // Hash source bytes
-        src_hasher.update(slice);
-
-        // Write to destination
-        dst_file
-            .write_all(slice)
-            .map_err(|e| format!("copy: write error on '{}': {}", dst.display(), e))?;
-
-        // Hash destination bytes (from the same buffer — single pass)
-        dst_hasher.update(slice);
-
-        // Chunk hash for Merkle tree
-        let chunk_hash = blake3::hash(slice).to_hex().to_string();
-        chunk_hashes.push(chunk_hash);
-
-        total_bytes += n as u64;
-    }
-
-    // Finalize hashers
+    src_hasher.update(&file_data);
     let source_hash = src_hasher.finalize().to_hex().to_string();
+
+    // Write to destination using platform I/O backend
+    io_backend::write_file_sync(dst, &file_data, backend)
+        .map_err(|e| format!("copy: write error on '{}': {}", dst.display(), e))?;
+
+    // Hash destination bytes (from same in-memory data — zero re-read)
+    let mut dst_hasher = blake3::Hasher::new();
+    dst_hasher.update(&file_data);
     let destination_hash = dst_hasher.finalize().to_hex().to_string();
+
     let verified = source_hash == destination_hash;
 
-    // Drop writer before metadata operations
-    drop(dst_file);
+    // Build chunk hashes from file_data in chunk_size blocks
+    let chunk_hashes: Vec<String> = file_data
+        .chunks(chunk_size)
+        .map(|chunk| blake3::hash(chunk).to_hex().to_string())
+        .collect();
 
     // Build Merkle tree from chunk hashes
     let merkle_tree = build_merkle_tree(&chunk_hashes);
@@ -129,7 +107,7 @@ fn copy_file_streaming(
 
     let elapsed_ms = start.elapsed().as_millis();
     let seconds = elapsed_ms as f64 / 1000.0;
-    let mb = total_bytes as f64 / (1024.0 * 1024.0);
+    let mb = file_size as f64 / (1024.0 * 1024.0);
     let throughput_mbps = if seconds > 0.0 { mb / seconds } else { 0.0 };
 
     let result = CopyResult {
@@ -138,7 +116,7 @@ fn copy_file_streaming(
         source_hash,
         destination_hash,
         verified,
-        bytes_copied: total_bytes,
+        bytes_copied: file_size,
         elapsed_ms,
         throughput_mbps,
         chunk_count: chunk_hashes.len(),
@@ -270,7 +248,8 @@ fn emit_copy_log(result: &CopyResult) {
         "chunk_count": result.chunk_count,
         "merkle_root": result.merkle_root,
         "metadata_preserved": result.metadata_preserved,
-        "timestamp": timestamp
+        "timestamp": timestamp,
+        "io_backend": io_backend::backend_name(&io_backend::detect_backend())
     });
     eprintln!("{}", serde_json::to_string(&log_event).unwrap_or_default());
 }
