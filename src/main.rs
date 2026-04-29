@@ -1,7 +1,11 @@
-use clap::{CommandFactory, Parser, Subcommand};
+// mimalloc: 2-5x throughput for allocation-heavy workloads (HTML parsing, JSON)
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
+use clap::{CommandFactory, Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 /// Standard exit codes for tallow CLI.
 mod exit_codes {
@@ -21,40 +25,44 @@ mod exit_codes {
     pub const INTERRUPTED: i32 = 130;
 }
 
-use tallow::ai_act_pass::AiActPass;
 use tallow::agent_pass::AgentPass;
-use tallow::cra_pass::CraPass;
 use tallow::agent_safety_pass::AgentSafetyPass;
+use tallow::ai_act_pass::AiActPass;
 use tallow::codegen::CodeGen;
 use tallow::consent_pass::ConsentPass;
-use tallow::consttime_pass::ConstTimePass;
 use tallow::constitution_pass::ConstitutionPass;
+use tallow::consttime_pass::ConstTimePass;
 use tallow::contract_pass::ContractPass;
+use tallow::cra_pass::CraPass;
+use tallow::detection_pass::DetectionPass;
 use tallow::dp_pass::DPBudgetPass;
+use tallow::enclave_pass::EnclavePass;
 use tallow::erasure_pass::ErasurePass;
-use tallow::interp::Interpreter;
-use tallow::opsec_pass::OpsecPass;
+use tallow::he_pass::HePass;
+use tallow::hw_safety_pass::HwSafetyPass;
 use tallow::identity_pass::IdentityPass;
-use tallow::lineage_pass::LineagePass;
-use tallow::sandbox_pass::SandboxPass;
+use tallow::interp::Interpreter;
 use tallow::legal_pass::LegalPass;
+use tallow::lineage_pass::LineagePass;
+use tallow::mpc_pass::MpcPass;
+use tallow::nis2_pass::Nis2Pass;
+use tallow::opsec_pass::OpsecPass;
+use tallow::otel_pass::OtelPass;
 use tallow::privacy_pass::PrivacyPass;
+use tallow::safety_pass::SafetyPass;
+use tallow::sandbox_pass::SandboxPass;
+use tallow::sast_pass::SastPass;
+use tallow::smt_export;
 use tallow::stealth_pass::StealthPass;
 use tallow::typeck::TypeChecker;
 use tallow::zk_pass::ZkPass;
-use tallow::enclave_pass::EnclavePass;
-use tallow::he_pass::HePass;
-use tallow::hw_safety_pass::HwSafetyPass;
-use tallow::mpc_pass::MpcPass;
-use tallow::nis2_pass::Nis2Pass;
-use tallow::safety_pass::SafetyPass;
-use tallow::sast_pass::SastPass;
-use tallow::detection_pass::DetectionPass;
-use tallow::otel_pass::OtelPass;
-use tallow::smt_export;
 
 #[derive(Parser)]
-#[command(name = "tallow", version, about = "The Tallow programming language compiler")]
+#[command(
+    name = "tallow",
+    version,
+    about = "The Tallow programming language compiler"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -70,6 +78,26 @@ struct Cli {
     /// Disable colored output
     #[arg(long, global = true, env = "NO_COLOR")]
     no_color: bool,
+
+    /// Parser mode: `recover` reports all parse errors, `fast` fails on first parse error.
+    #[arg(
+        long,
+        global = true,
+        env = "TALLOW_PARSER_MODE",
+        value_enum,
+        default_value = "recover"
+    )]
+    parser_mode: ParserMode,
+
+    /// Throughput worker count for rayon-backed compiler pipeline work.
+    #[arg(long, global = true, env = "TALLOW_THROUGHPUT_THREADS")]
+    throughput_threads: Option<usize>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, ValueEnum)]
+enum ParserMode {
+    Recover,
+    Fast,
 }
 
 #[derive(Subcommand)]
@@ -810,6 +838,16 @@ enum Command {
         #[command(subcommand)]
         action: TorAction,
     },
+    /// Manage the Tallow daemon
+    Daemon {
+        #[command(subcommand)]
+        action: DaemonAction,
+    },
+    /// Manage daemon jobs
+    Job {
+        #[command(subcommand)]
+        action: JobAction,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -824,6 +862,42 @@ enum TorAction {
     Stop,
     /// Show status of Tor instances
     Status,
+}
+
+#[derive(Subcommand, Debug)]
+enum DaemonAction {
+    /// Show daemon status (health check)
+    Status,
+    /// Stop the daemon
+    Stop,
+}
+
+#[derive(Subcommand, Debug)]
+enum JobAction {
+    /// List all jobs
+    List {
+        /// Filter by status (created, running, completed, failed)
+        #[arg(long)]
+        status: Option<String>,
+    },
+    /// Submit a new job from a Tallow script file
+    Submit {
+        /// Path to the tallow script file
+        #[arg()]
+        script: String,
+    },
+    /// Show job details
+    Show {
+        /// Job ID
+        #[arg()]
+        id: String,
+    },
+    /// Show job audit history
+    History {
+        /// Job ID
+        #[arg()]
+        id: String,
+    },
 }
 
 #[derive(Subcommand, Debug)]
@@ -1319,11 +1393,7 @@ fn which_ffmpeg() -> Option<String> {
         "/opt/homebrew/bin/ffmpeg",
     ];
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    let candidates: &[&str] = &[
-        "ffmpeg",
-        "/usr/bin/ffmpeg",
-        "/usr/local/bin/ffmpeg",
-    ];
+    let candidates: &[&str] = &["ffmpeg", "/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg"];
 
     for &candidate in candidates {
         let ok = std::process::Command::new(candidate)
@@ -1384,9 +1454,12 @@ fn ffmpeg_install() {
         println!("Installing ffmpeg for Windows...");
         // Try winget.
         let winget_ok = std::process::Command::new("winget")
-            .args(["install", "Gyan.FFmpeg",
-                   "--accept-package-agreements",
-                   "--accept-source-agreements"])
+            .args([
+                "install",
+                "Gyan.FFmpeg",
+                "--accept-package-agreements",
+                "--accept-source-agreements",
+            ])
             .status()
             .map(|s| s.success())
             .unwrap_or(false);
@@ -1482,7 +1555,10 @@ fn ffmpeg_path() {
 
 /// `tallow ffmpeg version` — print the first three lines of `ffmpeg -version`.
 fn ffmpeg_version() {
-    match std::process::Command::new("ffmpeg").arg("-version").output() {
+    match std::process::Command::new("ffmpeg")
+        .arg("-version")
+        .output()
+    {
         Ok(out) if out.status.success() => {
             let text = String::from_utf8_lossy(&out.stdout);
             for line in text.lines().take(3) {
@@ -1534,13 +1610,17 @@ fn detect_public_ip() -> Option<String> {
 ///   Receiver: `LOOKUP <code-phrase>\n`
 fn handle_signal_client(
     mut stream: std::net::TcpStream,
-    peers: std::sync::Arc<std::sync::Mutex<std::collections::HashMap<String, (String, std::net::TcpStream)>>>,
+    peers: std::sync::Arc<
+        std::sync::Mutex<std::collections::HashMap<String, (String, std::net::TcpStream)>>,
+    >,
     peer_addr: String,
 ) {
     use std::io::{BufRead, Write};
 
     // 5-minute read timeout — prevents stale registrations from blocking forever
-    stream.set_read_timeout(Some(std::time::Duration::from_secs(300))).ok();
+    stream
+        .set_read_timeout(Some(std::time::Duration::from_secs(300)))
+        .ok();
     let reader_clone = match stream.try_clone() {
         Ok(c) => c,
         Err(_) => return,
@@ -1562,7 +1642,11 @@ fn handle_signal_client(
             let code = parts[1].to_string();
             let quic_port = parts[2].trim().to_string();
             // Build the sender's address: their public IP (from TCP) + their QUIC port
-            let sender_ip = peer_addr.split(':').next().unwrap_or(&peer_addr).to_string();
+            let sender_ip = peer_addr
+                .split(':')
+                .next()
+                .unwrap_or(&peer_addr)
+                .to_string();
             let sender_addr = format!("{}:{}", sender_ip, quic_port);
 
             println!("[signal] REGISTER '{}' from {}", code, sender_addr);
@@ -1589,7 +1673,10 @@ fn handle_signal_client(
                     let _ = stream.write_all(format!("PEER {}\n", sender_addr).as_bytes());
                     // Tell the sender where the receiver is
                     let _ = sender_stream.write_all(format!("PEER {}\n", peer_addr).as_bytes());
-                    println!("[signal] MATCHED '{}': {} <-> {}", code, sender_addr, peer_addr);
+                    println!(
+                        "[signal] MATCHED '{}': {} <-> {}",
+                        code, sender_addr, peer_addr
+                    );
                 }
                 None => {
                     let _ = stream.write_all(b"ERR code not found - check phrase or try again\n");
@@ -1628,8 +1715,14 @@ fn run_signal_server(port: u16) {
     println!("Protocol      : TCP, line-delimited");
     println!("Session TTL   : 5 minutes");
     println!();
-    println!("Sender usage  : tallow send <file> --signal <this-host>:{}", port);
-    println!("Receiver usage: tallow receive <code> --signal <this-host>:{}", port);
+    println!(
+        "Sender usage  : tallow send <file> --signal <this-host>:{}",
+        port
+    );
+    println!(
+        "Receiver usage: tallow receive <code> --signal <this-host>:{}",
+        port
+    );
     println!();
     println!("Commands accepted from clients:");
     println!("  REGISTER <code-phrase> <quic-port>");
@@ -1657,6 +1750,34 @@ fn run_signal_server(port: u16) {
     }
 }
 
+fn configure_throughput_runtime(threads: Option<usize>, quiet: bool) {
+    let Some(threads) = threads else {
+        return;
+    };
+    if threads == 0 {
+        eprintln!("warning: ignoring --throughput-threads=0 (use a value >= 1)");
+        return;
+    }
+    match rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build_global()
+    {
+        Ok(_) => {
+            if !quiet {
+                eprintln!("[tallow] throughput threads set to {threads}");
+            }
+        }
+        Err(_) => {
+            // Another global pool may already exist; keep behavior backward compatible.
+            if !quiet {
+                eprintln!(
+                    "[tallow] throughput thread override ignored: global rayon pool already initialized"
+                );
+            }
+        }
+    }
+}
+
 fn main() {
     // ICE (Internal Compiler Error) handler
     std::panic::set_hook(Box::new(|info| {
@@ -1666,9 +1787,18 @@ fn main() {
         eprintln!("This is a bug in tallow. Please report it.");
         eprintln!();
         eprintln!("  tallow version: {}", env!("CARGO_PKG_VERSION"));
-        eprintln!("  platform:     {}-{}", std::env::consts::OS, std::env::consts::ARCH);
+        eprintln!(
+            "  platform:     {}-{}",
+            std::env::consts::OS,
+            std::env::consts::ARCH
+        );
         if let Some(loc) = info.location() {
-            eprintln!("  location:     {}:{}:{}", loc.file(), loc.line(), loc.column());
+            eprintln!(
+                "  location:     {}:{}:{}",
+                loc.file(),
+                loc.line(),
+                loc.column()
+            );
         }
         if let Some(msg) = info.payload().downcast_ref::<&str>() {
             eprintln!("  message:      {}", msg);
@@ -1701,6 +1831,8 @@ fn real_main() -> anyhow::Result<()> {
     let quiet = cli.quiet;
     let _verbose = cli.verbose;
     let _no_color = cli.no_color;
+    let parser_mode = cli.parser_mode;
+    let throughput_threads = cli.throughput_threads;
 
     match cli.command {
         Command::Completions { shell } => {
@@ -1741,7 +1873,9 @@ fn real_main() -> anyhow::Result<()> {
                         if let Ok(contents) = std::fs::read_to_string(&config_path) {
                             let mut found = false;
                             for line in contents.lines() {
-                                if line.starts_with(&format!("{} ", key)) || line.starts_with(&format!("{}=", key)) {
+                                if line.starts_with(&format!("{} ", key))
+                                    || line.starts_with(&format!("{}=", key))
+                                {
                                     println!("{}", line);
                                     found = true;
                                     break;
@@ -1772,7 +1906,10 @@ fn real_main() -> anyhow::Result<()> {
                     let line_prefix = format!("{} = ", key);
                     let new_line = format!("{} = \"{}\"", key, value);
                     if let Some(pos) = contents.find(&line_prefix) {
-                        let end = contents[pos..].find('\n').map(|i| pos + i).unwrap_or(contents.len());
+                        let end = contents[pos..]
+                            .find('\n')
+                            .map(|i| pos + i)
+                            .unwrap_or(contents.len());
                         contents.replace_range(pos..end, &new_line);
                     } else {
                         if !contents.is_empty() && !contents.ends_with('\n') {
@@ -1787,13 +1924,20 @@ fn real_main() -> anyhow::Result<()> {
             }
             return Ok(());
         }
-        Command::New { ref name, ref template } => {
+        Command::New {
+            ref name,
+            ref template,
+        } => {
             return create_project(name, template);
         }
         Command::Fmt { ref file } => {
             return format_file(file);
         }
-        Command::Test { ref path, ref filter, coverage } => {
+        Command::Test {
+            ref path,
+            ref filter,
+            coverage,
+        } => {
             return run_tests(path, filter.as_deref(), coverage);
         }
         Command::Repl => {
@@ -1809,21 +1953,33 @@ fn real_main() -> anyhow::Result<()> {
             println!("tallow {}", env!("CARGO_PKG_VERSION"));
             println!("  platform:    {}", std::env::consts::OS);
             println!("  arch:        {}", std::env::consts::ARCH);
-            println!("  build:       {}", option_env!("BUILD_DATE").unwrap_or("dev"));
-            println!("  git:         {}", option_env!("GIT_HASH").unwrap_or("unknown"));
+            println!(
+                "  build:       {}",
+                option_env!("BUILD_DATE").unwrap_or("dev")
+            );
+            println!(
+                "  git:         {}",
+                option_env!("GIT_HASH").unwrap_or("unknown")
+            );
             return Ok(());
         }
         Command::Targets => {
             println!("{}", tallow::codegen::TargetConfig::list_targets());
             return Ok(());
         }
-        Command::Add { ref package, ref version } => {
+        Command::Add {
+            ref package,
+            ref version,
+        } => {
             let project_dir = tallow::pkg::cli::find_project_root(&std::env::current_dir()?)?;
             let registry_path = tallow::pkg::cli::default_registry_path();
             tallow::pkg::cli::pkg_add(package, version.as_deref(), &project_dir, &registry_path)?;
             return Ok(());
         }
-        Command::Remove { ref package, dry_run } => {
+        Command::Remove {
+            ref package,
+            dry_run,
+        } => {
             if dry_run {
                 println!("(dry run) would remove: {}", package);
                 return Ok(());
@@ -1856,13 +2012,22 @@ fn real_main() -> anyhow::Result<()> {
             tallow::pkg::cli::pkg_install(&project_dir, &registry_path, offline)?;
             return Ok(());
         }
-        Command::Sbom { ref format, ref output } => {
+        Command::Sbom {
+            ref format,
+            ref output,
+        } => {
             return run_sbom(format, output.as_deref());
         }
-        Command::Sign { ref archive, ref key } => {
+        Command::Sign {
+            ref archive,
+            ref key,
+        } => {
             return run_sign(archive, key);
         }
-        Command::Verify { ref archive, ref key } => {
+        Command::Verify {
+            ref archive,
+            ref key,
+        } => {
             return run_verify(archive, key);
         }
         Command::Publish => {
@@ -1881,10 +2046,18 @@ fn real_main() -> anyhow::Result<()> {
             tallow::pkg::cli::pkg_why(package, full, &project_dir)?;
             return Ok(());
         }
-        Command::Patch { ref package, ref edit_dir } => {
+        Command::Patch {
+            ref package,
+            ref edit_dir,
+        } => {
             let project_dir = tallow::pkg::cli::find_project_root(&std::env::current_dir()?)?;
             let registry_path = tallow::pkg::cli::default_registry_path();
-            tallow::pkg::cli::pkg_patch(package, edit_dir.as_deref(), &project_dir, &registry_path)?;
+            tallow::pkg::cli::pkg_patch(
+                package,
+                edit_dir.as_deref(),
+                &project_dir,
+                &registry_path,
+            )?;
             return Ok(());
         }
         Command::PatchCommit { ref path } => {
@@ -1926,10 +2099,13 @@ fn real_main() -> anyhow::Result<()> {
             tallow::pkg::cli::pkg_outdated(json, &project_dir, &registry_path)?;
             return Ok(());
         }
-        Command::SmtExport { ref file, ref output_dir, proverif } => {
-            let source = std::fs::read_to_string(file).map_err(|e| {
-                anyhow::anyhow!("cannot read '{}': {e}", file.display())
-            })?;
+        Command::SmtExport {
+            ref file,
+            ref output_dir,
+            proverif,
+        } => {
+            let source = std::fs::read_to_string(file)
+                .map_err(|e| anyhow::anyhow!("cannot read '{}': {e}", file.display()))?;
             let (tokens, lex_errors) = tallow::lexer::tokenize(&source);
             if !lex_errors.is_empty() {
                 for err in &lex_errors {
@@ -1952,7 +2128,10 @@ fn real_main() -> anyhow::Result<()> {
 
             // Create output directory if needed
             std::fs::create_dir_all(output_dir).map_err(|e| {
-                anyhow::anyhow!("cannot create output directory '{}': {e}", output_dir.display())
+                anyhow::anyhow!(
+                    "cannot create output directory '{}': {e}",
+                    output_dir.display()
+                )
             })?;
 
             let mut exported = 0u32;
@@ -1963,9 +2142,8 @@ fn real_main() -> anyhow::Result<()> {
                     continue;
                 }
                 let out_path = output_dir.join(format!("{}.smt2", result.function_name));
-                std::fs::write(&out_path, &result.smt_text).map_err(|e| {
-                    anyhow::anyhow!("cannot write '{}': {e}", out_path.display())
-                })?;
+                std::fs::write(&out_path, &result.smt_text)
+                    .map_err(|e| anyhow::anyhow!("cannot write '{}': {e}", out_path.display()))?;
                 println!("  wrote: {}", out_path.display());
                 exported += 1;
             }
@@ -1989,46 +2167,75 @@ fn real_main() -> anyhow::Result<()> {
         }
         // ── Phase 57: Transfer CLI commands ──
         Command::Hash { ref file } => {
-            let data = std::fs::read(file).map_err(|e| {
-                anyhow::anyhow!("cannot read '{}': {e}", file.display())
-            })?;
+            let data = std::fs::read(file)
+                .map_err(|e| anyhow::anyhow!("cannot read '{}': {e}", file.display()))?;
             let hash = blake3::hash(&data);
             println!("{}", hash.to_hex());
             return Ok(());
         }
-        Command::Encrypt { ref input, ref output, ref password } => {
+        Command::Encrypt {
+            ref input,
+            ref output,
+            ref password,
+        } => {
             use tallow::interp::Value;
-            let result = tallow::stdlib::transfer::dispatch("vault_encrypt_file", vec![
-                Value::String(input.display().to_string()),
-                Value::String(output.display().to_string()),
-                Value::String(password.clone()),
-            ]);
+            let result = tallow::stdlib::transfer::dispatch(
+                "vault_encrypt_file",
+                vec![
+                    Value::String(input.display().to_string()),
+                    Value::String(output.display().to_string()),
+                    Value::String(password.clone()),
+                ],
+            );
             match result {
-                Some(Ok(_)) => { println!("encrypted: {} -> {}", input.display(), output.display()); }
-                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
-                None => { eprintln!("error: encrypt dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
+                Some(Ok(_)) => {
+                    println!("encrypted: {} -> {}", input.display(), output.display());
+                }
+                Some(Err(e)) => {
+                    eprintln!("error: {e}");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
+                None => {
+                    eprintln!("error: encrypt dispatch failed");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
             }
             return Ok(());
         }
-        Command::Decrypt { ref input, ref output, ref password } => {
+        Command::Decrypt {
+            ref input,
+            ref output,
+            ref password,
+        } => {
             use tallow::interp::Value;
-            let result = tallow::stdlib::transfer::dispatch("vault_decrypt_file", vec![
-                Value::String(input.display().to_string()),
-                Value::String(output.display().to_string()),
-                Value::String(password.clone()),
-            ]);
+            let result = tallow::stdlib::transfer::dispatch(
+                "vault_decrypt_file",
+                vec![
+                    Value::String(input.display().to_string()),
+                    Value::String(output.display().to_string()),
+                    Value::String(password.clone()),
+                ],
+            );
             match result {
-                Some(Ok(_)) => { println!("decrypted: {} -> {}", input.display(), output.display()); }
-                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
-                None => { eprintln!("error: decrypt dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
+                Some(Ok(_)) => {
+                    println!("decrypted: {} -> {}", input.display(), output.display());
+                }
+                Some(Err(e)) => {
+                    eprintln!("error: {e}");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
+                None => {
+                    eprintln!("error: decrypt dispatch failed");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
             }
             return Ok(());
         }
         Command::Copy { ref src, ref dst } => {
-            use tallow::interp::Value;
             use rayon::prelude::*;
-            use std::sync::atomic::{AtomicUsize, AtomicU64, Ordering};
             use std::sync::Mutex;
+            use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+            use tallow::interp::Value;
 
             // ── S3 URL routing ─────────────────────────────────────────────
             // Parse s3://bucket/key from a URL string.
@@ -2036,7 +2243,11 @@ fn real_main() -> anyhow::Result<()> {
                 let rest = url.strip_prefix("s3://")?;
                 let slash = rest.find('/').unwrap_or(rest.len());
                 let bucket = rest[..slash].to_string();
-                let key    = if slash < rest.len() { rest[slash + 1..].to_string() } else { String::new() };
+                let key = if slash < rest.len() {
+                    rest[slash + 1..].to_string()
+                } else {
+                    String::new()
+                };
                 Some((bucket, key))
             }
 
@@ -2052,63 +2263,116 @@ fn real_main() -> anyhow::Result<()> {
                     // Upload local file to S3
                     let (bucket, key) = parse_s3_url(dst).expect("invalid s3:// dst URL");
                     eprintln!("Uploading {} → s3://{bucket}/{key}", src);
-                    let result = tallow::stdlib::transfer::dispatch("cloud_s3_upload", vec![
-                        Value::String(bucket.clone()),
-                        Value::String(key.clone()),
-                        Value::String(src.clone()),
-                    ]);
+                    let result = tallow::stdlib::transfer::dispatch(
+                        "cloud_s3_upload",
+                        vec![
+                            Value::String(bucket.clone()),
+                            Value::String(key.clone()),
+                            Value::String(src.clone()),
+                        ],
+                    );
                     match result {
                         Some(Ok(Value::Struct { ref fields, .. })) => {
-                            let size  = fields.iter().find(|(k,_)| k == "size").map(|(_,v)| v.as_string()).unwrap_or_default();
-                            let etag  = fields.iter().find(|(k,_)| k == "etag").map(|(_,v)| v.as_string()).unwrap_or_default();
-                            let bh    = fields.iter().find(|(k,_)| k == "blake3").map(|(_,v)| v.as_string()).unwrap_or_default();
-                            println!("uploaded s3://{bucket}/{key}  size={size}  etag={etag}  blake3={}", &bh[..16]);
+                            let size = fields
+                                .iter()
+                                .find(|(k, _)| k == "size")
+                                .map(|(_, v)| v.as_string())
+                                .unwrap_or_default();
+                            let etag = fields
+                                .iter()
+                                .find(|(k, _)| k == "etag")
+                                .map(|(_, v)| v.as_string())
+                                .unwrap_or_default();
+                            let bh = fields
+                                .iter()
+                                .find(|(k, _)| k == "blake3")
+                                .map(|(_, v)| v.as_string())
+                                .unwrap_or_default();
+                            println!(
+                                "uploaded s3://{bucket}/{key}  size={size}  etag={etag}  blake3={}",
+                                &bh[..16]
+                            );
                         }
-                        Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
+                        Some(Err(e)) => {
+                            eprintln!("error: {e}");
+                            std::process::exit(exit_codes::IO_ERROR);
+                        }
                         _ => {}
                     }
                 } else if src_is_s3 && !dst_is_s3 {
                     // Download S3 object to local file
                     let (bucket, key) = parse_s3_url(src).expect("invalid s3:// src URL");
                     eprintln!("Downloading s3://{bucket}/{key} → {dst}");
-                    let result = tallow::stdlib::transfer::dispatch("cloud_s3_download", vec![
-                        Value::String(bucket.clone()),
-                        Value::String(key.clone()),
-                        Value::String(dst.clone()),
-                    ]);
+                    let result = tallow::stdlib::transfer::dispatch(
+                        "cloud_s3_download",
+                        vec![
+                            Value::String(bucket.clone()),
+                            Value::String(key.clone()),
+                            Value::String(dst.clone()),
+                        ],
+                    );
                     match result {
                         Some(Ok(Value::Struct { ref fields, .. })) => {
-                            let size = fields.iter().find(|(k,_)| k == "size").map(|(_,v)| v.as_string()).unwrap_or_default();
-                            let bh   = fields.iter().find(|(k,_)| k == "blake3").map(|(_,v)| v.as_string()).unwrap_or_default();
-                            println!("downloaded s3://{bucket}/{key} → {dst}  size={size}  blake3={}", &bh[..16]);
+                            let size = fields
+                                .iter()
+                                .find(|(k, _)| k == "size")
+                                .map(|(_, v)| v.as_string())
+                                .unwrap_or_default();
+                            let bh = fields
+                                .iter()
+                                .find(|(k, _)| k == "blake3")
+                                .map(|(_, v)| v.as_string())
+                                .unwrap_or_default();
+                            println!(
+                                "downloaded s3://{bucket}/{key} → {dst}  size={size}  blake3={}",
+                                &bh[..16]
+                            );
                         }
-                        Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
+                        Some(Err(e)) => {
+                            eprintln!("error: {e}");
+                            std::process::exit(exit_codes::IO_ERROR);
+                        }
                         _ => {}
                     }
                 } else {
                     // S3 → S3: download then upload
                     let (src_bucket, src_key) = parse_s3_url(src).expect("invalid s3:// src URL");
                     let (dst_bucket, dst_key) = parse_s3_url(dst).expect("invalid s3:// dst URL");
-                    let tmp = std::env::temp_dir().join(format!("tallow-s3-{}.tmp", uuid::Uuid::new_v4()));
+                    let tmp = std::env::temp_dir()
+                        .join(format!("tallow-s3-{}.tmp", uuid::Uuid::new_v4()));
                     let tmp_str = tmp.to_string_lossy().to_string();
                     eprintln!("Copying s3://{src_bucket}/{src_key} → s3://{dst_bucket}/{dst_key}");
 
-                    let dl = tallow::stdlib::transfer::dispatch("cloud_s3_download", vec![
-                        Value::String(src_bucket.clone()),
-                        Value::String(src_key.clone()),
-                        Value::String(tmp_str.clone()),
-                    ]);
-                    if let Some(Err(e)) = dl { eprintln!("download error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
+                    let dl = tallow::stdlib::transfer::dispatch(
+                        "cloud_s3_download",
+                        vec![
+                            Value::String(src_bucket.clone()),
+                            Value::String(src_key.clone()),
+                            Value::String(tmp_str.clone()),
+                        ],
+                    );
+                    if let Some(Err(e)) = dl {
+                        eprintln!("download error: {e}");
+                        std::process::exit(exit_codes::IO_ERROR);
+                    }
 
-                    let ul = tallow::stdlib::transfer::dispatch("cloud_s3_upload", vec![
-                        Value::String(dst_bucket.clone()),
-                        Value::String(dst_key.clone()),
-                        Value::String(tmp_str.clone()),
-                    ]);
+                    let ul = tallow::stdlib::transfer::dispatch(
+                        "cloud_s3_upload",
+                        vec![
+                            Value::String(dst_bucket.clone()),
+                            Value::String(dst_key.clone()),
+                            Value::String(tmp_str.clone()),
+                        ],
+                    );
                     let _ = std::fs::remove_file(&tmp);
                     match ul {
-                        Some(Ok(_)) => println!("copied s3://{src_bucket}/{src_key} → s3://{dst_bucket}/{dst_key}"),
-                        Some(Err(e)) => { eprintln!("upload error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
+                        Some(Ok(_)) => println!(
+                            "copied s3://{src_bucket}/{src_key} → s3://{dst_bucket}/{dst_key}"
+                        ),
+                        Some(Err(e)) => {
+                            eprintln!("upload error: {e}");
+                            std::process::exit(exit_codes::IO_ERROR);
+                        }
                         _ => {}
                     }
                 }
@@ -2119,22 +2383,30 @@ fn real_main() -> anyhow::Result<()> {
             let src_path = std::path::PathBuf::from(src);
             let dst_path = std::path::PathBuf::from(dst);
             let src_meta = std::fs::metadata(&src_path);
-            let dst_is_dir = std::fs::metadata(&dst_path).map(|m| m.is_dir()).unwrap_or(false);
+            let dst_is_dir = std::fs::metadata(&dst_path)
+                .map(|m| m.is_dir())
+                .unwrap_or(false);
 
             // If source is a directory, or destination is a directory → parallel delta sync
             let src_is_dir = src_meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
             if src_is_dir || (dst_is_dir && src_is_dir) {
-                eprintln!("Directory detected — using parallel fast-path sync (mtime+size comparison)");
+                eprintln!(
+                    "Directory detected — using parallel fast-path sync (mtime+size comparison)"
+                );
                 let start = std::time::Instant::now();
                 let src_path = std::path::PathBuf::from(src.as_str());
                 let dst_path = std::path::PathBuf::from(dst.as_str());
 
-                struct FileInfo { rel: std::path::PathBuf, size: u64, mtime: u64 }
+                struct FileInfo {
+                    rel: std::path::PathBuf,
+                    size: u64,
+                    mtime: u64,
+                }
 
                 fn walk_copy_parallel(
                     base: &std::path::Path,
-                    dir:  &std::path::Path,
-                    out:  &Mutex<Vec<FileInfo>>,
+                    dir: &std::path::Path,
+                    out: &Mutex<Vec<FileInfo>>,
                 ) {
                     use rayon::prelude::*;
                     let top: Vec<std::fs::DirEntry> = match std::fs::read_dir(dir) {
@@ -2143,37 +2415,65 @@ fn real_main() -> anyhow::Result<()> {
                     };
                     top.par_iter().for_each(|entry| {
                         let path = entry.path();
-                        let meta = match entry.metadata() { Ok(m) => m, Err(_) => return };
-                        if meta.is_symlink() { return; }
+                        let meta = match entry.metadata() {
+                            Ok(m) => m,
+                            Err(_) => return,
+                        };
+                        if meta.is_symlink() {
+                            return;
+                        }
                         if meta.is_dir() {
                             walk_copy_subtree(base, &path, out);
                         } else if meta.is_file() {
                             let rel = path.strip_prefix(base).unwrap_or(&path).to_path_buf();
-                            let mtime = meta.modified().ok()
+                            let mtime = meta
+                                .modified()
+                                .ok()
                                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                                .map(|d| d.as_secs()).unwrap_or(0);
-                            out.lock().unwrap().push(FileInfo { rel, size: meta.len(), mtime });
+                                .map(|d| d.as_secs())
+                                .unwrap_or(0);
+                            out.lock().unwrap().push(FileInfo {
+                                rel,
+                                size: meta.len(),
+                                mtime,
+                            });
                         }
                     });
                 }
 
                 fn walk_copy_subtree(
                     base: &std::path::Path,
-                    dir:  &std::path::Path,
-                    out:  &Mutex<Vec<FileInfo>>,
+                    dir: &std::path::Path,
+                    out: &Mutex<Vec<FileInfo>>,
                 ) {
-                    let entries = match std::fs::read_dir(dir) { Ok(e) => e, Err(_) => return };
+                    let entries = match std::fs::read_dir(dir) {
+                        Ok(e) => e,
+                        Err(_) => return,
+                    };
                     for entry in entries.filter_map(|e| e.ok()) {
                         let path = entry.path();
-                        let meta = match entry.metadata() { Ok(m) => m, Err(_) => continue };
-                        if meta.is_symlink() { continue; }
-                        if meta.is_dir() { walk_copy_subtree(base, &path, out); }
-                        else if meta.is_file() {
+                        let meta = match entry.metadata() {
+                            Ok(m) => m,
+                            Err(_) => continue,
+                        };
+                        if meta.is_symlink() {
+                            continue;
+                        }
+                        if meta.is_dir() {
+                            walk_copy_subtree(base, &path, out);
+                        } else if meta.is_file() {
                             let rel = path.strip_prefix(base).unwrap_or(&path).to_path_buf();
-                            let mtime = meta.modified().ok()
+                            let mtime = meta
+                                .modified()
+                                .ok()
                                 .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                                .map(|d| d.as_secs()).unwrap_or(0);
-                            out.lock().unwrap().push(FileInfo { rel, size: meta.len(), mtime });
+                                .map(|d| d.as_secs())
+                                .unwrap_or(0);
+                            out.lock().unwrap().push(FileInfo {
+                                rel,
+                                size: meta.len(),
+                                mtime,
+                            });
                         }
                     }
                 }
@@ -2194,12 +2494,14 @@ fn real_main() -> anyhow::Result<()> {
                             dirs_needed.insert(p.to_path_buf());
                         }
                     }
-                    for d in &dirs_needed { let _ = std::fs::create_dir_all(d); }
+                    for d in &dirs_needed {
+                        let _ = std::fs::create_dir_all(d);
+                    }
                 }
 
-                let at_copied  = AtomicUsize::new(0);
+                let at_copied = AtomicUsize::new(0);
                 let at_skipped = AtomicUsize::new(0);
-                let at_bytes   = AtomicU64::new(0);
+                let at_bytes = AtomicU64::new(0);
                 let at_checked = AtomicUsize::new(0);
                 let copy_start = std::time::Instant::now();
 
@@ -2237,111 +2539,163 @@ fn real_main() -> anyhow::Result<()> {
                     }
                 });
 
-                let elapsed  = start.elapsed().as_secs_f64();
-                let final_copied  = at_copied.load(Ordering::Relaxed);
+                let elapsed = start.elapsed().as_secs_f64();
+                let final_copied = at_copied.load(Ordering::Relaxed);
                 let final_skipped = at_skipped.load(Ordering::Relaxed);
-                let final_bytes   = at_bytes.load(Ordering::Relaxed);
+                let final_bytes = at_bytes.load(Ordering::Relaxed);
                 let mb = final_bytes as f64 / 1_048_576.0;
-                eprintln!("\r  [{}] 100% | DONE                                                      ", "█".repeat(30));
-                eprintln!("  Copied: {} files ({:.1} MB) | Skipped: {} | Time: {:.1}s", final_copied, mb, final_skipped, elapsed);
+                eprintln!(
+                    "\r  [{}] 100% | DONE                                                      ",
+                    "█".repeat(30)
+                );
+                eprintln!(
+                    "  Copied: {} files ({:.1} MB) | Skipped: {} | Time: {:.1}s",
+                    final_copied, mb, final_skipped, elapsed
+                );
             } else {
                 // Single file copy (original behavior)
-                let result = tallow::stdlib::transfer::dispatch("fast_copy", vec![
-                    Value::String(src.clone()),
-                    Value::String(dst.clone()),
-                ]);
+                let result = tallow::stdlib::transfer::dispatch(
+                    "fast_copy",
+                    vec![Value::String(src.clone()), Value::String(dst.clone())],
+                );
                 match result {
                     Some(Ok(Value::Struct { fields, .. })) => {
-                        let bytes = fields.iter().find(|(k,_)| k == "bytes_copied").map(|(_,v)| v.as_string()).unwrap_or_default();
-                        let ms = fields.iter().find(|(k,_)| k == "elapsed_ms").map(|(_,v)| v.as_string()).unwrap_or_default();
+                        let bytes = fields
+                            .iter()
+                            .find(|(k, _)| k == "bytes_copied")
+                            .map(|(_, v)| v.as_string())
+                            .unwrap_or_default();
+                        let ms = fields
+                            .iter()
+                            .find(|(k, _)| k == "elapsed_ms")
+                            .map(|(_, v)| v.as_string())
+                            .unwrap_or_default();
                         println!("copied {} bytes in {}ms", bytes, ms);
                     }
-                    Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
+                    Some(Err(e)) => {
+                        eprintln!("error: {e}");
+                        std::process::exit(exit_codes::IO_ERROR);
+                    }
                     _ => {}
                 }
             }
             return Ok(());
         }
         Command::DeltaSync {
-            ref source, ref target, dry_run, mirror,
-            threads, ref exclude_patterns, ref exclude_dirs,
-            retries, ref log, compress,
-            max_age, min_size, max_size,
-            copy_acls, symlinks, ref save_job, ref load_job,
-            ref run_hours, preserve_permissions, preserve_owner,
-            follow_symlinks, bytes: show_bytes, quiet, verify, vss: _vss,
+            ref source,
+            ref target,
+            dry_run,
+            mirror,
+            threads,
+            ref exclude_patterns,
+            ref exclude_dirs,
+            retries,
+            ref log,
+            compress,
+            max_age,
+            min_size,
+            max_size,
+            copy_acls,
+            symlinks,
+            ref save_job,
+            ref load_job,
+            ref run_hours,
+            preserve_permissions,
+            preserve_owner,
+            follow_symlinks,
+            bytes: show_bytes,
+            quiet,
+            verify,
+            vss: _vss,
             block_level,
         } => {
             use rayon::prelude::*;
-            use std::sync::atomic::{AtomicUsize, AtomicU64, Ordering};
             use std::sync::Mutex;
+            use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
             // ── Job load: override fields from a saved TOML job file ──
             // We shadow the mutable settings that can be overridden.
             // Immutable clap-bound fields (source, target) are NOT overridden from a job
             // because the user's positional args take precedence.
-            let mut _threads   = threads;
-            let mut _retries   = retries;
-            let mut _mirror    = mirror;
-            let mut _dry_run   = dry_run;
-            let mut _verify    = verify;
-            let mut _quiet     = quiet;
+            let mut _threads = threads;
+            let mut _retries = retries;
+            let mut _mirror = mirror;
+            let mut _dry_run = dry_run;
+            let mut _verify = verify;
+            let mut _quiet = quiet;
             let mut _ex_pats: Vec<String> = exclude_patterns.clone();
             let mut _ex_dirs: Vec<String> = exclude_dirs.clone();
 
             if let Some(job_path) = load_job {
                 match std::fs::read_to_string(job_path) {
-                    Ok(content) => {
-                        match content.parse::<toml::Table>() {
-                            Ok(table) => {
-                                let sync = table.get("sync").and_then(|v| v.as_table());
-                                if let Some(s) = sync {
-                                    if let Some(v) = s.get("threads").and_then(|v| v.as_integer()) {
-                                        _threads = v as usize;
-                                    }
-                                    if let Some(v) = s.get("retries").and_then(|v| v.as_integer()) {
-                                        _retries = v as u32;
-                                    }
-                                    if let Some(v) = s.get("mirror").and_then(|v| v.as_bool()) {
-                                        _mirror = v;
-                                    }
-                                    if let Some(v) = s.get("verify").and_then(|v| v.as_bool()) {
-                                        _verify = v;
-                                    }
-                                    if let Some(arr) = s.get("exclude_patterns").and_then(|v| v.as_array()) {
-                                        _ex_pats = arr.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect();
-                                    }
-                                    if let Some(arr) = s.get("exclude_dirs").and_then(|v| v.as_array()) {
-                                        _ex_dirs = arr.iter().filter_map(|v| v.as_str().map(str::to_owned)).collect();
-                                    }
+                    Ok(content) => match content.parse::<toml::Table>() {
+                        Ok(table) => {
+                            let sync = table.get("sync").and_then(|v| v.as_table());
+                            if let Some(s) = sync {
+                                if let Some(v) = s.get("threads").and_then(|v| v.as_integer()) {
+                                    _threads = v as usize;
                                 }
-                                eprintln!("Loaded job: {}", job_path.display());
+                                if let Some(v) = s.get("retries").and_then(|v| v.as_integer()) {
+                                    _retries = v as u32;
+                                }
+                                if let Some(v) = s.get("mirror").and_then(|v| v.as_bool()) {
+                                    _mirror = v;
+                                }
+                                if let Some(v) = s.get("verify").and_then(|v| v.as_bool()) {
+                                    _verify = v;
+                                }
+                                if let Some(arr) =
+                                    s.get("exclude_patterns").and_then(|v| v.as_array())
+                                {
+                                    _ex_pats = arr
+                                        .iter()
+                                        .filter_map(|v| v.as_str().map(str::to_owned))
+                                        .collect();
+                                }
+                                if let Some(arr) = s.get("exclude_dirs").and_then(|v| v.as_array())
+                                {
+                                    _ex_dirs = arr
+                                        .iter()
+                                        .filter_map(|v| v.as_str().map(str::to_owned))
+                                        .collect();
+                                }
                             }
-                            Err(e) => eprintln!("  WARN: could not parse job file {}: {}", job_path.display(), e),
+                            eprintln!("Loaded job: {}", job_path.display());
                         }
-                    }
-                    Err(e) => eprintln!("  WARN: could not read job file {}: {}", job_path.display(), e),
+                        Err(e) => eprintln!(
+                            "  WARN: could not parse job file {}: {}",
+                            job_path.display(),
+                            e
+                        ),
+                    },
+                    Err(e) => eprintln!(
+                        "  WARN: could not read job file {}: {}",
+                        job_path.display(),
+                        e
+                    ),
                 }
             }
 
             // Rebind to the (possibly overridden) values for the rest of the handler.
-            let threads   = _threads;
-            let retries   = _retries;
-            let mirror    = _mirror;
-            let dry_run   = _dry_run;
-            let verify    = _verify;
-            let quiet     = _quiet;
+            let threads = _threads;
+            let retries = _retries;
+            let mirror = _mirror;
+            let dry_run = _dry_run;
+            let verify = _verify;
+            let quiet = _quiet;
             let exclude_patterns = _ex_pats;
-            let exclude_dirs     = _ex_dirs;
+            let exclude_dirs = _ex_dirs;
             // Borrow slices the same way the rest of the code does.
             let exclude_patterns = &exclude_patterns;
-            let exclude_dirs     = &exclude_dirs;
+            let exclude_dirs = &exclude_dirs;
 
             // ── Job save: persist current resolved config to a TOML file ──
             if let Some(job_path) = save_job {
                 let mut ex_pats_toml = String::from("[");
                 for (i, p) in exclude_patterns.iter().enumerate() {
-                    if i > 0 { ex_pats_toml.push_str(", "); }
+                    if i > 0 {
+                        ex_pats_toml.push_str(", ");
+                    }
                     ex_pats_toml.push('"');
                     ex_pats_toml.push_str(p);
                     ex_pats_toml.push('"');
@@ -2350,7 +2704,9 @@ fn real_main() -> anyhow::Result<()> {
 
                 let mut ex_dirs_toml = String::from("[");
                 for (i, d) in exclude_dirs.iter().enumerate() {
-                    if i > 0 { ex_dirs_toml.push_str(", "); }
+                    if i > 0 {
+                        ex_dirs_toml.push_str(", ");
+                    }
                     ex_dirs_toml.push('"');
                     ex_dirs_toml.push_str(d);
                     ex_dirs_toml.push('"');
@@ -2364,7 +2720,11 @@ fn real_main() -> anyhow::Result<()> {
                 );
                 match std::fs::write(job_path, &job_content) {
                     Ok(_) => eprintln!("Saved job: {}", job_path.display()),
-                    Err(e) => eprintln!("  WARN: could not save job to {}: {}", job_path.display(), e),
+                    Err(e) => eprintln!(
+                        "  WARN: could not save job to {}: {}",
+                        job_path.display(),
+                        e
+                    ),
                 }
             }
 
@@ -2379,13 +2739,15 @@ fn real_main() -> anyhow::Result<()> {
                 }
                 let parts: Vec<&str> = window.splitn(2, '-').collect();
                 if parts.len() == 2 {
-                    if let (Some((sh, sm)), Some((eh, em))) = (parse_hhmm(parts[0]), parse_hhmm(parts[1])) {
+                    if let (Some((sh, sm)), Some((eh, em))) =
+                        (parse_hhmm(parts[0]), parse_hhmm(parts[1]))
+                    {
                         loop {
                             let now = chrono::Local::now();
                             use chrono::Timelike as _;
                             let cur_min = now.hour() * 60 + now.minute();
                             let start_min = sh * 60 + sm;
-                            let end_min   = eh * 60 + em;
+                            let end_min = eh * 60 + em;
 
                             let in_window = if start_min <= end_min {
                                 cur_min >= start_min && cur_min < end_min
@@ -2394,17 +2756,29 @@ fn real_main() -> anyhow::Result<()> {
                                 cur_min >= start_min || cur_min < end_min
                             };
 
-                            if in_window { break; }
+                            if in_window {
+                                break;
+                            }
 
-                            eprintln!("Outside run window (current: {:02}:{:02}, window: {}). Waiting...",
-                                now.hour(), now.minute(), window);
+                            eprintln!(
+                                "Outside run window (current: {:02}:{:02}, window: {}). Waiting...",
+                                now.hour(),
+                                now.minute(),
+                                window
+                            );
                             std::thread::sleep(std::time::Duration::from_secs(30));
                         }
                     } else {
-                        eprintln!("  WARN: could not parse --run-hours '{}' (expected HH:MM-HH:MM)", window);
+                        eprintln!(
+                            "  WARN: could not parse --run-hours '{}' (expected HH:MM-HH:MM)",
+                            window
+                        );
                     }
                 } else {
-                    eprintln!("  WARN: could not parse --run-hours '{}' (expected HH:MM-HH:MM)", window);
+                    eprintln!(
+                        "  WARN: could not parse --run-hours '{}' (expected HH:MM-HH:MM)",
+                        window
+                    );
                 }
             }
 
@@ -2412,14 +2786,14 @@ fn real_main() -> anyhow::Result<()> {
             // (source and dest are on the same fast link). --compress is only useful
             // for network transfers where bandwidth is the bottleneck.
             if compress {
-                eprintln!("  Note: --compress is for network transfers only; ignored for local copies");
+                eprintln!(
+                    "  Note: --compress is for network transfers only; ignored for local copies"
+                );
             }
 
             // Configure rayon thread pool for this sync operation
             // We build a local pool to avoid colliding with any global rayon usage elsewhere
-            let pool_result = rayon::ThreadPoolBuilder::new()
-                .num_threads(threads)
-                .build();
+            let pool_result = rayon::ThreadPoolBuilder::new().num_threads(threads).build();
             let thread_pool = match pool_result {
                 Ok(p) => p,
                 Err(e) => {
@@ -2457,7 +2831,9 @@ fn real_main() -> anyhow::Result<()> {
             // ── Glob-style pattern matcher ──
             // Supports: *.log  prefix*  *suffix  exact
             fn glob_match(pattern: &str, name: &str) -> bool {
-                if pattern == "*" { return true; }
+                if pattern == "*" {
+                    return true;
+                }
                 if let Some(suffix) = pattern.strip_prefix('*') {
                     // *.log — match any name ending with the suffix
                     return name.ends_with(suffix);
@@ -2472,9 +2848,9 @@ fn real_main() -> anyhow::Result<()> {
 
             // ── File info struct shared between scan and copy phases ──
             struct FileInfo {
-                rel:        std::path::PathBuf,
-                size:       u64,
-                mtime:      u64,
+                rel: std::path::PathBuf,
+                size: u64,
+                mtime: u64,
                 /// True when the source entry is a symlink (only populated with --symlinks or --follow-symlinks)
                 is_symlink: bool,
                 /// For symlinks: the link target path (when --symlinks preserve mode)
@@ -2487,16 +2863,16 @@ fn real_main() -> anyhow::Result<()> {
             // follow_symlinks:   resolve symlinks and emit as regular files
             #[allow(clippy::too_many_arguments)]
             fn walk_dir_parallel(
-                base:              &std::path::Path,
-                dir:               &std::path::Path,
-                exclude_patterns:  &[String],
-                exclude_dirs:      &[String],
-                age_cutoff:        Option<u64>,
-                min_size:          Option<u64>,
-                max_size:          Option<u64>,
+                base: &std::path::Path,
+                dir: &std::path::Path,
+                exclude_patterns: &[String],
+                exclude_dirs: &[String],
+                age_cutoff: Option<u64>,
+                min_size: Option<u64>,
+                max_size: Option<u64>,
                 symlinks_preserve: bool,
-                follow_symlinks:   bool,
-                out:               &Mutex<Vec<FileInfo>>,
+                follow_symlinks: bool,
+                out: &Mutex<Vec<FileInfo>>,
             ) {
                 use rayon::prelude::*;
 
@@ -2508,7 +2884,10 @@ fn real_main() -> anyhow::Result<()> {
                 top_entries.par_iter().for_each(|entry| {
                     let path = entry.path();
                     // Use symlink_metadata so we can detect symlinks ourselves
-                    let lmeta = match std::fs::symlink_metadata(&path) { Ok(m) => m, Err(_) => return };
+                    let lmeta = match std::fs::symlink_metadata(&path) {
+                        Ok(m) => m,
+                        Err(_) => return,
+                    };
 
                     if lmeta.is_symlink() {
                         if symlinks_preserve {
@@ -2516,26 +2895,58 @@ fn real_main() -> anyhow::Result<()> {
                             let rel = path.strip_prefix(base).unwrap_or(&path).to_path_buf();
                             let link_target = std::fs::read_link(&path).ok();
                             out.lock().unwrap().push(FileInfo {
-                                rel, size: 0, mtime: 0, is_symlink: true, link_target,
+                                rel,
+                                size: 0,
+                                mtime: 0,
+                                is_symlink: true,
+                                link_target,
                             });
                         } else if follow_symlinks {
                             // Resolve and treat as regular file
-                            let resolved = match std::fs::canonicalize(&path) { Ok(p) => p, Err(_) => return };
-                            let meta = match std::fs::metadata(&resolved) { Ok(m) => m, Err(_) => return };
+                            let resolved = match std::fs::canonicalize(&path) {
+                                Ok(p) => p,
+                                Err(_) => return,
+                            };
+                            let meta = match std::fs::metadata(&resolved) {
+                                Ok(m) => m,
+                                Err(_) => return,
+                            };
                             if meta.is_file() {
-                                let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                                if exclude_patterns.iter().any(|p| glob_match(p, file_name)) { return; }
+                                let file_name =
+                                    path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                                if exclude_patterns.iter().any(|p| glob_match(p, file_name)) {
+                                    return;
+                                }
                                 let size = meta.len();
-                                if let Some(mn) = min_size { if size < mn { return; } }
-                                if let Some(mx) = max_size { if size > mx { return; } }
-                                let mtime = meta.modified().ok()
+                                if let Some(mn) = min_size {
+                                    if size < mn {
+                                        return;
+                                    }
+                                }
+                                if let Some(mx) = max_size {
+                                    if size > mx {
+                                        return;
+                                    }
+                                }
+                                let mtime = meta
+                                    .modified()
+                                    .ok()
                                     .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                                    .map(|d| d.as_secs()).unwrap_or(0);
-                                if let Some(cutoff) = age_cutoff { if mtime < cutoff { return; } }
+                                    .map(|d| d.as_secs())
+                                    .unwrap_or(0);
+                                if let Some(cutoff) = age_cutoff {
+                                    if mtime < cutoff {
+                                        return;
+                                    }
+                                }
                                 // Use the original (symlink) path's rel so the copy lands at the right place
                                 let rel = path.strip_prefix(base).unwrap_or(&path).to_path_buf();
                                 out.lock().unwrap().push(FileInfo {
-                                    rel, size, mtime, is_symlink: false, link_target: None,
+                                    rel,
+                                    size,
+                                    mtime,
+                                    is_symlink: false,
+                                    link_target: None,
                                 });
                             }
                         }
@@ -2545,20 +2956,56 @@ fn real_main() -> anyhow::Result<()> {
 
                     if lmeta.is_dir() {
                         let dir_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                        if exclude_dirs.iter().any(|ex| ex == dir_name) { return; }
-                        walk_subtree(base, &path, exclude_patterns, exclude_dirs, age_cutoff, min_size, max_size, symlinks_preserve, follow_symlinks, out);
+                        if exclude_dirs.iter().any(|ex| ex == dir_name) {
+                            return;
+                        }
+                        walk_subtree(
+                            base,
+                            &path,
+                            exclude_patterns,
+                            exclude_dirs,
+                            age_cutoff,
+                            min_size,
+                            max_size,
+                            symlinks_preserve,
+                            follow_symlinks,
+                            out,
+                        );
                     } else if lmeta.is_file() {
                         let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                        if exclude_patterns.iter().any(|p| glob_match(p, file_name)) { return; }
+                        if exclude_patterns.iter().any(|p| glob_match(p, file_name)) {
+                            return;
+                        }
                         let size = lmeta.len();
-                        if let Some(mn) = min_size { if size < mn { return; } }
-                        if let Some(mx) = max_size { if size > mx { return; } }
-                        let mtime = lmeta.modified().ok()
+                        if let Some(mn) = min_size {
+                            if size < mn {
+                                return;
+                            }
+                        }
+                        if let Some(mx) = max_size {
+                            if size > mx {
+                                return;
+                            }
+                        }
+                        let mtime = lmeta
+                            .modified()
+                            .ok()
                             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                            .map(|d| d.as_secs()).unwrap_or(0);
-                        if let Some(cutoff) = age_cutoff { if mtime < cutoff { return; } }
+                            .map(|d| d.as_secs())
+                            .unwrap_or(0);
+                        if let Some(cutoff) = age_cutoff {
+                            if mtime < cutoff {
+                                return;
+                            }
+                        }
                         let rel = path.strip_prefix(base).unwrap_or(&path).to_path_buf();
-                        out.lock().unwrap().push(FileInfo { rel, size, mtime, is_symlink: false, link_target: None });
+                        out.lock().unwrap().push(FileInfo {
+                            rel,
+                            size,
+                            mtime,
+                            is_symlink: false,
+                            link_target: None,
+                        });
                     }
                 });
             }
@@ -2566,45 +3013,83 @@ fn real_main() -> anyhow::Result<()> {
             // Sequential recursive walker for sub-trees (called from within parallel top scan)
             #[allow(clippy::too_many_arguments)]
             fn walk_subtree(
-                base:              &std::path::Path,
-                dir:               &std::path::Path,
-                exclude_patterns:  &[String],
-                exclude_dirs:      &[String],
-                age_cutoff:        Option<u64>,
-                min_size:          Option<u64>,
-                max_size:          Option<u64>,
+                base: &std::path::Path,
+                dir: &std::path::Path,
+                exclude_patterns: &[String],
+                exclude_dirs: &[String],
+                age_cutoff: Option<u64>,
+                min_size: Option<u64>,
+                max_size: Option<u64>,
                 symlinks_preserve: bool,
-                follow_symlinks:   bool,
-                out:               &Mutex<Vec<FileInfo>>,
+                follow_symlinks: bool,
+                out: &Mutex<Vec<FileInfo>>,
             ) {
-                let entries = match std::fs::read_dir(dir) { Ok(e) => e, Err(_) => return };
+                let entries = match std::fs::read_dir(dir) {
+                    Ok(e) => e,
+                    Err(_) => return,
+                };
                 for entry in entries.filter_map(|e| e.ok()) {
                     let path = entry.path();
-                    let lmeta = match std::fs::symlink_metadata(&path) { Ok(m) => m, Err(_) => continue };
+                    let lmeta = match std::fs::symlink_metadata(&path) {
+                        Ok(m) => m,
+                        Err(_) => continue,
+                    };
 
                     if lmeta.is_symlink() {
                         if symlinks_preserve {
                             let rel = path.strip_prefix(base).unwrap_or(&path).to_path_buf();
                             let link_target = std::fs::read_link(&path).ok();
                             out.lock().unwrap().push(FileInfo {
-                                rel, size: 0, mtime: 0, is_symlink: true, link_target,
+                                rel,
+                                size: 0,
+                                mtime: 0,
+                                is_symlink: true,
+                                link_target,
                             });
                         } else if follow_symlinks {
-                            let resolved = match std::fs::canonicalize(&path) { Ok(p) => p, Err(_) => continue };
-                            let meta = match std::fs::metadata(&resolved) { Ok(m) => m, Err(_) => continue };
+                            let resolved = match std::fs::canonicalize(&path) {
+                                Ok(p) => p,
+                                Err(_) => continue,
+                            };
+                            let meta = match std::fs::metadata(&resolved) {
+                                Ok(m) => m,
+                                Err(_) => continue,
+                            };
                             if meta.is_file() {
-                                let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                                if exclude_patterns.iter().any(|p| glob_match(p, file_name)) { continue; }
+                                let file_name =
+                                    path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+                                if exclude_patterns.iter().any(|p| glob_match(p, file_name)) {
+                                    continue;
+                                }
                                 let size = meta.len();
-                                if let Some(mn) = min_size { if size < mn { continue; } }
-                                if let Some(mx) = max_size { if size > mx { continue; } }
-                                let mtime = meta.modified().ok()
+                                if let Some(mn) = min_size {
+                                    if size < mn {
+                                        continue;
+                                    }
+                                }
+                                if let Some(mx) = max_size {
+                                    if size > mx {
+                                        continue;
+                                    }
+                                }
+                                let mtime = meta
+                                    .modified()
+                                    .ok()
                                     .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                                    .map(|d| d.as_secs()).unwrap_or(0);
-                                if let Some(cutoff) = age_cutoff { if mtime < cutoff { continue; } }
+                                    .map(|d| d.as_secs())
+                                    .unwrap_or(0);
+                                if let Some(cutoff) = age_cutoff {
+                                    if mtime < cutoff {
+                                        continue;
+                                    }
+                                }
                                 let rel = path.strip_prefix(base).unwrap_or(&path).to_path_buf();
                                 out.lock().unwrap().push(FileInfo {
-                                    rel, size, mtime, is_symlink: false, link_target: None,
+                                    rel,
+                                    size,
+                                    mtime,
+                                    is_symlink: false,
+                                    link_target: None,
                                 });
                             }
                         }
@@ -2613,35 +3098,78 @@ fn real_main() -> anyhow::Result<()> {
 
                     if lmeta.is_dir() {
                         let dir_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                        if exclude_dirs.iter().any(|ex| ex == dir_name) { continue; }
-                        walk_subtree(base, &path, exclude_patterns, exclude_dirs, age_cutoff, min_size, max_size, symlinks_preserve, follow_symlinks, out);
+                        if exclude_dirs.iter().any(|ex| ex == dir_name) {
+                            continue;
+                        }
+                        walk_subtree(
+                            base,
+                            &path,
+                            exclude_patterns,
+                            exclude_dirs,
+                            age_cutoff,
+                            min_size,
+                            max_size,
+                            symlinks_preserve,
+                            follow_symlinks,
+                            out,
+                        );
                     } else if lmeta.is_file() {
                         let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                        if exclude_patterns.iter().any(|p| glob_match(p, file_name)) { continue; }
+                        if exclude_patterns.iter().any(|p| glob_match(p, file_name)) {
+                            continue;
+                        }
                         let size = lmeta.len();
-                        if let Some(mn) = min_size { if size < mn { continue; } }
-                        if let Some(mx) = max_size { if size > mx { continue; } }
-                        let mtime = lmeta.modified().ok()
+                        if let Some(mn) = min_size {
+                            if size < mn {
+                                continue;
+                            }
+                        }
+                        if let Some(mx) = max_size {
+                            if size > mx {
+                                continue;
+                            }
+                        }
+                        let mtime = lmeta
+                            .modified()
+                            .ok()
                             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                            .map(|d| d.as_secs()).unwrap_or(0);
-                        if let Some(cutoff) = age_cutoff { if mtime < cutoff { continue; } }
+                            .map(|d| d.as_secs())
+                            .unwrap_or(0);
+                        if let Some(cutoff) = age_cutoff {
+                            if mtime < cutoff {
+                                continue;
+                            }
+                        }
                         let rel = path.strip_prefix(base).unwrap_or(&path).to_path_buf();
-                        out.lock().unwrap().push(FileInfo { rel, size, mtime, is_symlink: false, link_target: None });
+                        out.lock().unwrap().push(FileInfo {
+                            rel,
+                            size,
+                            mtime,
+                            is_symlink: false,
+                            link_target: None,
+                        });
                     }
                 }
             }
 
             // ── Phase 1: Parallel directory scan ──
-            if !quiet { eprint!("[1/2] Scanning files (parallel)... "); }
+            if !quiet {
+                eprint!("[1/2] Scanning files (parallel)... ");
+            }
             let scan_start = std::time::Instant::now();
 
             let files_mutex: Mutex<Vec<FileInfo>> = Mutex::new(Vec::new());
             thread_pool.install(|| {
                 walk_dir_parallel(
-                    &src_path, &src_path,
-                    exclude_patterns, exclude_dirs,
-                    age_cutoff_secs, min_size, max_size,
-                    symlinks, follow_symlinks,
+                    &src_path,
+                    &src_path,
+                    exclude_patterns,
+                    exclude_dirs,
+                    age_cutoff_secs,
+                    min_size,
+                    max_size,
+                    symlinks,
+                    follow_symlinks,
                     &files_mutex,
                 );
             });
@@ -2651,13 +3179,19 @@ fn real_main() -> anyhow::Result<()> {
             let total_size: u64 = src_files.iter().map(|f| f.size).sum();
             if !quiet {
                 if show_bytes {
-                    eprintln!("{} files ({} bytes) in {:.1}s",
-                        total_files, total_size, scan_start.elapsed().as_secs_f64());
+                    eprintln!(
+                        "{} files ({} bytes) in {:.1}s",
+                        total_files,
+                        total_size,
+                        scan_start.elapsed().as_secs_f64()
+                    );
                 } else {
-                    eprintln!("{} files ({:.1} MB) in {:.1}s",
+                    eprintln!(
+                        "{} files ({:.1} MB) in {:.1}s",
                         total_files,
                         total_size as f64 / 1_048_576.0,
-                        scan_start.elapsed().as_secs_f64());
+                        scan_start.elapsed().as_secs_f64()
+                    );
                 }
             }
 
@@ -2676,26 +3210,37 @@ fn real_main() -> anyhow::Result<()> {
             }
 
             // ── Phase 2: Parallel delta copy ──
-            if !quiet { eprintln!("[2/2] Syncing ({threads} threads)..."); }
+            if !quiet {
+                eprintln!("[2/2] Syncing ({threads} threads)...");
+            }
 
             // ── Target cache: walk target once, cache mtime+size by relative path ──
             // Saves tens of thousands of stat() syscalls on SMB/NAS shares.
             fn cache_walk_target(
                 base: &std::path::Path,
-                dir:  &std::path::Path,
+                dir: &std::path::Path,
                 cache: &mut std::collections::HashMap<std::path::PathBuf, (u64, u64)>,
             ) {
-                let entries = match std::fs::read_dir(dir) { Ok(e) => e, Err(_) => return };
+                let entries = match std::fs::read_dir(dir) {
+                    Ok(e) => e,
+                    Err(_) => return,
+                };
                 for entry in entries.filter_map(|e| e.ok()) {
                     let path = entry.path();
-                    let meta = match entry.metadata() { Ok(m) => m, Err(_) => continue };
+                    let meta = match entry.metadata() {
+                        Ok(m) => m,
+                        Err(_) => continue,
+                    };
                     if meta.is_dir() {
                         cache_walk_target(base, &path, cache);
                     } else if meta.is_file() {
                         let rel = path.strip_prefix(base).unwrap_or(&path).to_path_buf();
-                        let mtime = meta.modified().ok()
+                        let mtime = meta
+                            .modified()
+                            .ok()
                             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                            .map(|d| d.as_secs()).unwrap_or(0);
+                            .map(|d| d.as_secs())
+                            .unwrap_or(0);
                         cache.insert(rel, (meta.len(), mtime));
                     }
                 }
@@ -2707,18 +3252,19 @@ fn real_main() -> anyhow::Result<()> {
             };
 
             let copy_start = std::time::Instant::now();
-            let at_copied  = AtomicUsize::new(0);
+            let at_copied = AtomicUsize::new(0);
             let at_skipped = AtomicUsize::new(0);
-            let at_bytes   = AtomicU64::new(0);
-            let at_errors  = AtomicUsize::new(0);
+            let at_bytes = AtomicU64::new(0);
+            let at_errors = AtomicUsize::new(0);
             let at_checked = AtomicUsize::new(0);
             // For --verify: track how many BLAKE3 mismatches were detected and retried
             let at_verify_retries = AtomicUsize::new(0);
             // Progress bar throttle: timestamp (nanos since epoch) of last update
-            let last_progress_ns  = std::sync::atomic::AtomicU64::new(0);
+            let last_progress_ns = std::sync::atomic::AtomicU64::new(0);
 
             // Collect log lines when --log is active (mutex-protected)
-            let log_lines: Option<Mutex<Vec<String>>> = log.as_ref().map(|_| Mutex::new(Vec::new()));
+            let log_lines: Option<Mutex<Vec<String>>> =
+                log.as_ref().map(|_| Mutex::new(Vec::new()));
 
             // Collect paths copied for ACL batch processing (Windows --copy-acls)
             #[cfg(windows)]
@@ -2924,16 +3470,21 @@ fn real_main() -> anyhow::Result<()> {
                 });
             });
 
-            let copied        = at_copied.load(Ordering::Relaxed);
-            let skipped       = at_skipped.load(Ordering::Relaxed);
-            let bytes_copied  = at_bytes.load(Ordering::Relaxed);
-            let errors        = at_errors.load(Ordering::Relaxed);
+            let copied = at_copied.load(Ordering::Relaxed);
+            let skipped = at_skipped.load(Ordering::Relaxed);
+            let bytes_copied = at_bytes.load(Ordering::Relaxed);
+            let errors = at_errors.load(Ordering::Relaxed);
             let verify_retries = at_verify_retries.load(Ordering::Relaxed);
-            let sync_secs     = copy_start.elapsed().as_secs_f64();
+            let sync_secs = copy_start.elapsed().as_secs_f64();
             let total_elapsed = start.elapsed().as_secs_f64();
-            let mb_copied     = bytes_copied as f64 / 1_048_576.0;
+            let mb_copied = bytes_copied as f64 / 1_048_576.0;
 
-            if !quiet { eprintln!("\r  [{}] 100% | DONE                                                      ", "█".repeat(30)); }
+            if !quiet {
+                eprintln!(
+                    "\r  [{}] 100% | DONE                                                      ",
+                    "█".repeat(30)
+                );
+            }
             eprintln!();
             if show_bytes {
                 eprintln!("  Files copied:  {} ({} bytes)", copied, bytes_copied);
@@ -2941,18 +3492,35 @@ fn real_main() -> anyhow::Result<()> {
                 eprintln!("  Files copied:  {} ({:.1} MB)", copied, mb_copied);
             }
             eprintln!("  Files skipped: {} (unchanged)", skipped);
-            if errors > 0 { eprintln!("  Errors:        {} (after {} retries each)", errors, retries); }
-            if verify && verify_retries > 0 {
-                eprintln!("  Verify retries: {} (BLAKE3 mismatch, re-copied)", verify_retries);
+            if errors > 0 {
+                eprintln!(
+                    "  Errors:        {} (after {} retries each)",
+                    errors, retries
+                );
             }
-            eprintln!("  Total time:    {:.1}s (scan {:.1}s + sync {:.1}s)",
-                total_elapsed, scan_start.elapsed().as_secs_f64(), sync_secs);
+            if verify && verify_retries > 0 {
+                eprintln!(
+                    "  Verify retries: {} (BLAKE3 mismatch, re-copied)",
+                    verify_retries
+                );
+            }
+            eprintln!(
+                "  Total time:    {:.1}s (scan {:.1}s + sync {:.1}s)",
+                total_elapsed,
+                scan_start.elapsed().as_secs_f64(),
+                sync_secs
+            );
             if sync_secs > 0.0 && copied > 0 {
-                eprintln!("  Speed:         {:.1} MB/s ({:.0} files/s)",
-                    mb_copied / sync_secs, copied as f64 / sync_secs);
+                eprintln!(
+                    "  Speed:         {:.1} MB/s ({:.0} files/s)",
+                    mb_copied / sync_secs,
+                    copied as f64 / sync_secs
+                );
             }
             eprintln!("  Threads:       {}", threads);
-            if dry_run { eprintln!("\n  (dry run -- no files were actually copied)"); }
+            if dry_run {
+                eprintln!("\n  (dry run -- no files were actually copied)");
+            }
 
             // ── Windows ACL copy via icacls ──
             #[cfg(windows)]
@@ -2985,7 +3553,11 @@ fn real_main() -> anyhow::Result<()> {
                                 .output()
                                 .map(|o| o.status.success())
                                 .unwrap_or(false);
-                            if restore_ok { acl_ok += 1; } else { acl_fail += 1; }
+                            if restore_ok {
+                                acl_ok += 1;
+                            } else {
+                                acl_fail += 1;
+                            }
                         } else {
                             acl_fail += 1;
                         }
@@ -2997,7 +3569,9 @@ fn real_main() -> anyhow::Result<()> {
 
             // ── Write log file ──
             if let Some(log_path) = log {
-                let lines = log_lines.map(|m| m.into_inner().unwrap()).unwrap_or_default();
+                let lines = log_lines
+                    .map(|m| m.into_inner().unwrap())
+                    .unwrap_or_default();
                 let size_str = if show_bytes {
                     format!("{} bytes", bytes_copied)
                 } else {
@@ -3005,11 +3579,24 @@ fn real_main() -> anyhow::Result<()> {
                 };
                 let mut content = format!(
                     "TallowTransfer delta-sync log\nSource: {}\nTarget: {}\nCopied: {} files ({})\nSkipped: {} (unchanged)\nErrors: {}\nTime: {:.1}s\n\nCopied files:\n",
-                    src_path.display(), dst_path.display(), copied, size_str, skipped, errors, total_elapsed
+                    src_path.display(),
+                    dst_path.display(),
+                    copied,
+                    size_str,
+                    skipped,
+                    errors,
+                    total_elapsed
                 );
-                for l in &lines { content.push_str(l); content.push('\n'); }
+                for l in &lines {
+                    content.push_str(l);
+                    content.push('\n');
+                }
                 if let Err(e) = std::fs::write(log_path, &content) {
-                    eprintln!("  WARN: could not write log to {}: {}", log_path.display(), e);
+                    eprintln!(
+                        "  WARN: could not write log to {}: {}",
+                        log_path.display(),
+                        e
+                    );
                 } else {
                     eprintln!("  Log written: {}", log_path.display());
                 }
@@ -3028,8 +3615,8 @@ fn real_main() -> anyhow::Result<()> {
 
                 fn walk_target_parallel(
                     base: &std::path::Path,
-                    dir:  &std::path::Path,
-                    out:  &Mutex<Vec<std::path::PathBuf>>,
+                    dir: &std::path::Path,
+                    out: &Mutex<Vec<std::path::PathBuf>>,
                 ) {
                     use rayon::prelude::*;
                     let top: Vec<std::fs::DirEntry> = match std::fs::read_dir(dir) {
@@ -3038,7 +3625,10 @@ fn real_main() -> anyhow::Result<()> {
                     };
                     top.par_iter().for_each(|entry| {
                         let path = entry.path();
-                        let meta = match std::fs::symlink_metadata(&path) { Ok(m) => m, Err(_) => return };
+                        let meta = match std::fs::symlink_metadata(&path) {
+                            Ok(m) => m,
+                            Err(_) => return,
+                        };
                         // Include symlinks in mirror scan so they can be deleted if orphaned
                         if meta.is_dir() && !meta.is_symlink() {
                             walk_target_subtree(base, &path, out);
@@ -3051,13 +3641,19 @@ fn real_main() -> anyhow::Result<()> {
 
                 fn walk_target_subtree(
                     base: &std::path::Path,
-                    dir:  &std::path::Path,
-                    out:  &Mutex<Vec<std::path::PathBuf>>,
+                    dir: &std::path::Path,
+                    out: &Mutex<Vec<std::path::PathBuf>>,
                 ) {
-                    let entries = match std::fs::read_dir(dir) { Ok(e) => e, Err(_) => return };
+                    let entries = match std::fs::read_dir(dir) {
+                        Ok(e) => e,
+                        Err(_) => return,
+                    };
                     for entry in entries.filter_map(|e| e.ok()) {
                         let path = entry.path();
-                        let meta = match std::fs::symlink_metadata(&path) { Ok(m) => m, Err(_) => continue };
+                        let meta = match std::fs::symlink_metadata(&path) {
+                            Ok(m) => m,
+                            Err(_) => continue,
+                        };
                         if meta.is_dir() && !meta.is_symlink() {
                             walk_target_subtree(base, &path, out);
                         } else if meta.is_file() || meta.is_symlink() {
@@ -3075,8 +3671,8 @@ fn real_main() -> anyhow::Result<()> {
                 let target_count = target_rels.len();
                 eprintln!("{target_count} files on target");
 
-                let at_deleted   = AtomicUsize::new(0);
-                let at_del_errs  = AtomicUsize::new(0);
+                let at_deleted = AtomicUsize::new(0);
+                let at_del_errs = AtomicUsize::new(0);
 
                 thread_pool.install(|| {
                     target_rels.par_iter().for_each(|rel| {
@@ -3086,21 +3682,28 @@ fn real_main() -> anyhow::Result<()> {
                                 at_deleted.fetch_add(1, Ordering::Relaxed);
                             } else {
                                 match std::fs::remove_file(&full) {
-                                    Ok(_) => { at_deleted.fetch_add(1, Ordering::Relaxed); }
-                                    Err(_) => { at_del_errs.fetch_add(1, Ordering::Relaxed); }
+                                    Ok(_) => {
+                                        at_deleted.fetch_add(1, Ordering::Relaxed);
+                                    }
+                                    Err(_) => {
+                                        at_del_errs.fetch_add(1, Ordering::Relaxed);
+                                    }
                                 }
                             }
                         }
                     });
                 });
 
-                let deleted   = at_deleted.load(Ordering::Relaxed);
+                let deleted = at_deleted.load(Ordering::Relaxed);
                 let del_errors = at_del_errs.load(Ordering::Relaxed);
 
                 // Clean empty directories on target (sequential — fast, structural cleanup)
                 if !dry_run && deleted > 0 {
                     fn remove_empty_dirs(dir: &std::path::Path) {
-                        let entries = match std::fs::read_dir(dir) { Ok(e) => e, Err(_) => return };
+                        let entries = match std::fs::read_dir(dir) {
+                            Ok(e) => e,
+                            Err(_) => return,
+                        };
                         for entry in entries.filter_map(|e| e.ok()) {
                             let path = entry.path();
                             if path.is_dir() {
@@ -3112,51 +3715,124 @@ fn real_main() -> anyhow::Result<()> {
                     remove_empty_dirs(&dst_path);
                 }
 
-                eprintln!("  Deleted: {} orphaned files{}", deleted,
-                    if del_errors > 0 { format!(" ({del_errors} errors)") } else { String::new() });
-                if dry_run && deleted > 0 { eprintln!("  (dry run -- no files were actually deleted)"); }
+                eprintln!(
+                    "  Deleted: {} orphaned files{}",
+                    deleted,
+                    if del_errors > 0 {
+                        format!(" ({del_errors} errors)")
+                    } else {
+                        String::new()
+                    }
+                );
+                if dry_run && deleted > 0 {
+                    eprintln!("  (dry run -- no files were actually deleted)");
+                }
             }
 
             return Ok(());
         }
-        Command::EncryptDir { ref input, ref output, ref password } => {
+        Command::EncryptDir {
+            ref input,
+            ref output,
+            ref password,
+        } => {
             use tallow::interp::Value;
-            let result = tallow::stdlib::transfer::dispatch("vault_encrypt_dir", vec![
-                Value::String(input.display().to_string()),
-                Value::String(output.display().to_string()),
-                Value::String(password.clone()),
-            ]);
+            let result = tallow::stdlib::transfer::dispatch(
+                "vault_encrypt_dir",
+                vec![
+                    Value::String(input.display().to_string()),
+                    Value::String(output.display().to_string()),
+                    Value::String(password.clone()),
+                ],
+            );
             match result {
                 Some(Ok(Value::Struct { fields, .. })) => {
-                    let files = fields.iter().find(|(k,_)| k == "files_encrypted").map(|(_,v)| v.as_string()).unwrap_or_default();
-                    let bytes = fields.iter().find(|(k,_)| k == "total_bytes").map(|(_,v)| v.as_string()).unwrap_or_default();
-                    let errs = fields.iter().find(|(k,_)| k == "errors").map(|(_,v)| v.as_string()).unwrap_or_else(|| "0".into());
-                    println!("encrypted {} files ({} bytes) -> {}", files, bytes, output.display());
-                    if errs != "0" { eprintln!("  warnings: {} errors", errs); }
+                    let files = fields
+                        .iter()
+                        .find(|(k, _)| k == "files_encrypted")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
+                    let bytes = fields
+                        .iter()
+                        .find(|(k, _)| k == "total_bytes")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
+                    let errs = fields
+                        .iter()
+                        .find(|(k, _)| k == "errors")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_else(|| "0".into());
+                    println!(
+                        "encrypted {} files ({} bytes) -> {}",
+                        files,
+                        bytes,
+                        output.display()
+                    );
+                    if errs != "0" {
+                        eprintln!("  warnings: {} errors", errs);
+                    }
                 }
-                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
-                None => { eprintln!("error: encrypt_dir dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
+                Some(Err(e)) => {
+                    eprintln!("error: {e}");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
+                None => {
+                    eprintln!("error: encrypt_dir dispatch failed");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
                 _ => {}
             }
             return Ok(());
         }
-        Command::DecryptDir { ref input, ref output, ref password } => {
+        Command::DecryptDir {
+            ref input,
+            ref output,
+            ref password,
+        } => {
             use tallow::interp::Value;
-            let result = tallow::stdlib::transfer::dispatch("vault_decrypt_dir", vec![
-                Value::String(input.display().to_string()),
-                Value::String(output.display().to_string()),
-                Value::String(password.clone()),
-            ]);
+            let result = tallow::stdlib::transfer::dispatch(
+                "vault_decrypt_dir",
+                vec![
+                    Value::String(input.display().to_string()),
+                    Value::String(output.display().to_string()),
+                    Value::String(password.clone()),
+                ],
+            );
             match result {
                 Some(Ok(Value::Struct { fields, .. })) => {
-                    let files = fields.iter().find(|(k,_)| k == "files_decrypted").map(|(_,v)| v.as_string()).unwrap_or_default();
-                    let bytes = fields.iter().find(|(k,_)| k == "total_bytes").map(|(_,v)| v.as_string()).unwrap_or_default();
-                    let errs = fields.iter().find(|(k,_)| k == "errors").map(|(_,v)| v.as_string()).unwrap_or_else(|| "0".into());
-                    println!("decrypted {} files ({} bytes) -> {}", files, bytes, output.display());
-                    if errs != "0" { eprintln!("  warnings: {} errors", errs); }
+                    let files = fields
+                        .iter()
+                        .find(|(k, _)| k == "files_decrypted")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
+                    let bytes = fields
+                        .iter()
+                        .find(|(k, _)| k == "total_bytes")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
+                    let errs = fields
+                        .iter()
+                        .find(|(k, _)| k == "errors")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_else(|| "0".into());
+                    println!(
+                        "decrypted {} files ({} bytes) -> {}",
+                        files,
+                        bytes,
+                        output.display()
+                    );
+                    if errs != "0" {
+                        eprintln!("  warnings: {} errors", errs);
+                    }
                 }
-                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
-                None => { eprintln!("error: decrypt_dir dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
+                Some(Err(e)) => {
+                    eprintln!("error: {e}");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
+                None => {
+                    eprintln!("error: decrypt_dir dispatch failed");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
                 _ => {}
             }
             return Ok(());
@@ -3172,11 +3848,32 @@ fn real_main() -> anyhow::Result<()> {
                     } else {
                         for peer in &peers {
                             if let Value::Struct { fields, .. } = peer {
-                                let ip = fields.iter().find(|(k,_)| k == "ip").map(|(_,v)| v.as_string()).unwrap_or_default();
-                                let host = fields.iter().find(|(k,_)| k == "hostname").map(|(_,v)| v.as_string()).unwrap_or_default();
-                                let port = fields.iter().find(|(k,_)| k == "port").map(|(_,v)| v.as_string()).unwrap_or_default();
-                                let is_self = fields.iter().find(|(k,_)| k == "self_node")
-                                    .and_then(|(_,v)| if let Value::Bool(b) = v { Some(*b) } else { None }).unwrap_or(false);
+                                let ip = fields
+                                    .iter()
+                                    .find(|(k, _)| k == "ip")
+                                    .map(|(_, v)| v.as_string())
+                                    .unwrap_or_default();
+                                let host = fields
+                                    .iter()
+                                    .find(|(k, _)| k == "hostname")
+                                    .map(|(_, v)| v.as_string())
+                                    .unwrap_or_default();
+                                let port = fields
+                                    .iter()
+                                    .find(|(k, _)| k == "port")
+                                    .map(|(_, v)| v.as_string())
+                                    .unwrap_or_default();
+                                let is_self = fields
+                                    .iter()
+                                    .find(|(k, _)| k == "self_node")
+                                    .and_then(|(_, v)| {
+                                        if let Value::Bool(b) = v {
+                                            Some(*b)
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                    .unwrap_or(false);
                                 let tag = if is_self { " (self)" } else { "" };
                                 println!("  {}:{} [{}]{}", ip, port, host, tag);
                             }
@@ -3184,15 +3881,31 @@ fn real_main() -> anyhow::Result<()> {
                     }
                     println!("\nfound {} peer(s)", peers.len());
                 }
-                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
-                _ => { println!("  no peers found"); }
+                Some(Err(e)) => {
+                    eprintln!("error: {e}");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
+                _ => {
+                    println!("  no peers found");
+                }
             }
             return Ok(());
         }
         // ── Phase 59/60: QUIC file transfer commands ──
-        Command::Send { ref files, ref text, stdin, ref to, ref relay, ref code, ref compress, ref bwlimit, ref proxy, ref signal } => {
-            use tallow::interp::Value;
+        Command::Send {
+            ref files,
+            ref text,
+            stdin,
+            ref to,
+            ref relay,
+            ref code,
+            ref compress,
+            ref bwlimit,
+            ref proxy,
+            ref signal,
+        } => {
             use indicatif::{ProgressBar, ProgressStyle};
+            use tallow::interp::Value;
 
             // Show proxy config if set
             if let Some(proxy_url) = proxy {
@@ -3208,16 +3921,20 @@ fn real_main() -> anyhow::Result<()> {
             if let Some(text_content) = text {
                 let code_phrase = code.clone().unwrap_or_else(|| {
                     match tallow::stdlib::transfer_net::dispatch("generate_code", vec![]) {
-                        Some(Ok(Value::Struct { fields, .. })) =>
-                            fields.iter().find(|(k,_)| k == "code").map(|(_,v)| v.to_string()).unwrap_or_default(),
+                        Some(Ok(Value::Struct { fields, .. })) => fields
+                            .iter()
+                            .find(|(k, _)| k == "code")
+                            .map(|(_, v)| v.to_string())
+                            .unwrap_or_default(),
                         _ => "000-error-error-error".to_string(),
                     }
                 });
 
                 // Show QR-style display
-                if let Some(Ok(Value::String(qr))) = tallow::stdlib::transfer_net::dispatch("generate_qr", vec![
-                    Value::String(code_phrase.clone()),
-                ]) {
+                if let Some(Ok(Value::String(qr))) = tallow::stdlib::transfer_net::dispatch(
+                    "generate_qr",
+                    vec![Value::String(code_phrase.clone())],
+                ) {
                     println!("{}", qr);
                 }
 
@@ -3228,19 +3945,32 @@ fn real_main() -> anyhow::Result<()> {
                 println!();
 
                 let dest = to.as_deref().unwrap_or("127.0.0.1:6881");
-                let result = tallow::stdlib::transfer_net::dispatch("quic_send_bytes", vec![
-                    Value::String(text_content.clone()),
-                    Value::String(dest.to_string()),
-                ]);
+                let result = tallow::stdlib::transfer_net::dispatch(
+                    "quic_send_bytes",
+                    vec![
+                        Value::String(text_content.clone()),
+                        Value::String(dest.to_string()),
+                    ],
+                );
                 match result {
                     Some(Ok(Value::Struct { fields, .. })) => {
-                        let hash = fields.iter().find(|(k,_)| k == "hash").map(|(_,v)| v.as_string()).unwrap_or_default();
+                        let hash = fields
+                            .iter()
+                            .find(|(k, _)| k == "hash")
+                            .map(|(_, v)| v.as_string())
+                            .unwrap_or_default();
                         println!("  text sent ({} bytes)", text_content.len());
                         println!("  BLAKE3: {}", hash);
                         println!("  protocol: QUIC (TLS 1.3)");
                     }
-                    Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
-                    _ => { eprintln!("error: text send dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
+                    Some(Err(e)) => {
+                        eprintln!("error: {e}");
+                        std::process::exit(exit_codes::IO_ERROR);
+                    }
+                    _ => {
+                        eprintln!("error: text send dispatch failed");
+                        std::process::exit(exit_codes::IO_ERROR);
+                    }
                 }
                 return Ok(());
             }
@@ -3249,13 +3979,17 @@ fn real_main() -> anyhow::Result<()> {
             if stdin {
                 use std::io::Read;
                 let mut buffer = Vec::new();
-                std::io::stdin().read_to_end(&mut buffer)
+                std::io::stdin()
+                    .read_to_end(&mut buffer)
                     .map_err(|e| anyhow::anyhow!("failed to read stdin: {}", e))?;
 
                 let code_phrase = code.clone().unwrap_or_else(|| {
                     match tallow::stdlib::transfer_net::dispatch("generate_code", vec![]) {
-                        Some(Ok(Value::Struct { fields, .. })) =>
-                            fields.iter().find(|(k,_)| k == "code").map(|(_,v)| v.to_string()).unwrap_or_default(),
+                        Some(Ok(Value::Struct { fields, .. })) => fields
+                            .iter()
+                            .find(|(k, _)| k == "code")
+                            .map(|(_, v)| v.to_string())
+                            .unwrap_or_default(),
                         _ => "000-error-error-error".to_string(),
                     }
                 });
@@ -3265,18 +3999,28 @@ fn real_main() -> anyhow::Result<()> {
 
                 let dest = to.as_deref().unwrap_or("127.0.0.1:6881");
                 let text_data = String::from_utf8_lossy(&buffer).to_string();
-                let result = tallow::stdlib::transfer_net::dispatch("quic_send_bytes", vec![
-                    Value::String(text_data),
-                    Value::String(dest.to_string()),
-                ]);
+                let result = tallow::stdlib::transfer_net::dispatch(
+                    "quic_send_bytes",
+                    vec![Value::String(text_data), Value::String(dest.to_string())],
+                );
                 match result {
                     Some(Ok(Value::Struct { fields, .. })) => {
-                        let hash = fields.iter().find(|(k,_)| k == "hash").map(|(_,v)| v.as_string()).unwrap_or_default();
+                        let hash = fields
+                            .iter()
+                            .find(|(k, _)| k == "hash")
+                            .map(|(_, v)| v.as_string())
+                            .unwrap_or_default();
                         println!("  stdin sent ({} bytes)", buffer.len());
                         println!("  BLAKE3: {}", hash);
                     }
-                    Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
-                    _ => { eprintln!("error: stdin send failed"); std::process::exit(exit_codes::IO_ERROR); }
+                    Some(Err(e)) => {
+                        eprintln!("error: {e}");
+                        std::process::exit(exit_codes::IO_ERROR);
+                    }
+                    _ => {
+                        eprintln!("error: stdin send failed");
+                        std::process::exit(exit_codes::IO_ERROR);
+                    }
                 }
                 return Ok(());
             }
@@ -3298,90 +4042,174 @@ fn real_main() -> anyhow::Result<()> {
                 if files.len() == 1 && file.is_dir() {
                     // Single directory -- use quic_send_dir_structured (TWD format, preserves full tree)
                     let dest = to.as_deref().unwrap_or("127.0.0.1:6881");
-                    println!("Sending directory {} -> {} via QUIC (TWD)...", file.display(), dest);
-                    let result = tallow::stdlib::transfer_net::dispatch("quic_send_dir_structured", vec![
-                        Value::String(file.display().to_string()),
-                        Value::String(dest.to_string()),
-                        Value::Bool(should_compress),
-                    ]);
+                    println!(
+                        "Sending directory {} -> {} via QUIC (TWD)...",
+                        file.display(),
+                        dest
+                    );
+                    let result = tallow::stdlib::transfer_net::dispatch(
+                        "quic_send_dir_structured",
+                        vec![
+                            Value::String(file.display().to_string()),
+                            Value::String(dest.to_string()),
+                            Value::Bool(should_compress),
+                        ],
+                    );
                     match result {
                         Some(Ok(Value::Struct { fields, .. })) => {
-                            let fcount = fields.iter().find(|(k,_)| k == "files_count").map(|(_,v)| v.as_string()).unwrap_or_default();
-                            let dcount = fields.iter().find(|(k,_)| k == "dirs_count").map(|(_,v)| v.as_string()).unwrap_or_default();
-                            let comp = fields.iter().find(|(k,_)| k == "compressed_size").map(|(_,v)| v.as_string()).unwrap_or_default();
-                            let uncomp = fields.iter().find(|(k,_)| k == "uncompressed_size").map(|(_,v)| v.as_string()).unwrap_or_default();
-                            let hash = fields.iter().find(|(k,_)| k == "hash").map(|(_,v)| v.as_string()).unwrap_or_default();
-                            println!("  {} files, {} directories archived (TWD format)", fcount, dcount);
-                            println!("  uncompressed: {} bytes, compressed: {} bytes", uncomp, comp);
+                            let fcount = fields
+                                .iter()
+                                .find(|(k, _)| k == "files_count")
+                                .map(|(_, v)| v.as_string())
+                                .unwrap_or_default();
+                            let dcount = fields
+                                .iter()
+                                .find(|(k, _)| k == "dirs_count")
+                                .map(|(_, v)| v.as_string())
+                                .unwrap_or_default();
+                            let comp = fields
+                                .iter()
+                                .find(|(k, _)| k == "compressed_size")
+                                .map(|(_, v)| v.as_string())
+                                .unwrap_or_default();
+                            let uncomp = fields
+                                .iter()
+                                .find(|(k, _)| k == "uncompressed_size")
+                                .map(|(_, v)| v.as_string())
+                                .unwrap_or_default();
+                            let hash = fields
+                                .iter()
+                                .find(|(k, _)| k == "hash")
+                                .map(|(_, v)| v.as_string())
+                                .unwrap_or_default();
+                            println!(
+                                "  {} files, {} directories archived (TWD format)",
+                                fcount, dcount
+                            );
+                            println!(
+                                "  uncompressed: {} bytes, compressed: {} bytes",
+                                uncomp, comp
+                            );
                             println!("  BLAKE3: {}", hash);
                             println!("  structure: preserved");
                             println!("  protocol: QUIC (TLS 1.3)");
                         }
-                        Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
-                        _ => { eprintln!("error: send_dir dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
+                        Some(Err(e)) => {
+                            eprintln!("error: {e}");
+                            std::process::exit(exit_codes::IO_ERROR);
+                        }
+                        _ => {
+                            eprintln!("error: send_dir dispatch failed");
+                            std::process::exit(exit_codes::IO_ERROR);
+                        }
                     }
                 } else {
                     // Multiple files -- use quic_send_multi
                     let dest = to.as_deref().unwrap_or("127.0.0.1:6881");
-                    let file_strs: Vec<Value> = files.iter().map(|f| Value::String(f.display().to_string())).collect();
+                    let file_strs: Vec<Value> = files
+                        .iter()
+                        .map(|f| Value::String(f.display().to_string()))
+                        .collect();
                     println!("Sending {} files -> {} via QUIC...", files.len(), dest);
-                    let result = tallow::stdlib::transfer_net::dispatch("quic_send_multi", vec![
-                        Value::Array(file_strs),
-                        Value::String(dest.to_string()),
-                    ]);
+                    let result = tallow::stdlib::transfer_net::dispatch(
+                        "quic_send_multi",
+                        vec![Value::Array(file_strs), Value::String(dest.to_string())],
+                    );
                     match result {
                         Some(Ok(Value::Struct { fields, .. })) => {
-                            let count = fields.iter().find(|(k,_)| k == "files_count").map(|(_,v)| v.as_string()).unwrap_or_default();
-                            let total = fields.iter().find(|(k,_)| k == "total_size").map(|(_,v)| v.as_string()).unwrap_or_default();
+                            let count = fields
+                                .iter()
+                                .find(|(k, _)| k == "files_count")
+                                .map(|(_, v)| v.as_string())
+                                .unwrap_or_default();
+                            let total = fields
+                                .iter()
+                                .find(|(k, _)| k == "total_size")
+                                .map(|(_, v)| v.as_string())
+                                .unwrap_or_default();
                             println!("  {} files prepared ({} bytes total)", count, total);
                             println!("  protocol: QUIC (TLS 1.3)");
                         }
-                        Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
-                        _ => { eprintln!("error: send_multi dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
+                        Some(Err(e)) => {
+                            eprintln!("error: {e}");
+                            std::process::exit(exit_codes::IO_ERROR);
+                        }
+                        _ => {
+                            eprintln!("error: send_multi dispatch failed");
+                            std::process::exit(exit_codes::IO_ERROR);
+                        }
                     }
                 }
                 return Ok(());
             }
 
-            let metadata = std::fs::metadata(file).map_err(|e| anyhow::anyhow!("cannot stat '{}': {}", file.display(), e))?;
+            let metadata = std::fs::metadata(file)
+                .map_err(|e| anyhow::anyhow!("cannot stat '{}': {}", file.display(), e))?;
             let size = metadata.len();
-            let filename = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let filename = file
+                .file_name()
+                .map(|n| n.to_string_lossy().to_string())
+                .unwrap_or_default();
 
             // Mode 1: Relay mode (--relay)
             if let Some(relay_addr) = relay {
                 let code_phrase = code.clone().unwrap_or_else(|| {
                     match tallow::stdlib::transfer_net::dispatch("generate_code", vec![]) {
-                        Some(Ok(Value::Struct { fields, .. })) =>
-                            fields.iter().find(|(k,_)| k == "code").map(|(_,v)| v.as_string()).unwrap_or_default(),
+                        Some(Ok(Value::Struct { fields, .. })) => fields
+                            .iter()
+                            .find(|(k, _)| k == "code")
+                            .map(|(_, v)| v.as_string())
+                            .unwrap_or_default(),
                         _ => "000-error-error-error".to_string(),
                     }
                 });
-                println!("Sending {} ({} bytes) via relay {}", filename, size, relay_addr);
+                println!(
+                    "Sending {} ({} bytes) via relay {}",
+                    filename, size, relay_addr
+                );
                 println!("Code phrase: {}", code_phrase);
                 println!("On the other computer, run:");
-                println!("  tallow receive --code {} --relay {}", code_phrase, relay_addr);
+                println!(
+                    "  tallow receive --code {} --relay {}",
+                    code_phrase, relay_addr
+                );
 
                 let pb = ProgressBar::new(size);
                 pb.set_style(ProgressStyle::with_template(
                     "{spinner:.green} [{elapsed_precise}] [{wide_bar:.cyan/blue}] {bytes}/{total_bytes} ({bytes_per_sec}, {eta})"
                 ).unwrap().progress_chars("#>-"));
 
-                let result = tallow::stdlib::transfer_net::dispatch("relay_send", vec![
-                    Value::String(file.display().to_string()),
-                    Value::String(relay_addr.clone()),
-                    Value::String(code_phrase.clone()),
-                ]);
+                let result = tallow::stdlib::transfer_net::dispatch(
+                    "relay_send",
+                    vec![
+                        Value::String(file.display().to_string()),
+                        Value::String(relay_addr.clone()),
+                        Value::String(code_phrase.clone()),
+                    ],
+                );
 
                 match result {
                     Some(Ok(Value::Struct { fields, .. })) => {
                         pb.set_position(size);
                         pb.finish_with_message("sent!");
-                        let hash = fields.iter().find(|(k,_)| k == "hash").map(|(_,v)| v.as_string()).unwrap_or_default();
+                        let hash = fields
+                            .iter()
+                            .find(|(k, _)| k == "hash")
+                            .map(|(_, v)| v.as_string())
+                            .unwrap_or_default();
                         println!("  BLAKE3: {}", hash);
                         println!("  protocol: TCP relay");
                     }
-                    Some(Err(e)) => { pb.finish_with_message("failed"); eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
-                    _ => { pb.finish_with_message("failed"); eprintln!("error: relay send dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
+                    Some(Err(e)) => {
+                        pb.finish_with_message("failed");
+                        eprintln!("error: {e}");
+                        std::process::exit(exit_codes::IO_ERROR);
+                    }
+                    _ => {
+                        pb.finish_with_message("failed");
+                        eprintln!("error: relay send dispatch failed");
+                        std::process::exit(exit_codes::IO_ERROR);
+                    }
                 }
                 return Ok(());
             }
@@ -3390,26 +4218,33 @@ fn real_main() -> anyhow::Result<()> {
             if to.is_none() {
                 let code_phrase = code.clone().unwrap_or_else(|| {
                     match tallow::stdlib::transfer_net::dispatch("generate_code", vec![]) {
-                        Some(Ok(Value::Struct { fields, .. })) =>
-                            fields.iter().find(|(k,_)| k == "code").map(|(_,v)| v.as_string()).unwrap_or_default(),
+                        Some(Ok(Value::Struct { fields, .. })) => fields
+                            .iter()
+                            .find(|(k, _)| k == "code")
+                            .map(|(_, v)| v.as_string())
+                            .unwrap_or_default(),
                         _ => "000-error-error-error".to_string(),
                     }
                 });
                 // Derive port from code phrase
-                let port_result = tallow::stdlib::transfer_net::dispatch("code_to_port", vec![
-                    Value::String(code_phrase.clone()),
-                ]);
+                let port_result = tallow::stdlib::transfer_net::dispatch(
+                    "code_to_port",
+                    vec![Value::String(code_phrase.clone())],
+                );
                 let port: u16 = match port_result {
-                    Some(Ok(Value::Struct { fields, .. })) =>
-                        fields.iter().find(|(k,_)| k == "port")
-                            .and_then(|(_,v)| v.as_string().parse::<u16>().ok()).unwrap_or(6881),
+                    Some(Ok(Value::Struct { fields, .. })) => fields
+                        .iter()
+                        .find(|(k, _)| k == "port")
+                        .and_then(|(_, v)| v.as_string().parse::<u16>().ok())
+                        .unwrap_or(6881),
                     _ => 6881,
                 };
 
                 // Show QR-style display
-                if let Some(Ok(Value::String(qr))) = tallow::stdlib::transfer_net::dispatch("generate_qr", vec![
-                    Value::String(code_phrase.clone()),
-                ]) {
+                if let Some(Ok(Value::String(qr))) = tallow::stdlib::transfer_net::dispatch(
+                    "generate_qr",
+                    vec![Value::String(code_phrase.clone())],
+                ) {
                     println!("{}", qr);
                 }
 
@@ -3431,13 +4266,16 @@ fn real_main() -> anyhow::Result<()> {
                         Ok(mut sig_stream) => {
                             let msg = format!("REGISTER {} {}\n", code_phrase, port);
                             let _ = sig_stream.write_all(msg.as_bytes());
-                            let mut sig_reader = std::io::BufReader::new(sig_stream.try_clone().unwrap());
+                            let mut sig_reader =
+                                std::io::BufReader::new(sig_stream.try_clone().unwrap());
                             let mut sig_resp = String::new();
                             let _ = sig_reader.read_line(&mut sig_resp);
                             eprintln!("Signal: {}", sig_resp.trim());
                             // Wait for PEER message — signal server notifies us when receiver connects
                             sig_resp.clear();
-                            sig_stream.set_read_timeout(Some(std::time::Duration::from_secs(300))).ok();
+                            sig_stream
+                                .set_read_timeout(Some(std::time::Duration::from_secs(300)))
+                                .ok();
                             let _ = sig_reader.read_line(&mut sig_resp);
                             if sig_resp.starts_with("PEER ") {
                                 let receiver_ip = sig_resp.trim_start_matches("PEER ").trim();
@@ -3460,63 +4298,120 @@ fn real_main() -> anyhow::Result<()> {
                     "{spinner:.green} [{elapsed_precise}] [{wide_bar:.cyan/blue}] {bytes}/{total_bytes} ({bytes_per_sec}, {eta})"
                 ).unwrap().progress_chars("#>-"));
 
-                let result = tallow::stdlib::transfer_net::dispatch("quic_send_file", vec![
-                    Value::String(file.display().to_string()),
-                    Value::String(format!("127.0.0.1:{}", port)),
-                ]);
+                let result = tallow::stdlib::transfer_net::dispatch(
+                    "quic_send_file",
+                    vec![
+                        Value::String(file.display().to_string()),
+                        Value::String(format!("127.0.0.1:{}", port)),
+                    ],
+                );
 
                 match result {
                     Some(Ok(Value::Struct { fields, .. })) => {
                         pb.set_position(size);
                         pb.finish_with_message("sent!");
-                        let hash = fields.iter().find(|(k,_)| k == "hash").map(|(_,v)| v.as_string()).unwrap_or_default();
-                        let rtt = fields.iter().find(|(k,_)| k == "rtt_ms").map(|(_,v)| v.as_string()).unwrap_or_default();
+                        let hash = fields
+                            .iter()
+                            .find(|(k, _)| k == "hash")
+                            .map(|(_, v)| v.as_string())
+                            .unwrap_or_default();
+                        let rtt = fields
+                            .iter()
+                            .find(|(k, _)| k == "rtt_ms")
+                            .map(|(_, v)| v.as_string())
+                            .unwrap_or_default();
                         println!("  BLAKE3: {}", hash);
                         println!("  RTT: {}ms", rtt);
                         println!("  protocol: QUIC (TLS 1.3)");
                     }
-                    Some(Err(e)) => { pb.finish_with_message("failed"); eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
-                    _ => { pb.finish_with_message("failed"); eprintln!("error: send dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
+                    Some(Err(e)) => {
+                        pb.finish_with_message("failed");
+                        eprintln!("error: {e}");
+                        std::process::exit(exit_codes::IO_ERROR);
+                    }
+                    _ => {
+                        pb.finish_with_message("failed");
+                        eprintln!("error: send dispatch failed");
+                        std::process::exit(exit_codes::IO_ERROR);
+                    }
                 }
                 return Ok(());
             }
 
             // Mode 3: Direct QUIC send (--to ip:port)
             let dest = to.as_ref().unwrap();
-            println!("Sending {} ({} bytes) -> {} via QUIC...", filename, size, dest);
+            println!(
+                "Sending {} ({} bytes) -> {} via QUIC...",
+                filename, size, dest
+            );
 
             let pb = ProgressBar::new(size);
             pb.set_style(ProgressStyle::with_template(
                 "{spinner:.green} [{elapsed_precise}] [{wide_bar:.cyan/blue}] {bytes}/{total_bytes} ({bytes_per_sec}, {eta})"
             ).unwrap().progress_chars("#>-"));
 
-            let result = tallow::stdlib::transfer_net::dispatch("quic_send_file", vec![
-                Value::String(file.display().to_string()),
-                Value::String(dest.clone()),
-            ]);
+            let result = tallow::stdlib::transfer_net::dispatch(
+                "quic_send_file",
+                vec![
+                    Value::String(file.display().to_string()),
+                    Value::String(dest.clone()),
+                ],
+            );
             match result {
                 Some(Ok(Value::Struct { fields, .. })) => {
                     pb.set_position(size);
                     pb.finish_with_message("sent!");
-                    let hash = fields.iter().find(|(k,_)| k == "hash").map(|(_,v)| v.as_string()).unwrap_or_default();
-                    let rtt = fields.iter().find(|(k,_)| k == "rtt_ms").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let hash = fields
+                        .iter()
+                        .find(|(k, _)| k == "hash")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
+                    let rtt = fields
+                        .iter()
+                        .find(|(k, _)| k == "rtt_ms")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
                     println!("  BLAKE3: {}", hash);
                     println!("  RTT: {}ms", rtt);
                     println!("  protocol: QUIC (TLS 1.3)");
                 }
-                Some(Err(e)) => { pb.finish_with_message("failed"); eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
-                None => { pb.finish_with_message("failed"); eprintln!("error: send dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
+                Some(Err(e)) => {
+                    pb.finish_with_message("failed");
+                    eprintln!("error: {e}");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
+                None => {
+                    pb.finish_with_message("failed");
+                    eprintln!("error: send dispatch failed");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
                 _ => {}
             }
             return Ok(());
         }
-        Command::Receive { ref code_positional, ref listen, ref output, timeout, ref code, ref relay, stdout, overwrite, yes, ref proxy, ref signal } => {
-            use tallow::interp::Value;
+        Command::Receive {
+            ref code_positional,
+            ref listen,
+            ref output,
+            timeout,
+            ref code,
+            ref relay,
+            stdout,
+            overwrite,
+            yes,
+            ref proxy,
+            ref signal,
+        } => {
             use indicatif::{ProgressBar, ProgressStyle};
+            use tallow::interp::Value;
 
             // Resolve code: --code flag takes priority, then positional arg
             let effective_code: Option<String> = code.clone().or_else(|| {
-                if !code_positional.is_empty() { Some(code_positional.clone()) } else { None }
+                if !code_positional.is_empty() {
+                    Some(code_positional.clone())
+                } else {
+                    None
+                }
             });
 
             // Show proxy config if set
@@ -3533,34 +4428,71 @@ fn real_main() -> anyhow::Result<()> {
 
             // Mode 1: Relay mode (--code + --relay)
             if let (Some(code_phrase), Some(relay_addr)) = (&effective_code, relay) {
-                println!("Receiving via relay {} with code: {}", relay_addr, code_phrase);
+                println!(
+                    "Receiving via relay {} with code: {}",
+                    relay_addr, code_phrase
+                );
                 println!("  output: {}", output.display());
 
                 let pb = ProgressBar::new_spinner();
-                pb.set_style(ProgressStyle::with_template(
-                    "{spinner:.green} [{elapsed_precise}] Waiting for sender..."
-                ).unwrap());
+                pb.set_style(
+                    ProgressStyle::with_template(
+                        "{spinner:.green} [{elapsed_precise}] Waiting for sender...",
+                    )
+                    .unwrap(),
+                );
                 pb.enable_steady_tick(std::time::Duration::from_millis(100));
 
-                let result = tallow::stdlib::transfer_net::dispatch("relay_receive", vec![
-                    Value::String(code_phrase.clone()),
-                    Value::String(output.display().to_string()),
-                    Value::String(relay_addr.clone()),
-                ]);
+                let result = tallow::stdlib::transfer_net::dispatch(
+                    "relay_receive",
+                    vec![
+                        Value::String(code_phrase.clone()),
+                        Value::String(output.display().to_string()),
+                        Value::String(relay_addr.clone()),
+                    ],
+                );
 
                 match result {
                     Some(Ok(Value::Struct { fields, .. })) => {
                         pb.finish_with_message("received!");
-                        let filename = fields.iter().find(|(k,_)| k == "filename").map(|(_,v)| v.as_string()).unwrap_or_default();
-                        let size = fields.iter().find(|(k,_)| k == "size").map(|(_,v)| v.as_string()).unwrap_or_default();
-                        let verified = fields.iter().find(|(k,_)| k == "verified")
-                            .and_then(|(_,v)| if let Value::Bool(b) = v { Some(*b) } else { None }).unwrap_or(false);
+                        let filename = fields
+                            .iter()
+                            .find(|(k, _)| k == "filename")
+                            .map(|(_, v)| v.as_string())
+                            .unwrap_or_default();
+                        let size = fields
+                            .iter()
+                            .find(|(k, _)| k == "size")
+                            .map(|(_, v)| v.as_string())
+                            .unwrap_or_default();
+                        let verified = fields
+                            .iter()
+                            .find(|(k, _)| k == "verified")
+                            .and_then(|(_, v)| {
+                                if let Value::Bool(b) = v {
+                                    Some(*b)
+                                } else {
+                                    None
+                                }
+                            })
+                            .unwrap_or(false);
                         println!("  received: {} ({} bytes)", filename, size);
-                        println!("  BLAKE3 verified: {}", if verified { "PASS" } else { "FAIL" });
+                        println!(
+                            "  BLAKE3 verified: {}",
+                            if verified { "PASS" } else { "FAIL" }
+                        );
                         println!("  protocol: TCP relay");
                     }
-                    Some(Err(e)) => { pb.finish_with_message("failed"); eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
-                    _ => { pb.finish_with_message("failed"); eprintln!("error: relay receive dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
+                    Some(Err(e)) => {
+                        pb.finish_with_message("failed");
+                        eprintln!("error: {e}");
+                        std::process::exit(exit_codes::IO_ERROR);
+                    }
+                    _ => {
+                        pb.finish_with_message("failed");
+                        eprintln!("error: relay receive dispatch failed");
+                        std::process::exit(exit_codes::IO_ERROR);
+                    }
                 }
                 return Ok(());
             }
@@ -3568,7 +4500,10 @@ fn real_main() -> anyhow::Result<()> {
             // Mode 2a: Signal + code phrase mode -- look up sender address via signal server
             if let (Some(code_phrase), Some(sig_addr)) = (&effective_code, signal) {
                 use std::io::{BufRead, Write};
-                eprintln!("Looking up '{}' on signal server: {}", code_phrase, sig_addr);
+                eprintln!(
+                    "Looking up '{}' on signal server: {}",
+                    code_phrase, sig_addr
+                );
                 match std::net::TcpStream::connect(sig_addr.as_str()) {
                     Ok(mut sig_stream) => {
                         let msg = format!("LOOKUP {}\n", code_phrase);
@@ -3577,33 +4512,68 @@ fn real_main() -> anyhow::Result<()> {
                         let mut sig_resp = String::new();
                         let _ = sig_reader.read_line(&mut sig_resp);
                         if sig_resp.starts_with("PEER ") {
-                            let sender_addr = sig_resp.trim_start_matches("PEER ").trim().to_string();
+                            let sender_addr =
+                                sig_resp.trim_start_matches("PEER ").trim().to_string();
                             eprintln!("Sender found at: {}", sender_addr);
                             println!("Receiving from {} via QUIC...", sender_addr);
                             println!("  output: {}", output.display());
                             let pb = ProgressBar::new_spinner();
-                            pb.set_style(ProgressStyle::with_template(
-                                "{spinner:.green} [{elapsed_precise}] Receiving..."
-                            ).unwrap());
+                            pb.set_style(
+                                ProgressStyle::with_template(
+                                    "{spinner:.green} [{elapsed_precise}] Receiving...",
+                                )
+                                .unwrap(),
+                            );
                             pb.enable_steady_tick(std::time::Duration::from_millis(100));
-                            let result = tallow::stdlib::transfer_net::dispatch("quic_receive_file", vec![
-                                Value::String(format!("0.0.0.0:0")),
-                                Value::String(output.display().to_string()),
-                                Value::Int(timeout as i128),
-                            ]);
+                            let result = tallow::stdlib::transfer_net::dispatch(
+                                "quic_receive_file",
+                                vec![
+                                    Value::String(format!("0.0.0.0:0")),
+                                    Value::String(output.display().to_string()),
+                                    Value::Int(timeout as i128),
+                                ],
+                            );
                             match result {
                                 Some(Ok(Value::Struct { fields, .. })) => {
                                     pb.finish_with_message("received!");
-                                    let recv_filename = fields.iter().find(|(k,_)| k == "filename").map(|(_,v)| v.as_string()).unwrap_or_default();
-                                    let recv_size = fields.iter().find(|(k,_)| k == "size").map(|(_,v)| v.as_string()).unwrap_or_default();
-                                    let verified = fields.iter().find(|(k,_)| k == "verified")
-                                        .and_then(|(_,v)| if let Value::Bool(b) = v { Some(*b) } else { None }).unwrap_or(false);
+                                    let recv_filename = fields
+                                        .iter()
+                                        .find(|(k, _)| k == "filename")
+                                        .map(|(_, v)| v.as_string())
+                                        .unwrap_or_default();
+                                    let recv_size = fields
+                                        .iter()
+                                        .find(|(k, _)| k == "size")
+                                        .map(|(_, v)| v.as_string())
+                                        .unwrap_or_default();
+                                    let verified = fields
+                                        .iter()
+                                        .find(|(k, _)| k == "verified")
+                                        .and_then(|(_, v)| {
+                                            if let Value::Bool(b) = v {
+                                                Some(*b)
+                                            } else {
+                                                None
+                                            }
+                                        })
+                                        .unwrap_or(false);
                                     println!("  received: {} ({} bytes)", recv_filename, recv_size);
-                                    println!("  BLAKE3 verified: {}", if verified { "PASS" } else { "FAIL" });
+                                    println!(
+                                        "  BLAKE3 verified: {}",
+                                        if verified { "PASS" } else { "FAIL" }
+                                    );
                                     println!("  protocol: QUIC (TLS 1.3) via signal");
                                 }
-                                Some(Err(e)) => { pb.finish_with_message("failed"); eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
-                                _ => { pb.finish_with_message("failed"); eprintln!("error: receive dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
+                                Some(Err(e)) => {
+                                    pb.finish_with_message("failed");
+                                    eprintln!("error: {e}");
+                                    std::process::exit(exit_codes::IO_ERROR);
+                                }
+                                _ => {
+                                    pb.finish_with_message("failed");
+                                    eprintln!("error: receive dispatch failed");
+                                    std::process::exit(exit_codes::IO_ERROR);
+                                }
                             }
                             return Ok(());
                         } else {
@@ -3620,13 +4590,16 @@ fn real_main() -> anyhow::Result<()> {
 
             // Mode 2: Code phrase mode (--code or positional code, derives port from code)
             let actual_listen = if let Some(code_phrase) = &effective_code {
-                let port_result = tallow::stdlib::transfer_net::dispatch("code_to_port", vec![
-                    Value::String(code_phrase.clone()),
-                ]);
+                let port_result = tallow::stdlib::transfer_net::dispatch(
+                    "code_to_port",
+                    vec![Value::String(code_phrase.clone())],
+                );
                 let port: u16 = match port_result {
-                    Some(Ok(Value::Struct { fields, .. })) =>
-                        fields.iter().find(|(k,_)| k == "port")
-                            .and_then(|(_,v)| v.as_string().parse::<u16>().ok()).unwrap_or(6881),
+                    Some(Ok(Value::Struct { fields, .. })) => fields
+                        .iter()
+                        .find(|(k, _)| k == "port")
+                        .and_then(|(_, v)| v.as_string().parse::<u16>().ok())
+                        .unwrap_or(6881),
                     _ => 6881,
                 };
                 println!("Receiving with code phrase: {}", code_phrase);
@@ -3635,110 +4608,228 @@ fn real_main() -> anyhow::Result<()> {
                 listen.clone()
             };
 
-            println!("Listening on {} for incoming QUIC transfer...", actual_listen);
+            println!(
+                "Listening on {} for incoming QUIC transfer...",
+                actual_listen
+            );
             println!("  output: {}", output.display());
             println!("  timeout: {}s", timeout);
 
             let pb = ProgressBar::new_spinner();
-            pb.set_style(ProgressStyle::with_template(
-                "{spinner:.green} [{elapsed_precise}] Waiting for sender..."
-            ).unwrap());
+            pb.set_style(
+                ProgressStyle::with_template(
+                    "{spinner:.green} [{elapsed_precise}] Waiting for sender...",
+                )
+                .unwrap(),
+            );
             pb.enable_steady_tick(std::time::Duration::from_millis(100));
 
-            let result = tallow::stdlib::transfer_net::dispatch("quic_receive_file", vec![
-                Value::String(actual_listen),
-                Value::String(output.display().to_string()),
-                Value::Int(timeout as i128),
-            ]);
+            let result = tallow::stdlib::transfer_net::dispatch(
+                "quic_receive_file",
+                vec![
+                    Value::String(actual_listen),
+                    Value::String(output.display().to_string()),
+                    Value::Int(timeout as i128),
+                ],
+            );
             match result {
                 Some(Ok(Value::Struct { fields, .. })) => {
                     pb.finish_with_message("received!");
-                    let filename = fields.iter().find(|(k,_)| k == "filename").map(|(_,v)| v.as_string()).unwrap_or_default();
-                    let size = fields.iter().find(|(k,_)| k == "size").map(|(_,v)| v.as_string()).unwrap_or_default();
-                    let verified = fields.iter().find(|(k,_)| k == "verified")
-                        .and_then(|(_,v)| if let Value::Bool(b) = v { Some(*b) } else { None }).unwrap_or(false);
+                    let filename = fields
+                        .iter()
+                        .find(|(k, _)| k == "filename")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
+                    let size = fields
+                        .iter()
+                        .find(|(k, _)| k == "size")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
+                    let verified = fields
+                        .iter()
+                        .find(|(k, _)| k == "verified")
+                        .and_then(|(_, v)| {
+                            if let Value::Bool(b) = v {
+                                Some(*b)
+                            } else {
+                                None
+                            }
+                        })
+                        .unwrap_or(false);
                     println!("  received: {} ({} bytes)", filename, size);
-                    println!("  BLAKE3 verified: {}", if verified { "PASS" } else { "FAIL" });
+                    println!(
+                        "  BLAKE3 verified: {}",
+                        if verified { "PASS" } else { "FAIL" }
+                    );
                     println!("  protocol: QUIC (TLS 1.3)");
                 }
-                Some(Err(e)) => { pb.finish_with_message("failed"); eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
-                None => { pb.finish_with_message("failed"); eprintln!("error: receive dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
+                Some(Err(e)) => {
+                    pb.finish_with_message("failed");
+                    eprintln!("error: {e}");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
+                None => {
+                    pb.finish_with_message("failed");
+                    eprintln!("error: receive dispatch failed");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
                 _ => {}
             }
             return Ok(());
         }
-        Command::Pack { ref dir, ref output, no_compress } => {
+        Command::Pack {
+            ref dir,
+            ref output,
+            no_compress,
+        } => {
             use tallow::interp::Value;
             if !dir.is_dir() {
                 eprintln!("error: '{}' is not a directory", dir.display());
                 std::process::exit(exit_codes::IO_ERROR);
             }
-            println!("Packing {} -> {} (compress: {})...", dir.display(), output.display(), !no_compress);
-            let result = tallow::stdlib::transfer_net::dispatch("pack_directory", vec![
-                Value::String(dir.display().to_string()),
-                Value::String(output.display().to_string()),
-                Value::Bool(!no_compress),
-            ]);
+            println!(
+                "Packing {} -> {} (compress: {})...",
+                dir.display(),
+                output.display(),
+                !no_compress
+            );
+            let result = tallow::stdlib::transfer_net::dispatch(
+                "pack_directory",
+                vec![
+                    Value::String(dir.display().to_string()),
+                    Value::String(output.display().to_string()),
+                    Value::Bool(!no_compress),
+                ],
+            );
             match result {
                 Some(Ok(Value::Struct { fields, .. })) => {
-                    let files = fields.iter().find(|(k,_)| k == "files").map(|(_,v)| v.as_string()).unwrap_or_default();
-                    let dirs = fields.iter().find(|(k,_)| k == "dirs").map(|(_,v)| v.as_string()).unwrap_or_default();
-                    let total = fields.iter().find(|(k,_)| k == "total_size").map(|(_,v)| v.as_string()).unwrap_or_default();
-                    let asize = fields.iter().find(|(k,_)| k == "archive_size").map(|(_,v)| v.as_string()).unwrap_or_default();
-                    let hash = fields.iter().find(|(k,_)| k == "hash").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let files = fields
+                        .iter()
+                        .find(|(k, _)| k == "files")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
+                    let dirs = fields
+                        .iter()
+                        .find(|(k, _)| k == "dirs")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
+                    let total = fields
+                        .iter()
+                        .find(|(k, _)| k == "total_size")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
+                    let asize = fields
+                        .iter()
+                        .find(|(k, _)| k == "archive_size")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
+                    let hash = fields
+                        .iter()
+                        .find(|(k, _)| k == "hash")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
                     println!("  {} files, {} directories packed", files, dirs);
                     println!("  total: {} bytes -> archive: {} bytes", total, asize);
                     println!("  BLAKE3: {}", hash);
                     println!("  format: TWD v1");
                 }
-                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
-                _ => { eprintln!("error: pack dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
+                Some(Err(e)) => {
+                    eprintln!("error: {e}");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
+                _ => {
+                    eprintln!("error: pack dispatch failed");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
             }
             return Ok(());
         }
-        Command::Unpack { ref archive, ref output } => {
+        Command::Unpack {
+            ref archive,
+            ref output,
+        } => {
             use tallow::interp::Value;
             if !archive.is_file() {
                 eprintln!("error: '{}' is not a file", archive.display());
                 std::process::exit(exit_codes::IO_ERROR);
             }
             println!("Unpacking {} -> {}...", archive.display(), output.display());
-            let result = tallow::stdlib::transfer_net::dispatch("unpack_directory", vec![
-                Value::String(archive.display().to_string()),
-                Value::String(output.display().to_string()),
-            ]);
+            let result = tallow::stdlib::transfer_net::dispatch(
+                "unpack_directory",
+                vec![
+                    Value::String(archive.display().to_string()),
+                    Value::String(output.display().to_string()),
+                ],
+            );
             match result {
                 Some(Ok(Value::Struct { fields, .. })) => {
-                    let name = fields.iter().find(|(k,_)| k == "dir_name").map(|(_,v)| v.as_string()).unwrap_or_default();
-                    let files = fields.iter().find(|(k,_)| k == "files").map(|(_,v)| v.as_string()).unwrap_or_default();
-                    let dirs = fields.iter().find(|(k,_)| k == "dirs").map(|(_,v)| v.as_string()).unwrap_or_default();
-                    let bytes = fields.iter().find(|(k,_)| k == "bytes_written").map(|(_,v)| v.as_string()).unwrap_or_default();
-                    let out = fields.iter().find(|(k,_)| k == "output").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let name = fields
+                        .iter()
+                        .find(|(k, _)| k == "dir_name")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
+                    let files = fields
+                        .iter()
+                        .find(|(k, _)| k == "files")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
+                    let dirs = fields
+                        .iter()
+                        .find(|(k, _)| k == "dirs")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
+                    let bytes = fields
+                        .iter()
+                        .find(|(k, _)| k == "bytes_written")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
+                    let out = fields
+                        .iter()
+                        .find(|(k, _)| k == "output")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
                     println!("  directory: {}", name);
                     println!("  {} files, {} directories restored", files, dirs);
                     println!("  {} bytes written", bytes);
                     println!("  output: {}", out);
                     println!("  structure: preserved");
                 }
-                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
-                _ => { eprintln!("error: unpack dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
+                Some(Err(e)) => {
+                    eprintln!("error: {e}");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
+                _ => {
+                    eprintln!("error: unpack dispatch failed");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
             }
             return Ok(());
         }
         Command::Relay { port } => {
             use tallow::interp::Value;
             println!("Starting TallowTransfer relay on port {}...", port);
-            let result = tallow::stdlib::transfer_net::dispatch("relay_start", vec![
-                Value::Int(port as i128),
-            ]);
+            let result = tallow::stdlib::transfer_net::dispatch(
+                "relay_start",
+                vec![Value::Int(port as i128)],
+            );
             match result {
                 Some(Ok(Value::Struct { fields, .. })) => {
-                    let addr = fields.iter().find(|(k,_)| k == "address").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let addr = fields
+                        .iter()
+                        .find(|(k, _)| k == "address")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
                     println!("  relay listening on {}", addr);
                     println!("  protocol: TCP relay (code-phrase matched)");
                 }
-                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
-                _ => { eprintln!("error: relay start failed"); std::process::exit(exit_codes::IO_ERROR); }
+                Some(Err(e)) => {
+                    eprintln!("error: {e}");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
+                _ => {
+                    eprintln!("error: relay start failed");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
             }
             return Ok(());
         }
@@ -3747,21 +4838,40 @@ fn real_main() -> anyhow::Result<()> {
             return Ok(());
         }
         // ── Phase 61: Watch command ──
-        Command::Watch { ref dir, interval, ref to } => {
+        Command::Watch {
+            ref dir,
+            interval,
+            ref to,
+        } => {
             use tallow::interp::Value;
-            println!("Watching {} for changes (interval: {}ms)...", dir.display(), interval);
+            println!(
+                "Watching {} for changes (interval: {}ms)...",
+                dir.display(),
+                interval
+            );
             if let Some(dest) = to {
                 println!("  sync destination: {}", dest);
             }
 
-            let session = tallow::stdlib::transfer_net::dispatch("watch_start", vec![
-                Value::String(dir.display().to_string()),
-                Value::Int(interval as i128),
-            ]);
+            let session = tallow::stdlib::transfer_net::dispatch(
+                "watch_start",
+                vec![
+                    Value::String(dir.display().to_string()),
+                    Value::Int(interval as i128),
+                ],
+            );
             match session {
                 Some(Ok(ref val @ Value::Struct { ref fields, .. })) => {
-                    let tracked = fields.iter().find(|(k,_)| k == "files_tracked").map(|(_,v)| v.as_string()).unwrap_or_default();
-                    let total = fields.iter().find(|(k,_)| k == "total_size").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let tracked = fields
+                        .iter()
+                        .find(|(k, _)| k == "files_tracked")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
+                    let total = fields
+                        .iter()
+                        .find(|(k, _)| k == "total_size")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
                     println!("  tracking {} files ({} bytes)", tracked, total);
                     println!("  press Ctrl+C to stop");
                     println!();
@@ -3770,29 +4880,72 @@ fn real_main() -> anyhow::Result<()> {
                     let mut current_session = val.clone();
                     loop {
                         std::thread::sleep(std::time::Duration::from_millis(interval));
-                        let check = tallow::stdlib::transfer_net::dispatch("watch_check", vec![
-                            current_session.clone(),
-                        ]);
+                        let check = tallow::stdlib::transfer_net::dispatch(
+                            "watch_check",
+                            vec![current_session.clone()],
+                        );
                         match check {
                             Some(Ok(Value::Struct { ref fields, .. })) => {
-                                let has_changes = fields.iter().find(|(k,_)| k == "has_changes")
-                                    .and_then(|(_,v)| if let Value::Bool(b) = v { Some(*b) } else { None })
+                                let has_changes = fields
+                                    .iter()
+                                    .find(|(k, _)| k == "has_changes")
+                                    .and_then(|(_, v)| {
+                                        if let Value::Bool(b) = v {
+                                            Some(*b)
+                                        } else {
+                                            None
+                                        }
+                                    })
                                     .unwrap_or(false);
                                 if has_changes {
-                                    let added = fields.iter().find(|(k,_)| k == "added")
-                                        .and_then(|(_,v)| if let Value::Array(a) = v { Some(a.len()) } else { None }).unwrap_or(0);
-                                    let modified = fields.iter().find(|(k,_)| k == "modified")
-                                        .and_then(|(_,v)| if let Value::Array(a) = v { Some(a.len()) } else { None }).unwrap_or(0);
-                                    let removed = fields.iter().find(|(k,_)| k == "removed")
-                                        .and_then(|(_,v)| if let Value::Array(a) = v { Some(a.len()) } else { None }).unwrap_or(0);
-                                    println!("[change] +{} added, ~{} modified, -{} removed", added, modified, removed);
+                                    let added = fields
+                                        .iter()
+                                        .find(|(k, _)| k == "added")
+                                        .and_then(|(_, v)| {
+                                            if let Value::Array(a) = v {
+                                                Some(a.len())
+                                            } else {
+                                                None
+                                            }
+                                        })
+                                        .unwrap_or(0);
+                                    let modified = fields
+                                        .iter()
+                                        .find(|(k, _)| k == "modified")
+                                        .and_then(|(_, v)| {
+                                            if let Value::Array(a) = v {
+                                                Some(a.len())
+                                            } else {
+                                                None
+                                            }
+                                        })
+                                        .unwrap_or(0);
+                                    let removed = fields
+                                        .iter()
+                                        .find(|(k, _)| k == "removed")
+                                        .and_then(|(_, v)| {
+                                            if let Value::Array(a) = v {
+                                                Some(a.len())
+                                            } else {
+                                                None
+                                            }
+                                        })
+                                        .unwrap_or(0);
+                                    println!(
+                                        "[change] +{} added, ~{} modified, -{} removed",
+                                        added, modified, removed
+                                    );
                                 }
                                 // Update session with new snapshot
-                                if let Some((_, new_snap)) = fields.iter().find(|(k,_)| k == "new_snapshot") {
+                                if let Some((_, new_snap)) =
+                                    fields.iter().find(|(k, _)| k == "new_snapshot")
+                                {
                                     // Rebuild session with new snapshot
                                     if let Value::Struct { ref fields, .. } = current_session {
                                         let mut new_fields = fields.clone();
-                                        if let Some(snap_field) = new_fields.iter_mut().find(|(k,_)| k == "snapshot") {
+                                        if let Some(snap_field) =
+                                            new_fields.iter_mut().find(|(k, _)| k == "snapshot")
+                                        {
                                             snap_field.1 = new_snap.clone();
                                         }
                                         current_session = Value::Struct {
@@ -3802,44 +4955,85 @@ fn real_main() -> anyhow::Result<()> {
                                     }
                                 }
                             }
-                            Some(Err(e)) => { eprintln!("watch error: {e}"); break; }
-                            _ => { eprintln!("watch check failed"); break; }
+                            Some(Err(e)) => {
+                                eprintln!("watch error: {e}");
+                                break;
+                            }
+                            _ => {
+                                eprintln!("watch check failed");
+                                break;
+                            }
                         }
                     }
                 }
-                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
-                _ => { eprintln!("error: watch_start dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
+                Some(Err(e)) => {
+                    eprintln!("error: {e}");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
+                _ => {
+                    eprintln!("error: watch_start dispatch failed");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
             }
             return Ok(());
         }
         // ── Phase 62: Audit transfers, validate file, retention ──
-        Command::AuditTransfers { ref format, ref save } => {
+        Command::AuditTransfers {
+            ref format,
+            ref save,
+        } => {
             use tallow::interp::Value;
             if format == "json" {
                 let result = tallow::stdlib::transfer::dispatch("audit_export", vec![]);
                 match result {
                     Some(Ok(v)) => println!("{}", v.as_string()),
-                    Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
-                    _ => { eprintln!("error: audit_export failed"); std::process::exit(exit_codes::IO_ERROR); }
+                    Some(Err(e)) => {
+                        eprintln!("error: {e}");
+                        std::process::exit(exit_codes::IO_ERROR);
+                    }
+                    _ => {
+                        eprintln!("error: audit_export failed");
+                        std::process::exit(exit_codes::IO_ERROR);
+                    }
                 }
             } else {
                 let result = tallow::stdlib::transfer::dispatch("audit_verify", vec![]);
                 match result {
                     Some(Ok(Value::Struct { ref fields, .. })) => {
-                        let entries = fields.iter().find(|(k,_)| k == "entries").map(|(_,v)| v.as_string()).unwrap_or_default();
-                        let valid = fields.iter().find(|(k,_)| k == "valid").and_then(|(_,v)| if let Value::Bool(b) = v { Some(*b) } else { None }).unwrap_or(false);
+                        let entries = fields
+                            .iter()
+                            .find(|(k, _)| k == "entries")
+                            .map(|(_, v)| v.as_string())
+                            .unwrap_or_default();
+                        let valid = fields
+                            .iter()
+                            .find(|(k, _)| k == "valid")
+                            .and_then(|(_, v)| {
+                                if let Value::Bool(b) = v {
+                                    Some(*b)
+                                } else {
+                                    None
+                                }
+                            })
+                            .unwrap_or(false);
                         if valid {
                             println!("Audit chain: VALID ({entries} entries)");
                         } else {
                             println!("Audit chain: INVALID ({entries} entries) -- TAMPERED");
                         }
                     }
-                    Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
+                    Some(Err(e)) => {
+                        eprintln!("error: {e}");
+                        std::process::exit(exit_codes::IO_ERROR);
+                    }
                     _ => println!("Audit log empty (no transfers recorded in this session)"),
                 }
             }
             if let Some(path) = &save {
-                let result = tallow::stdlib::transfer::dispatch("audit_save", vec![Value::String(path.display().to_string())]);
+                let result = tallow::stdlib::transfer::dispatch(
+                    "audit_save",
+                    vec![Value::String(path.display().to_string())],
+                );
                 match result {
                     Some(Ok(_)) => println!("Audit log saved to: {}", path.display()),
                     Some(Err(e)) => eprintln!("warning: save failed: {e}"),
@@ -3850,18 +5044,87 @@ fn real_main() -> anyhow::Result<()> {
         }
         Command::ValidateFile { ref file } => {
             use tallow::interp::Value;
-            let result = tallow::stdlib::transfer::dispatch("validate_file_type", vec![Value::String(file.display().to_string())]);
+            let result = tallow::stdlib::transfer::dispatch(
+                "validate_file_type",
+                vec![Value::String(file.display().to_string())],
+            );
             match result {
                 Some(Ok(Value::Struct { ref fields, .. })) => {
-                    let detected = fields.iter().find(|(k,_)| k == "detected_type").map(|(_,v)| v.as_string()).unwrap_or_default();
-                    let mime = fields.iter().find(|(k,_)| k == "mime").map(|(_,v)| v.as_string()).unwrap_or_default();
-                    let ext = fields.iter().find(|(k,_)| k == "extension").map(|(_,v)| v.as_string()).unwrap_or_default();
-                    let safe = fields.iter().find(|(k,_)| k == "safe").and_then(|(_,v)| if let Value::Bool(b) = v { Some(*b) } else { None }).unwrap_or(false);
-                    let executable = fields.iter().find(|(k,_)| k == "executable").and_then(|(_,v)| if let Value::Bool(b) = v { Some(*b) } else { None }).unwrap_or(false);
-                    let has_script = fields.iter().find(|(k,_)| k == "has_script").and_then(|(_,v)| if let Value::Bool(b) = v { Some(*b) } else { None }).unwrap_or(false);
-                    let has_macro = fields.iter().find(|(k,_)| k == "has_macro").and_then(|(_,v)| if let Value::Bool(b) = v { Some(*b) } else { None }).unwrap_or(false);
-                    let mismatch = fields.iter().find(|(k,_)| k == "extension_mismatch").and_then(|(_,v)| if let Value::Bool(b) = v { Some(*b) } else { None }).unwrap_or(false);
-                    let size = fields.iter().find(|(k,_)| k == "size").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let detected = fields
+                        .iter()
+                        .find(|(k, _)| k == "detected_type")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
+                    let mime = fields
+                        .iter()
+                        .find(|(k, _)| k == "mime")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
+                    let ext = fields
+                        .iter()
+                        .find(|(k, _)| k == "extension")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
+                    let safe = fields
+                        .iter()
+                        .find(|(k, _)| k == "safe")
+                        .and_then(|(_, v)| {
+                            if let Value::Bool(b) = v {
+                                Some(*b)
+                            } else {
+                                None
+                            }
+                        })
+                        .unwrap_or(false);
+                    let executable = fields
+                        .iter()
+                        .find(|(k, _)| k == "executable")
+                        .and_then(|(_, v)| {
+                            if let Value::Bool(b) = v {
+                                Some(*b)
+                            } else {
+                                None
+                            }
+                        })
+                        .unwrap_or(false);
+                    let has_script = fields
+                        .iter()
+                        .find(|(k, _)| k == "has_script")
+                        .and_then(|(_, v)| {
+                            if let Value::Bool(b) = v {
+                                Some(*b)
+                            } else {
+                                None
+                            }
+                        })
+                        .unwrap_or(false);
+                    let has_macro = fields
+                        .iter()
+                        .find(|(k, _)| k == "has_macro")
+                        .and_then(|(_, v)| {
+                            if let Value::Bool(b) = v {
+                                Some(*b)
+                            } else {
+                                None
+                            }
+                        })
+                        .unwrap_or(false);
+                    let mismatch = fields
+                        .iter()
+                        .find(|(k, _)| k == "extension_mismatch")
+                        .and_then(|(_, v)| {
+                            if let Value::Bool(b) = v {
+                                Some(*b)
+                            } else {
+                                None
+                            }
+                        })
+                        .unwrap_or(false);
+                    let size = fields
+                        .iter()
+                        .find(|(k, _)| k == "size")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
 
                     println!("File:       {}", file.display());
                     println!("Type:       {detected}");
@@ -3869,41 +5132,84 @@ fn real_main() -> anyhow::Result<()> {
                     println!("Extension:  {ext}");
                     println!("Size:       {size} bytes");
                     println!("Safe:       {}", if safe { "YES" } else { "NO" });
-                    if executable { println!("  WARNING: executable binary detected"); }
-                    if has_script { println!("  WARNING: embedded script tags detected"); }
-                    if has_macro  { println!("  WARNING: embedded macros detected"); }
-                    if mismatch   { println!("  WARNING: extension does not match file type"); }
+                    if executable {
+                        println!("  WARNING: executable binary detected");
+                    }
+                    if has_script {
+                        println!("  WARNING: embedded script tags detected");
+                    }
+                    if has_macro {
+                        println!("  WARNING: embedded macros detected");
+                    }
+                    if mismatch {
+                        println!("  WARNING: extension does not match file type");
+                    }
                 }
-                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
-                _ => { eprintln!("error: validate dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
+                Some(Err(e)) => {
+                    eprintln!("error: {e}");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
+                _ => {
+                    eprintln!("error: validate dispatch failed");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
             }
             return Ok(());
         }
-        Command::Retain { ref dir, days, dry_run } => {
+        Command::Retain {
+            ref dir,
+            days,
+            dry_run,
+        } => {
             use tallow::interp::Value;
             let label = if dry_run { "DRY RUN: " } else { "" };
             println!("{label}Applying {days}-day retention to: {}", dir.display());
-            let result = tallow::stdlib::transfer::dispatch("retention_apply", vec![
-                Value::String(dir.display().to_string()),
-                Value::Int(days as i128),
-                Value::Bool(dry_run),
-            ]);
+            let result = tallow::stdlib::transfer::dispatch(
+                "retention_apply",
+                vec![
+                    Value::String(dir.display().to_string()),
+                    Value::Int(days as i128),
+                    Value::Bool(dry_run),
+                ],
+            );
             match result {
                 Some(Ok(Value::Struct { ref fields, .. })) => {
-                    let deleted = fields.iter().find(|(k,_)| k == "deleted").map(|(_,v)| v.as_string()).unwrap_or_default();
-                    let retained = fields.iter().find(|(k,_)| k == "retained").map(|(_,v)| v.as_string()).unwrap_or_default();
-                    let freed = fields.iter().find(|(k,_)| k == "bytes_freed").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let deleted = fields
+                        .iter()
+                        .find(|(k, _)| k == "deleted")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
+                    let retained = fields
+                        .iter()
+                        .find(|(k, _)| k == "retained")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
+                    let freed = fields
+                        .iter()
+                        .find(|(k, _)| k == "bytes_freed")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
                     println!("  Deleted:  {deleted} files");
                     println!("  Retained: {retained} files");
                     println!("  Freed:    {freed} bytes");
                 }
-                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
-                _ => { eprintln!("error: retention_apply dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
+                Some(Err(e)) => {
+                    eprintln!("error: {e}");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
+                _ => {
+                    eprintln!("error: retention_apply dispatch failed");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
             }
             return Ok(());
         }
         // ── Phase 63: Encrypted Chat commands ──
-        Command::Chat { ref name, ref code, ref proxy } => {
+        Command::Chat {
+            ref name,
+            ref code,
+            ref proxy,
+        } => {
             use tallow::interp::Value;
 
             if let Some(proxy_url) = proxy {
@@ -3912,33 +5218,49 @@ fn real_main() -> anyhow::Result<()> {
 
             let code_phrase = code.clone().unwrap_or_else(|| {
                 match tallow::stdlib::transfer_net::dispatch("generate_code", vec![]) {
-                    Some(Ok(Value::Struct { fields, .. })) =>
-                        fields.iter().find(|(k,_)| k == "code").map(|(_,v)| v.as_string()).unwrap_or_default(),
+                    Some(Ok(Value::Struct { fields, .. })) => fields
+                        .iter()
+                        .find(|(k, _)| k == "code")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default(),
                     _ => "000-error-error-error".to_string(),
                 }
             });
 
             // Show QR-style display
-            if let Some(Ok(Value::String(qr))) = tallow::stdlib::transfer_net::dispatch("generate_qr", vec![
-                Value::String(code_phrase.clone()),
-            ]) {
+            if let Some(Ok(Value::String(qr))) = tallow::stdlib::transfer_net::dispatch(
+                "generate_qr",
+                vec![Value::String(code_phrase.clone())],
+            ) {
                 println!("{}", qr);
             }
 
             // Create chat session
-            let session_result = tallow::stdlib::transfer_net::dispatch("chat_create", vec![
-                Value::String(name.clone()),
-                Value::String(code_phrase.clone()),
-            ]);
+            let session_result = tallow::stdlib::transfer_net::dispatch(
+                "chat_create",
+                vec![
+                    Value::String(name.clone()),
+                    Value::String(code_phrase.clone()),
+                ],
+            );
 
             match session_result {
                 Some(Ok(Value::Struct { ref fields, .. })) => {
-                    let session_id = fields.iter().find(|(k,_)| k == "session_id")
-                        .map(|(_,v)| v.as_string()).unwrap_or_default();
-                    let algo = fields.iter().find(|(k,_)| k == "algo")
-                        .map(|(_,v)| v.as_string()).unwrap_or_default();
-                    let port = fields.iter().find(|(k,_)| k == "port")
-                        .map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let session_id = fields
+                        .iter()
+                        .find(|(k, _)| k == "session_id")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
+                    let algo = fields
+                        .iter()
+                        .find(|(k, _)| k == "algo")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
+                    let port = fields
+                        .iter()
+                        .find(|(k, _)| k == "port")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
 
                     println!();
                     println!("  Session:    {}", session_id);
@@ -3948,12 +5270,21 @@ fn real_main() -> anyhow::Result<()> {
                     println!("  Encryption: {}", algo);
                     println!();
                     println!("Share this code with your chat partner.");
-                    println!("They join with: tallow chat --name <their-name> --code {}", code_phrase);
+                    println!(
+                        "They join with: tallow chat --name <their-name> --code {}",
+                        code_phrase
+                    );
                     println!();
                     println!("Chat session ready. (Chat transport via QUIC -- coming soon)");
                 }
-                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
-                _ => { eprintln!("error: chat_create dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
+                Some(Err(e)) => {
+                    eprintln!("error: {e}");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
+                _ => {
+                    eprintln!("error: chat_create dispatch failed");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
             }
             return Ok(());
         }
@@ -3975,36 +5306,53 @@ fn real_main() -> anyhow::Result<()> {
             }
             return Ok(());
         }
-        Command::GroupChatCmd { ref name, ref user, ref code } => {
+        Command::GroupChatCmd {
+            ref name,
+            ref user,
+            ref code,
+        } => {
             use tallow::interp::Value;
 
             let code_phrase = code.clone().unwrap_or_else(|| {
                 match tallow::stdlib::transfer_net::dispatch("generate_code", vec![]) {
-                    Some(Ok(Value::Struct { fields, .. })) =>
-                        fields.iter().find(|(k,_)| k == "code").map(|(_,v)| v.as_string()).unwrap_or_default(),
+                    Some(Ok(Value::Struct { fields, .. })) => fields
+                        .iter()
+                        .find(|(k, _)| k == "code")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default(),
                     _ => "000-error-error-error".to_string(),
                 }
             });
 
             // Show QR-style display
-            if let Some(Ok(Value::String(qr))) = tallow::stdlib::transfer_net::dispatch("generate_qr", vec![
-                Value::String(code_phrase.clone()),
-            ]) {
+            if let Some(Ok(Value::String(qr))) = tallow::stdlib::transfer_net::dispatch(
+                "generate_qr",
+                vec![Value::String(code_phrase.clone())],
+            ) {
                 println!("{}", qr);
             }
 
-            let result = tallow::stdlib::transfer_net::dispatch("group_chat_create", vec![
-                Value::String(name.clone()),
-                Value::String(user.clone()),
-                Value::String(code_phrase.clone()),
-            ]);
+            let result = tallow::stdlib::transfer_net::dispatch(
+                "group_chat_create",
+                vec![
+                    Value::String(name.clone()),
+                    Value::String(user.clone()),
+                    Value::String(code_phrase.clone()),
+                ],
+            );
 
             match result {
                 Some(Ok(Value::Struct { ref fields, .. })) => {
-                    let group_id = fields.iter().find(|(k,_)| k == "group_id")
-                        .map(|(_,v)| v.as_string()).unwrap_or_default();
-                    let port = fields.iter().find(|(k,_)| k == "port")
-                        .map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let group_id = fields
+                        .iter()
+                        .find(|(k, _)| k == "group_id")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
+                    let port = fields
+                        .iter()
+                        .find(|(k, _)| k == "port")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
 
                     println!();
                     println!("  Group:      {}", name);
@@ -4015,42 +5363,68 @@ fn real_main() -> anyhow::Result<()> {
                     println!("  Encryption: AES-256-GCM");
                     println!("  Max:        50 members");
                     println!();
-                    println!("Members join with: tallow chat --name <name> --code {}", code_phrase);
+                    println!(
+                        "Members join with: tallow chat --name <name> --code {}",
+                        code_phrase
+                    );
                     println!();
                     println!("Group chat ready. (Transport via QUIC -- coming soon)");
                 }
-                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
-                _ => { eprintln!("error: group_chat_create dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
+                Some(Err(e)) => {
+                    eprintln!("error: {e}");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
+                _ => {
+                    eprintln!("error: group_chat_create dispatch failed");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
             }
             return Ok(());
         }
-        Command::SendText { ref text, ref to, ref code } => {
+        Command::SendText {
+            ref text,
+            ref to,
+            ref code,
+        } => {
             use tallow::interp::Value;
 
             let code_phrase = code.clone().unwrap_or_else(|| {
                 match tallow::stdlib::transfer_net::dispatch("generate_code", vec![]) {
-                    Some(Ok(Value::Struct { fields, .. })) =>
-                        fields.iter().find(|(k,_)| k == "code").map(|(_,v)| v.as_string()).unwrap_or_default(),
+                    Some(Ok(Value::Struct { fields, .. })) => fields
+                        .iter()
+                        .find(|(k, _)| k == "code")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default(),
                     _ => "000-error-error-error".to_string(),
                 }
             });
 
             // Show QR-style display
-            if let Some(Ok(Value::String(qr))) = tallow::stdlib::transfer_net::dispatch("generate_qr", vec![
-                Value::String(code_phrase.clone()),
-            ]) {
+            if let Some(Ok(Value::String(qr))) = tallow::stdlib::transfer_net::dispatch(
+                "generate_qr",
+                vec![Value::String(code_phrase.clone())],
+            ) {
                 println!("{}", qr);
             }
 
             // Create text transfer manifest
-            let result = tallow::stdlib::transfer_net::dispatch("send_text", vec![
-                Value::String(text.clone()),
-            ]);
+            let result = tallow::stdlib::transfer_net::dispatch(
+                "send_text",
+                vec![Value::String(text.clone())],
+            );
 
             match result {
                 Some(Ok(Value::Struct { ref fields, .. })) => {
-                    let hash = fields.iter().find(|(k,_)| k == "hash").map(|(_,v)| v.as_string()).unwrap_or_default();
-                    let size = fields.iter().find(|(k,_)| k == "size").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let hash = fields
+                        .iter()
+                        .find(|(k, _)| k == "hash")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
+                    let size = fields
+                        .iter()
+                        .find(|(k, _)| k == "size")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
 
                     println!();
                     println!("  Text:   {} bytes", size);
@@ -4061,10 +5435,10 @@ fn real_main() -> anyhow::Result<()> {
                     // Actually send via QUIC if --to is provided
                     let dest = to.as_deref().unwrap_or("127.0.0.1:6881");
                     println!("Sending text to {}...", dest);
-                    let send_result = tallow::stdlib::transfer_net::dispatch("quic_send_bytes", vec![
-                        Value::String(text.clone()),
-                        Value::String(dest.to_string()),
-                    ]);
+                    let send_result = tallow::stdlib::transfer_net::dispatch(
+                        "quic_send_bytes",
+                        vec![Value::String(text.clone()), Value::String(dest.to_string())],
+                    );
                     match send_result {
                         Some(Ok(_)) => {
                             println!("  text sent successfully");
@@ -4077,12 +5451,23 @@ fn real_main() -> anyhow::Result<()> {
                     println!("On the other computer, run:");
                     println!("  tallow receive {}", code_phrase);
                 }
-                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
-                _ => { eprintln!("error: send_text dispatch failed"); std::process::exit(exit_codes::IO_ERROR); }
+                Some(Err(e)) => {
+                    eprintln!("error: {e}");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
+                _ => {
+                    eprintln!("error: send_text dispatch failed");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
             }
             return Ok(());
         }
-        Command::Share { ref path, port, ref password, max_downloads } => {
+        Command::Share {
+            ref path,
+            port,
+            ref password,
+            max_downloads,
+        } => {
             use tallow::interp::Value;
 
             let is_dir = path.is_dir();
@@ -4100,22 +5485,52 @@ fn real_main() -> anyhow::Result<()> {
                 share_args.push(Value::Int(max_downloads as i128));
             }
 
-            let dispatch_fn = if is_dir { "share_dir_by_link" } else { "share_by_link" };
+            let dispatch_fn = if is_dir {
+                "share_dir_by_link"
+            } else {
+                "share_by_link"
+            };
             let result = tallow::stdlib::transfer_net::dispatch(dispatch_fn, share_args);
 
             match result {
                 Some(Ok(Value::Struct { fields, .. })) => {
-                    let url = fields.iter().find(|(k,_)| k == "url").map(|(_,v)| v.as_string()).unwrap_or_default();
-                    let size = fields.iter().find(|(k,_)| k == "size").and_then(|(_,v)| if let Value::Int(n) = v { Some(*n) } else { None }).unwrap_or(0);
-                    let fname = fields.iter().find(|(k,_)| k == "filename").map(|(_,v)| v.as_string()).unwrap_or_default();
-                    let hash = fields.iter().find(|(k,_)| k == "hash").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let url = fields
+                        .iter()
+                        .find(|(k, _)| k == "url")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
+                    let size = fields
+                        .iter()
+                        .find(|(k, _)| k == "size")
+                        .and_then(|(_, v)| {
+                            if let Value::Int(n) = v {
+                                Some(*n)
+                            } else {
+                                None
+                            }
+                        })
+                        .unwrap_or(0);
+                    let fname = fields
+                        .iter()
+                        .find(|(k, _)| k == "filename")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
+                    let hash = fields
+                        .iter()
+                        .find(|(k, _)| k == "hash")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
 
                     println!();
                     println!("  TALLOW SHARE");
                     println!("  ----------");
                     println!("  File: {}", fname);
-                    if size > 0 { println!("  Size: {}", format_file_size(size as u64)); }
-                    if !hash.is_empty() { println!("  BLAKE3: {}", hash); }
+                    if size > 0 {
+                        println!("  Size: {}", format_file_size(size as u64));
+                    }
+                    if !hash.is_empty() {
+                        println!("  BLAKE3: {}", hash);
+                    }
                     println!();
                     println!("  Download link:");
                     println!("  {}", url);
@@ -4131,22 +5546,34 @@ fn real_main() -> anyhow::Result<()> {
                     println!();
 
                     // Keep main thread alive while server runs
-                    loop { std::thread::sleep(std::time::Duration::from_secs(3600)); }
+                    loop {
+                        std::thread::sleep(std::time::Duration::from_secs(3600));
+                    }
                 }
-                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
-                _ => { eprintln!("share failed"); std::process::exit(exit_codes::IO_ERROR); }
+                Some(Err(e)) => {
+                    eprintln!("error: {e}");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
+                _ => {
+                    eprintln!("share failed");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
             }
         }
         Command::LiveView { port, refresh } => {
             use tallow::interp::Value;
 
-            let result = tallow::stdlib::transfer_net::dispatch("browser_live_share", vec![
-                Value::Int(port as i128),
-                Value::Int(refresh as i128),
-            ]);
+            let result = tallow::stdlib::transfer_net::dispatch(
+                "browser_live_share",
+                vec![Value::Int(port as i128), Value::Int(refresh as i128)],
+            );
             match result {
                 Some(Ok(Value::Struct { fields, .. })) => {
-                    let url = fields.iter().find(|(k,_)| k == "url").map(|(_,v)| v.as_string()).unwrap_or_default();
+                    let url = fields
+                        .iter()
+                        .find(|(k, _)| k == "url")
+                        .map(|(_, v)| v.as_string())
+                        .unwrap_or_default();
 
                     println!();
                     println!("  TALLOW LIVE BROWSER VIEW");
@@ -4161,10 +5588,18 @@ fn real_main() -> anyhow::Result<()> {
                     println!();
 
                     // Keep main thread alive while server runs
-                    loop { std::thread::sleep(std::time::Duration::from_secs(3600)); }
+                    loop {
+                        std::thread::sleep(std::time::Duration::from_secs(3600));
+                    }
                 }
-                Some(Err(e)) => { eprintln!("error: {e}"); std::process::exit(exit_codes::IO_ERROR); }
-                _ => { eprintln!("live view failed"); std::process::exit(exit_codes::IO_ERROR); }
+                Some(Err(e)) => {
+                    eprintln!("error: {e}");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
+                _ => {
+                    eprintln!("live view failed");
+                    std::process::exit(exit_codes::IO_ERROR);
+                }
             }
         }
         Command::Browser { ref action } => {
@@ -4180,27 +5615,24 @@ fn real_main() -> anyhow::Result<()> {
                         }
                     }
                 }
-                BrowserAction::List => {
-                    match tallow::browser::download::list_installed() {
-                        Ok(versions) => {
-                            if versions.is_empty() {
-                                eprintln!("No browsers installed. Run `tallow browser install` to get started.");
-                            } else {
-                                eprintln!("Installed browsers:");
-                                for v in &versions {
-                                    eprintln!(
-                                        "  {} ({}) - {}",
-                                        v.version, v.variant, v.path.display()
-                                    );
-                                }
+                BrowserAction::List => match tallow::browser::download::list_installed() {
+                    Ok(versions) => {
+                        if versions.is_empty() {
+                            eprintln!(
+                                "No browsers installed. Run `tallow browser install` to get started."
+                            );
+                        } else {
+                            eprintln!("Installed browsers:");
+                            for v in &versions {
+                                eprintln!("  {} ({}) - {}", v.version, v.variant, v.path.display());
                             }
                         }
-                        Err(e) => {
-                            eprintln!("Error listing browsers: {e}");
-                            std::process::exit(exit_codes::IO_ERROR);
-                        }
                     }
-                }
+                    Err(e) => {
+                        eprintln!("Error listing browsers: {e}");
+                        std::process::exit(exit_codes::IO_ERROR);
+                    }
+                },
                 BrowserAction::Remove { version } => {
                     match tallow::browser::download::remove_version(version) {
                         Ok(()) => {
@@ -4212,19 +5644,15 @@ fn real_main() -> anyhow::Result<()> {
                         }
                     }
                 }
-                BrowserAction::Path => {
-                    match tallow::browser::download::find_installed_chrome() {
-                        Some(path) => {
-                            println!("{}", path.display());
-                        }
-                        None => {
-                            eprintln!(
-                                "No Chrome binary found. Run `tallow browser install` first."
-                            );
-                            std::process::exit(exit_codes::IO_ERROR);
-                        }
+                BrowserAction::Path => match tallow::browser::download::find_installed_chrome() {
+                    Some(path) => {
+                        println!("{}", path.display());
                     }
-                }
+                    None => {
+                        eprintln!("No Chrome binary found. Run `tallow browser install` first.");
+                        std::process::exit(exit_codes::IO_ERROR);
+                    }
+                },
                 BrowserAction::Pool => {
                     println!("tallow browser pool");
                     println!("  Status: not running (start with `tallow browser daemon`)");
@@ -4239,7 +5667,12 @@ fn real_main() -> anyhow::Result<()> {
                     };
                     let total = tallow::browser::devices::device_count();
                     if let Some(cat) = category {
-                        eprintln!("Device profiles (category: {}) — {} of {} total:", cat, devices.len(), total);
+                        eprintln!(
+                            "Device profiles (category: {}) — {} of {} total:",
+                            cat,
+                            devices.len(),
+                            total
+                        );
                     } else {
                         eprintln!("All device profiles ({} total):", total);
                     }
@@ -4257,7 +5690,15 @@ fn real_main() -> anyhow::Result<()> {
                         }
                     }
                 }
-                BrowserAction::Open { url, headless, plugins, device, no_plugins, tor, proxy } => {
+                BrowserAction::Open {
+                    url,
+                    headless,
+                    plugins,
+                    device,
+                    no_plugins,
+                    tor,
+                    proxy,
+                } => {
                     use tallow::browser;
                     let rt = tokio::runtime::Runtime::new().unwrap();
 
@@ -4268,7 +5709,9 @@ fn real_main() -> anyhow::Result<()> {
                     let mut browser_config = full_config.browser.to_browser_config();
 
                     // CLI overrides
-                    if *headless { browser_config.headless = true; }
+                    if *headless {
+                        browser_config.headless = true;
+                    }
                     if *tor {
                         browser_config.proxy = Some("socks5://127.0.0.1:9050".to_string());
                     } else if let Some(p) = proxy {
@@ -4277,21 +5720,36 @@ fn real_main() -> anyhow::Result<()> {
 
                     // Validate Chrome path
                     if !browser_config.chrome_path.exists() {
-                        browser_config.chrome_path = browser::download::find_installed_chrome()
-                            .unwrap_or_else(|| { eprintln!("Chrome not found. Run `tallow browser install` first."); std::process::exit(1); });
+                        browser_config.chrome_path =
+                            browser::download::find_installed_chrome_for_mode(
+                                browser_config.headless,
+                            )
+                            .unwrap_or_else(|| {
+                                eprintln!("Chrome not found. Run `tallow browser install` first.");
+                                std::process::exit(1);
+                            });
                     }
 
                     let proxy_url = browser_config.proxy.clone();
 
                     let proc = browser::process::BrowserProcess::launch(&browser_config)
-                        .unwrap_or_else(|e| { eprintln!("Failed to launch Chrome: {e}"); std::process::exit(1); });
+                        .unwrap_or_else(|e| {
+                            eprintln!("Failed to launch Chrome: {e}");
+                            std::process::exit(1);
+                        });
 
                     let ws_url = proc.ws_url.clone();
-                    let client = rt.block_on(browser::CdpClient::connect(&ws_url))
-                        .unwrap_or_else(|e| { eprintln!("CDP connection failed: {e}"); std::process::exit(1); });
+                    let client = rt
+                        .block_on(browser::CdpClient::connect(&ws_url))
+                        .unwrap_or_else(|e| {
+                            eprintln!("CDP connection failed: {e}");
+                            std::process::exit(1);
+                        });
 
-                    let page = rt.block_on(client.create_page(None))
-                        .unwrap_or_else(|e| { eprintln!("Page creation failed: {e}"); std::process::exit(1); });
+                    let page = rt.block_on(client.create_page(None)).unwrap_or_else(|e| {
+                        eprintln!("Page creation failed: {e}");
+                        std::process::exit(1);
+                    });
 
                     // Build plugin config: CLI > config file
                     if !no_plugins {
@@ -4310,8 +5768,11 @@ fn real_main() -> anyhow::Result<()> {
                         };
 
                         // Build stealth profile from config
-                        let stealth_profile = if *tor || full_config.tor.fingerprint.auto_adjust
-                            && proxy_url.as_deref().map_or(false, |p| p.contains("127.0.0.1:905"))
+                        let stealth_profile = if *tor
+                            || full_config.tor.fingerprint.auto_adjust
+                                && proxy_url
+                                    .as_deref()
+                                    .map_or(false, |p| p.contains("127.0.0.1:905"))
                         {
                             browser::tor_stealth::tor_browser_profile()
                         } else {
@@ -4329,9 +5790,11 @@ fn real_main() -> anyhow::Result<()> {
                     // Navigate to URL
                     if url != "about:blank" {
                         let clean_url = browser::plugins::BrowserPlugins::default().force_https(
-                            &browser::plugins::BrowserPlugins::default().clean_url(url)
+                            &browser::plugins::BrowserPlugins::default().clean_url(url),
                         );
-                        let _ = rt.block_on(page.navigate(&clean_url, browser::WaitUntil::DomContentLoaded));
+                        let _ = rt.block_on(
+                            page.navigate(&clean_url, browser::WaitUntil::DomContentLoaded),
+                        );
                         let title = rt.block_on(page.title()).unwrap_or_default();
                         eprintln!("  URL:     {clean_url}");
                         eprintln!("  Title:   {title}");
@@ -4340,7 +5803,9 @@ fn real_main() -> anyhow::Result<()> {
                     eprintln!("");
                     if let Some(ref p) = proxy_url {
                         if *tor {
-                            eprintln!("  Tor:     ENABLED — all traffic routed through Tor network");
+                            eprintln!(
+                                "  Tor:     ENABLED — all traffic routed through Tor network"
+                            );
                         } else {
                             eprintln!("  Proxy:   {p}");
                         }
@@ -4350,11 +5815,16 @@ fn real_main() -> anyhow::Result<()> {
                     eprintln!("  Features: adblock, tracker block, fingerprint protect,");
                     eprintln!("            stealth mode, HTTPS everywhere, popup block,");
                     eprintln!("            miner block, social block, ClearURLs");
-                    if *tor { eprintln!("            Tor anonymization (3-hop onion routing)"); }
+                    if *tor {
+                        eprintln!("            Tor anonymization (3-hop onion routing)");
+                    }
 
                     // Keep browser open until Ctrl+C
                     let (tx, rx) = std::sync::mpsc::channel();
-                    ctrlc::set_handler(move || { let _ = tx.send(()); }).ok();
+                    ctrlc::set_handler(move || {
+                        let _ = tx.send(());
+                    })
+                    .ok();
                     let _ = rx.recv();
                     eprintln!("\n  Browser closed.");
                     drop(proc);
@@ -4365,9 +5835,18 @@ fn real_main() -> anyhow::Result<()> {
 
                     match action {
                         ScheduleAction::Add {
-                            name, script, cron, every, daily,
-                            headless, plugins, device, tor, proxy,
-                            max_runs, timeout,
+                            name,
+                            script,
+                            cron,
+                            every,
+                            daily,
+                            headless,
+                            plugins,
+                            device,
+                            tor,
+                            proxy,
+                            max_runs,
+                            timeout,
                         } => {
                             // Determine frequency
                             let freq = if let Some(expr) = cron {
@@ -4379,7 +5858,10 @@ fn real_main() -> anyhow::Result<()> {
                             } else if let Some(interval) = every {
                                 match parse_interval(interval) {
                                     Ok(secs) => Frequency::Interval(secs),
-                                    Err(e) => { eprintln!("Invalid interval: {e}"); std::process::exit(1); }
+                                    Err(e) => {
+                                        eprintln!("Invalid interval: {e}");
+                                        std::process::exit(1);
+                                    }
                                 }
                             } else if let Some(time) = daily {
                                 if let Err(e) = validate_daily_time(time) {
@@ -4435,33 +5917,48 @@ fn real_main() -> anyhow::Result<()> {
                             let mut store = ScheduleStore::load(&store_path);
                             match store.remove(name) {
                                 Ok(_) => {
-                                    if let Err(e) = store.save(&store_path) { eprintln!("Warning: {e}"); }
+                                    if let Err(e) = store.save(&store_path) {
+                                        eprintln!("Warning: {e}");
+                                    }
                                     eprintln!("Schedule '{}' removed", name);
                                 }
-                                Err(e) => { eprintln!("{e}"); std::process::exit(1); }
+                                Err(e) => {
+                                    eprintln!("{e}");
+                                    std::process::exit(1);
+                                }
                             }
                         }
                         ScheduleAction::Pause { name } => {
                             let mut store = ScheduleStore::load(&store_path);
                             match store.pause(name) {
                                 Ok(()) => {
-                                    if let Err(e) = store.save(&store_path) { eprintln!("Warning: {e}"); }
+                                    if let Err(e) = store.save(&store_path) {
+                                        eprintln!("Warning: {e}");
+                                    }
                                     eprintln!("Schedule '{}' paused", name);
                                 }
-                                Err(e) => { eprintln!("{e}"); std::process::exit(1); }
+                                Err(e) => {
+                                    eprintln!("{e}");
+                                    std::process::exit(1);
+                                }
                             }
                         }
                         ScheduleAction::Resume { name } => {
                             let mut store = ScheduleStore::load(&store_path);
                             match store.resume(name) {
                                 Ok(()) => {
-                                    if let Err(e) = store.save(&store_path) { eprintln!("Warning: {e}"); }
+                                    if let Err(e) = store.save(&store_path) {
+                                        eprintln!("Warning: {e}");
+                                    }
                                     eprintln!("Schedule '{}' resumed", name);
                                     if let Some(j) = store.get(name) {
                                         eprintln!("  Next run: {}", j.next_run_display());
                                     }
                                 }
-                                Err(e) => { eprintln!("{e}"); std::process::exit(1); }
+                                Err(e) => {
+                                    eprintln!("{e}");
+                                    std::process::exit(1);
+                                }
                             }
                         }
                         ScheduleAction::Run { name } => {
@@ -4472,34 +5969,64 @@ fn real_main() -> anyhow::Result<()> {
                                     eprintln!("Running '{}' now...", name);
                                     let exe = match std::env::current_exe() {
                                         Ok(e) => e,
-                                        Err(e) => { eprintln!("Cannot find tallow binary: {e}"); std::process::exit(1); }
+                                        Err(e) => {
+                                            eprintln!("Cannot find tallow binary: {e}");
+                                            std::process::exit(1);
+                                        }
                                     };
                                     let start = std::time::Instant::now();
                                     let mut cmd = std::process::Command::new(&exe);
                                     cmd.arg("run").arg(&j.script);
                                     // Pass job args
-                                    for arg in &j.args { cmd.arg(arg); }
+                                    for arg in &j.args {
+                                        cmd.arg(arg);
+                                    }
                                     // Pass browser options as env vars
-                                    if j.headless { cmd.env("TALLOW_HEADLESS", "1"); }
+                                    if j.headless {
+                                        cmd.env("TALLOW_HEADLESS", "1");
+                                    }
                                     cmd.env("TALLOW_PLUGINS", &j.plugins);
-                                    if let Some(ref d) = j.device { cmd.env("TALLOW_DEVICE", d); }
-                                    if j.tor { cmd.env("TALLOW_TOR", "1"); }
-                                    if let Some(ref p) = j.proxy { cmd.env("TALLOW_PROXY", p); }
+                                    if let Some(ref d) = j.device {
+                                        cmd.env("TALLOW_DEVICE", d);
+                                    }
+                                    if j.tor {
+                                        cmd.env("TALLOW_TOR", "1");
+                                    }
+                                    if let Some(ref p) = j.proxy {
+                                        cmd.env("TALLOW_PROXY", p);
+                                    }
                                     // Set env vars
-                                    for (k, v) in &j.env_vars { cmd.env(k, v); }
-                                    if let Some(ref wd) = j.work_dir { cmd.current_dir(wd); }
+                                    for (k, v) in &j.env_vars {
+                                        cmd.env(k, v);
+                                    }
+                                    if let Some(ref wd) = j.work_dir {
+                                        cmd.current_dir(wd);
+                                    }
 
                                     let status = cmd.status();
                                     let duration = start.elapsed().as_secs();
                                     match status {
                                         Ok(s) if s.success() => {
                                             eprintln!("'{}' completed ({}s)", name, duration);
-                                            if let Some(jm) = store.get_mut(name) { jm.mark_ran("ok", duration); }
+                                            if let Some(jm) = store.get_mut(name) {
+                                                jm.mark_ran("ok", duration);
+                                            }
                                         }
                                         Ok(s) => {
-                                            eprintln!("'{}' exited with code {} ({}s)", name, s.code().unwrap_or(-1), duration);
+                                            eprintln!(
+                                                "'{}' exited with code {} ({}s)",
+                                                name,
+                                                s.code().unwrap_or(-1),
+                                                duration
+                                            );
                                             if let Some(jm) = store.get_mut(name) {
-                                                jm.mark_ran(&format!("error: exit {}", s.code().unwrap_or(-1)), duration);
+                                                jm.mark_ran(
+                                                    &format!(
+                                                        "error: exit {}",
+                                                        s.code().unwrap_or(-1)
+                                                    ),
+                                                    duration,
+                                                );
                                             }
                                         }
                                         Err(e) => {
@@ -4509,7 +6036,9 @@ fn real_main() -> anyhow::Result<()> {
                                             }
                                         }
                                     }
-                                    if let Err(e) = store.save(&store_path) { eprintln!("Warning: {e}"); }
+                                    if let Err(e) = store.save(&store_path) {
+                                        eprintln!("Warning: {e}");
+                                    }
                                 }
                                 None => {
                                     eprintln!("Schedule '{}' not found", name);
@@ -4531,38 +6060,82 @@ fn real_main() -> anyhow::Result<()> {
                                     eprintln!("Schedule: {}", j.name);
                                     eprintln!("  Script:      {}", j.script);
                                     eprintln!("  Frequency:   {}", j.frequency_display());
-                                    eprintln!("  Status:      {}", if j.running { "running" } else if j.enabled { "active" } else { "paused" });
+                                    eprintln!(
+                                        "  Status:      {}",
+                                        if j.running {
+                                            "running"
+                                        } else if j.enabled {
+                                            "active"
+                                        } else {
+                                            "paused"
+                                        }
+                                    );
                                     eprintln!("  Headless:    {}", j.headless);
                                     eprintln!("  Plugins:     {}", j.plugins);
-                                    if let Some(ref d) = j.device { eprintln!("  Device:      {}", d); }
-                                    if j.tor { eprintln!("  Tor:         enabled"); }
-                                    if let Some(ref p) = j.proxy { eprintln!("  Proxy:       {}", p); }
-                                    eprintln!("  Created:     {}", format_epoch_simple(j.created_at));
+                                    if let Some(ref d) = j.device {
+                                        eprintln!("  Device:      {}", d);
+                                    }
+                                    if j.tor {
+                                        eprintln!("  Tor:         enabled");
+                                    }
+                                    if let Some(ref p) = j.proxy {
+                                        eprintln!("  Proxy:       {}", p);
+                                    }
+                                    eprintln!(
+                                        "  Created:     {}",
+                                        format_epoch_simple(j.created_at)
+                                    );
                                     eprintln!("  Next run:    {}", j.next_run_display());
                                     eprintln!("  Last run:    {}", j.last_run_display());
                                     eprintln!("  Run count:   {}", j.run_count);
-                                    if let Some(d) = j.last_duration_secs { eprintln!("  Last dur:    {}s", d); }
-                                    if let Some(max) = j.max_runs { eprintln!("  Max runs:    {}", max); }
-                                    if let Some(t) = j.timeout_secs { eprintln!("  Timeout:     {}s", t); }
+                                    if let Some(d) = j.last_duration_secs {
+                                        eprintln!("  Last dur:    {}s", d);
+                                    }
+                                    if let Some(max) = j.max_runs {
+                                        eprintln!("  Max runs:    {}", max);
+                                    }
+                                    if let Some(t) = j.timeout_secs {
+                                        eprintln!("  Timeout:     {}s", t);
+                                    }
                                     if j.retry_count > 0 {
-                                        eprintln!("  Retries:     {} ({}s delay, backoff: {})",
-                                            j.retry_count, j.retry_delay_secs, j.retry_backoff);
+                                        eprintln!(
+                                            "  Retries:     {} ({}s delay, backoff: {})",
+                                            j.retry_count, j.retry_delay_secs, j.retry_backoff
+                                        );
                                     }
                                     if j.tz_offset_secs != 0 {
-                                        eprintln!("  Timezone:    UTC{:+}", j.tz_offset_secs / 3600);
+                                        eprintln!(
+                                            "  Timezone:    UTC{:+}",
+                                            j.tz_offset_secs / 3600
+                                        );
                                     }
                                     if !j.env_vars.is_empty() {
                                         eprintln!("  Env vars:    {}", j.env_vars.len());
                                     }
-                                    if let Some(ref wd) = j.work_dir { eprintln!("  Work dir:    {}", wd); }
-                                    eprintln!("  Overlap:     {}", if j.allow_overlap { "allowed" } else { "prevented" });
+                                    if let Some(ref wd) = j.work_dir {
+                                        eprintln!("  Work dir:    {}", wd);
+                                    }
+                                    eprintln!(
+                                        "  Overlap:     {}",
+                                        if j.allow_overlap {
+                                            "allowed"
+                                        } else {
+                                            "prevented"
+                                        }
+                                    );
                                     eprintln!("  Missed:      {:?}", j.missed_policy);
-                                    eprintln!("  Last status: {}", j.last_status.as_deref().unwrap_or("-"));
+                                    eprintln!(
+                                        "  Last status: {}",
+                                        j.last_status.as_deref().unwrap_or("-")
+                                    );
                                     // Preview next 5 runs
                                     let runs = j.next_runs(5);
                                     eprintln!("  Next 5 runs:");
                                     for r in &runs {
-                                        eprintln!("    {}", tallow::browser::scheduler::format_epoch(*r));
+                                        eprintln!(
+                                            "    {}",
+                                            tallow::browser::scheduler::format_epoch(*r)
+                                        );
                                     }
                                 }
                                 None => {
@@ -4577,27 +6150,27 @@ fn real_main() -> anyhow::Result<()> {
                     use tallow::browser::config::BrowserFullConfig;
 
                     match action {
-                        BrowserConfigAction::Init => {
-                            match BrowserFullConfig::save_defaults() {
-                                Ok(()) => {
-                                    let dir = BrowserFullConfig::config_dir();
-                                    eprintln!("Browser config initialized at: {}", dir.display());
-                                    eprintln!("");
-                                    eprintln!("Created 15 config files:");
-                                    for name in BrowserFullConfig::file_names() {
-                                        eprintln!("  {name}.toml");
-                                    }
-                                    eprintln!("");
-                                    eprintln!("Edit with:  tallow browser config edit <file>");
-                                    eprintln!("Set value:  tallow browser config set plugins.adblock false");
-                                    eprintln!("Show all:   tallow browser config show");
+                        BrowserConfigAction::Init => match BrowserFullConfig::save_defaults() {
+                            Ok(()) => {
+                                let dir = BrowserFullConfig::config_dir();
+                                eprintln!("Browser config initialized at: {}", dir.display());
+                                eprintln!("");
+                                eprintln!("Created 15 config files:");
+                                for name in BrowserFullConfig::file_names() {
+                                    eprintln!("  {name}.toml");
                                 }
-                                Err(e) => {
-                                    eprintln!("Failed to initialize config: {e}");
-                                    std::process::exit(1);
-                                }
+                                eprintln!("");
+                                eprintln!("Edit with:  tallow browser config edit <file>");
+                                eprintln!(
+                                    "Set value:  tallow browser config set plugins.adblock false"
+                                );
+                                eprintln!("Show all:   tallow browser config show");
                             }
-                        }
+                            Err(e) => {
+                                eprintln!("Failed to initialize config: {e}");
+                                std::process::exit(1);
+                            }
+                        },
                         BrowserConfigAction::Show { file } => {
                             let config = BrowserFullConfig::load();
                             let output = config.show(file.as_deref());
@@ -4619,44 +6192,42 @@ fn real_main() -> anyhow::Result<()> {
                                 .or_else(|_| std::env::var("VISUAL"))
                                 .unwrap_or_else(|_| {
                                     #[cfg(target_os = "windows")]
-                                    { "notepad".to_string() }
+                                    {
+                                        "notepad".to_string()
+                                    }
                                     #[cfg(not(target_os = "windows"))]
-                                    { "vi".to_string() }
+                                    {
+                                        "vi".to_string()
+                                    }
                                 });
 
                             eprintln!("Opening {} with {editor}...", path.display());
-                            let status = std::process::Command::new(&editor)
-                                .arg(&path)
-                                .status();
+                            let status = std::process::Command::new(&editor).arg(&path).status();
 
                             match status {
                                 Ok(s) if s.success() => {}
-                                Ok(s) => eprintln!("Editor exited with: {}", s.code().unwrap_or(-1)),
+                                Ok(s) => {
+                                    eprintln!("Editor exited with: {}", s.code().unwrap_or(-1))
+                                }
                                 Err(e) => eprintln!("Failed to open editor '{editor}': {e}"),
                             }
                         }
-                        BrowserConfigAction::Reset { file } => {
-                            match file {
-                                Some(name) => {
-                                    match BrowserFullConfig::save_default_file(name) {
-                                        Ok(()) => eprintln!("Reset {name}.toml to defaults"),
-                                        Err(e) => {
-                                            eprintln!("Failed to reset: {e}");
-                                            std::process::exit(1);
-                                        }
-                                    }
+                        BrowserConfigAction::Reset { file } => match file {
+                            Some(name) => match BrowserFullConfig::save_default_file(name) {
+                                Ok(()) => eprintln!("Reset {name}.toml to defaults"),
+                                Err(e) => {
+                                    eprintln!("Failed to reset: {e}");
+                                    std::process::exit(1);
                                 }
-                                None => {
-                                    match BrowserFullConfig::save_defaults() {
-                                        Ok(()) => eprintln!("All config files reset to defaults"),
-                                        Err(e) => {
-                                            eprintln!("Failed to reset: {e}");
-                                            std::process::exit(1);
-                                        }
-                                    }
+                            },
+                            None => match BrowserFullConfig::save_defaults() {
+                                Ok(()) => eprintln!("All config files reset to defaults"),
+                                Err(e) => {
+                                    eprintln!("Failed to reset: {e}");
+                                    std::process::exit(1);
                                 }
-                            }
-                        }
+                            },
+                        },
                         BrowserConfigAction::Set { key, value } => {
                             match BrowserFullConfig::set_value(key, value) {
                                 Ok(()) => eprintln!("Set {key} = {value}"),
@@ -4674,21 +6245,30 @@ fn real_main() -> anyhow::Result<()> {
                             eprintln!("Available config files (15):");
                             eprintln!("");
                             let descriptions = [
-                                ("browser",       "Chrome launch, transport, performance"),
-                                ("plugins",       "10 plugin toggles (adblock, tracker, https, etc.)"),
-                                ("stealth",       "Anti-detection profiles + 20 evasion vectors"),
-                                ("privacy",       "PII scanning, redaction, data retention"),
-                                ("network",       "Request interception, HAR recording, WebSocket"),
-                                ("recording",     "Video capture (codec, resolution, fps, format)"),
-                                ("search",        "Engine cascade, CSE keys, profile pool"),
-                                ("emulation",     "Device profiles, viewport, timezone, geolocation"),
+                                ("browser", "Chrome launch, transport, performance"),
+                                (
+                                    "plugins",
+                                    "10 plugin toggles (adblock, tracker, https, etc.)",
+                                ),
+                                ("stealth", "Anti-detection profiles + 20 evasion vectors"),
+                                ("privacy", "PII scanning, redaction, data retention"),
+                                ("network", "Request interception, HAR recording, WebSocket"),
+                                (
+                                    "recording",
+                                    "Video capture (codec, resolution, fps, format)",
+                                ),
+                                ("search", "Engine cascade, CSE keys, profile pool"),
+                                (
+                                    "emulation",
+                                    "Device profiles, viewport, timezone, geolocation",
+                                ),
                                 ("accessibility", "WCAG auditing, consent banner handling"),
-                                ("session",       "Cookie/storage persistence, encryption"),
-                                ("captcha",       "Solver backend, API keys, CAPTCHA types"),
-                                ("pool",          "Browser pool size, proxies, distributed mode"),
-                                ("tor",           "Circuit rotation, stream isolation, ports"),
-                                ("scheduler",     "Job scheduling defaults, missed policy"),
-                                ("retry",         "Backoff strategy, robots.txt, rate limiting"),
+                                ("session", "Cookie/storage persistence, encryption"),
+                                ("captcha", "Solver backend, API keys, CAPTCHA types"),
+                                ("pool", "Browser pool size, proxies, distributed mode"),
+                                ("tor", "Circuit rotation, stream isolation, ports"),
+                                ("scheduler", "Job scheduling defaults, missed policy"),
+                                ("retry", "Backoff strategy, robots.txt, rate limiting"),
                             ];
                             for (name, desc) in &descriptions {
                                 eprintln!("  {name:<16} {desc}");
@@ -4711,11 +6291,17 @@ fn real_main() -> anyhow::Result<()> {
                     match rt.block_on(tallow::tor::TorManager::start(*instances)) {
                         Ok(mgr) => {
                             for inst in mgr.instances() {
-                                eprintln!("  SOCKS: socks5://127.0.0.1:{}  Control: {}", inst.socks_port, inst.control_port);
+                                eprintln!(
+                                    "  SOCKS: socks5://127.0.0.1:{}  Control: {}",
+                                    inst.socks_port, inst.control_port
+                                );
                             }
                             eprintln!("\nTor is running. Press Ctrl+C to stop.");
                             let (tx, rx) = std::sync::mpsc::channel();
-                            ctrlc::set_handler(move || { let _ = tx.send(()); }).ok();
+                            ctrlc::set_handler(move || {
+                                let _ = tx.send(());
+                            })
+                            .ok();
                             let _ = rx.recv();
                             eprintln!("\nStopping Tor...");
                             drop(mgr);
@@ -4724,7 +6310,9 @@ fn real_main() -> anyhow::Result<()> {
                     }
                 }
                 TorAction::Stop => {
-                    eprintln!("Note: Managed Tor instances stop automatically when the process exits.");
+                    eprintln!(
+                        "Note: Managed Tor instances stop automatically when the process exits."
+                    );
                     eprintln!("To stop background instances, kill their processes manually.");
                 }
                 TorAction::Status => {
@@ -4741,12 +6329,34 @@ fn real_main() -> anyhow::Result<()> {
             }
             return Ok(());
         }
+        Command::Daemon { action } => {
+            let rt = tokio::runtime::Runtime::new()?;
+            rt.block_on(async {
+                match action {
+                    DaemonAction::Status => tallow::cli::daemon::daemon_status().await,
+                    DaemonAction::Stop => tallow::cli::daemon::daemon_stop().await,
+                }
+            })?;
+            return Ok(());
+        }
+        Command::Job { action } => {
+            let rt = tokio::runtime::Runtime::new()?;
+            rt.block_on(async {
+                match action {
+                    JobAction::List { ref status } => tallow::cli::daemon::job_list(status.clone()).await,
+                    JobAction::Submit { ref script } => tallow::cli::daemon::job_submit(script).await,
+                    JobAction::Show { ref id } => tallow::cli::daemon::job_show(id).await,
+                    JobAction::History { ref id } => tallow::cli::daemon::job_history(id).await,
+                }
+            })?;
+            return Ok(());
+        }
         Command::Ffmpeg { ref action } => {
             match action {
                 FfmpegAction::Install => ffmpeg_install(),
-                FfmpegAction::Path    => ffmpeg_path(),
+                FfmpegAction::Path => ffmpeg_path(),
                 FfmpegAction::Version => ffmpeg_version(),
-                FfmpegAction::Remove  => ffmpeg_remove(),
+                FfmpegAction::Remove => ffmpeg_remove(),
             }
             return Ok(());
         }
@@ -4776,9 +6386,15 @@ fn real_main() -> anyhow::Result<()> {
             return Ok(());
         }
         Command::TwoWaySync {
-            ref left, ref right,
-            ref conflicts, dry_run,
-            ref db, threads, ref exclude, plan: show_plan, quiet,
+            ref left,
+            ref right,
+            ref conflicts,
+            dry_run,
+            ref db,
+            threads,
+            ref exclude,
+            plan: show_plan,
+            quiet,
         } => {
             // Build DB path: explicit --db or default to .tallow-sync.db in left dir
             let db_path = if let Some(p) = db {
@@ -4786,7 +6402,7 @@ fn real_main() -> anyhow::Result<()> {
             } else {
                 left.join(".tallow-sync.db").to_string_lossy().to_string()
             };
-            let left_str  = left.to_string_lossy().to_string();
+            let left_str = left.to_string_lossy().to_string();
             let right_str = right.to_string_lossy().to_string();
 
             // Configure rayon thread pool for scanning
@@ -4800,7 +6416,9 @@ fn real_main() -> anyhow::Result<()> {
                 eprintln!("  Right:    {}", right_str);
                 eprintln!("  Strategy: {}", conflicts);
                 eprintln!("  DB:       {}", db_path);
-                if dry_run { eprintln!("  DRY RUN (no changes will be made)"); }
+                if dry_run {
+                    eprintln!("  DRY RUN (no changes will be made)");
+                }
                 eprintln!();
             }
 
@@ -4834,21 +6452,37 @@ fn real_main() -> anyhow::Result<()> {
             if let Some(ref pv) = plan_val {
                 if let tallow::interp::Value::Struct { fields, .. } = pv {
                     let get_count = |k: &str| -> i128 {
-                        fields.iter().find(|(fk, _)| fk == k)
-                            .and_then(|(_, v)| if let tallow::interp::Value::Array(a) = v { Some(a.len() as i128) }
-                                       else if let tallow::interp::Value::Int(n) = v { Some(*n) }
-                                       else { None })
+                        fields
+                            .iter()
+                            .find(|(fk, _)| fk == k)
+                            .and_then(|(_, v)| {
+                                if let tallow::interp::Value::Array(a) = v {
+                                    Some(a.len() as i128)
+                                } else if let tallow::interp::Value::Int(n) = v {
+                                    Some(*n)
+                                } else {
+                                    None
+                                }
+                            })
                             .unwrap_or(0)
                     };
-                    let l2r      = get_count("copy_left_to_right");
-                    let r2l      = get_count("copy_right_to_left");
-                    let del_l    = get_count("delete_left");
-                    let del_r    = get_count("delete_right");
-                    let confl    = get_count("conflicts");
-                    let skip_n   = fields.iter().find(|(k,_)| k == "skip")
-                        .and_then(|(_, v)| if let tallow::interp::Value::Int(n) = v { Some(*n) } else { None })
+                    let l2r = get_count("copy_left_to_right");
+                    let r2l = get_count("copy_right_to_left");
+                    let del_l = get_count("delete_left");
+                    let del_r = get_count("delete_right");
+                    let confl = get_count("conflicts");
+                    let skip_n = fields
+                        .iter()
+                        .find(|(k, _)| k == "skip")
+                        .and_then(|(_, v)| {
+                            if let tallow::interp::Value::Int(n) = v {
+                                Some(*n)
+                            } else {
+                                None
+                            }
+                        })
                         .unwrap_or(0);
-                    let total    = get_count("total_actions");
+                    let total = get_count("total_actions");
 
                     if !quiet {
                         eprintln!("Sync plan:");
@@ -4856,7 +6490,10 @@ fn real_main() -> anyhow::Result<()> {
                         eprintln!("  Copy right -> left  : {}", r2l);
                         eprintln!("  Delete left         : {}", del_l);
                         eprintln!("  Delete right        : {}", del_r);
-                        eprintln!("  Conflicts           : {} (strategy: {})", confl, conflicts);
+                        eprintln!(
+                            "  Conflicts           : {} (strategy: {})",
+                            confl, conflicts
+                        );
                         eprintln!("  Unchanged (skip)    : {}", skip_n);
                         eprintln!("  ──────────────────────");
                         eprintln!("  Total actions       : {}", total);
@@ -4895,16 +6532,34 @@ fn real_main() -> anyhow::Result<()> {
             ) {
                 Ok(result) => {
                     if let tallow::interp::Value::Struct { fields, .. } = &result {
-                        let get_int = |k: &str| fields.iter().find(|(fk,_)| fk == k)
-                            .and_then(|(_, v)| if let tallow::interp::Value::Int(n) = v { Some(*n) } else { None })
-                            .unwrap_or(0);
-                        let copied   = get_int("files_copied");
-                        let deleted  = get_int("files_deleted");
+                        let get_int = |k: &str| {
+                            fields
+                                .iter()
+                                .find(|(fk, _)| fk == k)
+                                .and_then(|(_, v)| {
+                                    if let tallow::interp::Value::Int(n) = v {
+                                        Some(*n)
+                                    } else {
+                                        None
+                                    }
+                                })
+                                .unwrap_or(0)
+                        };
+                        let copied = get_int("files_copied");
+                        let deleted = get_int("files_deleted");
                         let resolved = get_int("conflicts_resolved");
-                        let skipped  = get_int("conflicts_skipped");
-                        let bytes    = get_int("bytes_copied");
-                        let errors: Vec<String> = fields.iter().find(|(k,_)| k == "errors")
-                            .and_then(|(_, v)| if let tallow::interp::Value::Array(a) = v { Some(a.iter().map(|e| e.as_string()).collect()) } else { None })
+                        let skipped = get_int("conflicts_skipped");
+                        let bytes = get_int("bytes_copied");
+                        let errors: Vec<String> = fields
+                            .iter()
+                            .find(|(k, _)| k == "errors")
+                            .and_then(|(_, v)| {
+                                if let tallow::interp::Value::Array(a) = v {
+                                    Some(a.iter().map(|e| e.as_string()).collect())
+                                } else {
+                                    None
+                                }
+                            })
                             .unwrap_or_default();
 
                         let elapsed = start.elapsed();
@@ -4919,7 +6574,9 @@ fn real_main() -> anyhow::Result<()> {
                             eprintln!("  Data copied    : {:.1} MiB", mb);
                             if !errors.is_empty() {
                                 eprintln!("  Errors ({}):", errors.len());
-                                for e in &errors { eprintln!("    - {}", e); }
+                                for e in &errors {
+                                    eprintln!("    - {}", e);
+                                }
                             }
                         }
 
@@ -4951,43 +6608,114 @@ fn real_main() -> anyhow::Result<()> {
             match action {
                 VaultAction::Create { path, name } => {
                     let pw = get_password();
-                    if pw.is_empty() { eprintln!("error: password cannot be empty"); std::process::exit(1); }
-                    match vault::VaultDatabase::create(path.to_str().unwrap_or("vault.twv"), &pw, name) {
-                        Ok(db) => eprintln!("Vault created: {} ({} entries)", path.display(), db.entry_count()),
-                        Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                    if pw.is_empty() {
+                        eprintln!("error: password cannot be empty");
+                        std::process::exit(1);
+                    }
+                    match vault::VaultDatabase::create(
+                        path.to_str().unwrap_or("vault.twv"),
+                        &pw,
+                        name,
+                    ) {
+                        Ok(db) => eprintln!(
+                            "Vault created: {} ({} entries)",
+                            path.display(),
+                            db.entry_count()
+                        ),
+                        Err(e) => {
+                            eprintln!("error: {e}");
+                            std::process::exit(1);
+                        }
                     }
                 }
-                VaultAction::Add { path, entry_type, name, username, password, url, content, totp, folder } => {
+                VaultAction::Add {
+                    path,
+                    entry_type,
+                    name,
+                    username,
+                    password,
+                    url,
+                    content,
+                    totp,
+                    folder,
+                } => {
                     let pw = get_password();
-                    let mut db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
-                        Ok(d) => d, Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                    let mut db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw)
+                    {
+                        Ok(d) => d,
+                        Err(e) => {
+                            eprintln!("error: {e}");
+                            std::process::exit(1);
+                        }
                     };
                     let entry = match entry_type.as_str() {
                         "login" => {
                             let pass = password.clone().unwrap_or_else(|| {
-                                vault::generate::generate_password(&vault::generate::PasswordOptions::default())
+                                vault::generate::generate_password(
+                                    &vault::generate::PasswordOptions::default(),
+                                )
                             });
-                            let urls = url.as_deref().map(|u| vec![u.to_string()]).unwrap_or_default();
-                            let mut e = vault::VaultEntry::new_login(name, username.as_deref().unwrap_or(""), &pass, urls);
-                            if let Some(t) = totp { if let vault::EntryData::Login(ref mut d) = e.data { d.totp_secret = Some(t.clone()); } }
+                            let urls = url
+                                .as_deref()
+                                .map(|u| vec![u.to_string()])
+                                .unwrap_or_default();
+                            let mut e = vault::VaultEntry::new_login(
+                                name,
+                                username.as_deref().unwrap_or(""),
+                                &pass,
+                                urls,
+                            );
+                            if let Some(t) = totp {
+                                if let vault::EntryData::Login(ref mut d) = e.data {
+                                    d.totp_secret = Some(t.clone());
+                                }
+                            }
                             e
                         }
-                        "note" => vault::VaultEntry::new_note(name, content.as_deref().unwrap_or("")),
-                        "api" => vault::VaultEntry::new_api_key(name, password.as_deref().unwrap_or(""), None, url.as_deref()),
-                        "totp" => vault::VaultEntry::new_totp(name, totp.as_deref().unwrap_or(""), None, username.as_deref()),
-                        other => { eprintln!("unknown entry type: {other} (use: login, note, api, totp)"); std::process::exit(1); }
+                        "note" => {
+                            vault::VaultEntry::new_note(name, content.as_deref().unwrap_or(""))
+                        }
+                        "api" => vault::VaultEntry::new_api_key(
+                            name,
+                            password.as_deref().unwrap_or(""),
+                            None,
+                            url.as_deref(),
+                        ),
+                        "totp" => vault::VaultEntry::new_totp(
+                            name,
+                            totp.as_deref().unwrap_or(""),
+                            None,
+                            username.as_deref(),
+                        ),
+                        other => {
+                            eprintln!("unknown entry type: {other} (use: login, note, api, totp)");
+                            std::process::exit(1);
+                        }
                     };
                     let mut entry = entry;
                     entry.folder = folder.clone();
                     let entry_name = entry.name.clone();
                     db.add_entry(entry);
-                    db.save(path.to_str().unwrap_or(""), &pw).unwrap_or_else(|e| { eprintln!("save error: {e}"); std::process::exit(1); });
+                    db.save(path.to_str().unwrap_or(""), &pw)
+                        .unwrap_or_else(|e| {
+                            eprintln!("save error: {e}");
+                            std::process::exit(1);
+                        });
                     eprintln!("Added: {entry_name}");
                 }
-                VaultAction::List { path, folder, favorites, json } => {
+                VaultAction::List {
+                    path,
+                    folder,
+                    favorites,
+                    json,
+                } => {
                     let pw = get_password();
                     let db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
-                        Ok(d) => d, Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                        Ok(d) => d,
+                        Err(e) => {
+                            eprintln!("error: {e}");
+                            std::process::exit(1);
+                        }
                     };
                     let entries: Vec<&vault::VaultEntry> = if *favorites {
                         db.list_favorites()
@@ -4997,19 +6725,37 @@ fn real_main() -> anyhow::Result<()> {
                         db.entries.iter().collect()
                     };
                     if *json {
-                        println!("{}", serde_json::to_string_pretty(&entries).unwrap_or_default());
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&entries).unwrap_or_default()
+                        );
                     } else {
                         eprintln!("{}", db.summary());
                         for e in &entries {
                             let user = e.username().unwrap_or("-");
-                            eprintln!("  [{}] {} — {} ({})", &e.id[..8], e.name, user, e.entry_type());
+                            eprintln!(
+                                "  [{}] {} — {} ({})",
+                                &e.id[..8],
+                                e.name,
+                                user,
+                                e.entry_type()
+                            );
                         }
                     }
                 }
-                VaultAction::Get { path, query, show, totp: show_totp } => {
+                VaultAction::Get {
+                    path,
+                    query,
+                    show,
+                    totp: show_totp,
+                } => {
                     let pw = get_password();
                     let db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
-                        Ok(d) => d, Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                        Ok(d) => d,
+                        Err(e) => {
+                            eprintln!("error: {e}");
+                            std::process::exit(1);
+                        }
                     };
                     let results = db.search(query);
                     if results.is_empty() {
@@ -5019,19 +6765,30 @@ fn real_main() -> anyhow::Result<()> {
                     let entry = results[0];
                     eprintln!("  Name:     {}", entry.name);
                     eprintln!("  Type:     {}", entry.entry_type());
-                    if let Some(u) = entry.username() { eprintln!("  Username: {u}"); }
+                    if let Some(u) = entry.username() {
+                        eprintln!("  Username: {u}");
+                    }
                     if let vault::EntryData::Login(ref d) = entry.data {
                         if *show {
                             eprintln!("  Password: {}", d.password);
                         } else {
                             eprintln!("  Password: ••••••••");
                         }
-                        for url in &d.urls { eprintln!("  URL:      {url}"); }
+                        for url in &d.urls {
+                            eprintln!("  URL:      {url}");
+                        }
                         if *show_totp {
                             if let Some(ref secret) = d.totp_secret {
-                                match vault::totp::generate_totp(secret, d.totp_digits.unwrap_or(6), d.totp_period.unwrap_or(30), d.totp_algorithm.as_deref().unwrap_or("SHA1")) {
+                                match vault::totp::generate_totp(
+                                    secret,
+                                    d.totp_digits.unwrap_or(6),
+                                    d.totp_period.unwrap_or(30),
+                                    d.totp_algorithm.as_deref().unwrap_or("SHA1"),
+                                ) {
                                     Ok(code) => {
-                                        let remaining = vault::totp::time_remaining(d.totp_period.unwrap_or(30));
+                                        let remaining = vault::totp::time_remaining(
+                                            d.totp_period.unwrap_or(30),
+                                        );
                                         eprintln!("  TOTP:     {code} ({remaining}s remaining)");
                                     }
                                     Err(e) => eprintln!("  TOTP error: {e}"),
@@ -5043,18 +6800,33 @@ fn real_main() -> anyhow::Result<()> {
                 VaultAction::Search { path, query } => {
                     let pw = get_password();
                     let db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
-                        Ok(d) => d, Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                        Ok(d) => d,
+                        Err(e) => {
+                            eprintln!("error: {e}");
+                            std::process::exit(1);
+                        }
                     };
                     let results = db.search(query);
                     eprintln!("{} results for '{query}':", results.len());
                     for e in &results {
-                        eprintln!("  [{}] {} — {} ({})", &e.id[..8], e.name, e.username().unwrap_or("-"), e.entry_type());
+                        eprintln!(
+                            "  [{}] {} — {} ({})",
+                            &e.id[..8],
+                            e.name,
+                            e.username().unwrap_or("-"),
+                            e.entry_type()
+                        );
                     }
                 }
                 VaultAction::Delete { path, query } => {
                     let pw = get_password();
-                    let mut db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
-                        Ok(d) => d, Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                    let mut db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw)
+                    {
+                        Ok(d) => d,
+                        Err(e) => {
+                            eprintln!("error: {e}");
+                            std::process::exit(1);
+                        }
                     };
                     let results = db.search(query);
                     if results.is_empty() {
@@ -5064,40 +6836,86 @@ fn real_main() -> anyhow::Result<()> {
                     let id = results[0].id.clone();
                     let name = results[0].name.clone();
                     db.remove_entry(&id);
-                    db.save(path.to_str().unwrap_or(""), &pw).unwrap_or_else(|e| { eprintln!("save error: {e}"); std::process::exit(1); });
+                    db.save(path.to_str().unwrap_or(""), &pw)
+                        .unwrap_or_else(|e| {
+                            eprintln!("save error: {e}");
+                            std::process::exit(1);
+                        });
                     eprintln!("Deleted: {name}");
                 }
-                VaultAction::Generate { length, passphrase, words, no_uppercase, no_digits, no_special } => {
+                VaultAction::Generate {
+                    length,
+                    passphrase,
+                    words,
+                    no_uppercase,
+                    no_digits,
+                    no_special,
+                } => {
                     if *passphrase {
-                        let opts = vault::generate::PassphraseOptions { word_count: *words, separator: "-".to_string(), capitalize: true, include_number: true };
+                        let opts = vault::generate::PassphraseOptions {
+                            word_count: *words,
+                            separator: "-".to_string(),
+                            capitalize: true,
+                            include_number: true,
+                        };
                         let pp = vault::generate::generate_passphrase(&opts);
                         let entropy = vault::generate::estimate_entropy(&pp);
                         println!("{pp}");
-                        eprintln!("  entropy: {entropy:.0} bits ({})", vault::generate::strength_rating(&pp));
+                        eprintln!(
+                            "  entropy: {entropy:.0} bits ({})",
+                            vault::generate::strength_rating(&pp)
+                        );
                     } else {
                         let opts = vault::generate::PasswordOptions {
-                            length: *length, uppercase: !no_uppercase, lowercase: true,
-                            digits: !no_digits, special: !no_special,
-                            exclude_ambiguous: false, ..Default::default()
+                            length: *length,
+                            uppercase: !no_uppercase,
+                            lowercase: true,
+                            digits: !no_digits,
+                            special: !no_special,
+                            exclude_ambiguous: false,
+                            ..Default::default()
                         };
                         let pass = vault::generate::generate_password(&opts);
                         let entropy = vault::generate::estimate_entropy(&pass);
                         println!("{pass}");
-                        eprintln!("  entropy: {entropy:.0} bits ({})", vault::generate::strength_rating(&pass));
+                        eprintln!(
+                            "  entropy: {entropy:.0} bits ({})",
+                            vault::generate::strength_rating(&pass)
+                        );
                     }
                 }
                 VaultAction::Totp { path, query } => {
                     let pw = get_password();
                     let db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
-                        Ok(d) => d, Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                        Ok(d) => d,
+                        Err(e) => {
+                            eprintln!("error: {e}");
+                            std::process::exit(1);
+                        }
                     };
                     let results = db.search(query);
-                    if results.is_empty() { eprintln!("no entries matching '{query}'"); std::process::exit(1); }
+                    if results.is_empty() {
+                        eprintln!("no entries matching '{query}'");
+                        std::process::exit(1);
+                    }
                     let entry = results[0];
                     let (secret, digits, period, algo) = match &entry.data {
-                        vault::EntryData::Login(d) => (d.totp_secret.as_deref(), d.totp_digits.unwrap_or(6), d.totp_period.unwrap_or(30), d.totp_algorithm.as_deref().unwrap_or("SHA1")),
-                        vault::EntryData::TOTP(d) => (Some(d.secret.as_str()), d.digits, d.period, d.algorithm.as_str()),
-                        _ => { eprintln!("entry has no TOTP secret"); std::process::exit(1); }
+                        vault::EntryData::Login(d) => (
+                            d.totp_secret.as_deref(),
+                            d.totp_digits.unwrap_or(6),
+                            d.totp_period.unwrap_or(30),
+                            d.totp_algorithm.as_deref().unwrap_or("SHA1"),
+                        ),
+                        vault::EntryData::TOTP(d) => (
+                            Some(d.secret.as_str()),
+                            d.digits,
+                            d.period,
+                            d.algorithm.as_str(),
+                        ),
+                        _ => {
+                            eprintln!("entry has no TOTP secret");
+                            std::process::exit(1);
+                        }
                     };
                     if let Some(s) = secret {
                         match vault::totp::generate_totp(s, digits, period, algo) {
@@ -5106,7 +6924,10 @@ fn real_main() -> anyhow::Result<()> {
                                 println!("{code}");
                                 eprintln!("  {} — {code} ({remaining}s remaining)", entry.name);
                             }
-                            Err(e) => { eprintln!("TOTP error: {e}"); std::process::exit(1); }
+                            Err(e) => {
+                                eprintln!("TOTP error: {e}");
+                                std::process::exit(1);
+                            }
                         }
                     } else {
                         eprintln!("no TOTP secret configured for '{}'", entry.name);
@@ -5116,7 +6937,11 @@ fn real_main() -> anyhow::Result<()> {
                 VaultAction::Health { path, breach } => {
                     let pw = get_password();
                     let db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
-                        Ok(d) => d, Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                        Ok(d) => d,
+                        Err(e) => {
+                            eprintln!("error: {e}");
+                            std::process::exit(1);
+                        }
                     };
                     let report = vault::health::analyze(&db.entries);
                     eprintln!("Vault Health Score: {}/100", report.score);
@@ -5124,15 +6949,31 @@ fn real_main() -> anyhow::Result<()> {
                     eprintln!("  Login entries:     {}", report.login_entries);
                     if !report.weak_passwords.is_empty() {
                         eprintln!("  Weak passwords:    {}", report.weak_passwords.len());
-                        for w in &report.weak_passwords { eprintln!("    - {} ({:.0} bits, {})", w.entry_name, w.entropy_bits, w.rating); }
+                        for w in &report.weak_passwords {
+                            eprintln!(
+                                "    - {} ({:.0} bits, {})",
+                                w.entry_name, w.entropy_bits, w.rating
+                            );
+                        }
                     }
                     if !report.reused_passwords.is_empty() {
-                        eprintln!("  Reused passwords:  {} groups", report.reused_passwords.len());
-                        for r in &report.reused_passwords { eprintln!("    - {} entries share same password: {}", r.entry_names.len(), r.entry_names.join(", ")); }
+                        eprintln!(
+                            "  Reused passwords:  {} groups",
+                            report.reused_passwords.len()
+                        );
+                        for r in &report.reused_passwords {
+                            eprintln!(
+                                "    - {} entries share same password: {}",
+                                r.entry_names.len(),
+                                r.entry_names.join(", ")
+                            );
+                        }
                     }
                     if !report.unsecured_urls.is_empty() {
                         eprintln!("  Unsecured URLs:    {}", report.unsecured_urls.len());
-                        for u in &report.unsecured_urls { eprintln!("    - {} ({})", u.entry_name, u.url); }
+                        for u in &report.unsecured_urls {
+                            eprintln!("    - {} ({})", u.entry_name, u.url);
+                        }
                     }
                     if !report.missing_totp.is_empty() {
                         eprintln!("  Missing TOTP:      {}", report.missing_totp.len());
@@ -5146,21 +6987,37 @@ fn real_main() -> anyhow::Result<()> {
                         for entry in &db.entries {
                             if let vault::EntryData::Login(ref d) = entry.data {
                                 match vault::health::check_breach_password(&d.password) {
-                                    Ok(r) if r.found => { eprintln!("    BREACHED: {} (seen {} times)", entry.name, r.count); breached += 1; }
+                                    Ok(r) if r.found => {
+                                        eprintln!(
+                                            "    BREACHED: {} (seen {} times)",
+                                            entry.name, r.count
+                                        );
+                                        breached += 1;
+                                    }
                                     _ => {}
                                 }
                             }
                         }
-                        if breached == 0 { eprintln!("    No breached passwords found."); }
+                        if breached == 0 {
+                            eprintln!("    No breached passwords found.");
+                        }
                     }
                 }
                 VaultAction::Import { path, file, format } => {
                     let pw = get_password();
-                    let mut db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
+                    let mut db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw)
+                    {
                         Ok(d) => d,
-                        Err(_) => vault::VaultDatabase::new(path.file_stem().and_then(|s| s.to_str()).unwrap_or("Imported")),
+                        Err(_) => vault::VaultDatabase::new(
+                            path.file_stem()
+                                .and_then(|s| s.to_str())
+                                .unwrap_or("Imported"),
+                        ),
                     };
-                    let content = std::fs::read_to_string(file).unwrap_or_else(|e| { eprintln!("error reading {}: {e}", file.display()); std::process::exit(1); });
+                    let content = std::fs::read_to_string(file).unwrap_or_else(|e| {
+                        eprintln!("error reading {}: {e}", file.display());
+                        std::process::exit(1);
+                    });
                     let entries = match format.as_str() {
                         "bitwarden" => vault::import_export::import_bitwarden_json(&content),
                         "keepass" => vault::import_export::import_keepass_csv(&content),
@@ -5170,56 +7027,128 @@ fn real_main() -> anyhow::Result<()> {
                         other => { eprintln!("unknown format: {other} (use: bitwarden, keepass, chrome, firefox, lastpass)"); std::process::exit(1); }
                     }.unwrap_or_else(|e| { eprintln!("import error: {e}"); std::process::exit(1); });
                     let count = entries.len();
-                    for e in entries { db.add_entry(e); }
-                    db.save(path.to_str().unwrap_or(""), &pw).unwrap_or_else(|e| { eprintln!("save error: {e}"); std::process::exit(1); });
+                    for e in entries {
+                        db.add_entry(e);
+                    }
+                    db.save(path.to_str().unwrap_or(""), &pw)
+                        .unwrap_or_else(|e| {
+                            eprintln!("save error: {e}");
+                            std::process::exit(1);
+                        });
                     eprintln!("Imported {count} entries from {}", file.display());
                 }
-                VaultAction::Export { path, output, format } => {
+                VaultAction::Export {
+                    path,
+                    output,
+                    format,
+                } => {
                     let pw = get_password();
                     let db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
-                        Ok(d) => d, Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                        Ok(d) => d,
+                        Err(e) => {
+                            eprintln!("error: {e}");
+                            std::process::exit(1);
+                        }
                     };
                     match format.as_str() {
                         "json" => {
-                            let json = vault::import_export::export_bitwarden_json(&db.entries).unwrap_or_else(|e| { eprintln!("export error: {e}"); std::process::exit(1); });
-                            std::fs::write(output, json).unwrap_or_else(|e| { eprintln!("write error: {e}"); std::process::exit(1); });
+                            let json = vault::import_export::export_bitwarden_json(&db.entries)
+                                .unwrap_or_else(|e| {
+                                    eprintln!("export error: {e}");
+                                    std::process::exit(1);
+                                });
+                            std::fs::write(output, json).unwrap_or_else(|e| {
+                                eprintln!("write error: {e}");
+                                std::process::exit(1);
+                            });
                         }
                         "csv" => {
-                            let csv = vault::import_export::export_csv(&db.entries).unwrap_or_else(|e| { eprintln!("export error: {e}"); std::process::exit(1); });
-                            std::fs::write(output, csv).unwrap_or_else(|e| { eprintln!("write error: {e}"); std::process::exit(1); });
+                            let csv =
+                                vault::import_export::export_csv(&db.entries).unwrap_or_else(|e| {
+                                    eprintln!("export error: {e}");
+                                    std::process::exit(1);
+                                });
+                            std::fs::write(output, csv).unwrap_or_else(|e| {
+                                eprintln!("write error: {e}");
+                                std::process::exit(1);
+                            });
                         }
                         "encrypted" => {
-                            let data = vault::import_export::export_encrypted_json(&db.entries, &pw).unwrap_or_else(|e| { eprintln!("export error: {e}"); std::process::exit(1); });
-                            std::fs::write(output, data).unwrap_or_else(|e| { eprintln!("write error: {e}"); std::process::exit(1); });
+                            let data =
+                                vault::import_export::export_encrypted_json(&db.entries, &pw)
+                                    .unwrap_or_else(|e| {
+                                        eprintln!("export error: {e}");
+                                        std::process::exit(1);
+                                    });
+                            std::fs::write(output, data).unwrap_or_else(|e| {
+                                eprintln!("write error: {e}");
+                                std::process::exit(1);
+                            });
                         }
-                        other => { eprintln!("unknown format: {other} (use: json, csv, encrypted)"); std::process::exit(1); }
+                        other => {
+                            eprintln!("unknown format: {other} (use: json, csv, encrypted)");
+                            std::process::exit(1);
+                        }
                     }
-                    eprintln!("Exported {} entries to {}", db.entry_count(), output.display());
+                    eprintln!(
+                        "Exported {} entries to {}",
+                        db.entry_count(),
+                        output.display()
+                    );
                 }
-                VaultAction::RecoverySplit { path, threshold, shares } => {
+                VaultAction::RecoverySplit {
+                    path,
+                    threshold,
+                    shares,
+                } => {
                     let pw = get_password();
                     let _db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
-                        Ok(d) => d, Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                        Ok(d) => d,
+                        Err(e) => {
+                            eprintln!("error: {e}");
+                            std::process::exit(1);
+                        }
                     };
                     let key_bytes = blake3::hash(pw.as_bytes());
-                    match vault::share::split_master_key(key_bytes.as_bytes(), *threshold, *shares) {
+                    match vault::share::split_master_key(key_bytes.as_bytes(), *threshold, *shares)
+                    {
                         Ok(key_shares) => {
                             for s in &key_shares {
                                 let share_path = format!("{}.share-{}", path.display(), s.index);
-                                let share_json = serde_json::to_string_pretty(s).unwrap_or_default();
-                                std::fs::write(&share_path, &share_json).unwrap_or_else(|e| { eprintln!("write error: {e}"); std::process::exit(1); });
+                                let share_json =
+                                    serde_json::to_string_pretty(s).unwrap_or_default();
+                                std::fs::write(&share_path, &share_json).unwrap_or_else(|e| {
+                                    eprintln!("write error: {e}");
+                                    std::process::exit(1);
+                                });
                                 eprintln!("  Share {}/{}: {}", s.index, shares, share_path);
                             }
-                            eprintln!("Master key split into {} shares (need {} to recover)", shares, threshold);
+                            eprintln!(
+                                "Master key split into {} shares (need {} to recover)",
+                                shares, threshold
+                            );
                         }
-                        Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                        Err(e) => {
+                            eprintln!("error: {e}");
+                            std::process::exit(1);
+                        }
                     }
                 }
-                VaultAction::RecoveryCombine { path: _, share_files } => {
+                VaultAction::RecoveryCombine {
+                    path: _,
+                    share_files,
+                } => {
                     let mut shares: Vec<vault::share::KeyShare> = Vec::new();
                     for sf in share_files {
-                        let data = std::fs::read_to_string(sf).unwrap_or_else(|e| { eprintln!("error reading {}: {e}", sf.display()); std::process::exit(1); });
-                        let share: vault::share::KeyShare = serde_json::from_str(&data).unwrap_or_else(|e| { eprintln!("invalid share {}: {e}", sf.display()); std::process::exit(1); });
+                        let data = std::fs::read_to_string(sf).unwrap_or_else(|e| {
+                            eprintln!("error reading {}: {e}", sf.display());
+                            std::process::exit(1);
+                        });
+                        let share: vault::share::KeyShare = serde_json::from_str(&data)
+                            .unwrap_or_else(|e| {
+                                eprintln!("invalid share {}: {e}", sf.display());
+                                std::process::exit(1);
+                            });
                         shares.push(share);
                     }
                     match vault::share::recover_master_key(&shares) {
@@ -5228,13 +7157,20 @@ fn real_main() -> anyhow::Result<()> {
                             let key_hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
                             eprintln!("Key (hex): {key_hex}");
                         }
-                        Err(e) => { eprintln!("recovery error: {e}"); std::process::exit(1); }
+                        Err(e) => {
+                            eprintln!("recovery error: {e}");
+                            std::process::exit(1);
+                        }
                     }
                 }
                 VaultAction::Info { path } => {
                     let pw = get_password();
                     let db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
-                        Ok(d) => d, Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                        Ok(d) => d,
+                        Err(e) => {
+                            eprintln!("error: {e}");
+                            std::process::exit(1);
+                        }
                     };
                     eprintln!("Vault: {}", db.name);
                     eprintln!("  File:       {}", path.display());
@@ -5242,13 +7178,24 @@ fn real_main() -> anyhow::Result<()> {
                     eprintln!("  Updated:    {}", db.updated_at);
                     eprintln!("  Entries:    {}", db.entry_count());
                     eprintln!("  Folders:    {}", db.folders.len());
-                    eprintln!("  PQC:        {}", if db.settings.pqc_enabled { "enabled" } else { "disabled" });
+                    eprintln!(
+                        "  PQC:        {}",
+                        if db.settings.pqc_enabled {
+                            "enabled"
+                        } else {
+                            "disabled"
+                        }
+                    );
                     eprintln!("{}", db.summary());
                 }
                 VaultAction::Audit { path, json } => {
                     let pw = get_password();
                     let db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
-                        Ok(d) => d, Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                        Ok(d) => d,
+                        Err(e) => {
+                            eprintln!("error: {e}");
+                            std::process::exit(1);
+                        }
                     };
                     let report = vault::audit::full_audit(&db);
                     if *json {
@@ -5257,18 +7204,34 @@ fn real_main() -> anyhow::Result<()> {
                         eprintln!("{}", vault::audit::format_report(&report));
                     }
                 }
-                VaultAction::Sync { path, remote, strategy } => {
+                VaultAction::Sync {
+                    path,
+                    remote,
+                    strategy,
+                } => {
                     let pw = get_password();
-                    let mut local_db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
-                        Ok(d) => d, Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
-                    };
-                    let remote_db = match vault::VaultDatabase::open(remote.to_str().unwrap_or(""), &pw) {
-                        Ok(d) => d,
-                        Err(_) => {
-                            let bundle = std::fs::read(remote).unwrap_or_else(|e| { eprintln!("error: {e}"); std::process::exit(1); });
-                            vault::sync::import_sync_bundle(&bundle, &pw).unwrap_or_else(|e| { eprintln!("error: {e}"); std::process::exit(1); })
-                        }
-                    };
+                    let mut local_db =
+                        match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
+                            Ok(d) => d,
+                            Err(e) => {
+                                eprintln!("error: {e}");
+                                std::process::exit(1);
+                            }
+                        };
+                    let remote_db =
+                        match vault::VaultDatabase::open(remote.to_str().unwrap_or(""), &pw) {
+                            Ok(d) => d,
+                            Err(_) => {
+                                let bundle = std::fs::read(remote).unwrap_or_else(|e| {
+                                    eprintln!("error: {e}");
+                                    std::process::exit(1);
+                                });
+                                vault::sync::import_sync_bundle(&bundle, &pw).unwrap_or_else(|e| {
+                                    eprintln!("error: {e}");
+                                    std::process::exit(1);
+                                })
+                            }
+                        };
                     let strat = match strategy.as_str() {
                         "keep-local" => vault::sync::ConflictResolution::KeepLocal,
                         "keep-remote" => vault::sync::ConflictResolution::KeepRemote,
@@ -5276,36 +7239,85 @@ fn real_main() -> anyhow::Result<()> {
                         _ => vault::sync::ConflictResolution::KeepNewer,
                     };
                     let delta = vault::sync::merge_vaults(&mut local_db, &remote_db, strat);
-                    local_db.save(path.to_str().unwrap_or(""), &pw).unwrap_or_else(|e| { eprintln!("save error: {e}"); std::process::exit(1); });
-                    eprintln!("Sync complete: {} added, {} modified, {} deleted, {} conflicts",
-                        delta.added.len(), delta.modified.len(), delta.deleted.len(), delta.conflicts.len());
+                    local_db
+                        .save(path.to_str().unwrap_or(""), &pw)
+                        .unwrap_or_else(|e| {
+                            eprintln!("save error: {e}");
+                            std::process::exit(1);
+                        });
+                    eprintln!(
+                        "Sync complete: {} added, {} modified, {} deleted, {} conflicts",
+                        delta.added.len(),
+                        delta.modified.len(),
+                        delta.deleted.len(),
+                        delta.conflicts.len()
+                    );
                 }
                 VaultAction::SyncExport { path, output } => {
                     let pw = get_password();
                     let db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
-                        Ok(d) => d, Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                        Ok(d) => d,
+                        Err(e) => {
+                            eprintln!("error: {e}");
+                            std::process::exit(1);
+                        }
                     };
-                    let bundle = vault::sync::export_sync_bundle(&db, &pw).unwrap_or_else(|e| { eprintln!("error: {e}"); std::process::exit(1); });
-                    std::fs::write(output, &bundle).unwrap_or_else(|e| { eprintln!("error: {e}"); std::process::exit(1); });
-                    eprintln!("Sync bundle exported: {} ({} bytes)", output.display(), bundle.len());
+                    let bundle = vault::sync::export_sync_bundle(&db, &pw).unwrap_or_else(|e| {
+                        eprintln!("error: {e}");
+                        std::process::exit(1);
+                    });
+                    std::fs::write(output, &bundle).unwrap_or_else(|e| {
+                        eprintln!("error: {e}");
+                        std::process::exit(1);
+                    });
+                    eprintln!(
+                        "Sync bundle exported: {} ({} bytes)",
+                        output.display(),
+                        bundle.len()
+                    );
                 }
-                VaultAction::SshAgent { path, generate, key_name } => {
+                VaultAction::SshAgent {
+                    path,
+                    generate,
+                    key_name,
+                } => {
                     let pw = get_password();
-                    let mut db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
-                        Ok(d) => d, Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                    let mut db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw)
+                    {
+                        Ok(d) => d,
+                        Err(e) => {
+                            eprintln!("error: {e}");
+                            std::process::exit(1);
+                        }
                     };
                     if *generate {
                         let name = key_name.as_deref().unwrap_or("tallow-ed25519");
                         match vault::ssh_agent::generate_ed25519_keypair() {
                             Ok(ssh_data) => {
-                                let entry = vault::VaultEntry::new_ssh_key(name, &ssh_data.private_key, &ssh_data.public_key, &ssh_data.fingerprint, &ssh_data.key_type);
+                                let entry = vault::VaultEntry::new_ssh_key(
+                                    name,
+                                    &ssh_data.private_key,
+                                    &ssh_data.public_key,
+                                    &ssh_data.fingerprint,
+                                    &ssh_data.key_type,
+                                );
                                 eprintln!("Generated Ed25519 SSH key:");
                                 eprintln!("  Fingerprint: {}", ssh_data.fingerprint);
-                                eprintln!("  Public key:  {}", &ssh_data.public_key[..60.min(ssh_data.public_key.len())]);
+                                eprintln!(
+                                    "  Public key:  {}",
+                                    &ssh_data.public_key[..60.min(ssh_data.public_key.len())]
+                                );
                                 db.add_entry(entry);
-                                db.save(path.to_str().unwrap_or(""), &pw).unwrap_or_else(|e| { eprintln!("save error: {e}"); std::process::exit(1); });
+                                db.save(path.to_str().unwrap_or(""), &pw)
+                                    .unwrap_or_else(|e| {
+                                        eprintln!("save error: {e}");
+                                        std::process::exit(1);
+                                    });
                             }
-                            Err(e) => { eprintln!("keygen error: {e}"); std::process::exit(1); }
+                            Err(e) => {
+                                eprintln!("keygen error: {e}");
+                                std::process::exit(1);
+                            }
                         }
                     } else {
                         let agent = vault::ssh_agent::SSHAgent::load_from_vault(&db.entries);
@@ -5315,10 +7327,18 @@ fn real_main() -> anyhow::Result<()> {
                         }
                     }
                 }
-                VaultAction::AutoType { path, window_title, sequence } => {
+                VaultAction::AutoType {
+                    path,
+                    window_title,
+                    sequence,
+                } => {
                     let pw = get_password();
                     let db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
-                        Ok(d) => d, Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                        Ok(d) => d,
+                        Err(e) => {
+                            eprintln!("error: {e}");
+                            std::process::exit(1);
+                        }
                     };
                     let matching = vault::autotype::find_matching_entry(&db.entries, window_title);
                     if matching.is_empty() {
@@ -5327,13 +7347,19 @@ fn real_main() -> anyhow::Result<()> {
                     }
                     let entry = matching[0];
                     let seq = if let Some(s) = sequence {
-                        vault::autotype::parse_sequence(s).unwrap_or_else(|e| { eprintln!("parse error: {e}"); std::process::exit(1); })
+                        vault::autotype::parse_sequence(s).unwrap_or_else(|e| {
+                            eprintln!("parse error: {e}");
+                            std::process::exit(1);
+                        })
                     } else {
                         vault::autotype::default_sequence()
                     };
                     match vault::autotype::process_sequence(&seq, entry) {
                         Ok(result) => {
-                            eprintln!("Auto-type for '{}' ({} keystrokes):", entry.name, result.total_chars);
+                            eprintln!(
+                                "Auto-type for '{}' ({} keystrokes):",
+                                entry.name, result.total_chars
+                            );
                             for ks in &result.keystrokes {
                                 match ks.action.as_str() {
                                     "type" => eprint!("{}", ks.value),
@@ -5344,26 +7370,47 @@ fn real_main() -> anyhow::Result<()> {
                             }
                             eprintln!();
                         }
-                        Err(e) => { eprintln!("auto-type error: {e}"); std::process::exit(1); }
+                        Err(e) => {
+                            eprintln!("auto-type error: {e}");
+                            std::process::exit(1);
+                        }
                     }
                 }
                 VaultAction::PqcEnable { path } => {
                     let pw = get_password();
-                    let mut db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw) {
-                        Ok(d) => d, Err(e) => { eprintln!("error: {e}"); std::process::exit(1); }
+                    let mut db = match vault::VaultDatabase::open(path.to_str().unwrap_or(""), &pw)
+                    {
+                        Ok(d) => d,
+                        Err(e) => {
+                            eprintln!("error: {e}");
+                            std::process::exit(1);
+                        }
                     };
                     match vault::pqc::generate_pqc_keypair() {
                         Ok(kp) => {
                             db.settings.pqc_enabled = true;
-                            db.save(path.to_str().unwrap_or(""), &pw).unwrap_or_else(|e| { eprintln!("save error: {e}"); std::process::exit(1); });
+                            db.save(path.to_str().unwrap_or(""), &pw)
+                                .unwrap_or_else(|e| {
+                                    eprintln!("save error: {e}");
+                                    std::process::exit(1);
+                                });
                             let info = vault::pqc::pqc_strength_info();
                             eprintln!("PQC hybrid encryption enabled!");
-                            eprintln!("  Classical:  {} ({}-bit)", info.classical_algo, info.classical_bits);
-                            eprintln!("  PQC:        {} (NIST Level {})", info.pqc_algo, info.pqc_level);
+                            eprintln!(
+                                "  Classical:  {} ({}-bit)",
+                                info.classical_algo, info.classical_bits
+                            );
+                            eprintln!(
+                                "  PQC:        {} (NIST Level {})",
+                                info.pqc_algo, info.pqc_level
+                            );
                             eprintln!("  Security:   {}", info.combined_security);
                             eprintln!("  Encapsulation key: {}...", &kp.encapsulation_key[..32]);
                         }
-                        Err(e) => { eprintln!("PQC error: {e}"); std::process::exit(1); }
+                        Err(e) => {
+                            eprintln!("PQC error: {e}");
+                            std::process::exit(1);
+                        }
                     }
                 }
             }
@@ -5373,26 +7420,31 @@ fn real_main() -> anyhow::Result<()> {
             let cwd = std::env::current_dir()?;
             match action {
                 WorkspaceAction::List => {
-                    let ws_root = tallow::pkg::cli::find_workspace_root(&cwd)
-                        .ok_or_else(|| anyhow::anyhow!(
+                    let ws_root = tallow::pkg::cli::find_workspace_root(&cwd).ok_or_else(|| {
+                        anyhow::anyhow!(
                             "not inside a workspace (no tallow.toml with [workspace] found)"
-                        ))?;
+                        )
+                    })?;
                     tallow::pkg::enterprise::workspace_list(&ws_root)?;
                 }
                 WorkspaceAction::Root => {
                     tallow::pkg::enterprise::workspace_root(&cwd)?;
                 }
                 WorkspaceAction::Run { member, args } => {
-                    let ws_root = tallow::pkg::cli::find_workspace_root(&cwd)
-                        .ok_or_else(|| anyhow::anyhow!(
+                    let ws_root = tallow::pkg::cli::find_workspace_root(&cwd).ok_or_else(|| {
+                        anyhow::anyhow!(
                             "not inside a workspace (no tallow.toml with [workspace] found)"
-                        ))?;
+                        )
+                    })?;
                     tallow::pkg::enterprise::workspace_run(&ws_root, member, args)?;
                 }
             }
             return Ok(());
         }
-        Command::Doc { ref path, ref format } => {
+        Command::Doc {
+            ref path,
+            ref format,
+        } => {
             run_doc_project(path, format);
             return Ok(());
         }
@@ -5403,6 +7455,7 @@ fn real_main() -> anyhow::Result<()> {
         | Command::Lint { ref file, .. }
         | Command::Pia { ref file, .. }
         | Command::Sast { ref file, .. } => {
+            configure_throughput_runtime(throughput_threads, quiet);
             // Script runner: if --script flag or auto-detected PEP 723-style inline deps,
             // prepare a temp project with dependencies installed.
             let script_file: Option<PathBuf>;
@@ -5444,9 +7497,8 @@ fn real_main() -> anyhow::Result<()> {
                 file
             };
 
-            let source = std::fs::read_to_string(file).map_err(|e| {
-                anyhow::anyhow!("cannot read '{}': {e}", file.display())
-            })?;
+            let source = std::fs::read_to_string(file)
+                .map_err(|e| anyhow::anyhow!("cannot read '{}': {e}", file.display()))?;
             let filename = file.display().to_string();
 
             // ── Phase 1: Lex ─────────────────────────────────────────
@@ -5460,14 +7512,27 @@ fn real_main() -> anyhow::Result<()> {
             }
 
             // ── Phase 2: Parse (with error recovery — report ALL errors) ─
-            let (program, parse_errors) = tallow::parser::Parser::parse_recovering(tokens);
-            if !parse_errors.is_empty() {
-                for err in &parse_errors {
-                    let (line, col) = err.span.line_col(&source);
-                    eprintln!("error[{line}:{col}]: {err}");
+            let program = match parser_mode {
+                ParserMode::Recover => {
+                    let (program, parse_errors) = tallow::parser::Parser::parse_recovering(tokens);
+                    if !parse_errors.is_empty() {
+                        for err in &parse_errors {
+                            let (line, col) = err.span.line_col(&source);
+                            eprintln!("error[{line}:{col}]: {err}");
+                        }
+                        std::process::exit(exit_codes::COMPILE_ERROR);
+                    }
+                    program
                 }
-                std::process::exit(exit_codes::COMPILE_ERROR);
-            }
+                ParserMode::Fast => match tallow::parser::Parser::parse(tokens) {
+                    Ok(program) => program,
+                    Err(err) => {
+                        let (line, col) = err.span.line_col(&source);
+                        eprintln!("error[{line}:{col}]: {err}");
+                        std::process::exit(exit_codes::COMPILE_ERROR);
+                    }
+                },
+            };
 
             // ── Phase 2b: Resolve imports ────────────────────────────
             let mut program = program;
@@ -5508,12 +7573,8 @@ fn real_main() -> anyhow::Result<()> {
                     }
                 })
                 .flatten();
-            let constitution_diags = ConstitutionPass::new(
-                &program,
-                &env,
-                toml_content.as_deref(),
-            )
-            .check();
+            let constitution_diags =
+                ConstitutionPass::new(&program, &env, toml_content.as_deref()).check();
 
             // ── Phase 7: Stealth Pass ───────────────────────────────
             let stealth_diags = StealthPass::new(&program, &env).check();
@@ -5678,11 +7739,27 @@ fn real_main() -> anyhow::Result<()> {
             let warnings = all_diags.warning_count();
 
             match &cli.command {
-                Command::Audit { format, jurisdiction, cra, nis2, dora, ai_act, supply_chain, sast, detection_coverage, cloud, deps, .. } => {
+                Command::Audit {
+                    format,
+                    jurisdiction,
+                    cra,
+                    nis2,
+                    dora,
+                    ai_act,
+                    supply_chain,
+                    sast,
+                    detection_coverage,
+                    cloud,
+                    deps,
+                    ..
+                } => {
                     if *deps {
                         let project_dir = tallow::pkg::cli::find_project_root(
-                            &std::path::Path::new(file).parent().unwrap_or(std::path::Path::new("."))
-                        ).unwrap_or_else(|_| std::env::current_dir().unwrap_or_default());
+                            &std::path::Path::new(file)
+                                .parent()
+                                .unwrap_or(std::path::Path::new(".")),
+                        )
+                        .unwrap_or_else(|_| std::env::current_dir().unwrap_or_default());
                         tallow::pkg::enterprise::pkg_audit_deps(&project_dir, format == "json")
                             .unwrap_or_else(|e| eprintln!("audit --deps error: {e}"));
                     } else if *cloud {
@@ -5693,49 +7770,16 @@ fn real_main() -> anyhow::Result<()> {
                         run_sast_report(&program, format);
                     } else if *supply_chain {
                         run_supply_chain_audit_cmd(
-                            &program,
-                            &filename,
-                            format,
-                            errors,
-                            warnings,
-                            file,
+                            &program, &filename, format, errors, warnings, file,
                         );
                     } else if *cra {
-                        run_cra_audit(
-                            &program,
-                            &filename,
-                            format,
-                            errors,
-                            warnings,
-                            file,
-                        );
+                        run_cra_audit(&program, &filename, format, errors, warnings, file);
                     } else if *nis2 {
-                        run_nis2_audit(
-                            &program,
-                            &filename,
-                            format,
-                            errors,
-                            warnings,
-                            file,
-                        );
+                        run_nis2_audit(&program, &filename, format, errors, warnings, file);
                     } else if *dora {
-                        run_dora_audit(
-                            &program,
-                            &filename,
-                            format,
-                            errors,
-                            warnings,
-                            file,
-                        );
+                        run_dora_audit(&program, &filename, format, errors, warnings, file);
                     } else if *ai_act {
-                        run_ai_act_audit(
-                            &program,
-                            &filename,
-                            format,
-                            errors,
-                            warnings,
-                            file,
-                        );
+                        run_ai_act_audit(&program, &filename, format, errors, warnings, file);
                     } else {
                         run_audit(
                             &program,
@@ -5751,35 +7795,41 @@ fn real_main() -> anyhow::Result<()> {
                 }
                 Command::Check { format, .. } => {
                     if format == "json" {
-                        let diag_json: Vec<serde_json::Value> = all_diags.items.iter().map(|d| {
-                            let (line, col) = d.span.line_col(&source);
-                            serde_json::json!({
-                                "code": d.code,
-                                "severity": match d.severity {
-                                    tallow::error::Severity::Error => "error",
-                                    tallow::error::Severity::Warning => "warning",
-                                },
-                                "message": d.msg,
-                                "file": filename,
-                                "line": line,
-                                "column": col,
+                        let diag_json: Vec<serde_json::Value> = all_diags
+                            .items
+                            .iter()
+                            .map(|d| {
+                                let (line, col) = d.span.line_col(&source);
+                                serde_json::json!({
+                                    "code": d.code,
+                                    "severity": match d.severity {
+                                        tallow::error::Severity::Error => "error",
+                                        tallow::error::Severity::Warning => "warning",
+                                    },
+                                    "message": d.msg,
+                                    "file": filename,
+                                    "line": line,
+                                    "column": col,
+                                })
                             })
-                        }).collect();
-                        println!("{}", serde_json::to_string_pretty(&serde_json::json!({
-                            "file": filename,
-                            "errors": errors,
-                            "warnings": warnings,
-                            "items": program.items.len(),
-                            "diagnostics": diag_json,
-                        })).unwrap_or_default());
+                            .collect();
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&serde_json::json!({
+                                "file": filename,
+                                "errors": errors,
+                                "warnings": warnings,
+                                "items": program.items.len(),
+                                "diagnostics": diag_json,
+                            }))
+                            .unwrap_or_default()
+                        );
                         if errors > 0 {
                             std::process::exit(exit_codes::COMPILE_ERROR);
                         }
                     } else {
                         if errors > 0 {
-                            eprintln!(
-                                "check failed: {errors} error(s), {warnings} warning(s)"
-                            );
+                            eprintln!("check failed: {errors} error(s), {warnings} warning(s)");
                             std::process::exit(exit_codes::COMPILE_ERROR);
                         }
                         if !quiet {
@@ -5790,36 +7840,47 @@ fn real_main() -> anyhow::Result<()> {
                         }
                     }
                 }
-                Command::Build { file, target, format, .. } => {
+                Command::Build {
+                    file,
+                    target,
+                    format,
+                    ..
+                } => {
                     if format == "json" {
-                        let diag_json: Vec<serde_json::Value> = all_diags.items.iter().map(|d| {
-                            let (line, col) = d.span.line_col(&source);
-                            serde_json::json!({
-                                "code": d.code,
-                                "severity": match d.severity {
-                                    tallow::error::Severity::Error => "error",
-                                    tallow::error::Severity::Warning => "warning",
-                                },
-                                "message": d.msg,
-                                "file": filename,
-                                "line": line,
-                                "column": col,
+                        let diag_json: Vec<serde_json::Value> = all_diags
+                            .items
+                            .iter()
+                            .map(|d| {
+                                let (line, col) = d.span.line_col(&source);
+                                serde_json::json!({
+                                    "code": d.code,
+                                    "severity": match d.severity {
+                                        tallow::error::Severity::Error => "error",
+                                        tallow::error::Severity::Warning => "warning",
+                                    },
+                                    "message": d.msg,
+                                    "file": filename,
+                                    "line": line,
+                                    "column": col,
+                                })
                             })
-                        }).collect();
+                            .collect();
                         if errors > 0 {
-                            println!("{}", serde_json::to_string_pretty(&serde_json::json!({
-                                "file": filename,
-                                "success": false,
-                                "errors": errors,
-                                "warnings": warnings,
-                                "diagnostics": diag_json,
-                            })).unwrap_or_default());
+                            println!(
+                                "{}",
+                                serde_json::to_string_pretty(&serde_json::json!({
+                                    "file": filename,
+                                    "success": false,
+                                    "errors": errors,
+                                    "warnings": warnings,
+                                    "diagnostics": diag_json,
+                                }))
+                                .unwrap_or_default()
+                            );
                             std::process::exit(exit_codes::COMPILE_ERROR);
                         }
                     } else if errors > 0 {
-                        eprintln!(
-                            "build failed: {errors} error(s), {warnings} warning(s)"
-                        );
+                        eprintln!("build failed: {errors} error(s), {warnings} warning(s)");
                         std::process::exit(exit_codes::COMPILE_ERROR);
                     }
 
@@ -5845,16 +7906,26 @@ fn real_main() -> anyhow::Result<()> {
                     };
 
                     let source_dir = file.parent().map(|p| p.display().to_string());
-                    match CodeGen::compile_with_target_and_source_dir(&program, &env, &output, target_config, source_dir) {
+                    match CodeGen::compile_with_target_and_source_dir(
+                        &program,
+                        &env,
+                        &output,
+                        target_config,
+                        source_dir,
+                    ) {
                         Ok(()) => {
                             if format == "json" {
-                                println!("{}", serde_json::to_string_pretty(&serde_json::json!({
-                                    "file": filename,
-                                    "success": true,
-                                    "output": output.display().to_string(),
-                                    "errors": 0,
-                                    "warnings": warnings,
-                                })).unwrap_or_default());
+                                println!(
+                                    "{}",
+                                    serde_json::to_string_pretty(&serde_json::json!({
+                                        "file": filename,
+                                        "success": true,
+                                        "output": output.display().to_string(),
+                                        "errors": 0,
+                                        "warnings": warnings,
+                                    }))
+                                    .unwrap_or_default()
+                                );
                             } else if !quiet {
                                 println!("built: {}", output.display());
                                 if warnings > 0 {
@@ -5868,20 +7939,26 @@ fn real_main() -> anyhow::Result<()> {
                         }
                     }
                 }
-                Command::Run { program_args, target, contracts, .. } => {
+                Command::Run {
+                    program_args,
+                    target,
+                    contracts,
+                    ..
+                } => {
                     // Warn about cross-compilation when using --target with run
                     if let Some(t) = &target {
                         let host = tallow::codegen::TargetConfig::host();
                         if let Ok(tc) = tallow::codegen::TargetConfig::from_target_str(t) {
                             if tc.triple != host.triple {
-                                eprintln!("warning: Cross-compiled binary for {} may not run on this host", tc.triple);
+                                eprintln!(
+                                    "warning: Cross-compiled binary for {} may not run on this host",
+                                    tc.triple
+                                );
                             }
                         }
                     }
                     if errors > 0 {
-                        eprintln!(
-                            "run failed: {errors} error(s), {warnings} warning(s)"
-                        );
+                        eprintln!("run failed: {errors} error(s), {warnings} warning(s)");
                         std::process::exit(exit_codes::COMPILE_ERROR);
                     }
                     // Auto-install missing dependencies before execution
@@ -5922,7 +7999,10 @@ fn real_main() -> anyhow::Result<()> {
                     }
                 }
                 Command::Lint { format, .. } => {
-                    run_lint(&program, &env, &filename, errors, warnings, format, &all_diags, &source, quiet);
+                    run_lint(
+                        &program, &env, &filename, errors, warnings, format, &all_diags, &source,
+                        quiet,
+                    );
                 }
                 Command::Pia { format, .. } => {
                     let report = generate_pia_report(&program, &env, &filename);
@@ -6031,8 +8111,9 @@ const STDLIB_MODULES: &[&str] = &[
 /// optionally fix) any imports that are neither stdlib nor declared.
 fn run_check_deps(fix: bool) -> anyhow::Result<()> {
     let cwd = std::env::current_dir()?;
-    let project_root = tallow::pkg::cli::find_project_root(&cwd)
-        .map_err(|_| anyhow::anyhow!("could not find tallow.toml in current directory or any parent"))?;
+    let project_root = tallow::pkg::cli::find_project_root(&cwd).map_err(|_| {
+        anyhow::anyhow!("could not find tallow.toml in current directory or any parent")
+    })?;
 
     let toml_path = project_root.join("tallow.toml");
     let toml_content = std::fs::read_to_string(&toml_path)
@@ -6078,9 +8159,9 @@ fn run_check_deps(fix: bool) -> anyhow::Result<()> {
                         if module.is_empty() {
                             continue;
                         }
-                        let is_stdlib = STDLIB_MODULES.iter().any(|s| {
-                            module == *s || module.starts_with(&format!("{}.", s))
-                        });
+                        let is_stdlib = STDLIB_MODULES
+                            .iter()
+                            .any(|s| module == *s || module.starts_with(&format!("{}.", s)));
                         if is_stdlib {
                             continue;
                         }
@@ -6090,8 +8171,7 @@ fn run_check_deps(fix: bool) -> anyhow::Result<()> {
                         let is_declared = declared.contains(&pkg_name)
                             || declared.contains(&pkg_name_short)
                             || declared.iter().any(|d| {
-                                d == &module
-                                    || d.starts_with(&format!("{}-", pkg_name_short))
+                                d == &module || d.starts_with(&format!("{}-", pkg_name_short))
                             });
                         if !is_declared {
                             phantoms.push((module, file_str.clone(), lineno + 1));
@@ -6201,12 +8281,7 @@ fn resolve_imports(program: &mut tallow::ast::Program, main_file: &PathBuf) {
     );
 
     let mut new_items = Vec::new();
-    resolve_imports_recursive(
-        &program.items,
-        project_root,
-        &mut loaded,
-        &mut new_items,
-    );
+    resolve_imports_recursive(&program.items, project_root, &mut loaded, &mut new_items);
 
     // Merge imported items BEFORE existing items (so declarations are available)
     if !new_items.is_empty() {
@@ -6236,7 +8311,10 @@ fn resolve_imports_recursive(
             // Resolve file path
             let rel_path: PathBuf = import.path.iter().collect();
             let candidates = [
-                project_root.join("src").join(&rel_path).with_extension("tl"),
+                project_root
+                    .join("src")
+                    .join(&rel_path)
+                    .with_extension("tl"),
                 project_root.join(&rel_path).with_extension("tl"),
                 project_root.join("src").join(&rel_path).join("mod.tl"),
             ];
@@ -6279,9 +8357,7 @@ fn resolve_imports_recursive(
                                     }
                                 }
                                 Err(err) => {
-                                    eprintln!(
-                                        "warning: parse error in import '{path_str}': {err}"
-                                    );
+                                    eprintln!("warning: parse error in import '{path_str}': {err}");
                                 }
                             }
                         }
@@ -6387,7 +8463,7 @@ fn run_verify(archive_path: &std::path::Path, key_path: &std::path::Path) -> any
         .map_err(|e| anyhow::anyhow!("invalid provenance JSON: {e}"))?;
 
     // Compute artifact hash for display
-    use sha2::{Sha256, Digest};
+    use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
     hasher.update(&archive_data);
     let hash_bytes = hasher.finalize();
@@ -6539,15 +8615,35 @@ fn run_repl() -> anyhow::Result<()> {
             ":defs" => {
                 let fns: Vec<&String> = interp.function_names();
                 if !fns.is_empty() {
-                    println!("  Functions: {}", fns.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "));
+                    println!(
+                        "  Functions: {}",
+                        fns.iter()
+                            .map(|s| s.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
                 }
                 let structs: Vec<&String> = interp.struct_names();
                 if !structs.is_empty() {
-                    println!("  Structs:   {}", structs.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "));
+                    println!(
+                        "  Structs:   {}",
+                        structs
+                            .iter()
+                            .map(|s| s.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
                 }
                 let enums: Vec<&String> = interp.enum_names();
                 if !enums.is_empty() {
-                    println!("  Enums:     {}", enums.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "));
+                    println!(
+                        "  Enums:     {}",
+                        enums
+                            .iter()
+                            .map(|s| s.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
                 }
                 if fns.is_empty() && structs.is_empty() && enums.is_empty() {
                     println!("  No definitions yet.");
@@ -6590,44 +8686,57 @@ fn run_repl() -> anyhow::Result<()> {
         }
 
         // Check if it looks like a declaration
-        let is_decl = tokens.first().map(|t| matches!(
-            t.kind,
-            tallow::lexer::TokenKind::Fn
-            | tallow::lexer::TokenKind::Struct
-            | tallow::lexer::TokenKind::Enum
-            | tallow::lexer::TokenKind::Impl
-            | tallow::lexer::TokenKind::Const
-            | tallow::lexer::TokenKind::Type
-            | tallow::lexer::TokenKind::Import
-        )).unwrap_or(false);
+        let is_decl = tokens
+            .first()
+            .map(|t| {
+                matches!(
+                    t.kind,
+                    tallow::lexer::TokenKind::Fn
+                        | tallow::lexer::TokenKind::Struct
+                        | tallow::lexer::TokenKind::Enum
+                        | tallow::lexer::TokenKind::Impl
+                        | tallow::lexer::TokenKind::Const
+                        | tallow::lexer::TokenKind::Type
+                        | tallow::lexer::TokenKind::Import
+                )
+            })
+            .unwrap_or(false);
 
         if is_decl {
             match tallow::parser::Parser::parse(tokens) {
-                Ok(prog) => {
-                    match interp.register(&prog) {
-                        Ok(()) => {
-                            for item in &prog.items {
-                                match item {
-                                    tallow::ast::Item::Fn(f) => println!("  defined fn {}", f.name),
-                                    tallow::ast::Item::Struct(s) => println!("  defined struct {}", s.name),
-                                    tallow::ast::Item::Enum(e) => println!("  defined enum {}", e.name),
-                                    tallow::ast::Item::Impl(i) => println!("  defined impl {}", i.target),
-                                    tallow::ast::Item::Trait(t) => println!("  defined trait {}", t.name),
-                                    tallow::ast::Item::Const(c) => {
-                                        if let Some(val) = interp.get_constant(&c.name) {
-                                            println!("  {} = {}", c.name, val.display());
-                                        } else {
-                                            println!("  defined const {}", c.name);
-                                        }
+                Ok(prog) => match interp.register(&prog) {
+                    Ok(()) => {
+                        for item in &prog.items {
+                            match item {
+                                tallow::ast::Item::Fn(f) => println!("  defined fn {}", f.name),
+                                tallow::ast::Item::Struct(s) => {
+                                    println!("  defined struct {}", s.name)
+                                }
+                                tallow::ast::Item::Enum(e) => println!("  defined enum {}", e.name),
+                                tallow::ast::Item::Impl(i) => {
+                                    println!("  defined impl {}", i.target)
+                                }
+                                tallow::ast::Item::Trait(t) => {
+                                    println!("  defined trait {}", t.name)
+                                }
+                                tallow::ast::Item::Const(c) => {
+                                    if let Some(val) = interp.get_constant(&c.name) {
+                                        println!("  {} = {}", c.name, val.display());
+                                    } else {
+                                        println!("  defined const {}", c.name);
                                     }
-                                    tallow::ast::Item::TypeAlias(t) => println!("  defined type {}", t.name),
-                                    tallow::ast::Item::Import(i) => println!("  imported {}", i.path.join(".")),
+                                }
+                                tallow::ast::Item::TypeAlias(t) => {
+                                    println!("  defined type {}", t.name)
+                                }
+                                tallow::ast::Item::Import(i) => {
+                                    println!("  imported {}", i.path.join("."))
                                 }
                             }
                         }
-                        Err(e) => eprintln!("  error: {e}"),
                     }
-                }
+                    Err(e) => eprintln!("  error: {e}"),
+                },
                 Err(e) => eprintln!("  error: {e}"),
             }
         } else {
@@ -6723,7 +8832,8 @@ audit_enabled   = true
 
     // src/main.tl
     let main_content = match template {
-        "scraper" => r#"@legal(
+        "scraper" => {
+            r#"@legal(
     basis:         .public_data,
     purpose:       "data collection",
     personal_data: false,
@@ -6743,8 +8853,10 @@ fn main() {
     }
     print(data)
 }
-"#,
-        "agent" => r#"@agent_task(
+"#
+        }
+        "agent" => {
+            r#"@agent_task(
     id:           task_id,
     timeout:      60.seconds,
     max_requests: 100,
@@ -6761,8 +8873,10 @@ fn main() {
     let result = research("test query")
     print(result)
 }
-"#,
-        "api" => r#"fn handle_get(path: String) -> String {
+"#
+        }
+        "api" => {
+            r#"fn handle_get(path: String) -> String {
     match path {
         "/" -> "hello from tallow"
         _ -> "not found"
@@ -6772,11 +8886,14 @@ fn main() {
 fn main() {
     print(handle_get("/"))
 }
-"#,
-        _ => r#"fn main() {
+"#
+        }
+        _ => {
+            r#"fn main() {
     print("hello from tallow")
 }
-"#,
+"#
+        }
     };
 
     fs::write(root.join("src/main.tl"), main_content)?;
@@ -6867,8 +8984,8 @@ fn run_lint(
     source: &str,
     quiet: bool,
 ) {
-    use tallow::ast::*;
     use std::collections::{HashMap, HashSet};
+    use tallow::ast::*;
 
     let mut lint_warnings: Vec<String> = Vec::new();
 
@@ -6946,13 +9063,12 @@ fn run_lint(
                 if ann.name == "legal" {
                     // Helper: get string repr of annotation arg value
                     let arg_value_str = |name: &str| -> Option<String> {
-                        ann.args.iter()
+                        ann.args
+                            .iter()
                             .find(|a| a.name == name)
                             .map(|a| format!("{:?}", a.value.kind))
                     };
-                    let has_arg = |name: &str| -> bool {
-                        ann.args.iter().any(|a| a.name == name)
-                    };
+                    let has_arg = |name: &str| -> bool { ann.args.iter().any(|a| a.name == name) };
 
                     // Check for overly broad jurisdictions
                     if let Some(ref jval) = arg_value_str("jurisdiction") {
@@ -6992,20 +9108,24 @@ fn run_lint(
 
     // Report
     if format == "json" {
-        let mut diag_json: Vec<serde_json::Value> = all_diags.items.iter().map(|d| {
-            let (line, col) = d.span.line_col(source);
-            serde_json::json!({
-                "code": d.code,
-                "severity": match d.severity {
-                    tallow::error::Severity::Error => "error",
-                    tallow::error::Severity::Warning => "warning",
-                },
-                "message": d.msg,
-                "file": filename,
-                "line": line,
-                "column": col,
+        let mut diag_json: Vec<serde_json::Value> = all_diags
+            .items
+            .iter()
+            .map(|d| {
+                let (line, col) = d.span.line_col(source);
+                serde_json::json!({
+                    "code": d.code,
+                    "severity": match d.severity {
+                        tallow::error::Severity::Error => "error",
+                        tallow::error::Severity::Warning => "warning",
+                    },
+                    "message": d.msg,
+                    "file": filename,
+                    "line": line,
+                    "column": col,
+                })
             })
-        }).collect();
+            .collect();
         for w in &lint_warnings {
             diag_json.push(serde_json::json!({
                 "code": &w[..5],
@@ -7016,13 +9136,17 @@ fn run_lint(
                 "column": 0,
             }));
         }
-        println!("{}", serde_json::to_string_pretty(&serde_json::json!({
-            "file": filename,
-            "errors": errors,
-            "warnings": warnings,
-            "lint_warnings": lint_warnings.len(),
-            "diagnostics": diag_json,
-        })).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "file": filename,
+                "errors": errors,
+                "warnings": warnings,
+                "lint_warnings": lint_warnings.len(),
+                "diagnostics": diag_json,
+            }))
+            .unwrap_or_default()
+        );
     } else {
         if !quiet {
             println!("tallow lint: {filename}");
@@ -7075,7 +9199,11 @@ fn collect_vars_and_calls(
             StmtKind::Return(Some(expr)) => {
                 collect_expr_calls(expr, defined, called);
             }
-            StmtKind::For { binding, iter, body } => {
+            StmtKind::For {
+                binding,
+                iter,
+                body,
+            } => {
                 defined.insert(binding.clone(), true); // loop var is always "used"
                 collect_expr_calls(iter, defined, called);
                 collect_vars_and_calls(&body.stmts, defined, called, shadowed);
@@ -7128,7 +9256,11 @@ fn collect_expr_calls(
         ExprKind::Unary { operand, .. } => {
             collect_expr_calls(operand, defined, called);
         }
-        ExprKind::If { condition, then_block, else_branch } => {
+        ExprKind::If {
+            condition,
+            then_block,
+            else_branch,
+        } => {
             collect_expr_calls(condition, defined, called);
             for stmt in &then_block.stmts {
                 if let StmtKind::Expr { expr } = &stmt.kind {
@@ -7230,13 +9362,14 @@ fn extract_jurisdictions(args: &[tallow::ast::AnnotationArg]) -> Vec<String> {
             match &arg.value.kind {
                 tallow::ast::ExprKind::DotIdent(s) => return vec![s.clone()],
                 tallow::ast::ExprKind::Array(items) => {
-                    return items.iter().filter_map(|e| {
-                        match &e.kind {
+                    return items
+                        .iter()
+                        .filter_map(|e| match &e.kind {
                             tallow::ast::ExprKind::DotIdent(s) => Some(s.clone()),
                             tallow::ast::ExprKind::Ident(s) => Some(s.clone()),
                             _ => None,
-                        }
-                    }).collect();
+                        })
+                        .collect();
                 }
                 _ => {}
             }
@@ -7309,14 +9442,17 @@ fn run_detection_coverage_audit(program: &tallow::ast::Program, format: &str) {
             total_fns += 1;
             for ann in &f.annotations {
                 if ann.name == "detection" {
-                    let detection_id = ann.args.iter()
-                        .find(|a| a.name == "detection_id")
-                        .map(|a| match &a.value {
-                            Expr { kind: ExprKind::StringLit(s), .. } => s.clone(),
-                            other => format!("{:?}", other),
+                    let detection_id =
+                        ann.args.iter().find(|a| a.name == "detection_id").map(|a| {
+                            match &a.value {
+                                Expr {
+                                    kind: ExprKind::StringLit(s),
+                                    ..
+                                } => s.clone(),
+                                other => format!("{:?}", other),
+                            }
                         });
-                    let has_test_coverage = ann.args.iter()
-                        .any(|a| a.name == "test_coverage");
+                    let has_test_coverage = ann.args.iter().any(|a| a.name == "test_coverage");
                     detection_fns.push((f.name.clone(), has_test_coverage, detection_id));
                 }
             }
@@ -7324,18 +9460,30 @@ fn run_detection_coverage_audit(program: &tallow::ast::Program, format: &str) {
     }
 
     if format == "json" {
-        let entries: Vec<String> = detection_fns.iter().map(|(name, tested, id)| {
-            format!(
-                "    {{\"function\": \"{}\", \"detection_id\": {}, \"test_coverage\": {}}}",
-                name,
-                id.as_ref().map(|s| format!("\"{}\"", s)).unwrap_or("null".to_string()),
-                tested
-            )
-        }).collect();
+        let entries: Vec<String> = detection_fns
+            .iter()
+            .map(|(name, tested, id)| {
+                format!(
+                    "    {{\"function\": \"{}\", \"detection_id\": {}, \"test_coverage\": {}}}",
+                    name,
+                    id.as_ref()
+                        .map(|s| format!("\"{}\"", s))
+                        .unwrap_or("null".to_string()),
+                    tested
+                )
+            })
+            .collect();
         println!("{{");
         println!("  \"detection_functions\": {},", detection_fns.len());
         println!("  \"total_functions\": {},", total_fns);
-        println!("  \"coverage_pct\": {:.1},", if total_fns > 0 { detection_fns.len() as f64 / total_fns as f64 * 100.0 } else { 0.0 });
+        println!(
+            "  \"coverage_pct\": {:.1},",
+            if total_fns > 0 {
+                detection_fns.len() as f64 / total_fns as f64 * 100.0
+            } else {
+                0.0
+            }
+        );
         println!("  \"entries\": [\n{}\n  ]", entries.join(",\n"));
         println!("}}");
     } else {
@@ -7354,8 +9502,10 @@ fn run_detection_coverage_audit(program: &tallow::ast::Program, format: &str) {
         let covered = detection_fns.iter().filter(|(_, t, _)| *t).count();
         println!(
             "Detection coverage: {}/{} functions annotated, {}/{} with test_coverage",
-            detection_fns.len(), total_fns,
-            covered, detection_fns.len()
+            detection_fns.len(),
+            total_fns,
+            covered,
+            detection_fns.len()
         );
     }
 }
@@ -7382,8 +9532,8 @@ fn run_audit(
             let is_agent = f.annotations.iter().any(|a| a.name == "agent_task");
 
             if let Some(legal) = f.annotations.iter().find(|a| a.name == "legal") {
-                let basis = extract_legal_arg(&legal.args, "basis")
-                    .unwrap_or_else(|| "unspecified".into());
+                let basis =
+                    extract_legal_arg(&legal.args, "basis").unwrap_or_else(|| "unspecified".into());
                 let purpose = extract_legal_arg(&legal.args, "purpose")
                     .unwrap_or_else(|| "unspecified".into());
                 let personal_data = extract_legal_arg(&legal.args, "personal_data")
@@ -7395,7 +9545,8 @@ fn run_audit(
                 let rate_limit = extract_legal_arg(&legal.args, "rate_limit");
 
                 // Find browser operations for this function from the legal pass audit data
-                let browser_ops: Vec<String> = browser_audit.iter()
+                let browser_ops: Vec<String> = browser_audit
+                    .iter()
                     .find(|e| e.function_name == f.name)
                     .map(|e| e.browser_ops.clone())
                     .unwrap_or_default();
@@ -7421,14 +9572,19 @@ fn run_audit(
 
     // Apply jurisdiction filter
     let filtered_entries: Vec<&AuditEntry> = if let Some(jur) = jurisdiction_filter {
-        entries.iter().filter(|e| {
-            e.jurisdictions.is_empty() || e.jurisdictions.iter().any(|j| j == jur)
-        }).collect()
+        entries
+            .iter()
+            .filter(|e| e.jurisdictions.is_empty() || e.jurisdictions.iter().any(|j| j == jur))
+            .collect()
     } else {
         entries.iter().collect()
     };
 
-    let status = if errors == 0 { "COMPLIANT" } else { "NON-COMPLIANT" };
+    let status = if errors == 0 {
+        "COMPLIANT"
+    } else {
+        "NON-COMPLIANT"
+    };
 
     if format == "json" {
         // JSON output
@@ -7438,16 +9594,23 @@ fn run_audit(
         json.push_str(&format!("  \"tallow_version\": \"0.2.0\",\n"));
         json.push_str(&format!("  \"total_functions\": {total_fns},\n"));
         json.push_str(&format!("  \"annotated_functions\": {},\n", entries.len()));
-        json.push_str(&format!("  \"network_functions\": {},\n", env.network_functions.len()));
+        json.push_str(&format!(
+            "  \"network_functions\": {},\n",
+            env.network_functions.len()
+        ));
         json.push_str(&format!("  \"errors\": {errors},\n"));
         json.push_str(&format!("  \"warnings\": {warnings},\n"));
         json.push_str(&format!("  \"compliance_status\": \"{status}\",\n"));
 
         if !unannotated_network_fns.is_empty() {
-            let names: Vec<String> = unannotated_network_fns.iter()
+            let names: Vec<String> = unannotated_network_fns
+                .iter()
                 .map(|n| format!("\"{n}\""))
                 .collect();
-            json.push_str(&format!("  \"unannotated_network_functions\": [{}],\n", names.join(", ")));
+            json.push_str(&format!(
+                "  \"unannotated_network_functions\": [{}],\n",
+                names.join(", ")
+            ));
         }
 
         json.push_str("  \"functions\": [\n");
@@ -7456,11 +9619,19 @@ fn run_audit(
             json.push_str(&format!("      \"function\": \"{}\",\n", entry.function));
             json.push_str(&format!("      \"legal_basis\": \"{}\",\n", entry.basis));
             json.push_str(&format!("      \"purpose\": \"{}\",\n", entry.purpose));
-            json.push_str(&format!("      \"personal_data\": {},\n", entry.personal_data));
-            let jur_json: Vec<String> = entry.jurisdictions.iter()
+            json.push_str(&format!(
+                "      \"personal_data\": {},\n",
+                entry.personal_data
+            ));
+            let jur_json: Vec<String> = entry
+                .jurisdictions
+                .iter()
                 .map(|j| format!("\"{j}\""))
                 .collect();
-            json.push_str(&format!("      \"jurisdiction\": [{}],\n", jur_json.join(", ")));
+            json.push_str(&format!(
+                "      \"jurisdiction\": [{}],\n",
+                jur_json.join(", ")
+            ));
             if let Some(ref r) = entry.retain_for {
                 json.push_str(&format!("      \"retain_for\": \"{r}\",\n"));
             }
@@ -7473,14 +9644,23 @@ fn run_audit(
             json.push_str(&format!("      \"is_network\": {},\n", entry.is_network));
             json.push_str(&format!("      \"is_agent\": {},\n", entry.is_agent));
             if !entry.browser_operations.is_empty() {
-                let ops_json: Vec<String> = entry.browser_operations.iter()
+                let ops_json: Vec<String> = entry
+                    .browser_operations
+                    .iter()
                     .map(|o| format!("\"{o}\""))
                     .collect();
-                json.push_str(&format!("      \"browser_operations\": [{}]\n", ops_json.join(", ")));
+                json.push_str(&format!(
+                    "      \"browser_operations\": [{}]\n",
+                    ops_json.join(", ")
+                ));
             } else {
                 json.push_str("      \"browser_operations\": []\n");
             }
-            json.push_str(if i + 1 < filtered_entries.len() { "    },\n" } else { "    }\n" });
+            json.push_str(if i + 1 < filtered_entries.len() {
+                "    },\n"
+            } else {
+                "    }\n"
+            });
         }
         json.push_str("  ]\n");
         json.push_str("}");
@@ -7504,7 +9684,11 @@ fn run_audit(
             println!("  Annotated Functions:");
             println!("  ────────────────────────────────────────");
             for entry in &filtered_entries {
-                println!("    {} {}", if errors == 0 { "✓" } else { "●" }, entry.function);
+                println!(
+                    "    {} {}",
+                    if errors == 0 { "✓" } else { "●" },
+                    entry.function
+                );
                 println!("      basis:         {}", entry.basis);
                 println!("      purpose:       {}", entry.purpose);
                 println!("      personal_data: {}", entry.personal_data);
@@ -7525,13 +9709,19 @@ fn run_audit(
                 }
                 if !entry.browser_operations.is_empty() {
                     // Count each operation type
-                    let mut op_counts: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+                    let mut op_counts: std::collections::HashMap<&str, usize> =
+                        std::collections::HashMap::new();
                     for op in &entry.browser_operations {
                         *op_counts.entry(op.as_str()).or_insert(0) += 1;
                     }
-                    let ops_str: Vec<String> = op_counts.iter()
+                    let ops_str: Vec<String> = op_counts
+                        .iter()
                         .map(|(op, count)| {
-                            if *count == 1 { op.to_string() } else { format!("{op} ({count} calls)") }
+                            if *count == 1 {
+                                op.to_string()
+                            } else {
+                                format!("{op} ({count} calls)")
+                            }
                         })
                         .collect();
                     println!("      browser ops:   {}", ops_str.join(", "));
@@ -7611,7 +9801,10 @@ fn run_cra_audit(
     let project_dir = source_file
         .parent()
         .and_then(|p| {
-            if p.file_name().map(|n| n == "src" || n == "examples").unwrap_or(false) {
+            if p.file_name()
+                .map(|n| n == "src" || n == "examples")
+                .unwrap_or(false)
+            {
                 p.parent()
             } else {
                 Some(p)
@@ -7640,11 +9833,36 @@ fn run_cra_audit(
     // Static known vulnerability table (small set of illustrative CVEs for common crates)
     let mut vulns: Vec<sbom::SbomVulnerability> = Vec::new();
     let known_vulns: &[(&str, &str, &str, &str)] = &[
-        ("RUSTSEC-2024-0375", "rustls", "medium", "https://rustsec.org/advisories/RUSTSEC-2024-0375"),
-        ("RUSTSEC-2024-0336", "h2", "high", "https://rustsec.org/advisories/RUSTSEC-2024-0336"),
-        ("RUSTSEC-2023-0071", "rsa", "critical", "https://rustsec.org/advisories/RUSTSEC-2023-0071"),
-        ("RUSTSEC-2024-0019", "mio", "medium", "https://rustsec.org/advisories/RUSTSEC-2024-0019"),
-        ("RUSTSEC-2023-0044", "openssl", "high", "https://rustsec.org/advisories/RUSTSEC-2023-0044"),
+        (
+            "RUSTSEC-2024-0375",
+            "rustls",
+            "medium",
+            "https://rustsec.org/advisories/RUSTSEC-2024-0375",
+        ),
+        (
+            "RUSTSEC-2024-0336",
+            "h2",
+            "high",
+            "https://rustsec.org/advisories/RUSTSEC-2024-0336",
+        ),
+        (
+            "RUSTSEC-2023-0071",
+            "rsa",
+            "critical",
+            "https://rustsec.org/advisories/RUSTSEC-2023-0071",
+        ),
+        (
+            "RUSTSEC-2024-0019",
+            "mio",
+            "medium",
+            "https://rustsec.org/advisories/RUSTSEC-2024-0019",
+        ),
+        (
+            "RUSTSEC-2023-0044",
+            "openssl",
+            "high",
+            "https://rustsec.org/advisories/RUSTSEC-2023-0044",
+        ),
     ];
 
     for &(cve_id, crate_name, severity, url) in known_vulns {
@@ -7666,11 +9884,31 @@ fn run_cra_audit(
 
     // CRA Annex I compliance checklist
     let annex_i_checks = [
-        ("Security by default", true, "Tallow binary hardening enabled (stack canaries, CET)"),
-        ("Data protection", true, "Privacy pass validates private/secret type flows"),
-        ("Update capability", true, "Package manager supports dependency updates"),
-        ("Vulnerability handling", !all_components.is_empty(), "SBOM generated for dependency tracking"),
-        ("Incident reporting", program_mentions_identifier(program, "DoraCitIncident"), "DORA ICT incident logging via DoraCitIncident type"),
+        (
+            "Security by default",
+            true,
+            "Tallow binary hardening enabled (stack canaries, CET)",
+        ),
+        (
+            "Data protection",
+            true,
+            "Privacy pass validates private/secret type flows",
+        ),
+        (
+            "Update capability",
+            true,
+            "Package manager supports dependency updates",
+        ),
+        (
+            "Vulnerability handling",
+            !all_components.is_empty(),
+            "SBOM generated for dependency tracking",
+        ),
+        (
+            "Incident reporting",
+            program_mentions_identifier(program, "DoraCitIncident"),
+            "DORA ICT incident logging via DoraCitIncident type",
+        ),
     ];
 
     if format == "json" {
@@ -7706,7 +9944,10 @@ fn run_cra_audit(
             "cyclonedx": bom,
             "spdx": spdx,
         });
-        println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).unwrap_or_default()
+        );
     } else {
         // Text output
         println!("tallow audit --cra: {filename}");
@@ -7730,7 +9971,10 @@ fn run_cra_audit(
             println!("  Known Vulnerabilities:");
             println!("  ────────────────────────────────────────────");
             for v in &vulns {
-                println!("    {} ({}) - {} [{}]", v.id, v.severity, v.component_ref, v.vex_status);
+                println!(
+                    "    {} ({}) - {} [{}]",
+                    v.id, v.severity, v.component_ref, v.vex_status
+                );
             }
         }
 
@@ -7758,7 +10002,7 @@ fn run_nis2_audit(
     warnings: usize,
     source_file: &std::path::Path,
 ) {
-    use tallow::nis2_pass::{Nis2Pass, BsiStatus, lookup_bsi_policy};
+    use tallow::nis2_pass::{BsiStatus, Nis2Pass, lookup_bsi_policy};
 
     // Collect crypto inventory from program
     let inventory = Nis2Pass::collect_crypto_inventory(program);
@@ -7772,7 +10016,10 @@ fn run_nis2_audit(
     let project_dir = source_file
         .parent()
         .and_then(|p| {
-            if p.file_name().map(|n| n == "src" || n == "examples").unwrap_or(false) {
+            if p.file_name()
+                .map(|n| n == "src" || n == "examples")
+                .unwrap_or(false)
+            {
                 p.parent()
             } else {
                 Some(p)
@@ -7781,8 +10028,8 @@ fn run_nis2_audit(
         .unwrap_or_else(|| std::path::Path::new("."));
 
     // NIS2 Art.21 compliance checks
-    let has_sbom = project_dir.join("Cargo.lock").exists()
-        || project_dir.join("tallow.lock").exists();
+    let has_sbom =
+        project_dir.join("Cargo.lock").exists() || project_dir.join("tallow.lock").exists();
     let has_legal_annotations = program.items.iter().any(|item| {
         if let tallow::ast::Item::Fn(f) = item {
             f.annotations.iter().any(|a| a.name == "legal")
@@ -7791,93 +10038,127 @@ fn run_nis2_audit(
         }
     });
 
-    let forbidden_count = inventory.iter()
+    let forbidden_count = inventory
+        .iter()
         .filter(|u| u.bsi_status == Some(BsiStatus::Forbidden))
         .count();
-    let deprecated_count = inventory.iter()
+    let deprecated_count = inventory
+        .iter()
         .filter(|u| u.bsi_status == Some(BsiStatus::Deprecated))
         .count();
-    let recommended_count = inventory.iter()
+    let recommended_count = inventory
+        .iter()
         .filter(|u| u.bsi_status == Some(BsiStatus::Recommended))
         .count();
-    let acceptable_count = inventory.iter()
+    let acceptable_count = inventory
+        .iter()
         .filter(|u| u.bsi_status == Some(BsiStatus::Acceptable))
         .count();
 
     let crypto_compliant = forbidden_count == 0;
 
     let art21_checks = [
-        ("Crypto policy (BSI TR-02102)", crypto_compliant,
-         if crypto_compliant { "All algorithms comply with BSI TR-02102" }
-         else { "Forbidden algorithms detected - see inventory below" }),
-        ("Supply chain security", has_sbom,
-         if has_sbom { "SBOM available (lock file present)" }
-         else { "No lock file found for dependency tracking" }),
-        ("Access control", has_legal_annotations,
-         if has_legal_annotations { "@legal annotations present for access control traceability" }
-         else { "No @legal annotations found" }),
-        ("Incident response",
-         program_mentions_identifier(program, "DoraCitIncident")
-             || program_mentions_identifier(program, "dora_log_incident")
-             || program_mentions_identifier(program, "incident_log"),
-         if program_mentions_identifier(program, "DoraCitIncident")
-             || program_mentions_identifier(program, "dora_log_incident")
-             || program_mentions_identifier(program, "incident_log")
-         {
-             "DORA ICT incident reporting configured (DoraCitIncident/dora_log_incident detected)"
-         } else {
-             "No DORA incident logging found — add DoraCitIncident or dora_log_incident calls"
-         }),
+        (
+            "Crypto policy (BSI TR-02102)",
+            crypto_compliant,
+            if crypto_compliant {
+                "All algorithms comply with BSI TR-02102"
+            } else {
+                "Forbidden algorithms detected - see inventory below"
+            },
+        ),
+        (
+            "Supply chain security",
+            has_sbom,
+            if has_sbom {
+                "SBOM available (lock file present)"
+            } else {
+                "No lock file found for dependency tracking"
+            },
+        ),
+        (
+            "Access control",
+            has_legal_annotations,
+            if has_legal_annotations {
+                "@legal annotations present for access control traceability"
+            } else {
+                "No @legal annotations found"
+            },
+        ),
+        (
+            "Incident response",
+            program_mentions_identifier(program, "DoraCitIncident")
+                || program_mentions_identifier(program, "dora_log_incident")
+                || program_mentions_identifier(program, "incident_log"),
+            if program_mentions_identifier(program, "DoraCitIncident")
+                || program_mentions_identifier(program, "dora_log_incident")
+                || program_mentions_identifier(program, "incident_log")
+            {
+                "DORA ICT incident reporting configured (DoraCitIncident/dora_log_incident detected)"
+            } else {
+                "No DORA incident logging found — add DoraCitIncident or dora_log_incident calls"
+            },
+        ),
     ];
 
     let art21_pass = art21_checks.iter().filter(|(_, p, _)| *p).count();
     let art21_total = art21_checks.len();
 
     if format == "json" {
-        let inventory_json: Vec<serde_json::Value> = inventory.iter().map(|u| {
-            let status_str = match u.bsi_status {
-                Some(BsiStatus::Recommended) => "recommended",
-                Some(BsiStatus::Acceptable) => "acceptable",
-                Some(BsiStatus::Deprecated) => "deprecated",
-                Some(BsiStatus::Forbidden) => "forbidden",
-                None => "unknown",
-            };
-            let policy = lookup_bsi_policy(&u.algorithm);
-            let replacement = policy
-                .and_then(|p| p.recommended_replacement)
-                .unwrap_or("");
-            serde_json::json!({
-                "function": u.function_name,
-                "method": u.method,
-                "algorithm": u.algorithm,
-                "bsi_status": status_str,
-                "note": u.note,
-                "recommended_replacement": replacement,
+        let inventory_json: Vec<serde_json::Value> = inventory
+            .iter()
+            .map(|u| {
+                let status_str = match u.bsi_status {
+                    Some(BsiStatus::Recommended) => "recommended",
+                    Some(BsiStatus::Acceptable) => "acceptable",
+                    Some(BsiStatus::Deprecated) => "deprecated",
+                    Some(BsiStatus::Forbidden) => "forbidden",
+                    None => "unknown",
+                };
+                let policy = lookup_bsi_policy(&u.algorithm);
+                let replacement = policy.and_then(|p| p.recommended_replacement).unwrap_or("");
+                serde_json::json!({
+                    "function": u.function_name,
+                    "method": u.method,
+                    "algorithm": u.algorithm,
+                    "bsi_status": status_str,
+                    "note": u.note,
+                    "recommended_replacement": replacement,
+                })
             })
-        }).collect();
+            .collect();
 
-        let compliance_json: Vec<serde_json::Value> = art21_checks.iter().map(|(name, pass, desc)| {
-            serde_json::json!({
-                "measure": name,
-                "status": if *pass { "PASS" } else { "FAIL" },
-                "description": desc,
+        let compliance_json: Vec<serde_json::Value> = art21_checks
+            .iter()
+            .map(|(name, pass, desc)| {
+                serde_json::json!({
+                    "measure": name,
+                    "status": if *pass { "PASS" } else { "FAIL" },
+                    "description": desc,
+                })
             })
-        }).collect();
+            .collect();
 
-        let deprecated_algos: Vec<&str> = inventory.iter()
+        let deprecated_algos: Vec<&str> = inventory
+            .iter()
             .filter(|u| u.bsi_status == Some(BsiStatus::Deprecated))
             .map(|u| u.algorithm.as_str())
             .collect();
 
-        let recommendations: Vec<serde_json::Value> = deprecated_algos.iter().map(|algo| {
-            let policy = lookup_bsi_policy(algo);
-            let repl = policy.and_then(|p| p.recommended_replacement).unwrap_or("N/A");
-            serde_json::json!({
-                "algorithm": algo,
-                "action": "migrate",
-                "replacement": repl,
+        let recommendations: Vec<serde_json::Value> = deprecated_algos
+            .iter()
+            .map(|algo| {
+                let policy = lookup_bsi_policy(algo);
+                let repl = policy
+                    .and_then(|p| p.recommended_replacement)
+                    .unwrap_or("N/A");
+                serde_json::json!({
+                    "algorithm": algo,
+                    "action": "migrate",
+                    "replacement": repl,
+                })
             })
-        }).collect();
+            .collect();
 
         let report = serde_json::json!({
             "nis2_report": {
@@ -7899,7 +10180,10 @@ fn run_nis2_audit(
                 "recommendations": recommendations,
             }
         });
-        println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).unwrap_or_default()
+        );
     } else {
         // Text output
         println!("tallow audit --nis2: {filename}");
@@ -7915,8 +10199,14 @@ fn run_nis2_audit(
         if inventory.is_empty() {
             println!("    No explicit crypto algorithm calls detected.");
         } else {
-            println!("    {:<20} {:<12} {:<14} {}", "Algorithm", "Method", "BSI Status", "Function");
-            println!("    {:<20} {:<12} {:<14} {}", "─────────", "──────", "──────────", "────────");
+            println!(
+                "    {:<20} {:<12} {:<14} {}",
+                "Algorithm", "Method", "BSI Status", "Function"
+            );
+            println!(
+                "    {:<20} {:<12} {:<14} {}",
+                "─────────", "──────", "──────────", "────────"
+            );
             for u in &inventory {
                 let status_str = match u.bsi_status {
                     Some(BsiStatus::Recommended) => "Recommended",
@@ -7925,12 +10215,17 @@ fn run_nis2_audit(
                     Some(BsiStatus::Forbidden) => "FORBIDDEN",
                     None => "Unknown",
                 };
-                println!("    {:<20} {:<12} {:<14} {}", u.algorithm, u.method, status_str, u.function_name);
+                println!(
+                    "    {:<20} {:<12} {:<14} {}",
+                    u.algorithm, u.method, status_str, u.function_name
+                );
             }
         }
         println!();
-        println!("    Summary: {} recommended, {} acceptable, {} deprecated, {} forbidden",
-            recommended_count, acceptable_count, deprecated_count, forbidden_count);
+        println!(
+            "    Summary: {} recommended, {} acceptable, {} deprecated, {} forbidden",
+            recommended_count, acceptable_count, deprecated_count, forbidden_count
+        );
 
         // Art.21 Compliance
         println!();
@@ -7943,7 +10238,8 @@ fn run_nis2_audit(
         }
 
         // Recommendations
-        let deprecated_algos: Vec<_> = inventory.iter()
+        let deprecated_algos: Vec<_> = inventory
+            .iter()
             .filter(|u| u.bsi_status == Some(BsiStatus::Deprecated))
             .collect();
         if !deprecated_algos.is_empty() {
@@ -7952,9 +10248,13 @@ fn run_nis2_audit(
             println!("  ────────────────────────────────────────────────────────");
             for u in &deprecated_algos {
                 let policy = lookup_bsi_policy(&u.algorithm);
-                let repl = policy.and_then(|p| p.recommended_replacement).unwrap_or("N/A");
-                println!("    Migrate `{}` -> `{}` in function `{}`",
-                    u.algorithm, repl, u.function_name);
+                let repl = policy
+                    .and_then(|p| p.recommended_replacement)
+                    .unwrap_or("N/A");
+                println!(
+                    "    Migrate `{}` -> `{}` in function `{}`",
+                    u.algorithm, repl, u.function_name
+                );
             }
         }
 
@@ -7980,13 +10280,17 @@ fn run_dora_audit(
     _source_file: &std::path::Path,
 ) {
     // Check for @legal annotations on network functions (Art.17 ICT Risk Management)
-    let legal_fn_count = program.items.iter().filter(|item| {
-        if let tallow::ast::Item::Fn(f) = item {
-            f.annotations.iter().any(|a| a.name == "legal")
-        } else {
-            false
-        }
-    }).count();
+    let legal_fn_count = program
+        .items
+        .iter()
+        .filter(|item| {
+            if let tallow::ast::Item::Fn(f) = item {
+                f.annotations.iter().any(|a| a.name == "legal")
+            } else {
+                false
+            }
+        })
+        .count();
     let art17_pass = legal_fn_count > 0;
 
     // Check for DoraCitIncident usage in function bodies (Art.19 Incident Reporting)
@@ -7994,8 +10298,14 @@ fn run_dora_audit(
 
     // Severity criteria table
     let severity_criteria = [
-        ("CRITICAL", "critical_function_impaired AND (duration > 24h OR records > 100K)"),
-        ("HIGH", "critical_function_impaired OR clients > 10% OR records > 5,000"),
+        (
+            "CRITICAL",
+            "critical_function_impaired AND (duration > 24h OR records > 100K)",
+        ),
+        (
+            "HIGH",
+            "critical_function_impaired OR clients > 10% OR records > 5,000",
+        ),
         ("MEDIUM", "clients > 1% OR duration > 2h OR cross_border"),
         ("LOW", "All other incidents"),
     ];
@@ -8010,40 +10320,59 @@ fn run_dora_audit(
     // Recommendations
     let mut recommendations: Vec<String> = Vec::new();
     if !art17_pass {
-        recommendations.push("Add @legal annotations to network-facing functions for ICT risk traceability".to_string());
+        recommendations.push(
+            "Add @legal annotations to network-facing functions for ICT risk traceability"
+                .to_string(),
+        );
     }
     if !has_incident_logging {
-        recommendations.push("Add DoraCitIncident logging to critical network functions for Art.19 compliance".to_string());
+        recommendations.push(
+            "Add DoraCitIncident logging to critical network functions for Art.19 compliance"
+                .to_string(),
+        );
     }
     if art17_pass && has_incident_logging {
-        recommendations.push("Consider adding automated notification triggers based on severity classification".to_string());
+        recommendations.push(
+            "Consider adding automated notification triggers based on severity classification"
+                .to_string(),
+        );
     }
 
     let art17_status = if art17_pass { "PASS" } else { "FAIL" };
     let art19_status = if has_incident_logging { "PASS" } else { "FAIL" };
 
     // Count passing checks
-    let checks_pass = [art17_pass, has_incident_logging].iter().filter(|x| **x).count();
+    let checks_pass = [art17_pass, has_incident_logging]
+        .iter()
+        .filter(|x| **x)
+        .count();
     let checks_total = 2;
 
     if format == "json" {
-        let severity_json: Vec<serde_json::Value> = severity_criteria.iter().map(|(level, criteria)| {
-            serde_json::json!({
-                "level": level,
-                "criteria": criteria,
+        let severity_json: Vec<serde_json::Value> = severity_criteria
+            .iter()
+            .map(|(level, criteria)| {
+                serde_json::json!({
+                    "level": level,
+                    "criteria": criteria,
+                })
             })
-        }).collect();
+            .collect();
 
-        let timeline_json: Vec<serde_json::Value> = notification_timeline.iter().map(|(stage, deadline)| {
-            serde_json::json!({
-                "stage": stage,
-                "deadline": deadline,
+        let timeline_json: Vec<serde_json::Value> = notification_timeline
+            .iter()
+            .map(|(stage, deadline)| {
+                serde_json::json!({
+                    "stage": stage,
+                    "deadline": deadline,
+                })
             })
-        }).collect();
+            .collect();
 
-        let recommendations_json: Vec<serde_json::Value> = recommendations.iter().map(|r| {
-            serde_json::json!(r)
-        }).collect();
+        let recommendations_json: Vec<serde_json::Value> = recommendations
+            .iter()
+            .map(|r| serde_json::json!(r))
+            .collect();
 
         let report = serde_json::json!({
             "dora_report": {
@@ -8085,7 +10414,10 @@ fn run_dora_audit(
                 },
             }
         });
-        println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).unwrap_or_default()
+        );
     } else {
         // Text output
         println!("tallow audit --dora: {filename}");
@@ -8107,7 +10439,9 @@ fn run_dora_audit(
         // Art.17 ICT Risk Management
         println!("  Art.17 ICT Risk Management:");
         println!("  ────────────────────────────────────────────────────────");
-        println!("    [{art17_status}] @legal annotations on network functions: {legal_fn_count} found");
+        println!(
+            "    [{art17_status}] @legal annotations on network functions: {legal_fn_count} found"
+        );
         if art17_pass {
             println!("           ICT risk management annotations present");
         } else {
@@ -8118,7 +10452,14 @@ fn run_dora_audit(
         // Art.19 Incident Reporting Capability
         println!("  Art.19 Incident Reporting Capability:");
         println!("  ────────────────────────────────────────────────────────");
-        println!("    [{art19_status}] DoraCitIncident usage: {}", if has_incident_logging { "detected" } else { "not detected" });
+        println!(
+            "    [{art19_status}] DoraCitIncident usage: {}",
+            if has_incident_logging {
+                "detected"
+            } else {
+                "not detected"
+            }
+        );
         if has_incident_logging {
             println!("           Incident logging configured in program");
         } else {
@@ -8149,7 +10490,10 @@ fn run_dora_audit(
         if checks_pass == checks_total {
             println!("  DORA Status: COMPLIANT");
         } else {
-            println!("  DORA Status: PARTIAL ({} check(s) require attention)", checks_total - checks_pass);
+            println!(
+                "  DORA Status: PARTIAL ({} check(s) require attention)",
+                checks_total - checks_pass
+            );
         }
     }
 }
@@ -8170,7 +10514,9 @@ fn run_ai_act_audit(
             for ann in &f.annotations {
                 if ann.name == "ai_system" || ann.name == "ai_risk_level" {
                     // Extract risk level from annotation args
-                    let risk_expr = ann.args.iter()
+                    let risk_expr = ann
+                        .args
+                        .iter()
                         .find(|a| a.name == "risk")
                         .map(|a| &a.value)
                         .or_else(|| ann.args.first().map(|a| &a.value));
@@ -8194,7 +10540,10 @@ fn run_ai_act_audit(
     let high_risk_count = systems.iter().filter(|(_, r, _)| r == "high").count();
     let prohibited_count = systems.iter().filter(|(_, r, _)| r == "prohibited").count();
     let limited_count = systems.iter().filter(|(_, r, _)| r == "limited").count();
-    let minimal_count = systems.iter().filter(|(_, r, _)| r == "minimal" || r == "unspecified").count();
+    let minimal_count = systems
+        .iter()
+        .filter(|(_, r, _)| r == "minimal" || r == "unspecified")
+        .count();
 
     // ── 2. Art.9 Risk Management ──
     let high_risk_with_art9 = systems.iter().filter(|(_, r, a)| r == "high" && *a).count();
@@ -8204,23 +10553,33 @@ fn run_ai_act_audit(
     let has_inference_log = program_mentions_identifier(program, "AiInferenceLog");
 
     // ── 4. Art.13 Transparency ──
-    let explainable_count = program.items.iter().filter(|item| {
-        if let tallow::ast::Item::Fn(f) = item {
-            f.annotations.iter().any(|a| a.name == "explainable")
-        } else {
-            false
-        }
-    }).count();
+    let explainable_count = program
+        .items
+        .iter()
+        .filter(|item| {
+            if let tallow::ast::Item::Fn(f) = item {
+                f.annotations.iter().any(|a| a.name == "explainable")
+            } else {
+                false
+            }
+        })
+        .count();
     let art13_pass = total_systems == 0 || explainable_count > 0;
 
     // ── 5. Art.14 Human Oversight ──
-    let human_approval_count = program.items.iter().filter(|item| {
-        if let tallow::ast::Item::Fn(f) = item {
-            f.annotations.iter().any(|a| a.name == "requires_human_approval")
-        } else {
-            false
-        }
-    }).count();
+    let human_approval_count = program
+        .items
+        .iter()
+        .filter(|item| {
+            if let tallow::ast::Item::Fn(f) = item {
+                f.annotations
+                    .iter()
+                    .any(|a| a.name == "requires_human_approval")
+            } else {
+                false
+            }
+        })
+        .count();
     let art14_pass = high_risk_count == 0 || human_approval_count > 0;
 
     // ── 6. Annex IV Model Provenance ──
@@ -8243,16 +10602,21 @@ fn run_ai_act_audit(
         recommendations.push("Add @ai_system annotations to AI-related functions".to_string());
     }
     if high_risk_count > 0 && !art9_pass {
-        recommendations.push("Add art9: true with risk management sub-fields to high-risk systems".to_string());
+        recommendations.push(
+            "Add art9: true with risk management sub-fields to high-risk systems".to_string(),
+        );
     }
     if !has_inference_log {
         recommendations.push("Add AiInferenceLog for Art.12 inference record-keeping".to_string());
     }
     if total_systems > 0 && explainable_count == 0 {
-        recommendations.push("Add @explainable to decision-making AI functions for Art.13".to_string());
+        recommendations
+            .push("Add @explainable to decision-making AI functions for Art.13".to_string());
     }
     if high_risk_count > 0 && human_approval_count == 0 {
-        recommendations.push("Add @requires_human_approval to high-risk decision functions for Art.14".to_string());
+        recommendations.push(
+            "Add @requires_human_approval to high-risk decision functions for Art.14".to_string(),
+        );
     }
     if !has_provenance {
         recommendations.push("Add ModelProvenance tracking for Annex IV documentation".to_string());
@@ -8267,17 +10631,21 @@ fn run_ai_act_audit(
     };
 
     if format == "json" {
-        let systems_json: Vec<serde_json::Value> = systems.iter().map(|(name, risk, art9)| {
-            serde_json::json!({
-                "function": name,
-                "risk_level": risk,
-                "art9_compliant": art9,
+        let systems_json: Vec<serde_json::Value> = systems
+            .iter()
+            .map(|(name, risk, art9)| {
+                serde_json::json!({
+                    "function": name,
+                    "risk_level": risk,
+                    "art9_compliant": art9,
+                })
             })
-        }).collect();
+            .collect();
 
-        let recommendations_json: Vec<serde_json::Value> = recommendations.iter().map(|r| {
-            serde_json::json!(r)
-        }).collect();
+        let recommendations_json: Vec<serde_json::Value> = recommendations
+            .iter()
+            .map(|r| serde_json::json!(r))
+            .collect();
 
         let report = serde_json::json!({
             "ai_act_report": {
@@ -8321,7 +10689,10 @@ fn run_ai_act_audit(
                 },
             }
         });
-        println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).unwrap_or_default()
+        );
     } else {
         // Text output
         println!("tallow audit --ai-act: {filename}");
@@ -8335,10 +10706,18 @@ fn run_ai_act_audit(
         if total_systems == 0 {
             println!("    No @ai_system annotations found");
         } else {
-            if prohibited_count > 0 { println!("    prohibited:  {prohibited_count} system(s)"); }
-            if high_risk_count > 0 { println!("    high:        {high_risk_count} system(s)"); }
-            if limited_count > 0 { println!("    limited:     {limited_count} system(s)"); }
-            if minimal_count > 0 { println!("    minimal:     {minimal_count} system(s)"); }
+            if prohibited_count > 0 {
+                println!("    prohibited:  {prohibited_count} system(s)");
+            }
+            if high_risk_count > 0 {
+                println!("    high:        {high_risk_count} system(s)");
+            }
+            if limited_count > 0 {
+                println!("    limited:     {limited_count} system(s)");
+            }
+            if minimal_count > 0 {
+                println!("    minimal:     {minimal_count} system(s)");
+            }
             for (name, risk, _) in &systems {
                 println!("      fn {name} — risk: {risk}");
             }
@@ -8352,7 +10731,9 @@ fn run_ai_act_audit(
         if high_risk_count == 0 {
             println!("    No high-risk systems — Art.9 not applicable");
         } else {
-            println!("    {high_risk_with_art9}/{high_risk_count} high-risk systems have art9 compliance");
+            println!(
+                "    {high_risk_with_art9}/{high_risk_count} high-risk systems have art9 compliance"
+            );
         }
         println!();
 
@@ -8360,7 +10741,14 @@ fn run_ai_act_audit(
         let art12_status = if has_inference_log { "PASS" } else { "FAIL" };
         println!("  Art.12 Record-Keeping: [{art12_status}]");
         println!("  ────────────────────────────────────────────────────────");
-        println!("    AiInferenceLog usage: {}", if has_inference_log { "detected" } else { "not detected" });
+        println!(
+            "    AiInferenceLog usage: {}",
+            if has_inference_log {
+                "detected"
+            } else {
+                "not detected"
+            }
+        );
         println!();
 
         // Art.13 Transparency
@@ -8381,7 +10769,14 @@ fn run_ai_act_audit(
         let annex_status = if has_provenance { "PASS" } else { "WARN" };
         println!("  Annex IV Model Provenance: [{annex_status}]");
         println!("  ────────────────────────────────────────────────────────");
-        println!("    ModelProvenance usage: {}", if has_provenance { "detected" } else { "not detected" });
+        println!(
+            "    ModelProvenance usage: {}",
+            if has_provenance {
+                "detected"
+            } else {
+                "not detected"
+            }
+        );
         println!();
 
         // Recommendations
@@ -8503,21 +10898,15 @@ fn stmt_mentions_identifier(stmt: &tallow::ast::Stmt, ident: &str) -> bool {
         StmtKind::Let { value, .. } | StmtKind::Var { value, .. } => {
             expr_mentions_identifier(value, ident)
         }
-        StmtKind::LetDestructure { value, .. } => {
-            expr_mentions_identifier(value, ident)
-        }
-        StmtKind::Expr { expr } => {
-            expr_mentions_identifier(expr, ident)
-        }
-        StmtKind::Return(Some(expr)) => {
-            expr_mentions_identifier(expr, ident)
-        }
+        StmtKind::LetDestructure { value, .. } => expr_mentions_identifier(value, ident),
+        StmtKind::Expr { expr } => expr_mentions_identifier(expr, ident),
+        StmtKind::Return(Some(expr)) => expr_mentions_identifier(expr, ident),
         StmtKind::For { iter, body, .. } => {
             expr_mentions_identifier(iter, ident) || body_mentions_identifier(body, ident)
         }
-        StmtKind::While { condition, body, .. } => {
-            expr_mentions_identifier(condition, ident) || body_mentions_identifier(body, ident)
-        }
+        StmtKind::While {
+            condition, body, ..
+        } => expr_mentions_identifier(condition, ident) || body_mentions_identifier(body, ident),
         StmtKind::Bail(expr) => expr_mentions_identifier(expr, ident),
         _ => false,
     }
@@ -8529,7 +10918,9 @@ fn expr_mentions_identifier(expr: &tallow::ast::Expr, ident: &str) -> bool {
         ExprKind::Ident(name) => name == ident,
         ExprKind::Call { callee, args, .. } => {
             expr_mentions_identifier(callee, ident)
-                || args.iter().any(|a| expr_mentions_identifier(&a.value, ident))
+                || args
+                    .iter()
+                    .any(|a| expr_mentions_identifier(&a.value, ident))
         }
         ExprKind::FieldAccess { object, .. } => expr_mentions_identifier(object, ident),
         ExprKind::Binary { left, right, .. } => {
@@ -8538,7 +10929,9 @@ fn expr_mentions_identifier(expr: &tallow::ast::Expr, ident: &str) -> bool {
         ExprKind::Unary { operand, .. } => expr_mentions_identifier(operand, ident),
         ExprKind::MethodCall { object, args, .. } => {
             expr_mentions_identifier(object, ident)
-                || args.iter().any(|a| expr_mentions_identifier(&a.value, ident))
+                || args
+                    .iter()
+                    .any(|a| expr_mentions_identifier(&a.value, ident))
         }
         ExprKind::Index { object, index } => {
             expr_mentions_identifier(object, ident) || expr_mentions_identifier(index, ident)
@@ -8624,7 +11017,16 @@ fn format_iso8601() -> String {
     let month_days: [i64; 12] = [
         31,
         if leap { 29 } else { 28 },
-        31, 30, 31, 30, 31, 31, 30, 31, 30, 31,
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
     ];
     let mut month = 0usize;
     while month < 12 && days >= month_days[month] {
@@ -8758,8 +11160,8 @@ pub fn generate_pia_report(
         if let Item::Fn(f) = item {
             // @legal
             if let Some(legal) = f.annotations.iter().find(|a| a.name == "legal") {
-                let basis = extract_legal_arg(&legal.args, "basis")
-                    .unwrap_or_else(|| "unspecified".into());
+                let basis =
+                    extract_legal_arg(&legal.args, "basis").unwrap_or_else(|| "unspecified".into());
                 let purpose = extract_legal_arg(&legal.args, "purpose")
                     .unwrap_or_else(|| "unspecified".into());
                 let personal_data = extract_legal_arg(&legal.args, "personal_data")
@@ -8925,7 +11327,9 @@ fn block_has_purge(block: &tallow::ast::Block, patterns: &[&str]) -> bool {
 fn stmt_has_purge(stmt: &tallow::ast::Stmt, patterns: &[&str]) -> bool {
     use tallow::ast::*;
     match &stmt.kind {
-        StmtKind::Let { value, .. } | StmtKind::Var { value, .. } => expr_has_purge(value, patterns),
+        StmtKind::Let { value, .. } | StmtKind::Var { value, .. } => {
+            expr_has_purge(value, patterns)
+        }
         StmtKind::Expr { expr } => expr_has_purge(expr, patterns),
         StmtKind::Return(Some(e)) => expr_has_purge(e, patterns),
         StmtKind::While { condition, body } => {
@@ -8952,22 +11356,36 @@ fn expr_has_purge(expr: &tallow::ast::Expr, patterns: &[&str]) -> bool {
                     return true;
                 }
             }
-            expr_has_purge(callee, patterns) || args.iter().any(|a| expr_has_purge(&a.value, patterns))
+            expr_has_purge(callee, patterns)
+                || args.iter().any(|a| expr_has_purge(&a.value, patterns))
         }
-        ExprKind::MethodCall { object, method, args } => {
+        ExprKind::MethodCall {
+            object,
+            method,
+            args,
+        } => {
             if patterns.iter().any(|p| method.contains(p)) {
                 return true;
             }
-            expr_has_purge(object, patterns) || args.iter().any(|a| expr_has_purge(&a.value, patterns))
+            expr_has_purge(object, patterns)
+                || args.iter().any(|a| expr_has_purge(&a.value, patterns))
         }
         ExprKind::Block(block) => block_has_purge(block, patterns),
-        ExprKind::If { condition, then_block, else_branch, .. } => {
+        ExprKind::If {
+            condition,
+            then_block,
+            else_branch,
+            ..
+        } => {
             expr_has_purge(condition, patterns)
                 || block_has_purge(then_block, patterns)
-                || else_branch.as_ref().map(|eb| match eb {
-                    ElseBranch::ElseIf(e) => expr_has_purge(e, patterns),
-                    ElseBranch::Block(b) => block_has_purge(b, patterns),
-                }).unwrap_or(false)
+                || else_branch
+                    .as_ref()
+                    .map(|eb| match eb {
+                        ElseBranch::ElseIf(e) => expr_has_purge(e, patterns),
+                        ElseBranch::Block(b) => block_has_purge(b, patterns),
+                    })
+                    .unwrap_or(false)
         }
         _ => false,
     }
@@ -8994,7 +11412,9 @@ fn print_pia_json(report: &PiaReport) {
             "    {{\"name\": \"{}\", \"qualifier\": \"{}\", \"is_erasable\": {}}}",
             dt.name, dt.qualifier, dt.is_erasable
         ));
-        if i < report.data_types.len() - 1 { json.push(','); }
+        if i < report.data_types.len() - 1 {
+            json.push(',');
+        }
         json.push('\n');
     }
     json.push_str("  ],\n");
@@ -9007,22 +11427,33 @@ fn print_pia_json(report: &PiaReport) {
             lb.function, lb.basis, lb.purpose, lb.personal_data,
             lb.retain_for.as_ref().map(|r| format!("\"{}\"", r)).unwrap_or_else(|| "null".to_string())
         ));
-        if i < report.legal_bases.len() - 1 { json.push(','); }
+        if i < report.legal_bases.len() - 1 {
+            json.push(',');
+        }
         json.push('\n');
     }
     json.push_str("  ],\n");
 
     // privacy_budget
     json.push_str("  \"privacy_budget\": {\n");
-    json.push_str(&format!("    \"total_epsilon\": {:.2},\n", report.privacy_budget.total_epsilon));
+    json.push_str(&format!(
+        "    \"total_epsilon\": {:.2},\n",
+        report.privacy_budget.total_epsilon
+    ));
     json.push_str("    \"functions\": [\n");
     for (i, ep) in report.privacy_budget.functions.iter().enumerate() {
         json.push_str(&format!(
             "      {{\"function\": \"{}\", \"epsilon\": {:.2}, \"purpose\": {}}}",
-            ep.function, ep.epsilon,
-            ep.purpose.as_ref().map(|p| format!("\"{}\"", p)).unwrap_or_else(|| "null".to_string())
+            ep.function,
+            ep.epsilon,
+            ep.purpose
+                .as_ref()
+                .map(|p| format!("\"{}\"", p))
+                .unwrap_or_else(|| "null".to_string())
         ));
-        if i < report.privacy_budget.functions.len() - 1 { json.push(','); }
+        if i < report.privacy_budget.functions.len() - 1 {
+            json.push(',');
+        }
         json.push('\n');
     }
     json.push_str("    ]\n");
@@ -9035,7 +11466,9 @@ fn print_pia_json(report: &PiaReport) {
             "    {{\"type_name\": \"{}\", \"jurisdiction\": \"{}\"}}",
             j.type_name, j.jurisdiction
         ));
-        if i < report.jurisdictions.len() - 1 { json.push(','); }
+        if i < report.jurisdictions.len() - 1 {
+            json.push(',');
+        }
         json.push('\n');
     }
     json.push_str("  ],\n");
@@ -9047,7 +11480,9 @@ fn print_pia_json(report: &PiaReport) {
             "    {{\"name\": \"{}\", \"has_purge_handler\": {}}}",
             et.name, et.has_purge_handler
         ));
-        if i < report.erasable_types.len() - 1 { json.push(','); }
+        if i < report.erasable_types.len() - 1 {
+            json.push(',');
+        }
         json.push('\n');
     }
     json.push_str("  ],\n");
@@ -9056,7 +11491,9 @@ fn print_pia_json(report: &PiaReport) {
     json.push_str("  \"recommendations\": [\n");
     for (i, r) in report.recommendations.iter().enumerate() {
         json.push_str(&format!("    \"{}\"", r));
-        if i < report.recommendations.len() - 1 { json.push(','); }
+        if i < report.recommendations.len() - 1 {
+            json.push(',');
+        }
         json.push('\n');
     }
     json.push_str("  ]\n");
@@ -9089,7 +11526,10 @@ fn print_pia_text(report: &PiaReport) {
         println!("  No @legal annotations found.");
     } else {
         for lb in &report.legal_bases {
-            println!("  - {}: basis={}, purpose=\"{}\"", lb.function, lb.basis, lb.purpose);
+            println!(
+                "  - {}: basis={}, purpose=\"{}\"",
+                lb.function, lb.basis, lb.purpose
+            );
             if lb.personal_data {
                 println!("    personal_data: true");
             }
@@ -9107,9 +11547,15 @@ fn print_pia_text(report: &PiaReport) {
     } else {
         for ep in &report.privacy_budget.functions {
             let purpose = ep.purpose.as_deref().unwrap_or("none");
-            println!("  - {}: epsilon={:.2}, purpose={}", ep.function, ep.epsilon, purpose);
+            println!(
+                "  - {}: epsilon={:.2}, purpose={}",
+                ep.function, ep.epsilon, purpose
+            );
         }
-        println!("  Total epsilon: {:.2}", report.privacy_budget.total_epsilon);
+        println!(
+            "  Total epsilon: {:.2}",
+            report.privacy_budget.total_epsilon
+        );
     }
     println!();
 
@@ -9135,7 +11581,11 @@ fn print_pia_text(report: &PiaReport) {
         println!("  No @erasable types declared.");
     } else {
         for et in &report.erasable_types {
-            let status = if et.has_purge_handler { "purge handler found" } else { "NO purge handler" };
+            let status = if et.has_purge_handler {
+                "purge handler found"
+            } else {
+                "NO purge handler"
+            };
             println!("  - {}: {}", et.name, status);
         }
     }
@@ -9190,8 +11640,10 @@ fn run_tests(path: &PathBuf, filter: Option<&str>, coverage: bool) -> anyhow::Re
     let mut failures: Vec<(String, String)> = Vec::new();
 
     // Coverage: aggregate function hit counts across all files
-    let mut coverage_hits: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
-    let mut coverage_total_fns: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut coverage_hits: std::collections::HashMap<String, u64> =
+        std::collections::HashMap::new();
+    let mut coverage_total_fns: std::collections::HashSet<String> =
+        std::collections::HashSet::new();
 
     println!();
     println!("running {} test file(s)", test_files.len());
@@ -9219,60 +11671,75 @@ fn run_tests(path: &PathBuf, filter: Option<&str>, coverage: bool) -> anyhow::Re
         };
 
         // Find test functions: fn test_*() or fn *_test()
-        let test_fns: Vec<&tallow::ast::FnDecl> = program.items.iter().filter_map(|item| {
-            if let tallow::ast::Item::Fn(f) = item {
-                let is_test = f.name.starts_with("test_") || f.name.ends_with("_test");
-                if is_test {
-                    // Apply filter if provided
-                    if let Some(filter_str) = filter {
-                        if f.name.contains(filter_str) {
-                            return Some(f);
-                        }
-                        return None;
-                    }
-                    return Some(f);
-                }
-            }
-            None
-        }).collect();
-
-        // Discover @property functions
-        let prop_fns_early: Vec<&tallow::ast::FnDecl> = program.items.iter().filter_map(|item| {
-            if let tallow::ast::Item::Fn(f) = item {
-                if f.annotations.iter().any(|a| a.name == "property") {
-                    if let Some(filter_str) = filter {
-                        if !f.name.contains(filter_str) {
+        let test_fns: Vec<&tallow::ast::FnDecl> = program
+            .items
+            .iter()
+            .filter_map(|item| {
+                if let tallow::ast::Item::Fn(f) = item {
+                    let is_test = f.name.starts_with("test_") || f.name.ends_with("_test");
+                    if is_test {
+                        // Apply filter if provided
+                        if let Some(filter_str) = filter {
+                            if f.name.contains(filter_str) {
+                                return Some(f);
+                            }
                             return None;
                         }
+                        return Some(f);
                     }
-                    return Some(f);
                 }
-            }
-            None
-        }).collect();
+                None
+            })
+            .collect();
+
+        // Discover @property functions
+        let prop_fns_early: Vec<&tallow::ast::FnDecl> = program
+            .items
+            .iter()
+            .filter_map(|item| {
+                if let tallow::ast::Item::Fn(f) = item {
+                    if f.annotations.iter().any(|a| a.name == "property") {
+                        if let Some(filter_str) = filter {
+                            if !f.name.contains(filter_str) {
+                                return None;
+                            }
+                        }
+                        return Some(f);
+                    }
+                }
+                None
+            })
+            .collect();
 
         // Discover lifecycle hooks
-        let has_before_all = program.items.iter().any(|item| {
-            matches!(item, tallow::ast::Item::Fn(f) if f.name == "before_all")
-        });
-        let has_after_all = program.items.iter().any(|item| {
-            matches!(item, tallow::ast::Item::Fn(f) if f.name == "after_all")
-        });
-        let has_before_each = program.items.iter().any(|item| {
-            matches!(item, tallow::ast::Item::Fn(f) if f.name == "before_each")
-        });
-        let has_after_each = program.items.iter().any(|item| {
-            matches!(item, tallow::ast::Item::Fn(f) if f.name == "after_each")
-        });
+        let has_before_all = program
+            .items
+            .iter()
+            .any(|item| matches!(item, tallow::ast::Item::Fn(f) if f.name == "before_all"));
+        let has_after_all = program
+            .items
+            .iter()
+            .any(|item| matches!(item, tallow::ast::Item::Fn(f) if f.name == "after_all"));
+        let has_before_each = program
+            .items
+            .iter()
+            .any(|item| matches!(item, tallow::ast::Item::Fn(f) if f.name == "before_each"));
+        let has_after_each = program
+            .items
+            .iter()
+            .any(|item| matches!(item, tallow::ast::Item::Fn(f) if f.name == "after_each"));
 
         if test_fns.is_empty() && prop_fns_early.is_empty() {
             // Also run main() as a test if no test or property functions found
-            let has_main = program.items.iter().any(|item| {
-                matches!(item, tallow::ast::Item::Fn(f) if f.name == "main")
-            });
+            let has_main = program
+                .items
+                .iter()
+                .any(|item| matches!(item, tallow::ast::Item::Fn(f) if f.name == "main"));
             if has_main {
                 let mut interp = Interpreter::new();
-                if coverage { interp.enable_coverage(); }
+                if coverage {
+                    interp.enable_coverage();
+                }
                 match interp.run(&program) {
                     Ok(_) => {
                         println!("  PASS {filename}");
@@ -9286,7 +11753,12 @@ fn run_tests(path: &PathBuf, filter: Option<&str>, coverage: bool) -> anyhow::Re
                     }
                 }
                 if coverage {
-                    merge_coverage(&mut coverage_hits, &mut coverage_total_fns, &interp, &program);
+                    merge_coverage(
+                        &mut coverage_hits,
+                        &mut coverage_total_fns,
+                        &interp,
+                        &program,
+                    );
                 }
             }
             continue;
@@ -9296,7 +11768,9 @@ fn run_tests(path: &PathBuf, filter: Option<&str>, coverage: bool) -> anyhow::Re
 
         // Register all declarations, then call each test function individually
         let mut interp = Interpreter::new();
-        if coverage { interp.enable_coverage(); }
+        if coverage {
+            interp.enable_coverage();
+        }
         if let Err(e) = interp.register(&program) {
             println!("  SKIP {filename} (registration error: {e})");
             skipped += 1;
@@ -9346,12 +11820,18 @@ fn run_tests(path: &PathBuf, filter: Option<&str>, coverage: bool) -> anyhow::Re
 
             match test_result {
                 Ok(_) => {
-                    println!("  PASS {test_name} ({:.0}ms)", test_elapsed.as_secs_f64() * 1000.0);
+                    println!(
+                        "  PASS {test_name} ({:.0}ms)",
+                        test_elapsed.as_secs_f64() * 1000.0
+                    );
                     passed += 1;
                 }
                 Err(e) => {
                     let err_str = e.to_string();
-                    println!("  FAIL {test_name} ({:.0}ms)", test_elapsed.as_secs_f64() * 1000.0);
+                    println!(
+                        "  FAIL {test_name} ({:.0}ms)",
+                        test_elapsed.as_secs_f64() * 1000.0
+                    );
                     println!("       {err_str}");
                     failed += 1;
                     failures.push((test_name, err_str));
@@ -9381,12 +11861,16 @@ fn run_tests(path: &PathBuf, filter: Option<&str>, coverage: bool) -> anyhow::Re
                     Err(e) => {
                         // Attempt basic shrinking
                         let shrunk_args = shrink_args(&prop_fn.params);
-                        let shrunk_display = if let Err(_) = interp.call_fn_with_args(&prop_fn.name, shrunk_args.clone()) {
+                        let shrunk_display = if let Err(_) =
+                            interp.call_fn_with_args(&prop_fn.name, shrunk_args.clone())
+                        {
                             format_args_display(&prop_fn.params, &shrunk_args)
                         } else {
                             format_args_display(&prop_fn.params, &args)
                         };
-                        println!("  FAIL property {prop_name}: counterexample found with ({shrunk_display})");
+                        println!(
+                            "  FAIL property {prop_name}: counterexample found with ({shrunk_display})"
+                        );
                         println!("       {e}");
                         failed += 1;
                         failures.push((prop_name.clone(), e.to_string()));
@@ -9403,7 +11887,12 @@ fn run_tests(path: &PathBuf, filter: Option<&str>, coverage: bool) -> anyhow::Re
         }
 
         if coverage {
-            merge_coverage(&mut coverage_hits, &mut coverage_total_fns, &interp, &program);
+            merge_coverage(
+                &mut coverage_hits,
+                &mut coverage_total_fns,
+                &interp,
+                &program,
+            );
         }
     }
 
@@ -9461,7 +11950,8 @@ fn merge_coverage(
         if let tallow::ast::Item::Fn(f) = item {
             let name = &f.name;
             // Exclude test functions and lifecycle hooks from coverage denominator
-            if name.starts_with("test_") || name.ends_with("_test")
+            if name.starts_with("test_")
+                || name.ends_with("_test")
                 || LIFECYCLE_HOOKS.contains(&name.as_str())
                 || name == "main"
             {
@@ -9473,7 +11963,8 @@ fn merge_coverage(
     // Merge hit counts from interpreter
     for (fn_name, count) in interp.get_coverage() {
         // Exclude builtins, hooks, and test functions from reported coverage
-        if fn_name.starts_with("test_") || fn_name.ends_with("_test")
+        if fn_name.starts_with("test_")
+            || fn_name.ends_with("_test")
             || LIFECYCLE_HOOKS.contains(&fn_name.as_str())
             || fn_name == "main"
         {
@@ -9488,7 +11979,10 @@ fn print_coverage_report(
     hits: &std::collections::HashMap<String, u64>,
     total_fns: &std::collections::HashSet<String>,
 ) {
-    let covered_count = total_fns.iter().filter(|f| hits.contains_key(f.as_str())).count();
+    let covered_count = total_fns
+        .iter()
+        .filter(|f| hits.contains_key(f.as_str()))
+        .count();
     let total_count = total_fns.len();
     let percentage = if total_count == 0 {
         100.0
@@ -9497,12 +11991,16 @@ fn print_coverage_report(
     };
 
     println!();
-    println!("Coverage: {:.1}% ({}/{} functions)", percentage, covered_count, total_count);
+    println!(
+        "Coverage: {:.1}% ({}/{} functions)",
+        percentage, covered_count, total_count
+    );
     println!();
 
     if !hits.is_empty() {
         println!("Covered:");
-        let mut covered: Vec<_> = hits.iter()
+        let mut covered: Vec<_> = hits
+            .iter()
             .filter(|(name, _)| total_fns.contains(name.as_str()))
             .collect();
         covered.sort_by_key(|(name, _)| (*name).clone());
@@ -9512,7 +12010,8 @@ fn print_coverage_report(
         }
     }
 
-    let uncovered: Vec<_> = total_fns.iter()
+    let uncovered: Vec<_> = total_fns
+        .iter()
         .filter(|f| !hits.contains_key(f.as_str()))
         .collect();
     if !uncovered.is_empty() {
@@ -9532,40 +12031,46 @@ fn generate_random_args(params: &[tallow::ast::Param], seed: u32) -> Vec<tallow:
     use rand::Rng;
     let mut rng = rand::rng();
 
-    params.iter().map(|param| {
-        let _ = seed; // used for determinism hint (not strictly needed with thread_rng)
-        match &param.ty.kind {
-            tallow::ast::TypeExprKind::Named(name) => match name.as_str() {
-                "i32" => tallow::interp::Value::Int(rng.random_range(-1000..=1000) as i128),
-                "i64" => tallow::interp::Value::Int(rng.random_range(-1000i64..=1000) as i128),
-                "u32" => tallow::interp::Value::Int(rng.random_range(0u32..=1000) as i128),
-                "u64" => tallow::interp::Value::Int(rng.random_range(0u64..=1000) as i128),
-                "f64" => tallow::interp::Value::Float(rng.random_range(-1000.0f64..=1000.0)),
-                "bool" => tallow::interp::Value::Bool(rng.random_bool(0.5)),
-                "String" => {
-                    let len = rng.random_range(0usize..=20);
-                    let s: String = (0..len).map(|_| {
-                        let idx = rng.random_range(0u8..=61);
-                        match idx {
-                            0..=9 => (b'0' + idx) as char,
-                            10..=35 => (b'a' + idx - 10) as char,
-                            36..=61 => (b'A' + idx - 36) as char,
-                            _ => 'a',
-                        }
-                    }).collect();
-                    tallow::interp::Value::String(s)
-                }
+    params
+        .iter()
+        .map(|param| {
+            let _ = seed; // used for determinism hint (not strictly needed with thread_rng)
+            match &param.ty.kind {
+                tallow::ast::TypeExprKind::Named(name) => match name.as_str() {
+                    "i32" => tallow::interp::Value::Int(rng.random_range(-1000..=1000) as i128),
+                    "i64" => tallow::interp::Value::Int(rng.random_range(-1000i64..=1000) as i128),
+                    "u32" => tallow::interp::Value::Int(rng.random_range(0u32..=1000) as i128),
+                    "u64" => tallow::interp::Value::Int(rng.random_range(0u64..=1000) as i128),
+                    "f64" => tallow::interp::Value::Float(rng.random_range(-1000.0f64..=1000.0)),
+                    "bool" => tallow::interp::Value::Bool(rng.random_bool(0.5)),
+                    "String" => {
+                        let len = rng.random_range(0usize..=20);
+                        let s: String = (0..len)
+                            .map(|_| {
+                                let idx = rng.random_range(0u8..=61);
+                                match idx {
+                                    0..=9 => (b'0' + idx) as char,
+                                    10..=35 => (b'a' + idx - 10) as char,
+                                    36..=61 => (b'A' + idx - 36) as char,
+                                    _ => 'a',
+                                }
+                            })
+                            .collect();
+                        tallow::interp::Value::String(s)
+                    }
+                    _ => tallow::interp::Value::Nil,
+                },
                 _ => tallow::interp::Value::Nil,
-            },
-            _ => tallow::interp::Value::Nil,
-        }
-    }).collect()
+            }
+        })
+        .collect()
 }
 
 /// Generate shrunk (minimal) arguments for counterexample simplification.
 fn shrink_args(params: &[tallow::ast::Param]) -> Vec<tallow::interp::Value> {
-    params.iter().map(|param| {
-        match &param.ty.kind {
+    params
+        .iter()
+        .map(|param| match &param.ty.kind {
             tallow::ast::TypeExprKind::Named(name) => match name.as_str() {
                 "i32" | "i64" => tallow::interp::Value::Int(0),
                 "u32" | "u64" => tallow::interp::Value::Int(0),
@@ -9575,15 +12080,18 @@ fn shrink_args(params: &[tallow::ast::Param]) -> Vec<tallow::interp::Value> {
                 _ => tallow::interp::Value::Nil,
             },
             _ => tallow::interp::Value::Nil,
-        }
-    }).collect()
+        })
+        .collect()
 }
 
 /// Format argument values for display in counterexample output.
 fn format_args_display(params: &[tallow::ast::Param], args: &[tallow::interp::Value]) -> String {
-    params.iter().zip(args.iter()).map(|(p, v)| {
-        format!("{} = {}", p.name, v.as_string())
-    }).collect::<Vec<_>>().join(", ")
+    params
+        .iter()
+        .zip(args.iter())
+        .map(|(p, v)| format!("{} = {}", p.name, v.as_string()))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn discover_test_files(dir: &PathBuf, files: &mut Vec<PathBuf>) -> anyhow::Result<()> {
@@ -9593,7 +12101,8 @@ fn discover_test_files(dir: &PathBuf, files: &mut Vec<PathBuf>) -> anyhow::Resul
         if path.is_dir() {
             discover_test_files(&path, files)?;
         } else if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-            if name.ends_with("_test.tl") || name.ends_with(".test.tl") || name.starts_with("test_") {
+            if name.ends_with("_test.tl") || name.ends_with(".test.tl") || name.starts_with("test_")
+            {
                 files.push(path);
             }
         }
@@ -9605,7 +12114,9 @@ fn discover_test_files(dir: &PathBuf, files: &mut Vec<PathBuf>) -> anyhow::Resul
 
 /// Discover all .tl files under `dir` recursively, appending to `out`.
 fn collect_nx_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
     let mut entries: Vec<_> = rd.flatten().collect();
     entries.sort_by_key(|e| e.file_name());
     for entry in entries {
@@ -9648,9 +12159,9 @@ struct ModuleDoc {
 /// HTML-escape a string for safe insertion into HTML text/attribute contexts.
 fn he(s: &str) -> String {
     s.replace('&', "&amp;")
-     .replace('<', "&lt;")
-     .replace('>', "&gt;")
-     .replace('"', "&quot;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
 }
 
 /// Scan backwards from `item_start` in `source` to collect `///` comment lines
@@ -9666,7 +12177,10 @@ fn extract_doc_comment(source: &str, item_start: usize) -> String {
     }
 
     // Find the line that contains item_start.
-    let item_line = lines.iter().rposition(|&(s, _)| s <= item_start).unwrap_or(0);
+    let item_line = lines
+        .iter()
+        .rposition(|&(s, _)| s <= item_start)
+        .unwrap_or(0);
 
     let mut doc_lines: Vec<&str> = Vec::new();
     let mut idx = item_line.saturating_sub(1);
@@ -9674,7 +12188,9 @@ fn extract_doc_comment(source: &str, item_start: usize) -> String {
         let trimmed = lines[idx].1.trim();
         if trimmed.starts_with("///") {
             doc_lines.push(trimmed.trim_start_matches("///").trim());
-            if idx == 0 { break; }
+            if idx == 0 {
+                break;
+            }
             idx -= 1;
         } else {
             break;
@@ -9695,18 +12211,26 @@ fn extract_doc_items(program: &tallow::ast::Program, source: &str) -> Vec<DocIte
             Item::Import(_) => {} // imports are not user-facing API
 
             Item::Fn(f) => {
-                let params: Vec<String> = f.params.iter().map(|p| {
-                    format!(
-                        "<span class=\"param\">{}</span>: <span class=\"type\">{}</span>",
-                        he(&p.name),
-                        he(&format_type_expr(&p.ty)),
-                    )
-                }).collect();
-                let ret = f.return_type.as_ref()
-                    .map(|t| format!(
-                        " -&gt; <span class=\"type\">{}</span>",
-                        he(&format_type_expr(t))
-                    ))
+                let params: Vec<String> = f
+                    .params
+                    .iter()
+                    .map(|p| {
+                        format!(
+                            "<span class=\"param\">{}</span>: <span class=\"type\">{}</span>",
+                            he(&p.name),
+                            he(&format_type_expr(&p.ty)),
+                        )
+                    })
+                    .collect();
+                let ret = f
+                    .return_type
+                    .as_ref()
+                    .map(|t| {
+                        format!(
+                            " -&gt; <span class=\"type\">{}</span>",
+                            he(&format_type_expr(t))
+                        )
+                    })
                     .unwrap_or_default();
                 let generics = if f.type_params.is_empty() {
                     String::new()
@@ -9723,7 +12247,9 @@ fn extract_doc_items(program: &tallow::ast::Program, source: &str) -> Vec<DocIte
                     he(&f.name),
                     params.join(", ")
                 );
-                let annots: Vec<String> = f.annotations.iter()
+                let annots: Vec<String> = f
+                    .annotations
+                    .iter()
                     .map(|a| format!("@{}", a.name))
                     .collect();
                 items.push(DocItem {
@@ -9748,9 +12274,11 @@ fn extract_doc_items(program: &tallow::ast::Program, source: &str) -> Vec<DocIte
                     "<span class=\"fn-sig\">struct</span> <strong>{}{generics}</strong>",
                     he(&s.name)
                 );
-                let fields = s.fields.iter().map(|f| {
-                    (f.name.clone(), format_type_expr(&f.ty), f.default.is_some())
-                }).collect();
+                let fields = s
+                    .fields
+                    .iter()
+                    .map(|f| (f.name.clone(), format_type_expr(&f.ty), f.default.is_some()))
+                    .collect();
                 items.push(DocItem {
                     kind: "struct",
                     name: s.name.clone(),
@@ -9773,12 +12301,18 @@ fn extract_doc_items(program: &tallow::ast::Program, source: &str) -> Vec<DocIte
                     "<span class=\"fn-sig\">enum</span> <strong>{}{generics}</strong>",
                     he(&e.name)
                 );
-                let variants = e.variants.iter().map(|v| {
-                    let vf: Vec<String> = v.fields.iter()
-                        .map(|f| format!("{}: {}", f.name, format_type_expr(&f.ty)))
-                        .collect();
-                    (v.name.clone(), vf)
-                }).collect();
+                let variants = e
+                    .variants
+                    .iter()
+                    .map(|v| {
+                        let vf: Vec<String> = v
+                            .fields
+                            .iter()
+                            .map(|f| format!("{}: {}", f.name, format_type_expr(&f.ty)))
+                            .collect();
+                        (v.name.clone(), vf)
+                    })
+                    .collect();
                 items.push(DocItem {
                     kind: "enum",
                     name: e.name.clone(),
@@ -9801,15 +12335,23 @@ fn extract_doc_items(program: &tallow::ast::Program, source: &str) -> Vec<DocIte
                     "<span class=\"fn-sig\">trait</span> <strong>{}{generics}</strong>",
                     he(&t.name)
                 );
-                let methods: Vec<String> = t.methods.iter().map(|m| {
-                    let params: Vec<String> = m.params.iter().map(|p| {
-                        format!("{}: {}", p.name, format_type_expr(&p.ty))
-                    }).collect();
-                    let ret = m.return_type.as_ref()
-                        .map(|r| format!(" -> {}", format_type_expr(r)))
-                        .unwrap_or_default();
-                    format!("fn {}({}){ret}", m.name, params.join(", "))
-                }).collect();
+                let methods: Vec<String> = t
+                    .methods
+                    .iter()
+                    .map(|m| {
+                        let params: Vec<String> = m
+                            .params
+                            .iter()
+                            .map(|p| format!("{}: {}", p.name, format_type_expr(&p.ty)))
+                            .collect();
+                        let ret = m
+                            .return_type
+                            .as_ref()
+                            .map(|r| format!(" -> {}", format_type_expr(r)))
+                            .unwrap_or_default();
+                        format!("fn {}({}){ret}", m.name, params.join(", "))
+                    })
+                    .collect();
                 items.push(DocItem {
                     kind: "trait",
                     name: t.name.clone(),
@@ -9823,17 +12365,27 @@ fn extract_doc_items(program: &tallow::ast::Program, source: &str) -> Vec<DocIte
             }
 
             Item::Impl(imp) => {
-                let methods: Vec<String> = imp.methods.iter().map(|m| {
-                    let params: Vec<String> = m.params.iter().map(|p| {
-                        format!("{}: {}", p.name, format_type_expr(&p.ty))
-                    }).collect();
-                    let ret = m.return_type.as_ref()
-                        .map(|r| format!(" -> {}", format_type_expr(r)))
-                        .unwrap_or_default();
-                    let a = if m.is_async { "async " } else { "" };
-                    format!("{a}fn {}({}){ret}", m.name, params.join(", "))
-                }).collect();
-                if methods.is_empty() { continue; }
+                let methods: Vec<String> = imp
+                    .methods
+                    .iter()
+                    .map(|m| {
+                        let params: Vec<String> = m
+                            .params
+                            .iter()
+                            .map(|p| format!("{}: {}", p.name, format_type_expr(&p.ty)))
+                            .collect();
+                        let ret = m
+                            .return_type
+                            .as_ref()
+                            .map(|r| format!(" -> {}", format_type_expr(r)))
+                            .unwrap_or_default();
+                        let a = if m.is_async { "async " } else { "" };
+                        format!("{a}fn {}({}){ret}", m.name, params.join(", "))
+                    })
+                    .collect();
+                if methods.is_empty() {
+                    continue;
+                }
 
                 // Merge methods into an existing struct/enum/trait entry.
                 if let Some(existing) = items.iter_mut().find(|i| i.name == imp.target) {
@@ -9857,11 +12409,10 @@ fn extract_doc_items(program: &tallow::ast::Program, source: &str) -> Vec<DocIte
             }
 
             Item::Const(c) => {
-                let ty = c.ty.as_ref()
-                    .map(|t| format!(
-                        ": <span class=\"type\">{}</span>",
-                        he(&format_type_expr(t))
-                    ))
+                let ty = c
+                    .ty
+                    .as_ref()
+                    .map(|t| format!(": <span class=\"type\">{}</span>", he(&format_type_expr(t))))
                     .unwrap_or_default();
                 let sig = format!(
                     "<span class=\"fn-sig\">const</span> <strong>{}</strong>{ty}",
@@ -9949,7 +12500,9 @@ fn doc_html_head(title: &str) -> String {
     s.push_str(".type{color:#f59e0b}\n");
     s.push_str(".param{color:#60a5fa}\n");
     s.push_str(".doc{color:#94a3b8;font-style:italic;margin-bottom:12px;font-size:0.9rem}\n");
-    s.push_str("table{width:100%;border-collapse:collapse;margin:10px 0 16px;font-size:0.875rem}\n");
+    s.push_str(
+        "table{width:100%;border-collapse:collapse;margin:10px 0 16px;font-size:0.875rem}\n",
+    );
     s.push_str("th{background:#0d1321;padding:8px 12px;text-align:left;color:#60a5fa;border-bottom:2px solid #1e293b;font-weight:600}\n");
     s.push_str("td{padding:8px 12px;border-bottom:1px solid #1e293b;vertical-align:top}\n");
     s.push_str("td:first-child{color:#e2e8f0;font-family:monospace}\n");
@@ -9976,10 +12529,15 @@ fn doc_sidebar(modules: &[ModuleDoc], active_name: &str) -> String {
     if !src_mods.is_empty() {
         sb.push_str("<div class=\"section\"><div class=\"section-title\">Project</div>");
         for m in &src_mods {
-            let cls = if m.name == active_name { " class=\"active\"" } else { "" };
+            let cls = if m.name == active_name {
+                " class=\"active\""
+            } else {
+                ""
+            };
             sb.push_str(&format!(
                 "<a href=\"{}.html\"{cls}>{}</a>",
-                he(&m.name), he(&m.label)
+                he(&m.name),
+                he(&m.label)
             ));
         }
         sb.push_str("</div>");
@@ -9989,10 +12547,15 @@ fn doc_sidebar(modules: &[ModuleDoc], active_name: &str) -> String {
     if !std_mods.is_empty() {
         sb.push_str("<div class=\"section\"><div class=\"section-title\">stdlib</div>");
         for m in &std_mods {
-            let cls = if m.name == active_name { " class=\"active\"" } else { "" };
+            let cls = if m.name == active_name {
+                " class=\"active\""
+            } else {
+                ""
+            };
             sb.push_str(&format!(
                 "<a href=\"{}.html\"{cls}>{}</a>",
-                he(&m.name), he(&m.label)
+                he(&m.name),
+                he(&m.label)
             ));
         }
         sb.push_str("</div>");
@@ -10030,7 +12593,8 @@ fn render_module_page(module: &ModuleDoc, all_modules: &[ModuleDoc]) -> String {
             let anchor = format!("{}-{}", item.kind, item.name);
             out.push_str(&format!(
                 "<li><a href=\"#{anchor}\">{} {}</a></li>",
-                item.kind, he(&item.name)
+                item.kind,
+                he(&item.name)
             ));
         }
         out.push_str("</ul>");
@@ -10039,27 +12603,31 @@ fn render_module_page(module: &ModuleDoc, all_modules: &[ModuleDoc]) -> String {
     for item in &module.items {
         let anchor = format!("{}-{}", item.kind, item.name);
         let badge_class = match item.kind {
-            "fn"     => "badge-fn",
+            "fn" => "badge-fn",
             "struct" => "badge-struct",
-            "enum"   => "badge-enum",
-            "trait"  => "badge-trait",
-            "const"  => "badge-const",
-            "type"   => "badge-type",
-            _        => "badge-impl",
+            "enum" => "badge-enum",
+            "trait" => "badge-trait",
+            "const" => "badge-const",
+            "type" => "badge-type",
+            _ => "badge-impl",
         };
 
         out.push_str(&format!(
             "<h3 class=\"item-name\" id=\"{anchor}\">\
              <span class=\"badge {badge_class}\">{}</span>{}\
              <a class=\"item-anchor\" href=\"#{anchor}\">#</a></h3>",
-            item.kind, he(&item.name)
+            item.kind,
+            he(&item.name)
         ));
 
         for ann in &item.annotations {
             out.push_str(&format!("<div class=\"annot\">{}</div>", he(ann)));
         }
 
-        out.push_str(&format!("<pre class=\"sig\"><code>{}</code></pre>", item.signature));
+        out.push_str(&format!(
+            "<pre class=\"sig\"><code>{}</code></pre>",
+            item.signature
+        ));
 
         if !item.doc.is_empty() {
             out.push_str(&format!("<p class=\"doc\">{}</p>", he(&item.doc)));
@@ -10072,7 +12640,8 @@ fn render_module_page(module: &ModuleDoc, all_modules: &[ModuleDoc]) -> String {
                 let def = if *has_default { "..." } else { "&mdash;" };
                 out.push_str(&format!(
                     "<tr><td>{}</td><td>{}</td><td>{def}</td></tr>",
-                    he(fname), he(ftype)
+                    he(fname),
+                    he(ftype)
                 ));
             }
             out.push_str("</table>");
@@ -10087,10 +12656,7 @@ fn render_module_page(module: &ModuleDoc, all_modules: &[ModuleDoc]) -> String {
                 } else {
                     vfields.iter().map(|f| he(f)).collect::<Vec<_>>().join(", ")
                 };
-                out.push_str(&format!(
-                    "<tr><td>{}</td><td>{fstr}</td></tr>",
-                    he(vname)
-                ));
+                out.push_str(&format!("<tr><td>{}</td><td>{fstr}</td></tr>", he(vname)));
             }
             out.push_str("</table>");
         }
@@ -10118,10 +12684,26 @@ fn render_index_page(modules: &[ModuleDoc]) -> String {
     out.push_str(&format!("<h1>{}</h1>", he(title)));
     out.push_str("<div class=\"breadcrumb\">Project API reference</div>");
 
-    let total_fns:     usize = modules.iter().flat_map(|m| &m.items).filter(|i| i.kind == "fn").count();
-    let total_structs: usize = modules.iter().flat_map(|m| &m.items).filter(|i| i.kind == "struct").count();
-    let total_enums:   usize = modules.iter().flat_map(|m| &m.items).filter(|i| i.kind == "enum").count();
-    let total_types:   usize = modules.iter().flat_map(|m| &m.items).filter(|i| i.kind == "type").count();
+    let total_fns: usize = modules
+        .iter()
+        .flat_map(|m| &m.items)
+        .filter(|i| i.kind == "fn")
+        .count();
+    let total_structs: usize = modules
+        .iter()
+        .flat_map(|m| &m.items)
+        .filter(|i| i.kind == "struct")
+        .count();
+    let total_enums: usize = modules
+        .iter()
+        .flat_map(|m| &m.items)
+        .filter(|i| i.kind == "enum")
+        .count();
+    let total_types: usize = modules
+        .iter()
+        .flat_map(|m| &m.items)
+        .filter(|i| i.kind == "type")
+        .count();
 
     out.push_str(&format!(
         "<p class=\"doc\" style=\"margin-bottom:24px\">{} modules &mdash; {} functions, {} structs, {} enums, {} type aliases</p>",
@@ -10129,9 +12711,11 @@ fn render_index_page(modules: &[ModuleDoc]) -> String {
     ));
 
     fn emit_table(out: &mut String, mods: &[&ModuleDoc]) {
-        out.push_str("<table><tr><th>Module</th><th>Items</th><th>Functions</th><th>Structs</th></tr>");
+        out.push_str(
+            "<table><tr><th>Module</th><th>Items</th><th>Functions</th><th>Structs</th></tr>",
+        );
         for m in mods {
-            let fn_cnt  = m.items.iter().filter(|i| i.kind == "fn").count();
+            let fn_cnt = m.items.iter().filter(|i| i.kind == "fn").count();
             let str_cnt = m.items.iter().filter(|i| i.kind == "struct").count();
             out.push_str(&format!(
                 "<tr><td><a href=\"{}.html\">{}</a></td><td>{}</td><td>{fn_cnt}</td><td>{str_cnt}</td></tr>",
@@ -10170,7 +12754,8 @@ fn parse_nx_file_for_doc(
         .to_string_lossy()
         .replace('\\', "/");
 
-    let stem = path.file_stem()
+    let stem = path
+        .file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("unknown");
 
@@ -10182,28 +12767,52 @@ fn parse_nx_file_for_doc(
             .or_else(|_| path.strip_prefix(project_root))
             .unwrap_or(path);
         rel.with_extension("")
-           .to_string_lossy()
-           .replace('\\', "/")
-           .replace('/', "-")
+            .to_string_lossy()
+            .replace('\\', "/")
+            .replace('/', "-")
     };
 
     let source = match std::fs::read_to_string(path) {
         Ok(s) => s,
-        Err(_) => return ModuleDoc { name, label, is_stdlib, items: Vec::new() },
+        Err(_) => {
+            return ModuleDoc {
+                name,
+                label,
+                is_stdlib,
+                items: Vec::new(),
+            };
+        }
     };
 
     let (tokens, lex_errors) = tallow::lexer::tokenize(&source);
     if !lex_errors.is_empty() {
-        return ModuleDoc { name, label, is_stdlib, items: Vec::new() };
+        return ModuleDoc {
+            name,
+            label,
+            is_stdlib,
+            items: Vec::new(),
+        };
     }
 
     let program = match tallow::parser::Parser::parse(tokens) {
         Ok(p) => p,
-        Err(_) => return ModuleDoc { name, label, is_stdlib, items: Vec::new() },
+        Err(_) => {
+            return ModuleDoc {
+                name,
+                label,
+                is_stdlib,
+                items: Vec::new(),
+            };
+        }
     };
 
     let items = extract_doc_items(&program, &source);
-    ModuleDoc { name, label, is_stdlib, items }
+    ModuleDoc {
+        name,
+        label,
+        is_stdlib,
+        items,
+    }
 }
 
 /// Entry point for `tallow doc [path] [--format html|json]`.
@@ -10219,7 +12828,7 @@ fn run_doc_project(path: &std::path::Path, format: &str) {
         std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."))
     };
 
-    let src_dir    = project_root.join("src");
+    let src_dir = project_root.join("src");
     let stdlib_dir = project_root.join("stdlib");
 
     if !src_dir.exists() && !stdlib_dir.exists() {
@@ -10231,36 +12840,68 @@ fn run_doc_project(path: &std::path::Path, format: &str) {
         std::process::exit(exit_codes::IO_ERROR);
     }
 
-    let mut src_files:    Vec<std::path::PathBuf> = Vec::new();
+    let mut src_files: Vec<std::path::PathBuf> = Vec::new();
     let mut stdlib_files: Vec<std::path::PathBuf> = Vec::new();
-    if src_dir.exists()    { collect_nx_files(&src_dir,    &mut src_files);    }
-    if stdlib_dir.exists() { collect_nx_files(&stdlib_dir, &mut stdlib_files); }
+    if src_dir.exists() {
+        collect_nx_files(&src_dir, &mut src_files);
+    }
+    if stdlib_dir.exists() {
+        collect_nx_files(&stdlib_dir, &mut stdlib_files);
+    }
 
     if src_files.is_empty() && stdlib_files.is_empty() {
-        eprintln!("warning: no .tl files found under {}", project_root.display());
+        eprintln!(
+            "warning: no .tl files found under {}",
+            project_root.display()
+        );
         return;
     }
 
     let mut modules: Vec<ModuleDoc> = Vec::new();
-    for f in &src_files    { modules.push(parse_nx_file_for_doc(f, &project_root, false)); }
-    for f in &stdlib_files { modules.push(parse_nx_file_for_doc(f, &project_root, true));  }
+    for f in &src_files {
+        modules.push(parse_nx_file_for_doc(f, &project_root, false));
+    }
+    for f in &stdlib_files {
+        modules.push(parse_nx_file_for_doc(f, &project_root, true));
+    }
 
-    let total_fns:     usize = modules.iter().flat_map(|m| &m.items).filter(|i| i.kind == "fn").count();
-    let total_structs: usize = modules.iter().flat_map(|m| &m.items).filter(|i| i.kind == "struct").count();
-    let total_enums:   usize = modules.iter().flat_map(|m| &m.items).filter(|i| i.kind == "enum").count();
+    let total_fns: usize = modules
+        .iter()
+        .flat_map(|m| &m.items)
+        .filter(|i| i.kind == "fn")
+        .count();
+    let total_structs: usize = modules
+        .iter()
+        .flat_map(|m| &m.items)
+        .filter(|i| i.kind == "struct")
+        .count();
+    let total_enums: usize = modules
+        .iter()
+        .flat_map(|m| &m.items)
+        .filter(|i| i.kind == "enum")
+        .count();
 
     // ── JSON format: print to stdout ─────────────────────────────────────────
     if format == "json" {
         println!("[");
         for (i, m) in modules.iter().enumerate() {
             let comma = if i + 1 < modules.len() { "," } else { "" };
-            println!("  {{\"module\":\"{}\",\"label\":\"{}\",\"stdlib\":{},\"item_count\":{}}}{}",
-                he(&m.name), he(&m.label), m.is_stdlib, m.items.len(), comma);
+            println!(
+                "  {{\"module\":\"{}\",\"label\":\"{}\",\"stdlib\":{},\"item_count\":{}}}{}",
+                he(&m.name),
+                he(&m.label),
+                m.is_stdlib,
+                m.items.len(),
+                comma
+            );
         }
         println!("]");
         eprintln!(
             "Generated docs for {} modules ({} functions, {} structs, {} enums)",
-            modules.len(), total_fns, total_structs, total_enums
+            modules.len(),
+            total_fns,
+            total_structs,
+            total_enums
         );
         return;
     }
@@ -10282,14 +12923,17 @@ fn run_doc_project(path: &std::path::Path, format: &str) {
         let filename = format!("{}.html", module.name);
         let page_path = out_dir.join(&filename);
         match std::fs::write(&page_path, render_module_page(module, &modules)) {
-            Ok(_)  => written += 1,
+            Ok(_) => written += 1,
             Err(e) => eprintln!("warning: cannot write {}: {e}", page_path.display()),
         }
     }
 
     println!(
         "Generated docs for {} modules ({} functions, {} structs, {} enums) -> {}",
-        modules.len(), total_fns, total_structs, total_enums,
+        modules.len(),
+        total_fns,
+        total_structs,
+        total_enums,
         out_dir.display()
     );
     println!("  {} module pages + index.html written", written);
@@ -10310,9 +12954,16 @@ fn format_type_expr(ty: &tallow::ast::TypeExpr) -> String {
             let parts: Vec<String> = elems.iter().map(format_type_expr).collect();
             format!("({})", parts.join(", "))
         }
-        TypeExprKind::Function { params, return_type } => {
+        TypeExprKind::Function {
+            params,
+            return_type,
+        } => {
             let params_str: Vec<String> = params.iter().map(format_type_expr).collect();
-            format!("fn({}) -> {}", params_str.join(", "), format_type_expr(return_type))
+            format!(
+                "fn({}) -> {}",
+                params_str.join(", "),
+                format_type_expr(return_type)
+            )
         }
         TypeExprKind::Boxed(inner) => format!("Box<{}>", format_type_expr(inner)),
         TypeExprKind::ImplTrait(name) => format!("impl {name}"),
@@ -10338,7 +12989,14 @@ fn run_cloud_audit(
     let mut sandboxed_fns = 0usize;
     let mut cloud_findings: Vec<String> = Vec::new();
 
-    fn scan_fn(f: &FnDecl, iac: &mut usize, container: &mut usize, policy: &mut usize, sandboxed: &mut usize, findings: &mut Vec<String>) {
+    fn scan_fn(
+        f: &FnDecl,
+        iac: &mut usize,
+        container: &mut usize,
+        policy: &mut usize,
+        sandboxed: &mut usize,
+        findings: &mut Vec<String>,
+    ) {
         let has_sandboxed = f.annotations.iter().any(|a| a.name == "sandboxed");
         if has_sandboxed {
             *sandboxed += 1;
@@ -10348,24 +13006,42 @@ fn run_cloud_audit(
         for stmt in &f.body.stmts {
             if let StmtKind::Let { value, .. } | StmtKind::Var { value, .. } = &stmt.kind {
                 let src = format!("{:?}", value);
-                if src.contains("IacScanner") { *iac += 1; }
-                if src.contains("ContainerImage") || src.contains("SeccompProfile") { *container += 1; }
-                if src.contains("CloudPolicy") || src.contains("EbpfPolicy") { *policy += 1; }
+                if src.contains("IacScanner") {
+                    *iac += 1;
+                }
+                if src.contains("ContainerImage") || src.contains("SeccompProfile") {
+                    *container += 1;
+                }
+                if src.contains("CloudPolicy") || src.contains("EbpfPolicy") {
+                    *policy += 1;
+                }
             }
             if let StmtKind::Expr { expr } = &stmt.kind {
                 let src = format!("{:?}", expr);
-                if src.contains("IacScanner") { *iac += 1; }
-                if src.contains("ContainerImage") || src.contains("SeccompProfile") { *container += 1; }
-                if src.contains("CloudPolicy") || src.contains("EbpfPolicy") { *policy += 1; }
+                if src.contains("IacScanner") {
+                    *iac += 1;
+                }
+                if src.contains("ContainerImage") || src.contains("SeccompProfile") {
+                    *container += 1;
+                }
+                if src.contains("CloudPolicy") || src.contains("EbpfPolicy") {
+                    *policy += 1;
+                }
             }
         }
 
         // Check for @sandboxed without allow list
         for ann in &f.annotations {
             if ann.name == "sandboxed" {
-                let has_allow = ann.args.iter().any(|a| a.name == "allow" || a.name == "syscalls");
+                let has_allow = ann
+                    .args
+                    .iter()
+                    .any(|a| a.name == "allow" || a.name == "syscalls");
                 if !has_allow {
-                    findings.push(format!("W2500: @sandboxed on '{}' has no syscall whitelist", f.name));
+                    findings.push(format!(
+                        "W2500: @sandboxed on '{}' has no syscall whitelist",
+                        f.name
+                    ));
                 }
             }
         }
@@ -10373,17 +13049,35 @@ fn run_cloud_audit(
 
     for item in &program.items {
         match item {
-            Item::Fn(f) => scan_fn(f, &mut iac_configs, &mut container_fns, &mut policy_fns, &mut sandboxed_fns, &mut cloud_findings),
+            Item::Fn(f) => scan_fn(
+                f,
+                &mut iac_configs,
+                &mut container_fns,
+                &mut policy_fns,
+                &mut sandboxed_fns,
+                &mut cloud_findings,
+            ),
             Item::Impl(imp) => {
                 for m in &imp.methods {
-                    scan_fn(m, &mut iac_configs, &mut container_fns, &mut policy_fns, &mut sandboxed_fns, &mut cloud_findings);
+                    scan_fn(
+                        m,
+                        &mut iac_configs,
+                        &mut container_fns,
+                        &mut policy_fns,
+                        &mut sandboxed_fns,
+                        &mut cloud_findings,
+                    );
                 }
             }
             _ => {}
         }
     }
 
-    let total_fns = program.items.iter().filter(|i| matches!(i, Item::Fn(_))).count();
+    let total_fns = program
+        .items
+        .iter()
+        .filter(|i| matches!(i, Item::Fn(_)))
+        .count();
 
     if format == "json" {
         let report = serde_json::json!({
@@ -10398,7 +13092,10 @@ fn run_cloud_audit(
             "compiler_warnings": warnings,
             "findings": cloud_findings,
         });
-        println!("{}", serde_json::to_string_pretty(&report).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).unwrap_or_default()
+        );
     } else {
         println!("tallow audit --cloud: {filename}");
         println!("Container & Cloud Security Report (Phase 42)");
@@ -10460,9 +13157,24 @@ type UserID = String
 "#,
         );
         assert_eq!(report.data_types.len(), 3);
-        assert!(report.data_types.iter().any(|d| d.name == "Email" && d.qualifier == "private"));
-        assert!(report.data_types.iter().any(|d| d.name == "Token" && d.qualifier == "secret"));
-        assert!(report.data_types.iter().any(|d| d.name == "UserID" && d.qualifier == "plain"));
+        assert!(
+            report
+                .data_types
+                .iter()
+                .any(|d| d.name == "Email" && d.qualifier == "private")
+        );
+        assert!(
+            report
+                .data_types
+                .iter()
+                .any(|d| d.name == "Token" && d.qualifier == "secret")
+        );
+        assert!(
+            report
+                .data_types
+                .iter()
+                .any(|d| d.name == "UserID" && d.qualifier == "plain")
+        );
     }
 
     #[test]
@@ -10477,8 +13189,18 @@ fn collect(data: String) -> String { data }
 "#,
         );
         assert_eq!(report.legal_bases.len(), 2);
-        assert!(report.legal_bases.iter().any(|l| l.function == "scrape" && l.basis == "public_data"));
-        assert!(report.legal_bases.iter().any(|l| l.function == "collect" && l.personal_data));
+        assert!(
+            report
+                .legal_bases
+                .iter()
+                .any(|l| l.function == "scrape" && l.basis == "public_data")
+        );
+        assert!(
+            report
+                .legal_bases
+                .iter()
+                .any(|l| l.function == "collect" && l.personal_data)
+        );
     }
 
     #[test]
@@ -10495,7 +13217,12 @@ fn query_b(x: i32) -> i32 { x }
         );
         assert_eq!(report.privacy_budget.functions.len(), 2);
         assert!((report.privacy_budget.total_epsilon - 0.8).abs() < 0.01);
-        let qa = report.privacy_budget.functions.iter().find(|e| e.function == "query_a").unwrap();
+        let qa = report
+            .privacy_budget
+            .functions
+            .iter()
+            .find(|e| e.function == "query_a")
+            .unwrap();
         assert!((qa.epsilon - 0.5).abs() < 0.01);
         assert_eq!(qa.purpose.as_deref(), Some("analytics"));
     }
@@ -10512,8 +13239,18 @@ type USData = private String
 "#,
         );
         assert_eq!(report.jurisdictions.len(), 2);
-        assert!(report.jurisdictions.iter().any(|j| j.type_name == "EUData" && j.jurisdiction == "eu"));
-        assert!(report.jurisdictions.iter().any(|j| j.type_name == "USData" && j.jurisdiction == "us"));
+        assert!(
+            report
+                .jurisdictions
+                .iter()
+                .any(|j| j.type_name == "EUData" && j.jurisdiction == "eu")
+        );
+        assert!(
+            report
+                .jurisdictions
+                .iter()
+                .any(|j| j.type_name == "USData" && j.jurisdiction == "us")
+        );
     }
 
     #[test]
@@ -10548,7 +13285,10 @@ fn process(profile: UserProfile) -> String {
         assert_eq!(report.erasable_types.len(), 1);
         assert!(!report.erasable_types[0].has_purge_handler);
         assert!(
-            report.recommendations.iter().any(|r| r.contains("purge handler")),
+            report
+                .recommendations
+                .iter()
+                .any(|r| r.contains("purge handler")),
             "expected recommendation about missing purge handler, got: {:?}",
             report.recommendations
         );
@@ -10566,7 +13306,10 @@ fn query_b(x: i32) -> i32 { x }
 "#,
         );
         assert!(
-            report.recommendations.iter().any(|r| r.contains("epsilon budget")),
+            report
+                .recommendations
+                .iter()
+                .any(|r| r.contains("epsilon budget")),
             "expected high epsilon recommendation, got: {:?}",
             report.recommendations
         );
@@ -10674,7 +13417,9 @@ mod test_framework_tests {
         let test_file = dir.path().join("lifecycle_test.tl");
         // before_each uses print() so we can verify it ran from stdout
         // The test verifies that before_each is called (print appears in output)
-        std::fs::write(&test_file, r#"
+        std::fs::write(
+            &test_file,
+            r#"
 fn before_each() {
     print("SETUP")
 }
@@ -10686,9 +13431,15 @@ fn test_a() {
 fn test_b() {
     assert(true, "pass")
 }
-"#).unwrap();
+"#,
+        )
+        .unwrap();
         let result = run_tests(&test_file, None, false);
-        assert!(result.is_ok(), "lifecycle tests should pass: {:?}", result.err());
+        assert!(
+            result.is_ok(),
+            "lifecycle tests should pass: {:?}",
+            result.err()
+        );
     }
 
     // ── Test 2: after_each() runs after every test_* (even on failure) ──
@@ -10697,7 +13448,9 @@ fn test_b() {
     fn test_framework_lifecycle_after_each() {
         let dir = tempfile::tempdir().unwrap();
         let test_file = dir.path().join("after_each_test.tl");
-        std::fs::write(&test_file, r#"
+        std::fs::write(
+            &test_file,
+            r#"
 fn after_each() {
     print("TEARDOWN")
 }
@@ -10709,9 +13462,15 @@ fn test_a() {
 fn test_b() {
     assert(true, "pass")
 }
-"#).unwrap();
+"#,
+        )
+        .unwrap();
         let result = run_tests(&test_file, None, false);
-        assert!(result.is_ok(), "after_each tests should pass: {:?}", result.err());
+        assert!(
+            result.is_ok(),
+            "after_each tests should pass: {:?}",
+            result.err()
+        );
     }
 
     // ── Test 3: before_all/after_all run once per file ──
@@ -10720,7 +13479,9 @@ fn test_b() {
     fn test_framework_lifecycle_before_all_after_all() {
         let dir = tempfile::tempdir().unwrap();
         let test_file = dir.path().join("all_hooks_test.tl");
-        std::fs::write(&test_file, r#"
+        std::fs::write(
+            &test_file,
+            r#"
 fn before_all() {
     print("INIT")
 }
@@ -10736,9 +13497,15 @@ fn test_first() {
 fn test_second() {
     assert(true, "pass")
 }
-"#).unwrap();
+"#,
+        )
+        .unwrap();
         let result = run_tests(&test_file, None, false);
-        assert!(result.is_ok(), "before_all/after_all tests should pass: {:?}", result.err());
+        assert!(
+            result.is_ok(),
+            "before_all/after_all tests should pass: {:?}",
+            result.err()
+        );
     }
 
     // ── Test 4: assert_eq passes when a == b, fails with message ──
@@ -10754,7 +13521,10 @@ fn test_second() {
         let mut interp = setup_interp("fn test_it() { assert_eq(1, 2) }");
         let err = interp.call_fn("test_it").unwrap_err();
         let msg = err.to_string();
-        assert!(msg.contains("1") && msg.contains("2"), "should show expected/actual: {msg}");
+        assert!(
+            msg.contains("1") && msg.contains("2"),
+            "should show expected/actual: {msg}"
+        );
     }
 
     // ── Test 5: assert_ne passes when a != b ──
@@ -10775,54 +13545,70 @@ fn test_second() {
 
     #[test]
     fn test_framework_assert_ok_pass() {
-        let mut interp = setup_interp(r#"
+        let mut interp = setup_interp(
+            r#"
 fn ok_val() -> Result<i32> { Ok(42) }
 fn test_it() {
     let r = ok_val()
     assert_ok(r)
 }
-"#);
+"#,
+        );
         assert!(interp.call_fn("test_it").is_ok());
     }
 
     #[test]
     fn test_framework_assert_ok_fail_on_err() {
-        let mut interp = setup_interp(r#"
+        let mut interp = setup_interp(
+            r#"
 fn err_val() -> Result<i32> { Err("bad") }
 fn test_it() {
     let r = err_val()
     assert_ok(r)
 }
-"#);
+"#,
+        );
         let err = interp.call_fn("test_it").unwrap_err();
-        assert!(err.to_string().contains("expected Ok"), "should mention Ok: {}", err);
+        assert!(
+            err.to_string().contains("expected Ok"),
+            "should mention Ok: {}",
+            err
+        );
     }
 
     // ── Test 7: assert_err passes on Err, fails on Ok ──
 
     #[test]
     fn test_framework_assert_err_pass() {
-        let mut interp = setup_interp(r#"
+        let mut interp = setup_interp(
+            r#"
 fn err_val() -> Result<i32> { Err("bad") }
 fn test_it() {
     let r = err_val()
     assert_err(r)
 }
-"#);
+"#,
+        );
         assert!(interp.call_fn("test_it").is_ok());
     }
 
     #[test]
     fn test_framework_assert_err_fail_on_ok() {
-        let mut interp = setup_interp(r#"
+        let mut interp = setup_interp(
+            r#"
 fn ok_val() -> Result<i32> { Ok(42) }
 fn test_it() {
     let r = ok_val()
     assert_err(r)
 }
-"#);
+"#,
+        );
         let err = interp.call_fn("test_it").unwrap_err();
-        assert!(err.to_string().contains("expected Err"), "should mention Err: {}", err);
+        assert!(
+            err.to_string().contains("expected Err"),
+            "should mention Err: {}",
+            err
+        );
     }
 
     // ── Test 8: Filter only runs matching test names ──
@@ -10831,7 +13617,9 @@ fn test_it() {
     fn test_framework_filter() {
         let dir = tempfile::tempdir().unwrap();
         let test_file = dir.path().join("filter_test.tl");
-        std::fs::write(&test_file, r#"
+        std::fs::write(
+            &test_file,
+            r#"
 fn test_alpha() {
     assert(true, "pass")
 }
@@ -10839,10 +13627,16 @@ fn test_alpha() {
 fn test_beta() {
     assert(false, "should not run")
 }
-"#).unwrap();
+"#,
+        )
+        .unwrap();
         // Filter to only "alpha" -- beta should NOT run (it would fail)
         let result = run_tests(&test_file, Some("alpha"), false);
-        assert!(result.is_ok(), "filtered test should pass: {:?}", result.err());
+        assert!(
+            result.is_ok(),
+            "filtered test should pass: {:?}",
+            result.err()
+        );
     }
 }
 
@@ -10870,7 +13664,11 @@ fn test_uses_helper() {
         interp.call_fn("test_uses_helper").unwrap();
 
         let cov = interp.get_coverage();
-        assert!(cov.contains_key("helper"), "helper should be in coverage: {:?}", cov);
+        assert!(
+            cov.contains_key("helper"),
+            "helper should be in coverage: {:?}",
+            cov
+        );
     }
 
     // ── Test 2: Coverage shows call counts ──
@@ -10894,7 +13692,12 @@ fn test_calls_add_twice() {
         interp.call_fn("test_calls_add_twice").unwrap();
 
         let cov = interp.get_coverage();
-        assert_eq!(*cov.get("add").unwrap_or(&0), 2, "add should be called twice: {:?}", cov);
+        assert_eq!(
+            *cov.get("add").unwrap_or(&0),
+            2,
+            "add should be called twice: {:?}",
+            cov
+        );
     }
 
     // ── Test 3: Coverage percentage calculation ──
@@ -10918,7 +13721,10 @@ fn test_partial_coverage() {
 
         let cov = interp.get_coverage();
         assert!(cov.contains_key("used_fn"), "used_fn should be covered");
-        assert!(!cov.contains_key("unused_fn"), "unused_fn should NOT be covered");
+        assert!(
+            !cov.contains_key("unused_fn"),
+            "unused_fn should NOT be covered"
+        );
     }
 
     // ── Test 4: Uncovered functions listed ──
@@ -10954,7 +13760,9 @@ fn test_one_covered() {
     fn test_coverage_excludes_hooks() {
         let dir = tempfile::tempdir().unwrap();
         let test_file = dir.path().join("cov_hooks_test.tl");
-        std::fs::write(&test_file, r#"
+        std::fs::write(
+            &test_file,
+            r#"
 fn before_each() {
     print("setup")
 }
@@ -10965,10 +13773,16 @@ fn test_with_hook() {
     let x = helper()
     assert_eq(x, 42)
 }
-"#).unwrap();
+"#,
+        )
+        .unwrap();
         // Run with coverage enabled
         let result = run_tests(&test_file, None, true);
-        assert!(result.is_ok(), "coverage test should pass: {:?}", result.err());
+        assert!(
+            result.is_ok(),
+            "coverage test should pass: {:?}",
+            result.err()
+        );
     }
 }
 
@@ -11027,7 +13841,10 @@ mod cli_target_tests {
         let result = TargetConfig::from_target_str("invalid-target");
         assert!(result.is_err());
         let err = result.unwrap_err();
-        assert!(err.contains("Supported targets"), "Error should list targets: {err}");
+        assert!(
+            err.contains("Supported targets"),
+            "Error should list targets: {err}"
+        );
         assert!(err.contains("x86_64-linux"));
         assert!(err.contains("wasm"));
     }
@@ -11061,8 +13878,14 @@ mod cli_target_tests {
         let mut cg = tallow::codegen::CodeGen::new_with_target(&program, &env, target);
         let ir = cg.emit_module().unwrap();
 
-        assert!(ir.contains("aarch64-unknown-linux-gnu"), "IR triple should be aarch64");
-        assert!(!ir.contains("x86_64"), "IR should not contain x86_64 for arm64 target");
+        assert!(
+            ir.contains("aarch64-unknown-linux-gnu"),
+            "IR triple should be aarch64"
+        );
+        assert!(
+            !ir.contains("x86_64"),
+            "IR should not contain x86_64 for arm64 target"
+        );
     }
 }
 
@@ -11130,8 +13953,14 @@ mod phase66_enterprise_cli_tests {
             .join("tallow");
         let config_path = config_dir.join("config.toml");
         let path_str = config_path.display().to_string();
-        assert!(path_str.contains("tallow"), "config path should contain 'tallow': {path_str}");
-        assert!(path_str.ends_with("config.toml"), "config path should end with config.toml: {path_str}");
+        assert!(
+            path_str.contains("tallow"),
+            "config path should contain 'tallow': {path_str}"
+        );
+        assert!(
+            path_str.ends_with("config.toml"),
+            "config path should end with config.toml: {path_str}"
+        );
     }
 
     // ── Test 5: Shell completions enum has all expected shells ──
@@ -11183,20 +14012,24 @@ fn main() {
         let filename = "test.tl";
         let errors = typeck_diags.error_count();
         let warnings = typeck_diags.warning_count();
-        let diag_json: Vec<serde_json::Value> = typeck_diags.items.iter().map(|d| {
-            let (line, col) = d.span.line_col(source);
-            serde_json::json!({
-                "code": d.code,
-                "severity": match d.severity {
-                    tallow::error::Severity::Error => "error",
-                    tallow::error::Severity::Warning => "warning",
-                },
-                "message": d.msg,
-                "file": filename,
-                "line": line,
-                "column": col,
+        let diag_json: Vec<serde_json::Value> = typeck_diags
+            .items
+            .iter()
+            .map(|d| {
+                let (line, col) = d.span.line_col(source);
+                serde_json::json!({
+                    "code": d.code,
+                    "severity": match d.severity {
+                        tallow::error::Severity::Error => "error",
+                        tallow::error::Severity::Warning => "warning",
+                    },
+                    "message": d.msg,
+                    "file": filename,
+                    "line": line,
+                    "column": col,
+                })
             })
-        }).collect();
+            .collect();
         let output = serde_json::json!({
             "file": filename,
             "errors": errors,
@@ -11228,7 +14061,11 @@ fn main() {
         let program = tallow::parser::Parser::parse(tokens).unwrap();
         let mut interp = tallow::interp::Interpreter::new();
         let result = interp.run(&program);
-        assert!(result.is_ok(), "ExitCode sentinel should be accessible: {:?}", result.err());
+        assert!(
+            result.is_ok(),
+            "ExitCode sentinel should be accessible: {:?}",
+            result.err()
+        );
     }
 
     // ── Test 9: DiagnosticOutput interpreter sentinel ──
@@ -11246,7 +14083,11 @@ fn main() {
         let program = tallow::parser::Parser::parse(tokens).unwrap();
         let mut interp = tallow::interp::Interpreter::new();
         let result = interp.run(&program);
-        assert!(result.is_ok(), "DiagnosticOutput sentinel should be accessible: {:?}", result.err());
+        assert!(
+            result.is_ok(),
+            "DiagnosticOutput sentinel should be accessible: {:?}",
+            result.err()
+        );
     }
 
     // ── Test 10: Completions subcommand exists in CLI ──
@@ -11255,7 +14096,10 @@ fn main() {
         use clap::CommandFactory;
         let cmd = Cli::command();
         let subcommands: Vec<&str> = cmd.get_subcommands().map(|s| s.get_name()).collect();
-        assert!(subcommands.contains(&"completions"), "CLI should have 'completions' subcommand");
+        assert!(
+            subcommands.contains(&"completions"),
+            "CLI should have 'completions' subcommand"
+        );
     }
 
     // ── Test 11: Config subcommand exists in CLI ──
@@ -11264,7 +14108,10 @@ fn main() {
         use clap::CommandFactory;
         let cmd = Cli::command();
         let subcommands: Vec<&str> = cmd.get_subcommands().map(|s| s.get_name()).collect();
-        assert!(subcommands.contains(&"config"), "CLI should have 'config' subcommand");
+        assert!(
+            subcommands.contains(&"config"),
+            "CLI should have 'config' subcommand"
+        );
     }
 
     // ── Test 12: Check command has --format flag ──
@@ -11272,9 +14119,15 @@ fn main() {
     fn test_check_has_format_flag() {
         use clap::CommandFactory;
         let cmd = Cli::command();
-        let check_cmd = cmd.get_subcommands().find(|s| s.get_name() == "check").unwrap();
+        let check_cmd = cmd
+            .get_subcommands()
+            .find(|s| s.get_name() == "check")
+            .unwrap();
         let format_arg = check_cmd.get_arguments().find(|a| a.get_id() == "format");
-        assert!(format_arg.is_some(), "check command should have --format flag");
+        assert!(
+            format_arg.is_some(),
+            "check command should have --format flag"
+        );
     }
 
     // ── Test 13: Build command has --format flag ──
@@ -11282,9 +14135,15 @@ fn main() {
     fn test_build_has_format_flag() {
         use clap::CommandFactory;
         let cmd = Cli::command();
-        let build_cmd = cmd.get_subcommands().find(|s| s.get_name() == "build").unwrap();
+        let build_cmd = cmd
+            .get_subcommands()
+            .find(|s| s.get_name() == "build")
+            .unwrap();
         let format_arg = build_cmd.get_arguments().find(|a| a.get_id() == "format");
-        assert!(format_arg.is_some(), "build command should have --format flag");
+        assert!(
+            format_arg.is_some(),
+            "build command should have --format flag"
+        );
     }
 
     // ── Test 14: Lint command has --format flag ──
@@ -11292,9 +14151,15 @@ fn main() {
     fn test_lint_has_format_flag() {
         use clap::CommandFactory;
         let cmd = Cli::command();
-        let lint_cmd = cmd.get_subcommands().find(|s| s.get_name() == "lint").unwrap();
+        let lint_cmd = cmd
+            .get_subcommands()
+            .find(|s| s.get_name() == "lint")
+            .unwrap();
         let format_arg = lint_cmd.get_arguments().find(|a| a.get_id() == "format");
-        assert!(format_arg.is_some(), "lint command should have --format flag");
+        assert!(
+            format_arg.is_some(),
+            "lint command should have --format flag"
+        );
     }
 
     // ── Test 15: Install has --dry-run flag ──
@@ -11302,9 +14167,17 @@ fn main() {
     fn test_install_has_dry_run_flag() {
         use clap::CommandFactory;
         let cmd = Cli::command();
-        let install_cmd = cmd.get_subcommands().find(|s| s.get_name() == "install").unwrap();
-        let dry_run_arg = install_cmd.get_arguments().find(|a| a.get_id() == "dry_run");
-        assert!(dry_run_arg.is_some(), "install command should have --dry-run flag");
+        let install_cmd = cmd
+            .get_subcommands()
+            .find(|s| s.get_name() == "install")
+            .unwrap();
+        let dry_run_arg = install_cmd
+            .get_arguments()
+            .find(|a| a.get_id() == "dry_run");
+        assert!(
+            dry_run_arg.is_some(),
+            "install command should have --dry-run flag"
+        );
     }
 
     // ── Test 16: Remove has --dry-run flag ──
@@ -11312,9 +14185,15 @@ fn main() {
     fn test_remove_has_dry_run_flag() {
         use clap::CommandFactory;
         let cmd = Cli::command();
-        let remove_cmd = cmd.get_subcommands().find(|s| s.get_name() == "remove").unwrap();
+        let remove_cmd = cmd
+            .get_subcommands()
+            .find(|s| s.get_name() == "remove")
+            .unwrap();
         let dry_run_arg = remove_cmd.get_arguments().find(|a| a.get_id() == "dry_run");
-        assert!(dry_run_arg.is_some(), "remove command should have --dry-run flag");
+        assert!(
+            dry_run_arg.is_some(),
+            "remove command should have --dry-run flag"
+        );
     }
 
     // ── Test 17: Update has --dry-run flag ──
@@ -11322,8 +14201,57 @@ fn main() {
     fn test_update_has_dry_run_flag() {
         use clap::CommandFactory;
         let cmd = Cli::command();
-        let update_cmd = cmd.get_subcommands().find(|s| s.get_name() == "update").unwrap();
+        let update_cmd = cmd
+            .get_subcommands()
+            .find(|s| s.get_name() == "update")
+            .unwrap();
         let dry_run_arg = update_cmd.get_arguments().find(|a| a.get_id() == "dry_run");
-        assert!(dry_run_arg.is_some(), "update command should have --dry-run flag");
+        assert!(
+            dry_run_arg.is_some(),
+            "update command should have --dry-run flag"
+        );
+    }
+
+    // —— Test 18: Parser throughput mode global flag exists ——
+    #[test]
+    fn test_cli_has_parser_mode_flag() {
+        use clap::CommandFactory;
+        let cmd = Cli::command();
+        let parser_mode = cmd.get_arguments().find(|a| a.get_id() == "parser_mode");
+        assert!(parser_mode.is_some(), "CLI should expose --parser-mode");
+    }
+
+    // —— Test 19: Throughput thread count global flag exists ——
+    #[test]
+    fn test_cli_has_throughput_threads_flag() {
+        use clap::CommandFactory;
+        let cmd = Cli::command();
+        let threads = cmd
+            .get_arguments()
+            .find(|a| a.get_id() == "throughput_threads");
+        assert!(threads.is_some(), "CLI should expose --throughput-threads");
+    }
+
+    // —— Test 20: Throughput flags are bound to env toggles ——
+    #[test]
+    fn test_cli_throughput_flags_have_env_bindings() {
+        use clap::CommandFactory;
+        let cmd = Cli::command();
+        let parser_mode = cmd
+            .get_arguments()
+            .find(|a| a.get_id() == "parser_mode")
+            .expect("parser_mode arg should exist");
+        let threads = cmd
+            .get_arguments()
+            .find(|a| a.get_id() == "throughput_threads")
+            .expect("throughput_threads arg should exist");
+        assert!(
+            parser_mode.get_env().is_some(),
+            "parser_mode should have an env binding"
+        );
+        assert!(
+            threads.get_env().is_some(),
+            "throughput_threads should have an env binding"
+        );
     }
 }
