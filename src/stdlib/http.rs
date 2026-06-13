@@ -40,6 +40,7 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
     if let Value::Struct { name, .. } = object {
         match name.as_str() {
             "HttpListener" => Some(listener_method(object, method, args)),
+            "Response" => Some(response_method(object, method, args)),
             _ => None,
         }
     } else {
@@ -124,7 +125,7 @@ fn get_agent(timeout: Option<Duration>) -> ureq::Agent {
 
 fn build_response_value(
     status: u16,
-    body: String,
+    body: Vec<u8>,
     url: &str,
     resp_headers: Vec<(String, String)>,
     time_ms: u64,
@@ -137,11 +138,44 @@ fn build_response_value(
         name: "Response".to_string(),
         fields: vec![
             ("status".to_string(), Value::Int(status as i128)),
-            ("body".to_string(), Value::String(body)),
+            ("body".to_string(), Value::Bytes(body)),
             ("url".to_string(), Value::String(url.to_string())),
             ("time_ms".to_string(), Value::Int(time_ms as i128)),
             ("headers".to_string(), Value::Map(header_map)),
         ],
+    }
+}
+
+fn response_body_bytes(object: &Value) -> Result<Vec<u8>, String> {
+    if let Value::Struct { fields, .. } = object {
+        let body = fields
+            .iter()
+            .find(|(name, _)| name == "body")
+            .map(|(_, value)| value)
+            .ok_or_else(|| "Response.text: missing body field".to_string())?;
+        match body {
+            Value::Bytes(bytes) => Ok(bytes.clone()),
+            Value::String(text) => Ok(text.as_bytes().to_vec()),
+            other => Err(format!("Response.body must be Bytes, got {other:?}")),
+        }
+    } else {
+        Err("Response method called on non-struct".to_string())
+    }
+}
+
+fn response_method(object: &Value, method: &str, _args: Vec<Value>) -> StdlibResult {
+    match method {
+        "text" => {
+            let bytes = response_body_bytes(object)?;
+            Ok(Value::String(String::from_utf8_lossy(&bytes).to_string()))
+        }
+        "json" => {
+            let bytes = response_body_bytes(object)?;
+            Ok(Value::Ok(Box::new(Value::String(
+                String::from_utf8_lossy(&bytes).to_string(),
+            ))))
+        }
+        _ => Err(format!("Response has no method '{method}'")),
     }
 }
 
@@ -182,7 +216,7 @@ fn http_get(args: Vec<Value>) -> StdlibResult {
         Ok(resp) => {
             let status = resp.status().as_u16();
             let resp_headers = collect_response_headers(&resp);
-            let body = resp.into_body().read_to_string().unwrap_or_default();
+            let body = resp.into_body().read_to_vec().unwrap_or_default();
             Ok(build_response_value(
                 status,
                 body,
@@ -225,7 +259,7 @@ fn http_post(args: Vec<Value>) -> StdlibResult {
         Ok(resp) => {
             let status = resp.status().as_u16();
             let resp_headers = collect_response_headers(&resp);
-            let resp_body = resp.into_body().read_to_string().unwrap_or_default();
+            let resp_body = resp.into_body().read_to_vec().unwrap_or_default();
             Ok(build_response_value(
                 status,
                 resp_body,
@@ -282,7 +316,7 @@ fn http_request(method: &str, args: Vec<Value>) -> StdlibResult {
         Ok(resp) => {
             let status = resp.status().as_u16();
             let resp_headers = collect_response_headers(&resp);
-            let resp_body = resp.into_body().read_to_string().unwrap_or_default();
+            let resp_body = resp.into_body().read_to_vec().unwrap_or_default();
             Ok(build_response_value(
                 status,
                 resp_body,
@@ -523,7 +557,7 @@ mod tests {
     fn response_value_includes_declared_time_ms_field() {
         let response = build_response_value(
             200,
-            "ok".to_string(),
+            b"ok".to_vec(),
             "https://example.test",
             vec![("content-type".to_string(), "text/plain".to_string())],
             7,
@@ -547,5 +581,44 @@ mod tests {
             }
             other => panic!("expected Response struct, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn response_value_uses_declared_bytes_body_and_text_methods() {
+        let response = build_response_value(
+            200,
+            b"{\"ok\":true}".to_vec(),
+            "https://example.test/data",
+            vec![],
+            3,
+        );
+
+        match &response {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "Response");
+                let body = fields
+                    .iter()
+                    .find(|(field, _)| field == "body")
+                    .map(|(_, value)| value)
+                    .expect("Response must include body");
+                assert!(
+                    matches!(body, Value::Bytes(bytes) if bytes == b"{\"ok\":true}"),
+                    "Response.body must match stdlib/http.tl Bytes declaration"
+                );
+            }
+            other => panic!("expected Response struct, got {other:?}"),
+        }
+
+        let text = crate::stdlib::dispatch_method(&response, "text", vec![])
+            .expect("Response.text should dispatch through top-level stdlib router")
+            .expect("Response.text should decode UTF-8 bytes");
+        assert!(matches!(text, Value::String(ref s) if s == "{\"ok\":true}"));
+
+        let json = crate::stdlib::dispatch_method(&response, "json", vec![])
+            .expect("Response.json should dispatch through top-level stdlib router")
+            .expect("Response.json should return a Result-like value");
+        assert!(
+            matches!(json, Value::Ok(inner) if matches!(*inner, Value::String(ref s) if s == "{\"ok\":true}"))
+        );
     }
 }

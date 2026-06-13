@@ -485,7 +485,7 @@ fn quic_h3_request_sync(
         name: "Response".to_string(),
         fields: vec![
             ("status".to_string(), Value::Int(status as i128)),
-            ("body".to_string(), Value::String(body_str)),
+            ("body".to_string(), Value::Bytes(body_str.into_bytes())),
             ("protocol".to_string(), Value::String("h3".to_string())),
         ],
     })
@@ -987,12 +987,12 @@ fn tor_fetch(tor_id: u64, args: Vec<Value>) -> StdlibResult {
     match result {
         Ok(resp) => {
             let status = resp.status().as_u16();
-            let body = resp.into_body().read_to_string().unwrap_or_default();
+            let body = resp.into_body().read_to_vec().unwrap_or_default();
             Ok(Value::Struct {
                 name: "Response".to_string(),
                 fields: vec![
                     ("status".to_string(), Value::Int(status as i128)),
-                    ("body".to_string(), Value::String(body)),
+                    ("body".to_string(), Value::Bytes(body)),
                     ("protocol".to_string(), Value::String("tor".to_string())),
                 ],
             })
@@ -1200,12 +1200,12 @@ fn proxy_chain_fetch(chain_id: u64, args: Vec<Value>) -> StdlibResult {
     match result {
         Ok(resp) => {
             let status = resp.status().as_u16();
-            let body = resp.into_body().read_to_string().unwrap_or_default();
+            let body = resp.into_body().read_to_vec().unwrap_or_default();
             Ok(Value::Struct {
                 name: "Response".to_string(),
                 fields: vec![
                     ("status".to_string(), Value::Int(status as i128)),
-                    ("body".to_string(), Value::String(body)),
+                    ("body".to_string(), Value::Bytes(body)),
                     ("protocol".to_string(), Value::String("proxy_chain".to_string())),
                 ],
             })

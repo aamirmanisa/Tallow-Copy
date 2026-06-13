@@ -1,6 +1,6 @@
 # Tallow/Nixe Project Memory
 
-Last updated: 2026-06-13 15:48 UTC
+Last updated: 2026-06-13 16:40 UTC
 
 ## Durable direction
 
@@ -723,9 +723,48 @@ Accepted boundary:
 - Remaining known non-blocking drift includes full `stdlib/html.tl` helper parity outside this slice and the existing HTTP `Response.body` declaration/runtime type mismatch.
 - Do not claim live external scraping/crawling, production browser fallback, real credential/vault integration, destructive retention purge, paid benchmark/API comparison, deploy/release, or Windows support from this checkpoint.
 
+## Phase B2 runtime/stdlib parity follow-up
+
+Last updated: 2026-06-13 16:40 UTC
+
+Phase B2 is complete for a focused follow-up parity slice after Phase B. It is still local/offline/runtime parity hardening, not live production crawling.
+
+Artifacts:
+
+- Phase B2 report: `docs/mega/phaseB2-runtime-stdlib-parity/phaseB2-runtime-stdlib-parity-report.md`.
+- Machine-readable summary: `docs/mega/phaseB2-runtime-stdlib-parity/phaseB2-runtime-stdlib-parity-summary.json`.
+- Stdlib surface manifest: `artifacts/phaseB2/runtime-stdlib-parity/stdlib_surface_manifest.json`.
+- Contract validation report: `artifacts/phaseB2/runtime-stdlib-parity/contract-validation-report.json`.
+
+Implemented Phase B2 scope:
+
+- `src/stdlib/html.rs`: implements declared `html.parse_bytes`, `HtmlElement.select`, `HtmlElement.parent`, `HtmlElement.children`, and `HtmlElement.attrs` runtime behavior.
+- `src/stdlib/http.rs`: `Response.body` is represented as `Bytes` for scoped runtime constructors, with `Response.text()` and `Response.json()` helpers for textual/JSON access.
+- `src/stdlib/mod.rs`: top-level stdlib method dispatch now routes `Response` methods through HTTP dispatch.
+- `src/interp.rs`: scoped interpreter `Response` constructors and the legacy `http_response_ok` test were updated for byte-body semantics.
+- `src/stdlib/net.rs`: only Response body-type alignment hunks are in Phase B2 scope; the file also contains large unrelated dirty churn that should not be swept into the B2 commit.
+
+Final evidence:
+
+- `cargo test --lib interp::tests::http_response_ok -- --nocapture` passed.
+- `cargo test --lib stdlib::http::tests::response_value_uses_declared_bytes_body_and_text_methods -- --nocapture` passed.
+- `cargo test --lib stdlib::html::tests::test_html_b2_declared_parse_bytes_and_element_navigation_helpers -- --nocapture` passed.
+- `cargo test --test stdlib_dispatch -- --nocapture` passed: 17 passed.
+- `cargo check` passed before the final test-only expectation update; focused tests recompiled after that update.
+- `python3 scripts/generate_stdlib_surface_manifest.py --output artifacts/phaseB2/runtime-stdlib-parity/stdlib_surface_manifest.json` passed: `modules=43 aligned=20 open_gaps=13`.
+- `python3 scripts/validate_tallow_contracts.py --stdlib-surface-manifest artifacts/phaseB2/runtime-stdlib-parity/stdlib_surface_manifest.json --report-path artifacts/phaseB2/runtime-stdlib-parity/contract-validation-report.json` passed.
+- `python3 scripts/phase1_smoke_ladder.py --skip-build --skip-targeted-tests` passed: `pass=14 warn=0 fail=0`.
+- Scoped `git diff --check` was clean.
+- Exact staged-tree temporary worktree verification was attempted, but current `HEAD` without unrelated dirty workspace changes does not compile due pre-existing/unscoped compile dependencies outside Phase B2; Phase B2 verification is therefore grounded in the live working tree gates above and a narrowly staged B2 commit.
+
+Accepted boundary:
+
+- Phase B2 does not claim full stdlib parity; manifest still reports open gaps.
+- Phase B2 does not claim live network/browser proof, real vault/secrets integration, destructive retention, deploy/release, or Windows support.
+
 ## Current handoff
 
-Last updated: 2026-06-13 15:48 UTC
+Last updated: 2026-06-13 16:40 UTC
 
 - Linux/CachyOS Phase 1 remains accepted; keep the Phase 1 smoke ladder green as regression protection.
 - Phase 2 is accepted for contract/local-native scope; use `docs/mega/phase2-completion-10agent/final-integration-report.md` and `docs/mega/phase2-completion-10agent/final-independent-qa-report.md` as the authoritative Phase 2 acceptance packet.
@@ -740,6 +779,7 @@ Last updated: 2026-06-13 15:48 UTC
 - `docs-truth-continuous` is accepted for BLK-019 docs truth reconciliation; use `docs/mega/docs-truth-reconciliation-10agent/final-integration-report.md` and `docs/mega/docs-truth-reconciliation-10agent/final-independent-qa-report.md` as the authoritative acceptance packet.
 - Phase A checkpoint hygiene is complete; use `docs/mega/phaseA-checkpoint-hygiene/phaseA-checkpoint-report.md` and `artifacts/phaseA/accepted-baseline-checkpoint-20260613/accepted-baseline-manifest.json` as the packaging/checkpoint packet.
 - Phase B runtime/stdlib parity hardening is complete for the focused HTTP/HTML slice; use `docs/mega/phaseB-runtime-stdlib-parity/phaseB-runtime-stdlib-parity-report.md` and `artifacts/phaseB/runtime-stdlib-parity/phaseB-runtime-stdlib-parity-summary.json` as the authoritative packet.
+- Phase B2 runtime/stdlib parity follow-up is complete for `html.parse_bytes`, element navigation/attrs helpers, and HTTP `Response.body` bytes/text/json parity; use `docs/mega/phaseB2-runtime-stdlib-parity/phaseB2-runtime-stdlib-parity-report.md` and `docs/mega/phaseB2-runtime-stdlib-parity/phaseB2-runtime-stdlib-parity-summary.json` as the authoritative packet.
 - The next autopilot tick should read `.hermes/phase-autopilot.yaml`; as of this checkpoint there are no remaining `status: pending` phases.
 - Keep all future broad Nixe/Tallow work synchronized with this project memory file plus the blocker register, execution log, capability matrix, system map, and `.hermes/phase-autopilot.yaml`.
 - Phase Autopilot remains configured for one pending phase per tick via `.hermes/phase-autopilot.yaml`, `.hermes/prompts/nixe-phase-autopilot.md`, and `docs/mega/phase-autopilot-runbook.md`. Do not create or update cron jobs from inside an autopilot tick.

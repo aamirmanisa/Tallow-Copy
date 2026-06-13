@@ -122,7 +122,7 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
             // json, time, and url types are handled inline in interp.rs;
             // their dispatch_method implementations return None unconditionally.
             "Regex" => regex::dispatch_method(object, method, args),
-            "HttpListener" => http::dispatch_method(object, method, args),
+            "HttpListener" | "Response" => http::dispatch_method(object, method, args),
             "ChildProcess" => process::dispatch_method(object, method, args),
             "IntelGraph" | "IntelEntity" | "IntelEdge" | "IntelReport" | "Finding" | "Target"
             | "SubdomainResult" | "TechStack" | "Technology" | "Provenance" | "DomainIntel"

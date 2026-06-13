@@ -7,6 +7,7 @@ use crate::interp::Value;
 pub fn dispatch(function: &str, args: Vec<Value>) -> Option<StdlibResult> {
     match function {
         "parse" => Some(html_parse(args)),
+        "parse_bytes" => Some(html_parse_bytes(args)),
         _ => None,
     }
 }
@@ -90,6 +91,38 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
                         }
                         return Some(Err("HtmlElement._raw is missing".into()));
                     }
+                    "attrs" => {
+                        if let Some(el_html) = raw {
+                            return Some(element_attrs(&el_html));
+                        }
+                        if let Some((_, v)) = fields.iter().find(|(k, _)| k == "attrs") {
+                            return Some(Ok(v.clone()));
+                        }
+                        return Some(Ok(Value::Map(vec![])));
+                    }
+                    "select" => {
+                        if let Some(el_html) = raw {
+                            return Some(element_select(&el_html, args));
+                        }
+                        return Some(Err("HtmlElement._raw is missing".into()));
+                    }
+                    "children" => {
+                        if let Some(el_html) = raw {
+                            return Some(element_children(&el_html));
+                        }
+                        return Some(Err("HtmlElement._raw is missing".into()));
+                    }
+                    "parent" => {
+                        if let Some((_, Value::String(parent_raw))) =
+                            fields.iter().find(|(k, _)| k == "_parent_raw")
+                        {
+                            if parent_raw.is_empty() {
+                                return Some(Ok(Value::Nil));
+                            }
+                            return Some(element_from_raw(parent_raw, None));
+                        }
+                        return Some(Ok(Value::Nil));
+                    }
                     "html" | "inner_html" => {
                         if let Some(el_html) = raw {
                             return Some(element_inner_html(&el_html));
@@ -148,16 +181,90 @@ pub fn dispatch_method(object: &Value, method: &str, args: Vec<Value>) -> Option
 
 // ── Implementations ──────────────────────────────────────────────────────────
 
+fn html_document_value(html_str: String) -> Value {
+    Value::Struct {
+        name: "HtmlDocument".to_string(),
+        fields: vec![("_raw".to_string(), Value::String(html_str))],
+    }
+}
+
+fn element_attr_map(el: scraper::ElementRef<'_>) -> Value {
+    Value::Map(
+        el.value()
+            .attrs()
+            .map(|(key, value)| {
+                (
+                    Value::String(key.to_string()),
+                    Value::String(value.to_string()),
+                )
+            })
+            .collect(),
+    )
+}
+
+fn parent_html(el: scraper::ElementRef<'_>) -> Option<String> {
+    el.parent()
+        .and_then(scraper::ElementRef::wrap)
+        .filter(|parent| !matches!(parent.value().name(), "html" | "head" | "body"))
+        .map(|parent| parent.html())
+}
+
+fn html_element_value(el: scraper::ElementRef<'_>, parent_raw: Option<String>) -> Value {
+    let tag = el.value().name().to_string();
+    let text: String = el.text().collect::<Vec<_>>().join("");
+    let raw_html = el.html();
+    let attrs = element_attr_map(el);
+
+    let mut fields = vec![
+        ("tag".to_string(), Value::String(tag)),
+        ("attrs".to_string(), attrs),
+        ("text".to_string(), Value::String(text)),
+        ("_raw".to_string(), Value::String(raw_html)),
+    ];
+    if let Some(parent_raw) = parent_raw {
+        fields.push(("_parent_raw".to_string(), Value::String(parent_raw)));
+    }
+
+    Value::Struct {
+        name: "HtmlElement".to_string(),
+        fields,
+    }
+}
+
+fn first_content_element(fragment: &scraper::Html) -> Option<scraper::ElementRef<'_>> {
+    let selector = scraper::Selector::parse("*").unwrap();
+    fragment
+        .select(&selector)
+        .find(|el| !matches!(el.value().name(), "html" | "head" | "body"))
+}
+
+fn element_from_raw(el_html: &str, parent_raw: Option<String>) -> StdlibResult {
+    let fragment = scraper::Html::parse_fragment(el_html);
+    if let Some(el) = first_content_element(&fragment) {
+        Ok(html_element_value(el, parent_raw))
+    } else {
+        Ok(Value::Nil)
+    }
+}
+
 fn html_parse(args: Vec<Value>) -> StdlibResult {
     let html_str = match args.first() {
         Some(Value::String(s)) => s.clone(),
         _ => return Err("html.parse: expected string HTML argument".into()),
     };
 
-    Ok(Value::Struct {
-        name: "HtmlDocument".to_string(),
-        fields: vec![("_raw".to_string(), Value::String(html_str))],
-    })
+    Ok(html_document_value(html_str))
+}
+
+fn html_parse_bytes(args: Vec<Value>) -> StdlibResult {
+    let bytes = match args.first() {
+        Some(Value::Bytes(bytes)) => bytes,
+        _ => return Err("html.parse_bytes: expected Bytes HTML argument".into()),
+    };
+
+    Ok(html_document_value(
+        String::from_utf8_lossy(bytes).to_string(),
+    ))
 }
 
 fn html_select(html_str: &str, args: Vec<Value>) -> StdlibResult {
@@ -172,20 +279,7 @@ fn html_select(html_str: &str, args: Vec<Value>) -> StdlibResult {
 
     let elements: Vec<Value> = document
         .select(&selector)
-        .map(|el| {
-            let tag = el.value().name().to_string();
-            let text: String = el.text().collect::<Vec<_>>().join("");
-            let raw_html = el.html();
-
-            Value::Struct {
-                name: "HtmlElement".to_string(),
-                fields: vec![
-                    ("tag".to_string(), Value::String(tag)),
-                    ("text".to_string(), Value::String(text)),
-                    ("_raw".to_string(), Value::String(raw_html)),
-                ],
-            }
-        })
+        .map(|el| html_element_value(el, parent_html(el)))
         .collect();
 
     Ok(Value::Array(elements))
@@ -237,6 +331,47 @@ fn element_text(el_html: &str) -> StdlibResult {
     Ok(Value::String(text))
 }
 
+fn element_select(el_html: &str, args: Vec<Value>) -> StdlibResult {
+    let selector_str = match args.first() {
+        Some(Value::String(s)) => s.clone(),
+        _ => return Err("HtmlElement.select: expected CSS selector string argument".into()),
+    };
+
+    let fragment = scraper::Html::parse_fragment(el_html);
+    let root = first_content_element(&fragment)
+        .ok_or_else(|| "HtmlElement.select: could not locate element root".to_string())?;
+    let selector = scraper::Selector::parse(&selector_str)
+        .map_err(|_| format!("HtmlElement.select: invalid CSS selector '{selector_str}'"))?;
+
+    Ok(Value::Array(
+        root.select(&selector)
+            .map(|el| html_element_value(el, parent_html(el)))
+            .collect(),
+    ))
+}
+
+fn element_children(el_html: &str) -> StdlibResult {
+    let fragment = scraper::Html::parse_fragment(el_html);
+    let root = first_content_element(&fragment)
+        .ok_or_else(|| "HtmlElement.children: could not locate element root".to_string())?;
+    let parent_raw = root.html();
+
+    Ok(Value::Array(
+        root.child_elements()
+            .map(|child| html_element_value(child, Some(parent_raw.clone())))
+            .collect(),
+    ))
+}
+
+fn element_attrs(el_html: &str) -> StdlibResult {
+    let fragment = scraper::Html::parse_fragment(el_html);
+    if let Some(el) = first_content_element(&fragment) {
+        Ok(element_attr_map(el))
+    } else {
+        Ok(Value::Map(vec![]))
+    }
+}
+
 fn element_attr(el_html: &str, args: Vec<Value>) -> StdlibResult {
     let attr_name = match args.first() {
         Some(Value::String(s)) => s.clone(),
@@ -244,17 +379,15 @@ fn element_attr(el_html: &str, args: Vec<Value>) -> StdlibResult {
     };
 
     let fragment = scraper::Html::parse_fragment(el_html);
-    let selector = scraper::Selector::parse("*").unwrap();
-    for el in fragment.select(&selector) {
-        if matches!(el.value().name(), "html" | "head" | "body") {
-            continue;
-        }
+    if let Some(el) = first_content_element(&fragment) {
         if let Some(val) = el.value().attr(&attr_name) {
-            return Ok(Value::String(val.to_string()));
+            Ok(Value::String(val.to_string()))
+        } else {
+            Ok(Value::Nil)
         }
-        return Ok(Value::Nil);
+    } else {
+        Ok(Value::Nil)
     }
-    Ok(Value::Nil)
 }
 
 fn element_has_attr(el_html: &str, args: Vec<Value>) -> StdlibResult {
@@ -482,6 +615,67 @@ mod tests {
             }
             other => panic!("expected classes array, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn test_html_b2_declared_parse_bytes_and_element_navigation_helpers() {
+        let doc = dispatch(
+            "parse_bytes",
+            vec![Value::Bytes(
+                br#"<section id="parent" data-kind="card"><a href="/one">One</a><span class="price">$5</span></section>"#.to_vec(),
+            )],
+        )
+        .expect("parse_bytes should dispatch")
+        .expect("parse_bytes should parse UTF-8 bytes");
+
+        let section = dispatch_method(&doc, "select_one", vec![Value::String("section".into())])
+            .unwrap()
+            .unwrap();
+
+        let attrs = dispatch_method(&section, "attrs", vec![]).unwrap().unwrap();
+        match attrs {
+            Value::Map(items) => {
+                assert!(items.iter().any(|(k, v)| matches!((k, v), (Value::String(key), Value::String(value)) if key == "id" && value == "parent")));
+                assert!(items.iter().any(|(k, v)| matches!((k, v), (Value::String(key), Value::String(value)) if key == "data-kind" && value == "card")));
+            }
+            other => panic!("expected attrs map, got {other:?}"),
+        }
+
+        let children = dispatch_method(&section, "children", vec![])
+            .unwrap()
+            .unwrap();
+        match children {
+            Value::Array(items) => {
+                assert_eq!(
+                    items.len(),
+                    2,
+                    "children should include only direct element children"
+                );
+                assert!(
+                    matches!(&items[0], Value::Struct { fields, .. } if fields.iter().any(|(k, v)| k == "tag" && matches!(v, Value::String(tag) if tag == "a")))
+                );
+                assert!(
+                    matches!(&items[1], Value::Struct { fields, .. } if fields.iter().any(|(k, v)| k == "tag" && matches!(v, Value::String(tag) if tag == "span")))
+                );
+            }
+            other => panic!("expected children array, got {other:?}"),
+        }
+
+        let prices = dispatch_method(&section, "select", vec![Value::String(".price".into())])
+            .unwrap()
+            .unwrap();
+        let price = match prices {
+            Value::Array(items) => {
+                assert_eq!(items.len(), 1);
+                items.into_iter().next().unwrap()
+            }
+            other => panic!("expected select array, got {other:?}"),
+        };
+
+        let parent = dispatch_method(&price, "parent", vec![]).unwrap().unwrap();
+        assert!(
+            matches!(parent, Value::Struct { ref fields, .. } if fields.iter().any(|(k, v)| k == "tag" && matches!(v, Value::String(tag) if tag == "section")))
+        );
     }
 
     #[test]

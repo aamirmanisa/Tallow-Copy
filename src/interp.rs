@@ -3332,7 +3332,7 @@ impl Interpreter {
                                 name: "Response".to_string(),
                                 fields: vec![
                                     ("status".to_string(), Value::Int(status)),
-                                    ("body".to_string(), Value::String(cached_body)),
+                                    ("body".to_string(), Value::Bytes(cached_body.into_bytes())),
                                     ("url".to_string(), Value::String(url)),
                                 ],
                             });
@@ -3356,7 +3356,8 @@ impl Interpreter {
                 return match agent.get(&url).call() {
                     Ok(resp) => {
                         let status = resp.status().as_u16();
-                        let body = resp.into_body().read_to_string().unwrap_or_default();
+                        let body_bytes = resp.into_body().read_to_vec().unwrap_or_default();
+                        let body_for_cache = String::from_utf8_lossy(&body_bytes).to_string();
                         // Auto-update emotional signals: success = status < 400
                         if let Some(ref mut runtime) = self.agent_runtime {
                             let duration_ms = fetch_start.elapsed().as_millis() as u64;
@@ -3370,7 +3371,7 @@ impl Interpreter {
                                 &agent_id, &url, "GET",
                             );
                             if let Some(ref store) = self.idempotency_store {
-                                let _ = store.record(&idem_key, &body, status as i32, Some(24));
+                                let _ = store.record(&idem_key, &body_for_cache, status as i32, Some(24));
                             }
                         }
                         // Return a struct-like value with status, body, etc.
@@ -3379,7 +3380,7 @@ impl Interpreter {
                             name: "Response".to_string(),
                             fields: vec![
                                 ("status".to_string(), Value::Int(status as i128)),
-                                ("body".to_string(), Value::String(body)),
+                                ("body".to_string(), Value::Bytes(body_bytes)),
                                 ("url".to_string(), Value::String(url.clone())),
                             ],
                         };
@@ -7898,12 +7899,12 @@ impl Interpreter {
                     match result {
                         Ok(resp) => {
                             let status = resp.status().as_u16() as i128;
-                            let body_text = resp.into_body().read_to_string().unwrap_or_default();
+                            let body = resp.into_body().read_to_vec().unwrap_or_default();
                             let response = Value::Struct {
                                 name: "Response".to_string(),
                                 fields: vec![
                                     ("status".to_string(), Value::Int(status)),
-                                    ("body".to_string(), Value::String(body_text)),
+                                    ("body".to_string(), Value::Bytes(body)),
                                     ("url".to_string(), Value::String(url_str)),
                                     ("method".to_string(), Value::String(method_str)),
                                 ],
@@ -7915,7 +7916,7 @@ impl Interpreter {
                                 name: "Response".to_string(),
                                 fields: vec![
                                     ("status".to_string(), Value::Int(code as i128)),
-                                    ("body".to_string(), Value::String(String::new())),
+                                    ("body".to_string(), Value::Bytes(Vec::new())),
                                     ("url".to_string(), Value::String(url_str)),
                                     ("method".to_string(), Value::String(method_str)),
                                 ],
@@ -7996,6 +7997,10 @@ impl Interpreter {
                     .first()
                     .cloned()
                     .unwrap_or(Value::String(String::new()));
+                let body = match body {
+                    Value::Bytes(_) => body,
+                    other => Value::Bytes(other.as_string().into_bytes()),
+                };
                 return Ok(Value::Struct {
                     name: "Response".to_string(),
                     fields: vec![
@@ -8011,7 +8016,7 @@ impl Interpreter {
                     name: "Response".to_string(),
                     fields: vec![
                         ("status".to_string(), Value::Int(200)),
-                        ("body".to_string(), Value::String(json_str)),
+                        ("body".to_string(), Value::Bytes(json_str.into_bytes())),
                         (
                             "content_type".to_string(),
                             Value::String("application/json".to_string()),
@@ -15268,12 +15273,12 @@ impl Interpreter {
                             match ureq::get(&url_str).call() {
                                 Ok(r) => {
                                     let status = r.status().as_u16() as i128;
-                                    let body = r.into_body().read_to_string().unwrap_or_default();
+                                    let body = r.into_body().read_to_vec().unwrap_or_default();
                                     Value::Struct {
                                         name: "Response".to_string(),
                                         fields: vec![
                                             ("status".to_string(), Value::Int(status)),
-                                            ("body".to_string(), Value::String(body)),
+                                            ("body".to_string(), Value::Bytes(body)),
                                         ],
                                     }
                                 }
@@ -38770,7 +38775,7 @@ world
             fn main() {
                 let resp = http.Response.ok("hello from tallow")
                 print(resp.status)
-                print(resp.body)
+                print(resp.text())
             }
         "#);
         assert_eq!(output, vec!["200", "hello from tallow"]);

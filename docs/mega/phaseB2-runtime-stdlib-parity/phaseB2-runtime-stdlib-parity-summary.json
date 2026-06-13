@@ -1,0 +1,48 @@
+{
+  "phase": "B2 runtime/stdlib parity follow-up",
+  "generated_at": "2026-06-13 11:37:21 CDT",
+  "branch": "master",
+  "base_head_before_b2_commit": "579bfc9",
+  "scope": {
+    "html": [
+      "html.parse_bytes",
+      "HtmlElement.select",
+      "HtmlElement.parent",
+      "HtmlElement.children",
+      "HtmlElement.attrs"
+    ],
+    "http": [
+      "Response.body runtime values use Bytes for scoped constructors",
+      "Response.text() decodes bytes",
+      "Response.json() parses decoded text",
+      "Response dispatch routed via top-level stdlib router"
+    ],
+    "tests": [
+      "added focused stdlib::html and stdlib::http tests",
+      "updated legacy http_response_ok to use resp.text() for textual access"
+    ]
+  },
+  "verification": [
+    "cargo test --lib interp::tests::http_response_ok -- --nocapture: passed",
+    "cargo test --lib stdlib::http::tests::response_value_uses_declared_bytes_body_and_text_methods -- --nocapture: passed",
+    "cargo test --lib stdlib::html::tests::test_html_b2_declared_parse_bytes_and_element_navigation_helpers -- --nocapture: passed",
+    "cargo test --test stdlib_dispatch -- --nocapture: 17 passed",
+    "cargo check: passed (before final test-only update; code path already covered by tests)",
+    "python3 scripts/generate_stdlib_surface_manifest.py --output artifacts/phaseB2/runtime-stdlib-parity/stdlib_surface_manifest.json: modules=43 aligned=20 open_gaps=13",
+    "python3 scripts/validate_tallow_contracts.py --stdlib-surface-manifest artifacts/phaseB2/runtime-stdlib-parity/stdlib_surface_manifest.json --report-path artifacts/phaseB2/runtime-stdlib-parity/contract-validation-report.json: passed",
+    "python3 scripts/phase1_smoke_ladder.py --skip-build --skip-targeted-tests: pass=14 warn=0 fail=0",
+    "git diff --check -- scoped files: clean"
+  ],
+  "review": {
+    "first_review": "REQUEST_CHANGES: top-level Response dispatch gap and reachable Response.body constructors; fixed before broad gates",
+    "final_review": "REQUEST_CHANGES only for legacy http_response_ok direct resp.body expectation and scope risk in src/stdlib/net.rs; legacy test fixed; net.rs scope handled by not sweeping unrelated churn into commit"
+  },
+  "non_claims": [
+    "no live network/browser proof",
+    "no real secrets/vault access",
+    "no destructive retention",
+    "no deploy/release",
+    "not a full stdlib parity closure"
+  ],
+  "staging_note": "Exact staged-tree temporary worktree verification was attempted but current HEAD without unrelated dirty workspace changes does not compile due pre-existing/unscoped compile dependencies outside Phase B2; Phase B2 gates were verified in the live working tree and the commit is staged narrowly to avoid sweeping unrelated dirty churn."
+}
