@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read as IoRead, Write as IoWrite};
 use std::net::TcpListener;
 use std::sync::{LazyLock, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Global storage for active TcpListeners keyed by port.
 static HTTP_LISTENERS: LazyLock<Mutex<HashMap<u16, TcpListener>>> =
@@ -58,7 +58,10 @@ fn detect_proxy() -> Option<ureq::Proxy> {
         }
     }
     // Tor shorthand: TALLOW_TOR=1 â†’ socks5://127.0.0.1:9050
-    if std::env::var("TALLOW_TOR").map(|v| v == "1").unwrap_or(false) {
+    if std::env::var("TALLOW_TOR")
+        .map(|v| v == "1")
+        .unwrap_or(false)
+    {
         return ureq::Proxy::new("socks5://127.0.0.1:9050").ok();
     }
     None
@@ -85,9 +88,7 @@ fn build_agent(timeout: Option<Duration>) -> ureq::Agent {
 }
 
 /// Shared agent for connection pooling and TLS session reuse.
-static SHARED_AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
-    build_agent(None)
-});
+static SHARED_AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| build_agent(None));
 
 fn extract_headers(args: &[Value]) -> HashMap<String, String> {
     let mut headers = HashMap::new();
@@ -126,6 +127,7 @@ fn build_response_value(
     body: String,
     url: &str,
     resp_headers: Vec<(String, String)>,
+    time_ms: u64,
 ) -> Value {
     let header_map: Vec<(Value, Value)> = resp_headers
         .into_iter()
@@ -137,9 +139,15 @@ fn build_response_value(
             ("status".to_string(), Value::Int(status as i128)),
             ("body".to_string(), Value::String(body)),
             ("url".to_string(), Value::String(url.to_string())),
+            ("time_ms".to_string(), Value::Int(time_ms as i128)),
             ("headers".to_string(), Value::Map(header_map)),
         ],
     }
+}
+
+fn elapsed_ms_since(started: Instant) -> u64 {
+    let elapsed_ms = started.elapsed().as_millis();
+    elapsed_ms.min(u128::from(u64::MAX)) as u64
 }
 
 fn collect_response_headers(resp: &ureq::http::Response<ureq::Body>) -> Vec<(String, String)> {
@@ -169,12 +177,19 @@ fn http_get(args: Vec<Value>) -> StdlibResult {
         req = req.header(k.as_str(), v.as_str());
     }
 
+    let started = Instant::now();
     match req.call() {
         Ok(resp) => {
             let status = resp.status().as_u16();
             let resp_headers = collect_response_headers(&resp);
             let body = resp.into_body().read_to_string().unwrap_or_default();
-            Ok(build_response_value(status, body, &url, resp_headers))
+            Ok(build_response_value(
+                status,
+                body,
+                &url,
+                resp_headers,
+                elapsed_ms_since(started),
+            ))
         }
         Err(e) => Ok(Value::Err(Box::new(Value::String(format!(
             "http.get: {e}"
@@ -205,12 +220,19 @@ fn http_post(args: Vec<Value>) -> StdlibResult {
         req = req.header("Content-Type", "text/plain");
     }
 
+    let started = Instant::now();
     match req.send(body.as_bytes()) {
         Ok(resp) => {
             let status = resp.status().as_u16();
             let resp_headers = collect_response_headers(&resp);
             let resp_body = resp.into_body().read_to_string().unwrap_or_default();
-            Ok(build_response_value(status, resp_body, &url, resp_headers))
+            Ok(build_response_value(
+                status,
+                resp_body,
+                &url,
+                resp_headers,
+                elapsed_ms_since(started),
+            ))
         }
         Err(e) => Ok(Value::Err(Box::new(Value::String(format!(
             "http.post: {e}"
@@ -230,6 +252,7 @@ fn http_request(method: &str, args: Vec<Value>) -> StdlibResult {
     let agent = get_agent(timeout);
 
     let method_lower = method.to_lowercase();
+    let started = Instant::now();
 
     // ureq 3.x has typed builders: WithBody vs WithoutBody.
     // PUT has body, DELETE doesn't. Handle separately.
@@ -260,7 +283,13 @@ fn http_request(method: &str, args: Vec<Value>) -> StdlibResult {
             let status = resp.status().as_u16();
             let resp_headers = collect_response_headers(&resp);
             let resp_body = resp.into_body().read_to_string().unwrap_or_default();
-            Ok(build_response_value(status, resp_body, &url, resp_headers))
+            Ok(build_response_value(
+                status,
+                resp_body,
+                &url,
+                resp_headers,
+                elapsed_ms_since(started),
+            ))
         }
         Err(e) => Ok(Value::Err(Box::new(Value::String(format!(
             "http.{method_lower}: {e}"
@@ -350,9 +379,7 @@ fn listener_accept(port: u16) -> StdlibResult {
         .get(&port)
         .ok_or_else(|| format!("HttpListener on port {port} not found"))?;
 
-    let (stream, _addr) = listener
-        .accept()
-        .map_err(|e| format!("http accept: {e}"))?;
+    let (stream, _addr) = listener.accept().map_err(|e| format!("http accept: {e}"))?;
 
     // Clone stream for reading -- the original will be stored for responding
     let read_stream = stream
@@ -485,5 +512,40 @@ pub fn post_json_blocking(url: &str, body: &str) -> Result<String, String> {
             }
         }
         Err(e) => Err(e.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn response_value_includes_declared_time_ms_field() {
+        let response = build_response_value(
+            200,
+            "ok".to_string(),
+            "https://example.test",
+            vec![("content-type".to_string(), "text/plain".to_string())],
+            7,
+        );
+
+        match response {
+            Value::Struct { name, fields } => {
+                assert_eq!(name, "Response");
+                let time_ms = fields
+                    .iter()
+                    .find(|(field, _)| field == "time_ms")
+                    .map(|(_, value)| value);
+                assert!(
+                    time_ms.is_some(),
+                    "Response must include declared time_ms field"
+                );
+                assert!(
+                    matches!(time_ms.unwrap(), Value::Int(ms) if *ms == 7),
+                    "time_ms should preserve elapsed milliseconds as an integer"
+                );
+            }
+            other => panic!("expected Response struct, got {other:?}"),
+        }
     }
 }
