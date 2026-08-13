@@ -8400,13 +8400,94 @@ impl Interpreter {
                 )
                 .to_hex()
                 .to_string();
+
+                // I17 — bind a coherent seeded persona via the session
+                // with_context path. Derive a deterministic persona seed from
+                // the proxy/IP geo and let the emulation helpers pick the
+                // timezone/locale that co-vary with the IP's country, so cookie
+                // generation stays affinity-bound to the same egress proxy.
+                let persona_seed = if proxy.is_empty() {
+                    None
+                } else {
+                    let h = blake3::hash(proxy.as_bytes());
+                    let bytes: [u8; 8] =
+                        h.as_bytes()[..8].try_into().unwrap_or([0u8; 8]);
+                    Some(u64::from_le_bytes(bytes))
+                };
+
+                // Build a GeoContext from the proxy + requested timezone/locale
+                // hints so the emulation helpers can normalize them coherently.
+                let country_hint = locale
+                    .split('-')
+                    .nth(1)
+                    .map(|c| c.to_uppercase())
+                    .filter(|c| c.len() == 2)
+                    .unwrap_or_else(|| "US".to_string());
+                let geo_ip = proxy
+                    .split("//")
+                    .nth(1)
+                    .map(|h| {
+                        let h = h.split('@').last().unwrap_or(h);
+                        h.split(':').next().unwrap_or(h).to_string()
+                    })
+                    .unwrap_or_default();
+                let geo = crate::browser::fingerprint_coherence::GeoContext {
+                    ip: geo_ip,
+                    country_code: country_hint,
+                    region: String::new(),
+                    city: String::new(),
+                    timezone: timezone.clone(),
+                    latitude: 0.0,
+                    longitude: 0.0,
+                    asn: 0,
+                    asn_org: String::new(),
+                    is_datacenter: false,
+                    is_residential: !proxy.is_empty(),
+                    is_mobile: false,
+                };
+                let coherent_tz = crate::browser::emulation::timezone_for_geo(&geo);
+                let coherent_locale = crate::browser::emulation::locale_for_geo(&geo);
+
+                // Bind seed + fingerprint + proxy + timezone as one seeded unit
+                // via the session with_context path; surface the bindings on the
+                // returned context so downstream cookie generation stays
+                // affinity-bound to the same proxy.
+                let session_binding = crate::browser::session::BrowserSession::with_context(
+                    context_id.clone(),
+                    persona_seed,
+                    Some(context_id.clone()),
+                    if proxy.is_empty() { None } else { Some(proxy.clone()) },
+                    Some(coherent_tz.clone()),
+                );
+
                 return Ok(Value::Struct {
                     name: "BrowserContext".to_string(),
                     fields: vec![
                         ("context_id".into(), Value::String(context_id)),
                         ("proxy".into(), Value::String(proxy)),
-                        ("timezone".into(), Value::String(timezone)),
-                        ("locale".into(), Value::String(locale)),
+                        ("timezone".into(), Value::String(coherent_tz)),
+                        ("locale".into(), Value::String(coherent_locale)),
+                        (
+                            "persona_seed".into(),
+                            session_binding
+                                .persona_seed
+                                .map(|s| Value::Int(s as i128))
+                                .unwrap_or(Value::Nil),
+                        ),
+                        (
+                            "fingerprint_id".into(),
+                            session_binding
+                                .fingerprint_id
+                                .map(Value::String)
+                                .unwrap_or(Value::Nil),
+                        ),
+                        (
+                            "proxy_geo".into(),
+                            session_binding
+                                .proxy_geo
+                                .map(Value::String)
+                                .unwrap_or(Value::Nil),
+                        ),
                         ("isolated".into(), Value::Bool(true)),
                         ("pages_count".into(), Value::Int(0)),
                     ],

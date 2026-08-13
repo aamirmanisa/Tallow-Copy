@@ -157,6 +157,18 @@ impl SmartFailureType {
                 | Self::ConnectionReset
         )
     }
+
+    /// Whether this failure suggests the version-accurate JA4 / HTTP-2
+    /// fingerprint has gone stale and needs re-capturing.
+    ///
+    /// TLS-handshake failures and HTTP/2 mismatches are the classic signals
+    /// that a browser release changed its fingerprint and Tallow's impersonation
+    /// profile no longer matches (G1 §4). When this is `true`, callers should
+    /// surface `http2_fingerprint::fingerprint_version_refresh_due(...)` so CI
+    /// can re-capture the current fingerprint from a live browser.
+    pub fn suggests_fingerprint_refresh(&self) -> bool {
+        matches!(self, Self::TlsHandshakeFail | Self::H2Mismatch)
+    }
 }
 
 // ── Domain Failure Pattern ─────────────────────────────────────────────────

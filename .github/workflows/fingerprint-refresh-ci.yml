@@ -57,33 +57,60 @@ jobs:
         run: cargo test --test fingerprint_coherence_suite
 
   live-fingerprint-refresh:
-    # Placeholder + documented harness for recapturing JA4 / HTTP-2 fingerprints
-    # from a live Chrome via CDP and committing the refreshed values.
+    # Opt-in JA4 / HTTP-2 fingerprint refresh from a real Chrome (offline by
+    # default). Browser releases change TLS/JA4/H2 fingerprints; this recaptures
+    # the CURRENT Chrome fingerprint via a real headless browser against a JA4
+    # oracle and commits the refreshed values. Only runs when the
+    # `TALLOW_RUN_LIVE_FINGERPRINT_REFRESH` secret is set to "1".
     #
-    # Current state: this job is a STUB. The capture logic (drive a real
-    # Chrome over CDP, read `Runtime.evaluate`/network stack for the JA4 hash
-    # and header order, then write `src/browser/http2_fingerprint.rs` +
-    # `src/browser/ja4.rs` fingerprint constants and `git commit` them) is not
-    # yet wired to a Tallow subcommand. The job only asserts its preconditions
-    # and is skipped entirely unless `TALLOW_RUN_LIVE_FINGERPRINT_REFRESH=1`.
-    #
-    # To enable: set the `TALLOW_RUN_LIVE_FINGERPRINT_REFRESH` secret to "1"
-    # and add a capture step below that runs the in-progress
-    # `tallow fingerprint refresh` command against a system Chrome.
+    # The capture script (.github/scripts/capture_fingerprint.py) drives a real
+    # Chrome (`--headless --dump-dom`) against https://tls.peet.ws/api/all and
+    # writes fingerprints/latest_ja4_h2.json, mirroring
+    # `tallow::browser::http2_fingerprint::FingerprintVersionRecord`.
     name: Live JA4 / H2 fingerprint refresh (opt-in, offline by default)
     runs-on: ubuntu-latest
     if: ${{ env.TALLOW_RUN_LIVE_FINGERPRINT_REFRESH == '1' }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: true
       - uses: dtolnay/rust-toolchain@stable
-      - name: Verify opt-in and toolchain
+      - name: Install Chrome
         run: |
-          echo "Live fingerprint refresh enabled: ${{ env.TALLOW_RUN_LIVE_FINGERPRINT_REFRESH }}"
-          cargo --version
-      # Placeholder: replace with a real CDP-driven capture + commit step, e.g.
-      #   - name: Capture JA4 / H2 from live Chrome
-      #     run: tallow fingerprint refresh --ja4 --h2 --commit
-      - name: Placeholder for CDP capture + commit
+          set -eux
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq google-chrome-stable \
+            || sudo apt-get install -y -qq chromium-browser chromium
+          which google-chrome-stable google-chrome chromium chromium-browser || true
+      - name: Capture current Chrome JA4 / HTTP2 fingerprint via a real browser
         run: |
-          echo "JA4/H2 capture from live Chrome (CDP) is not yet wired."
-          echo "Skipping capture; no changes committed."
+          python3 .github/scripts/capture_fingerprint.py \
+            --out fingerprints/latest_ja4_h2.json
+      - name: Show captured fingerprint and refresh-due check
+        run: |
+          python3 - <<'PY'
+          import json, time
+          d = json.load(open("fingerprints/latest_ja4_h2.json"))
+          assert d.get("ja4"), "no JA4 captured"
+          print("captured_at_epoch :", d["captured_at_epoch"])
+          print("user_agent        :", d["user_agent"])
+          print("http_version      :", d["http_version"])
+          print("ja4               :", d["ja4"])
+          print("akamai_fingerprint:", d["akamai_fingerprint"])
+          # TTL mirror of http2_fingerprint::FINGERPRINT_REFRESH_TTL_SECS (90d).
+          TTL = 90 * 24 * 3600
+          due = time.time() - d["captured_at_epoch"] >= TTL
+          print("refresh_due       :", due)
+          PY
+      - name: Commit refreshed fingerprint
+        # Optional auto-commit of the recaptured values. Disabled by default;
+        # set TALLOW_COMMIT_FINGERPRINT=1 to push the refreshed snapshot.
+        if: ${{ env.TALLOW_COMMIT_FINGERPRINT == '1' }}
+        run: |
+          git config user.name "tallow-fp-bot"
+          git config user.email "tallow-fp-bot@users.noreply.github.com"
+          git add fingerprints/
+          git diff --cached --quiet \
+            || { git commit -m "chore(fp): refresh JA4/H2 fingerprint capture"; git push; }
+          echo "Fingerprint snapshot committed."
+

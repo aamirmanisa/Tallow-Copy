@@ -135,6 +135,9 @@ fn solve_turnstile_impl(args: Vec<Value>) -> StdlibResult {
         .map_err(|e| format!("solve_turnstile: failed to create tokio runtime: {e}"))?;
 
     let result: Result<Value, String> = rt.block_on(async move {
+        // I17 — active egress proxy, threaded into cookie generation so
+        // generated cookies are affinity-bound to the proxy that was used.
+        let proxy_url = std::env::var("TALLOW_RESIDENTIAL_PROXY").ok();
         // ═══════════════════════════════════════════════════════════════════
         // Tier 1: External API (2Captcha)
         // ═══════════════════════════════════════════════════════════════════
@@ -210,7 +213,7 @@ fn solve_turnstile_impl(args: Vec<Value>) -> StdlibResult {
                                 &page,
                                 &domain,
                                 &CookieType::Cloudflare,
-                                None,
+                                proxy_url.as_deref(),
                             )
                             .await
                             {
@@ -281,7 +284,7 @@ fn solve_turnstile_impl(args: Vec<Value>) -> StdlibResult {
             let browser_config = BrowserConfig {
                 headless: false, // proxy tier needs headed mode for realistic fingerprint
                 stealth: true,
-                proxy: std::env::var("TALLOW_RESIDENTIAL_PROXY").ok(),
+                proxy: proxy_url.clone(),
                 ..BrowserConfig::default()
             };
 

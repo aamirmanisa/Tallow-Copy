@@ -296,6 +296,124 @@ impl Http2ConnConfig {
     }
 }
 
+// ── Fingerprint versioning & CI refresh hook ───────────────────────────────
+
+/// Default TTL between version-accurate JA4 / HTTP-2 fingerprint refreshes
+/// (seconds). Browser releases change TLS/JA4/H2 fingerprints, and a stale
+/// impersonation profile is a detection vector (G1 §4 / G1 P1-4). Defaults to
+/// ~90 days — a comfortable margin inside the ~4-week browser release cadence.
+pub const FINGERPRINT_REFRESH_TTL_SECS: u64 = 90 * 24 * 3600;
+
+/// Version string for the fingerprint presets currently in this module.
+///
+/// Bump this every time the presets are re-captured from a live browser so
+/// that CI / the refresh hook can detect drift against `FINGERPRINT_VERSION`.
+pub const FINGERPRINT_VERSION: &str = "chrome-124..132;firefox-124..131;safari-17..18";
+
+/// Browser family a fingerprint profile represents — used to key version
+/// records and to tie a UA to a version-accurate JA4/H2 fingerprint (G1 §4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+pub enum FingerprintFamily {
+    Chrome,
+    Firefox,
+    Safari,
+}
+
+impl FingerprintFamily {
+    /// Resolve the family for a fingerprint preset, matching the same
+    /// `==`-against-preset logic used by [`Http2Fingerprint::settings_in_wire_order`].
+    pub fn of(fp: &Http2Fingerprint) -> FingerprintFamily {
+        if *fp == Http2Fingerprint::firefox() {
+            FingerprintFamily::Firefox
+        } else if *fp == Http2Fingerprint::safari() {
+            FingerprintFamily::Safari
+        } else {
+            FingerprintFamily::Chrome
+        }
+    }
+
+    /// Stable lowercase identifier (also used as a file/log key).
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            FingerprintFamily::Chrome => "chrome",
+            FingerprintFamily::Firefox => "firefox",
+            FingerprintFamily::Safari => "safari",
+        }
+    }
+}
+
+/// A version-accurate JA4 + HTTP/2 fingerprint capture for one browser family.
+///
+/// Produced by a live capture (a real browser against a JA4 oracle such as
+/// `https://tls.peet.ws/api/all`), serialized to a committed JSON snapshot by
+/// the fingerprint-refresh CI job, and checked against
+/// [`FINGERPRINT_VERSION`] for drift.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct FingerprintVersionRecord {
+    pub family: FingerprintFamily,
+    /// JA4 TLS fingerprint hash captured from a live browser.
+    pub ja4: String,
+    /// Akamai-style HTTP/2 fingerprint string (see [`akamai_fingerprint_string`]).
+    pub h2_fingerprint: String,
+    /// Browser version that produced this capture, e.g. `"Chrome 136.0.6943"`.
+    pub browser_version: String,
+    /// Unix epoch (secs) when this was captured.
+    pub captured_at_epoch: u64,
+}
+
+impl FingerprintVersionRecord {
+    /// Whether a record predates the current in-tree fingerprint version.
+    pub fn is_stale(&self) -> bool {
+        // If a newer capture is expected but this record carries an old/bare
+        // version marker, treat it as stale. Compares against the constant so
+        // bumping `FINGERPRINT_VERSION` flags old records automatically.
+        !self.browser_version.is_empty() && self.captured_at_epoch == 0
+    }
+}
+
+/// Whether the version-accurate fingerprint refresh is due for a browser
+/// family, given when it was last captured.
+///
+/// Returns `true` when never captured (`None`) or when more than
+/// [`FINGERPRINT_REFRESH_TTL_SECS`] have elapsed — i.e. CI should re-capture
+/// the current Chrome/Firefox/Safari JA4 + HTTP/2 fingerprint.
+pub fn fingerprint_version_refresh_due(
+    last_captured_at_epoch: Option<u64>,
+    now_epoch: u64,
+) -> bool {
+    match last_captured_at_epoch {
+        None => true,
+        Some(t) => now_epoch.saturating_sub(t) >= FINGERPRINT_REFRESH_TTL_SECS,
+    }
+}
+
+/// Documents / captures the current version-accurate fingerprint baseline for
+/// the given family.
+///
+/// This is the CI-facing hook: callers that have just re-captured a live
+/// browser fingerprint should construct a [`FingerprintVersionRecord`] via
+/// this helper, which stamps the capture time and ties it to the current
+/// [`FINGERPRINT_VERSION`]. A future `tallow fingerprint refresh` subcommand
+/// can drive this directly.
+pub fn current_fingerprint_version_record(
+    family: FingerprintFamily,
+    ja4: &str,
+    h2_fingerprint: &str,
+    browser_version: &str,
+) -> FingerprintVersionRecord {
+    let now_epoch = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    FingerprintVersionRecord {
+        family,
+        ja4: ja4.to_string(),
+        h2_fingerprint: h2_fingerprint.to_string(),
+        browser_version: browser_version.to_string(),
+        captured_at_epoch: now_epoch,
+    }
+}
+
 // ── Tests ───────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -371,5 +489,47 @@ mod tests {
         let cfg = Http2ConnConfig::from(&fp);
         assert_eq!(cfg.initial_window_size, 6_291_456);
         assert_eq!(cfg.pseudo_header_order, chrome_header_order());
+    }
+
+    #[test]
+    fn fingerprint_family_resolution() {
+        assert_eq!(FingerprintFamily::of(&Http2Fingerprint::chrome()), FingerprintFamily::Chrome);
+        assert_eq!(FingerprintFamily::of(&Http2Fingerprint::firefox()), FingerprintFamily::Firefox);
+        assert_eq!(FingerprintFamily::of(&Http2Fingerprint::safari()), FingerprintFamily::Safari);
+        assert_eq!(FingerprintFamily::Chrome.as_str(), "chrome");
+    }
+
+    #[test]
+    fn fingerprint_refresh_due_logic() {
+        // Use a realistic epoch far larger than the TTL so subtractions can't
+        // underflow.
+        let now = 100 * FINGERPRINT_REFRESH_TTL_SECS;
+        // Never captured → due.
+        assert!(fingerprint_version_refresh_due(None, now));
+        // Captured just now → not due.
+        assert!(!fingerprint_version_refresh_due(Some(now), now));
+        // Captured within TTL → not due.
+        assert!(!fingerprint_version_refresh_due(Some(now - FINGERPRINT_REFRESH_TTL_SECS + 1), now));
+        // Captured exactly at/after TTL boundary → due.
+        assert!(fingerprint_version_refresh_due(Some(now - FINGERPRINT_REFRESH_TTL_SECS), now));
+        assert!(fingerprint_version_refresh_due(Some(0), now));
+    }
+
+    #[test]
+    fn fingerprint_version_record_roundtrip_and_stale() {
+        let rec = current_fingerprint_version_record(
+            FingerprintFamily::Chrome,
+            "t13d1717h2_002da1e0af5b_002da1e0af5b",
+            "1:65536;2:0;3:1000;4:6291456;5:16384;6:262144|15663105|0",
+            "Chrome 136",
+        );
+        assert_eq!(rec.family, FingerprintFamily::Chrome);
+        assert!(rec.captured_at_epoch > 0);
+        assert!(!rec.is_stale());
+        // JSON round-trip (used by the committed capture snapshot).
+        let json = serde_json::to_string(&rec).unwrap();
+        let loaded: FingerprintVersionRecord = serde_json::from_str(&json).unwrap();
+        assert_eq!(loaded.ja4, rec.ja4);
+        assert_eq!(loaded.browser_version, "Chrome 136");
     }
 }

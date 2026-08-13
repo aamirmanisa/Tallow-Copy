@@ -21,6 +21,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use sha2::{Digest, Sha256};
+
+use crate::browser::crawl_queue::CrawlQueue;
+
 // ── Schedule Types ──────────────────────────────────────────────────
 
 /// How often a schedule fires.
@@ -93,6 +97,12 @@ pub struct ScheduledJob {
     // Environment variables
     #[serde(default)]
     pub env_vars: Vec<(String, String)>,
+    /// Whether this schedule runs as a delta / incremental crawl. When true,
+    /// the run only re-fetches URLs whose stored content-hash / ETag indicates
+    /// a change (using `If-None-Match` / `If-Modified-Since`), skipping
+    /// unchanged URLs. Default `false` = full crawl (backward compatible).
+    #[serde(default)]
+    pub delta: bool,
 }
 
 impl ScheduledJob {
@@ -126,6 +136,7 @@ impl ScheduledJob {
             tz_offset_secs: 0,
             work_dir: None,
             env_vars: Vec::new(),
+            delta: false,
         };
         job.next_run = Some(job.calculate_next_run(now));
         job
@@ -159,6 +170,11 @@ impl ScheduledJob {
         } else {
             false
         }
+    }
+
+    /// Whether this schedule runs as a delta / incremental crawl.
+    pub fn is_delta(&self) -> bool {
+        self.delta
     }
 
     /// Mark as just ran, compute next run.
@@ -222,6 +238,188 @@ impl ScheduledJob {
         }
         runs
     }
+}
+
+// ── Delta / Incremental Crawl Planning ─────────────────────────────
+
+/// Cached HTTP metadata for a single URL — the input to delta-crawl planning.
+///
+/// Mirrors `crawl_queue::UrlCacheEntry` (etag / last_modified / content_hash /
+/// fetched_at). Constructed from a `CrawlQueue`'s public cache accessors (see
+/// [`CachedUrl::from_queue`]) or supplied directly by callers that keep their
+/// own HTTP cache. This is a plain library type so the scheduler can plan
+/// delta crawls without depending on a concrete cache implementation.
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
+pub struct CachedUrl {
+    pub url: String,
+    /// ETag from the last response (for `If-None-Match`).
+    pub etag: Option<String>,
+    /// Last-Modified from the last response (for `If-Modified-Since`).
+    pub last_modified: Option<String>,
+    /// `sha256(body)` of the last fetched body (for change detection).
+    pub content_hash: Option<String>,
+    /// Unix timestamp of the last successful fetch.
+    pub fetched_at_epoch: Option<i64>,
+}
+
+impl CachedUrl {
+    /// Build a `CachedUrl` from a `CrawlQueue`'s recorded cache metadata for
+    /// `url`, using the queue's public accessors (`etag`, `last_modified`,
+    /// `last_content_hash`).
+    pub fn from_queue(queue: &CrawlQueue, url: &str) -> Self {
+        Self {
+            url: url.to_string(),
+            etag: queue.etag(url).map(|s| s.to_string()),
+            last_modified: queue.last_modified(url).map(|s| s.to_string()),
+            content_hash: queue.last_content_hash(url).map(|s| s.to_string()),
+            fetched_at_epoch: None,
+        }
+    }
+
+    /// Conditional-GET headers (`If-None-Match` / `If-Modified-Since`) derived
+    /// from this entry's cache metadata. Empty if none available.
+    pub fn conditional_headers(&self) -> Vec<(String, String)> {
+        let mut out = Vec::new();
+        if let Some(etag) = self.etag.as_deref().filter(|s| !s.is_empty()) {
+            out.push(("If-None-Match".to_string(), etag.to_string()));
+        }
+        if let Some(lm) = self.last_modified.as_deref().filter(|s| !s.is_empty()) {
+            out.push(("If-Modified-Since".to_string(), lm.to_string()));
+        }
+        out
+    }
+
+    /// Whether this URL has enough cached metadata to attempt a conditional
+    /// re-fetch (a prior content hash) rather than a forced full fetch.
+    pub fn has_cache(&self) -> bool {
+        self.content_hash.is_some()
+    }
+}
+
+/// Re-crawl need for a single URL, derived purely from its cached metadata.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DeltaNeed {
+    /// No prior content hash — must fetch the full body (first crawl / unknown).
+    Full,
+    /// Has prior cache metadata — send a conditional GET and confirm whether
+    /// content actually changed via `304` or a matching body hash.
+    Conditional,
+}
+
+impl DeltaNeed {
+    /// Classify a URL's re-crawl need from its cached metadata.
+    ///
+    /// Conservative default: any URL that lacks a stored content hash must be
+    /// re-fetched in full; any URL with a stored hash can attempt a cheap
+    /// conditional re-fetch.
+    pub fn classify(entry: &CachedUrl) -> DeltaNeed {
+        if entry.has_cache() {
+            DeltaNeed::Conditional
+        } else {
+            DeltaNeed::Full
+        }
+    }
+}
+
+/// The result of incremental-crawl planning over a URL set.
+#[derive(Debug, Clone, Default)]
+pub struct IncrementalPlan {
+    /// URLs that must be re-fetched (either `Full` or `Conditional`). A
+    /// conditional entry is placed here because a pure planner cannot know the
+    /// server state without asking; after the conditional GET, use
+    /// [`is_unchanged_after_fetch`] to move it to [`IncrementalPlan::unchanged`].
+    pub re_crawl: Vec<CachedUrl>,
+    /// URLs already known-unchanged and skipped (no re-fetch needed). Filled
+    /// by callers that have verified content via `304`/hash match; empty from a
+    /// pure metadata-only plan.
+    pub unchanged: Vec<CachedUrl>,
+}
+
+impl IncrementalPlan {
+    /// Number of URLs to re-crawl.
+    pub fn re_crawl_count(&self) -> usize {
+        self.re_crawl.len()
+    }
+
+    /// Number of URLs skipped as unchanged.
+    pub fn unchanged_count(&self) -> usize {
+        self.unchanged.len()
+    }
+
+    /// Fraction of the full set (re-crawl + unchanged) that is unchanged.
+    /// Returns `0.0` when there is nothing to compare.
+    pub fn skip_ratio(&self) -> f64 {
+        let total = self.re_crawl.len() + self.unchanged.len();
+        if total == 0 {
+            0.0
+        } else {
+            self.unchanged.len() as f64 / total as f64
+        }
+    }
+}
+
+/// Compute an incremental crawl plan for a URL set given each URL's stored
+/// content-hash / ETag metadata.
+///
+/// Returns the subset that must be re-fetched (`IncrementalPlan::re_crawl`),
+/// classifying each as either `Full` (no cache → fetch everything) or
+/// `Conditional` (has cache → send `If-None-Match`/`If-Modified-Since` and
+/// confirm via [`is_unchanged_after_fetch`]). URLs without prior metadata are
+/// always re-crawled (a conservative first-crawl default).
+///
+/// *Backward compatible:* a caller that ignores this function and simply
+/// re-crawls everything behaves exactly as before; this only *adds* the
+/// ability to skip unchanged URLs.
+pub fn plan_incremental_crawl(urls_with_cache: &[CachedUrl]) -> IncrementalPlan {
+    let mut plan = IncrementalPlan::default();
+    for entry in urls_with_cache {
+        // Full and Conditional entries both require a (possibly cheap) fetch.
+        plan.re_crawl.push(entry.clone());
+    }
+    plan
+}
+
+/// SHA-256 hex digest of `body` — used to compare stored vs freshly-fetched
+/// content. Matches `crawl_queue::record_response`'s hash so the two agree.
+pub fn content_hash_of(body: &str) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(body.as_bytes());
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(64);
+    for byte in digest {
+        hex.push_str(&format!("{:02x}", byte));
+    }
+    hex
+}
+
+/// Decide, after issuing a conditional GET for `entry`, whether the response
+/// proves the URL's content is unchanged.
+///
+/// - `304 Not Modified` ⇒ unchanged.
+/// - Server ignored the conditional headers (200 with a body) ⇒ unchanged only
+///   when `new_body_hash` equals the entry's stored `content_hash`.
+pub fn is_unchanged_after_fetch(
+    entry: &CachedUrl,
+    status_is_304: bool,
+    new_body_hash: Option<&str>,
+) -> bool {
+    if status_is_304 {
+        return true;
+    }
+    match (entry.content_hash.as_deref(), new_body_hash) {
+        (Some(stored), Some(fresh)) => stored == fresh,
+        _ => false,
+    }
+}
+
+/// Human-readable summary of an [`IncrementalPlan`].
+pub fn describe_plan(plan: &IncrementalPlan) -> String {
+    format!(
+        "delta plan: {} to re-crawl, {} unchanged ({:.1}% skip)",
+        plan.re_crawl_count(),
+        plan.unchanged_count(),
+        plan.skip_ratio() * 100.0
+    )
 }
 
 // ── Schedule Store ──────────────────────────────────────────────────
@@ -613,6 +811,11 @@ fn execute_scheduled_script(
     }
     if let Some(ref proxy) = job.proxy {
         cmd.env("TALLOW_PROXY", proxy);
+    }
+    // Delta / incremental crawl: signal the runtime so the script only
+    // re-fetches URLs whose stored content-hash / ETag changed.
+    if job.delta {
+        cmd.env("TALLOW_DELTA_CRAWL", "1");
     }
 
     // Set working directory
@@ -1372,4 +1575,111 @@ mod tests {
         assert!(validate_daily_time("12:60").is_err());
         assert!(validate_daily_time("hello").is_err());
     }
+
+    #[test]
+    fn test_delta_flag_defaults_to_false() {
+        let job = ScheduledJob::new("d", "a.tl", Frequency::Interval(60));
+        assert!(!job.is_delta());
+        assert!(!job.delta);
+        // Backward compatible: JSON without a `delta` field still loads.
+        let json = serde_json::to_string(&job).unwrap();
+        let loaded: ScheduledJob = serde_json::from_str(&json).unwrap();
+        assert!(!loaded.delta);
+    }
+
+    #[test]
+    fn test_delta_flag_roundtrips() {
+        let mut job = ScheduledJob::new("d2", "a.tl", Frequency::Interval(60));
+        job.delta = true;
+        assert!(job.is_delta());
+        let json = serde_json::to_string(&job).unwrap();
+        let loaded: ScheduledJob = serde_json::from_str(&json).unwrap();
+        assert!(loaded.is_delta());
+    }
+
+    #[test]
+    fn test_content_hash_of_is_sha256() {
+        // Empty string SHA-256 is well-known.
+        assert_eq!(
+            content_hash_of(""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_ne!(content_hash_of("a"), content_hash_of("b"));
+        assert_eq!(content_hash_of("a"), content_hash_of("a"));
+    }
+
+    #[test]
+    fn test_plan_incremental_crawl_re_crawls_all_and_classifies() {
+        let urls = vec![
+            // No cache → Full.
+            CachedUrl { url: "https://a".into(), ..Default::default() },
+            // Has cache → Conditional.
+            CachedUrl {
+                url: "https://b".into(),
+                content_hash: Some("abc".into()),
+                etag: Some("\"xyz\"".into()),
+                ..Default::default()
+            },
+        ];
+        let plan = plan_incremental_crawl(&urls);
+        assert_eq!(plan.re_crawl_count(), 2);
+        assert_eq!(plan.unchanged_count(), 0);
+        assert_eq!(DeltaNeed::classify(&urls[0]), DeltaNeed::Full);
+        assert_eq!(DeltaNeed::classify(&urls[1]), DeltaNeed::Conditional);
+        assert!(urls[0].conditional_headers().is_empty());
+        assert_eq!(
+            urls[1].conditional_headers(),
+            vec![("If-None-Match".to_string(), "\"xyz\"".to_string())]
+        );
+    }
+
+    #[test]
+    fn test_is_unchanged_after_fetch() {
+        let cached = CachedUrl {
+            url: "https://b".into(),
+            content_hash: Some("stored".into()),
+            ..Default::default()
+        };
+        // 304 always means unchanged.
+        assert!(is_unchanged_after_fetch(&cached, true, None));
+        assert!(is_unchanged_after_fetch(&cached, true, Some("stored")));
+        // 200 with matching hash → unchanged.
+        assert!(is_unchanged_after_fetch(&cached, false, Some("stored")));
+        // 200 with different hash → changed.
+        assert!(!is_unchanged_after_fetch(&cached, false, Some("fresh")));
+        // 200 with no body hash → cannot prove unchanged.
+        assert!(!is_unchanged_after_fetch(&cached, false, None));
+        // No prior cache → changed by default.
+        let fresh = CachedUrl { url: "https://x".into(), ..Default::default() };
+        assert!(!is_unchanged_after_fetch(&fresh, false, Some("anything")));
+    }
+
+    #[test]
+    fn test_describe_plan_and_skip_ratio() {
+        let mut plan = IncrementalPlan::default();
+        plan.re_crawl = vec![CachedUrl { url: "a".into(), ..Default::default() }];
+        plan.unchanged = vec![CachedUrl { url: "b".into(), ..Default::default() }];
+        assert!((plan.skip_ratio() - 0.5).abs() < 1e-9);
+        let desc = describe_plan(&plan);
+        assert!(desc.contains("1 to re-crawl"));
+        assert!(desc.contains("1 unchanged"));
+    }
+
+    #[test]
+    fn test_cached_url_from_queue() {
+        // CrawlQueue is concrete; build one, record a body, then read it back.
+        let mut q = CrawlQueue::new();
+        let url = "https://example.com/page";
+        q.record_response(url, Some("etag-1"), None, "hello world");
+        let cached = CachedUrl::from_queue(&q, url);
+        assert_eq!(cached.url, url);
+        assert_eq!(cached.etag.as_deref(), Some("etag-1"));
+        // Hash of "hello world".
+        assert_eq!(
+            cached.content_hash.as_deref(),
+            Some("b94d27b9934d3e08a52e52d7da7dabfac484efe37a5380ee9088f7ace2efcde9")
+        );
+        assert!(cached.has_cache());
+    }
+
 }
