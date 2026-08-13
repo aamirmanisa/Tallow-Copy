@@ -374,6 +374,32 @@ impl BrowserSession {
         self.campaign_id = campaign_id;
         self
     }
+
+    /// Stamp this session with its coherence binding (persona seed, fingerprint
+    /// identity, proxy geolocation, timezone) so the binding is persisted and
+    /// restored with the session.
+    ///
+    /// Identity-neutral builder: composes with [`BrowserSession::with_campaign`]
+    /// and [`BrowserSession::with_context`]. When the session is later persisted
+    /// via [`save_session`] the full coherence binding is written with it (the
+    /// PQC-encrypted JSON blob already carries every `BrowserSession` field) and
+    /// restored by [`load_session`], so loading by the stable `id` lookup key
+    /// re-binds the same seeded behavior. All bindings are optional — `None`
+    /// leaves a plain (coherence-free) session, keeping old records backward
+    /// compatible.
+    pub fn with_coherence(
+        mut self,
+        persona_seed: Option<u64>,
+        fingerprint_id: Option<String>,
+        proxy_geo: Option<String>,
+        timezone: Option<String>,
+    ) -> Self {
+        self.persona_seed = persona_seed;
+        self.fingerprint_id = fingerprint_id;
+        self.proxy_geo = proxy_geo;
+        self.timezone = timezone;
+        self
+    }
 }
 
 // ── PQC-encrypted SQLite persistence (BRSS-02, BRSS-03) ─────────────
@@ -983,6 +1009,61 @@ mod tests {
         assert_eq!(loaded.local_storage.len(), 1);
         assert_eq!(loaded.created_at, 1700000000);
         assert_eq!(loaded.user_agent, Some("Tallow/0.1".to_string()));
+
+        // Cleanup
+        drop(conn);
+        let _ = std::fs::remove_file(&db_path);
+        let _ = std::fs::remove_dir(&dir);
+    }
+
+    #[test]
+    fn test_save_load_roundtrip_coherence() {
+        // Durable session-store persistence of the coherence binding: a session
+        // carrying persona_seed/fingerprint_id/proxy_geo/timezone must survive a
+        // PQC-encrypted save -> load round-trip, keyed by the stable `id`.
+        let dir = std::env::temp_dir().join("tallow_test_session_coherence");
+        let _ = std::fs::create_dir_all(&dir);
+        let db_path = dir.join("sessions.db");
+        let _ = std::fs::remove_file(&db_path);
+
+        let conn = init_session_db(&db_path).unwrap();
+        let secret = b"coherence-shared-secret";
+
+        // Build via with_context (I12 path) then stamp via with_coherence (I20
+        // path) — the same binding a captured session carries end-to-end.
+        let session = BrowserSession::with_context(
+            "coherent-session".to_string(),
+            Some(0xCAFEBABE),
+            Some("ipad-pro-chrome-131".to_string()),
+            Some("US-Texas-Houston".to_string()),
+            Some("America/Chicago".to_string()),
+        )
+        .with_coherence(
+            Some(0xCAFEBABE),
+            Some("ipad-pro-chrome-131".to_string()),
+            Some("US-Texas-Houston".to_string()),
+            Some("America/Chicago".to_string()),
+        );
+
+        save_session(&conn, &session, secret).unwrap();
+        let loaded = load_session(&conn, "coherent-session", secret).unwrap();
+
+        // session_id is the stable lookup key -> coherence re-binds on load.
+        assert_eq!(loaded.id, "coherent-session");
+        assert_eq!(loaded.persona_seed, Some(0xCAFEBABE));
+        assert_eq!(loaded.fingerprint_id, Some("ipad-pro-chrome-131".to_string()));
+        assert_eq!(loaded.proxy_geo, Some("US-Texas-Houston".to_string()));
+        assert_eq!(loaded.timezone, Some("America/Chicago".to_string()));
+
+        // Backward compatible: a session persisted without a coherence binding
+        // round-trips with all four coherence fields defaulting to None.
+        let plain = BrowserSession::with_context("legacy".to_string(), None, None, None, None);
+        save_session(&conn, &plain, secret).unwrap();
+        let plain_loaded = load_session(&conn, "legacy", secret).unwrap();
+        assert_eq!(plain_loaded.persona_seed, None);
+        assert_eq!(plain_loaded.fingerprint_id, None);
+        assert_eq!(plain_loaded.proxy_geo, None);
+        assert_eq!(plain_loaded.timezone, None);
 
         // Cleanup
         drop(conn);

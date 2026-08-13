@@ -1,0 +1,87 @@
+# Tallow distributed worker Deployment + Service.
+#
+# Every replica is a stateless worker that pulls jobs from the shared Redis
+# queue (RedisQueueBackend) and reports acks/nacks back. Workers are horizontally
+# scalable — add/remove replicas freely; the queue, cross-worker URL dedup, and
+# visibility-timeout reclaim all live in Redis, so N replicas cooperate safely.
+#
+# Requires: the tallow image built with `--features redis-backend`, and a
+# reachable Redis at TALLOW_REDIS_URL. See deploy/redis-backend.md.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tallow-worker
+  namespace: tallow
+  labels:
+    app: tallow
+    component: worker
+spec:
+  # Start replicas; the HorizontalPodAutoscaler (tallow-worker-hpa.yaml) adjusts
+  # this based on queue depth / CPU. "N workers" == this replicas count.
+  replicas: 3
+  selector:
+    matchLabels:
+      app: tallow
+      component: worker
+  template:
+    metadata:
+      labels:
+        app: tallow
+        component: worker
+    spec:
+      terminationGracePeriodSeconds: 180  # let in-flight jobs ack/nack before SIGKILL
+      containers:
+        - name: worker
+          image: tallow/tallow-worker:latest   # built with --features redis-backend
+          imagePullPolicy: IfNotPresent
+          command: ["/usr/local/bin/tallow", "worker"]
+          envFrom:
+            - configMapRef:
+                name: tallow-worker-config
+          # Scrape /metrics for the HPA's custom queue-depth metric if exposed.
+          ports:
+            - name: metrics
+              containerPort: 9090
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "512Mi"
+            limits:
+              cpu: "2"
+              memory: "2Gi"
+          readinessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - 'redis-cli -u "$TALLOW_REDIS_URL" ping | grep -q PONG'
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          livenessProbe:
+            exec:
+              command:
+                - /bin/sh
+                - -c
+                - 'redis-cli -u "$TALLOW_REDIS_URL" ping | grep -q PONG'
+            initialDelaySeconds: 30
+            periodSeconds: 30
+---
+# Headless Service — not strictly required for a queue-driven workload (workers
+# never call each other), but kept for DNS-based worker identity and metrics.
+apiVersion: v1
+kind: Service
+metadata:
+  name: tallow-worker
+  namespace: tallow
+  labels:
+    app: tallow
+    component: worker
+spec:
+  clusterIP: None
+  selector:
+    app: tallow
+    component: worker
+  ports:
+    - name: metrics
+      port: 9090
+      targetPort: metrics

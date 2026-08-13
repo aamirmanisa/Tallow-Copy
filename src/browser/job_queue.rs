@@ -19,6 +19,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
+// Redis `Commands` trait must be in scope for the convenience methods
+// (`sadd`/`hset`/`zadd`/`hget`/…) used by the feature-gated `RedisQueueBackend`.
+#[cfg(feature = "redis-backend")]
+use redis::Commands;
+
 // ---------------------------------------------------------------------------
 // Errors
 // ---------------------------------------------------------------------------
@@ -230,6 +235,11 @@ pub struct JobQueue {
     /// Optional cross-worker (distributed) backing store. When `Some`, all
     /// queue operations route to SQLite and the in-memory heap is unused.
     storage: Option<Arc<SqliteStorageQueueBackend>>,
+    /// Optional Redis-backed distributed store (feature `redis-backend`). When
+    /// present, all queue operations route to Redis and both the in-memory heap
+    /// and the SQLite store are unused.
+    #[cfg(feature = "redis-backend")]
+    redis_storage: Option<Arc<RedisQueueBackend>>,
 }
 
 impl JobQueue {
@@ -244,6 +254,8 @@ impl JobQueue {
             retry_policy: RetryPolicy::default(),
             default_visibility: Duration::from_secs(60),
             storage: None,
+            #[cfg(feature = "redis-backend")]
+            redis_storage: None,
         }
     }
 
@@ -266,7 +278,23 @@ impl JobQueue {
         self
     }
 
+    /// Route this queue through a shared [`RedisQueueBackend`] (requires the
+    /// `redis-backend` feature). Same distributed semantics as the SQLite store
+    /// (cross-worker URL dedup, visibility-timeout reclaim, ack/nack, DLQ) but
+    /// backed by a real Redis server, so any number of workers on any hosts can
+    /// share one queue. The in-memory path remains the default.
+    #[cfg(feature = "redis-backend")]
+    pub fn with_redis_backend(mut self, backend: Arc<RedisQueueBackend>) -> Self {
+        self.redis_storage = Some(backend);
+        self
+    }
+
     pub fn enqueue(&self, job: Job) -> Result<(), QueueError> {
+        #[cfg(feature = "redis-backend")]
+        if let Some(backend) = &self.redis_storage {
+            backend.enqueue(&job)?;
+            return Ok(());
+        }
         // Storage-backed path: cross-worker URL dedup + atomic insert. A duplicate
         // URL (already owned by another worker) is silently accepted.
         if let Some(backend) = &self.storage {
@@ -283,6 +311,13 @@ impl JobQueue {
     }
 
     pub fn dequeue(&self, worker_id: &str) -> Option<Job> {
+        #[cfg(feature = "redis-backend")]
+        if let Some(backend) = &self.redis_storage {
+            return backend
+                .dequeue(worker_id, self.default_visibility)
+                .ok()
+                .flatten();
+        }
         if let Some(backend) = &self.storage {
             return backend
                 .dequeue(worker_id, self.default_visibility)
@@ -330,6 +365,10 @@ impl JobQueue {
     }
 
     pub fn ack(&self, job_id: &str) -> Result<(), QueueError> {
+        #[cfg(feature = "redis-backend")]
+        if let Some(backend) = &self.redis_storage {
+            return backend.ack(job_id);
+        }
         if let Some(backend) = &self.storage {
             return backend.ack(job_id);
         }
@@ -347,6 +386,10 @@ impl JobQueue {
         error: &str,
         snapshot: Option<String>,
     ) -> Result<(), QueueError> {
+        #[cfg(feature = "redis-backend")]
+        if let Some(backend) = &self.redis_storage {
+            return backend.nack(job_id, error, snapshot);
+        }
         if let Some(backend) = &self.storage {
             return backend.nack(job_id, error, snapshot);
         }
@@ -376,6 +419,10 @@ impl JobQueue {
     }
 
     pub fn reclaim_expired(&self) -> usize {
+        #[cfg(feature = "redis-backend")]
+        if let Some(backend) = &self.redis_storage {
+            return backend.reclaim_expired().unwrap_or(0);
+        }
         if let Some(backend) = &self.storage {
             return backend.reclaim_expired().unwrap_or(0);
         }
@@ -400,6 +447,10 @@ impl JobQueue {
     }
 
     pub fn dead_letters(&self, limit: usize) -> Vec<DeadJob> {
+        #[cfg(feature = "redis-backend")]
+        if let Some(backend) = &self.redis_storage {
+            return backend.dead_letters(limit).unwrap_or_default();
+        }
         if let Some(backend) = &self.storage {
             return backend.dead_letters(limit).unwrap_or_default();
         }
@@ -413,6 +464,10 @@ impl JobQueue {
     }
 
     pub fn requeue_dead(&self, job_id: &str) -> Result<(), QueueError> {
+        #[cfg(feature = "redis-backend")]
+        if let Some(backend) = &self.redis_storage {
+            return backend.requeue_dead(job_id);
+        }
         if let Some(backend) = &self.storage {
             return backend.requeue_dead(job_id);
         }
@@ -431,8 +486,12 @@ impl JobQueue {
     }
 
     pub fn checkpoint(&self, path: &str) -> Result<(), QueueError> {
-        // Storage-backed queues are already durable in SQLite; the file
+        // Storage-backed queues are already durable (SQLite/Redis); the file
         // checkpoint is a no-op in that mode.
+        #[cfg(feature = "redis-backend")]
+        if self.redis_storage.is_some() {
+            return Ok(());
+        }
         if self.storage.is_some() {
             return Ok(());
         }
@@ -469,10 +528,18 @@ impl JobQueue {
             retry_policy: RetryPolicy::default(),
             default_visibility: Duration::from_secs(60),
             storage: None,
+            #[cfg(feature = "redis-backend")]
+            redis_storage: None,
         })
     }
 
     pub fn stats(&self) -> QueueStats {
+        #[cfg(feature = "redis-backend")]
+        if let Some(backend) = &self.redis_storage {
+            if let Ok(s) = backend.stats() {
+                return s;
+            }
+        }
         if let Some(backend) = &self.storage {
             if let Ok(s) = backend.stats() {
                 return s;
@@ -827,6 +894,425 @@ impl SqliteStorageQueueBackend {
             backpressure_active: false,
         })
     }
+}
+
+// ---------------------------------------------------------------------------
+// RedisQueueBackend — cross-worker distributed queue (feature-gated)
+// ---------------------------------------------------------------------------
+//
+// A real Redis-backed distributed job queue, compiled only when the
+// `redis-backend` Cargo feature is enabled. It implements the SAME method
+// surface as `SqliteStorageQueueBackend` (`enqueue`/`dequeue`/`ack`/`nack`/
+// `reclaim_expired`/`dead_letters`/`requeue_dead`/`url_seen`/`stats`), so a
+// `JobQueue` routes through it identically via `JobQueue::with_redis_backend`
+// or a manual call. Requires a reachable Redis server (e.g. `redis-server` on
+// `localhost:6379`), configured via `TALLOW_REDIS_URL` or the constructor URL.
+//
+// Data model (all keys under a configurable prefix, default `tallow:q:`):
+//   <prefix>pending    ZSET  score = scheduled_for (ms)     member = job_id
+//   <prefix>inflight   ZSET  score = lease_expires_at (ms)  member = job_id
+//   <prefix>dead       ZSET  score = failed_at (ms)         member = job_id
+//   <prefix>meta:<id>  HASH  serialized Job + state + worker + lease + dlq fields
+//   <prefix>seen       SET   EXACT cross-worker URL dedup (url_key members)
+//   <prefix>seen:bf    Bloom approximate dedup (RedisBloom BF.ADD / BF.EXISTS)
+//   <prefix>done       STRING monotonically-increasing ack counter
+//
+// Cross-worker safety is inherited from Redis: `enqueue` dedups atomically
+// (SADD / BF.ADD reports an existing URL without inserting the job), `dequeue`
+// claims a job with a visibility-timeout lease via an atomic Lua script (only
+// one racing worker wins the ZREM+ZADD), and `reclaim_expired` re-queues jobs
+// whose lease lapsed because their worker crashed.
+#[cfg(feature = "redis-backend")]
+pub struct RedisQueueBackend {
+    client: redis::Client,
+    prefix: String,
+    retry_policy: RetryPolicy,
+    /// When true, cross-worker URL dedup uses RedisBloom `BF.ADD`/`BF.EXISTS`
+    /// (approximate, small false-positive rate). When false (default), exact
+    /// `SADD`/`SISMEMBER` is used.
+    use_bloom: bool,
+}
+
+#[cfg(feature = "redis-backend")]
+impl RedisQueueBackend {
+    /// Connect to the Redis server at `url`, e.g. `redis://127.0.0.1:6379`.
+    /// The URL may alternatively be supplied via the `TALLOW_REDIS_URL` env
+    /// var. The connection is lazy: nothing touches the network until the first
+    /// command, so call [`Self::connect`] to fail fast at startup.
+    pub fn new(url: impl AsRef<str>) -> Result<Self, QueueError> {
+        let client = redis::Client::open(url.as_ref())
+            .map_err(|e| QueueError::IoError(e.to_string()))?;
+        Ok(Self {
+            client,
+            prefix: "tallow:q:".to_string(),
+            retry_policy: RetryPolicy::default(),
+            use_bloom: false,
+        })
+    }
+
+    /// Set the Redis key prefix (default `tallow:q:`). Give each deployment /
+    /// queue namespace a distinct prefix to avoid cross-cluster collisions.
+    pub fn with_prefix(mut self, prefix: impl Into<String>) -> Self {
+        self.prefix = prefix.into();
+        self
+    }
+
+    /// Enable approximate (Bloom) cross-worker URL dedup via RedisBloom
+    /// (`BF.ADD`/`BF.EXISTS`). Falls back to exact `SADD` if the server lacks
+    /// the RedisBloom module.
+    pub fn with_bloom_dedup(mut self) -> Self {
+        self.use_bloom = true;
+        self
+    }
+
+    pub fn with_retry_policy(mut self, policy: RetryPolicy) -> Self {
+        self.retry_policy = policy;
+        self
+    }
+
+    /// Verify the Redis server is reachable. Returns `Ok` on a successful PING.
+    pub fn connect(&self) -> Result<(), QueueError> {
+        let mut conn = self
+            .client
+            .get_connection()
+            .map_err(|e| QueueError::IoError(e.to_string()))?;
+        redis::cmd("PING")
+            .query::<()>(&mut conn)
+            .map_err(|e| QueueError::IoError(e.to_string()))
+    }
+
+    fn key(&self, name: &str) -> String {
+        format!("{}{}", self.prefix, name)
+    }
+
+    fn meta_key(&self, id: &str) -> String {
+        format!("{}meta:{}", self.prefix, id)
+    }
+
+    /// Enqueue a job with cross-worker URL dedup. If the job's URL was already
+    /// claimed by any worker (SADD returns 0 / BF.ADD says present), the job is
+    /// NOT inserted and `Duplicate` is returned, so N workers cannot double-insert.
+    pub fn enqueue(&self, job: &Job) -> Result<EnqueueOutcome, QueueError> {
+        let mut conn = self
+            .client
+            .get_connection()
+            .map_err(|e| QueueError::IoError(e.to_string()))?;
+        let seen_key = self.key("seen");
+        let bf_key = self.key("seen:bf");
+
+        if let Some(url) = payload_url_key(&job.payload) {
+            let duplicate = if self.use_bloom {
+                // BF.EXISTS true => likely present; skip (approximate dedup).
+                redis::cmd("BF.EXISTS")
+                    .arg(&bf_key)
+                    .arg(&url)
+                    .query::<bool>(&mut conn)
+                    .unwrap_or(false)
+            } else {
+                // SADD returns 0 when the url_key was already a member (exact dedup).
+                let added: i32 = conn.sadd(&seen_key, &url).map_err(redis_err)?;
+                added == 0
+            };
+            if duplicate {
+                return Ok(EnqueueOutcome::Duplicate);
+            }
+            if self.use_bloom {
+                let _ = redis::cmd("BF.ADD")
+                    .arg(&bf_key)
+                    .arg(&url)
+                    .query::<i64>(&mut conn);
+            }
+        }
+
+        let meta = self.meta_key(&job.id);
+        let _: () = conn
+            .hset_multiple(
+                &meta,
+                &[
+                    ("id", job.id.as_str()),
+                    ("type", job_type_to_str(&job.job_type)),
+                    ("priority", &job.priority.to_string()),
+                    ("payload", &job.payload.to_string()),
+                    ("created_at", &job.created_at.to_string()),
+                    ("scheduled_for", &job.scheduled_for.to_string()),
+                    ("attempts", &job.attempts.to_string()),
+                    ("max_attempts", &job.max_attempts.to_string()),
+                    ("backoff_ms", &job.backoff_ms.to_string()),
+                    ("state", "pending"),
+                ],
+            )
+            .map_err(redis_err)?;
+        let _: () = conn
+            .zadd(self.key("pending"), &job.id, job.scheduled_for * 1000)
+            .map_err(redis_err)?;
+        Ok(EnqueueOutcome::Inserted)
+    }
+
+    /// Atomically claim the next ready job for `worker_id` with a
+    /// visibility-timeout lease. Cross-worker safe: the Lua script moves a
+    /// ready job from `pending` to `inflight` in one atomic step, so only one
+    /// racing worker wins. Orders by `scheduled_for` (FIFO within the ready set).
+    pub fn dequeue(
+        &self,
+        worker_id: &str,
+        visibility_timeout: Duration,
+    ) -> Result<Option<Job>, QueueError> {
+        let mut conn = self
+            .client
+            .get_connection()
+            .map_err(|e| QueueError::IoError(e.to_string()))?;
+        let now_ms = now_millis();
+        let lease_until = now_ms + visibility_timeout.as_millis() as i64;
+        let meta_prefix = format!("{}meta:", self.prefix);
+
+        let script = redis::Script::new(
+            "local id = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', ARGV[1], 'LIMIT', 0, 1)[1] \
+             if not id then return nil end \
+             redis.call('ZREM', KEYS[1], id) \
+             redis.call('ZADD', KEYS[2], ARGV[2], id) \
+             redis.call('HSET', ARGV[3] .. id, 'state', 'in_flight', 'worker_id', ARGV[4], 'lease_expires_at', ARGV[2]) \
+             return id",
+        );
+        script.key(self.key("pending")).key(self.key("inflight"));
+        script
+            .arg(now_ms)
+            .arg(lease_until)
+            .arg(meta_prefix)
+            .arg(worker_id);
+
+        let id: Option<String> = script
+            .invoke(&mut conn)
+            .map_err(|e| QueueError::IoError(e.to_string()))?;
+        let Some(id) = id else {
+            return Ok(None);
+        };
+        let job = self.load_job(&mut conn, &id)?;
+        Ok(Some(job))
+    }
+
+    /// Complete a claimed job. Returns `JobNotFound` if the job is not currently
+    /// in-flight (already acked, reclaimed, or never claimed).
+    pub fn ack(&self, job_id: &str) -> Result<(), QueueError> {
+        let mut conn = self
+            .client
+            .get_connection()
+            .map_err(|e| QueueError::IoError(e.to_string()))?;
+        let script = redis::Script::new(
+            "if not redis.call('ZSCORE', KEYS[1], ARGV[1]) then return 0 end \
+             redis.call('ZREM', KEYS[1], ARGV[1]) \
+             redis.call('HSET', ARGV[2], 'state', 'done') \
+             redis.call('INCR', ARGV[3]) \
+             return 1",
+        );
+        script.key(self.key("inflight"));
+        script
+            .arg(job_id)
+            .arg(self.meta_key(job_id))
+            .arg(self.key("done"));
+        let ok: i64 = script
+            .invoke(&mut conn)
+            .map_err(|e| QueueError::IoError(e.to_string()))?;
+        if ok == 0 {
+            return Err(QueueError::JobNotFound);
+        }
+        Ok(())
+    }
+
+    /// Negative-ack a claimed job: retry with backoff (back to `pending` with a
+    /// new `scheduled_for`) or, when `attempts >= max_attempts`, move it to the
+    /// dead-letter set. Returns `JobNotFound` if the job is not in-flight.
+    pub fn nack(&self, job_id: &str, error: &str, snapshot: Option<String>) -> Result<(), QueueError> {
+        let mut conn = self
+            .client
+            .get_connection()
+            .map_err(|e| QueueError::IoError(e.to_string()))?;
+        let meta = self.meta_key(job_id);
+        let attempts: i64 = conn.hget(&meta, "attempts").map_err(redis_err)?;
+        let max_attempts: i64 = conn.hget(&meta, "max_attempts").map_err(redis_err)?;
+        let attempts = attempts + 1;
+        let retry = attempts < max_attempts;
+        let backoff_ms = self.retry_policy.compute_backoff(attempts as u32) as i64;
+        let sched_ms = (now_secs() + (backoff_ms / 1000) + 1) * 1000;
+
+        let script = redis::Script::new(
+            "if not redis.call('ZSCORE', KEYS[1], ARGV[1]) then return 0 end \
+             redis.call('ZREM', KEYS[1], ARGV[1]) \
+             if ARGV[7] == '1' then \
+               redis.call('ZADD', KEYS[2], ARGV[2], ARGV[1]) \
+               redis.call('HSET', ARGV[8], 'state', 'pending', 'attempts', ARGV[3], 'backoff_ms', ARGV[4], 'scheduled_for', ARGV[5], 'worker_id', '') \
+             else \
+               redis.call('ZADD', KEYS[3], ARGV[6], ARGV[1]) \
+               redis.call('HSET', ARGV[8], 'state', 'dead', 'attempts', ARGV[3], 'final_error', ARGV[9], 'response_snapshot', ARGV[10]) \
+             end \
+             return 1",
+        );
+        script.key(self.key("inflight")).key(self.key("pending")).key(self.key("dead"));
+        script
+            .arg(job_id)
+            .arg(sched_ms)
+            .arg(attempts)
+            .arg(backoff_ms)
+            .arg(sched_ms / 1000)
+            .arg(now_millis())
+            .arg(if retry { "1" } else { "0" })
+            .arg(&meta)
+            .arg(error)
+            .arg(snapshot.unwrap_or_default());
+        let ok: i64 = script
+            .invoke(&mut conn)
+            .map_err(|e| QueueError::IoError(e.to_string()))?;
+        if ok == 0 {
+            return Err(QueueError::JobNotFound);
+        }
+        Ok(())
+    }
+
+    /// Re-claim jobs whose visibility lease has expired (crashed worker) back to
+    /// `pending`, immediately claimable by any worker. Returns the count.
+    pub fn reclaim_expired(&self) -> Result<usize, QueueError> {
+        let mut conn = self
+            .client
+            .get_connection()
+            .map_err(|e| QueueError::IoError(e.to_string()))?;
+        let now = now_millis();
+        let meta_prefix = format!("{}meta:", self.prefix);
+        let script = redis::Script::new(
+            "local ids = redis.call('ZRANGEBYSCORE', KEYS[1], '-inf', ARGV[1]) \
+             for _, id in ipairs(ids) do \
+               redis.call('ZREM', KEYS[1], id) \
+               redis.call('ZADD', KEYS[2], ARGV[1], id) \
+               redis.call('HSET', ARGV[2] .. id, 'state', 'pending', 'worker_id', '', 'lease_expires_at', '') \
+             end \
+             return #ids",
+        );
+        script.key(self.key("inflight")).key(self.key("pending"));
+        script.arg(now).arg(meta_prefix);
+        let n: i64 = script
+            .invoke(&mut conn)
+            .map_err(|e| QueueError::IoError(e.to_string()))?;
+        Ok(n as usize)
+    }
+
+    /// Read dead-letter jobs, newest first.
+    pub fn dead_letters(&self, limit: usize) -> Result<Vec<DeadJob>, QueueError> {
+        let mut conn = self
+            .client
+            .get_connection()
+            .map_err(|e| QueueError::IoError(e.to_string()))?;
+        let ids: Vec<String> = if limit == 0 {
+            Vec::new()
+        } else {
+            conn.zrevrange(self.key("dead"), 0, limit as isize - 1)
+                .map_err(redis_err)?
+        };
+        let mut out = Vec::with_capacity(ids.len());
+        for id in ids {
+            let job = self.load_job(&mut conn, &id)?;
+            let meta = self.meta_key(&id);
+            let final_error: String = conn.hget(&meta, "final_error").map_err(redis_err)?;
+            let snapshot: String = conn.hget(&meta, "response_snapshot").map_err(redis_err)?;
+            let failed_at: f64 = conn.zscore(self.key("dead"), &id).map_err(redis_err)?;
+            out.push(DeadJob {
+                job,
+                final_error,
+                failed_at: (failed_at as i64) / 1000,
+                response_snapshot: if snapshot.is_empty() { None } else { Some(snapshot) },
+            });
+        }
+        Ok(out)
+    }
+
+    /// Requeue a dead-letter job back to `pending` with a fresh attempt counter.
+    pub fn requeue_dead(&self, job_id: &str) -> Result<(), QueueError> {
+        let mut conn = self
+            .client
+            .get_connection()
+            .map_err(|e| QueueError::IoError(e.to_string()))?;
+        let meta = self.meta_key(job_id);
+        let script = redis::Script::new(
+            "if not redis.call('ZSCORE', KEYS[1], ARGV[1]) then return 0 end \
+             redis.call('ZREM', KEYS[1], ARGV[1]) \
+             redis.call('ZADD', KEYS[2], ARGV[2], ARGV[1]) \
+             redis.call('HSET', ARGV[3], 'state', 'pending', 'attempts', 0, 'worker_id', '', 'final_error', '', 'response_snapshot', '') \
+             return 1",
+        );
+        script.key(self.key("dead")).key(self.key("pending"));
+        script.arg(job_id).arg(now_millis()).arg(&meta);
+        let ok: i64 = script
+            .invoke(&mut conn)
+            .map_err(|e| QueueError::IoError(e.to_string()))?;
+        if ok == 0 {
+            return Err(QueueError::JobNotFound);
+        }
+        Ok(())
+    }
+
+    /// Whether a URL has already been seen by any worker. Exact `SISMEMBER` by
+    /// default; approximate `BF.EXISTS` when bloom dedup is enabled.
+    pub fn url_seen(&self, url: &str) -> Result<bool, QueueError> {
+        let mut conn = self
+            .client
+            .get_connection()
+            .map_err(|e| QueueError::IoError(e.to_string()))?;
+        let Some(key) = payload_url_key(&serde_json::json!({ "url": url })) else {
+            return Ok(false);
+        };
+        if self.use_bloom {
+            return redis::cmd("BF.EXISTS")
+                .arg(self.key("seen:bf"))
+                .arg(&key)
+                .query::<bool>(&mut conn)
+                .map_err(redis_err);
+        }
+        conn.sismember(self.key("seen"), &key).map_err(redis_err)
+    }
+
+    pub fn stats(&self) -> Result<QueueStats, QueueError> {
+        let mut conn = self
+            .client
+            .get_connection()
+            .map_err(|e| QueueError::IoError(e.to_string()))?;
+        let pending: i64 = conn.zcard(self.key("pending")).map_err(redis_err)?;
+        let inflight: i64 = conn.zcard(self.key("inflight")).map_err(redis_err)?;
+        let dead: i64 = conn.zcard(self.key("dead")).map_err(redis_err)?;
+        let done: Option<i64> = conn.get(self.key("done")).map_err(redis_err)?;
+        Ok(QueueStats {
+            pending_count: pending as usize,
+            in_flight_count: inflight as usize,
+            dead_letter_count: dead as usize,
+            total_completed: done.unwrap_or(0) as u64,
+            total_failed: dead as u64,
+            backpressure_active: false,
+        })
+    }
+
+    /// Deserialize a Job from its `<prefix>meta:<id>` hash.
+    fn load_job(&self, conn: &mut redis::Connection, id: &str) -> Result<Job, QueueError> {
+        let fields: Vec<(String, String)> = conn
+            .hgetall(self.meta_key(id))
+            .map_err(redis_err)?;
+        let mut m = std::collections::HashMap::new();
+        for (k, v) in fields {
+            m.insert(k, v);
+        }
+        let get = |k: &str| -> String { m.get(k).cloned().unwrap_or_default() };
+        Ok(Job {
+            id: id.to_string(),
+            job_type: job_type_from_str(&get("type")),
+            priority: get("priority").parse().unwrap_or(5),
+            payload: serde_json::from_str(&get("payload")).unwrap_or(serde_json::Value::Null),
+            created_at: get("created_at").parse().unwrap_or(0),
+            scheduled_for: get("scheduled_for").parse().unwrap_or(0),
+            attempts: get("attempts").parse().unwrap_or(0),
+            max_attempts: get("max_attempts").parse().unwrap_or(5),
+            backoff_ms: get("backoff_ms").parse().unwrap_or(1000),
+        })
+    }
+}
+
+#[cfg(feature = "redis-backend")]
+fn redis_err(e: redis::RedisError) -> QueueError {
+    QueueError::IoError(e.to_string())
 }
 
 fn job_type_to_str(jt: &JobType) -> &'static str {

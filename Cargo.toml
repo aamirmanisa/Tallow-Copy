@@ -96,6 +96,13 @@ memchr = "2"
 urlencoding = "2"
 csv = "1.3"
 
+# Optional storage adapters (feature-gated, default OFF — see [features]):
+#   parquet-storage -> real Arrow/Parquet columnar `ParquetBackend`
+#   s3-storage      -> real S3/MinIO object-store `S3Backend` via `object_store`
+arrow = { version = "59", optional = true }
+parquet = { version = "59", optional = true }
+object_store = { version = "0.14", features = ["aws"], optional = true }
+
 # Post-Quantum Crypto — real PQClean C implementations
 pqcrypto-traits = "0.3"
 pqcrypto-sphincsplus = "0.7"
@@ -129,6 +136,10 @@ fastbloom = "0.14"
 bumpalo = { version = "3", features = ["collections"] }
 zeroize = { version = "1", features = ["derive"] }
 secrecy = "0.10"
+# Optional Redis client for the distributed queue backend (`RedisQueueBackend`).
+# Default OFF: a stock build stays dependency-light and CI (which has no Redis
+# server) never pulls it in. Enable with `--features redis-backend`.
+redis = { version = "0.27", optional = true, features = ["tokio-comp"] }
 
 [features]
 # `stealth-http` is enabled BY DEFAULT so a stock build uses the real
@@ -142,6 +153,16 @@ tor = []
 wireguard = []
 io-uring-backend = ["dep:io-uring"]
 stealth-http = ["dep:wreq", "dep:wreq-util"]
+# Real columnar (Arrow/Parquet) storage backend in `src/browser/storage.rs`.
+# When OFF (default), `ParquetBackend` remains the zero-dep JSON-lines stand-in.
+parquet-storage = ["dep:parquet", "dep:arrow"]
+# Real S3/MinIO object-store backend via `object_store` (supports S3/MinIO +
+# the local filesystem). When OFF (default), `S3Backend` is a config stub.
+s3-storage = ["dep:object_store"]
+# Enables the Redis-backed distributed job queue (`RedisQueueBackend` in
+# src/browser/job_queue.rs). Requires a reachable Redis server; see
+# deploy/redis-backend.md for how to run a distributed Tallow cluster.
+redis-backend = ["dep:redis"]
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem", "Win32_Security", "Win32_System_IO", "Win32_System_Ioctl"] }

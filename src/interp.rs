@@ -19687,13 +19687,51 @@ impl Interpreter {
                         } else {
                             vec![origin.as_str()]
                         };
+                        // I20 — thread the context's coherence binding into the
+                        // session being saved. An optional second argument (a
+                        // BrowserContext from `BrowserContext.create`, which I17
+                        // surfaces persona_seed/fingerprint_id/proxy_geo/timezone
+                        // on) lets a captured session persist the full coherence
+                        // binding, so a later load re-binds the same seeded
+                        // behavior from the stable session_id.
+                        let (ctx_seed, ctx_fp, ctx_geo, ctx_tz): (
+                            Option<u64>,
+                            Option<String>,
+                            Option<String>,
+                            Option<String>,
+                        ) = match args.get(1) {
+                            Some(Value::Struct { name, fields }) if name == "BrowserContext" => {
+                                let field =
+                                    |f: &str| fields.iter().find(|(k, _)| k == f).map(|(_, v)| v);
+                                let as_str = |f: &str| {
+                                    field(f).map(|v| v.as_string()).filter(|s| !s.is_empty())
+                                };
+                                let seed = field("persona_seed").and_then(|v| match v {
+                                    Value::Int(i) => Some(*i as u64),
+                                    _ => None,
+                                });
+                                (
+                                    seed,
+                                    as_str("fingerprint_id"),
+                                    as_str("proxy_geo"),
+                                    as_str("timezone"),
+                                )
+                            }
+                            _ => (None, None, None, None),
+                        };
                         match rt.block_on(crate::browser::session::capture_session(
                             &page.client,
                             &page.session_id,
                             &session_name,
                             &origins,
                         )) {
-                            Ok(session) => Ok(Value::Ok(Box::new(Value::Struct {
+                            Ok(session) => {
+                                // I20 — persist the full coherence binding with
+                                // the captured session so a later load re-binds
+                                // the same seeded behavior from the stable id.
+                                let session =
+                                    session.with_coherence(ctx_seed, ctx_fp, ctx_geo, ctx_tz);
+                                Ok(Value::Ok(Box::new(Value::Struct {
                                 name: "SessionData".to_string(),
                                 fields: vec![
                                     (
@@ -19754,12 +19792,36 @@ impl Interpreter {
                                                 .to_string(),
                                         ),
                                     ),
+                                    (
+                                        "persona_seed".to_string(),
+                                        session
+                                            .persona_seed
+                                            .map(|s| Value::Int(s as i128))
+                                            .unwrap_or(Value::Nil),
+                                    ),
+                                    (
+                                        "fingerprint_id".to_string(),
+                                        session
+                                            .fingerprint_id
+                                            .map(Value::String)
+                                            .unwrap_or(Value::Nil),
+                                    ),
+                                    (
+                                        "proxy_geo".to_string(),
+                                        session
+                                            .proxy_geo
+                                            .map(Value::String)
+                                            .unwrap_or(Value::Nil),
+                                    ),
+                                    (
+                                        "timezone".to_string(),
+                                        session.timezone.map(Value::String).unwrap_or(Value::Nil),
+                                    ),
                                 ],
-                            }))),
+                            })))},
                             Err(e) => Ok(Value::Err(Box::new(Value::String(e.to_string())))),
                         }
                     }
-
                     // Element screenshot
                     ("Page", "screenshot_element") | ("Page", "capture_element_screenshot") => {
                         let page = bh

@@ -1,0 +1,57 @@
+# HorizontalPodAutoscaler for the Tallow distributed worker fleet.
+#
+# Two scaling signals are shown:
+#   1. CPU utilization (always on) — scales the worker fleet with compute load.
+#   2. Custom/external "queue depth" metric (commented) — scales with the number
+#      of pending jobs in the Redis queue, the most direct signal for a
+#      queue-driven scraper. Requires a metrics adapter (e.g. Prometheus
+#      Adapter + a queue-depth exporter that reads ZCARD on the `pending` key,
+#      or a KEDA "ScaledObject" on redis). Uncomment to enable.
+#
+# The RHS of the HPA IS the "N workers" count: the controller rewrites
+# Deployment.spec.replicas within [minReplicas, maxReplicas].
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: tallow-worker
+  namespace: tallow
+  labels:
+    app: tallow
+    component: worker
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: tallow-worker
+  minReplicas: 2
+  maxReplicas: 20
+  behavior:
+    scaleUp:
+      stabilizationWindowSeconds: 30
+      policies:
+        - type: Percent
+          value: 100        # can double the fleet in one step (fast catch-up)
+          periodSeconds: 60
+    scaleDown:
+      stabilizationWindowSeconds: 300
+      policies:
+        - type: Percent
+          value: 25
+          periodSeconds: 120
+  metrics:
+    # --- CPU-based autoscaling (always on) ---
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70
+    # --- Custom queue-depth metric (uncomment to enable) ---
+    # Requires a metrics adapter exposing `tallow_queue_pending`.
+    # - type: External
+    #   external:
+    #     metric:
+    #       name: tallow_queue_pending   # e.g. from Prometheus: ZCARD(<prefix>pending)
+    #     target:
+    #       type: AverageValue
+    #       averageValue: "1000"          # scale so ~1000 jobs sit queued per worker

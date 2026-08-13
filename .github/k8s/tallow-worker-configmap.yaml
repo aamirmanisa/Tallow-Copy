@@ -1,0 +1,47 @@
+# ConfigMap documenting the environment variables used by the distributed
+# Tallow worker Deployment (see tallow-worker-deployment.yaml).
+#
+# Backing the queue on Redis requires building Tallow with the `redis-backend`
+# Cargo feature (see deploy/redis-backend.md). A stock build ignores these vars.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: tallow-worker-config
+  namespace: tallow
+  labels:
+    app: tallow
+    component: worker
+data:
+  # --- Redis connection (TALLOW_REDIS_URL) --------------------------------
+  # Full redis:// URL (or rediss:// for TLS). Every worker in the cluster must
+  # point at the SAME Redis instance/database so they share one queue, one
+  # cross-worker URL-dedup set, and one visibility-timeout reclaim space.
+  TALLOW_REDIS_URL: "redis://tallow-redis-master:6379/0"
+
+  # --- Queue key prefix ---------------------------------------------------
+  # Namespace for this deployment's keys (pending/inflight/dead/meta/seen sets).
+  # Use a distinct prefix per environment so dev/stage/prod never collide.
+  # (Rust default is "tallow:q:"; override via RedisQueueBackend::with_prefix or
+  #  this env var if you add a loader.)
+  TALLOW_QUEUE_PREFIX: "tallow:q:"
+
+  # --- Worker behaviour ---------------------------------------------------
+  # Number of worker goroutines/threads each Pod runs (parallelism per replica).
+  TALLOW_WORKER_CONCURRENCY: "4"
+
+  # --- Dedup mode ----------------------------------------------------------
+  # "exact" = Redis SET (SADD/SISMEMBER), zero false positives (default).
+  # "bloom" = RedisBloom BF.ADD/BF.EXISTS, ~1% false-positive rate but constant
+  #            memory for very large URL sets. Requires the RedisBloom module.
+  TALLOW_DEDUP_MODE: "exact"
+
+  # --- Visibility / retry -------------------------------------------------
+  # Visibility-timeout lease (seconds) a worker holds a job before it may be
+  # reclaimed by another worker if it crashes. Must exceed the longest job.
+  TALLOW_VISIBILITY_TIMEOUT_SECS: "120"
+  # Max attempts before a job is dead-lettered.
+  TALLOW_MAX_ATTEMPTS: "5"
+
+  # --- Logging ------------------------------------------------------------
+  # RUST_LOG for the worker Pods.
+  RUST_LOG: "info,tallow=debug"

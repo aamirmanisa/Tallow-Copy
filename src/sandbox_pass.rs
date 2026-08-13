@@ -450,43 +450,44 @@ impl SeccompPolicy {
     }
 }
 
-/// Install a seccomp-BPF / Landlock filter for the current process (Linux).
+/// Install a real seccomp-BPF filter for the current process (Linux).
 ///
-/// **Runtime enforcement hook (G8 §8).** This is the real enforcement step that
-/// `@sandbox` / `@sandboxed` currently only *validate* at compile time. It is
-/// intentionally a *documented stub*: turning it on requires linking the
-/// `libseccomp` crate (a system dependency on `libseccomp-dev`), which the
-/// Tallow build deliberately does not assume. The compile-time pass above
-/// already guarantees `policy` is well-formed; this is the activation point a
-/// codegen backend would call before running a sandboxed unit of work.
+/// **Runtime enforcement hook (G8 §8).** This is the activation point that
+/// turns the compile-time-validated `@sandbox` / `@sandboxed` policy into a
+/// kernel-enforced filter. It is implemented here with `libc` directly
+/// (`prctl(PR_SET_NO_NEW_PRIVS)` then `prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER)`
+/// with a minimal cBPF program), so no extra Cargo dependency is required on
+/// Linux. A codegen backend calls this before running a sandboxed unit of work.
 ///
-/// ## The real call it would make
-/// With the `libseccomp` crate linked (feature-flag `seccomp`):
+/// ## How the filter is built
+/// - `prctl(PR_SET_NO_NEW_PRIVS, 1)` first — mandatory so the process cannot
+///   gain privileges and cannot be traced by a privileged parent.
+/// - A cBPF program (see [`build_seccomp_program`]) is loaded. It checks the
+///   `seccomp_data.arch` field (kills on mismatch) and, for deny-by-default
+///   policies, only lets the allow-listed syscalls pass; everything else gets
+///   `SECCOMP_RET_ERRNO|EPERM`. `exit`, `exit_group` and `rt_sigreturn` are
+///   always allowed so the process can never lock itself out of a clean exit.
+/// - Permissive policies (`deny_default: false`) install an allow-all filter.
 ///
-/// ```text
-/// // default action: ERRNO(EPERM) if deny_default, else ALLOW
-/// let ctx = seccomp_init(if policy.deny_default {
-///     ScmpAction::Errno(libc::EPERM)
-/// } else {
-///     ScmpAction::Allow
-/// })?;
-/// for sys in &policy.allowed {
-///     // pseudo-syscalls (rt_sigreturn, exit_group) are handled implicitly
-///     let scmp_sys = libseccomp::ScmpSyscall::from_name(sys)?;
-///     seccomp_rule_add(ctx, ScmpAction::Allow, scmp_sys, 0)?;
-/// }
-/// seccomp_load(ctx)?;   // installs the filter — irreversible for this process
-/// ```
+/// ## Why `libc` and not `nix` / `libseccomp`
+/// `nix` 0.31 (the version pulled in transitively by `ctrlc`) no longer ships a
+/// `sys::seccomp` (or `sys::landlock`) module, and it is not a direct dependency.
+/// `libc` is a direct dependency, so the filter is built with raw `libc`. The
+/// higher-level alternative is **`libseccomp`** (via the `seccompiler` or
+/// `libseccomp-sys` crates, which link the system `libseccomp` library): its
+/// `SeccompAction::Errno(EPERM)` / `Allow` rules and `export_bpf()` produce the
+/// same cBPF `sock_fprog`, installed identically via `prctl`.
 ///
 /// ## Landlock alternative (filesystem-only confinement, Linux >= 5.13)
+/// Landlock restricts filesystem access rather than syscalls and can coexist
+/// with the syscall filter. It is not wired here (the `nix` version in the
+/// lockfile has no `sys::landlock` module either); to add it, link a crate that
+/// exposes the three raw calls:
 ///
 /// ```text
-/// landlock_create_ruleset(
-///     handled = ACCESS_FS_READ_FILE | ACCESS_FS_READ_DIR | ACCESS_FS_EXECUTE,
-///     flags = 0,
-/// ) -> ruleset_fd
-/// landlock_add_rule(ruleset_fd, LANDLOCK_RULE_PATH_BENEATH, {path: read-only-root, allowed_access})
-/// landlock_restrict_self(ruleset_fd, 0)   // drops the privileges permanently
+/// landlock_create_ruleset(handled = FS_READ_FILE|FS_READ_DIR|FS_EXECUTE, flags = 0) -> fd
+/// landlock_add_rule(fd, LANDLOCK_RULE_PATH_BENEATH, {path: read-only-root, allowed_access})
+/// landlock_restrict_self(fd, 0)   // drops privileges permanently
 /// ```
 ///
 /// ## Operational notes
@@ -494,26 +495,224 @@ impl SeccompPolicy {
 ///   misconfigured allow-list can lock the process out of `exit`. Prefer
 ///   installing it in a forked child (via a `clone`/`fork` gate) right before
 ///   the sandboxed unit of work runs.
-/// - This stub deliberately returns `Err` rather than `Ok`, so a caller cannot
-///   silently *believe* sandboxing is active when it is not — the honest
-///   "not yet enforced" signal. No existing code calls this, so nothing breaks.
+/// - Returns `Err` if `prctl` fails (e.g. the kernel has no seccomp or the
+///   process could not drop privileges), so a caller never silently *believes*
+///   sandboxing is active when it is not.
 /// - Compile-time validation in `SandboxPass` remains fully intact and
 ///   unchanged.
 pub fn install_seccomp_filter(policy: &SeccompPolicy) -> Result<(), String> {
     if !cfg!(target_os = "linux") {
-        return Err("install_seccomp_filter: seccomp/Landlock is Linux-only".to_string());
+        return Err("install_seccomp_filter: seccomp is Linux-only".to_string());
     }
-    // Documented stub (see module + fn docs): linking `libseccomp` is a
-    // system-dependency decision deferred by design. Compile-time validation
-    // already guarantees the allow-list is well-formed; wire the libseccomp /
-    // Landlock calls above here behind a `seccomp` feature flag.
-    Err(format!(
-        "install_seccomp_filter: runtime enforcement is a documented stub — \
-         link the `libseccomp` crate (feature flag `seccomp`) and install the filter here. \
-         Policy: {} allowed syscalls, deny_default={}",
-        policy.allowed.len(),
-        policy.deny_default
-    ))
+    install_seccomp_linux(policy)
+}
+
+/// Build the classic BPF (cBPF) instruction list implementing `policy`.
+///
+/// Standard seccomp filter preamble:
+///   LD arch  -> JEQ <AUDIT_ARCH> (skip on match) -> RET KILL_PROCESS (mismatch)
+///   LD nr    -> for each allowed syscall: JEQ nr => RET ALLOW ; else default action
+///
+/// When `deny_default` is `true` the default action is `SECCOMP_RET_ERRNO|EPERM`
+/// and only the allow-listed syscalls pass; `exit`, `exit_group` and
+/// `rt_sigreturn` are always permitted. When `false` the default action is
+/// `ALLOW` (permissive — nothing is blocked).
+#[cfg(target_os = "linux")]
+fn build_seccomp_program(policy: &SeccompPolicy) -> Result<Vec<libc::sock_filter>, String> {
+    const BPF_LD_W_ABS: u16 = 0x20; // LD + W + ABS
+    const BPF_JMP_JEQ_K: u16 = 0x15; // JMP + JEQ + K
+    const BPF_RET: u16 = 0x06; // RET
+    const SECCOMP_RET_ALLOW: u32 = 0x7fff_0000;
+    const SECCOMP_RET_ERRNO: u32 = 0x0005_0000;
+    const SECCOMP_RET_KILL_PROCESS: u32 = 0x8000_0000;
+    const OFF_ARCH: u32 = 4; // offsetof(struct seccomp_data, arch)
+    const OFF_NR: u32 = 0; // offsetof(struct seccomp_data, nr)
+
+    let arch: u32 = if cfg!(target_arch = "x86_64") {
+        0xc000_003e // AUDIT_ARCH_X86_64
+    } else if cfg!(target_arch = "aarch64") {
+        0xc000_00b7 // AUDIT_ARCH_AARCH64
+    } else {
+        return Err(
+            "install_seccomp_filter: unsupported target architecture (only x86_64/aarch64)"
+                .to_string(),
+        );
+    };
+
+    // Resolve the allow-list names to syscall numbers.
+    let mut allow: HashSet<i32> = HashSet::new();
+    for name in &policy.allowed {
+        if let Some(n) = syscall_number(name) {
+            allow.insert(n);
+        }
+    }
+    if policy.deny_default {
+        // Always permit process teardown so a bad policy can't lock us out.
+        for name in ["exit", "exit_group", "rt_sigreturn"] {
+            if let Some(n) = syscall_number(name) {
+                allow.insert(n);
+            }
+        }
+    }
+
+    let mut prog: Vec<libc::sock_filter> = Vec::new();
+    // [0] load arch, [1] jeq arch (skip kill on match), [2] kill on mismatch.
+    prog.push(libc::sock_filter {
+        code: BPF_LD_W_ABS,
+        jt: 0,
+        jf: 0,
+        k: OFF_ARCH,
+    });
+    prog.push(libc::sock_filter {
+        code: BPF_JMP_JEQ_K,
+        jt: 1,
+        jf: 0,
+        k: arch,
+    });
+    prog.push(libc::sock_filter {
+        code: BPF_RET,
+        jt: 0,
+        jf: 0,
+        k: SECCOMP_RET_KILL_PROCESS,
+    });
+
+    if policy.deny_default {
+        prog.push(libc::sock_filter {
+            code: BPF_LD_W_ABS,
+            jt: 0,
+            jf: 0,
+            k: OFF_NR,
+        });
+        // Each allow-list entry: if nr == N, fall through to ALLOW; else skip it.
+        for n in allow {
+            prog.push(libc::sock_filter {
+                code: BPF_JMP_JEQ_K,
+                jt: 0,
+                jf: 1,
+                k: n as u32,
+            });
+            prog.push(libc::sock_filter {
+                code: BPF_RET,
+                jt: 0,
+                jf: 0,
+                k: SECCOMP_RET_ALLOW,
+            });
+        }
+        prog.push(libc::sock_filter {
+            code: BPF_RET,
+            jt: 0,
+            jf: 0,
+            k: SECCOMP_RET_ERRNO | (libc::EPERM as u32),
+        });
+    } else {
+        // Permissive: allow everything.
+        prog.push(libc::sock_filter {
+            code: BPF_RET,
+            jt: 0,
+            jf: 0,
+            k: SECCOMP_RET_ALLOW,
+        });
+    }
+    Ok(prog)
+}
+
+/// Install the seccomp-BPF filter built by [`build_seccomp_program`] via
+/// `prctl(PR_SET_NO_NEW_PRIVS)` then `prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER)`.
+/// Irreversible for the current process once it succeeds.
+#[cfg(target_os = "linux")]
+fn install_seccomp_linux(policy: &SeccompPolicy) -> Result<(), String> {
+    const PR_SET_NO_NEW_PRIVS: libc::c_int = 38;
+    const PR_SET_SECCOMP: libc::c_int = 22;
+    const SECCOMP_MODE_FILTER: libc::c_int = 2;
+
+    // A process must be free of new privileges before it may install a filter.
+    // SAFETY: prctl with a fixed option code and integer args — no pointers.
+    let r = unsafe { libc::prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) };
+    if r != 0 {
+        return Err(format!(
+            "install_seccomp_filter: prctl(PR_SET_NO_NEW_PRIVS) failed: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+
+    let prog = build_seccomp_program(policy)?;
+    let mut fprog = libc::sock_fprog {
+        len: prog.len() as u16,
+        filter: prog.as_ptr() as *mut libc::sock_filter,
+    };
+    // SAFETY: fprog points at a live, contiguous buffer of `prog.len()` filters
+    // that lives for the whole prctl call.
+    let r = unsafe {
+        libc::prctl(
+            PR_SET_SECCOMP,
+            SECCOMP_MODE_FILTER as libc::c_ulong,
+            &mut fprog as *mut libc::sock_fprog as libc::c_ulong,
+            0,
+            0,
+        )
+    };
+    if r != 0 {
+        return Err(format!(
+            "install_seccomp_filter: prctl(PR_SET_SECCOMP) failed: {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    Ok(())
+}
+
+/// Map a canonical syscall name to its `libc::SYS_*` number on Linux.
+///
+/// Legacy syscalls that only exist on 32-bit/`x86_64` ABI (`open`, `stat`,
+/// `fstat`, `dup2`, `accept`, `access`, `pipe`) are gated to `x86_64`; on
+/// `aarch64` those names resolve to `None` (that ABI uses `openat`/`*at`
+/// variants), which is the expected behaviour — they are simply not allow-listed.
+#[cfg(target_os = "linux")]
+fn syscall_number(name: &str) -> Option<i32> {
+    use libc::*;
+    Some(match name {
+        "read" => SYS_read as i32,
+        "write" => SYS_write as i32,
+        "close" => SYS_close as i32,
+        "openat" => SYS_openat as i32,
+        "mmap" => SYS_mmap as i32,
+        "munmap" => SYS_munmap as i32,
+        "mprotect" => SYS_mprotect as i32,
+        "brk" => SYS_brk as i32,
+        "exit" => SYS_exit as i32,
+        "exit_group" => SYS_exit_group as i32,
+        "rt_sigreturn" => SYS_rt_sigreturn as i32,
+        "futex" => SYS_futex as i32,
+        "clock_gettime" => SYS_clock_gettime as i32,
+        "getrandom" => SYS_getrandom as i32,
+        "ioctl" => SYS_ioctl as i32,
+        "fcntl" => SYS_fcntl as i32,
+        "lseek" => SYS_lseek as i32,
+        "dup" => SYS_dup as i32,
+        "socket" => SYS_socket as i32,
+        "connect" => SYS_connect as i32,
+        "bind" => SYS_bind as i32,
+        "listen" => SYS_listen as i32,
+        "sendto" => SYS_sendto as i32,
+        "recvfrom" => SYS_recvfrom as i32,
+        "epoll_create1" => SYS_epoll_create1 as i32,
+        "epoll_ctl" => SYS_epoll_ctl as i32,
+        "epoll_wait" => SYS_epoll_wait as i32,
+        #[cfg(target_arch = "x86_64")]
+        "open" => SYS_open as i32,
+        #[cfg(target_arch = "x86_64")]
+        "stat" => SYS_stat as i32,
+        #[cfg(target_arch = "x86_64")]
+        "fstat" => SYS_fstat as i32,
+        #[cfg(target_arch = "x86_64")]
+        "dup2" => SYS_dup2 as i32,
+        #[cfg(target_arch = "x86_64")]
+        "accept" => SYS_accept as i32,
+        #[cfg(target_arch = "x86_64")]
+        "access" => SYS_access as i32,
+        #[cfg(target_arch = "x86_64")]
+        "pipe" => SYS_pipe as i32,
+        _ => return None,
+    })
 }
 
 // ── Tests ──────────────────────────────────────────────────────────────────
@@ -691,5 +890,34 @@ fn multi_bad() {
             .filter(|d| d.code == "E2500")
             .collect();
         assert_eq!(errors.len(), 3, "exec, fork, kill all disallowed");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn seccomp_program_shape() {
+        // Deny-by-default policy: arch preamble + per-syscall allow rules + ERRNO tail.
+        let p = SeccompPolicy {
+            allowed: vec!["read".into(), "write".into()],
+            deny_default: true,
+        };
+        let prog = build_seccomp_program(&p).unwrap();
+        // preamble[3] + LD nr[1] + 2*5 allowed (read,write + exit,exit_group,rt_sigreturn) + tail[1]
+        assert_eq!(prog.len(), 3 + 1 + 10 + 1);
+        assert_eq!(prog[0].code, 0x20, "first insn loads seccomp_data.arch");
+        assert_eq!(prog[1].code, 0x15, "second insn JEQs the arch");
+        assert_eq!(prog[2].code, 0x06, "third insn RETs (kill on arch mismatch)");
+        let tail = prog.last().unwrap();
+        assert_eq!(tail.code, 0x06);
+        assert_eq!(tail.k, 0x0005_0000 | (libc::EPERM as u32), "default is ERRNO|EPERM");
+
+        // Permissive policy: preamble + RET ALLOW only.
+        let p2 = SeccompPolicy {
+            allowed: vec![],
+            deny_default: false,
+        };
+        let prog2 = build_seccomp_program(&p2).unwrap();
+        assert_eq!(prog2.len(), 4);
+        assert_eq!(prog2[3].code, 0x06);
+        assert_eq!(prog2[3].k, 0x7fff_0000, "permissive default is ALLOW");
     }
 }

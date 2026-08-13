@@ -6,13 +6,13 @@
 //! - [`InMemoryBackend`] — thread-safe in-process map (tests, ephemeral runs).
 //! - [`SqliteBackend`] — durable SQLite via `rusqlite`, guarded by a
 //!   `std::sync::Mutex<Connection>` for thread safety.
-//! - [`ParquetBackend`] — a documented stub / stand-in that currently appends
-//!   JSON lines (pending a real `arrow`/`parquet` columnar writer, which is not
-//!   a Cargo dependency here).
-//! - [`S3Backend`] — a documented S3/MinIO adapter interface stub. Wiring a real
-//!   client would require the (heavy) `aws-sdk-s3` dependency, which is out of
-//!   scope for this change; the type documents the integration contract and
-//!   returns a clear error until it is wired.
+//! - [`ParquetBackend`] — columnar store. **Default (no feature):** a zero-dep
+//!   JSON-lines stand-in. **With `parquet-storage`:** a *real* Arrow/Parquet
+//!   writer that persists schema-aware Arrow `RecordBatch`s to `.parquet` files.
+//! - [`S3Backend`] — S3/MinIO object-store adapter. **Default (no feature):** a
+//!   config descriptor (documented stub). **With `s3-storage`:** a *real*
+//!   put/get implementation over the `object_store` crate (AWS S3, MinIO, or
+//!   the local filesystem).
 //!
 //! All backends implement **idempotent canonical-key upserts**: writing the same
 //! canonical key repeatedly (e.g. a retried crawl) never double-stores — the
@@ -302,43 +302,79 @@ impl StorageBackend for SqliteBackend {
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
-// ParquetBackend (documented stub)
+// ParquetBackend (columnar store)
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// Columnar (Parquet) [`StorageBackend`] — **documented stub / stand-in.**
+/// Columnar (Parquet) [`StorageBackend`].
 ///
-/// A real Parquet/Arrow writer would require the heavy `parquet`/`arrow`
-/// crates, which are deliberately not added to Cargo.toml for this change.
-/// Until that lands, this backend persists items as an append-only JSON-lines
-/// file (`items.jsonl`) under the configured directory — a durable, zero-dep
-/// columnar-friendly stand-in that satisfies the [`StorageBackend`] contract.
+/// Two implementations of the same type are selected at compile time:
 ///
-/// **Wiring a real Parquet adapter:** replace the `upsert_item`/`batch_write`
-/// bodies with an `arrow-rs`/`parquet` writer, keeping the same canonical-key
-/// idempotency (key the row-set by `key`; overwrite on conflict; bump
-/// `revision`). The public API and trait impl are unchanged.
+/// - **`parquet-storage` OFF (default):** a zero-dep JSON-lines stand-in that
+///   persists items to `items.jsonl` under the configured directory. Durable
+///   and dependency-free, it satisfies the [`StorageBackend`] contract while
+///   keeping the default build light.
+/// - **`parquet-storage` ON:** a *real* Arrow/Parquet writer. Items are held
+///   in an in-memory row buffer and flushed to `items.parquet` as a schema-aware
+///   Arrow [`RecordBatch`](arrow::record_batch::RecordBatch) with columns
+///   `key: Utf8`, `value: Binary`, `revision: Int64`. Existing data is read
+///   back through a `ParquetRecordBatchReaderBuilder` on open, so the store
+///   round-trips through real `.parquet` files.
+///
+/// Both keep the canonical-key idempotency contract (no double-store on
+/// repeated upsert of the same key; `revision` is monotonic).
 pub struct ParquetBackend {
     dir: PathBuf,
+    #[cfg(not(feature = "parquet-storage"))]
     log_path: PathBuf,
+    #[cfg(feature = "parquet-storage")]
+    rows: Mutex<Vec<(String, Vec<u8>, u64)>>,
 }
 
 impl ParquetBackend {
-    /// Open (creating if needed) a directory-backed stand-in store.
+    /// Open (creating if needed) a directory-backed columnar store.
     pub fn open(dir: impl AsRef<Path>) -> Result<Self, StorageError> {
         let dir = dir.as_ref().to_path_buf();
         std::fs::create_dir_all(&dir).map_err(|e| {
             StorageError::Backend(format!("failed to create parquet dir {}: {e}", dir.display()))
         })?;
-        let log_path = dir.join("items.jsonl");
-        Ok(Self { dir, log_path })
+        #[cfg(not(feature = "parquet-storage"))]
+        {
+            let log_path = dir.join("items.jsonl");
+            Ok(Self { dir, log_path })
+        }
+        #[cfg(feature = "parquet-storage")]
+        {
+            let rows = read_rows_from_parquet(&dir.join("items.parquet"))?;
+            Ok(Self {
+                dir,
+                rows: Mutex::new(rows),
+            })
+        }
     }
 
     /// The directory backing this store.
     pub fn directory(&self) -> &Path {
         &self.dir
     }
+
+    /// Force-flush the in-memory row buffer to a `.parquet` file on disk.
+    /// (JSON-lines stand-in flushes on every mutation, so this is a no-op
+    /// there.) Returns the number of rows written.
+    #[cfg(feature = "parquet-storage")]
+    pub fn flush(&self) -> Result<usize, StorageError> {
+        let rows = self
+            .rows
+            .lock()
+            .map_err(|_| StorageError::Backend("parquet lock poisoned".into()))?;
+        let n = rows.len();
+        write_rows_to_parquet(&self.dir.join("items.parquet"), &rows)?;
+        Ok(n)
+    }
 }
 
+// ── JSON-lines stand-in (default, `parquet-storage` OFF) ───────────────────
+
+#[cfg(not(feature = "parquet-storage"))]
 impl StorageBackend for ParquetBackend {
     fn put_item(&self, key: &str, value: &[u8]) -> Result<(), StorageError> {
         // Idempotency for put: read the log and reject on an existing key.
@@ -387,6 +423,7 @@ impl StorageBackend for ParquetBackend {
     }
 }
 
+#[cfg(not(feature = "parquet-storage"))]
 /// Read a JSON-lines file into `(key, value)` pairs. Empty/missing file => empty.
 fn read_jsonl(path: &Path) -> Result<Vec<(String, Vec<u8>)>, StorageError> {
     let raw = std::fs::read_to_string(path).unwrap_or_default();
@@ -412,6 +449,7 @@ fn read_jsonl(path: &Path) -> Result<Vec<(String, Vec<u8>)>, StorageError> {
     Ok(out)
 }
 
+#[cfg(not(feature = "parquet-storage"))]
 /// Write `(key, value)` pairs to a JSON-lines file (value base64-encoded).
 fn write_jsonl(path: &Path, entries: &[(String, Vec<u8>)]) -> Result<(), StorageError> {
     use std::io::Write;
@@ -425,11 +463,13 @@ fn write_jsonl(path: &Path, entries: &[(String, Vec<u8>)]) -> Result<(), Storage
     Ok(())
 }
 
+#[cfg(not(feature = "parquet-storage"))]
 fn base64_encode(bytes: &[u8]) -> String {
     use base64::Engine;
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
+#[cfg(not(feature = "parquet-storage"))]
 fn base64_decode(s: &str) -> Vec<u8> {
     use base64::Engine;
     base64::engine::general_purpose::STANDARD
@@ -437,24 +477,201 @@ fn base64_decode(s: &str) -> Vec<u8> {
         .unwrap_or_else(|_| s.as_bytes().to_vec())
 }
 
+// ── Real Arrow/Parquet backend (`parquet-storage` ON) ──────────────────────
+
+/// Real [`StorageBackend`] impl over Arrow [`RecordBatch`]s written to a
+/// `.parquet` file. The canonical-key row model is kept in memory and flushed
+/// on every mutation (and on [`ParquetBackend::flush`]); reads come from the
+/// loaded buffer so retried crawls stay idempotent.
+#[cfg(feature = "parquet-storage")]
+impl StorageBackend for ParquetBackend {
+    fn put_item(&self, key: &str, value: &[u8]) -> Result<(), StorageError> {
+        let mut rows = self
+            .rows
+            .lock()
+            .map_err(|_| StorageError::Backend("parquet lock poisoned".into()))?;
+        if rows.iter().any(|(k, _, _)| k == key) {
+            return Err(StorageError::KeyExists(key.to_string()));
+        }
+        rows.push((key.to_string(), value.to_vec(), 1));
+        write_rows_to_parquet(&self.dir.join("items.parquet"), &rows)
+    }
+
+    fn get_item(&self, key: &str) -> Result<Option<Vec<u8>>, StorageError> {
+        let rows = self
+            .rows
+            .lock()
+            .map_err(|_| StorageError::Backend("parquet lock poisoned".into()))?;
+        // Last write wins (matches upsert semantics).
+        Ok(rows
+            .iter()
+            .rev()
+            .find(|(k, _, _)| k == key)
+            .map(|(_, v, _)| v.clone()))
+    }
+
+    fn upsert_item(&self, key: &str, value: &[u8]) -> Result<UpsertOutcome, StorageError> {
+        let mut rows = self
+            .rows
+            .lock()
+            .map_err(|_| StorageError::Backend("parquet lock poisoned".into()))?;
+        let existed = rows.iter().any(|(k, _, _)| k == key);
+        if existed {
+            if let Some((_, v, rev)) = rows.iter_mut().rev().find(|(k, _, _)| k == key) {
+                *v = value.to_vec();
+                *rev += 1;
+            }
+        } else {
+            rows.push((key.to_string(), value.to_vec(), 1));
+        }
+        write_rows_to_parquet(&self.dir.join("items.parquet"), &rows)?;
+        Ok(if existed {
+            UpsertOutcome::Updated
+        } else {
+            UpsertOutcome::Inserted
+        })
+    }
+
+    fn batch_write(&self, items: &[(String, Vec<u8>)]) -> Result<usize, StorageError> {
+        let mut rows = self
+            .rows
+            .lock()
+            .map_err(|_| StorageError::Backend("parquet lock poisoned".into()))?;
+        for (k, v) in items {
+            let existed = rows.iter().any(|(rk, _, _)| rk == k);
+            if existed {
+                if let Some((_, vv, rev)) = rows.iter_mut().rev().find(|(rk, _, _)| rk == k) {
+                    *vv = v.clone();
+                    *rev += 1;
+                }
+            } else {
+                rows.push((k.clone(), v.clone(), 1));
+            }
+        }
+        write_rows_to_parquet(&self.dir.join("items.parquet"), &rows)?;
+        Ok(items.len())
+    }
+}
+
+/// Serialize `rows` as a schema-aware Arrow [`RecordBatch`] and write it to a
+/// Parquet file via [`ArrowWriter`](parquet::arrow::ArrowWriter).
+///
+/// Columns: `key: Utf8` (not nullable), `value: Binary` (not nullable),
+/// `revision: Int64` (not nullable). Writing the empty set still emits a file
+/// with the full schema, so the on-disk schema is stable across flushes.
+#[cfg(feature = "parquet-storage")]
+fn write_rows_to_parquet(
+    path: &Path,
+    rows: &[(String, Vec<u8>, u64)],
+) -> Result<(), StorageError> {
+    use std::sync::Arc;
+
+    use arrow::array::{ArrayRef, BinaryArray, Int64Array, StringArray};
+    use arrow::datatypes::{DataType, Field, Schema};
+    use arrow::record_batch::RecordBatch;
+    use parquet::arrow::ArrowWriter;
+
+    let keys: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
+    let values: Vec<Option<&[u8]>> = rows.iter().map(|r| Some(r.1.as_slice())).collect();
+    let revisions: Vec<i64> = rows.iter().map(|r| r.2 as i64).collect();
+
+    let schema = Schema::new(vec![
+        Field::new("key", DataType::Utf8, false),
+        Field::new("value", DataType::Binary, false),
+        Field::new("revision", DataType::Int64, false),
+    ]);
+    let batch = RecordBatch::try_new(
+        Arc::new(schema.clone()),
+        vec![
+            Arc::new(StringArray::from(keys)) as ArrayRef,
+            Arc::new(BinaryArray::from(values)) as ArrayRef,
+            Arc::new(Int64Array::from(revisions)) as ArrayRef,
+        ],
+    )
+    .map_err(|e| StorageError::Backend(format!("build record batch: {e}")))?;
+
+    let file = std::fs::File::create(path)
+        .map_err(|e| StorageError::Backend(format!("open {}: {e}", path.display())))?;
+    let mut writer = ArrowWriter::try_new(file, batch.schema(), None)
+        .map_err(|e| StorageError::Backend(format!("init arrow writer: {e}")))?;
+    writer
+        .write(&batch)
+        .map_err(|e| StorageError::Backend(format!("write batch: {e}")))?;
+    writer
+        .close()
+        .map_err(|e| StorageError::Backend(format!("close writer: {e}")))?;
+    Ok(())
+}
+
+/// Read every row back from a Parquet file at `path` (empty if absent).
+#[cfg(feature = "parquet-storage")]
+fn read_rows_from_parquet(path: &Path) -> Result<Vec<(String, Vec<u8>, u64)>, StorageError> {
+    use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+
+    if !path.exists() {
+        return Ok(Vec::new());
+    }
+    let file = std::fs::File::open(path)
+        .map_err(|e| StorageError::Backend(format!("open {}: {e}", path.display())))?;
+    let builder = ParquetRecordBatchReaderBuilder::try_new(file)
+        .map_err(|e| StorageError::Backend(format!("read parquet {}: {e}", path.display())))?;
+    let reader = builder
+        .build()
+        .map_err(|e| StorageError::Backend(format!("build reader: {e}")))?;
+
+    let mut rows = Vec::new();
+    for batch in reader {
+        let batch = batch.map_err(|e| StorageError::Backend(format!("read batch: {e}")))?;
+        let keys = batch
+            .column(0)
+            .as_any()
+            .downcast_ref::<arrow::array::StringArray>()
+            .ok_or_else(|| StorageError::Backend("parquet col 0 not Utf8".into()))?;
+        let values = batch
+            .column(1)
+            .as_any()
+            .downcast_ref::<arrow::array::BinaryArray>()
+            .ok_or_else(|| StorageError::Backend("parquet col 1 not Binary".into()))?;
+        let revisions = batch
+            .column(2)
+            .as_any()
+            .downcast_ref::<arrow::array::Int64Array>()
+            .ok_or_else(|| StorageError::Backend("parquet col 2 not Int64".into()))?;
+        for i in 0..batch.num_rows() {
+            rows.push((
+                keys.value(i).to_string(),
+                values.value(i).to_vec(),
+                revisions.value(i) as u64,
+            ));
+        }
+    }
+    Ok(rows)
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
-// S3Backend (documented interface stub)
+// S3Backend (S3/MinIO object store)
 // ─────────────────────────────────────────────────────────────────────────────
 
-/// S3/MinIO object-store [`StorageBackend`] — **documented interface stub.**
+/// S3/MinIO object-store [`StorageBackend`].
 ///
-/// A real implementation requires the heavy `aws-sdk-s3` (or `minio`/`object_store`)
-/// dependency, which is out of scope for this change. This type documents the
-/// integration contract and reports a clear error until it is wired.
+/// Two implementations of the same type are selected at compile time:
 ///
-/// **To implement:** add `aws-sdk-s3` as a Cargo dependency, construct a
-/// client from `region`/`endpoint`/credentials (MinIO is S3-compatible, so the
-/// same client works with a custom endpoint), and map each canonical key to an
-/// object key (e.g. `items/{key}`) using `PutObject`/`GetObject`, `PutObject`
-/// already overwrites (idempotent by key). `batch_write` maps to a
-/// [`put_objects`](https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObjects.html)
-/// call.
-#[derive(Debug, Clone)]
+/// - **`s3-storage` OFF (default):** a config descriptor whose trait methods
+///   return a clear "not wired" error — no heavy dependency in the default
+///   build.
+/// - **`s3-storage` ON:** a *real* put/get implementation over the
+///   `object_store` crate. It builds an `AmazonS3Builder` from `region` /
+///   `endpoint` / `bucket` (MinIO is S3-compatible, so the same builder works
+///   against a custom endpoint; set `endpoint = "http://127.0.0.1:9000"` for
+///   MinIO). Credentials are resolved from the standard `AWS_ACCESS_KEY_ID` /
+///   `AWS_SECRET_ACCESS_KEY` environment variables. Each canonical key maps to
+///   the object key `{key_prefix}{key}`; `put` overwrites, so upsert is
+///   idempotent by key.
+///
+/// `object_store` was chosen over `aws-sdk-s3` because it is far lighter to
+/// compile, supports AWS S3, MinIO and the local filesystem through one
+/// [`ObjectStore`](object_store::ObjectStore) trait, and needs no codegen.
+#[derive(Debug)]
 pub struct S3Backend {
     /// S3 region (e.g. `us-east-1`) or `minio` for MinIO.
     pub region: String,
@@ -464,10 +681,15 @@ pub struct S3Backend {
     pub bucket: String,
     /// Object-key prefix.
     pub key_prefix: String,
+    /// Lazily-built `object_store` client + tokio runtime (only when `s3-storage`).
+    #[cfg(feature = "s3-storage")]
+    client: Mutex<Option<(std::sync::Arc<dyn object_store::ObjectStore>, std::sync::Arc<tokio::runtime::Runtime>)>>,
 }
 
 impl S3Backend {
-    /// Create a new (not-yet-wired) S3/MinIO backend descriptor.
+    /// Create a new S3/MinIO backend descriptor. With `s3-storage` enabled, the
+    /// live `object_store` client is built lazily on first use (credentials are
+    /// read from the standard AWS environment variables).
     pub fn new(
         region: impl Into<String>,
         endpoint: Option<String>,
@@ -479,33 +701,130 @@ impl S3Backend {
             endpoint,
             bucket: bucket.into(),
             key_prefix: key_prefix.into(),
+            #[cfg(feature = "s3-storage")]
+            client: Mutex::new(None),
         }
+    }
+
+    /// Build (or return the cached) `(object_store client, tokio runtime)`.
+    ///
+    /// The `AmazonS3Builder` is built from `region` / `endpoint` / `bucket`
+    /// (MinIO is S3-compatible; `with_allow_http(true)` permits plain-HTTP
+    /// private endpoints). Credentials come from the standard
+    /// `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` environment variables.
+    #[cfg(feature = "s3-storage")]
+    fn client(
+        &self,
+    ) -> Result<
+        (
+            std::sync::Arc<dyn object_store::ObjectStore>,
+            std::sync::Arc<tokio::runtime::Runtime>,
+        ),
+        StorageError,
+    > {
+        use object_store::aws::AmazonS3Builder;
+        let mut guard = self
+            .client
+            .lock()
+            .map_err(|_| StorageError::Backend("s3 lock poisoned".into()))?;
+        if guard.is_none() {
+            let rt = std::sync::Arc::new(
+                tokio::runtime::Runtime::new()
+                    .map_err(|e| StorageError::Backend(format!("tokio runtime: {e}")))?,
+            );
+            let mut b = AmazonS3Builder::new()
+                .with_region(&self.region)
+                .with_bucket_name(&self.bucket)
+                .with_allow_http(true);
+            if let Some(ep) = &self.endpoint {
+                b = b.with_endpoint(ep);
+            }
+            // Build the client synchronously; actual requests run under the
+            // runtime below (via `rt.block_on`).
+            let store = b
+                .build()
+                .map_err(|e| StorageError::Backend(format!("s3 client build failed: {e}")))?;
+            *guard = Some((std::sync::Arc::new(store), rt));
+        }
+        Ok(guard.as_ref().expect("just initialized").clone())
+    }
+
+    /// Resolve `{key_prefix}{key}` into an `object_store` path.
+    #[cfg(feature = "s3-storage")]
+    fn object_path(&self, key: &str) -> object_store::path::Path {
+        object_store::path::Path::from(format!("{}{}", self.key_prefix, key))
     }
 }
 
+#[cfg(not(feature = "s3-storage"))]
 impl StorageBackend for S3Backend {
     fn put_item(&self, _key: &str, _value: &[u8]) -> Result<(), StorageError> {
         Err(StorageError::Backend(
-            "S3Backend is a documented interface stub: wire aws-sdk-s3 to enable".into(),
+            "S3Backend is a config stub: enable the `s3-storage` feature (object_store) to use it".into(),
         ))
     }
 
     fn get_item(&self, _key: &str) -> Result<Option<Vec<u8>>, StorageError> {
         Err(StorageError::Backend(
-            "S3Backend is a documented interface stub: wire aws-sdk-s3 to enable".into(),
+            "S3Backend is a config stub: enable the `s3-storage` feature (object_store) to use it".into(),
         ))
     }
 
     fn upsert_item(&self, _key: &str, _value: &[u8]) -> Result<UpsertOutcome, StorageError> {
         Err(StorageError::Backend(
-            "S3Backend is a documented interface stub: wire aws-sdk-s3 to enable".into(),
+            "S3Backend is a config stub: enable the `s3-storage` feature (object_store) to use it".into(),
         ))
     }
 
     fn batch_write(&self, _items: &[(String, Vec<u8>)]) -> Result<usize, StorageError> {
         Err(StorageError::Backend(
-            "S3Backend is a documented interface stub: wire aws-sdk-s3 to enable".into(),
+            "S3Backend is a config stub: enable the `s3-storage` feature (object_store) to use it".into(),
         ))
+    }
+}
+
+/// Real `object_store`-backed implementation (S3 / MinIO / local filesystem).
+#[cfg(feature = "s3-storage")]
+impl StorageBackend for S3Backend {
+    fn put_item(&self, key: &str, value: &[u8]) -> Result<(), StorageError> {
+        use object_store::ObjectStoreExt;
+        let (store, rt) = self.client()?;
+        let path = self.object_path(key);
+        let payload = object_store::PutPayload::from(value.to_vec());
+        rt.block_on(store.put(&path, payload))
+            .map_err(|e| StorageError::Backend(format!("s3 put {path}: {e}")))?;
+        Ok(())
+    }
+
+    fn get_item(&self, key: &str) -> Result<Option<Vec<u8>>, StorageError> {
+        use object_store::ObjectStoreExt;
+        let (store, rt) = self.client()?;
+        let path = self.object_path(key);
+        let res = rt
+            .block_on(store.get(&path))
+            .map_err(|e| StorageError::Backend(format!("s3 get {path}: {e}")))?;
+        let bytes = rt
+            .block_on(res.bytes())
+            .map_err(|e| StorageError::Backend(format!("s3 read {path}: {e}")))?;
+        Ok(Some(bytes.to_vec()))
+    }
+
+    fn upsert_item(&self, key: &str, value: &[u8]) -> Result<UpsertOutcome, StorageError> {
+        // S3 put overwrites, so an existing object is idempotently replaced.
+        let existed = self.get_item(key)?.is_some();
+        self.put_item(key, value)?;
+        Ok(if existed {
+            UpsertOutcome::Updated
+        } else {
+            UpsertOutcome::Inserted
+        })
+    }
+
+    fn batch_write(&self, items: &[(String, Vec<u8>)]) -> Result<usize, StorageError> {
+        for (k, v) in items {
+            self.put_item(k, v)?;
+        }
+        Ok(items.len())
     }
 }
 
@@ -697,10 +1016,11 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "s3-storage"))]
     fn s3_stub_returns_clear_error() {
         let backend = S3Backend::new("us-east-1", Some("http://127.0.0.1:9000".into()), "bucket", "items/");
         let err = backend.upsert_item("k", b"v").unwrap_err();
-        assert!(err.to_string().contains("aws-sdk-s3"));
+        assert!(err.to_string().contains("s3-storage"));
     }
 
     #[test]
